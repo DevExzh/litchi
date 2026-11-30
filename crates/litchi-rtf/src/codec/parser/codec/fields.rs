@@ -374,15 +374,16 @@ impl Parser<'_> {
                                     self.pos += 1;
                                 },
                             }
-                            if instruction.len()
+                            let longest = instruction.len().max(result.len());
+                            if longest
                                 > super::super::super::form_field::MAX_FORM_FIELD_STRING_BYTES
-                                || result.len()
-                                    > super::super::super::form_field::MAX_FORM_FIELD_STRING_BYTES
                             {
-                                return Err(crate::Error::MalformedDocument(
-                                    "RTF field instruction or result exceeds the safety limit"
-                                        .to_string(),
-                                ));
+                                return Err(crate::Error::LimitExceeded {
+                                    resource: "RTF form-field instruction or result bytes",
+                                    observed: longest,
+                                    limit:
+                                        super::super::super::form_field::MAX_FORM_FIELD_STRING_BYTES,
+                                });
                             }
                         }
                     }

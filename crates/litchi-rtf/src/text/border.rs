@@ -652,6 +652,29 @@ impl TabStops {
         Ok(())
     }
 
+    /// Set the tab stop at `tab.position`: replace the stop already at that
+    /// position, or append one, returning the value when the collection is
+    /// full.
+    ///
+    /// A paragraph holds one tab stop per position, as in Word, which
+    /// writes a row's tab list again after `\trowd` without a `\pard`.
+    ///
+    /// # Errors
+    /// Returns the tab stop as an error when it must be appended and the
+    /// table is already full.
+    pub fn set(&mut self, tab: TabStop) -> Result<(), TabStop> {
+        let len = self.len();
+        if let Some(existing) = self
+            .entries
+            .get_mut(..len)
+            .and_then(|entries| entries.iter_mut().find(|entry| entry.position == tab.position))
+        {
+            *existing = tab;
+            return Ok(());
+        }
+        self.push(tab)
+    }
+
     /// Remove all custom tab stops.
     #[inline]
     pub fn clear(&mut self) {
