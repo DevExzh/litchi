@@ -1834,6 +1834,9 @@ impl Classify for litchi_doc::Error {
             },
             Self::UnsupportedEncryption(_) => Class::of(Code::UnsupportedCapability),
             Self::UnsupportedVersion { .. } => Class::of(Code::UnsupportedFormat),
+            // A well-formed structure the DOC editor does not carry through
+            // an edit; the leaf error's message names it.
+            Self::UnsupportedStructure(_) => Class::of(Code::UnsupportedCapability),
             // The caller's equation does not convert or render.
             #[cfg(feature = "equation")]
             Self::Equation(error) => match error {
