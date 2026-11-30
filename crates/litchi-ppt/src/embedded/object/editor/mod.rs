@@ -354,43 +354,47 @@ impl Editor {
         mutation::remove_persisted_record(self, persist_id)
     }
 
-    /// The contents of the unique stream named `name`, or `None` when the
-    /// package has none.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when the package holds several streams of that name.
-    #[cfg(feature = "equation")]
-    pub(crate) fn stream_by_name(&self, name: &str) -> Result<Option<&[u8]>> {
-        let mut matches = self
-            .streams
-            .iter()
-            .filter(|(path, _data)| path.last().is_some_and(|component| component == name));
-        let found = matches.next().map(|(_path, data)| data.as_slice());
-        if matches.next().is_some() {
-            return Err(Error::Corrupted(format!(
-                "PPT package contains multiple {name} streams"
-            )));
-        }
-        Ok(found)
+    /// The path of the stream `name` beside the presentation's document
+    /// stream: in the root storage, or in the dual-format storage that holds
+    /// the document stream the reader reads.
+    fn presentation_stream_path(&self, name: &str) -> Vec<String> {
+        let mut path = self
+            .document_path
+            .split_last()
+            .map_or_else(Vec::new, |(_document, storage)| storage.to_vec());
+        path.push(name.to_string());
+        path
     }
 
-    /// Replaces the unique stream with `name`, or creates it at the package
-    /// root when it is absent.
-    pub(crate) fn replace_stream_by_name(&mut self, name: &str, data: Vec<u8>) -> Result<()> {
-        let mut matches = self
+    /// The contents of the stream `name` beside the presentation's document
+    /// stream, or `None` when there is none. A stream of the same name in
+    /// another storage (an embedded presentation's) is never read.
+    #[cfg(feature = "equation")]
+    pub(crate) fn presentation_stream(&self, name: &str) -> Option<&[u8]> {
+        let path = self.presentation_stream_path(name);
+        self.streams
+            .iter()
+            .find(|(candidate, _data)| *candidate == path)
+            .map(|(_path, data)| data.as_slice())
+    }
+
+    /// Replaces the stream `name` beside the presentation's document stream,
+    /// or creates it there when it is absent. A stream of the same name in
+    /// another storage is never touched.
+    pub(crate) fn replace_presentation_stream(&mut self, name: &str, data: Vec<u8>) -> Result<()> {
+        let path = self.presentation_stream_path(name);
+        if path == self.document_path || path == self.current_user_path {
+            return Err(Error::Corrupted(format!(
+                "PPT {name} stream is owned by the incremental editor"
+            )));
+        }
+        match self
             .streams
             .iter_mut()
-            .filter(|(path, _data)| path.last().is_some_and(|component| component == name));
-        if let Some((_path, stream)) = matches.next() {
-            if matches.next().is_some() {
-                return Err(Error::Corrupted(format!(
-                    "PPT package contains multiple {name} streams"
-                )));
-            }
-            *stream = data;
-        } else {
-            self.streams.push((vec![name.to_string()], data));
+            .find(|(candidate, _data)| *candidate == path)
+        {
+            Some((_path, stream)) => *stream = data,
+            None => self.streams.push((path, data)),
         }
         self.state = self.state.with_staged_change();
         Ok(())

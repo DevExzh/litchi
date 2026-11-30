@@ -19,8 +19,7 @@ pub(crate) fn inspect_live_document_from_ole<R: Read + Seek>(
     ole: &mut OleFile<R>,
 ) -> Result<(u32, Vec<u8>)> {
     let paths = ole.list_streams();
-    let document_path = find_stream(&paths, "PowerPoint Document")?;
-    let current_user_path = find_stream(&paths, "Current User")?;
+    let (document_path, current_user_path) = presentation_stream_paths(&paths)?;
     let document = ole.open_stream(&stream_refs(&document_path))?;
     let current_user = ole.open_stream(&stream_refs(&current_user_path))?;
     validate_current_user(&current_user)?;
@@ -110,8 +109,7 @@ fn open_with_limit(
     let directory = read_directory(&ole)?;
     let paths = ole.list_streams();
 
-    let document_path = find_stream(&paths, "PowerPoint Document")?;
-    let current_user_path = find_stream(&paths, "Current User")?;
+    let (document_path, current_user_path) = presentation_stream_paths(&paths)?;
     let document = ole.open_stream(&stream_refs(&document_path))?;
     let current_user = ole.open_stream(&stream_refs(&current_user_path))?;
     validate_current_user(&current_user)?;
@@ -254,12 +252,39 @@ fn is_signature_component(name: &str) -> bool {
     .any(|marker| name.eq_ignore_ascii_case(marker))
 }
 
-fn find_stream(paths: &[Vec<String>], name: &str) -> Result<Vec<String>> {
-    paths
-        .iter()
-        .find(|path| path.last().is_some_and(|value| value == name))
-        .cloned()
-        .ok_or_else(|| Error::StreamNotFound(name.into()))
+/// The presentation's document stream and its Current User stream, selected
+/// by exact path as the reader selects them.
+///
+/// A dual-format file's `PP97_DUALSTORAGE` copy wins, with the Current User
+/// stream of the same storage; otherwise the root streams, with the dual
+/// storage's Current User stream as the reader's fallback. A stream of the
+/// same name anywhere else (an embedded presentation's storage) is never
+/// chosen.
+fn presentation_stream_paths(paths: &[Vec<String>]) -> Result<(Vec<String>, Vec<String>)> {
+    const DUAL: &str = "PP97_DUALSTORAGE";
+    const DOCUMENT: &str = "PowerPoint Document";
+    const CURRENT_USER: &str = "Current User";
+    let candidates: [(&[&str], &[&[&str]]); 2] = [
+        (&[DUAL, DOCUMENT], &[&[DUAL, CURRENT_USER]]),
+        (&[DOCUMENT], &[&[CURRENT_USER], &[DUAL, CURRENT_USER]]),
+    ];
+    let exact = |wanted: &[&str]| {
+        paths
+            .iter()
+            .find(|path| path.iter().map(String::as_str).eq(wanted.iter().copied()))
+            .cloned()
+    };
+    for (document, current_users) in candidates {
+        let Some(document_path) = exact(document) else {
+            continue;
+        };
+        let current_user_path = current_users
+            .iter()
+            .find_map(|candidate| exact(candidate))
+            .ok_or_else(|| Error::StreamNotFound(CURRENT_USER.into()))?;
+        return Ok((document_path, current_user_path));
+    }
+    Err(Error::StreamNotFound(DOCUMENT.into()))
 }
 
 fn validate_current_user(current_user: &[u8]) -> Result<()> {

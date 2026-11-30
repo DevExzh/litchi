@@ -363,3 +363,76 @@ fn a_dual_format_presentation_is_not_edited() {
     }
     assert!(unsupported, "{error}");
 }
+
+/// `source` with storages `AObj` and `Object1`, each holding copies of the
+/// presentation's `PowerPoint Document` and `Current User` streams, as an
+/// embedded presentation would.
+fn with_embedded_presentations(source: &[u8]) -> Vec<u8> {
+    use litchi_cfb::{OleFile, OleFileLimits, OleWriter};
+    let mut ole = OleFile::open(std::io::Cursor::new(source), OleFileLimits::default()).unwrap();
+    let mut writer = OleWriter::new();
+    for path in ole.list_streams() {
+        let names: Vec<&str> = path.iter().map(String::as_str).collect();
+        let data = ole.open_stream(&names).unwrap();
+        writer.create_stream(&names, &data).unwrap();
+        if names == ["PowerPoint Document"] || names == ["Current User"] {
+            for storage in ["AObj", "Object1"] {
+                writer.create_stream(&[storage, names[0]], &data).unwrap();
+            }
+        }
+    }
+    let mut output = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    output.into_inner()
+}
+
+fn stream(bytes: &[u8], path: &[&str]) -> Vec<u8> {
+    litchi_cfb::OleFile::open(
+        std::io::Cursor::new(bytes),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap()
+    .open_stream(path)
+    .unwrap()
+}
+
+#[test]
+fn an_embedded_presentation_storage_is_left_untouched() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_textbox(slide, 10, 10, 200, 40, "Title").unwrap();
+    writer.add_slide().unwrap();
+    let source = with_embedded_presentations(&encode(writer));
+    let embedded = |bytes: &[u8]| {
+        ["AObj", "Object1"]
+            .into_iter()
+            .flat_map(|storage| {
+                [
+                    stream(bytes, &[storage, "PowerPoint Document"]),
+                    stream(bytes, &[storage, "Current User"]),
+                ]
+            })
+            .collect::<Vec<_>>()
+    };
+    let root = |bytes: &[u8]| stream(bytes, &["PowerPoint Document"]);
+
+    // A shape-text edit publishes the root presentation.
+    let published = replace(&source, 0, "LitchiMarker").to_bytes().unwrap();
+    assert_eq!(embedded(&published), embedded(&source));
+    assert_ne!(root(&published), root(&source));
+
+    // So does a slide-visibility edit.
+    let package = Package::from_bytes(&source).unwrap();
+    let mut edit = package.edit().unwrap();
+    edit.set_slide_hidden(Position::new(1), true).unwrap();
+    let published = edit.commit().unwrap().package().to_bytes().unwrap();
+    assert_eq!(embedded(&published), embedded(&source));
+    assert_ne!(root(&published), root(&source));
+    let native = slide_order::Snapshot::from_bytes_with_options(
+        published,
+        litchi_ppt::package::OpenOptions::new(),
+    )
+    .unwrap();
+    assert!(native.slide_hidden(Position::new(1)).unwrap());
+    assert!(!native.slide_hidden(Position::new(0)).unwrap());
+}

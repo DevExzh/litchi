@@ -3083,7 +3083,7 @@ impl Transaction {
         };
         editor.replace_persisted_record(source.document_persist_id, document_bytes)?;
         if let Some(pictures) = picture_stream {
-            editor.replace_stream_by_name("Pictures", pictures)?;
+            editor.replace_presentation_stream("Pictures", pictures)?;
         }
         let bytes = editor.finish()?;
         if self.inserted_pictures.is_empty() {
@@ -3245,7 +3245,7 @@ impl Transaction {
         };
         editor.replace_persisted_record(source.document_persist_id, document_bytes)?;
         if let Some(pictures) = picture_stream {
-            editor.replace_stream_by_name("Pictures", pictures)?;
+            editor.replace_presentation_stream("Pictures", pictures)?;
         }
         let bytes = observe_phase(&mut observer, DiagnosticPhase::EmbeddedFinish, || {
             Ok(editor.finish()?)

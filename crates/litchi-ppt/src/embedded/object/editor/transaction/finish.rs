@@ -132,7 +132,7 @@ fn write_package(editor: &mut Editor, appended: Vec<u8>) -> Result<Vec<u8>> {
     writer.set_sector_layout_policy(editor.layout);
     writer.adopt_source_layout(&editor.original, editor.cfb_limits)?;
 
-    // `find_stream` selects the first matching leaf name.  A valid CFB
+    // The editor opens the presentation streams by exact path.  A valid CFB
     // directory cannot contain the same complete path twice, but a malformed
     // or synthetic Editor can still carry duplicate complete paths.  Keep the
     // old borrowed-copy behavior for those paths so the ownership handoff does
