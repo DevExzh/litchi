@@ -235,9 +235,11 @@ impl<'a> Parser<'a> {
         if self.current_state()?.revision_type.is_some()
             && self.revision_text_bytes == revision_text_bytes_before
         {
-            return Err(crate::Error::MalformedDocument(
-                "RTF revision marker has no tracked text".to_string(),
-            ));
+            // Word marks a revised paragraph mark or page break alone
+            // (`{\revised \par}`); the read model holds revisions of text.
+            let offset = self.token_offset(group_start);
+            self.tolerance
+                .record(crate::leniency::ReviewDefect::RevisionWithoutText, offset);
         }
         if self.current_state()?.revision_type
             == Some(super::super::super::annotation::RevisionType::Insertion)

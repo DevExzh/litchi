@@ -1501,6 +1501,17 @@ impl Parser<'_> {
                             "RTF embedded object count exceeds the safety limit".to_string(),
                         ));
                     }
+                    let state = self.current_state()?;
+                    if state.destination != Destination::DocumentBody || state.in_table {
+                        // The read model holds embedded objects for the
+                        // non-table body only.
+                        let offset = self.token_offset(self.pos.saturating_sub(1));
+                        self.preserve_unknown_destination()?;
+                        self.tolerance
+                            .record(crate::leniency::DestinationDefect::UnplacedMarkup, offset);
+                        self.states.pop();
+                        return Ok(true);
+                    }
                     let object = self.parse_object_destination()?;
                     let index = self.objects.len();
                     self.objects.push(object);

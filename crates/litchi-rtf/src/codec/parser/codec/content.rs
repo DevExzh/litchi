@@ -817,9 +817,12 @@ impl<'a> Parser<'a> {
     pub(super) fn record_soft_break(&mut self, kind: crate::SoftBreakKind) -> crate::Result<()> {
         let state = self.current_state()?;
         if state.destination != Destination::DocumentBody || state.in_table {
-            return Err(crate::Error::MalformedDocument(
-                "RTF soft-break controls are supported only in the main body story".to_string(),
-            ));
+            // A soft break is a layout hint without text; the read model
+            // holds them for the main body only.
+            let offset = self.token_offset(self.pos.saturating_sub(1));
+            self.tolerance
+                .record(crate::leniency::DestinationDefect::UnplacedMarkup, offset);
+            return Ok(());
         }
         self.on_body_event(BodyEvent::SoftBreak);
         self.body_story_events.push(ParsedBodyStoryEvent::Resolved(

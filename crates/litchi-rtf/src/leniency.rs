@@ -386,14 +386,17 @@ pub enum DestinationDefect {
     /// its first run (shape text keeps none); the text of every run is read,
     /// and the source bytes are kept.
     MixedStoryBaseline,
-    /// A SmartTag destination (`{\*\xmlopen ...}`, `{\*\xmlclose}`)
-    /// occurred outside the main body story, such as in a table cell, or a
-    /// close had no open tag.
+    /// Markup the read model holds for the main body story only occurred
+    /// elsewhere, such as in a table cell or a header: a SmartTag
+    /// (`{\*\xmlopen ...}`, `{\*\xmlclose}`, or a close without an open
+    /// tag), an embedded `{\object ...}`, or a soft break (`\softline`,
+    /// `\softpage`, `\softcol`, `\softlheightN`).
     ///
-    /// The read model holds SmartTags for the main body only. The
-    /// destination is retained as inert opaque syntax, and the text the tag
-    /// wraps is read normally.
-    UnplacedSmartTag,
+    /// A SmartTag or object destination is retained as inert opaque syntax:
+    /// the text a SmartTag wraps is read normally, and an object contributes
+    /// nothing to the read model. A soft break, a layout hint without text,
+    /// is ignored.
+    UnplacedMarkup,
 }
 
 impl DestinationDefect {
@@ -426,8 +429,8 @@ impl DestinationDefect {
             Self::MixedStoryBaseline => {
                 "kept the paragraph's first character baseline for its later differing runs"
             },
-            Self::UnplacedSmartTag => {
-                "retained the SmartTag destination outside the main body as inert opaque syntax"
+            Self::UnplacedMarkup => {
+                "retained the markup found outside the main body as inert syntax, or ignored a soft break there"
             },
         }
     }
@@ -448,6 +451,12 @@ pub enum ReviewDefect {
     /// author. The revision keeps author index 0 when none was given, and
     /// the name the table lists for its index, or an empty name.
     UnattributedRevision,
+    /// A revision group held no text, only a paragraph mark or a break
+    /// (`{\revised \par}`).
+    ///
+    /// The read model holds revisions of text; the group's paragraph mark or
+    /// break is read as ordinary content, without a revision.
+    RevisionWithoutText,
 }
 
 impl ReviewDefect {
@@ -457,6 +466,9 @@ impl ReviewDefect {
         match self {
             Self::UnattributedRevision => {
                 "kept the revision with author index 0 or an empty author name"
+            },
+            Self::RevisionWithoutText => {
+                "read the revision's paragraph mark or break as ordinary content"
             },
         }
     }
@@ -801,8 +813,9 @@ mod tests {
             Defect::from(DestinationDefect::CoincidentListMarker),
             Defect::from(DestinationDefect::EmptyPictureCompatibility),
             Defect::from(DestinationDefect::MixedStoryBaseline),
-            Defect::from(DestinationDefect::UnplacedSmartTag),
+            Defect::from(DestinationDefect::UnplacedMarkup),
             Defect::from(ReviewDefect::UnattributedRevision),
+            Defect::from(ReviewDefect::RevisionWithoutText),
         ];
         for defect in defects {
             assert!(!defect.repair().is_empty());

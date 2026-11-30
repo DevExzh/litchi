@@ -102,9 +102,12 @@ impl Parser<'_> {
                 | ControlWord::SoftLineBreak(_)
                 | ControlWord::SoftLineHeight(_)
         ) {
-            return Err(crate::Error::MalformedDocument(
-                "RTF soft-break controls are supported only in the main body story".to_string(),
-            ));
+            // A soft break is a layout hint without text; the read model
+            // holds them for the main body only.
+            let offset = self.token_offset(self.pos.saturating_sub(1));
+            self.tolerance
+                .record(crate::leniency::DestinationDefect::UnplacedMarkup, offset);
+            return Ok(());
         }
         if matches!(
             control,

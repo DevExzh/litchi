@@ -208,7 +208,7 @@ impl Parser<'_> {
         let offset = self.token_offset(self.pos.saturating_sub(1));
         self.preserve_unknown_destination()?;
         self.tolerance
-            .record(crate::leniency::DestinationDefect::UnplacedSmartTag, offset);
+            .record(crate::leniency::DestinationDefect::UnplacedMarkup, offset);
         Ok(())
     }
 

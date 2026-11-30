@@ -516,6 +516,38 @@ impl<'a> Parser<'a> {
                     self.states.pop();
                     return Ok(());
                 },
+                // Word writes the heading's bookmark inside the entry text:
+                // `{\tc {\b {\*\bkmkstart _Toc1}Heading}}`.
+                Some(Token::OpenBrace)
+                    if visible
+                        && matches!(
+                            self.tokens.get(self.pos + 1..self.pos + 3),
+                            Some([
+                                Token::Control(ControlWord::IgnorableDestination),
+                                Token::Control(
+                                    ControlWord::BookmarkStart | ControlWord::BookmarkEnd
+                                ),
+                            ])
+                        )
+                        && self.navigation_bookmarks_allowed() =>
+                {
+                    self.pos += 1;
+                    self.parse_bookmark_destination()?;
+                },
+                Some(Token::OpenBrace)
+                    if matches!(
+                        self.tokens.get(self.pos + 1),
+                        Some(Token::Control(ControlWord::IgnorableDestination))
+                    ) =>
+                {
+                    let offset = self.token_offset(self.pos);
+                    self.pos += 1;
+                    self.preserve_unknown_destination()?;
+                    self.tolerance.record(
+                        crate::leniency::DestinationDefect::UninterpretableDestination,
+                        offset,
+                    );
+                },
                 Some(Token::OpenBrace) => {
                     self.parse_navigation_text_group(output, visible, depth + 1)?;
                 },
@@ -523,6 +555,20 @@ impl<'a> Parser<'a> {
                 None => return Err(crate::Error::UnexpectedEof),
             }
         }
+    }
+
+    /// Whether a bookmark inside navigation-entry text can be read as a body
+    /// bookmark: the entry belongs to the non-table main body.
+    fn navigation_bookmarks_allowed(&self) -> bool {
+        self.states
+            .iter()
+            .rev()
+            .find(|state| state.destination != Destination::Other)
+            .is_some_and(|state| {
+                state.destination == Destination::DocumentBody
+                    && !state.in_table
+                    && state.table_nesting_level < 2
+            })
     }
 
     pub(super) fn parse_navigation_text_token(
