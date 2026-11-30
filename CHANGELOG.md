@@ -23,6 +23,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Typed XLSB column spans through `litchi_xlsb::builder::ColumnSpan` and
   `Worksheet::set_column_span` or `set_column_span_with`, including supported
   column default cell styles.
+- `PropertySetReader::metadata_with_report`, `SharedPropertySetReader::metadata_with_report`
+  and `SummaryProperties::tolerance_report` record a metadata stream that is
+  not a readable property set (`StreamDefect::UnreadableSummaryInformation`,
+  `StreamDefect::UnreadableDocumentSummaryInformation`).
 
 - Unified API: `litchi::open`, `open_bytes`, `open_with`, `open_bytes_with`
   and `create` return one `File` for 21 formats (DOC, DOCX, RTF, ODT, OTH,
