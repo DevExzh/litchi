@@ -1452,3 +1452,44 @@ fn a_string_after_a_numeric_formula_result_stays_refused() {
         assert!(owner.text().is_err());
     }
 }
+
+/// A metadata stream that is not a readable property set (here a
+/// big-endian byte-order mark) is read as absent and recorded on the eager
+/// open; the workbook itself is untouched.
+#[test]
+fn an_unreadable_property_set_is_read_as_absent_and_recorded() {
+    let mut summary = summary_information(false);
+    summary[0..2].copy_from_slice(&[0xFF, 0xFE]);
+    let mut writer = OleWriter::new();
+    writer
+        .create_stream(&["Workbook"], &Stream::simple().serialize())
+        .unwrap();
+    writer
+        .create_stream(&["\u{5}SummaryInformation"], &summary)
+        .unwrap();
+    writer
+        .create_stream(&["\u{5}DocumentSummaryInformation"], &summary[..48])
+        .unwrap();
+    let mut package = Vec::new();
+    writer.write_to(&mut Cursor::new(&mut package)).unwrap();
+    let workbook = assert_eager_repairs(
+        &package,
+        &[
+            (
+                Defect::PropertySet(litchi_ole_common::leniency::Defect::Stream(
+                    litchi_ole_common::leniency::StreamDefect::UnreadableSummaryInformation,
+                )),
+                0,
+                0,
+            ),
+            (
+                Defect::PropertySet(litchi_ole_common::leniency::Defect::Stream(
+                    litchi_ole_common::leniency::StreamDefect::UnreadableDocumentSummaryInformation,
+                )),
+                0,
+                0,
+            ),
+        ],
+    );
+    assert_fixture_cell(&workbook);
+}

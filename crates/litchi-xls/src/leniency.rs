@@ -40,10 +40,17 @@
 
 use super::error::{Error, Result};
 
-/// The standard OLE property-set streams carrying the workbook metadata.
-const PROPERTY_SET_STREAMS: [&str; 2] = [
-    "\u{0005}SummaryInformation",
-    "\u{0005}DocumentSummaryInformation",
+/// The standard OLE property-set streams carrying the workbook metadata, each
+/// with the repair recorded when the stream is not a readable property set.
+const PROPERTY_SET_STREAMS: [(&str, litchi_ole_common::leniency::StreamDefect); 2] = [
+    (
+        "\u{0005}SummaryInformation",
+        litchi_ole_common::leniency::StreamDefect::UnreadableSummaryInformation,
+    ),
+    (
+        "\u{0005}DocumentSummaryInformation",
+        litchi_ole_common::leniency::StreamDefect::UnreadableDocumentSummaryInformation,
+    ),
 ];
 
 /// Upper bound on individually recorded defects.
@@ -1413,10 +1420,13 @@ impl ToleranceReport {
     /// metadata streams, as [`Defect::PropertySet`] entries in discovery
     /// order, each stream's overflow count joining this report's.
     ///
-    /// `read` parses one stream by path. An absent or unreadable stream
-    /// records nothing and does not fail the open: no workbook content
-    /// depends on the metadata, and the property-set accessors still report
-    /// the failure when the metadata is asked for.
+    /// `read` parses one stream by path. A stream that is not a readable
+    /// property set is read as absent and recorded as
+    /// [`litchi_ole_common::leniency::StreamDefect::UnreadableSummaryInformation`]
+    /// or [`litchi_ole_common::leniency::StreamDefect::UnreadableDocumentSummaryInformation`]
+    /// (context 0); an absent stream, or one the container cannot read,
+    /// records nothing. Neither fails the open: no workbook content depends
+    /// on the metadata.
     ///
     /// The eager [`Reader`](crate::raw::Reader) open does this itself. A
     /// [`SourceBackedWorkbook`](crate::SourceBackedWorkbook) never reads the
@@ -1432,9 +1442,22 @@ impl ToleranceReport {
             litchi_ole_common::Error,
         >,
     ) {
-        for name in PROPERTY_SET_STREAMS {
-            let Ok(stream) = read(&[name]) else {
-                continue;
+        for (name, unreadable) in PROPERTY_SET_STREAMS {
+            let stream = match read(&[name]) {
+                Ok(stream) => stream,
+                // A stream that is not a property set at all carries no
+                // metadata; it is read as absent, and that is recorded.
+                Err(litchi_ole_common::Error::Cfb(litchi_cfb::OleError::InvalidFormat(_))) => {
+                    self.record(
+                        Defect::PropertySet(litchi_ole_common::leniency::Defect::Stream(
+                            unreadable,
+                        )),
+                        0,
+                        0,
+                    );
+                    continue;
+                },
+                Err(_) => continue,
             };
             let parsed = stream.tolerance_report();
             for tolerated in parsed.defects() {
