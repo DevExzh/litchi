@@ -10,6 +10,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_ppt::powerpoint95::Presentation` reads PowerPoint 95 presentations:
+  the version, the slides in order with their title, body and text-box text
+  and their notes, and the document properties. `File` opens them read-only
+  (text, Markdown, metadata, the presentation view and the text view; node
+  reads and edits are refused with `unsupported_capability`, and an unedited
+  save writes the exact source), and conversion to PPTX carries each
+  slide's text, positions and notes with typed findings for the rest.
 - `litchi_doc` reports the new repairs as `StyleDefect` variants
   (`BaseStyle`, `NextStyle`, `FixedStyleId`, `PropertyCount`,
   `TruncatedPropertySet`, `PropertySetPadding`, `TrailingPropertyBytes`),
@@ -197,6 +204,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPT edits of dual-format presentations are refused with `Error::DualFormat`
+  on every write path, document-property sets included; a file holding only
+  a `PP40` stream is named PowerPoint 4.0 instead of an unrecognized file; a
+  record length that overruns the document stream is read as a framing
+  overrun instead of failing the open with a source limit.
 - Compound files litchi writes pad their directory with unused entries that
   carry `NOSTREAM` sibling and child IDs, and a storage or stream deleted and
   created again in an edited file no longer keeps the old entry's class ID,
