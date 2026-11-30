@@ -63,6 +63,9 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 
 const DIRECTORY_BITSET_WORD_BITS: usize = u64::BITS as usize;
+/// The left sibling, right sibling and child ID fields of a directory entry
+/// ([MS-CFB] 2.6.1).
+const UNUSED_ENTRY_LINKS: std::ops::Range<usize> = 0x44..0x50;
 
 /// Fallible compact membership tracking for directory-tree validation.
 ///
@@ -669,6 +672,33 @@ impl DirectoryBuilder {
             data.extend_from_slice(&entry.to_bytes()?);
         }
         Ok(data)
+    }
+
+    /// Pads a serialized directory stream to whole sectors with unused
+    /// entries.
+    ///
+    /// [MS-CFB] 2.6.3 requires an unused (`STGTY_EMPTY`) entry to be all
+    /// zeroes except its left sibling, right sibling and child IDs, which
+    /// are `NOSTREAM`. Padding the stream with such entries keeps the
+    /// sector's tail conformant instead of leaving zero IDs there.
+    pub(crate) fn pad_with_unused_entries(
+        data: &mut Vec<u8>,
+        sector_size: usize,
+    ) -> Result<(), OleError> {
+        if sector_size == 0 || sector_size % DIRENTRY_SIZE != 0 {
+            return Err(OleError::InvalidData(
+                "CFB directory sector size is not a whole number of entries".to_string(),
+            ));
+        }
+        let padded = data.len().div_ceil(sector_size) * sector_size;
+        data.try_reserve_exact(padded - data.len())
+            .map_err(|source| OleError::allocation("directory stream padding", source))?;
+        let mut unused = [0u8; DIRENTRY_SIZE];
+        unused[UNUSED_ENTRY_LINKS].fill(0xFF);
+        while data.len() < padded {
+            data.extend_from_slice(&unused);
+        }
+        Ok(())
     }
 
     fn compare_entries(left: &DirectoryEntryBuilder, right: &DirectoryEntryBuilder) -> Ordering {
