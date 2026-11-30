@@ -43,6 +43,10 @@ struct PackageInner {
 /// sources; [`Self::to_encrypted_bytes`] is the explicit encrypted pass-through
 /// route.
 ///
+/// Opening a presentation saved by `PowerPoint` 95 or 4.0 fails with
+/// [`Error::UnsupportedVersion`]; [`crate::powerpoint95::Presentation`]
+/// reads the text of a `PowerPoint` 95 presentation.
+///
 /// # Example
 ///
 /// ```rust,no_run
@@ -504,7 +508,7 @@ impl Package {
     }
 }
 
-fn seal_ole_file(ole: OleFile<Cursor<Vec<u8>>>) -> Result<Arc<SharedOleFile>> {
+pub(crate) fn seal_ole_file(ole: OleFile<Cursor<Vec<u8>>>) -> Result<Arc<SharedOleFile>> {
     // `OwnedSource` mints the same process-local immutable version policy used
     // by the existing facade's sealed CFB handoff. The parsed directory/FAT
     // index moves into SharedOleFile; no second parse or byte copy occurs.
@@ -528,7 +532,7 @@ fn ensure_source_version(shared: &SharedOleFile, expected: SourceVersion) -> Res
     Ok(())
 }
 
-fn exact_bytes(shared: &SharedOleFile) -> Result<Vec<u8>> {
+pub(crate) fn exact_bytes(shared: &SharedOleFile) -> Result<Vec<u8>> {
     let expected = shared.source_version()?;
     let length = shared.file_size();
     let length = usize::try_from(length).map_err(|_| Error::Limit {

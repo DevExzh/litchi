@@ -68,6 +68,7 @@ pub use consts::RecordType;
 /// Canonical PPT authoring and immutable-package builder.
 pub mod builder;
 pub mod package;
+pub mod powerpoint95;
 pub mod presentation;
 pub mod presentation_advisor;
 /// Explicit cursor-based readers for low-level format integration.
