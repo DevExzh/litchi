@@ -188,7 +188,8 @@ pub enum StreamDefect {
     /// this grammar cannot represent, so a repair would be a judgment call
     /// for a future opt-in [`Leniency`] variant.
     UnsupportedVersion,
-    /// The section count was outside 1..=2 (opt-in class).
+    /// The section count was above 2 (opt-in class); a count of zero is
+    /// [`Self::EmptyStream`].
     ///
     /// Not repaired: the parser rejects this deviation. Skipping sections
     /// beyond the two the model represents would silently lose content, so
