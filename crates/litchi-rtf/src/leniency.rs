@@ -277,6 +277,14 @@ pub enum FontDefect {
     /// used instead. Recorded once per font, when the fallback is first
     /// used; a font that is declared but never decodes text conforms.
     UnmappedCharset,
+    /// `\fprqN` carried a pitch other than the 0, 1, and 2 RTF 1.9.1
+    /// defines (Word writes `\fprq3`). LibreOffice ignores an undefined
+    /// pitch; the font keeps the default pitch.
+    InvalidPitch,
+    /// A font-table name held bytes its code page leaves undefined. Word and
+    /// LibreOffice convert font names with substitution; the undefined bytes
+    /// become U+FFFD and the font is kept.
+    UndecodableName,
 }
 
 impl FontDefect {
@@ -293,6 +301,8 @@ impl FontDefect {
             Self::UnmappedCharset => {
                 "decoded the font's text with the document code page, which its charset has no mapping for"
             },
+            Self::InvalidPitch => "kept the default pitch for the undefined pitch value",
+            Self::UndecodableName => "substituted U+FFFD for the name's undefined code-page bytes",
         }
     }
 }
@@ -361,6 +371,13 @@ pub enum DestinationDefect {
     /// these groups. The read model keeps one marker per body position: the
     /// first is kept and the later one ignored; neither is document text.
     CoincidentListMarker,
+    /// A `\shppict` or `\nonshppict` wrapper held a `\pict` without
+    /// picture data.
+    ///
+    /// Word writes an empty `\nonshppict` picture when the `\shppict`
+    /// beside it holds the same blip. The empty wrapper is retained as inert
+    /// opaque syntax and contributes no picture.
+    EmptyPictureCompatibility,
 }
 
 impl DestinationDefect {
@@ -387,6 +404,38 @@ impl DestinationDefect {
             Self::CoincidentListMarker => {
                 "kept the first generated list marker at its body position and ignored the later one"
             },
+            Self::EmptyPictureCompatibility => {
+                "retained the picture wrapper without picture data as inert opaque syntax"
+            },
+        }
+    }
+}
+
+/// Tracked-change markup the reader completed with a documented default.
+///
+/// This enumeration is closed by design. The recorded
+/// [`ToleratedDefect::offset`] is the byte offset of the revised text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ReviewDefect {
+    /// Revised text carried no `\revauthN`, or one the `\revtbl` does not
+    /// list.
+    ///
+    /// Word 6 and Word 95 write `\revised` without an author, often without
+    /// a revision table; LibreOffice imports such a revision with an unknown
+    /// author. The revision keeps author index 0 when none was given, and
+    /// the name the table lists for its index, or an empty name.
+    UnattributedRevision,
+}
+
+impl ReviewDefect {
+    /// A short, stable description of what the repair did.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::UnattributedRevision => {
+                "kept the revision with author index 0 or an empty author name"
+            },
         }
     }
 }
@@ -408,6 +457,8 @@ pub enum Defect {
     Font(FontDefect),
     /// A destination read past or reinterpreted.
     Destination(DestinationDefect),
+    /// Tracked-change markup completed with a default.
+    Review(ReviewDefect),
 }
 
 impl Defect {
@@ -420,6 +471,7 @@ impl Defect {
             Self::Unicode(defect) => defect.repair(),
             Self::Font(defect) => defect.repair(),
             Self::Destination(defect) => defect.repair(),
+            Self::Review(defect) => defect.repair(),
         }
     }
 }
@@ -451,6 +503,12 @@ impl From<FontDefect> for Defect {
 impl From<DestinationDefect> for Defect {
     fn from(defect: DestinationDefect) -> Self {
         Self::Destination(defect)
+    }
+}
+
+impl From<ReviewDefect> for Defect {
+    fn from(defect: ReviewDefect) -> Self {
+        Self::Review(defect)
     }
 }
 
@@ -710,6 +768,8 @@ mod tests {
             Defect::from(FontDefect::UnsupportedCharset),
             Defect::from(FontDefect::UnsupportedCodePage),
             Defect::from(FontDefect::UnmappedCharset),
+            Defect::from(FontDefect::InvalidPitch),
+            Defect::from(FontDefect::UndecodableName),
             Defect::from(DestinationDefect::UninterpretableDestination),
             Defect::from(DestinationDefect::RepeatedSectionNumberingLevel),
             Defect::from(DestinationDefect::MisplacedEntryControl),
@@ -717,6 +777,8 @@ mod tests {
             Defect::from(DestinationDefect::DrawingPropertiesBeforeGeometry),
             Defect::from(DestinationDefect::IgnoredControl),
             Defect::from(DestinationDefect::CoincidentListMarker),
+            Defect::from(DestinationDefect::EmptyPictureCompatibility),
+            Defect::from(ReviewDefect::UnattributedRevision),
         ];
         for defect in defects {
             assert!(!defect.repair().is_empty());

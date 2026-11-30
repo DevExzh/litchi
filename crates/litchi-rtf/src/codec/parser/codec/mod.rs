@@ -133,12 +133,13 @@ pub(crate) enum RtfEncoding {
     Cp850,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct DeferredText {
     parts: Vec<DeferredTextPart>,
     source_len: usize,
 }
 
+#[derive(Clone)]
 enum DeferredTextPart {
     Bytes(Vec<u8>),
     Unicode(String),

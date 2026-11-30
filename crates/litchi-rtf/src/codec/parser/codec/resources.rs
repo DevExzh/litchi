@@ -248,6 +248,7 @@ impl<'a> Parser<'a> {
 
     /// Parse a single font table entry.
     pub(super) fn parse_font_entry(&mut self) -> crate::Result<()> {
+        let entry_offset = self.token_offset(self.pos);
         self.pos += 1; // Skip {
 
         let mut font_num = None;
@@ -411,9 +412,10 @@ impl<'a> Parser<'a> {
                         1 => FontPitch::Fixed,
                         2 => FontPitch::Variable,
                         _ => {
-                            return Err(crate::Error::MalformedDocument(
-                                "invalid RTF font pitch".to_string(),
-                            ));
+                            let offset = self.token_offset(self.pos);
+                            self.tolerance
+                                .record(crate::leniency::FontDefect::InvalidPitch, offset);
+                            FontPitch::Default
                         },
                     };
                     self.pos += 1;
@@ -521,8 +523,19 @@ impl<'a> Parser<'a> {
                 }
             },
         };
-        let decode_name = |value: DeferredText, context: &str| -> crate::Result<String> {
-            let value = value.decode_with(encoding, context, lossy)?;
+        let mut undecodable = false;
+        let mut decode_name = |value: DeferredText, context: &str| -> crate::Result<String> {
+            // A name whose bytes the entry's code page leaves undefined is
+            // decoded with U+FFFD substitutes, as Word and LibreOffice
+            // convert font names, and the font is kept.
+            let value = match value.clone().decode_with(encoding, context, lossy) {
+                Ok(value) => value,
+                Err(crate::Error::MalformedDocument(_)) if !lossy => {
+                    undecodable = true;
+                    value.decode_with(encoding, context, true)?
+                },
+                Err(error) => return Err(error),
+            };
             Ok(value
                 .trim()
                 .strip_suffix(';')
@@ -531,16 +544,20 @@ impl<'a> Parser<'a> {
                 .to_string())
         };
         let name = decode_name(name, "font name")?;
+        let alternate_name = alternate_name
+            .map(|value| decode_name(value, "alternate font name"))
+            .transpose()?;
+        let non_tagged_name = non_tagged_name
+            .map(|value| decode_name(value, "non-tagged font name"))
+            .transpose()?;
+        if undecodable {
+            self.tolerance
+                .record(crate::leniency::FontDefect::UndecodableName, entry_offset);
+        }
         let mut font = Font::new(Cow::Owned(name), font_family);
         font.charset = charset;
-        font.alternate_name = alternate_name
-            .map(|value| decode_name(value, "alternate font name"))
-            .transpose()?
-            .map(Cow::Owned);
-        font.non_tagged_name = non_tagged_name
-            .map(|value| decode_name(value, "non-tagged font name"))
-            .transpose()?
-            .map(Cow::Owned);
+        font.alternate_name = alternate_name.map(Cow::Owned);
+        font.non_tagged_name = non_tagged_name.map(Cow::Owned);
         font.panose = panose;
         font.pitch = pitch;
         font.code_page = code_page;

@@ -524,20 +524,24 @@ impl<'a> Font<'a> {
         }
     }
     ///
+    /// An empty name is valid: the RTF 1.9.1 font-table grammar spells the
+    /// name `#PCDATA`, and Word writes `{\f0\fnil \fcharset0 \fprq2 ;}` for
+    /// a font it cannot name.
+    ///
     /// # Errors
-    /// Returns an error when the input is malformed or a configured limit is exceeded.
+    /// Returns an error when a name exceeds the font-name size limit or an
+    /// embedded font is malformed.
     pub fn validate(&self) -> crate::Result<()> {
         const MAX_FONT_NAME_BYTES: usize = 4_096;
-        if self.name.is_empty()
-            || self.name.len() > MAX_FONT_NAME_BYTES
+        if self.name.len() > MAX_FONT_NAME_BYTES
             || self
                 .alternate_name
                 .as_ref()
-                .is_some_and(|name| name.is_empty() || name.len() > MAX_FONT_NAME_BYTES)
+                .is_some_and(|name| name.len() > MAX_FONT_NAME_BYTES)
             || self
                 .non_tagged_name
                 .as_ref()
-                .is_some_and(|name| name.is_empty() || name.len() > MAX_FONT_NAME_BYTES)
+                .is_some_and(|name| name.len() > MAX_FONT_NAME_BYTES)
         {
             return Err(crate::Error::MalformedDocument(
                 "invalid or oversized RTF font name".to_string(),

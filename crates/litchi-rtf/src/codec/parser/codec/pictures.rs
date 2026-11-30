@@ -20,6 +20,7 @@ impl<'a> Parser<'a> {
                 "RTF picture-compatibility record count exceeds the safety limit".to_string(),
             ));
         }
+        let wrapper_start = self.pos;
         self.pos += if starred { 2 } else { 1 };
         while let Some(Token::Text(text)) = self.tokens.get(self.pos) {
             if !text.chars().all(char::is_whitespace) {
@@ -42,9 +43,17 @@ impl<'a> Parser<'a> {
         let picture_index = self.pictures.len();
         self.parse_picture()?;
         if self.pictures.len() != picture_index + 1 {
-            return Err(crate::Error::MalformedDocument(
-                "RTF picture-compatibility payload cannot be empty".to_string(),
-            ));
+            // Word writes a `\nonshppict` picture without data when the
+            // `\shppict` beside it holds the same blip. Retain the empty
+            // wrapper as inert syntax.
+            self.pos = wrapper_start;
+            let offset = self.token_offset(wrapper_start.saturating_sub(1));
+            self.preserve_unknown_destination()?;
+            self.tolerance.record(
+                crate::leniency::DestinationDefect::EmptyPictureCompatibility,
+                offset,
+            );
+            return Ok(());
         }
         if !matches!(self.tokens.get(self.pos), Some(Token::CloseBrace)) {
             return Err(crate::Error::MalformedDocument(
