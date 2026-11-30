@@ -465,7 +465,7 @@ fn append_transport_bytes(buffer: &mut impl Extend<u8>, text: &str) -> crate::Re
     Ok(())
 }
 
-fn control_symbol_text(control: &ControlWord<'_>) -> Option<&'static str> {
+pub(crate) fn control_symbol_text(control: &ControlWord<'_>) -> Option<&'static str> {
     match control {
         ControlWord::NonBreakingSpace => Some("\u{00A0}"),
         ControlWord::OptionalHyphen => Some("\u{00AD}"),

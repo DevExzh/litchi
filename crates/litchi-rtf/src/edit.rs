@@ -5175,6 +5175,26 @@ impl Edit {
                     result => result,
                 }
             },
+            // A single-line paragraph text replacement the plain-body path
+            // refuses falls back to splicing the producer paragraph's text.
+            [
+                operation @ Operation::Text {
+                    structural: false,
+                    raw_structure: None,
+                    ..
+                },
+            ] if self.paragraph_batch_len == Some(1) => {
+                let operation = operation.clone();
+                let source = self.source.clone();
+                match self.commit_staged() {
+                    Err(Error::Refused(refusal))
+                        if refusal.kind() == RefusalKind::UnsupportedContent =>
+                    {
+                        producer_paragraphs::commit_text(source, &operation)
+                    },
+                    result => result,
+                }
+            },
             _ => self.commit_staged(),
         }
     }

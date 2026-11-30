@@ -297,6 +297,232 @@ pub(super) fn commit(source: Package, operation: &Operation) -> Result<Commit, E
     Ok(Commit::new(source, snapshot, 1, delta))
 }
 
+/// Publishes one paragraph text replacement on a producer source.
+///
+/// The paragraph's segment keeps every control word, every destination
+/// (generated list markers, bookmarks, fields, pictures) and every
+/// formatting group; only its visible text changes: the replacement takes
+/// the place of the first text token, in that token's character formatting,
+/// and the paragraph's other text tokens are removed. Every byte outside the
+/// segment is copied verbatim. The candidate is reparsed and must read back
+/// with the new text, every other paragraph, table and section unchanged,
+/// and no anchored content lost.
+pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Commit, Error> {
+    let Operation::Text {
+        span,
+        before,
+        after,
+        structural: false,
+        raw_structure: None,
+    } = operation
+    else {
+        return Err(Error::unsupported_operation(
+            "producer paragraph text replacement takes one single-line paragraph",
+        ));
+    };
+    if after.contains('\n') || before.contains('\n') {
+        return Err(Error::unsupported_operation(
+            "producer paragraph text replacement takes one single-line paragraph",
+        ));
+    }
+    super::ensure_changed_publication_allowed(&source)?;
+    let position = paragraph_at(&source, *span)?;
+    let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
+        "snapshot has no exact RTF source",
+    ))?;
+    if crate::compressed::is_compressed_rtf(source_bytes) {
+        return Err(Error::unsupported_source(
+            "producer paragraph splicing refuses compressed RTF",
+        ));
+    }
+    let input = std::str::from_utf8(source_bytes).map_err(|_error| {
+        Error::unsupported_source(
+            "producer paragraph splicing requires an ASCII or UTF-8 transport",
+        )
+    })?;
+    let cut = segments_with(&source, input, true)?;
+    if cut.ranges.len() != source.paragraph_count() {
+        return Err(Error::unsupported_source(
+            "the body's paragraphs are not delimited by root-level \\par controls",
+        ));
+    }
+    let range = cut
+        .ranges
+        .get(position)
+        .cloned()
+        .ok_or(Error::Internal("paragraph segment is missing"))?;
+    if cut.unknown.iter().any(|offset| range.contains(offset)) {
+        return Err(Error::unsupported_source(
+            "the paragraph holds control words this reader does not know",
+        ));
+    }
+    let bytes = replace_segment_text(&source, input, range, after)?;
+    let snapshot = Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
+        Error::unsupported_source("the edited paragraph segment does not parse as RTF")
+    })?;
+    let order: Vec<Slot<'_>> = (0..source.paragraph_count())
+        .map(|index| {
+            if index == position {
+                Slot::New(after)
+            } else {
+                Slot::Source(index)
+            }
+        })
+        .collect();
+    verify(&source, &snapshot, &order, None).map_err(|error| match error {
+        Error::Refused(refusal)
+            if refusal.reason() == "the inserted paragraph does not read back with its text" =>
+        {
+            Error::unsupported_source(
+                "the paragraph's text is held by a field, note or other destination the replacement cannot change",
+            )
+        },
+        error => error,
+    })?;
+    let delta = semantic_changes(std::slice::from_ref(operation), &[]);
+    Ok(Commit::new(source, snapshot, 1, delta))
+}
+
+/// The body paragraph whose whole text `span` covers.
+fn paragraph_at(source: &Package, span: super::TextSpan) -> Result<usize, Error> {
+    let mut start = 0usize;
+    for (position, paragraph) in source.body().paragraphs().enumerate() {
+        let end = start.saturating_add(paragraph.len());
+        if start == span.start && end == span.end {
+            return Ok(position);
+        }
+        start = end.saturating_add(1);
+    }
+    Err(Error::unsupported_operation(
+        "producer paragraph text replacement takes one whole paragraph",
+    ))
+}
+
+/// Escape `text` as RTF body text.
+fn encode_body_text(text: &str, output: &mut String) {
+    for character in text.chars() {
+        match character {
+            '\\' | '{' | '}' => {
+                output.push('\\');
+                output.push(character);
+            },
+            '\t' => output.push_str("\\tab "),
+            character if character.is_ascii() => output.push(character),
+            character => {
+                // A group keeps the one-character fallback count local.
+                output.push_str("{\\uc1");
+                for unit in character.encode_utf16(&mut [0; 2]) {
+                    output.push_str(&format!("\\u{}?", unit.cast_signed()));
+                }
+                output.push('}');
+            },
+        }
+    }
+}
+
+/// Replace the visible text of the paragraph segment `range` with `text`.
+fn replace_segment_text(
+    source: &Package,
+    input: &str,
+    range: Range<usize>,
+    text: &str,
+) -> Result<Vec<u8>, Error> {
+    let arena = Bump::new();
+    let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
+        .for_document(source.options().leniency_value());
+    let (tokens, spans) = lexer.tokenize_with_spans()?;
+    let bytes = input.as_bytes();
+    // Per group opened inside the segment: whether it is kept whole.
+    let mut kept: Vec<bool> = Vec::new();
+    let mut deletions: Vec<Range<usize>> = Vec::new();
+    let mut insertion = None;
+    let mut last_par = None;
+    let mut previous: Option<(usize, Range<usize>)> = None;
+    let mut insertion_previous = None;
+    for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
+        if span.start < range.start {
+            continue;
+        }
+        if span.end > range.end {
+            break;
+        }
+        let inside_kept = kept.last().copied().unwrap_or(false);
+        match token {
+            Token::OpenBrace => {
+                let after = bytes.get(span.end..).unwrap_or_default();
+                let trimmed = after.trim_ascii_start();
+                kept.push(
+                    inside_kept
+                        || opens_destination(after)
+                        || trimmed.starts_with(br"\listtext")
+                        || trimmed.starts_with(br"\pntext"),
+                );
+            },
+            Token::CloseBrace => {
+                kept.pop();
+            },
+            _ if inside_kept => {},
+            Token::Text(value) if value.chars().all(|c| matches!(c, '\r' | '\n')) => {},
+            Token::Text(_) => {
+                if insertion.is_none() {
+                    insertion = Some(span.start);
+                    insertion_previous = previous.clone();
+                }
+                deletions.push(span.clone());
+            },
+            Token::Control(ControlWord::Par) => last_par = Some((span.start, previous.clone())),
+            Token::Control(control)
+                if matches!(control, ControlWord::Unicode(_) | ControlWord::Tab)
+                    || crate::parser::control_symbol_text(control).is_some() =>
+            {
+                if insertion.is_none() {
+                    insertion = Some(span.start);
+                    insertion_previous = previous.clone();
+                }
+                deletions.push(span.clone());
+            },
+            Token::Control(_) | Token::Binary(_) => {},
+        }
+        previous = Some((index, span.clone()));
+    }
+    let (insertion, before_insertion) = match insertion {
+        Some(offset) => (offset, insertion_previous),
+        None => {
+            let (offset, before) = last_par.ok_or(Error::unsupported_source(
+                "the paragraph has no visible text or paragraph mark to replace",
+            ))?;
+            (offset, before)
+        },
+    };
+    let mut replacement = String::new();
+    // A control word written without its delimiter (`\b0Old`) would read a
+    // following digit or letter as part of itself.
+    if let Some((index, span)) = before_insertion
+        && matches!(tokens.get(index), Some(Token::Control(_)))
+        && bytes.get(span.clone()).is_some_and(|raw| {
+            raw.get(1).is_some_and(u8::is_ascii_alphabetic) && !raw.ends_with(b" ")
+        })
+    {
+        replacement.push(' ');
+    }
+    encode_body_text(text, &mut replacement);
+    let mut output = Vec::with_capacity(bytes.len().saturating_add(replacement.len()));
+    let mut cursor = 0usize;
+    let mut inserted = false;
+    for deletion in deletions.iter().chain(std::iter::once(&(bytes.len()..bytes.len()))) {
+        if !inserted && insertion <= deletion.start {
+            output.extend_from_slice(bytes.get(cursor..insertion).unwrap_or_default());
+            output.extend_from_slice(replacement.as_bytes());
+            cursor = insertion;
+            inserted = true;
+        }
+        output.extend_from_slice(bytes.get(cursor..deletion.start).unwrap_or_default());
+        cursor = deletion.end.max(cursor);
+    }
+    output.extend_from_slice(bytes.get(cursor..).unwrap_or_default());
+    Ok(output)
+}
+
 fn check_text(source: &Package, position: usize, text: &str) -> Result<(), Error> {
     if super::paragraph_text_at(source, position)? == text {
         Ok(())
@@ -312,6 +538,19 @@ pub(super) fn paragraph_ranges(source: &Package, input: &str) -> Result<Vec<Rang
 
 /// Cuts the body into one source segment per paragraph.
 fn segments(source: &Package, input: &str) -> Result<Segments, Error> {
+    segments_with(source, input, false)
+}
+
+/// Cuts the body into one source segment per paragraph; with
+/// `inner_boundaries`, a paragraph that ends inside a formatting group that
+/// continues (`{\b one\par two\par}`) ends after its `\par`, inside the
+/// group, instead of being refused. Such segments do not stand alone, so only
+/// an edit inside one segment may use them.
+fn segments_with(
+    source: &Package,
+    input: &str,
+    inner_boundaries: bool,
+) -> Result<Segments, Error> {
     let arena = Bump::new();
     let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
         .for_document(source.options().leniency_value());
@@ -336,6 +575,9 @@ fn segments(source: &Package, input: &str) -> Result<Segments, Error> {
     // table row or a section break block).
     let mut rows: Vec<bool> = Vec::new();
     let mut unknown = Vec::new();
+    // Where the paragraph a `\par` inside a formatting group ended would
+    // end if the group continues; see `inner_boundaries`.
+    let mut pending_boundary = 0usize;
     for (token, span) in tokens.iter().zip(&spans) {
         if state == RootState::Section {
             match token {
@@ -393,6 +635,11 @@ fn segments(source: &Package, input: &str) -> Result<Segments, Error> {
                     continue;
                 },
                 Token::Text(text) if text.trim().is_empty() => continue,
+                _ if inner_boundaries && !ends_row => {
+                    boundaries.push(pending_boundary);
+                    rows.push(false);
+                    state = RootState::Normal;
+                },
                 _ => return Err(Error::unsupported_source(GROUP_CONTINUES)),
             }
         }
@@ -487,6 +734,7 @@ fn segments(source: &Package, input: &str) -> Result<Segments, Error> {
                 // paragraph where the group closes back to the root; content
                 // after it inside the group does not.
                 state = RootState::AwaitingGroupClose { ends_row: false };
+                pending_boundary = boundary_end(input, span.end);
             },
             Token::Control(ControlWord::TableRow | ControlWord::TableCell) if !in_destination => {
                 return Err(Error::unsupported_source(
