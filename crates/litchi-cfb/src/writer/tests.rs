@@ -616,3 +616,57 @@ fn test_boundary_conditions() {
     let over = ole.open_stream(&["JustOver"]).unwrap();
     assert_eq!(over.len(), 4097);
 }
+
+/// A source-adopting rebuild that writes streams only must still place the
+/// source CLSIDs of storages that exist only as ancestors of those streams.
+#[test]
+fn adopted_storage_class_ids_reach_storages_created_by_stream_paths() {
+    let mut source = OleWriter::new();
+    source.create_storage(&["ObjectPool"]).unwrap();
+    source.create_storage(&["ObjectPool", "_1"]).unwrap();
+    // An empty storage the rebuild below does not reproduce, so the source
+    // layout cannot be reused and the from-scratch serializer runs.
+    source
+        .create_storage(&["ObjectPool", "_1", "Empty"])
+        .unwrap();
+    source
+        .set_storage_clsid(&["ObjectPool"], [0x11; 16])
+        .unwrap();
+    source
+        .set_storage_clsid(&["ObjectPool", "_1"], [0x22; 16])
+        .unwrap();
+    source.create_stream(&["Host"], b"host").unwrap();
+    source
+        .create_stream(&["ObjectPool", "_1", "Data"], b"data")
+        .unwrap();
+    let mut buffer = Cursor::new(Vec::new());
+    source.write_to(&mut buffer).unwrap();
+    let source = buffer.into_inner();
+
+    let mut rebuild = OleWriter::new();
+    assert!(
+        rebuild
+            .adopt_source_layout(&source, OleFileLimits::default())
+            .unwrap()
+    );
+    rebuild.create_stream(&["Host"], b"longer host").unwrap();
+    rebuild
+        .create_stream(&["ObjectPool", "_1", "Data"], b"data")
+        .unwrap();
+    let mut buffer = Cursor::new(Vec::new());
+    rebuild
+        .write_to(&mut buffer)
+        .expect("stream-implied storages receive their adopted CLSIDs");
+
+    let mut ole =
+        OleFile::open(Cursor::new(buffer.into_inner()), OleFileLimits::default()).unwrap();
+    assert_eq!(ole.open_stream(&["Host"]).unwrap(), b"longer host");
+    let pool = ole.list_directory_entries(&[]).unwrap();
+    let pool = pool
+        .iter()
+        .find(|entry| entry.name == "ObjectPool")
+        .unwrap();
+    assert_eq!(pool.clsid, "11111111-1111-1111-1111-111111111111");
+    let nested = ole.list_directory_entries(&["ObjectPool"]).unwrap();
+    assert_eq!(nested[0].clsid, "22222222-2222-2222-2222-222222222222");
+}

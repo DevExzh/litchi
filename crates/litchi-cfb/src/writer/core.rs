@@ -1740,17 +1740,6 @@ impl OleWriter {
         for storage_path in ordered_storages {
             directory.add_storage_path(storage_path)?;
         }
-        for (storage_path, clsid) in ordered_clsids {
-            directory.set_storage_clsid(storage_path, *clsid)?;
-        }
-        for (storage_path, metadata) in &self.storage_metadata {
-            directory.set_storage_metadata(
-                storage_path,
-                metadata.state_bits,
-                metadata.creation_time,
-                metadata.modified_time,
-            )?;
-        }
 
         // Add large streams to directory using full path
         for plan in &large_streams {
@@ -1784,6 +1773,21 @@ impl OleWriter {
                     metadata.modified_time,
                 )?;
             }
+        }
+
+        // Storage CLSIDs and metadata are applied once every storage exists:
+        // a CLSID adopted from a source may name a storage that only the
+        // stream paths above create, as an ancestor.
+        for (storage_path, clsid) in ordered_clsids {
+            directory.set_storage_clsid(storage_path, *clsid)?;
+        }
+        for (storage_path, metadata) in &self.storage_metadata {
+            directory.set_storage_metadata(
+                storage_path,
+                metadata.state_bits,
+                metadata.creation_time,
+                metadata.modified_time,
+            )?;
         }
 
         // Generate directory stream
