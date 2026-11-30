@@ -63,13 +63,16 @@ fn word6_documents_open_as_doc_and_read() {
         let ToleranceReport::Doc(report) = file.tolerance_report().unwrap() else {
             panic!("{name}: a DOC report");
         };
-        assert!(
-            report
-                .defects()
-                .iter()
-                .any(|defect| matches!(defect.defect, litchi_doc::Defect::Word6(_))),
-            "{name}: the Word 6 lowering findings reach the unified report"
-        );
+        // 532241 uses auto-numbering, which is not carried.
+        if name == "532241.doc" {
+            assert!(
+                report.defects().iter().any(|defect| defect.defect
+                    == litchi_doc::Defect::Word6(litchi_doc::word6::Defect::Omitted(
+                        litchi_doc::word6::Omission::AutoNumbering
+                    ))),
+                "{name}: the Word 6 lowering findings reach the unified report"
+            );
+        }
         let capabilities = file.capabilities();
         for verb in [Verb::Set, Verb::Add, Verb::Remove] {
             assert!(
@@ -129,6 +132,15 @@ fn word6_edits_refuse_by_version_and_saves_keep_the_source() {
         "Word 6.0",
     );
     assert_read_only(&file.remove("/body/p[1]").unwrap_err(), "Word 6.0");
+    // A find/replace that matches is refused as read-only too.
+    let mut replace = litchi_ops::BatchItem::new("set");
+    replace.path = Some("/".into());
+    replace.props = Some(
+        litchi_ops::Props::new()
+            .with(litchi_ops::Key::wire("find"), "Liaison")
+            .with(litchi_ops::Key::wire("replace"), "Link"),
+    );
+    assert_read_only(&file.apply(&replace).unwrap_err(), "Word 6.0");
     assert_eq!(std::fs::read(fixture("894533.doc")).unwrap(), original);
 
     let bytes = std::fs::read(fixture("381233.doc")).unwrap();

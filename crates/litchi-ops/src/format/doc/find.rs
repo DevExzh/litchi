@@ -59,6 +59,7 @@ impl Doc {
         spec: &Spec<'_>,
         limits: &SemanticLimits,
     ) -> Result<(WriteCommit, usize)> {
+        self.refuse_word6("editing")?;
         self.check_source()?;
         let result = (|| {
             let replacement = surface::text_only(
@@ -116,6 +117,7 @@ impl Doc {
         options: &Options,
         limits: &SemanticLimits,
     ) -> Result<(Option<WriteCommit>, Summary)> {
+        self.refuse_word6("editing")?;
         self.check_source()?;
         let result = (|| {
             let (runs, keys) = self.surface(&Scope::Every, |text| text.contains("{{"))?;
