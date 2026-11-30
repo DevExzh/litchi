@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_doc` reports the new repairs as `StyleDefect` variants
+  (`BaseStyle`, `NextStyle`, `FixedStyleId`, `PropertyCount`,
+  `TruncatedPropertySet`, `PropertySetPadding`, `TrailingPropertyBytes`),
+  `StylesheetDefect::EmptyStyleName`, and `AuxiliaryTableDefect::SavedSelection`
+  and `TableCharacterCache`; fast-saved piece tables are refused with
+  `body_text::Refusal::PropertyModifiers`.
 - Typed DOCX compose options through `litchi_docx::compose::Options` and
   `write_with_options`, including caller-selected XML attribute budgets.
 - Rust `File::convert_to` and `File::export`, Python `File.convert_to` and
@@ -75,6 +81,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- `litchi_doc::Document::saved_selection` and `table_character_cache` return
+  `Ok(None)` for an invalid record instead of an error, and the open records an
+  `AuxiliaryTableDefect`. DOC body edits no longer refuse with
+  `Refusal::PositionDependency { fib_index: 30 }`.
+- DOC tracked insertions, accepted deletions and rejected insertions are
+  refused as unsupported content when the document has a CP-indexed table the
+  editor cannot shift, instead of leaving that table's positions stale.
 - XLSB export computes each row's column spans from the cells in that row,
   speeding up large worksheet publication.
 - **Breaking:** the workspace is split into one crate per format; the
