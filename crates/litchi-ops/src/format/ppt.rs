@@ -226,7 +226,7 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
         },
         code: Code::UnsupportedCapability,
         follow_up: "PPT nested tables and rich cell text",
-        reason: "cell text follows the shape-text closure rules (a changed length refuses over several formatting runs or position-dependent records); tables inside groups and merged-away cells are refused",
+        reason: "cell text follows the shape-text closure rules (formatting runs follow the minimal edit of the text, and a changed length refuses where it would cut a field, bookmark or hyperlink range); tables inside groups and merged-away cells are refused",
     },
     GapSpec {
         subject: Subject::OperationWire {
