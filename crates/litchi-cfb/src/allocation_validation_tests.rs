@@ -554,6 +554,31 @@ fn a_stream_chain_into_an_unmarked_fat_sector_is_still_rejected() {
 }
 
 #[test]
+fn a_stream_chain_link_into_an_unmarked_fat_sector_is_still_rejected() {
+    // A multi-sector stream whose first FAT link runs into the FAT sector,
+    // whose own entry is a stale ENDOFCHAIN. The repair restores FATSECT
+    // before any chain is walked, so the chain cannot end inside the FAT
+    // sector and adopt it as stream data.
+    let mut bytes = regular_stream_file();
+    let (fat_sector, entry_offset) = fat_sector_entry_offset(&bytes);
+    write_u32(&mut bytes, entry_offset, ENDOFCHAIN);
+    let start = data_start_sector(&bytes);
+    let sector_size = SECTOR_SIZE_V3;
+    let link = (read_u32(&bytes, 0x4C) as usize + 1) * sector_size + start as usize * 4;
+    write_u32(&mut bytes, link, fat_sector);
+    let error = OleFile::open(Cursor::new(bytes), OleFileLimits::default())
+        .expect_err("a chain through a FAT sector is rejected");
+    assert!(
+        matches!(
+            &error,
+            OleError::CorruptedFile(message)
+                if message == "Invalid sector marker 0xFFFFFFFD in regular stream chain"
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
 fn ignores_unclaimed_sectors_past_the_end_of_the_fat_and_records_them() {
     let mut bytes = sample_file();
     let sector_size = SECTOR_SIZE_V3;

@@ -6595,6 +6595,32 @@ mod tests {
     }
 
     #[test]
+    fn a_difat_sector_whose_own_entry_is_not_difsect_is_marked_and_recorded() {
+        // FAT sectors 1..=3 are named by the header; sector 0 is the one
+        // declared DIFAT sector, whose entries are all unused. Its own FAT
+        // entry is left FREESECT instead of DIFSECT.
+        let (mut image, header) = fat_image(&[1, 2, 3], SECTOR_SIZE_V3);
+        let difat = SECTOR_SIZE_V3;
+        for offset in (difat..difat + SECTOR_SIZE_V3 - 4).step_by(4) {
+            image[offset..offset + 4].copy_from_slice(&FREESECT.to_le_bytes());
+        }
+        image[difat + SECTOR_SIZE_V3 - 4..difat + SECTOR_SIZE_V3]
+            .copy_from_slice(&ENDOFCHAIN.to_le_bytes());
+        let mut file = table_loader(image, SECTOR_SIZE_V3, 4);
+        file.load_fat(&header, 3, 0, 1).unwrap();
+        assert_eq!(file.fat[0], DIFSECT);
+        assert_eq!(file.fat[1..4], [FATSECT; 3]);
+        assert_eq!(
+            file.tolerance.defects(),
+            [crate::ToleratedDefect {
+                defect: AllocationDefect::TableSectorMarker.into(),
+                context: 0,
+            }]
+        );
+        assert_eq!(file.sector_roles[0], PhysicalSectorRole::Difat);
+    }
+
+    #[test]
     fn batched_fat_reads_keep_typed_errors_and_their_order() {
         // A FAT sector that starts at or past the end of the file keeps its
         // own error, and the sectors before it are still read first.
