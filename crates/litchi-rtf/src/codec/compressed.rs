@@ -9,6 +9,12 @@
 //! where file size reduction is important.
 
 use zerocopy::{FromBytes, IntoBytes};
+
+/// The `resource` of the [`crate::Error::LimitExceeded`] a compressed-RTF
+/// frame reports when it exceeds the caller's [`CompressionLimits`] or
+/// [`DecompressionLimits`] output bound, the one caller-configurable bound
+/// that error reports.
+pub const COMPRESSED_OUTPUT_RESOURCE: &str = "compressed RTF output";
 use zerocopy_derive::{
     FromBytes as DeriveFromBytes, Immutable, IntoBytes as DeriveIntoBytes, KnownLayout,
 };
@@ -86,7 +92,7 @@ fn extend_bytes(
         .ok_or_else(|| codec_invariant("compressed RTF frame size overflow"))?;
     if frame_size > limits.max_output_bytes {
         return Err(crate::Error::LimitExceeded {
-            resource: "compressed RTF output",
+            resource: COMPRESSED_OUTPUT_RESOURCE,
             observed: frame_size,
             limit: limits.max_output_bytes,
         });
@@ -868,7 +874,7 @@ fn build_frame(
     })?;
     if total_size > limits.max_output_bytes {
         return Err(crate::Error::LimitExceeded {
-            resource: "compressed RTF output",
+            resource: COMPRESSED_OUTPUT_RESOURCE,
             observed: total_size,
             limit: limits.max_output_bytes,
         });
@@ -1241,7 +1247,7 @@ mod tests {
         assert!(matches!(
             compress(SPEC_RAW, false, one_under),
             Err(crate::Error::LimitExceeded {
-                resource: "compressed RTF output",
+                resource: COMPRESSED_OUTPUT_RESOURCE,
                 observed,
                 limit,
             }) if observed == encoded.len() && limit == encoded.len() - 1

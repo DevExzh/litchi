@@ -2,8 +2,8 @@
 
 use super::super::Limits;
 use super::super::codec::{
-    CLX, PLCFBTE_CHPX, PLCFFLD_MOM, align512, append_table_block, corrupted, object_preview_sprms,
-    object_separator_sprms, parse_bte, serialize_clx, serialize_fields,
+    CLX, PLCFBTE_CHPX, PLCFBTE_PAPX, PLCFFLD_MOM, align512, append_table_block, corrupted,
+    object_preview_sprms, object_separator_sprms, parse_bte, serialize_clx, serialize_fields,
 };
 use super::super::model::Editor;
 use super::super::storage::{OBJECT_POOL, add_wrapped_storage, discover_targets};
@@ -110,6 +110,53 @@ impl Editor {
         }
         append_table_block(&mut self.word, &mut self.table, PLCFBTE_CHPX, &plc)?;
         Ok(())
+    }
+
+    /// Give the object field written at `text_fc..byte_end` the PAPX of the
+    /// paragraph whose mark is at `mark_fc`, in one FKP page appended after
+    /// the existing ones, which keep their bytes. Word writes PAPX entries
+    /// over every text FC, and LibreOffice drops paragraph and list
+    /// properties of later paragraphs when a piece's FC has none.
+    pub(in crate::embedded_object) fn append_object_papx(
+        &mut self,
+        mark_fc: u32,
+        text_fc: u32,
+        byte_end: u32,
+    ) -> Result<()> {
+        let Some(page) = crate::tracked_revision::appended_text_papx_page(
+            &self.word,
+            &self.table,
+            mark_fc,
+            text_fc,
+            byte_end,
+        )?
+        else {
+            return Ok(());
+        };
+        let (mut fc, mut page_numbers) = parse_bte(&self.word, &self.table, PLCFBTE_PAPX)?;
+        if fc.last().is_some_and(|last| *last > text_fc) {
+            return Err(corrupted(
+                "new object FC overlaps the existing PAPX bin table",
+            ));
+        }
+        let page_offset = align512(self.word.len())?;
+        self.word.resize(page_offset, 0);
+        self.word.extend_from_slice(&page);
+        let page_number =
+            u32::try_from(page_offset / 512).map_err(|_| corrupted("FKP page exceeds u32"))?;
+        if fc.is_empty() {
+            fc.push(text_fc);
+        }
+        fc.push(byte_end);
+        page_numbers.push(page_number);
+        let mut plc = Vec::new();
+        for value in fc {
+            plc.extend_from_slice(&value.to_le_bytes());
+        }
+        for value in page_numbers {
+            plc.extend_from_slice(&value.to_le_bytes());
+        }
+        append_table_block(&mut self.word, &mut self.table, PLCFBTE_PAPX, &plc)
     }
 
     pub(in crate::embedded_object) fn append_table_replacements(&mut self) -> Result<()> {

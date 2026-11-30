@@ -151,3 +151,98 @@ fn never_writes_the_replacement_into_a_tracked_insertion() {
         litchi_rtf::edit::RefusalKind::UnsupportedContent
     );
 }
+
+#[test]
+fn skips_runs_a_hidden_style_hides() {
+    // The character style sets `\v`: the replacement goes to the next run.
+    let source = br"{\rtf1{\stylesheet{\s0 Normal;}{\*\cs10\additive\v HiddenStyle;}}\pard{\cs10 styled}Visible\par \pard Next\par}";
+    let edited = replace_first(source, "New text").unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1{\stylesheet{\s0 Normal;}{\*\cs10\additive\v HiddenStyle;}}\pard{\cs10 }New text\par \pard Next\par}"
+    );
+
+    // A paragraph style that sets `\v` leaves no visible place.
+    let source =
+        br"{\rtf1{\stylesheet{\s0 Normal;}{\s1\v Hidden;}}\pard\s1 styled\par \pard\s0 Next\par}";
+    let error = replace_first(source, "New text").err().unwrap();
+    let litchi_rtf::edit::Error::Refused(refusal) = error else {
+        panic!("expected a refusal, got {error:?}");
+    };
+    assert_eq!(
+        refusal.kind(),
+        litchi_rtf::edit::RefusalKind::UnsupportedContent
+    );
+}
+
+#[test]
+fn checks_the_default_paragraph_style() {
+    // A paragraph that names no `\sN` uses style 0, explicit (`\s0`) or
+    // implicit (a stylesheet entry without `\s`). When it sets `\v`, no
+    // visible place remains.
+    for source in [
+        br"{\rtf1{\stylesheet{\s0\v Normal;}{\s1 Body;}}\pard\plain styled\par \pard\plain\s1 Second\par}"
+            .as_slice(),
+        br"{\rtf1{\stylesheet{\v Normal;}{\s1 Body;}}\pard\plain styled\par \pard\plain\s1 Second\par}"
+            .as_slice(),
+    ] {
+        let error = replace_first(source, "New text").err().unwrap();
+        let litchi_rtf::edit::Error::Refused(refusal) = error else {
+            panic!("expected a refusal, got {error:?}");
+        };
+        assert_eq!(
+            refusal.kind(),
+            litchi_rtf::edit::RefusalKind::UnsupportedContent
+        );
+    }
+
+    // A visible default style keeps the edit.
+    let source = br"{\rtf1{\stylesheet{\s0 Normal;}{\s1 Body;}}\pard\plain styled\par \pard\plain\s1 Second\par}";
+    let edited = replace_first(source, "New text").unwrap();
+    assert_eq!(paragraphs(&edited), ["New text", "Second"]);
+}
+
+/// Documents whose paragraphs all read alike once took the whole-body
+/// rewrite, which kept no hidden check; each of these hides the edited
+/// paragraph and is refused.
+#[test]
+fn uniform_bodies_with_hidden_formatting_are_refused() {
+    for source in [
+        br"{\rtf1{\stylesheet{\v Normal;}}\pard\plain styled\par \pard\plain Second\par}".as_slice(),
+        br"{\rtf1{\stylesheet{\s0\v Normal;}{\s2\sbasedon0 Body;}}\pard\plain\s2 styled\par \pard\plain\s2 Second\par}".as_slice(),
+        br"{\rtf1{\stylesheet{\s0\v Normal;}{\s2\sbasedon0 Body;}{\s3\sbasedon2 Inner;}}\pard\plain\s3 styled\par \pard\plain\s3 Second\par}".as_slice(),
+        br"{\rtf1{\stylesheet{\v Normal;}{\s2\sbasedon0 Body;}}\pard\plain\s2 styled\par \pard\plain\s2 Second\par}".as_slice(),
+        br"{\rtf1{\stylesheet{\s0 Normal;}{\s1\v Hidden;}}\pard\plain\s1 styled\par \pard\plain\s1 Second\par}".as_slice(),
+        br"{\rtf1{\stylesheet{\s0 Normal;}{\*\cs10\additive\v Hidden;}}\pard\plain\cs10 styled\par \pard\plain\cs10 Second\par}".as_slice(),
+        br"{\rtf1\pard\plain\v styled\par \pard\plain\v Second\par}".as_slice(),
+        br"{\rtf1\v styled\par Second\par}".as_slice(),
+        // The second paragraph's `\v0` must not be dropped either.
+        br"{\rtf1{\stylesheet{\s0 Normal;}{\s1\v Hidden;}}\pard\plain\s1 styled\par \pard\plain\s1\v0 Second\par}".as_slice(),
+        br"{\rtf1{\stylesheet{\s0\v Normal;}}\pard\plain styled\par \pard\plain\v0 Second\par}".as_slice(),
+    ] {
+        let error = replace_first(source, "New text").err().unwrap_or_else(|| {
+            panic!("accepted {}", String::from_utf8_lossy(source))
+        });
+        let litchi_rtf::edit::Error::Refused(refusal) = error else {
+            panic!("expected a refusal, got {error:?}");
+        };
+        assert_eq!(
+            refusal.kind(),
+            litchi_rtf::edit::RefusalKind::UnsupportedContent,
+            "{}",
+            String::from_utf8_lossy(source)
+        );
+    }
+}
+
+#[test]
+fn untouched_paragraphs_keep_their_overrides() {
+    // A `\b0` that undoes a bold style is invisible to the read model; the
+    // untouched paragraph keeps its bytes.
+    let source = br"{\rtf1{\stylesheet{\s0 Normal;}{\s1\b Bold;}}\pard\plain\s1 one\par \pard\plain\s1\b0 two\par}";
+    let edited = replace_first(source, "New text").unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1{\stylesheet{\s0 Normal;}{\s1\b Bold;}}\pard\plain\s1 New text\par \pard\plain\s1\b0 two\par}"
+    );
+}

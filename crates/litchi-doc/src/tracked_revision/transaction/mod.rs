@@ -34,7 +34,7 @@ pub enum Error {
 }
 
 /// The refusal for a tracked text edit the editor cannot carry through.
-const UNMODELED_TRACKED_TEXT_REFUSAL: litchi_core::edit::Refusal = litchi_core::edit::Refusal::new(
+const UNSHIFTABLE_CP_TABLE_REFUSAL: litchi_core::edit::Refusal = litchi_core::edit::Refusal::new(
     litchi_core::edit::RefusalKind::UnsupportedContent,
     "tracked text edit",
     "the document has a CP-indexed table whose positions the editor cannot shift",
@@ -43,11 +43,11 @@ const UNMODELED_TRACKED_TEXT_REFUSAL: litchi_core::edit::Refusal = litchi_core::
 /// The transaction error for a failed editor operation: an edit refused for
 /// a table it cannot shift is a refusal, everything else invalid.
 fn editor_error(error: PackageError) -> Error {
-    match &error {
-        PackageError::Corrupted(message) if message == super::codec::UNMODELED_TRACKED_TEXT => {
-            Error::Refused(UNMODELED_TRACKED_TEXT_REFUSAL)
-        },
-        _ => Error::Invalid(error),
+    match error {
+        PackageError::UnsupportedStructure(
+            crate::package::UnsupportedStructure::UnshiftableCpTable,
+        ) => Error::Refused(UNSHIFTABLE_CP_TABLE_REFUSAL),
+        error => Error::Invalid(error),
     }
 }
 

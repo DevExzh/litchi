@@ -1138,3 +1138,24 @@ fn snapshot_rejects_a_field_whose_objectpool_owner_was_removed() {
 
     assert!(Snapshot::open(orphaned, Limits::default()).is_err());
 }
+
+/// The object field the writer appends after the final paragraph mark gets
+/// PAPX FKP coverage with that paragraph's properties, so every main-story
+/// piece is covered, as Word writes it.
+#[test]
+fn an_added_object_field_is_covered_by_the_final_paragraphs_papx() {
+    let ole = crate::writer::ole_metadata::generate_ole_stream();
+    let comp_obj = crate::writer::ole_metadata::generate_compobj_stream();
+    let mut editor = super::Editor::open(base_doc(), Limits::default()).unwrap();
+    editor
+        .add(super::WriteOptions::new(
+            77,
+            object_cfb(&comp_obj, &ole, &[0x00, 0x92, 0x03, 0x00, 0x00, 0x00], &[]),
+            picture_data(77),
+        ))
+        .unwrap();
+    let output = editor.finish().unwrap();
+    let revision =
+        crate::tracked_revision::RevisionEditor::open(output, Limits::default()).unwrap();
+    assert_eq!(revision.papx_coverage_gaps().unwrap().0, 0);
+}

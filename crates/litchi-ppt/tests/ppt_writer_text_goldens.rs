@@ -283,51 +283,53 @@ fn harness_payload_heavy() -> Vec<u8> {
 
 #[test]
 fn fresh_ppt_writer_text_paths_match_the_pinned_goldens() {
+    // The digests include the unused directory entries, whose sibling and
+    // child IDs fresh output writes as NOSTREAM.
     let fixtures: [(&str, fn() -> Vec<u8>, &str); 9] = [
         (
             "ascii_text_boxes",
             ascii_text_boxes,
-            "b8594f277e5dc452854ea6e590ba547a2da09b47b5bf2253b4d5e544a47c85c9",
+            "25cfe67be4c4ff0937d623fda60066a45e3b57720196e9aedf06621406257a0c",
         ),
         (
             "unicode_text_boxes",
             unicode_text_boxes,
-            "76bd44773c77483a790fd5a262d594d464fdbb8fb4c9a5a51b46533ece3178e8",
+            "4e87e948fa1b144bc4bfad4d12d22bd20bf7e17a67e667ce08f9fd0c1c497680",
         ),
         (
             "text_interactions",
             text_interactions,
-            "50926d62d243b1a5b703899cd0005f03e941168931fa8d4e685dd9de7a04a776",
+            "d07f956642bcc18128e4fdeb4a0d9136d0f5281616fa9c6d961f66b75b4c474d",
         ),
         (
             "mixed_slide_children",
             mixed_slide_children,
-            "00e8a760394682eb6fc24c8d44ddc20654f8c0ebb04ad4414a8a473d9561a1af",
+            "8a67234eee3889d441ffe6cf3dc9cad16f466b8efbf70eb2e2bcc65f1ea760c3",
         ),
         (
             "saved_with_notes",
             saved_with_notes,
-            "474cedf8347135a9b6b948ecbb24dab5385fdf68bcb3c4ba7a6bc8a676e2e034",
+            "cfa52d313c6895c80f4ef0c064b0d7e3093c41422a608447818131558c3e3276",
         ),
         (
             "harness_tiny",
             harness_tiny,
-            "e233c6b63928578c2429178c3ac8589b32d73d44df9953ac18c9d27f6968d8b4",
+            "5dde585f0a9023d7402d8a37264741a52a5fe6c912457744c4cab7ac9bab99c0",
         ),
         (
             "harness_large",
             harness_large,
-            "229052cd918c0e5b7ef44070bafe20833531eee119b5943b18499503e225ff52",
+            "361b7d5bf5bc3c7232683d922164021d1fee3024c9fb70d821183e115e15dfed",
         ),
         (
             "harness_payload_heavy",
             harness_payload_heavy,
-            "51686d86b2ca22c444c382565d065be7d92aecd9b6f7fdfb8597a2593d155ffb",
+            "c98a2587229a950b8c734e601ebacb5bd3afac0e10e6946408b43803c9398370",
         ),
         (
             "empty_presentation",
             || written(Builder::new()),
-            "42248efbfd7169bb976fc1a31ef163bde3239fe4348913f8dfcd77e8f30317b0",
+            "5f8c961405701870e0128edeb76c6a0b7324a7b2af1fecb2f4cb3af221014675",
         ),
     ];
     let mut mismatches = Vec::new();

@@ -392,6 +392,15 @@ impl ShapeResult<'_> {
 /// Upper bound for one inert shape-hyperlink string, in bytes.
 pub const MAX_SHAPE_HYPERLINK_BYTES: usize = 65_536;
 
+/// Most whitespace bytes a `{\*\hsv ...}` theme-colour group may hold.
+///
+/// A fixed reader bound; no open option raises it.
+pub const MAX_HSV_WHITESPACE_BYTES: usize = 4_096;
+
+/// The `resource` of the [`crate::Error::LimitExceeded`] reported when a
+/// `{\*\hsv ...}` group exceeds [`MAX_HSV_WHITESPACE_BYTES`].
+pub const HSV_WHITESPACE_RESOURCE: &str = "RTF hsv whitespace bytes";
+
 /// Inert hyperlink metadata from the `\hl` group of a shape property.
 ///
 /// The RTF specification ("Hyperlink Property for Shapes") defines the

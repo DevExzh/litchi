@@ -518,13 +518,11 @@ impl Paragraph {
 /// The body facade's error for a failed editor open: a piece table with
 /// property modifiers is a refusal, everything else invalid input.
 fn editor_open_error(error: PackageError) -> Error {
-    match &error {
-        PackageError::Corrupted(message)
-            if message == crate::tracked_revision::PROPERTY_MODIFIER_PIECES =>
-        {
-            Error::Refused(Refusal::PropertyModifiers)
-        },
-        _ => Error::Invalid(error),
+    match error {
+        PackageError::UnsupportedStructure(
+            crate::package::UnsupportedStructure::PropertyModifiers,
+        ) => Error::Refused(Refusal::PropertyModifiers),
+        error => Error::Invalid(error),
     }
 }
 
@@ -8594,6 +8592,11 @@ mod tests {
             edit.apply_picture_transfer(&plan)
                 .expect("install picture graph");
             let commit = edit.commit().expect("picture commit and full reopen");
+            // The installed marker takes the PAPX of its paragraph.
+            let installed =
+                RevisionEditor::open(commit.package().bytes().to_vec(), Limits::default())
+                    .expect("installed picture editor");
+            assert_eq!(installed.papx_coverage_gaps().unwrap(), (0, 0));
             let marker = if floating { '\u{0008}' } else { '\u{0001}' };
             assert_eq!(
                 commit.package().paragraphs(Projection::All).unwrap()[0].text(),
@@ -8630,6 +8633,11 @@ mod tests {
                 durable_restored.paragraphs(Projection::All).unwrap()[0].text(),
                 "placeholder"
             );
+            // The restored text takes the PAPX of its paragraph too.
+            let restored =
+                RevisionEditor::open(durable_restored.bytes().to_vec(), Limits::default())
+                    .expect("restored picture editor");
+            assert_eq!(restored.papx_coverage_gaps().unwrap(), (0, 0));
             let mut restored_package =
                 crate::raw::Reader::from_reader(Cursor::new(durable_restored.finish()))
                     .expect("durable inverse CFB");
