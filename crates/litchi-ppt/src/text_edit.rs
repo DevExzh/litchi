@@ -1,19 +1,17 @@
 //! Source-checked, lossless edits of text already owned by a PPT shape.
 //!
-//! Length-changing replacement is supported when the selected text body is a
-//! `TextHeaderAtom` and one `TextCharsAtom` or `TextBytesAtom` followed by at
-//! most one each of:
-//!
-//! - a `StyleTextPropAtom` with one paragraph run and one character run
-//!   (optionally plus a one-character run for the paragraph mark);
-//! - a `TextSpecialInfoAtom` with one run, or one text run plus a mark run;
-//! - a `TextRulerAtom`, which holds no character position.
-//!
-//! The coverage counts are then updated with the text atom and every owning
-//! container length. `[MS-PPT]` associates other formatting, interaction,
-//! bookmark, metacharacter, and multi-run special-information records with
-//! UTF-16 positions; their presence remains a typed dependency-closure
-//! refusal for a changed length (same-length replacement stays available).
+//! A replacement is read as the minimal edit of the text: its common prefix
+//! and suffix are unchanged and only the span between them is replaced. A
+//! changed length remaps the records that annotate the body by character
+//! position (`StyleTextPropAtom`, `TextSpecialInfoAtom`,
+//! `MasterTextPropAtom`, interaction and bookmark ranges, metacharacter
+//! fields): runs keep their exact exceptions, the replacement takes the
+//! formatting of the run where the span starts, and every later position
+//! moves by the length difference. A range or field the span would cut or
+//! remove is a typed refusal naming its record, as is a repeated, unknown or
+//! unreadable annotation record. A replacement a `TextBytesAtom` cannot hold
+//! is written as a `TextCharsAtom`; an empty text body gains a text atom,
+//! and a text box or `AutoShape` without one gains a `ClientTextbox`.
 //!
 //! The text of a title or body placeholder that `PowerPoint` keeps in the
 //! slide list (its `ClientTextbox` holds only an `OutlineTextRefAtom`, MS-PPT
@@ -139,8 +137,10 @@ pub enum Refusal {
     /// The replacement cannot be represented by the original text atom's
     /// encoding while preserving its byte length.
     IncompatibleEncoding,
-    /// The replacement changes UTF-16 position counts and would invalidate
-    /// formatting, interaction, or special-information ranges.
+    /// The replacement changes UTF-16 position counts and the text body
+    /// holds a record whose relationship to the text is not modeled: a
+    /// repeated or unknown annotation record, or a body that does not open
+    /// with its header and text atom.
     DependencyClosure,
     /// The source-backed splice contract cannot change the encoded text-atom
     /// length. The ordinary editor remains available for its narrower
