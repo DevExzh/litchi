@@ -292,6 +292,47 @@ pub(super) struct DirectoryMetadata {
 ///
 /// Provides methods to create and modify OLE2 structured storage files.
 /// All operations are buffered in memory until `save()` is called.
+///
+/// # Directory fields: fresh files, derived files and added entries
+///
+/// [MS-CFB] 2.6.1 requires several directory fields to be zero: the root
+/// creation time; a stream's CLSID, state bits and FILETIMEs; a storage's
+/// starting sector and size. Which values the writer publishes depends on
+/// where the file comes from:
+///
+/// - **A fresh file** (no source adopted) follows the specification. Every
+///   entry starts with the all-zero fields, streams have no CLSID API,
+///   storages are always written with a zero start and size, and the unused
+///   entries that pad the directory carry `NOSTREAM` sibling and child IDs
+///   (MS-CFB 2.6.3). Only an explicit source-replay setter can place a
+///   nonzero MUST-zero value: [`Self::set_root_creation_time_from_source`]
+///   and every stream metadata setter ([`Self::set_stream_metadata`],
+///   [`Self::set_stream_state_bits`], [`Self::set_stream_creation_time`],
+///   [`Self::set_stream_modified_time`], [`Self::create_stream_with_metadata`]
+///   and [`Self::create_stream_shared_with_metadata`]). Fresh builders do not
+///   call them.
+/// - **A file derived from a source** ([`Self::adopt_source_layout`]) keeps
+///   the source's directory identity: the root CLSID, state bits and
+///   FILETIMEs (a nonzero root creation time included), and each storage's
+///   CLSID, state bits and FILETIMEs, under a reused layout and in a
+///   from-scratch serialization alike. Stream state bits and FILETIMEs
+///   survive only under a reused layout, which keeps the source's directory
+///   image; a from-scratch serialization writes them as zero unless the
+///   caller replays them.
+/// - **An entry added to a derived file** that has no source counterpart at
+///   the same path, or that was deleted (or moved away) and created again,
+///   adopts nothing and follows the specification like an entry of a fresh
+///   file, under a reused layout and in a from-scratch serialization alike:
+///   a reused directory image is patched or declined so it never publishes
+///   the old entry's CLSID, state bits or FILETIMEs for the new one.
+///
+/// A value the caller sets takes precedence entry by entry: a CLSID set for
+/// the root or a storage (an all-zero clear included), metadata set for one
+/// storage or stream, or one root field set through its setter replaces the
+/// adopted value of that entry or field only. Every other entry keeps its
+/// adopted identity. A per-field storage or stream setter starts from the
+/// entry's adopted values, so the fields it does not name keep the source's.
+/// Moving a storage carries its adopted and set values to the new path.
 pub struct OleWriter {
     /// Sector size (512 or 4096 bytes)
     sector_size: usize,
@@ -317,30 +358,49 @@ pub struct OleWriter {
     source_layout: Option<Box<SourceLayout>>,
     /// What the most recent serialization did with that layout.
     last_sector_layout: Option<SectorLayoutReport>,
-    /// Non-default state and FILETIME values assigned to storages.
+    /// State and FILETIME values the caller assigned to storages, zeroes
+    /// included: an entry here overrides adoption for that storage.
     storage_metadata: HashMap<Vec<String>, DirectoryMetadata>,
-    /// Raw state and FILETIME fields retained for streams from a lossless
-    /// source edit. Fresh streams omit this entry and serialize all zeroes.
+    /// State and FILETIME values the caller assigned to streams, zeroes
+    /// included. A stream without an entry serializes all zeroes from
+    /// scratch and keeps the source's values under a reused layout.
     stream_metadata: HashMap<Vec<String>, DirectoryMetadata>,
-    /// Whether the caller supplied any directory state or FILETIME value.
-    ///
-    /// Supplied metadata makes the writer's model authoritative for every
-    /// entry, as the from-scratch serializer publishes it: an entry without a
-    /// supplied value is written with the all-zero default. A reused source
-    /// layout carries the source's directory values instead, so it is
-    /// declined whenever they differ from this model. A caller that supplies
-    /// none keeps the source's values under a reused layout.
-    directory_metadata_supplied: bool,
+    /// Which root fields the caller set; each one set overrides the adopted
+    /// value of that field only.
+    root_metadata_set: RootMetadataSet,
     /// The adopted source's root state bits and FILETIMEs.
     ///
-    /// Like every adopted value they only stand in for metadata the caller
-    /// does not supply: a from-scratch serialization publishes them while
-    /// [`Self::directory_metadata_supplied`] is false, which keeps the
-    /// source's directory identity when its layout cannot be reused.
+    /// Like every adopted value they only stand in for fields the caller does
+    /// not set: a from-scratch serialization publishes each unset root field
+    /// from here, which keeps the source's directory identity when its layout
+    /// cannot be reused.
     adopted_root_metadata: Option<DirectoryMetadata>,
     /// The adopted source's non-default storage state bits and FILETIMEs,
-    /// published under the same rule as [`Self::adopted_root_metadata`].
+    /// published for every storage without an entry in
+    /// [`Self::storage_metadata`].
     adopted_storage_metadata: HashMap<Vec<String>, DirectoryMetadata>,
+    /// The adopted source's nonzero stream state bits and FILETIMEs.
+    ///
+    /// They are never published on their own, because [MS-CFB] 2.6.1 makes
+    /// them zero for a stream; they only seed the per-field stream setters,
+    /// so setting one field keeps the source's other two.
+    adopted_stream_metadata: HashMap<Vec<String>, DirectoryMetadata>,
+    /// Storage paths whose entry was deleted (or moved away) after the source
+    /// was adopted. A storage created there again is a new entry: it adopts
+    /// nothing, and a reused layout must not publish the source entry's
+    /// CLSID, state bits or FILETIMEs for it.
+    deleted_storage_paths: HashSet<Vec<String>>,
+    /// Stream paths deleted (or moved away) after the source was adopted,
+    /// under the same rule as [`Self::deleted_storage_paths`].
+    deleted_stream_paths: HashSet<Vec<String>>,
+}
+
+/// The root directory fields a caller set explicitly.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct RootMetadataSet {
+    state_bits: bool,
+    creation_time: bool,
+    modified_time: bool,
 }
 
 impl OleWriter {
@@ -391,9 +451,12 @@ impl OleWriter {
             last_sector_layout: None,
             storage_metadata: HashMap::new(),
             stream_metadata: HashMap::new(),
-            directory_metadata_supplied: false,
+            root_metadata_set: RootMetadataSet::default(),
             adopted_root_metadata: None,
             adopted_storage_metadata: HashMap::new(),
+            adopted_stream_metadata: HashMap::new(),
+            deleted_storage_paths: HashSet::new(),
+            deleted_stream_paths: HashSet::new(),
         };
 
         // Initialize with root entry
@@ -457,9 +520,10 @@ impl OleWriter {
     /// Any source the parser opens, including one that needed read repairs
     /// and therefore lends no layout, lends its directory identity: the root
     /// and storage CLSIDs, and the root and storage state bits and FILETIMEs.
-    /// A from-scratch serialization publishes them for every root and storage
-    /// the writer still holds, unless the caller sets a CLSID or supplies any
-    /// directory metadata, which then stays authoritative.
+    /// A from-scratch serialization publishes them for every root field and
+    /// storage the writer still holds. A value the caller sets replaces the
+    /// adopted one for that entry only (for the root, that field only); see
+    /// the [`OleWriter`] documentation for the full precedence.
     ///
     /// # Errors
     ///
@@ -473,6 +537,9 @@ impl OleWriter {
         self.source_layout = None;
         self.adopted_root_metadata = None;
         self.adopted_storage_metadata.clear();
+        self.adopted_stream_metadata.clear();
+        self.deleted_storage_paths.clear();
+        self.deleted_stream_paths.clear();
         let ole = match OleFile::open(Cursor::new(source), limits) {
             Ok(ole) => ole,
             Err(error @ OleError::Allocation { .. }) => return Err(error),
@@ -530,6 +597,10 @@ impl OleWriter {
                     .insert(storage.path, storage.metadata);
             }
         }
+        self.adopted_stream_metadata
+            .try_reserve(identity.streams.len())
+            .map_err(|source| OleError::allocation("source stream metadata table", source))?;
+        self.adopted_stream_metadata.extend(identity.streams);
         Ok(())
     }
 
@@ -590,21 +661,31 @@ impl OleWriter {
         for (path, class_id) in &self.storage_clsids {
             storage_class_ids.insert(path.clone(), *class_id);
         }
+        // A storage created again at a deleted path has no CLSID; the
+        // reused directory image must not keep the source entry's.
+        for path in &self.deleted_storage_paths {
+            if storages.contains(path) {
+                storage_class_ids.entry(path.clone()).or_insert([0; 16]);
+            }
+        }
         let root_class_id = self
             .root_clsid_set
             .then(|| self.entries.first().map_or([0u8; 16], |entry| entry.clsid));
-        let directory_metadata = self.directory_metadata_supplied.then(|| ModelMetadata {
-            root: self
-                .entries
-                .first()
-                .map_or_else(DirectoryMetadata::default, |root| DirectoryMetadata {
-                    state_bits: root.state_bits,
-                    creation_time: root.creation_time,
-                    modified_time: root.modified_time,
-                }),
+        let set = self.root_metadata_set;
+        let root = self.entries.first();
+        let directory_metadata = ModelMetadata {
+            root_state_bits: root.filter(|_| set.state_bits).map(|root| root.state_bits),
+            root_creation_time: root
+                .filter(|_| set.creation_time)
+                .map(|root| root.creation_time),
+            root_modified_time: root
+                .filter(|_| set.modified_time)
+                .map(|root| root.modified_time),
             storages: &self.storage_metadata,
             streams: &self.stream_metadata,
-        });
+            fresh_storages: &self.deleted_storage_paths,
+            fresh_streams: &self.deleted_stream_paths,
+        };
         plan_reuse(
             source,
             &ModelInputs {
@@ -653,7 +734,7 @@ impl OleWriter {
         if let Some(root) = self.entries.first_mut() {
             root.state_bits = state_bits;
         }
-        self.directory_metadata_supplied = true;
+        self.root_metadata_set.state_bits = true;
     }
 
     /// Sets the root storage's raw modification FILETIME.
@@ -661,7 +742,7 @@ impl OleWriter {
         if let Some(root) = self.entries.first_mut() {
             root.modified_time = modified_time;
         }
-        self.directory_metadata_supplied = true;
+        self.root_metadata_set.modified_time = true;
     }
 
     /// Sets the root storage's creation FILETIME for a fresh artifact.
@@ -682,7 +763,7 @@ impl OleWriter {
         if let Some(root) = self.entries.first_mut() {
             root.creation_time = 0;
         }
-        self.directory_metadata_supplied = true;
+        self.root_metadata_set.creation_time = true;
         Ok(())
     }
 
@@ -696,7 +777,7 @@ impl OleWriter {
         if let Some(root) = self.entries.first_mut() {
             root.creation_time = creation_time;
         }
-        self.directory_metadata_supplied = true;
+        self.root_metadata_set.creation_time = true;
     }
 
     /// Create a new stream at the specified path
@@ -797,8 +878,8 @@ impl OleWriter {
     /// path is admitted and the metadata is attached in one operation, so a
     /// caller replaying a package does not perform a second metadata lookup or
     /// canonicalization pass after creating each stream. It retains the exact
-    /// path matching behavior of [`Self::create_stream`]. Zero values are
-    /// deterministic and omit the metadata side table.
+    /// path matching behavior of [`Self::create_stream`]. The values, zeroes
+    /// included, are authoritative for this stream.
     ///
     /// # Errors
     ///
@@ -879,39 +960,26 @@ impl OleWriter {
             .iter()
             .position(|(candidate, _)| candidate == &owned_path)
         {
-            if metadata != DirectoryMetadata::default()
-                && !self.stream_metadata.contains_key(&owned_path)
-            {
-                self.stream_metadata
-                    .try_reserve(1)
-                    .map_err(|source| OleError::allocation("stream metadata table", source))?;
-            }
+            reserve_hash_map_entry(
+                &mut self.stream_metadata,
+                &owned_path,
+                1,
+                "stream metadata table",
+            )?;
             self.streams[position].1 = data;
-            if metadata == DirectoryMetadata::default() {
-                self.stream_metadata.remove(&owned_path);
-            } else {
-                self.stream_metadata.insert(owned_path, metadata);
-            }
-            self.directory_metadata_supplied = true;
+            self.stream_metadata.insert(owned_path, metadata);
             return Ok(());
         }
 
         self.streams
             .try_reserve(1)
             .map_err(|source| OleError::allocation("stream table", source))?;
-        let metadata_path = if metadata == DirectoryMetadata::default() {
-            None
-        } else {
-            self.stream_metadata
-                .try_reserve(1)
-                .map_err(|source| OleError::allocation("stream metadata table", source))?;
-            Some(try_clone_path(&owned_path, "stream metadata path")?)
-        };
+        self.stream_metadata
+            .try_reserve(1)
+            .map_err(|source| OleError::allocation("stream metadata table", source))?;
+        let metadata_path = try_clone_path(&owned_path, "stream metadata path")?;
         self.streams.push((owned_path, data));
-        if let Some(metadata_path) = metadata_path {
-            self.stream_metadata.insert(metadata_path, metadata);
-        }
-        self.directory_metadata_supplied = true;
+        self.stream_metadata.insert(metadata_path, metadata);
         Ok(())
     }
 
@@ -987,8 +1055,16 @@ impl OleWriter {
         let owned_path = own_path(path, "stream path", "stream path component")?;
 
         if let Some(pos) = self.streams.iter().position(|(p, _)| p == &owned_path) {
+            reserve_hash_set_entry(
+                &mut self.deleted_stream_paths,
+                &owned_path,
+                1,
+                "deleted stream paths",
+            )?;
             self.streams.remove(pos);
             self.stream_metadata.remove(&owned_path);
+            self.adopted_stream_metadata.remove(&owned_path);
+            self.deleted_stream_paths.insert(owned_path);
             Ok(())
         } else {
             Err(OleError::StreamNotFound)
@@ -1079,18 +1155,13 @@ impl OleWriter {
             creation_time,
             modified_time,
         };
-        if metadata == DirectoryMetadata::default() {
-            self.storage_metadata.remove(&owned_path);
-        } else {
-            reserve_hash_map_entry(
-                &mut self.storage_metadata,
-                &owned_path,
-                1,
-                "storage metadata table",
-            )?;
-            self.storage_metadata.insert(owned_path, metadata);
-        }
-        self.directory_metadata_supplied = true;
+        reserve_hash_map_entry(
+            &mut self.storage_metadata,
+            &owned_path,
+            1,
+            "storage metadata table",
+        )?;
+        self.storage_metadata.insert(owned_path, metadata);
         Ok(())
     }
 
@@ -1157,18 +1228,13 @@ impl OleWriter {
             creation_time,
             modified_time,
         };
-        if metadata == DirectoryMetadata::default() {
-            self.stream_metadata.remove(&owned_path);
-        } else {
-            reserve_hash_map_entry(
-                &mut self.stream_metadata,
-                &owned_path,
-                1,
-                "stream metadata table",
-            )?;
-            self.stream_metadata.insert(owned_path, metadata);
-        }
-        self.directory_metadata_supplied = true;
+        reserve_hash_map_entry(
+            &mut self.stream_metadata,
+            &owned_path,
+            1,
+            "stream metadata table",
+        )?;
+        self.stream_metadata.insert(owned_path, metadata);
         Ok(())
     }
 
@@ -1223,6 +1289,7 @@ impl OleWriter {
         Ok(self
             .stream_metadata
             .get(&owned_path)
+            .or_else(|| self.adopted_stream_metadata.get(&owned_path))
             .copied()
             .unwrap_or_default())
     }
@@ -1237,6 +1304,7 @@ impl OleWriter {
         Ok(self
             .storage_metadata
             .get(&owned_path)
+            .or_else(|| self.adopted_storage_metadata.get(&owned_path))
             .copied()
             .unwrap_or_default())
     }
@@ -1273,6 +1341,28 @@ impl OleWriter {
         if !self.storages.contains(&owned_path) {
             return Err(OleError::InvalidFormat("Storage not found".to_string()));
         }
+        // Remember every storage and stream the deletion removes, so one
+        // created at the same path again is a new entry.
+        let deleted_storages: Vec<Vec<String>> = self
+            .effective_storages()
+            .into_iter()
+            .filter(|candidate| candidate.starts_with(owned_path.as_slice()))
+            .collect();
+        let mut deleted_streams = Vec::new();
+        for (candidate, _) in &self.streams {
+            if candidate.starts_with(owned_path.as_slice()) {
+                deleted_streams
+                    .try_reserve(1)
+                    .map_err(|source| OleError::allocation("deleted stream paths", source))?;
+                deleted_streams.push(try_clone_path(candidate, "deleted stream path")?);
+            }
+        }
+        self.deleted_storage_paths
+            .try_reserve(deleted_storages.len())
+            .map_err(|source| OleError::allocation("deleted storage paths", source))?;
+        self.deleted_stream_paths
+            .try_reserve(deleted_streams.len())
+            .map_err(|source| OleError::allocation("deleted stream paths", source))?;
 
         self.streams
             .retain(|(candidate, _)| !candidate.starts_with(owned_path.as_slice()));
@@ -1286,6 +1376,10 @@ impl OleWriter {
             .retain(|candidate, _| !candidate.starts_with(owned_path.as_slice()));
         self.stream_metadata
             .retain(|candidate, _| !candidate.starts_with(owned_path.as_slice()));
+        self.adopted_stream_metadata
+            .retain(|candidate, _| !candidate.starts_with(owned_path.as_slice()));
+        self.deleted_storage_paths.extend(deleted_storages);
+        self.deleted_stream_paths.extend(deleted_streams);
 
         Ok(())
     }
@@ -1553,6 +1647,67 @@ impl OleWriter {
             }
         }
 
+        let mut adopted_stream_moves = Vec::new();
+        adopted_stream_moves
+            .try_reserve_exact(stream_descendants)
+            .map_err(|error| OleError::allocation("adopted stream metadata move plan", error))?;
+        for path_move in &stream_moves {
+            if let Some(metadata) = self.adopted_stream_metadata.get(&path_move.old) {
+                adopted_stream_moves.push(MetadataPathMove {
+                    old: try_clone_path(&path_move.old, "adopted stream metadata source path")?,
+                    new: try_clone_path(
+                        &path_move.new,
+                        "adopted stream metadata destination path",
+                    )?,
+                    metadata: *metadata,
+                });
+            }
+        }
+
+        // The paths the move vacates become deleted entries: one created
+        // there again adopts nothing. Implied ancestors of moved streams are
+        // vacated too. The destinations carry their entries' identity.
+        let mut vacated_storages = Vec::new();
+        for path_move in &storage_moves {
+            vacated_storages
+                .try_reserve(1)
+                .map_err(|error| OleError::allocation("vacated storage paths", error))?;
+            vacated_storages.push(try_clone_path(&path_move.old, "vacated storage path")?);
+        }
+        let mut vacated_streams = Vec::new();
+        vacated_streams
+            .try_reserve_exact(stream_moves.len())
+            .map_err(|error| OleError::allocation("vacated stream paths", error))?;
+        for path_move in &stream_moves {
+            vacated_streams.push(try_clone_path(&path_move.old, "vacated stream path")?);
+            for length in source.len()..path_move.old.len() {
+                vacated_storages
+                    .try_reserve(1)
+                    .map_err(|error| OleError::allocation("vacated storage paths", error))?;
+                vacated_storages.push(try_clone_path(
+                    &path_move.old[..length],
+                    "vacated storage path",
+                )?);
+            }
+        }
+        let mut destinations = Vec::new();
+        destinations
+            .try_reserve_exact(storage_moves.len() + stream_moves.len())
+            .map_err(|error| OleError::allocation("move destination paths", error))?;
+        for path in storage_moves
+            .iter()
+            .map(|path_move| &path_move.new)
+            .chain(stream_moves.iter().map(|path_move| &path_move.new))
+        {
+            destinations.push(try_clone_path(path, "move destination path")?);
+        }
+        self.deleted_storage_paths
+            .try_reserve(vacated_storages.len())
+            .map_err(|error| OleError::allocation("deleted storage paths", error))?;
+        self.deleted_stream_paths
+            .try_reserve(vacated_streams.len())
+            .map_err(|error| OleError::allocation("deleted stream paths", error))?;
+
         // Build the complete post-move path index before changing any table.
         // The canonical keys use the exact MS-CFB sibling comparison rule.
         let mut occupied = HashSet::new();
@@ -1639,6 +1794,22 @@ impl OleWriter {
                 .stream_metadata
                 .insert(path_move.new, path_move.metadata);
             debug_assert!(replaced.is_none());
+        }
+        for path_move in &adopted_stream_moves {
+            let removed = self.adopted_stream_metadata.remove(&path_move.old);
+            debug_assert_eq!(removed, Some(path_move.metadata));
+        }
+        for path_move in adopted_stream_moves {
+            let replaced = self
+                .adopted_stream_metadata
+                .insert(path_move.new, path_move.metadata);
+            debug_assert!(replaced.is_none());
+        }
+        self.deleted_storage_paths.extend(vacated_storages);
+        self.deleted_stream_paths.extend(vacated_streams);
+        for path in &destinations {
+            self.deleted_storage_paths.remove(path);
+            self.deleted_stream_paths.remove(path);
         }
 
         Ok(())
@@ -1776,14 +1947,27 @@ impl OleWriter {
             directory.set_root_clsid(self.entries[0].clsid);
         }
         if let Some(root) = self.entries.first() {
-            let root_metadata = self
-                .adopted_root_metadata
-                .filter(|_| !self.directory_metadata_supplied)
-                .unwrap_or(DirectoryMetadata {
-                    state_bits: root.state_bits,
-                    creation_time: root.creation_time,
-                    modified_time: root.modified_time,
-                });
+            // Each root field the caller set wins; every other field keeps the
+            // adopted source's value, or the zero default without a source.
+            let set = self.root_metadata_set;
+            let adopted = self.adopted_root_metadata.unwrap_or_default();
+            let root_metadata = DirectoryMetadata {
+                state_bits: if set.state_bits {
+                    root.state_bits
+                } else {
+                    adopted.state_bits
+                },
+                creation_time: if set.creation_time {
+                    root.creation_time
+                } else {
+                    adopted.creation_time
+                },
+                modified_time: if set.modified_time {
+                    root.modified_time
+                } else {
+                    adopted.modified_time
+                },
+            };
             directory.set_root_state_bits(root_metadata.state_bits);
             // `OleWriter` can replay a captured source root explicitly. The
             // ordinary public setter only admits zero, while this publication
@@ -1874,8 +2058,10 @@ impl OleWriter {
                 metadata.modified_time,
             )?;
         }
-        if !self.directory_metadata_supplied {
-            for (storage_path, metadata) in &self.adopted_storage_metadata {
+        // A storage the caller gave metadata keeps it; every other storage
+        // keeps the adopted source's values.
+        for (storage_path, metadata) in &self.adopted_storage_metadata {
+            if !self.storage_metadata.contains_key(storage_path) {
                 if effective_storages.contains(storage_path) {
                     directory.set_storage_metadata(
                         storage_path,
@@ -1888,7 +2074,8 @@ impl OleWriter {
         }
 
         // Generate directory stream
-        let dir_stream = directory.generate_directory_stream()?;
+        let mut dir_stream = directory.generate_directory_stream()?;
+        DirectoryBuilder::pad_with_unused_entries(&mut dir_stream, self.sector_size)?;
         validate_stream_size(self.sector_size, dir_stream.len(), "directory stream")?;
         let dir_sector_count =
             sector_count(dir_stream.len(), self.sector_size, "directory stream")?;
