@@ -197,8 +197,6 @@ mod embedded_equation_tests {
     }
 }
 
-use crate::package::Error as PackageError;
-use crate::parts::fib::WORD_97_NFIB;
 use crate::raw::Reader;
 use crate::{Builder, Image, ImageError};
 use std::io::Cursor;
@@ -287,24 +285,19 @@ fn test_image_data_with_invalid_offset() {
 
 /// Word 6.0 and Word 95 keep the structures MS-DOC places in a table
 /// stream inside `WordDocument`, so they have no `0Table`/`1Table`. The
-/// reader used to report a bare "Stream not found: 0Table", which told the
-/// caller nothing; it must name the format generation instead. Apache POI
-/// reaches the same diagnosis at the same point.
+/// reader opens them through the Word 6 FIB instead of looking for one.
 #[test]
-fn word_6_documents_report_their_version_not_a_missing_stream() {
+fn word_6_documents_read_without_a_table_stream() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data/ole/doc/word6-no-table-stream.doc");
     let mut package = Reader::open(&path).expect("the CFB container opens");
 
-    match package.document() {
-        Err(PackageError::UnsupportedVersion { nfib, name }) => {
-            assert!(
-                nfib < WORD_97_NFIB,
-                "expected a pre-Word-97 nFib, got {nfib:#06x}"
-            );
-            assert!(name.contains("Word 6"), "unexpected version name: {name}");
-        },
-        Err(other) => panic!("expected an UnsupportedVersion error, got {other:?}"),
-        Ok(_) => panic!("expected a Word 6.0 document to be rejected"),
-    }
+    let document = package.document().expect("a Word 6.0 document reads");
+    assert_eq!(document.word_version(), Some(crate::word6::Version::Word6));
+    assert!(
+        document
+            .text()
+            .unwrap()
+            .contains("The quick brown fox jumps over the lazy dog")
+    );
 }

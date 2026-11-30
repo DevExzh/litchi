@@ -1012,6 +1012,7 @@ impl Package {
     /// bytes through the existing body-text owner. Dropping the returned edit
     /// discards those deferred or staged changes.
     pub fn edit(&self) -> Result<Edit<'static>> {
+        self.refuse_read_only()?;
         Edit::from_package_with_options(self.clone(), self.retained_edit_options())
     }
 
@@ -1044,11 +1045,13 @@ impl Package {
 
     /// Start a primary transaction under one explicit edit profile.
     pub fn edit_with_options(&self, options: EditOptions) -> Result<Edit<'static>> {
+        self.refuse_read_only()?;
         Edit::from_package_with_options(self.clone(), self.constrained_edit_options(options))
     }
 
     /// Apply a canonical exact-source patch without mutating this package.
     pub fn apply(&self, patch: &Patch) -> Result<Commit> {
+        self.refuse_read_only()?;
         let bytes = self.to_bytes().map_err(Error::Package)?;
         let profile = self.edit_profile.clone().unwrap_or_else(|| {
             let mut profile = EditProfile::from_patch(&patch.inner);

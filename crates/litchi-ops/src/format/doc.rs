@@ -138,8 +138,36 @@ impl Doc {
     /// Check retained-source freshness for a mutation that may still prove an
     /// exact signed no-op. A changed native result is rejected at publish,
     /// after the editor establishes whether the request changed bytes.
+    ///
+    /// Every edit entry point starts here, so a Word 6.0/95 document refuses
+    /// its edits here as well.
     pub(crate) fn check_source_for_write(&self) -> Result<()> {
+        self.refuse_word6("editing")?;
         self.check_source()
+    }
+
+    /// The Word 6.0/95 release that wrote the document, or `None` for a
+    /// Word 97 or later document.
+    pub(crate) fn word_version(&self) -> Option<litchi_doc::word6::Version> {
+        self.0.reader.word_version()
+    }
+
+    /// Refuse `action` on a Word 6.0/95 document, which is read-only: the
+    /// reader presents it through the Word 97 model, but no writer produces
+    /// the older format. A save that publishes the untouched source is
+    /// allowed; every change and every rewrite is refused.
+    pub(crate) fn refuse_word6(&self, action: &str) -> Result<()> {
+        let Some(version) = self.word_version() else {
+            return Ok(());
+        };
+        Err(crate::Error::new(
+            crate::Code::UnsupportedCapability,
+            format!("{version} documents are read-only: {action} is not supported"),
+        )
+        .with_format(FileFormat::Doc)
+        .with_suggestion(
+            "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",
+        ))
     }
 
     /// Whether two handles point at the same retained source snapshot.  Byte
@@ -356,6 +384,7 @@ impl Doc {
         )
     )]
     pub(crate) fn body_text_editor(&self) -> Result<Option<SourcePackage>> {
+        self.refuse_word6("editing")?;
         if self.0.signature() == Signature::Signed {
             return Err(signature::refusal(FileFormat::Doc));
         }
@@ -374,6 +403,7 @@ impl Doc {
 
     /// Return the retained native owner under the explicit signature disposition.
     pub(crate) fn editable_package(&self) -> Result<Option<litchi_doc::Package>> {
+        self.refuse_word6("editing")?;
         self.check_source()?;
         if self.0.signature() == Signature::Signed {
             return Err(signature::refusal(FileFormat::Doc));
@@ -455,6 +485,9 @@ impl Doc {
 
     /// Publish the exact compound source, preserving signatures until an
     /// explicitly authorized unsigned handle is written.
+    ///
+    /// A Word 6.0/95 document publishes its untouched source too; removing
+    /// its signature would rewrite the container, so that is refused.
     pub(crate) fn write_to<W: Write>(&self, sink: &mut W) -> Result<u64> {
         let DocSource::Retained(package) = &self.0.source else {
             return Err(crate::Error::new(
@@ -464,6 +497,7 @@ impl Doc {
             .with_format(FileFormat::Doc));
         };
         if self.0.signature() == Signature::RemovalAuthorized {
+            self.refuse_word6("removing the signature")?;
             let bytes = signature::unsign_compound_file(
                 package.to_bytes()?,
                 litchi_sign::cfb::Format::Doc,
@@ -486,6 +520,7 @@ impl Doc {
             .with_format(FileFormat::Doc));
         };
         if self.0.signature() == Signature::RemovalAuthorized {
+            self.refuse_word6("removing the signature")?;
             return signature::unsign_compound_file(
                 package.to_bytes()?,
                 litchi_sign::cfb::Format::Doc,

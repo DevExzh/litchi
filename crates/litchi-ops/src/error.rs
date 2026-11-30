@@ -1840,7 +1840,13 @@ impl Classify for litchi_doc::Error {
                 Class::suggest(Code::InvalidArgument, WRONG_PASSWORD_SUGGESTION)
             },
             Self::UnsupportedEncryption(_) => Class::of(Code::UnsupportedCapability),
-            Self::UnsupportedVersion { .. } => Class::of(Code::UnsupportedFormat),
+            Self::UnsupportedVersion { .. } | Self::UnsupportedLegacyDocument { .. } => {
+                Class::of(Code::UnsupportedFormat)
+            },
+            Self::ReadOnly(_) => Class::suggest(
+                Code::UnsupportedCapability,
+                "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",
+            ),
             // A well-formed structure the DOC editor does not carry through
             // an edit; the leaf error's message names it.
             Self::UnsupportedStructure(_) => Class::of(Code::UnsupportedCapability),

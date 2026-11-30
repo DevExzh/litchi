@@ -202,7 +202,7 @@ pub mod doc {
         extract_drawing_shapes, extract_shape_text, extract_shapes, footnote, header_footer,
         hyperlink, image, leniency, ole_controls, package, paragraph, parts, raw, revision,
         route_slip, section, shape, source_backed, spaces, sprm, sprm_operations, table,
-        tracked_revision, user_defined_hyperlinks, vba, vba_signature, writer,
+        tracked_revision, user_defined_hyperlinks, vba, vba_signature, word6, writer,
     };
 }
 

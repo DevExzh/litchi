@@ -164,6 +164,15 @@ impl File {
             }
             .into());
         }
+        // A Word 6.0/95 source converts to DOCX only: any other target would
+        // re-serialize it as a DOC or another format the refusal does not
+        // cover.
+        #[cfg(feature = "doc")]
+        if let Self::Doc(handle) = self
+            && target != FileFormat::Docx
+        {
+            handle.refuse_word6(&format!("converting to {target:?}"))?;
+        }
         let input = snapshot_bytes(self, options)?;
         // The snapshot sink owns the shared input-byte charge.  The direct
         // converter keeps its public accounting contract, so this operation

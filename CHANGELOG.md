@@ -24,6 +24,15 @@ The format is based on [Keep a Changelog], and this project adheres to
   `Error::UnsupportedEncryption(EncryptionKind::LegacyXor)`, and Excel 4.0
   workbooks, chart and macro sheets and Excel 2.x/3.0 files with
   `Error::UnsupportedBiffVersion`.
+- Word 6.0 and Word 95 `.doc` documents open through `litchi_doc::Package` and
+  `litchi::open` and read like any DOC (text, paragraphs, runs, styles, tables,
+  sections, headers, notes, comments, fields, metafile pictures), with
+  `Document::word_version`, `Document::word6_omissions` and
+  `Defect::Word6` report entries. They are read-only: the unified API returns
+  `unsupported_capability` for an edit, a save writes the original bytes
+  unchanged, and `File::export` converts them to DOCX; a `litchi_doc` edit
+  returns the new `Error::ReadOnly`. Far East and 16-bit-character Word 6.0/95
+  documents are refused with the new `Error::UnsupportedLegacyDocument`.
 - `litchi_ppt::powerpoint95::Presentation` reads PowerPoint 95 presentations:
   the version, the slides in order with their title, body and text-box text
   and their notes, and the document properties. `File` opens them read-only
@@ -128,6 +137,9 @@ The format is based on [Keep a Changelog], and this project adheres to
   note reads without an author and converts to XLSX with an empty author.
 - The XLS workbook writer leaves out `OBJPROTECT` for a protected sheet whose
   objects are not protected, so the written workbook reopens.
+- `litchi_doc::Error::UnsupportedVersion`, now raised only for Word 1.x/2.x
+  and pre-release FIBs, says which releases are read instead of "predate the
+  Word 97 binary format".
 - `OleWriter` directory metadata set for one entry (or one root field) now
   replaces the value adopted from a source for that entry only; every other
   entry keeps its adopted class ID, state bits and timestamps.
