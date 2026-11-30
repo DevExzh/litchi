@@ -1,12 +1,13 @@
 //! Directory identity of an adopted source: the class IDs, state bits and
-//! FILETIMEs of its root and storages.
+//! FILETIMEs of its root and storages, and its streams' state bits and
+//! FILETIMEs.
 //!
 //! Layout reuse is refused for a source that opened through read repairs,
 //! but its directory identity is still exactly known. Capturing it from the
 //! opened file lets a writer that only reproduces the source's streams and
 //! storages keep that identity in a from-scratch serialization.
 
-use super::super::consts::STGTY_STORAGE;
+use super::super::consts::{STGTY_STORAGE, STGTY_STREAM};
 use super::super::file::{OleError, OleFile};
 use super::core::DirectoryMetadata;
 use std::io::{Read, Seek};
@@ -18,11 +19,13 @@ pub(super) struct StorageIdentity {
     pub(super) metadata: DirectoryMetadata,
 }
 
-/// The root's and every storage's identity, storages parents first.
+/// The root's and every storage's identity, storages parents first, and
+/// every stream's nonzero state bits and FILETIMEs.
 pub(super) struct SourceIdentity {
     pub(super) root_class_id: [u8; 16],
     pub(super) root: DirectoryMetadata,
     pub(super) storages: Vec<StorageIdentity>,
+    pub(super) streams: Vec<(Vec<String>, DirectoryMetadata)>,
 }
 
 impl SourceIdentity {
@@ -45,6 +48,7 @@ impl SourceIdentity {
                 modified_time: root.modified_time,
             },
             storages: Vec::new(),
+            streams: Vec::new(),
         };
         // Breadth first, bounded by the directory's own entry count: each
         // entry is listed under exactly one parent in a validated file.
@@ -54,6 +58,25 @@ impl SourceIdentity {
         loop {
             let refs: Vec<&str> = parent.iter().map(String::as_str).collect();
             for entry in ole.list_directory_entries(&refs)? {
+                if entry.entry_type == STGTY_STREAM {
+                    let metadata = DirectoryMetadata {
+                        state_bits: entry.state_bits,
+                        creation_time: entry.creation_time,
+                        modified_time: entry.modified_time,
+                    };
+                    if metadata != DirectoryMetadata::default() {
+                        let mut path = Vec::new();
+                        path.try_reserve_exact(parent.len() + 1)
+                            .map_err(|source| OleError::allocation("source stream path", source))?;
+                        path.extend(parent.iter().cloned());
+                        path.push(entry.name.clone());
+                        identity.streams.try_reserve(1).map_err(|source| {
+                            OleError::allocation("source stream identities", source)
+                        })?;
+                        identity.streams.push((path, metadata));
+                    }
+                    continue;
+                }
                 if entry.entry_type != STGTY_STORAGE {
                     continue;
                 }
