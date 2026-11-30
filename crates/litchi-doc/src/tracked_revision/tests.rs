@@ -954,3 +954,48 @@ fn text_inserted_before_a_section_mark_takes_its_own_paragraphs_papx() {
     assert_eq!(after.papx_and_end_at(page_break + 3).unwrap().0, page);
     assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0));
 }
+
+/// Run insertions (a hyperlink field and an equation object) give the text
+/// they write the PAPX of the paragraph they join.
+#[test]
+fn inserted_runs_are_covered_by_their_paragraphs_papx() {
+    use litchi_core::Position;
+
+    let mut writer = Builder::new();
+    writer.add_paragraph("First paragraph").unwrap();
+    writer.add_paragraph("Second paragraph").unwrap();
+    let mut output = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut output).unwrap();
+    let source = crate::Package::from_bytes(&output.into_inner()).unwrap();
+
+    let mut edit = source.edit().unwrap();
+    edit.insert_hyperlink(
+        Position::new(1),
+        3,
+        &crate::body_text::HyperlinkInsert {
+            instruction: r#"HYPERLINK "http://example.com/""#.to_string(),
+            text: "link".to_string(),
+        },
+    )
+    .unwrap();
+    let bytes = edit.commit().unwrap().package().to_bytes().unwrap();
+    let after = RevisionEditor::open(bytes, Limits::default()).unwrap();
+    assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0));
+
+    #[cfg(feature = "equation")]
+    {
+        let (content, _) = crate::EquationContent::from_latex(
+            "x^2",
+            &litchi_equation::MtefTarget::MathType,
+            12.0,
+            &litchi_equation::Limits::DEFAULT,
+        )
+        .unwrap();
+        let mut edit = source.edit().unwrap();
+        edit.insert_equation(Position::new(0), 5, crate::EquationKind::MathType, &content)
+            .unwrap();
+        let bytes = edit.commit().unwrap().package().to_bytes().unwrap();
+        let after = RevisionEditor::open(bytes, Limits::default()).unwrap();
+        assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0));
+    }
+}
