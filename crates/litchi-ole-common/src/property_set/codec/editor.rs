@@ -318,6 +318,11 @@ mod tests {
     use super::*;
 
     const STORAGE_MODIFIED: u64 = 0x01D0_0000_0000_0001;
+    /// `Word.Document.8`, `{00020906-0000-0000-C000-000000000046}`.
+    const WORD_DOCUMENT_8: [u8; 16] = [
+        0x06, 0x09, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x46,
+    ];
 
     /// A Word-like source with an empty root storage, an embedded object
     /// that holds an empty nested storage, and a large host stream.
@@ -326,6 +331,7 @@ mod tests {
             .to_bytes()
             .unwrap();
         let mut writer = OleWriter::new();
+        writer.set_root_clsid(WORD_DOCUMENT_8);
         writer
             .create_stream(&["WordDocument"], &[0x5A; 8192])
             .unwrap();
@@ -407,5 +413,72 @@ mod tests {
                 .start_sector
         };
         assert_eq!(host(&after), host(&before));
+    }
+
+    /// The byte offset of the directory entry named `name`.
+    fn entry_offset(bytes: &[u8], name: &str) -> usize {
+        let mut encoded: Vec<u8> = name.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        encoded.extend([0, 0]);
+        let length = u16::try_from(encoded.len()).unwrap().to_le_bytes();
+        (512..bytes.len() - 128)
+            .step_by(128)
+            .find(|&offset| {
+                bytes[offset..].starts_with(&encoded) && bytes[offset + 64..offset + 66] == length
+            })
+            .unwrap()
+    }
+
+    /// A stream CLSID left by the producer makes the source unusable for
+    /// layout reuse, but the title edit still keeps the root and storage
+    /// class IDs and the storage FILETIMEs, and publishes the stream's CLSID
+    /// as all zeroes.
+    #[test]
+    fn a_title_edit_of_a_source_with_stream_class_id_residue_keeps_directory_identity() {
+        let mut source = source_with_empty_storages();
+        let host = entry_offset(&source, "WordDocument");
+        source[host + 80..host + 96].fill(0xA5);
+        let mut editor = Edit::new(source.clone(), OleFileLimits::default()).unwrap();
+        editor
+            .update(Binding::SummaryInformation, |section| {
+                Ok(section.add(2, Value::Lpstr("Edited title".into()))?)
+            })
+            .unwrap();
+        let edited = editor.finish().unwrap();
+
+        let mut before = OleFile::open(Cursor::new(source), OleFileLimits::default()).unwrap();
+        let mut after = OleFile::open(Cursor::new(edited), OleFileLimits::default()).unwrap();
+        assert!(
+            after.tolerance_report().is_clean(),
+            "{:?}",
+            after.tolerance_report().defects()
+        );
+        assert_eq!(
+            after.root_entry().unwrap().clsid,
+            "00020906-0000-0000-C000-000000000046"
+        );
+        let roots = after.list_directory_entries(&[]).unwrap();
+        let pool = roots
+            .iter()
+            .find(|entry| entry.name == "ObjectPool")
+            .unwrap();
+        assert_eq!(
+            (pool.creation_time, pool.modified_time),
+            (STORAGE_MODIFIED, STORAGE_MODIFIED)
+        );
+        let host = roots
+            .iter()
+            .find(|entry| entry.name == "WordDocument")
+            .unwrap();
+        assert!(host.clsid.is_empty());
+        let nested = after.list_directory_entries(&["ObjectPool"]).unwrap();
+        assert_eq!(nested[0].clsid, "22222222-2222-2222-2222-222222222222");
+        assert!(after.directory_exists(&["ObjectPool", "_1", "ObjectPool"]));
+        assert!(after.directory_exists(&["Macros"]));
+        for stream in [&["WordDocument"][..], &["ObjectPool", "_1", "WordDocument"]] {
+            assert_eq!(
+                after.open_stream(stream).unwrap(),
+                before.open_stream(stream).unwrap()
+            );
+        }
     }
 }
