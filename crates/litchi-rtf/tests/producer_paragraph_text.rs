@@ -101,3 +101,53 @@ fn refuses_a_protected_document() {
     };
     assert_eq!(refusal.kind(), litchi_rtf::edit::RefusalKind::Protected);
 }
+
+#[test]
+fn takes_the_formatting_of_the_first_visible_run() {
+    // The hidden run keeps nothing; the replacement goes to the first run
+    // the reader shows.
+    let source = br"{\rtf1\pard{\v hidden}Visible {\b bold}\par \pard Next\par}";
+    let edited = replace_first(source, "New text").unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1\pard{\v }New text{\b }\par \pard Next\par}"
+    );
+    assert_eq!(paragraphs(&edited), ["New text", "Next"]);
+}
+
+#[test]
+fn refuses_a_paragraph_without_a_visible_run() {
+    // A hidden run alone leaves the paragraph mark for the replacement.
+    let source = br"{\rtf1\pard{\v hidden}\par \pard Next\par}";
+    let edited = replace_first(source, "New text").unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1\pard{\v }New text\par \pard Next\par}"
+    );
+
+    // Hidden paragraph state leaves no visible place at all.
+    let source = br"{\rtf1\pard\v hidden\par \pard\v0 Next\par}";
+    let error = replace_first(source, "New text").err().unwrap();
+    let litchi_rtf::edit::Error::Refused(refusal) = error else {
+        panic!("expected a refusal, got {error:?}");
+    };
+    assert_eq!(
+        refusal.kind(),
+        litchi_rtf::edit::RefusalKind::UnsupportedContent
+    );
+}
+
+#[test]
+fn never_writes_the_replacement_into_a_tracked_insertion() {
+    // The only other run would leave the tracked insertion without text,
+    // dropping the revision, so the replacement is refused.
+    let source = br"{\rtf1{\*\revtbl{Unknown;}{A;}}\pard{\revised\revauth1\revdttm0 ins}rest {\b b}\par \pard Next\par}";
+    let error = replace_first(source, "New text").err().unwrap();
+    let litchi_rtf::edit::Error::Refused(refusal) = error else {
+        panic!("expected a refusal, got {error:?}");
+    };
+    assert_eq!(
+        refusal.kind(),
+        litchi_rtf::edit::RefusalKind::UnsupportedContent
+    );
+}

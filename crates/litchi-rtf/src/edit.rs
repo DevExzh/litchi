@@ -12226,16 +12226,16 @@ fn ordinary_body_source_span(
             .map(str::to_owned)
             .map_err(|error| Error::Write(error.to_string()))?
     } else {
-        // RTF syntax is ASCII. One placeholder letter per non-ASCII byte
-        // keeps every token span a byte offset into `source`; a Latin-1
-        // view would widen each high byte to two UTF-8 bytes.
+        // RTF syntax is ASCII. One `?` per non-ASCII byte keeps every token
+        // span a byte offset into `source` and cannot join a control word;
+        // a Latin-1 view would widen each high byte to two UTF-8 bytes.
         source
             .iter()
             .map(|byte| {
                 if byte.is_ascii() {
                     char::from(*byte)
                 } else {
-                    'x'
+                    '?'
                 }
             })
             .collect()

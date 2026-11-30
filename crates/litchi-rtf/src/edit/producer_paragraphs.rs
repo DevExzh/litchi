@@ -335,8 +335,9 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
         ));
     }
     // RTF syntax is ASCII: an 8-bit transport is cut on a view whose
-    // non-ASCII bytes are one placeholder letter each, which keeps every
-    // byte offset; the output is spliced from the source bytes.
+    // non-ASCII bytes are one `?` each, which keeps every byte offset and
+    // cannot join a control word; the output is spliced from the source
+    // bytes.
     let view;
     let input = match std::str::from_utf8(source_bytes) {
         Ok(input) => input,
@@ -347,7 +348,7 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
                     if byte.is_ascii() {
                         char::from(*byte)
                     } else {
-                        'x'
+                        '?'
                     }
                 })
                 .collect::<String>();
@@ -371,11 +372,7 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
         .ok_or(Error::Internal("paragraph segment is missing"))?;
     // Control words this reader does not know stay in place: readers ignore
     // them, so they hold no paragraph text.
-    let bytes = replace_segment_text(&source, input, source_bytes, range, after)?;
-    let snapshot =
-        Package::from_bytes_with_options(&bytes, source.options()).map_err(|_error| {
-            Error::unsupported_source("the edited paragraph segment does not parse as RTF")
-        })?;
+    let plan = plan_segment_text(&source, input, source_bytes, range)?;
     let order: Vec<Slot<'_>> = (0..source.paragraph_count())
         .map(|index| {
             if index == position {
@@ -385,18 +382,79 @@ pub(super) fn commit_text(source: Package, operation: &Operation) -> Result<Comm
             }
         })
         .collect();
-    verify(&source, &snapshot, &order, None).map_err(|error| match error {
-        Error::Refused(refusal)
-            if refusal.reason() == "the inserted paragraph does not read back with its text" =>
-        {
-            Error::unsupported_source(
-                "the paragraph's text is held by a field, note or other destination the replacement cannot change",
-            )
-        },
-        error => error,
-    })?;
-    let delta = semantic_changes(std::slice::from_ref(operation), &[]);
-    Ok(Commit::new(source, snapshot, 1, delta))
+    // The replacement takes the formatting of the first text run that
+    // leaves it visible and outside any tracked change; later runs are
+    // tried in turn.
+    let mut refusal = None;
+    for placement in plan.placements.iter().take(MAX_TEXT_PLACEMENTS) {
+        let bytes = build_segment_text(source_bytes, &plan, placement, after);
+        let attempt = Package::from_bytes_with_options(&bytes, source.options())
+            .map_err(|_error| {
+                Error::unsupported_source("the edited paragraph segment does not parse as RTF")
+            })
+            .and_then(|snapshot| {
+                check_replaced_paragraph(&snapshot, position, after)?;
+                verify(&source, &snapshot, &order, None)?;
+                Ok(snapshot)
+            });
+        match attempt {
+            Ok(snapshot) => {
+                let delta = semantic_changes(std::slice::from_ref(operation), &[]);
+                return Ok(Commit::new(source, snapshot, 1, delta));
+            },
+            Err(error) => {
+                refusal.get_or_insert(error);
+            },
+        }
+    }
+    Err(refusal.unwrap_or(Error::unsupported_source(
+        "the paragraph has no visible text or paragraph mark to replace",
+    )))
+}
+
+/// Most text-run placements one paragraph text replacement tries; each costs
+/// one reparse of the candidate.
+const MAX_TEXT_PLACEMENTS: usize = 8;
+
+/// Check that paragraph `position` of `candidate` reads back as `text` in
+/// visible runs that no tracked change covers.
+fn check_replaced_paragraph(candidate: &Package, position: usize, text: &str) -> Result<(), Error> {
+    let mut start = 0usize;
+    let mut replaced = None;
+    for (index, paragraph) in candidate.body().paragraphs().enumerate() {
+        if index == position {
+            replaced = Some(paragraph);
+            break;
+        }
+        start = start.saturating_add(paragraph.len()).saturating_add(1);
+    }
+    let paragraph = replaced.ok_or(Error::unsupported_source(
+        "the spliced paragraph segments do not read back as the expected paragraph count",
+    ))?;
+    if paragraph.to_text() != text {
+        return Err(Error::unsupported_source(
+            "the paragraph's text is held by a field, note or other destination the replacement cannot change",
+        ));
+    }
+    if paragraph
+        .runs()
+        .any(|run| run.format().raw().hidden && !run.text().is_empty())
+    {
+        return Err(Error::unsupported_source(
+            "the paragraph has no visible text run to take the replacement",
+        ));
+    }
+    let end = start.saturating_add(paragraph.len());
+    if candidate
+        .revisions()
+        .iter()
+        .any(|revision| revision.position < end.max(start + 1) && revision.range_end > start)
+    {
+        return Err(Error::unsupported_source(
+            "the paragraph has no text run outside a tracked change to take the replacement",
+        ));
+    }
+    Ok(())
 }
 
 /// The body paragraph whose whole text `span` covers.
@@ -466,38 +524,63 @@ fn holds_visible_content(after: &[u8]) -> bool {
     )
 }
 
-/// Replace the visible text of the paragraph segment `range` with `text`.
+/// Where a paragraph's new text may go, and the text it replaces.
+struct SegmentPlan {
+    /// The visible text tokens and text-producing controls to remove.
+    deletions: Vec<Range<usize>>,
+    /// Candidate insertion points in order: each visible text token, then
+    /// the paragraph mark.
+    placements: Vec<Placement>,
+}
+
+/// One insertion point for a paragraph's new text.
+struct Placement {
+    offset: usize,
+    /// Whether a control word written without its delimiter (`\b0Old`)
+    /// ends right before the point and would read a following digit or
+    /// letter as part of itself.
+    needs_delimiter: bool,
+}
+
+/// Plan the replacement of the visible text of the paragraph segment
+/// `range`.
 ///
 /// `input` is the cut view of `bytes`: the same bytes, or the same length
 /// with non-ASCII bytes replaced.
-fn replace_segment_text(
+fn plan_segment_text(
     source: &Package,
     input: &str,
     bytes: &[u8],
     range: Range<usize>,
-    text: &str,
-) -> Result<Vec<u8>, Error> {
+) -> Result<SegmentPlan, Error> {
     let arena = Bump::new();
     let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
         .for_document(source.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
+    let needs_delimiter = |previous: Option<(usize, &Range<usize>)>| {
+        previous.is_some_and(|(index, span)| {
+            matches!(tokens.get(index), Some(Token::Control(_)))
+                && bytes.get(span.clone()).is_some_and(|raw| {
+                    raw.get(1).is_some_and(u8::is_ascii_alphabetic) && !raw.ends_with(b" ")
+                })
+        })
+    };
     // Per group opened inside the segment: whether it is kept whole.
     let mut kept: Vec<bool> = Vec::new();
     let mut deletions: Vec<Range<usize>> = Vec::new();
-    let mut insertion = None;
+    let mut placements = Vec::new();
     let mut last_par = None;
-    let mut previous: Option<(usize, Range<usize>)> = None;
-    let mut insertion_previous = None;
+    let mut previous: Option<(usize, &Range<usize>)> = None;
     for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
         if span.start < range.start {
-            previous = Some((index, span.clone()));
+            previous = Some((index, span));
             continue;
         }
         if span.end > range.end {
             break;
         }
         let inside_kept = kept.last().copied().unwrap_or(false);
-        match token {
+        let visible = match token {
             Token::OpenBrace => {
                 let after = bytes.get(span.end..).unwrap_or_default();
                 if !inside_kept && holds_visible_content(after) {
@@ -512,61 +595,72 @@ fn replace_segment_text(
                         || trimmed.starts_with(br"\listtext")
                         || trimmed.starts_with(br"\pntext"),
                 );
+                false
             },
             Token::CloseBrace => {
                 kept.pop();
+                false
             },
-            _ if inside_kept => {},
-            Token::Text(value) if value.chars().all(|c| matches!(c, '\r' | '\n')) => {},
-            Token::Text(_) => {
-                if insertion.is_none() {
-                    insertion = Some(span.start);
-                    insertion_previous = previous.clone();
-                }
-                deletions.push(span.clone());
+            _ if inside_kept => false,
+            Token::Text(value) => !value.chars().all(|c| matches!(c, '\r' | '\n')),
+            Token::Control(ControlWord::Par) => {
+                last_par = Some(Placement {
+                    offset: span.start,
+                    needs_delimiter: needs_delimiter(previous),
+                });
+                false
             },
-            Token::Control(ControlWord::Par) => last_par = Some((span.start, previous.clone())),
             // A line break is part of the replaced text.
-            Token::Control(ControlWord::Line) => deletions.push(span.clone()),
-            Token::Control(control)
-                if matches!(control, ControlWord::Unicode(_) | ControlWord::Tab)
-                    || crate::parser::control_symbol_text(control).is_some() =>
-            {
-                if insertion.is_none() {
-                    insertion = Some(span.start);
-                    insertion_previous = previous.clone();
-                }
+            Token::Control(ControlWord::Line) => {
                 deletions.push(span.clone());
+                false
             },
-            Token::Control(_) | Token::Binary(_) => {},
+            Token::Control(control) => {
+                matches!(control, ControlWord::Unicode(_) | ControlWord::Tab)
+                    || crate::parser::control_symbol_text(control).is_some()
+            },
+            Token::Binary(_) => false,
+        };
+        if visible {
+            placements.push(Placement {
+                offset: span.start,
+                needs_delimiter: needs_delimiter(previous),
+            });
+            deletions.push(span.clone());
         }
-        previous = Some((index, span.clone()));
+        previous = Some((index, span));
     }
-    let (insertion, before_insertion) = match insertion {
-        Some(offset) => (offset, insertion_previous),
-        None => {
-            let (offset, before) = last_par.ok_or(Error::unsupported_source(
-                "the paragraph has no visible text or paragraph mark to replace",
-            ))?;
-            (offset, before)
-        },
-    };
+    placements.extend(last_par);
+    if placements.is_empty() {
+        return Err(Error::unsupported_source(
+            "the paragraph has no visible text or paragraph mark to replace",
+        ));
+    }
+    Ok(SegmentPlan {
+        deletions,
+        placements,
+    })
+}
+
+/// The source with the plan's text removed and `text` written at
+/// `placement`.
+fn build_segment_text(
+    bytes: &[u8],
+    plan: &SegmentPlan,
+    placement: &Placement,
+    text: &str,
+) -> Vec<u8> {
     let mut replacement = String::new();
-    // A control word written without its delimiter (`\b0Old`) would read a
-    // following digit or letter as part of itself.
-    if let Some((index, span)) = before_insertion
-        && matches!(tokens.get(index), Some(Token::Control(_)))
-        && bytes.get(span.clone()).is_some_and(|raw| {
-            raw.get(1).is_some_and(u8::is_ascii_alphabetic) && !raw.ends_with(b" ")
-        })
-    {
+    if placement.needs_delimiter {
         replacement.push(' ');
     }
     encode_body_text(text, &mut replacement);
+    let insertion = placement.offset;
     let mut output = Vec::with_capacity(bytes.len().saturating_add(replacement.len()));
     let mut cursor = 0usize;
     let mut inserted = false;
-    for deletion in deletions
+    for deletion in plan
+        .deletions
         .iter()
         .chain(std::iter::once(&(bytes.len()..bytes.len())))
     {
@@ -580,7 +674,7 @@ fn replace_segment_text(
         cursor = deletion.end.max(cursor);
     }
     output.extend_from_slice(bytes.get(cursor..).unwrap_or_default());
-    Ok(output)
+    output
 }
 
 fn check_text(source: &Package, position: usize, text: &str) -> Result<(), Error> {
