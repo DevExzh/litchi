@@ -234,3 +234,32 @@ fn numbering_holding_protection_syntax_is_never_retained() {
         );
     }
 }
+
+#[test]
+fn hsv_whitespace_over_its_limit_is_typed_and_not_retained() {
+    let source = format!(
+        r"{{\rtf1{{\*\shppict{{\pict{{\*\picprop{{\sp{{\sn fillColor}}{{\sv 255}}{{\*\hsv\caccentone\ctint255\cshade255 {}}}}}}}\pngblip 00}}}}Body}}",
+        " ".repeat(4_097)
+    );
+    assert!(matches!(
+        Tree::parse(&source, litchi_rtf::read::OpenOptions::default()),
+        Err(litchi_rtf::Error::LimitExceeded { .. })
+    ));
+}
+
+#[test]
+fn numbering_layout_values_are_a_range_check() {
+    // A starred out-of-range record is retained as inert syntax; an
+    // unstarred one is refused.
+    repair_support::assert_repaired(
+        r"{\rtf1{\*\pn\pnlvlbody\pndec\pnindent20000000}X}",
+        DestinationDefect::UninterpretableDestination,
+    );
+    assert!(
+        Tree::parse(
+            r"{\rtf1{\pn\pnlvlbody\pndec\pnindent20000000}X}",
+            litchi_rtf::read::OpenOptions::default()
+        )
+        .is_err()
+    );
+}

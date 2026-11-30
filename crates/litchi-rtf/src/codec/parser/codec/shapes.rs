@@ -4,6 +4,9 @@ use super::{
     MAX_SHAPES_PER_GROUP, Parser, Token, control_symbol_text, require_parameterless,
 };
 
+/// Most whitespace bytes a `{\*\hsv ...}` theme-colour group may hold.
+const MAX_HSV_WHITESPACE_BYTES: usize = 4_096;
+
 impl<'a> Parser<'a> {
     /// Parse the unique starred root document-background destination.
     pub(super) fn parse_background_destination(
@@ -1209,10 +1212,12 @@ impl<'a> Parser<'a> {
                     if value.bytes().all(|byte| byte.is_ascii_whitespace()) =>
                 {
                     whitespace_bytes = whitespace_bytes.saturating_add(value.len());
-                    if whitespace_bytes > 4_096 {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF hsv whitespace exceeds the safety limit".to_string(),
-                        ));
+                    if whitespace_bytes > MAX_HSV_WHITESPACE_BYTES {
+                        return Err(crate::Error::LimitExceeded {
+                            resource: "RTF hsv whitespace bytes",
+                            observed: whitespace_bytes,
+                            limit: MAX_HSV_WHITESPACE_BYTES,
+                        });
                     }
                     self.pos += 1;
                 },
