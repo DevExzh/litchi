@@ -23,6 +23,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Typed XLSB column spans through `litchi_xlsb::builder::ColumnSpan` and
   `Worksheet::set_column_span` or `set_column_span_with`, including supported
   column default cell styles.
+- `PropertySetReader::metadata_with_report`, `SharedPropertySetReader::metadata_with_report`
+  and `SummaryProperties::tolerance_report` record a metadata stream that is
+  not a readable property set (`StreamDefect::UnreadableSummaryInformation`,
+  `StreamDefect::UnreadableDocumentSummaryInformation`).
 
 - Unified API: `litchi::open`, `open_bytes`, `open_with`, `open_bytes_with`
   and `create` return one `File` for 21 formats (DOC, DOCX, RTF, ODT, OTH,
@@ -142,6 +146,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - Compound files whose final sector is short now open.
+- Setting a DOC, XLS or PPT metadata property no longer fails over unrelated
+  property-set values producers write (thumbnails in other clipboard formats,
+  `VT_LPWSTR` under a byte code page, missing code pages, nonnumeric revision
+  numbers, `TRUE` PIDDSI flags): they are kept as read. All-zero and
+  section-less streams, short section sizes and a PID 0 that is not a
+  dictionary are read and recorded, and an unreadable metadata stream no
+  longer fails a document open.
 - Pictures referenced several times in a DOC file are extracted once.
 - XLSX → XLS conversion retains anonymous comment text and cell coordinates.
   BIFF requires a non-empty author, so it writes one neutral space and reports

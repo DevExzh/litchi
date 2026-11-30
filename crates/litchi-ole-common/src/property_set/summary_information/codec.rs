@@ -99,6 +99,10 @@ impl Snapshot {
     }
 
     /// Returns the optional thumbnail without allocating.
+    ///
+    /// `None` also covers a thumbnail outside the [MS-OSHARED] 2.3.3.1.2
+    /// profile (another clipboard tag or image format, such as a Macintosh
+    /// `PICT`); [`Self::property`] returns its exact `VT_CF` value.
     #[must_use]
     pub fn thumbnail(&self) -> Option<ThumbnailRef<'_>> {
         ThumbnailRef::from_value(self.property(THUMBNAIL)?).ok()

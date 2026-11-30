@@ -162,23 +162,45 @@ fn known_pid_types_and_required_invariants_are_checked() {
     assert_eq!(Version::new(0, 1), None);
     assert!(Version::from_raw(0).is_err());
 
+    // Values outside the typed profile read from a file are preserved, and
+    // an edit of another property keeps them.
     let mut wrong_type = Section::new(DOCUMENT_SUMMARY_INFORMATION_FMTID);
     wrong_type.set_page(CodePage::WINDOWS_1252);
     wrong_type.add(CATEGORY, Value::I4(1)).unwrap();
-    assert!(Snapshot::from_section(&wrong_type).is_err());
+    wrong_type.add(SCALE, Value::Bool(true)).unwrap();
+    let preserved = Snapshot::from_section(&wrong_type).unwrap();
+    let mut transaction = preserved.edit().unwrap();
+    transaction.set_company("Company").unwrap();
+    let commit = transaction.commit().unwrap();
+    assert_eq!(commit.package().property(CATEGORY), Some(&Value::I4(1)));
+    assert_eq!(commit.package().property(SCALE), Some(&Value::Bool(true)));
+
+    // An edit cannot author a TRUE scale.
+    let mut clean = Section::new(DOCUMENT_SUMMARY_INFORMATION_FMTID);
+    clean.set_page(CodePage::WINDOWS_1252);
+    clean.add(SCALE, Value::Bool(false)).unwrap();
+    let clean = Snapshot::from_section(&clean).unwrap();
+    let mut transaction = clean.edit().unwrap();
+    assert!(transaction.set_scale(true).is_err());
+    assert!(!transaction.commit().unwrap().diagnostics().changed());
 
     let mut named = Section::new(DOCUMENT_SUMMARY_INFORMATION_FMTID);
     named.set_page(CodePage::WINDOWS_1252);
     named
         .add_named(2, "Category".into(), Value::Lpstr("x".into()))
         .unwrap();
-    assert!(Snapshot::from_section(&named).is_err());
+    assert!(Snapshot::from_section(&named).is_ok());
+    assert!(validation::validate_section(&named).is_err());
 
     let mut missing_codepage = Section::new(DOCUMENT_SUMMARY_INFORMATION_FMTID);
     missing_codepage
         .add(CATEGORY, Value::Lpstr("x".into()))
         .unwrap();
-    assert!(Snapshot::from_section(&missing_codepage).is_err());
+    let snapshot = Snapshot::from_section(&missing_codepage).unwrap();
+    let mut transaction = snapshot.edit().unwrap();
+    transaction.set_manager("Manager").unwrap();
+    let commit = transaction.commit().unwrap();
+    assert_eq!(commit.package().page(), Some(CodePage::WINDOWS_1252));
 }
 
 #[test]
