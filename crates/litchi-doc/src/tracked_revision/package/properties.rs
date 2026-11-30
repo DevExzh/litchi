@@ -126,7 +126,7 @@ impl RevisionEditor {
         }
         let added =
             u32::try_from(added).map_err(|_error| corrupted("inserted text exceeds u32"))?;
-        let saved_selection = self.prepared_saved_selection_splice(at, at, added)?;
+        let saved_selection = self.saved_selection_splice(at, at, added)?;
         let mut candidate = self.clone();
         let fc = align2(candidate.word.len())?;
         candidate.word.resize(fc, 0);
@@ -198,7 +198,7 @@ impl RevisionEditor {
             return Err(corrupted("deletion would collapse an anchored range"));
         }
         let removed = end - start;
-        let saved_selection = self.prepared_saved_selection_splice(start, end, 0)?;
+        let saved_selection = self.saved_selection_splice(start, end, 0)?;
         let mut candidate = self.clone();
         if let Some(table) = candidate
             .cp_tables

@@ -298,6 +298,17 @@ pub enum AuxiliaryTableDefect {
     /// The style keeps its numeric author index and its author name is left
     /// unresolved.
     RevisionAuthorResolution,
+    /// The saved selection (`Selsf`, FIB index 30) is not a valid selection
+    /// of the main story: its fields break MS-DOC 2.9.244, a CP lies past the
+    /// main story, or the record cannot be located. The document reports no
+    /// saved selection.
+    ///
+    /// The record is a Word UI cache that LibreOffice never reads. Its bytes
+    /// stay as they are on a save and on an edit that keeps the main-story
+    /// length; an edit that moves main-story text writes an insertion point at
+    /// the start of the document in its place, so the saved file carries a
+    /// valid selection.
+    SavedSelection,
 }
 
 impl AuxiliaryTableDefect {
@@ -370,6 +381,9 @@ impl AuxiliaryTableDefect {
             Self::RevisionAuthorResolution => {
                 "left the revision author unresolved; the style keeps its numeric author index"
             },
+            Self::SavedSelection => {
+                "ignored the invalid saved selection; an edit that moves text resets it to the document start"
+            },
         }
     }
 
@@ -402,6 +416,7 @@ impl AuxiliaryTableDefect {
             Self::ListNames => 91,
             Self::ListTemplates => 96,
             Self::Sections => 6,
+            Self::SavedSelection => 30,
         }
     }
 }

@@ -31,8 +31,7 @@ use crate::package::{Error as PackageError, OpenOptions as PackageOpenOptions};
 use crate::parts::dofr::{DofrArray, Patch as DofrPatch};
 use crate::parts::protection::ProtectionPolicy;
 use crate::parts::saved_selection::{
-    Edit as SavedSelectionEdit, FIB_INDEX_WSS, Patch as SavedSelectionPatch, SavedSelection,
-    SavedSelectionSpliceError,
+    Edit as SavedSelectionEdit, Patch as SavedSelectionPatch, SavedSelection,
 };
 use crate::tracked_revision::{
     Limits, ParagraphCopy, Revision, RevisionEditor, RevisionKind, RevisionMetadata,
@@ -2087,15 +2086,10 @@ impl Edit {
                 "Selsf splice length exceeds u32".to_string(),
             ))
         })?;
-        match self.editor.saved_selection_splice(start, end, added) {
-            Ok(Some(_)) | Ok(None) => Ok(()),
-            Err(SavedSelectionSpliceError::Invalid(error)) => Err(Error::Invalid(error)),
-            Err(SavedSelectionSpliceError::Ambiguous) => {
-                Err(Error::Refused(Refusal::PositionDependency {
-                    fib_index: FIB_INDEX_WSS,
-                }))
-            },
-        }
+        self.editor
+            .saved_selection_splice(start, end, added)
+            .map(|_| ())
+            .map_err(Error::Invalid)
     }
 
     /// Exact source bytes retained by this staged edit.
@@ -2269,10 +2263,10 @@ impl Edit {
     }
 
     /// Replaces one checked ordinary paragraph, simple table-cell value, or
-    /// simple field cached result. Main-story targets may change length when
-    /// every `Selsf` CP has a deterministic splice-boundary mapping; a `Selsf`
-    /// CP strictly inside the replaced text is refused. Non-main story
-    /// paragraphs require equal UTF-16 length.
+    /// simple field cached result. Main-story targets may change length; the
+    /// saved selection follows the edit as a cursor does
+    /// ([`SavedSelection::remap_for_splice`]). Non-main story paragraphs
+    /// require equal UTF-16 length.
     pub(crate) fn replace_text(&mut self, target: TextTarget, replacement: &str) -> Result<()> {
         let span = resolve_target(&self.editor, target)?;
         if let Some(dependency) = drawing_dependency(&span.text) {
