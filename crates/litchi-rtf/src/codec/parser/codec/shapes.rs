@@ -4,6 +4,8 @@ use super::{
     MAX_SHAPES_PER_GROUP, Parser, Token, control_symbol_text, require_parameterless,
 };
 
+use crate::shape::{HSV_WHITESPACE_RESOURCE, MAX_HSV_WHITESPACE_BYTES};
+
 impl<'a> Parser<'a> {
     /// Parse the unique starred root document-background destination.
     pub(super) fn parse_background_destination(
@@ -1209,10 +1211,12 @@ impl<'a> Parser<'a> {
                     if value.bytes().all(|byte| byte.is_ascii_whitespace()) =>
                 {
                     whitespace_bytes = whitespace_bytes.saturating_add(value.len());
-                    if whitespace_bytes > 4_096 {
-                        return Err(crate::Error::MalformedDocument(
-                            "RTF hsv whitespace exceeds the safety limit".to_string(),
-                        ));
+                    if whitespace_bytes > MAX_HSV_WHITESPACE_BYTES {
+                        return Err(crate::Error::LimitExceeded {
+                            resource: HSV_WHITESPACE_RESOURCE,
+                            observed: whitespace_bytes,
+                            limit: MAX_HSV_WHITESPACE_BYTES,
+                        });
                     }
                     self.pos += 1;
                 },

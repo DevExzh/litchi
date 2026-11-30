@@ -1319,6 +1319,9 @@ pub enum Error {
 
     /// Replacement text exceeds the source snapshot's retained resource profile.
     InputTooLarge { observed: usize, limit: usize },
+    /// An information-group text member exceeds the bytes a reader decodes
+    /// as one text run.
+    InfoTextTooLarge { observed: usize, limit: usize },
     /// A span has its endpoints in reverse order.
     ReversedSpan { start: usize, end: usize },
     /// A span is outside the semantic body.
@@ -1513,6 +1516,10 @@ impl fmt::Display for Error {
             Self::InputTooLarge { observed, limit } => write!(
                 formatter,
                 "replacement body text exceeds the source limit: observed {observed}, limit {limit}"
+            ),
+            Self::InfoTextTooLarge { observed, limit } => write!(
+                formatter,
+                "RTF info text exceeds the text-run limit: observed {observed} bytes, limit {limit}"
             ),
             Self::ReversedSpan { start, end } => {
                 write!(formatter, "RTF text span {start}..{end} is reversed")
@@ -5175,23 +5182,37 @@ impl Edit {
                     result => result,
                 }
             },
-            // A paragraph text replacement with single-line text that the
-            // plain-body path refuses falls back to splicing the producer
-            // paragraph's text.
+            // A paragraph text replacement with single-line text splices the
+            // producer paragraph's own source segment first, so every other
+            // paragraph keeps its source bytes; the whole-body rewrite is
+            // tried only when that splice does not apply.
             [
                 operation @ Operation::Text {
+                    before,
                     after,
                     raw_structure: None,
                     ..
                 },
-            ] if self.paragraph_batch_len == Some(1) && !after.contains('\n') => {
+            ] if self.paragraph_batch_len == Some(1)
+                && !after.contains('\n')
+                && before != after =>
+            {
                 let operation = operation.clone();
-                let source = self.source.clone();
-                match self.commit_staged() {
-                    Err(Error::Refused(refusal))
-                        if refusal.kind() == RefusalKind::UnsupportedContent =>
+                match producer_paragraphs::commit_text(self.source.clone(), &operation) {
+                    Err(Error::Refused(producer))
+                        if matches!(
+                            producer.kind(),
+                            RefusalKind::UnsupportedContent | RefusalKind::UnsupportedOperation
+                        ) =>
                     {
-                        producer_paragraphs::commit_text(source, &operation)
+                        match self.commit_staged() {
+                            Err(Error::Refused(plain))
+                                if plain.kind() == RefusalKind::UnsupportedContent =>
+                            {
+                                Err(Error::Refused(producer))
+                            },
+                            result => result,
+                        }
                     },
                     result => result,
                 }
@@ -5916,7 +5937,14 @@ impl Edit {
         let span = if let Some(plan) = &layout_source {
             plan.span.clone()
         } else {
-            retained_or_located_body_source_span(&self.source, source_bytes)?
+            let span = retained_or_located_body_source_span(&self.source, source_bytes)?;
+            // A text rewrite writes plain text back. A property rewrite
+            // writes back the formatting the read model holds, which misses
+            // a control that only undoes a style's formatting.
+            if !property_operation || styles_format_characters(&self.source) {
+                ensure_body_span_is_plain_text(&self.source, source_bytes, &span)?;
+            }
+            span
         };
         let replacement_bytes = if layout_operation {
             if replacement != self.source.text()
@@ -5993,6 +6021,22 @@ impl Edit {
         let bytes = splice_body(source_bytes, span, &replacement_bytes, self.source.limits())?;
         let snapshot = Package::from_bytes_with_options(&bytes, self.source.options())?;
         validate_opaque_preservation(&self.source, &snapshot, &self.operations)?;
+        // Replaced text must read visibly: the rewrite keeps the body's
+        // uniform formatting, which a hidden style or `\v` may hide.
+        if replacement != self.source.text()
+            && !self
+                .operations
+                .iter()
+                .any(|operation| matches!(operation, Operation::Hidden { .. }))
+            && snapshot
+                .body()
+                .paragraphs()
+                .any(|paragraph| producer_paragraphs::paragraph_hides_text(&snapshot, paragraph))
+        {
+            return Err(Error::unsupported_source(
+                "the replacement text would be hidden by the body's formatting or style",
+            ));
+        }
         if snapshot.text() != replacement {
             return Err(Error::unsupported_source(
                 "candidate body text did not survive RTF validation",
@@ -12200,6 +12244,77 @@ fn project_base_position_from_changes(
 }
 
 #[inline(never)]
+/// Whether a stylesheet style sets character formatting, so that a body
+/// control can undo it without the read model seeing a difference.
+fn styles_format_characters(source: &Package) -> bool {
+    source
+        .model()
+        .stylesheet()
+        .styles()
+        .iter()
+        .any(|style| style.formatting != crate::types::Formatting::default())
+}
+
+/// Refuse a whole-body rewrite whose source span holds control words other
+/// than the ones the rewrite writes back (paragraph and line breaks, tabs,
+/// Unicode escapes and special characters).
+///
+/// The rewrite re-encodes the body from its text, so any other control in
+/// the span would be dropped. The read model cannot see every such control's
+/// effect: a `\v0`, `\b0` or `\plain` that undoes a style's formatting reads
+/// the same as no control at all, and dropping it changes what Word and
+/// LibreOffice show. Untouched paragraphs must keep their source bytes; the
+/// producer paragraph splice handles such bodies instead.
+fn ensure_body_span_is_plain_text(
+    source: &Package,
+    source_bytes: &[u8],
+    span: &Range<usize>,
+) -> Result<(), Error> {
+    let bytes = source_bytes
+        .get(span.clone())
+        .ok_or(Error::unsupported_source("body source span is invalid"))?;
+    // RTF syntax is ASCII; one `?` per non-ASCII byte keeps the lexing
+    // exact without decoding text.
+    let view: String = bytes
+        .iter()
+        .map(|byte| {
+            if byte.is_ascii() {
+                char::from(*byte)
+            } else {
+                '?'
+            }
+        })
+        .collect();
+    let arena = Bump::new();
+    let mut lexer = crate::lexer::Lexer::new_with_limits(&view, &arena, source.limits())
+        .for_document(source.options().leniency_value());
+    let (tokens, _spans) = lexer.tokenize_with_spans()?;
+    let plain = tokens.iter().all(|token| match token {
+        crate::lexer::Token::Text(_) => true,
+        crate::lexer::Token::Control(control) => {
+            matches!(
+                control,
+                crate::lexer::ControlWord::Par
+                    | crate::lexer::ControlWord::Line
+                    | crate::lexer::ControlWord::Tab
+                    | crate::lexer::ControlWord::Unicode(_)
+                    | crate::lexer::ControlWord::UnicodeSkip(_)
+                    | crate::lexer::ControlWord::Unknown(..)
+            ) || crate::parser::control_symbol_text(control).is_some()
+        },
+        crate::lexer::Token::OpenBrace
+        | crate::lexer::Token::CloseBrace
+        | crate::lexer::Token::Binary(_) => false,
+    });
+    if plain {
+        Ok(())
+    } else {
+        Err(Error::unsupported_source(
+            "the body holds formatting controls a whole-body text rewrite would drop",
+        ))
+    }
+}
+
 fn retained_or_located_body_source_span(
     source: &Package,
     source_bytes: &[u8],

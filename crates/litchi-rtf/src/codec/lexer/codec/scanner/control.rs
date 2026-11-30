@@ -90,8 +90,15 @@ impl<'a> Lexer<'a> {
             // An overflowing `\binN` length always exceeds the binary
             // payload limit; it must never be read as a short payload.
             Some(_) if word == "bin" => {
-                let observed = self
-                    .source_range(start + word.len(), self.pos)?
+                let digits = self.source_range(start + word.len(), self.pos)?;
+                if digits.starts_with('-') {
+                    return Err(crate::Error::MalformedDocument(
+                        "RTF binary length cannot be negative".to_string(),
+                    ));
+                }
+                // A length beyond the address space is reported as the
+                // largest observable byte count.
+                let observed = digits
                     .parse::<u64>()
                     .ok()
                     .and_then(|value| usize::try_from(value).ok())
