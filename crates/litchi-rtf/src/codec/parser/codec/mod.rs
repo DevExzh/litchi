@@ -86,10 +86,7 @@ fn is_retainable_destination(tokens: &[Token<'_>], start: usize) -> bool {
 /// innermost first: a group opening at the failing token, the group that
 /// closed just before it (destination parsers validate after consuming the
 /// closing brace), and then every group still open there.
-pub(crate) fn uninterpretable_group_candidates(
-    tokens: &[Token<'_>],
-    failure: usize,
-) -> Vec<usize> {
+pub(crate) fn uninterpretable_group_candidates(tokens: &[Token<'_>], failure: usize) -> Vec<usize> {
     let end = failure.min(tokens.len());
     let mut open = Vec::new();
     let mut closed_before = None;

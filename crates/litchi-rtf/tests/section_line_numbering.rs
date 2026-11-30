@@ -1,3 +1,5 @@
+mod repair_support;
+
 use litchi_rtf::raw::Tree;
 use litchi_rtf::{
     MAX_SECTION_LINE_INCREMENT, MAX_SECTION_LINE_START, Section, SectionLineNumberRestart,
@@ -139,8 +141,6 @@ fn rejects_out_of_range_values_and_invalid_public_writer_state() {
             r"{{\rtf1\linemod{} X}}",
             u32::from(MAX_SECTION_LINE_INCREMENT) + 1
         ),
-        r"{\rtf1\linex-1 X}".to_string(),
-        r"{\rtf1\linex31681 X}".to_string(),
         r"{\rtf1\linestarts0 X}".to_string(),
         format!(r"{{\rtf1\linestarts{} X}}", MAX_SECTION_LINE_START + 1),
     ] {
@@ -154,4 +154,22 @@ fn rejects_out_of_range_values_and_invalid_public_writer_state() {
     section.properties.line_numbering.increment = Some(0);
     let mut output = Vec::new();
     assert!(Writer::new(&mut output).write_section(&section).is_err());
+}
+
+#[test]
+fn out_of_range_line_number_distance_is_ignored() {
+    use litchi_rtf::leniency::ParameterDefect;
+
+    for (source, defect) in [
+        (
+            r"{\rtf1\linex-1 X}",
+            litchi_rtf::leniency::Defect::from(ParameterDefect::OutOfRangeValue),
+        ),
+        (
+            r"{\rtf1\linex31681 X}",
+            litchi_rtf::leniency::Defect::from(ParameterDefect::OutOfRangeValue),
+        ),
+    ] {
+        repair_support::assert_repaired(source, defect);
+    }
 }

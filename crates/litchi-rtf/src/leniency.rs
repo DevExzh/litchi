@@ -217,7 +217,9 @@ impl ParameterDefect {
             Self::UnsignedParameter => {
                 "read the unsigned 32-bit parameter as the signed value with the same bits"
             },
-            Self::OverflowingParameter => "substituted zero for the parameter that overflows 32 bits",
+            Self::OverflowingParameter => {
+                "substituted zero for the parameter that overflows 32 bits"
+            },
             Self::OutOfRangeValue => {
                 "clamped the out-of-range value to its nearest bound, or ignored it when it has none"
             },

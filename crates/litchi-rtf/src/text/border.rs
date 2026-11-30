@@ -664,11 +664,11 @@ impl TabStops {
     /// table is already full.
     pub fn set(&mut self, tab: TabStop) -> Result<(), TabStop> {
         let len = self.len();
-        if let Some(existing) = self
-            .entries
-            .get_mut(..len)
-            .and_then(|entries| entries.iter_mut().find(|entry| entry.position == tab.position))
-        {
+        if let Some(existing) = self.entries.get_mut(..len).and_then(|entries| {
+            entries
+                .iter_mut()
+                .find(|entry| entry.position == tab.position)
+        }) {
             *existing = tab;
             return Ok(());
         }

@@ -1,3 +1,5 @@
+mod repair_support;
+
 use litchi_rtf::raw::Tree;
 use litchi_rtf::{GeneratedListMarkerKind, write::Writer};
 
@@ -41,7 +43,6 @@ fn rejects_malformed_placement_duplicates_active_content_and_bounds() {
         r"{\rtf1{\*\listtext x}}",
         r"{\rtf1{\header{\listtext x}}Body}",
         r"{\rtf1{\listtext}}",
-        r"{\rtf1{\listtext x}{\listtext y}Body}",
         r"{\rtf1{\listtext\bin2 xx}Body}",
         r"{\rtf1{\listtext{\*\unknown danger}}Body}",
         r"{\rtf1{\listtext{\field danger}}Body}",
@@ -115,4 +116,16 @@ fn parses_modern_and_legacy_bundled_libreoffice_markers() {
     assert!(marker.text.contains("1."));
     assert!(marker.text.ends_with('\t'));
     assert_eq!(marker.position, 1);
+}
+
+#[test]
+fn coincident_list_markers_keep_the_first() {
+    use litchi_rtf::leniency::DestinationDefect;
+
+    for (source, defect) in [(
+        r"{\rtf1{\listtext x}{\listtext y}Body}",
+        litchi_rtf::leniency::Defect::from(DestinationDefect::CoincidentListMarker),
+    )] {
+        repair_support::assert_repaired(source, defect);
+    }
 }

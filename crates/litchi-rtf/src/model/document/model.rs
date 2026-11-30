@@ -611,7 +611,9 @@ impl<'a> Tree<'a> {
             let Some(group) = candidate else {
                 return Err(error);
             };
-            let slot = uninterpretable.binary_search(&group).unwrap_or_else(|slot| slot);
+            let slot = uninterpretable
+                .binary_search(&group)
+                .unwrap_or_else(|slot| slot);
             uninterpretable.insert(slot, group);
             attempts += 1;
         };

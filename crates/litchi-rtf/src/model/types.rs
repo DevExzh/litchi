@@ -2097,7 +2097,7 @@ mod tests {
     #[test]
     fn font_table_insert_rejects_invalid_fonts_atomically() {
         let mut table: FontTable<'_> = FontTable::new();
-        let invalid = Font::new(Cow::Borrowed(""), FontFamily::Nil);
+        let invalid = Font::new(Cow::Owned("x".repeat(4_097)), FontFamily::Nil);
         assert!(table.insert(4, invalid).is_err());
         assert!(table.fonts().is_empty());
         assert!(!table.is_defined(4));

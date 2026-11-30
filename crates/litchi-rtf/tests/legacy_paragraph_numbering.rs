@@ -94,7 +94,6 @@ fn pn_is_inert_and_paragraph_scoped() {
 fn rejects_adversarial_pn_destinations() {
     let malformed = [
         r"{\rtf1\pn\pnlvlbody\pndec X}",
-        r"{\rtf1{\*\pn\pnlvlbody\pndec}X}",
         r"{\rtf1{\pn2\pnlvlbody\pndec}X}",
         r"{\rtf1{\pn\pndec}X}",
         r"{\rtf1{\pn\pnlvl0\pndec}X}",
@@ -120,4 +119,16 @@ fn rejects_adversarial_pn_destinations() {
             "accepted malformed RTF: {source}"
         );
     }
+}
+
+#[test]
+fn reads_the_starred_pn_form_word_writes() {
+    // RTF 1.9.1 spells `<pnprops>` as `{\*\pn ...}`.
+    let document = Tree::parse(
+        r"{\rtf1{\*\pn\pnlvlbody\pndec}X}",
+        litchi_rtf::read::OpenOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(document.legacy_paragraph_numbering_records().len(), 1);
+    assert!(document.tolerance_report().is_clean());
 }

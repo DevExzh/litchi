@@ -92,7 +92,11 @@ impl<'a> Parser<'a> {
     pub(super) fn parse_group(&mut self) -> crate::Result<()> {
         self.expect_token(&Token::OpenBrace)?;
         let group_start = self.pos.saturating_sub(1);
-        if self.uninterpretable_groups.binary_search(&group_start).is_ok() {
+        if self
+            .uninterpretable_groups
+            .binary_search(&group_start)
+            .is_ok()
+        {
             return self.retain_uninterpretable_destination();
         }
 

@@ -661,8 +661,10 @@ impl<'a> Parser<'a> {
                     // Shape text is read as plain text; its baseline runs
                     // keep their text.
                     let offset = self.token_offset(self.pos);
-                    self.tolerance
-                        .record(crate::leniency::DestinationDefect::MixedStoryBaseline, offset);
+                    self.tolerance.record(
+                        crate::leniency::DestinationDefect::MixedStoryBaseline,
+                        offset,
+                    );
                     self.pos += 1;
                 },
                 Some(Token::Control(_)) => {

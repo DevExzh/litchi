@@ -1095,16 +1095,11 @@ impl<'a> Parser<'a> {
             (state.in_table, state.table_nesting_level)
         };
         if in_table || table_nesting_level >= 2 {
-            let index = self
-                .revision_event_indices
-                .get(id)
-                .copied()
-                .flatten()
-                .ok_or_else(|| {
-                    crate::Error::MalformedDocument(
-                        "RTF revision event has no tracked text".to_string(),
-                    )
-                })?;
+            // A revision group without text has no revision to end; see
+            // `ReviewDefect::RevisionWithoutText`.
+            let Some(index) = self.revision_event_indices.get(id).copied().flatten() else {
+                return Ok(());
+            };
             let position = self.current_story_position()?;
             self.push_cell_story_event(
                 table_nesting_level,
