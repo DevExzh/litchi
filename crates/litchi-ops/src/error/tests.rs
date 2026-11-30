@@ -1471,7 +1471,6 @@ fn wildcard_xlsb_raw_errors_are_corrupt_file() {
 }
 
 #[cfg(feature = "doc")]
-#[cfg(feature = "doc")]
 #[test]
 fn doc_unsupported_structures_are_unsupported_capabilities_that_name_the_structure() {
     for (structure, reason) in [
@@ -1493,6 +1492,7 @@ fn doc_unsupported_structures_are_unsupported_capabilities_that_name_the_structu
     }
 }
 
+#[cfg(feature = "doc")]
 #[test]
 fn wildcard_doc_errors_are_corrupt_file() {
     let error = assert_code(
