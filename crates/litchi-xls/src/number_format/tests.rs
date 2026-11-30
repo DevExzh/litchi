@@ -420,38 +420,19 @@ fn opens_poi_date_and_epoch_fixtures() {
             DateSystem::Excel1904,
         ),
     ] {
-        let mut bytes = fs::read(fixture(path)).unwrap();
-        assert!(Reader::new(Cursor::new(bytes.clone())).is_err());
-
         // Both POI windowing fixtures declare sector 10 as their sole FAT
-        // sector but mark FAT[10] ENDOFCHAIN rather than FATSECT. Normalize
-        // that one proven MS-CFB defect in the test copy only; production
-        // container validation remains strict.
-        let sector_shift = u16::from_le_bytes([bytes[0x1e], bytes[0x1f]]);
-        let sector_size = 1usize << sector_shift;
-        let fat_sector = u32::from_le_bytes(bytes[0x4c..0x50].try_into().unwrap()) as usize;
-        assert_eq!(u32::from_le_bytes(bytes[0x2c..0x30].try_into().unwrap()), 1);
-        let marker_offset = (fat_sector + 1) * sector_size + fat_sector * 4;
-        assert_eq!(
-            u32::from_le_bytes(bytes[marker_offset..marker_offset + 4].try_into().unwrap()),
-            0xffff_fffe
-        );
-        bytes[marker_offset..marker_offset + 4].copy_from_slice(&0xffff_fffdu32.to_le_bytes());
-
-        assert_eq!(u32::from_le_bytes(bytes[0x30..0x34].try_into().unwrap()), 0);
-        for sid in 5..=7usize {
-            let entry = sector_size + sid * 128;
-            assert_eq!(bytes[entry + 66], 0);
-            assert_eq!(
-                u16::from_le_bytes(bytes[entry + 64..entry + 66].try_into().unwrap()),
-                2
-            );
-            assert_eq!(&bytes[entry..entry + 2], &[0, 0]);
-            bytes[entry + 64..entry + 66].copy_from_slice(&0u16.to_le_bytes());
-        }
-
+        // sector but mark FAT[10] ENDOFCHAIN rather than FATSECT; the
+        // container reader repairs that marker and records it.
+        let bytes = fs::read(fixture(path)).unwrap();
         let workbook = Reader::new(Cursor::new(bytes)).unwrap();
         assert_eq!(workbook.date_system(), expected, "{path}");
+        assert_eq!(
+            workbook.tolerance_report().count(Defect::Container(
+                litchi_cfb::AllocationDefect::TableSectorMarker.into()
+            )),
+            1,
+            "{path}"
+        );
     }
 }
 
