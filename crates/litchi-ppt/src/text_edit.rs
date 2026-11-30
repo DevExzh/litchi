@@ -7265,6 +7265,14 @@ mod tests {
                 record: "TextInteractiveInfoAtom"
             }))
         ));
+        // A reversed range after the edited span is refused without
+        // underflow.
+        assert!(matches!(
+            resize(interactive_record(3, 1), &insertion),
+            Err(Error::Refused(Refusal::TextRangeDependency {
+                record: "TextInteractiveInfoAtom"
+            }))
+        ));
         // A second style atom is ambiguous.
         let mut seen = super::body::Annotations::default();
         seen.resize(&style_record(4), &whole).unwrap();

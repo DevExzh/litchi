@@ -90,7 +90,7 @@ impl TextChange {
         if position <= self.start {
             position
         } else if position >= self.old_end {
-            position - self.old_end + self.new_end
+            (position - self.old_end).saturating_add(self.new_end)
         } else {
             self.new_end
         }
@@ -102,13 +102,18 @@ impl TextChange {
     /// covers the whole span grows or shrinks with it; a range beside the
     /// span keeps its text.
     fn range(&self, begin: usize, end: usize) -> Option<(usize, usize)> {
-        let shift = |position: usize| position - self.old_end + self.new_end;
+        // A reversed range (`end < begin`) maps to no range.
+        let shift = |position: usize| {
+            position
+                .checked_sub(self.old_end)?
+                .checked_add(self.new_end)
+        };
         let (new_begin, new_end) = if end <= self.start {
             (begin, end)
         } else if begin >= self.old_end {
-            (shift(begin), shift(end))
+            (shift(begin)?, shift(end)?)
         } else if begin <= self.start && end >= self.old_end {
-            (begin, shift(end))
+            (begin, shift(end)?)
         } else {
             return None;
         };
@@ -121,7 +126,7 @@ impl TextChange {
         if position < self.start {
             Some(position)
         } else if position >= self.old_end {
-            Some(position - self.old_end + self.new_end)
+            (position - self.old_end).checked_add(self.new_end)
         } else {
             None
         }
