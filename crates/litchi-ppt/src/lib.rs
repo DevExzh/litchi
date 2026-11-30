@@ -274,8 +274,9 @@ pub use hyperlink::{
 };
 pub use kinsoku::{BaseKinsokuSettings, Kinsoku, KinsokuLanguage, KinsokuLevel, KinsokuSettings9};
 pub use leniency::{
-    Defect, DefectLocation, Leniency, PersistDefect, RecordFramingDefect, ShapeDefect,
-    SlideListDefect, TextPropDefect, ToleranceReport, ToleratedDefect, UserEditChainDefect,
+    Defect, DefectLocation, Leniency, PersistDefect, PowerPoint95Defect, RecordFramingDefect,
+    ShapeDefect, SlideListDefect, TextPropDefect, ToleranceReport, ToleratedDefect,
+    UserEditChainDefect,
 };
 pub use main_master::{
     ContentMasterInfo, MainMasterMetadata12, MainMasterTextStyles, MainMasterTextStylesSource,

@@ -348,3 +348,60 @@ fn record_counts_and_nesting_are_bounded() {
         "{error}"
     );
 }
+
+/// A `SummaryInformation` property set holding only the code page.
+fn summary_information(code_page: i16) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&0xFFFE_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0x0002_0006_u32.to_le_bytes());
+    out.extend_from_slice(&[0; 16]);
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&[
+        0xE0, 0x85, 0x9F, 0xF2, 0xF9, 0x4F, 0x68, 0x10, 0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27, 0xB3,
+        0xD9,
+    ]);
+    out.extend_from_slice(&48_u32.to_le_bytes());
+    out.extend_from_slice(&24_u32.to_le_bytes());
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&16_u32.to_le_bytes());
+    out.extend_from_slice(&2_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&code_page.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out
+}
+
+#[test]
+fn text_its_code_page_cannot_decode_is_replaced_and_recorded() {
+    let document = document_stream(
+        &[slide(
+            &[text_shape(Some(12), [0, 0, 1, 1], b"A\x81\x20B")],
+            None,
+        )],
+        1,
+    );
+    let bytes = compound_file(&[
+        (&["PowerPoint Document"], &document),
+        (&["Header"], &header_stream()),
+        (&["PersistentStorage Directory"], &[0; 62]),
+        (&["\u{5}SummaryInformation"], &summary_information(932)),
+    ]);
+    let presentation = Presentation::from_bytes(&bytes).unwrap();
+    let title = presentation.slides()[0].title().unwrap();
+    assert!(title.contains('\u{FFFD}'), "{title:?}");
+    let defects: Vec<_> = presentation
+        .tolerance_report()
+        .defects()
+        .iter()
+        .filter(|entry| {
+            entry.defect
+                == crate::leniency::Defect::PowerPoint95(
+                    crate::leniency::PowerPoint95Defect::MalformedText,
+                )
+        })
+        .collect();
+    assert_eq!(defects.len(), 1);
+    assert_eq!(defects[0].context, 932);
+}

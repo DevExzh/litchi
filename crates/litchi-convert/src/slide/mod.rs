@@ -140,22 +140,18 @@ pub(crate) fn convert_bytes(
             let open = ppt_open_options(options)?;
             let converted = match litchi_ppt::Package::from_bytes_with_options(input, open) {
                 Ok(package) => ppt_to_pptx(&package, options)?,
-                Err(
-                    error @ litchi_ppt::Error::UnsupportedVersion {
-                        name: "PowerPoint 95",
-                    },
-                ) => {
-                    let presentation =
-                        litchi_ppt::powerpoint95::Presentation::from_bytes_with_options(
-                            input, open,
-                        )
-                        .map_err(|failure| match failure {
-                            // Not a PowerPoint 95 layout after all: the
-                            // native reader's refusal stands.
-                            litchi_ppt::Error::InvalidFormat(_) => Error::read(source, error),
-                            failure => Error::read(source, failure),
-                        })?;
-                    powerpoint95_to_pptx(&presentation, options)?
+                // A release older than PowerPoint 97: a PowerPoint 95
+                // presentation has its own reader; any other keeps the
+                // native reader's refusal.
+                Err(error @ litchi_ppt::Error::UnsupportedVersion { .. }) => {
+                    match litchi_ppt::powerpoint95::Presentation::from_bytes_if_powerpoint95(
+                        input, open,
+                    )
+                    .map_err(|failure| Error::read(source, failure))?
+                    {
+                        Some(presentation) => powerpoint95_to_pptx(&presentation, options)?,
+                        None => return Err(Error::read(source, error)),
+                    }
                 },
                 Err(error) => return Err(Error::read(source, error)),
             };

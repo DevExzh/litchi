@@ -16,8 +16,9 @@ use litchi_ppt::text_prop::parse_style_text_prop_atom_strict;
 use litchi_ppt::writer::Builder;
 use litchi_ppt::writer::text_format::Paragraph;
 use litchi_ppt::{
-    Defect, DefectLocation, PersistDefect, Presentation, Shape as _, ShapeDefect, SlideListDefect,
-    SourceBackedPackage, TextPropDefect, ToleranceReport, ToleratedDefect, raw::Reader,
+    Defect, DefectLocation, PersistDefect, Presentation, RecordFramingDefect, Shape as _,
+    ShapeDefect, SlideListDefect, SourceBackedPackage, TextPropDefect, ToleranceReport,
+    ToleratedDefect, raw::Reader,
 };
 use std::io::Cursor;
 use std::sync::Arc;
@@ -1261,9 +1262,29 @@ fn nonconforming_user_edit_length_is_read_and_recorded() {
     let field = edited.deck.current_edit_field();
     let mut deck = edited.deck.patch_u32(field, older_offset);
     deck.bytes[older + 4..older + 8].copy_from_slice(&30u32.to_le_bytes());
+    // The two bytes the patch lends the atom also shift the top-level
+    // record sequence after it: the header read two bytes late declares more
+    // than the stream holds and is read cut short, which is recorded too.
+    let stream = litchi_cfb::OleFile::open(
+        Cursor::new(deck.bytes.clone()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap()
+    .open_stream(&["PowerPoint Document"])
+    .unwrap();
+    let shifted = usize::try_from(older_offset).unwrap() + 8 + 30;
+    let header = &stream[shifted..shifted + 8];
+    let truncated = RecordFramingDefect::TruncatedRecord {
+        record_type: u16::from_le_bytes([header[2], header[3]]),
+        declared_length: u32::from_le_bytes(header[4..8].try_into().unwrap()),
+        read_bytes: u32::try_from(stream.len() - shifted - 8).unwrap(),
+    };
     deck.assert_opens(
         &[0, 1],
-        &[open_time(PersistDefect::UserEditAtomLength, 30, None)],
+        &[
+            open_time(truncated, u32::try_from(shifted).unwrap(), None),
+            open_time(PersistDefect::UserEditAtomLength, 30, None),
+        ],
     );
     // The older edit is the one read: the second slide's pre-edit text.
     let presentation = Reader::from_reader(Cursor::new(deck.bytes.clone()))

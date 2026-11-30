@@ -590,7 +590,7 @@ fn a_skipped_overrunning_record_surfaces_in_the_tolerance_report() {
     assert!(
         report.defects().iter().any(|entry| matches!(
             entry.defect,
-            litchi_ppt::Defect::RecordFraming(litchi_ppt::RecordFramingDefect::OverrunningRecord {
+            litchi_ppt::Defect::RecordFraming(litchi_ppt::RecordFramingDefect::UnframedBytes {
                 record_type: 0x03E8,
                 declared_length: 0x7000_0000,
                 skipped_bytes: 8,

@@ -29,7 +29,11 @@
 //!   names its placement (title, body, notes body, ...); a shape's bounds
 //!   atom gives its rectangle; a shape's text body holds its 8-bit
 //!   characters, decoded with the code page of the `SummaryInformation`
-//!   property set (Windows-1252 when there is none).
+//!   property set (Windows-1252 when there is none); a sequence that code
+//!   page cannot decode reads as U+FFFD and is recorded as
+//!   [`PowerPoint95Defect::MalformedText`](crate::leniency::PowerPoint95Defect::MalformedText).
+//! - A field (the slide number or the date) is kept as the `*` character
+//!   `PowerPoint` stores in its place; its value is not decoded.
 //!
 //! Any record that does not frame inside its container, a missing slide
 //! list or a slide count that disagrees with its list is
@@ -59,7 +63,7 @@ use litchi_core::FileSource;
 use litchi_core::{Metadata, ReadAt, SourceVersion};
 use litchi_ole_common::property_set::SharedPropertySetReader as _;
 
-use crate::leniency::ToleranceReport;
+use crate::leniency::{PowerPoint95Defect, ToleranceReport};
 use crate::package::{Error, OpenOptions, Result, SourceBackedPackage};
 use records::{Record, Walk};
 
@@ -359,6 +363,23 @@ impl Presentation {
     /// As [`Self::from_shared`]; also [`Error::Limit`] for an input above the
     /// selected input limit.
     pub fn from_bytes_with_options(bytes: &[u8], options: OpenOptions<'_>) -> Result<Self> {
+        Self::from_bytes_if_powerpoint95(bytes, options)?.ok_or_else(|| {
+            Error::InvalidFormat("the file is not a PowerPoint 95 presentation".to_owned())
+        })
+    }
+
+    /// Read the presentation in `bytes` when it is a `PowerPoint` 95
+    /// presentation ([`Self::is_powerpoint95`]), and `None` when it is a
+    /// compound file holding something else.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_bytes_with_options`], except that a compound file
+    /// that is not a `PowerPoint` 95 presentation is `Ok(None)`.
+    pub fn from_bytes_if_powerpoint95(
+        bytes: &[u8],
+        options: OpenOptions<'_>,
+    ) -> Result<Option<Self>> {
         let limits = options.source_limits_value();
         if bytes.len() > limits.max_input_bytes() {
             return Err(Error::Limit {
@@ -373,7 +394,7 @@ impl Presentation {
             .map_err(|_| Error::AllocationFailed("PowerPoint 95 input"))?;
         owned.extend_from_slice(bytes);
         let ole = OleFile::open(Cursor::new(owned), litchi_cfb::OleFileLimits::default())?;
-        Self::from_ole_file(ole, options)
+        Ok(Self::from_ole_file_if_powerpoint95(ole, options)?.ok())
     }
 
     /// Adopt an already-parsed in-memory compound file under explicit
@@ -450,12 +471,16 @@ impl Presentation {
             ));
         }
         let version = read_version(&shared.open_stream(HEADER_STREAM)?)?;
-        let ansi = text_code_page(&shared);
+        let mut decoder = Decoder {
+            ansi: text_code_page(&shared),
+            report: ToleranceReport::default(),
+        };
         let document = shared.open_stream(DOCUMENT_STREAM)?;
         let mut walk = Walk::new(&document, limits);
-        let deck = read_deck(&mut walk, ansi)?;
+        let deck = read_deck(&mut walk, &mut decoder)?;
         let mut tolerance = ToleranceReport::default();
         tolerance.append_container(shared.tolerance_report());
+        tolerance.append(&decoder.report);
         tolerance.append_property_sets(|path| shared.property_set_stream(path));
         let metadata = shared.get_metadata().map(Metadata::from)?;
         let embedded_objects = count_root_storages(&shared);
@@ -683,6 +708,25 @@ fn count_root_storages(shared: &SharedOleFile) -> usize {
     count
 }
 
+/// The text decoder of one read: the code page, and the repairs its
+/// decoding records.
+struct Decoder {
+    ansi: litchi_codepage::Ansi,
+    report: ToleranceReport,
+}
+
+impl Decoder {
+    /// Decode `bytes`, a malformed sequence as U+FFFD, recorded.
+    fn decode<'b>(&mut self, bytes: &'b [u8]) -> std::borrow::Cow<'b, str> {
+        let (text, malformed) = self.ansi.mbcs().recover(bytes);
+        if malformed {
+            self.report
+                .record(PowerPoint95Defect::MalformedText, self.ansi.id());
+        }
+        text
+    }
+}
+
 /// The decoded slides and the slide size.
 struct Deck {
     slide_size: SlideSize,
@@ -690,7 +734,7 @@ struct Deck {
     pictures: usize,
 }
 
-fn read_deck(walk: &mut Walk<'_>, ansi: litchi_codepage::Ansi) -> Result<Deck> {
+fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
     let root = walk.root()?;
     let top = walk.children(&root, 1)?;
     let document = top
@@ -728,7 +772,7 @@ fn read_deck(walk: &mut Walk<'_>, ansi: litchi_codepage::Ansi) -> Result<Deck> {
             .try_reserve(1)
             .map_err(|_| Error::AllocationFailed("PowerPoint 95 slides"))?;
         let number = slides.len() + 1;
-        slides.push(read_slide(walk, record, number, ansi)?);
+        slides.push(read_slide(walk, record, number, text)?);
     }
     if usize::try_from(declared).ok() != Some(slides.len()) {
         return Err(records::corrupt(
@@ -762,18 +806,18 @@ fn read_slide<'a>(
     walk: &mut Walk<'a>,
     slide: &Record<'a>,
     number: usize,
-    ansi: litchi_codepage::Ansi,
+    text: &mut Decoder,
 ) -> Result<Slide> {
     let children = walk.children(slide, 4)?;
     let mut page = Page::default();
     let mut notes = Page::default();
     for child in &children {
         match child.record_type {
-            records::DRAWING => page.read_drawing(walk, child, 5, ansi)?,
+            records::DRAWING => page.read_drawing(walk, child, 5, text)?,
             records::NOTES if child.is_container() => {
                 for notes_child in walk.children(child, 5)? {
                     if notes_child.record_type == records::DRAWING {
-                        notes.read_drawing(walk, &notes_child, 6, ansi)?;
+                        notes.read_drawing(walk, &notes_child, 6, text)?;
                     }
                 }
             },
@@ -802,7 +846,7 @@ impl Page {
         walk: &mut Walk<'a>,
         drawing: &Record<'a>,
         depth: usize,
-        ansi: litchi_codepage::Ansi,
+        text: &mut Decoder,
     ) -> Result<()> {
         for shape in walk.children(drawing, depth)? {
             match shape.record_type {
@@ -811,17 +855,17 @@ impl Page {
                     self.shapes += 1;
                     for part in walk.children(&shape, depth + 1)? {
                         if matches!(part.record_type, records::DRAWING | records::LIST) {
-                            self.read_drawing(walk, &part, depth + 2, ansi)?;
+                            self.read_drawing(walk, &part, depth + 2, text)?;
                         }
                     }
                 },
                 records::SHAPE | records::PLACEHOLDER if shape.is_container() => {
                     self.shapes += 1;
-                    if let Some(text) = read_shape_text(walk, &shape, depth + 1, ansi)? {
+                    if let Some(shape_text) = read_shape_text(walk, &shape, depth + 1, text)? {
                         self.texts
                             .try_reserve(1)
                             .map_err(|_| Error::AllocationFailed("PowerPoint 95 text"))?;
-                        self.texts.push(text);
+                        self.texts.push(shape_text);
                     }
                 },
                 _ => self.shapes += 1,
@@ -836,7 +880,7 @@ fn read_shape_text<'a>(
     walk: &mut Walk<'a>,
     shape: &Record<'a>,
     depth: usize,
-    ansi: litchi_codepage::Ansi,
+    text: &mut Decoder,
 ) -> Result<Option<ShapeText>> {
     let children = walk.children(shape, depth)?;
     let Some(characters) = find_characters(walk, &children, depth + 1)? else {
@@ -859,12 +903,7 @@ fn read_shape_text<'a>(
         .iter()
         .find(|record| record.record_type == records::SHAPE_BOUNDS)
         .and_then(|atom| read_bounds(atom.payload));
-    let decoded = ansi.decode(characters).map_err(|_| {
-        Error::Corrupted(format!(
-            "PowerPoint 95 text is not valid in code page {}",
-            ansi.id()
-        ))
-    })?;
+    let decoded = text.decode(characters);
     let text = decoded
         .trim_end_matches(['\r', '\0'])
         .chars()

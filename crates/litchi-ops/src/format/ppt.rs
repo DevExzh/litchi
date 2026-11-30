@@ -340,6 +340,21 @@ const _: () = {
     assert!(size_of::<Ppt>() == size_of::<usize>());
 };
 
+/// The typed refusal of `operation` when `file`, or the file a signature
+/// wraps, is a read-only `PowerPoint` 95 presentation.
+pub(crate) fn powerpoint95_refusal(file: &crate::File, operation: &str) -> Option<crate::Error> {
+    let file = match file {
+        crate::File::Signed(signed) => signed.file(),
+        file => file,
+    };
+    match file {
+        crate::File::Ppt(handle) if handle.powerpoint95().is_some() => {
+            Some(handle.powerpoint95_refusal(operation))
+        },
+        _ => None,
+    }
+}
+
 /// Whether the PowerPoint reader refused an encrypted presentation for want
 /// of a password, which makes the input a [`Locked`](crate::Locked) file.
 ///

@@ -133,6 +133,18 @@ fn nodes_and_edits_are_refused_and_the_source_is_kept() {
         );
         assert_refusal(&file.remove("/slide[1]").unwrap_err());
         assert_refusal(&file.validate().unwrap_err());
+        assert_refusal(&file.dump().unwrap_err());
+        assert_refusal(&file.raw_wire("/PowerPoint Document").unwrap_err());
+        assert_refusal(
+            &file
+                .raw_set(
+                    "/PowerPoint Document",
+                    "/",
+                    litchi_ops::raw::Action::Append,
+                    Some("<x/>"),
+                )
+                .unwrap_err(),
+        );
         assert_eq!(file.to_bytes().unwrap(), source);
     }
 }

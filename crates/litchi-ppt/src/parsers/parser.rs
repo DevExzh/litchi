@@ -88,13 +88,35 @@ impl RecordParser {
     ) -> Result<()> {
         let len = data.len();
         let mut offset = 0;
-        // The overrunning header the current skip started at, if any.
-        let mut overrun: Option<(usize, u16, u32)> = None;
+        // The header at the first offset of the current skip, if any.
+        let mut skip: Option<Header> = None;
         while offset + 8 <= len {
-            match parse(offset, budget) {
-                Ok((record, consumed)) => {
-                    if let Some(start) = overrun.take() {
-                        record_overrun(report, start, offset);
+            // Inside a skip, only a header whose declared length fits the
+            // rest of the stream ends it: a misaligned header that overruns
+            // would otherwise be read cut short and swallow the records
+            // after it.
+            let header = Header::at(data, offset);
+            let result = match (&skip, &header) {
+                (Some(_), Some(header)) if !header.fits(len) => None,
+                _ => Some(parse(offset, budget)),
+            };
+            match result {
+                Some(Ok((record, consumed))) => {
+                    if let Some(start) = skip.take() {
+                        record_skip(report, start, offset);
+                    }
+                    // Outside a skip, a record whose declared length overruns
+                    // the stream is read cut short at the end of the stream.
+                    if let Some(header) = header.filter(|header| !header.fits(len)) {
+                        report.record(
+                            RecordFramingDefect::TruncatedRecord {
+                                record_type: header.record_type,
+                                declared_length: header.declared_length,
+                                read_bytes: u32::try_from(len - header.offset - 8)
+                                    .unwrap_or(u32::MAX),
+                            },
+                            u32::try_from(header.offset).unwrap_or(u32::MAX),
+                        );
                     }
                     self.records
                         .try_reserve(1)
@@ -106,17 +128,17 @@ impl RecordParser {
                         break;
                     }
                 },
-                Err(
+                Some(Err(
                     error @ (Error::Limit { .. }
                     | Error::InvalidLimit { .. }
                     | Error::ResourceLimit(_)
                     | Error::AllocationFailed(_)),
-                ) => {
+                )) => {
                     return Err(error);
                 },
-                Err(_) => {
-                    if overrun.is_none() {
-                        overrun = overrunning_header(data, offset);
+                Some(Err(_)) | None => {
+                    if skip.is_none() {
+                        skip = Header::at(data, offset);
                     }
                     offset += 1;
                     if offset + 8 > len {
@@ -125,8 +147,8 @@ impl RecordParser {
                 },
             }
         }
-        if let Some(start) = overrun {
-            record_overrun(report, start, len);
+        if let Some(start) = skip {
+            record_skip(report, start, len);
         }
 
         Ok(())
@@ -310,30 +332,39 @@ impl RecordParser {
     }
 }
 
-/// The record type and declared length of the header at `offset`, when its
-/// declared payload overruns `data`.
-fn overrunning_header(data: &[u8], offset: usize) -> Option<(usize, u16, u32)> {
-    let header = data.get(offset..offset.checked_add(8)?)?;
-    let record_type = u16::from_le_bytes([header[2], header[3]]);
-    let declared = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
-    let available = data.len() - offset - 8;
-    (usize::try_from(declared).map_or(true, |declared| declared > available)).then_some((
-        offset,
-        record_type,
-        declared,
-    ))
+/// The fields of the record header at one stream offset.
+struct Header {
+    offset: usize,
+    record_type: u16,
+    declared_length: u32,
 }
 
-/// Record the skip from the overrunning header `start` to `end`.
-fn record_overrun(report: &mut ToleranceReport, start: (usize, u16, u32), end: usize) {
-    let (offset, record_type, declared_length) = start;
+impl Header {
+    fn at(data: &[u8], offset: usize) -> Option<Self> {
+        let header = data.get(offset..offset.checked_add(8)?)?;
+        Some(Self {
+            offset,
+            record_type: u16::from_le_bytes([header[2], header[3]]),
+            declared_length: u32::from_le_bytes([header[4], header[5], header[6], header[7]]),
+        })
+    }
+
+    /// Whether the declared payload fits a stream of `len` bytes.
+    fn fits(&self, len: usize) -> bool {
+        usize::try_from(self.declared_length)
+            .is_ok_and(|declared| declared <= len - self.offset - 8)
+    }
+}
+
+/// Record the skip from the header `start` to `end`.
+fn record_skip(report: &mut ToleranceReport, start: Header, end: usize) {
     report.record(
-        RecordFramingDefect::OverrunningRecord {
-            record_type,
-            declared_length,
-            skipped_bytes: u32::try_from(end - offset).unwrap_or(u32::MAX),
+        RecordFramingDefect::UnframedBytes {
+            record_type: start.record_type,
+            declared_length: start.declared_length,
+            skipped_bytes: u32::try_from(end - start.offset).unwrap_or(u32::MAX),
         },
-        u32::try_from(offset).unwrap_or(u32::MAX),
+        u32::try_from(start.offset).unwrap_or(u32::MAX),
     );
 }
 
@@ -346,6 +377,121 @@ impl Default for RecordParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An 8-byte record header.
+    fn header(version_instance: u16, record_type: u16, length: u32) -> Vec<u8> {
+        let mut out = version_instance.to_le_bytes().to_vec();
+        out.extend_from_slice(&record_type.to_le_bytes());
+        out.extend_from_slice(&length.to_le_bytes());
+        out
+    }
+
+    /// A `CString` atom holding `text`.
+    fn atom(text: &[u8]) -> Vec<u8> {
+        let mut out = header(0, 0x0FBA, u32::try_from(text.len()).unwrap());
+        out.extend_from_slice(text);
+        out
+    }
+
+    fn parse(stream: Vec<u8>) -> (RecordParser, ToleranceReport) {
+        let mut parser = RecordParser::new();
+        let mut report = ToleranceReport::default();
+        parser
+            .parse_shared_document_with_limits(
+                &Arc::new(stream),
+                SourceLimits::default(),
+                &mut report,
+            )
+            .unwrap();
+        (parser, report)
+    }
+
+    fn framing(report: &ToleranceReport) -> Vec<(RecordFramingDefect, u32)> {
+        report
+            .defects()
+            .iter()
+            .filter_map(|entry| match entry.defect {
+                crate::leniency::Defect::RecordFraming(defect) => Some((defect, entry.context)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn zero_padding_before_a_real_record_is_skipped_up_to_that_record() {
+        // The damaged-file pattern: zero padding, then a real record. The
+        // padding's first header declares about 3 GB; a header two bytes on
+        // declares about 68 MB, under the payload limit, and would swallow
+        // the record after it if a header that overruns could end the skip.
+        let first = atom(b"first");
+        let last = atom(b"last");
+        let mut stream = first.clone();
+        stream.extend_from_slice(&[0; 5]);
+        stream.extend_from_slice(&last);
+        let (parser, report) = parse(stream);
+        let records = parser.find_records_ref();
+        assert_eq!(records.len(), 2, "{records:?}");
+        assert_eq!(&*records[1].data, b"last");
+        assert_eq!(
+            framing(&report),
+            [(
+                RecordFramingDefect::UnframedBytes {
+                    record_type: 0,
+                    declared_length: 0xBA00_0000,
+                    skipped_bytes: 5,
+                },
+                u32::try_from(first.len()).unwrap(),
+            )]
+        );
+    }
+
+    #[test]
+    fn a_last_record_cut_short_by_the_stream_end_is_recorded() {
+        let first = atom(b"first");
+        let mut stream = first.clone();
+        stream.extend_from_slice(&header(0, 0x0FBA, 100));
+        stream.extend_from_slice(b"held");
+        let (parser, report) = parse(stream);
+        assert_eq!(parser.find_records_ref().len(), 2);
+        assert_eq!(
+            framing(&report),
+            [(
+                RecordFramingDefect::TruncatedRecord {
+                    record_type: 0x0FBA,
+                    declared_length: 100,
+                    read_bytes: 4,
+                },
+                u32::try_from(first.len()).unwrap(),
+            )]
+        );
+    }
+
+    #[test]
+    fn a_child_record_beyond_the_payload_limit_keeps_the_limit_error() {
+        // The child loop records nothing, so a nested length above the
+        // payload limit stays a limit error rather than a silent skip.
+        let child = header(0, 0x0FBA, 0x7000_0000);
+        let mut stream = header(0x000F, 0x03E8, u32::try_from(child.len()).unwrap());
+        stream.extend_from_slice(&child);
+        let mut parser = RecordParser::new();
+        let error = parser
+            .parse_shared_document_with_limits(
+                &Arc::new(stream),
+                SourceLimits::default(),
+                &mut ToleranceReport::default(),
+            )
+            .unwrap_err();
+        assert!(
+            matches!(
+                error,
+                Error::Limit {
+                    kind: crate::SourceLimitKind::RecordPayloadBytes,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
 
     #[test]
     fn test_parser_creation() {

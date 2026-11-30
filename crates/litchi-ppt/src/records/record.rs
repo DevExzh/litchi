@@ -233,10 +233,13 @@ impl Record {
                 "PPT record at offset {offset} extends beyond its containing data"
             )));
         }
-        // A length above the payload limit that also overruns the containing
-        // data is a framing defect, not a resource request: no source limit
-        // the caller could raise would make the record readable.
-        if declared_data_size > available_data_size
+        // A top-level length above the payload limit that also overruns the
+        // stream is a framing defect, not a resource request: no source limit
+        // the caller could raise would make the record readable. The
+        // top-level loop records what it skips; a child record keeps the
+        // limit error, since the child loop records nothing.
+        if depth == 0
+            && declared_data_size > available_data_size
             && declared_data_size > budget.limits.max_record_payload_bytes
         {
             return Err(Error::Corrupted(format!(

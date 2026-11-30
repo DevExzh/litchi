@@ -53,7 +53,7 @@ fn an_overrunning_top_level_record_is_skipped_and_recorded() {
         assert_eq!(framing.len(), 1, "{length:#x}: {report:?}");
         assert_eq!(
             framing[0].defect,
-            Defect::RecordFraming(RecordFramingDefect::OverrunningRecord {
+            Defect::RecordFraming(RecordFramingDefect::UnframedBytes {
                 record_type: 0x03E8,
                 declared_length: length,
                 skipped_bytes: 8,

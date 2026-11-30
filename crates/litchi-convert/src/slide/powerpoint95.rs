@@ -7,8 +7,8 @@
 //! the slide and by its layout otherwise; the notes become the slide's
 //! notes. One master carries a title layout and a title-and-content layout.
 //! Formatting, pictures, embedded objects, drawings without text, the
-//! source masters, backgrounds and slide-show settings are not decoded and
-//! are recorded as findings.
+//! source masters, backgrounds, slide-show settings and field values are not
+//! decoded and are recorded as findings.
 
 use litchi_ppt::powerpoint95::{Bounds, Presentation, ShapeText, SlideSize, TextRole};
 
@@ -111,6 +111,9 @@ pub(super) fn read(source: &Presentation, recorder: &mut Recorder<'_>) -> Result
                 has_text = true;
                 recorder.converted(Category::Text, 1);
             }
+            if holds_field(text.text()) {
+                recorder.degraded(Category::Fields, location, Reason::NotYetSupported)?;
+            }
             shape.text = Some(body(text.text()));
             recorder.converted(Category::Shapes, 1);
             if placeholder.is_some() {
@@ -122,6 +125,13 @@ pub(super) fn read(source: &Presentation, recorder: &mut Recorder<'_>) -> Result
             recorder.dropped(
                 Category::Shapes,
                 Location::Slide { slide: index },
+                Reason::NotYetSupported,
+            )?;
+        }
+        if slide.notes().iter().any(|text| holds_field(text.text())) {
+            recorder.degraded(
+                Category::Fields,
+                Location::NotesPage { slide: index },
                 Reason::NotYetSupported,
             )?;
         }
@@ -167,6 +177,14 @@ pub(super) fn read(source: &Presentation, recorder: &mut Recorder<'_>) -> Result
         }
     }
     Ok(deck)
+}
+
+/// Whether `text` holds a field: `PowerPoint` stores the slide number or
+/// the date as a `*` standing alone, whose value is not decoded, so the
+/// character is carried as is.
+fn holds_field(text: &str) -> bool {
+    text.split(|character: char| character.is_whitespace())
+        .any(|word| word == "*")
 }
 
 /// The placeholder a text takes and the layout rectangle it falls back to.
@@ -306,5 +324,19 @@ fn master(width: i64, height: i64) -> Master {
             ),
         ],
         ..Master::default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::holds_field;
+
+    #[test]
+    fn a_standalone_star_is_a_field_and_a_star_inside_a_word_is_not() {
+        assert!(holds_field("*"));
+        assert!(holds_field("Page *"));
+        assert!(holds_field("Slide\u{b}*"));
+        assert!(!holds_field("ST*270*123456~NM1"));
+        assert!(!holds_field("no field"));
     }
 }

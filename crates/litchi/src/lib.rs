@@ -257,7 +257,7 @@ pub mod ppt {
         PictureBulletCollection, PictureBulletLimits, PictureBulletPackageLimits,
         PictureBulletRevision, PictureBulletSnapshot, PictureBulletType, Placeholder,
         PlaceholderAtom, PlaceholderContext, PlaceholderEntry, PlaceholderKind, PlaceholderLimits,
-        PlaceholderProjection, PlaceholderSize, PlaceholderType, Presentation,
+        PlaceholderProjection, PlaceholderSize, PlaceholderType, PowerPoint95Defect, Presentation,
         PresentationAdvisorSettings, PresentationPlaceholderEntry, PresentationShapeFlagEntry,
         PresentationShapeProgrammableTagsEntry, PrintColorMode, PrintOptions, PrintTarget,
         PrivacySettings, ProgBinaryTag, ProgBinaryTagVersion, ProgStringTag, ProgTag,
