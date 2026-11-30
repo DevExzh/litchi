@@ -558,8 +558,9 @@ pub(super) fn add_hyperlink(
 ///
 /// Formatting splits the body's character runs at the run's ends. A text
 /// replaces the run's characters within its shape's whole text, so a changed
-/// length follows the shape-text closure rules (refused over several
-/// formatting runs).
+/// length follows the shape-text closure rules: the other runs keep their
+/// formatting, and a change that would cut a field, bookmark or hyperlink
+/// range is refused.
 pub(super) fn set_runs(
     file: &Ppt,
     nodes: &[Node<'_>],
