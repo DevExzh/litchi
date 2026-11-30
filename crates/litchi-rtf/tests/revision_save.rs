@@ -52,7 +52,9 @@ fn mutation_validates_membership_uniqueness_and_preserves_body() {
     metadata.push_id(33).unwrap();
     metadata.set_root(Some(33)).unwrap();
     assert!(metadata.push_id(22).is_err());
-    assert!(metadata.set_root(Some(44)).is_err());
+    // RTF 1.9.1 does not require the root to be listed in `\rsidtbl`.
+    metadata.set_root(Some(44)).unwrap();
+    metadata.set_root(Some(33)).unwrap();
 
     let mut document =
         Tree::parse(r"{\rtf1 Text}", litchi_rtf::read::OpenOptions::default()).unwrap();
@@ -75,7 +77,6 @@ fn rejects_malformed_revision_save_metadata() {
         r"{\rtf1{\rsidtbl \rsid1}\rsidroot1}",
         r"{\rtf1{\*\rsidtbl \rsid1\rsid1}\rsidroot1}",
         r"{\rtf1{\*\rsidtbl \rsid0}}",
-        r"{\rtf1{\*\rsidtbl \rsid1}\rsidroot2}",
         r"{\rtf1{\*\rsidtbl \rsid1}\rsidroot1\rsidroot1}",
         r"{\rtf1{\*\rsidtbl \rsid1}{\b\rsidroot1}}",
         r"{\rtf1\rsid1}",
@@ -118,4 +119,16 @@ fn parses_bundled_libreoffice_revision_save_fixtures() {
                 .is_some_and(|root| metadata.ids().contains(&root))
         );
     }
+}
+
+#[test]
+fn accepts_a_revision_root_missing_from_the_table() {
+    let document = Tree::parse(
+        r"{\rtf1{\*\rsidtbl \rsid1}\rsidroot2 Body}",
+        litchi_rtf::read::OpenOptions::default(),
+    )
+    .unwrap();
+    let metadata = document.revision_save_metadata().unwrap();
+    assert_eq!(metadata.ids(), &[1]);
+    assert_eq!(metadata.root(), Some(2));
 }

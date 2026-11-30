@@ -1,6 +1,8 @@
 //! Parser robustness sweeps: truncation and single-byte mutation of
 //! feature-rich seeds must never panic, only yield typed results or errors.
 
+mod repair_support;
+
 use litchi_rtf::raw::Tree;
 
 /// Feature-rich seeds, one per feature family.
@@ -189,8 +191,6 @@ fn targeted_malformed_documents_fail_typed() {
         r"{\rtf1\'zz}",
         // Incomplete hex escape.
         "{\rtf1\\'0",
-        // Oversized Unicode escape.
-        r"{\rtf1\u999999999999 x}",
         // Missing \u parameter.
         r"{\rtf1\u x}",
         // Bad picture hex run.
@@ -201,8 +201,6 @@ fn targeted_malformed_documents_fail_typed() {
         r"{\rtf1\bin5 ab}",
         // Negative binary length.
         r"{\rtf1\bin-4 abcd}",
-        // Oversized numeric parameter.
-        r"{\rtf1\deftab999999999999999 Body}",
         // Negative document property parameter.
         r"{\rtf1\deftab-5 Body}",
         // Misplaced header destination after body text.
@@ -264,4 +262,26 @@ fn deep_nesting_beyond_limits_fails_typed() {
     }
     xml.push('}');
     assert!(Tree::parse(&xml, litchi_rtf::read::OpenOptions::default()).is_err());
+}
+
+#[test]
+fn parameters_beyond_32_bits_become_zero() {
+    use litchi_rtf::leniency::ParameterDefect;
+
+    for (source, defect) in [
+        (
+            r"{\rtf1\u999999999999 x}",
+            litchi_rtf::leniency::Defect::from(ParameterDefect::OverflowingParameter),
+        ),
+        (
+            r"{\rtf1\deftab999999999999999 Body}",
+            litchi_rtf::leniency::Defect::from(ParameterDefect::OverflowingParameter),
+        ),
+        (
+            r"{\rtf1{\*\listtable{\list\listtemplateid4294967295{\listlevel\levelnfc0{\leveltext\'02\'00.;}{\levelnumbers\'01;}}\listid3}}Body}",
+            litchi_rtf::leniency::Defect::from(ParameterDefect::UnsignedParameter),
+        ),
+    ] {
+        repair_support::assert_repaired(source, defect);
+    }
 }

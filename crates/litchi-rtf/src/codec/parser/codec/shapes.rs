@@ -658,10 +658,14 @@ impl<'a> Parser<'a> {
                     | ControlWord::AssociatedBaselineUp(_)
                     | ControlWord::AssociatedBaselineDown(_),
                 )) => {
-                    return Err(crate::Error::MalformedDocument(
-                        "RTF shape text character baseline formatting cannot be represented losslessly"
-                            .to_string(),
-                    ));
+                    // Shape text is read as plain text; its baseline runs
+                    // keep their text.
+                    let offset = self.token_offset(self.pos);
+                    self.tolerance.record(
+                        crate::leniency::DestinationDefect::MixedStoryBaseline,
+                        offset,
+                    );
+                    self.pos += 1;
                 },
                 Some(Token::Control(_)) => {
                     // Controls outside the finite shape-text grammar may

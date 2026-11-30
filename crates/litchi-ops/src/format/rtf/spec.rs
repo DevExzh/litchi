@@ -1332,7 +1332,14 @@ const LIST_EDITOR: &str = "follow-up: native RTF list editor";
 /// RTF write refusals that the format-level verb support would otherwise
 /// hide: every element the reader projects but the native editor cannot yet
 /// change, and every source closure the native editors refuse.
-pub(crate) static WRITE_GAPS: [GapSpec; 33] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 34] = [
+    operation_gap(
+        "get",
+        "metadata",
+        "path-read",
+        "File::metadata(); /metadata node reads with the shared metadata vocabulary",
+        "`set(\"/metadata\", ..)` writes the `\\info` group (root-metadata keys); the path is set-only, and reads go through File::metadata()",
+    ),
     operation_gap(
         "set",
         "run",

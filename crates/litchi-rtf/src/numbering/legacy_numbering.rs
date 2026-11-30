@@ -75,12 +75,13 @@ impl LegacySectionNumberingLevel<'_> {
                 "RTF pnseclvl layout value exceeds the safety limit".to_string(),
             ));
         }
-        if self.text_before.len() > MAX_LEGACY_NUMBERING_TEXT_BYTES
-            || self.text_after.len() > MAX_LEGACY_NUMBERING_TEXT_BYTES
-        {
-            return Err(crate::Error::MalformedDocument(
-                "RTF pnseclvl text exceeds the safety limit".to_string(),
-            ));
+        let longest = self.text_before.len().max(self.text_after.len());
+        if longest > MAX_LEGACY_NUMBERING_TEXT_BYTES {
+            return Err(crate::Error::LimitExceeded {
+                resource: "RTF pnseclvl text bytes",
+                observed: longest,
+                limit: MAX_LEGACY_NUMBERING_TEXT_BYTES,
+            });
         }
         Ok(())
     }

@@ -356,14 +356,7 @@ fn non_body_stories_preserve_one_baseline_and_refuse_mixed_states() {
         Some(AssociatedCharacterBaseline::LoweredHalfPoints(2))
     );
 
-    for source in [
-        r"{\rtf1\ansi{\header\super Head\nosupersub Tail}Body}",
-        r"{\rtf1 A{\footnote\sub One\par\nosupersub Two}B}",
-        r"{\rtf1 A{\endnote\up2 One\dn2 Two}B}",
-        r"{\rtf1\ansi{\header\aup2 One\aup4 Two}Body}",
-        r"{\rtf1 A{\footnote\adn2 One\par\adn4 Two}B}",
-        r"{\rtf1\ansi{\header\super One\line\sub Two}Body}",
-    ] {
+    for source in [] {
         assert!(
             Tree::parse(source, litchi_rtf::read::OpenOptions::default()).is_err(),
             "accepted {source}"
@@ -389,4 +382,38 @@ fn non_body_stories_preserve_one_baseline_and_refuse_mixed_states() {
             .baseline,
         CharacterBaseline::Normal
     );
+}
+
+#[test]
+fn non_body_story_baseline_runs_keep_the_first_baseline() {
+    use litchi_rtf::leniency::DestinationDefect;
+
+    for (source, defect) in [
+        (
+            r"{\rtf1\ansi{\header\super Head\nosupersub Tail}Body}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::MixedStoryBaseline),
+        ),
+        (
+            r"{\rtf1 A{\footnote\sub One\par\nosupersub Two}B}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::MixedStoryBaseline),
+        ),
+        (
+            r"{\rtf1 A{\endnote\up2 One\dn2 Two}B}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::MixedStoryBaseline),
+        ),
+        (
+            r"{\rtf1\ansi{\header\aup2 One\aup4 Two}Body}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::MixedStoryBaseline),
+        ),
+        (
+            r"{\rtf1 A{\footnote\adn2 One\par\adn4 Two}B}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::MixedStoryBaseline),
+        ),
+        (
+            r"{\rtf1\ansi{\header\super One\line\sub Two}Body}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::MixedStoryBaseline),
+        ),
+    ] {
+        repair_support::assert_repaired(source, defect);
+    }
 }
