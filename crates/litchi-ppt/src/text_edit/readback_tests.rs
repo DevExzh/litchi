@@ -262,7 +262,9 @@ fn structural_rewrite_faults_keep_verdicts_equal() {
                 shape_id: sibling,
                 kind: atom.kind,
                 before: &atom.payload,
+                after_kind: atom.kind,
                 after: &after,
+                change: super::BodyChange::Replace,
             }],
         )
         .unwrap();
@@ -282,7 +284,9 @@ fn structural_rewrite_faults_keep_verdicts_equal() {
                 shape_id: first,
                 kind: atom.kind,
                 before: &atom.payload,
+                after_kind: atom.kind,
                 after: &after,
+                change: super::BodyChange::Replace,
             }],
         )
         .unwrap();
@@ -301,7 +305,9 @@ fn structural_rewrite_faults_keep_verdicts_equal() {
                 shape_id: first,
                 kind: atom.kind,
                 before: &atom.payload,
+                after_kind: atom.kind,
                 after: &after,
+                change: super::BodyChange::Replace,
             }],
         )
         .unwrap();
@@ -717,7 +723,9 @@ fn single_buffer_rewrites_match_the_per_record_rebuild() {
                         shape_id,
                         kind: atom.kind,
                         before: &atom.payload,
+                        after_kind: atom.kind,
                         after: &after,
+                        change: super::BodyChange::Replace,
                     }];
                     let by_shape =
                         std::collections::BTreeMap::from([(shape_id, rewrites.to_vec())]);

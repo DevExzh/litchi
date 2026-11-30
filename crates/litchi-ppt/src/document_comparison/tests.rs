@@ -383,3 +383,23 @@ fn package_document_comparison_edits_refuse_changed_writes_to_signed_packages() 
     edit.set_reviewer_name(0, "Editor").unwrap();
     assert!(matches!(edit.commit(), Err(Error::Signed)));
 }
+
+#[test]
+fn a_diff_tree_the_codec_cannot_read_is_still_declared() {
+    let fixture = |path: &str| {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data")
+            .join(path);
+        crate::Package::from_bytes(&std::fs::read(path).unwrap()).unwrap()
+    };
+    // PowerPoint's Diff10 containers in this deck omit the typed flags.
+    let reviewed = fixture("govdocs1/ppt/123307.ppt");
+    let presentation = reviewed.presentation().unwrap();
+    assert!(presentation.document_comparison().is_err());
+    assert!(package::declares_diff_tree(&presentation).unwrap());
+    let plain = fixture("ole/ppt/SampleShow.ppt");
+    let presentation = plain.presentation().unwrap();
+    let comparison = presentation.document_comparison().unwrap();
+    assert_eq!(comparison.review().unwrap().diff_tree_count(), 0);
+    assert!(!package::declares_diff_tree(&presentation).unwrap());
+}

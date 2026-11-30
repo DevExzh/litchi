@@ -385,6 +385,12 @@ fn validate_powerpoint_document_stream<R: Read + Seek>(ole: &OleFile<R>) -> Resu
     if ole.exists(POWERPOINT_DOCUMENT_STREAM) && !ole.directory_exists(POWERPOINT_DOCUMENT_STREAM) {
         return Ok(());
     }
+    // PowerPoint 4.0 keeps its presentation in a `PP40` stream.
+    if ole.exists(&["PP40"]) && !ole.directory_exists(&["PP40"]) {
+        return Err(Error::UnsupportedVersion {
+            name: "PowerPoint 4.0",
+        });
+    }
 
     Err(Error::InvalidFormat(
         "Not a valid PowerPoint document: PowerPoint Document stream not found or is not a stream"

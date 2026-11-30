@@ -2306,6 +2306,8 @@ impl Classify for litchi_ppt::Error {
                 Class::suggest(Code::InvalidArgument, WRONG_PASSWORD_SUGGESTION)
             },
             Self::UnsupportedEncryption(_) => Class::of(Code::UnsupportedCapability),
+            Self::UnsupportedVersion { .. } => Class::of(Code::UnsupportedFormat),
+            Self::DualFormat => Class::of(Code::UnsupportedCapability),
             Self::OfficeArt(error) => classify_ppt_officeart(error),
             Self::InvalidFormat(_)
             | Self::StreamNotFound(_)

@@ -330,3 +330,69 @@ fn compact_and_indexed_tables_preserve_lookup_order_and_duplicate_rejection() {
         }
     }
 }
+
+#[test]
+fn reads_an_array_property_without_complex_bytes_as_an_empty_array() {
+    let mut data = Vec::new();
+    push_property(&mut data, IS_COMPLEX | Id::FillShadeColors.raw(), 0);
+    push_property(&mut data, Id::FillColor.raw(), 7);
+    let props = Props::parse(&opt_record(&data, 2), crate::Limits::default())
+        .expect("an empty array property");
+    let Some(Value::Array(array)) = props.get(Id::FillShadeColors) else {
+        panic!("fillShadeColors is an array");
+    };
+    assert_eq!(array.element_count(), 0);
+    assert_eq!(array.element_count_in_memory(), 0);
+    assert_eq!(array.raw_element_size(), 0);
+    assert_eq!(array.elements().count(), 0);
+    assert!(array.raw_data().is_empty());
+    assert_eq!(props.get_int(Id::FillColor), Some(7));
+
+    // One to five complex bytes still cannot hold the array header.
+    let mut short = Vec::new();
+    push_property(&mut short, IS_COMPLEX | Id::FillShadeColors.raw(), 2);
+    short.extend_from_slice(&[0, 0]);
+    assert!(matches!(
+        Props::parse(&opt_record(&short, 1), crate::Limits::default()),
+        Err(Error::MalformedProperties {
+            reason: "array property is shorter than its six-byte header"
+        })
+    ));
+}
+
+#[test]
+fn skips_a_simple_property_repeated_with_the_same_value() {
+    let mut data = Vec::new();
+    push_property(&mut data, Id::FillRectRight.raw(), 9_150_350);
+    push_property(&mut data, Id::FillRectBottom.raw(), 6_864_350);
+    push_property(&mut data, Id::FillRectRight.raw(), 9_150_350);
+    push_property(&mut data, Id::FillRectBottom.raw(), 6_864_350);
+    let props =
+        Props::parse(&opt_record(&data, 4), crate::Limits::default()).expect("identical repeats");
+    assert_eq!(props.iter().count(), 2);
+    assert_eq!(props.get_int(Id::FillRectRight), Some(9_150_350));
+    assert_eq!(props.get_int(Id::FillRectBottom), Some(6_864_350));
+
+    let mut different = Vec::new();
+    push_property(&mut different, Id::FillRectBottom.raw(), 1);
+    push_property(&mut different, Id::FillRectBottom.raw(), 2);
+    assert!(matches!(
+        Props::parse(&opt_record(&different, 2), crate::Limits::default()),
+        Err(Error::MalformedProperties {
+            reason: "duplicate property identifier"
+        })
+    ));
+
+    // A table longer than the linear-scan threshold uses the identifier
+    // index; the repeat is skipped there too.
+    let mut indexed = Vec::new();
+    for raw in 0x0100..0x0111_u16 {
+        push_property(&mut indexed, raw, i32::from(raw));
+    }
+    push_property(&mut indexed, 0x0105, 0x0105);
+    let props = Props::parse(&opt_record(&indexed, 18), crate::Limits::default())
+        .expect("identical repeat in an indexed table");
+    assert_eq!(props.iter().count(), 17);
+    assert_eq!(props.get_int(Id::from(0x0110)), Some(0x0110));
+    assert_eq!(props.get_int(Id::from(0x0105)), Some(0x0105));
+}
