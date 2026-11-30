@@ -60,9 +60,6 @@ fn frame_toggle(value: Option<i32>, name: &str) -> crate::Result<bool> {
 }
 
 impl Parser<'_> {
-    /// Apply a control word to the current state.
-    // This exhaustive state-transition table mirrors the RTF control-word
-    // specification; splitting it would obscure coverage and precedence.
     /// Record that a value was ignored or clamped; see
     /// [`crate::leniency::ParameterDefect::OutOfRangeValue`].
     pub(super) fn record_table_width_repair(&mut self, offset: usize) {
@@ -76,6 +73,9 @@ impl Parser<'_> {
         tolerance.record(crate::leniency::ParameterDefect::OutOfRangeValue, offset);
     }
 
+    /// Apply a control word to the current state.
+    // This exhaustive state-transition table mirrors the RTF control-word
+    // specification; splitting it would obscure coverage and precedence.
     pub(super) fn apply_control_word(&mut self, control: &ControlWord<'_>) -> crate::Result<()> {
         if let ControlWord::Page(parameter) = control {
             require_parameterless(*parameter, "page")?;

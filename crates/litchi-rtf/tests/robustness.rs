@@ -191,7 +191,6 @@ fn targeted_malformed_documents_fail_typed() {
         r"{\rtf1\'zz}",
         // Incomplete hex escape.
         "{\rtf1\\'0",
-        // Oversized Unicode escape.
         // Missing \u parameter.
         r"{\rtf1\u x}",
         // Bad picture hex run.
@@ -202,7 +201,6 @@ fn targeted_malformed_documents_fail_typed() {
         r"{\rtf1\bin5 ab}",
         // Negative binary length.
         r"{\rtf1\bin-4 abcd}",
-        // Oversized numeric parameter.
         // Negative document property parameter.
         r"{\rtf1\deftab-5 Body}",
         // Misplaced header destination after body text.

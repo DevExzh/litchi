@@ -967,7 +967,6 @@ impl<'a> Parser<'a> {
         Ok(())
     }
 
-    /// Parse the standard RTF `info` destination.
     /// Whether the info text member `field` was already read.
     fn info_text_present(&self, field: InfoTextField) -> bool {
         match field {
@@ -1016,6 +1015,7 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// Parse the standard RTF `info` destination.
     pub(super) fn parse_info(&mut self) -> crate::Result<()> {
         if !self.header_items.claim(HeaderItem::Info) {
             return Err(crate::Error::MalformedDocument(
