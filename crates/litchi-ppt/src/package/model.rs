@@ -715,6 +715,22 @@ pub enum Error {
     /// Ordinary publication cannot preserve the active password-to-open
     /// encryption state.
     EncryptionPolicy,
+    /// The file is a presentation of a `PowerPoint` release older than
+    /// `PowerPoint` 97, whose binary format MS-PPT does not describe.
+    ///
+    /// `PowerPoint` 4.0 keeps its presentation in a `PP40` stream, and
+    /// `PowerPoint` 95 writes `Header` and `PersistentStorage Directory`
+    /// streams beside a document stream without any `UserEditAtom` and a
+    /// Current User stream that is not a `CurrentUserAtom`.
+    UnsupportedVersion {
+        /// Human-readable name of the originating `PowerPoint` release.
+        name: &'static str,
+    },
+    /// A dual-format file keeps the presentation `PowerPoint` 97 and later
+    /// read in a `PP97_DUALSTORAGE` storage beside a `PowerPoint` 95 copy
+    /// in the root storage. Editing the newer copy would leave the older one
+    /// stale, so the file is read but never published.
+    DualFormat,
 }
 
 impl std::fmt::Debug for Error {
@@ -785,6 +801,11 @@ impl std::fmt::Debug for Error {
                 .field(value)
                 .finish(),
             Self::EncryptionPolicy => formatter.write_str("Error::EncryptionPolicy"),
+            Self::UnsupportedVersion { name } => formatter
+                .debug_struct("Error::UnsupportedVersion")
+                .field("name", name)
+                .finish(),
+            Self::DualFormat => formatter.write_str("Error::DualFormat"),
         }
     }
 }
@@ -885,6 +906,13 @@ impl std::fmt::Display for Error {
                 f,
                 "ordinary PPT publication is refused for a password-to-open encrypted source"
             ),
+            Error::UnsupportedVersion { name } => write!(
+                f,
+                "{name} presentations predate the PowerPoint 97 binary format and are not supported"
+            ),
+            Error::DualFormat => f.write_str(
+                "a dual-format PPT keeps a PowerPoint 95 copy that an edit cannot update",
+            ),
         }
     }
 }
@@ -912,7 +940,9 @@ impl std::error::Error for Error {
             | Self::InvalidPassword
             | Self::UnsupportedEncryption(_)
             | Self::MalformedEncryptionHeader(_)
-            | Self::EncryptionPolicy => None,
+            | Self::EncryptionPolicy
+            | Self::UnsupportedVersion { .. }
+            | Self::DualFormat => None,
         }
     }
 }
@@ -1056,6 +1086,12 @@ impl From<Error> for litchi_core::Error {
                 "ordinary PPT publication cannot preserve password-to-open encryption".into(),
             ),
             Error::Authoring(_) => litchi_core::Error::Unsupported("PPT authoring failed".into()),
+            Error::UnsupportedVersion { name } => litchi_core::Error::InvalidFormat(format!(
+                "{name} presentations predate the PowerPoint 97 binary format and are not supported"
+            )),
+            Error::DualFormat => litchi_core::Error::Unsupported(
+                "a dual-format PPT keeps a PowerPoint 95 copy that an edit cannot update".into(),
+            ),
         }
     }
 }

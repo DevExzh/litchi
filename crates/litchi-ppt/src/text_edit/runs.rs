@@ -148,14 +148,25 @@ fn parse_body<'a>(
             continue;
         }
         let (parsed, _) = crate::Record::parse_strict(record, 0)?;
-        let style = crate::StyleTextPropAtom::parse_record(&parsed, units)?;
+        let characters = match crate::StyleTextPropAtom::parse_record(&parsed, units) {
+            Ok(style) => style
+                .character_runs()
+                .iter()
+                .map(|run| (run.count(), run.character().clone()))
+                .collect::<Vec<_>>(),
+            // Paragraph runs whose masks set fields MS-PPT 2.9.45 reserves
+            // for master styles (LibreOffice writes them) are framed by their
+            // masks, as the shape reader frames them; the character runs are
+            // read as usual.
+            Err(strict) => lenient_character_runs(&parsed.data, units).ok_or(strict)?,
+        };
         let mut start = 0usize;
-        for run in style.character_runs() {
-            let length = run.count() as usize;
+        for (count, format) in characters {
+            let length = count as usize;
             runs.push(CharacterRun {
                 start,
                 length,
-                format: run.character().clone(),
+                format,
             });
             start += length;
         }
@@ -199,6 +210,20 @@ fn parse_body<'a>(
         }
     }
     Ok(TextRuns { text, runs, links })
+}
+
+/// The character runs of a `StyleTextPropAtom` payload over `units` text
+/// units, framed by their masks (see [`crate::StyleTextPropAtom::frame_runs`]),
+/// or `None` when they cannot be framed or a character run is malformed.
+fn lenient_character_runs(payload: &[u8], units: usize) -> Option<Vec<(u32, TextCFException)>> {
+    let (_, characters, _) = crate::StyleTextPropAtom::frame_runs(payload, units.checked_add(1)?)?;
+    characters
+        .into_iter()
+        .map(|(count, bytes)| {
+            let (run, _) = crate::TextCFRun::parse_prefix(bytes).ok()?;
+            Some((count, run.character().clone()))
+        })
+        .collect()
 }
 
 /// The `ClientTextbox` of the shape with `OfficeArt` ID `shape_id` in a

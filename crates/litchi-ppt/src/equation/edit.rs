@@ -172,7 +172,7 @@ impl Edit {
                 .map_err(scoped::publication("edit_equations"))?;
         let document_before = editor.persisted_record(editor.document_persist_id())?;
         let document = tree::parse(&document_before)?;
-        let pictures_before = editor.stream_by_name("Pictures")?.map(<[u8]>::to_vec);
+        let pictures_before = editor.presentation_stream("Pictures").map(<[u8]>::to_vec);
         Ok(Self {
             base,
             state: State {
@@ -876,7 +876,7 @@ impl State {
             None => !pictures.is_empty(),
         };
         if pictures_changed {
-            editor.replace_stream_by_name("Pictures", pictures)?;
+            editor.replace_presentation_stream("Pictures", pictures)?;
         }
         Ok(editor.finish()?)
     }
