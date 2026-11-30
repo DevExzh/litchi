@@ -145,6 +145,15 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "sheet")]
+    #[test]
+    fn recognizes_an_excel4_worksheet() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/govdocs1/xls/107188.xls");
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(detect(&bytes), Some(FileFormat::Xls));
+    }
+
     #[test]
     fn rejects_non_office_bytes() {
         assert_eq!(detect(b"plain text"), None);
