@@ -498,6 +498,30 @@ fn producer_bodies_with_inherited_alignment_restore_it() {
         b"{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\pard\\plain \\qc \\li0\\widctlpar\\fs20 {\\fs18 FTS}{\\fs18 \r\n\\par \\qr Moderator: }\\qr {\\fs18 Mary}{\\fs18 \r\n\\par }{\\fs18 Page}\r\n\\par }"
     );
 
+    // Word 97: several paragraphs inside one run group; the new control and
+    // its restore are written inside that group, whose close ends both.
+    let inner = b"{\\rtf1\\ansi{\\fonttbl{\\f2 Arial;}}\\pard\\plain \\nowidctlpar\\f6\\fs20 {\\f2\\fs24 \r\nTitle\r\n\\par \r\n\\par \\tab (a) Body\r\n\\par }}";
+    assert_eq!(
+        realign(inner, 1, Center),
+        b"{\\rtf1\\ansi{\\fonttbl{\\f2 Arial;}}\\pard\\plain \\nowidctlpar\\f6\\fs20 {\\f2\\fs24 \r\nTitle\r\n\\par \r\n\\qc \\par \\ql \\tab (a) Body\r\n\\par }}"
+    );
+
+    // A body wrapped in a section group: the paragraph's own `\\pard` run
+    // sits at that group's depth.
+    let wrapped = b"{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\n{\\sectd\n\\pard\\plain\\fs80\\b\\tqc\\tx4680\n\\tab Unit\\par\n\\pard\\plain\\fs40\\b\n\\tab Lookup\\par\n\\pard\\plain\\fs24 Body\\par\n}}";
+    assert_eq!(
+        realign(wrapped, 1, Center),
+        b"{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\n{\\sectd\n\\pard\\plain\\fs80\\b\\tqc\\tx4680\n\\tab Unit\\par\n\\pard\\plain\\qc\\fs40\\b\n\\tab Lookup\\par\n\\pard\\plain\\fs24 Body\\par\n}}"
+    );
+
+    // Word 97: a paragraph whose segment starts inside the previous
+    // paragraph's run group; its own `\\pard` follows the group's close.
+    let after_group = b"{\\rtf1\\ansi{\\fonttbl{\\f3 Symbol;}}\\pard\\plain \\s1\\keepn {\\b Technology\r\n\\par {\\pntext\\pard\\plain\\f3 \\'b7\\tab}}\\pard\\plain \\fi-360\\li360 Item\\par }";
+    assert_eq!(
+        realign(after_group, 1, Center),
+        b"{\\rtf1\\ansi{\\fonttbl{\\f3 Symbol;}}\\pard\\plain \\s1\\keepn {\\b Technology\r\n\\par {\\pntext\\pard\\plain\\f3 \\'b7\\tab}}\\pard\\plain\\qc \\fi-360\\li360 Item\\par }"
+    );
+
     // Word: paragraphs that end with their run group's close.
     let closed = b"{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\pard\\plain \\ql \\li0\\nowidctlpar\\fs24 {\\f1\\fs50 Technical Guide\r\n\\par }{\\f1\\fs42 April 2002}{\\f1\\fs20 \r\n\\par }{\\b\\f1 Table\r\n\\par }}";
     assert_eq!(
