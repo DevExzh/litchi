@@ -6,11 +6,19 @@
 //! stages back only the sections that changed. An unchanged section is never
 //! re-serialized, so an exact no-op leaves the editor without a staged stream
 //! and [`Edit::finish`] returns the source bytes.
+//!
+//! A source stream that is not a readable property set reads as absent, so
+//! an edit of another stream (the title in `SummaryInformation` beside an
+//! unreadable `DocumentSummaryInformation`) is not refused over it; staging a
+//! change into the unreadable stream itself still fails with its parse error,
+//! because the editor will not overwrite content it could not read.
 
 use super::super::binding::Binding;
 use super::super::codec::Edit;
+use super::super::model::Section;
 use super::model::SummaryProperties;
 use crate::Error;
+use litchi_cfb::OleError;
 
 impl SummaryProperties {
     /// Reads the current properties of the compound file an editor holds.
@@ -19,12 +27,13 @@ impl SummaryProperties {
     ///
     /// # Errors
     ///
-    /// Returns an error if a stream cannot be parsed or a present standard
-    /// section breaks its typed owner's invariants.
+    /// Returns an error if a stream cannot be read from the container or a
+    /// present standard section is not structurally valid.
     pub fn from_editor(editor: &Edit) -> Result<Self, Error> {
-        let summary = editor.property_set(Binding::SummaryInformation)?;
-        let document_summary = editor.property_set(Binding::DocumentSummaryInformation)?;
-        let user_defined = editor.property_set(Binding::UserDefinedProperties)?;
+        let summary = readable_section(editor.property_set(Binding::SummaryInformation))?;
+        let document_summary =
+            readable_section(editor.property_set(Binding::DocumentSummaryInformation))?;
+        let user_defined = readable_section(editor.property_set(Binding::UserDefinedProperties))?;
         Ok(Self::from_sections(
             summary.as_ref(),
             document_summary.as_ref(),
@@ -76,5 +85,14 @@ impl SummaryProperties {
             changed = true;
         }
         Ok(changed)
+    }
+}
+
+/// A section the editor read, or `None` when its stream is absent or not a
+/// readable property set (see the module documentation).
+fn readable_section(read: Result<Option<Section>, Error>) -> Result<Option<Section>, Error> {
+    match read {
+        Err(Error::Cfb(OleError::InvalidFormat(_))) => Ok(None),
+        other => other,
     }
 }

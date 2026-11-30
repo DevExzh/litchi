@@ -59,14 +59,16 @@ impl SummaryProperties {
     ///
     /// A missing standard section, or a blank one (no property, not even a
     /// code page, as the PPT writer's fixed streams carry), starts as the
-    /// Windows-1252 section [`Self::new`] creates. A present section must
-    /// pass its typed owner's validation. A user-defined section is kept as
-    /// it is until it is edited, and dropped when it holds no property.
+    /// Windows-1252 section [`Self::new`] creates. A present section must be
+    /// structurally valid for its typed owner; values outside the typed
+    /// profile are kept as read, and the typed rules apply to what an edit
+    /// changes. A user-defined section is kept as it is until it is edited,
+    /// and dropped when it holds no property.
     ///
     /// # Errors
     ///
-    /// Returns an error if a present standard section breaks its typed
-    /// owner's invariants or cannot be cloned.
+    /// Returns an error if a present standard section is not structurally
+    /// valid for its typed owner or cannot be cloned.
     pub fn from_sections(
         summary_information: Option<&Section>,
         document_summary_information: Option<&Section>,
@@ -372,10 +374,9 @@ impl SummaryProperties {
     }
 
     fn set_summary_text(&mut self, property: SummaryText, value: &str) -> Result<(), OleError> {
-        let unicode = !self
-            .summary
-            .codepage()
-            .is_some_and(|page| representable(page, value));
+        // A section without PID 1 was read as Windows-1252.
+        let page = self.summary.codepage().unwrap_or(CodePage::WINDOWS_1252);
+        let unicode = !representable(page, value);
         self.edit_summary_information(|edit| {
             if unicode {
                 edit.set_codepage(CodePage::Utf16Le)?;
@@ -400,10 +401,11 @@ impl SummaryProperties {
         property: DocumentSummaryText,
         value: &str,
     ) -> Result<(), OleError> {
-        let unicode = !self
+        let page = self
             .document_summary
             .codepage()
-            .is_some_and(|page| representable(page, value));
+            .unwrap_or(CodePage::WINDOWS_1252);
+        let unicode = !representable(page, value);
         self.edit_document_summary_information(|edit| {
             if unicode {
                 edit.set_codepage(CodePage::Utf16Le);

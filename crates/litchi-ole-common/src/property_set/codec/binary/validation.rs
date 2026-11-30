@@ -17,7 +17,7 @@ use super::wire::{
     append_u32, checked_range, decode_ansi_lossy, decode_utf16_lossy, encoded_ansi_len, pad4,
     read_guid, read_u16, read_u32, reserve_bytes, utf16_text_end,
 };
-use super::{Repairs, parse_typed_property, parse_typed_property_for_property};
+use super::{Repairs, parse_typed_property_for_property};
 use crate::leniency::{PropertyDefect, StreamDefect, StringDefect, ToleranceReport};
 use litchi_cfb::OleError;
 use litchi_cfb::consts::VT_I2;
@@ -37,7 +37,17 @@ pub(super) fn parse_non_simple_stream(data: &[u8]) -> Result<Stream, OleError> {
 }
 
 fn parse_stream_with_mode(data: &[u8], allow_indirect: bool) -> Result<Stream, OleError> {
-    if data.len() < PROPERTY_SET_HEADER_SIZE + SECTION_DESCRIPTOR_SIZE {
+    // A stream of zeros is a placeholder that was never written; it holds
+    // no property set rather than a corrupt one.
+    if data.iter().all(|byte| *byte == 0) {
+        return Ok(empty_stream(
+            data.len(),
+            Stream::VERSION_0,
+            0,
+            Guid::from_bytes([0; 16]),
+        ));
+    }
+    if data.len() < PROPERTY_SET_HEADER_SIZE {
         return Err(invalid("Property Set stream is too short"));
     }
     if read_u16(data, 0, "byte order")? != 0xfffe {
@@ -53,6 +63,18 @@ fn parse_stream_with_mode(data: &[u8], allow_indirect: bool) -> Result<Stream, O
     let class_identifier = read_guid(data, 8, "class identifier")?;
     let section_count = usize::try_from(read_u32(data, 24, "section count")?)
         .map_err(|_conversion_error| invalid("Property Set section count is too large"))?;
+    if section_count == 0 {
+        // Some converters write a bare header that declares no section.
+        return Ok(empty_stream(
+            data.len(),
+            version,
+            system_identifier,
+            class_identifier,
+        ));
+    }
+    if data.len() < PROPERTY_SET_HEADER_SIZE + SECTION_DESCRIPTOR_SIZE {
+        return Err(invalid("Property Set stream is too short"));
+    }
     if !(1..=2).contains(&section_count) {
         return Err(invalid(format!(
             "Property Set section count {section_count} is outside 1..=2"
@@ -101,25 +123,29 @@ fn parse_stream_with_mode(data: &[u8], allow_indirect: bool) -> Result<Stream, O
     let mut starts = try_vec_with_capacity(descriptors.len(), "property-set section ranges")?;
     starts.extend(descriptors.iter().map(|(_, start, _)| *start));
     starts.sort_unstable();
-    for (index, (_, start, end)) in descriptors.iter_mut().enumerate() {
+    let mut sections = try_vec_with_capacity(section_count, "property-set sections")?;
+    for (index, (format_identifier, start, end)) in descriptors.into_iter().enumerate() {
+        let index = u32::try_from(index).unwrap_or(u32::MAX);
         let implied_end = starts
             .iter()
             .copied()
-            .find(|other| *other > *start)
+            .find(|other| *other > start)
             .unwrap_or(data.len());
-        if *end > implied_end {
-            *end = implied_end;
-            tolerance.record(
-                StreamDefect::SectionSizeMismatch,
-                u32::try_from(index).unwrap_or(u32::MAX),
-            );
+        let mut end = end;
+        if end > implied_end {
+            end = implied_end;
+            tolerance.record(StreamDefect::SectionSizeMismatch, index);
         }
-    }
-
-    let mut sections = try_vec_with_capacity(section_count, "property-set sections")?;
-    for (format_identifier, start, end) in descriptors {
+        let implied = &data[start..implied_end];
+        let extent = section_extent(implied, end - start);
+        if extent > end - start {
+            // A size field that stops short of the section's own property
+            // table or values is wrong; the offsets locate the values, as
+            // LibreOffice reads them.
+            tolerance.record(StreamDefect::SectionSizeShort, index);
+        }
         sections.push(parse_section(
-            &data[start..end],
+            &implied[..extent],
             format_identifier,
             version,
             allow_indirect,
@@ -133,6 +159,61 @@ fn parse_stream_with_mode(data: &[u8], allow_indirect: bool) -> Result<Stream, O
         sections,
         tolerance,
     })
+}
+
+/// A parsed stream that holds no section, recorded as
+/// [`StreamDefect::EmptyStream`].
+fn empty_stream(
+    length: usize,
+    version: u16,
+    system_identifier: u32,
+    class_identifier: Guid,
+) -> Stream {
+    let mut tolerance = ToleranceReport::default();
+    tolerance.record(
+        StreamDefect::EmptyStream,
+        u32::try_from(length).unwrap_or(u32::MAX),
+    );
+    Stream {
+        version,
+        system_identifier,
+        class_identifier,
+        sections: Vec::new(),
+        tolerance,
+    }
+}
+
+/// The byte length a section is parsed over: its declared size, or the
+/// whole descriptor-implied range when the size ends before the property
+/// table or a property offset that the implied range still holds.
+fn section_extent(implied: &[u8], declared: usize) -> usize {
+    let short = || -> Option<bool> {
+        if declared < SECTION_HEADER_SIZE {
+            return Some(true);
+        }
+        let count = usize::try_from(read_u32(implied, 4, "property count").ok()?).ok()?;
+        let table_end = count
+            .checked_mul(PROPERTY_DESCRIPTOR_SIZE)?
+            .checked_add(SECTION_HEADER_SIZE)?;
+        if table_end > implied.len() {
+            return None;
+        }
+        if table_end > declared {
+            return Some(true);
+        }
+        Some((0..count).any(|index| {
+            let field = SECTION_HEADER_SIZE + index * PROPERTY_DESCRIPTOR_SIZE + 4;
+            read_u32(implied, field, "property offset")
+                .ok()
+                .and_then(|offset| usize::try_from(offset).ok())
+                .is_some_and(|offset| offset >= declared && offset < implied.len())
+        }))
+    };
+    if short().unwrap_or(false) {
+        implied.len()
+    } else {
+        declared
+    }
 }
 
 pub(super) fn serialize_stream(stream: &Stream) -> Result<Vec<u8>, OleError> {
@@ -221,16 +302,14 @@ fn serialize_stream_impl(
     Ok(out.into_bytes())
 }
 
-fn serialization_order(
-    property_order: &[u32],
-    properties: &HashMap<u32, Value>,
-    dictionary: &HashMap<u32, String>,
-) -> Result<Vec<u32>, OleError> {
-    let mut order = try_clone_vec(property_order, "property order")?;
+fn serialization_order(section: &Section) -> Result<Vec<u32>, OleError> {
+    let properties = &section.properties;
+    let has_dictionary = !section.dictionary.is_empty() || section.opaque_dictionary.is_some();
+    let mut order = try_clone_vec(&section.property_order, "property order")?;
     order
         .try_reserve(properties.len())
         .map_err(|source| allocation("property order", source))?;
-    if !dictionary.is_empty() && !order.contains(&PID_DICTIONARY) {
+    if has_dictionary && !order.contains(&PID_DICTIONARY) {
         order.insert(0, PID_DICTIONARY);
     }
     for id in properties.keys() {
@@ -238,9 +317,7 @@ fn serialization_order(
             order.push(*id);
         }
     }
-    order.retain(|id| {
-        *id == PID_DICTIONARY && !dictionary.is_empty() || properties.contains_key(id)
-    });
+    order.retain(|id| *id == PID_DICTIONARY && has_dictionary || properties.contains_key(id));
     let mut order_ids = try_hash_set_with_capacity(order.len(), "property order set")?;
     for identifier in order.iter().copied() {
         order_ids.insert(identifier);
@@ -252,11 +329,7 @@ fn serialization_order(
 }
 
 fn serialize_section(section: &Section, maximum: Option<u64>) -> Result<Vec<u8>, OleError> {
-    let order = serialization_order(
-        &section.property_order,
-        &section.properties,
-        &section.dictionary,
-    )?;
+    let order = serialization_order(section)?;
     let table_end = checked_add(
         SECTION_HEADER_SIZE,
         checked_mul(
@@ -389,6 +462,10 @@ fn serialize_dictionary(
     maximum: Option<u64>,
 ) -> Result<Vec<u8>, OleError> {
     let mut out = ByteWriter::new(4, maximum, "serialized property dictionary")?;
+    if let Some(opaque) = &section.opaque_dictionary {
+        append_bytes(&mut out, opaque, "serialized property dictionary")?;
+        return Ok(out.into_bytes());
+    }
     append_dictionary(&mut out, section, codepage)?;
     Ok(out.into_bytes())
 }
@@ -402,11 +479,7 @@ fn serialized_stream_len(stream: &Stream, descriptor_end: usize) -> Result<usize
 }
 
 fn serialized_section_len(section: &Section) -> Result<usize, OleError> {
-    let order = serialization_order(
-        &section.property_order,
-        &section.properties,
-        &section.dictionary,
-    )?;
+    let order = serialization_order(section)?;
     let table_end = checked_add(
         SECTION_HEADER_SIZE,
         checked_mul(
@@ -488,6 +561,9 @@ where
 }
 
 fn serialized_dictionary_len(section: &Section, codepage: u16) -> Result<usize, OleError> {
+    if let Some(opaque) = &section.opaque_dictionary {
+        return Ok(opaque.len());
+    }
     let mut out = CountingWriter::new();
     append_dictionary(&mut out, section, codepage)?;
     Ok(out.len())
@@ -597,7 +673,9 @@ fn parse_section(
             {
                 return Err(invalid("PID 1 must be a VT_I2 codepage"));
             }
-            let value = parse_typed_property(bytes, DEFAULT_CODEPAGE, offset)?;
+            let (value, repairs) =
+                parse_typed_property_for_property(bytes, DEFAULT_CODEPAGE, offset, PID_CODEPAGE)?;
+            repairs.record(tolerance, PID_CODEPAGE);
             let Value::I2(signed) = value else {
                 return Err(invalid("PID 1 must contain a VT_I2 codepage"));
             };
@@ -621,11 +699,22 @@ fn parse_section(
     };
     let effective_codepage = codepage.unwrap_or(CodePage::WINDOWS_1252).id();
 
+    let mut opaque_dictionary = None;
     let (dictionary, dictionary_order) = match property_slice(PID_DICTIONARY)? {
-        Some((offset, bytes)) => {
-            let (dictionary, order, repairs) = parse_dictionary(bytes, effective_codepage, offset)?;
-            repairs.record(tolerance, PID_DICTIONARY);
-            (dictionary, order)
+        Some((offset, bytes)) => match parse_dictionary(bytes, effective_codepage, offset) {
+            Ok((dictionary, order, repairs)) => {
+                repairs.record(tolerance, PID_DICTIONARY);
+                (dictionary, order)
+            },
+            // Producers that store a typed value under PID 0 are read as
+            // LibreOffice reads them: no names, and the bytes kept as they
+            // are so a rewrite does not lose them.
+            Err(OleError::InvalidFormat(_)) => {
+                opaque_dictionary = Some(try_clone_vec(bytes, "opaque property dictionary")?);
+                tolerance.record(PropertyDefect::OpaqueDictionary, PID_DICTIONARY);
+                (HashMap::new(), Vec::new())
+            },
+            Err(error) => return Err(error),
         },
         None => (HashMap::new(), Vec::new()),
     };
@@ -695,6 +784,7 @@ fn parse_section(
         properties,
         property_order,
         dictionary_order,
+        opaque_dictionary,
     };
     validate_section(&section, version)?;
     Ok(section)

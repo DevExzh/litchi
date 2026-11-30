@@ -284,6 +284,10 @@ pub struct Section {
     pub(crate) property_order: Vec<u32>,
     /// Dictionary entry order as stored on disk.
     pub(crate) dictionary_order: Vec<u32>,
+    /// The exact source bytes of a PID 0 that did not parse as a dictionary
+    /// ([`crate::leniency::PropertyDefect::OpaqueDictionary`]); written back
+    /// unchanged in PID 0's place.
+    pub(crate) opaque_dictionary: Option<Vec<u8>>,
 }
 
 impl Section {
@@ -296,6 +300,7 @@ impl Section {
             properties: HashMap::new(),
             property_order: Vec::new(),
             dictionary_order: Vec::new(),
+            opaque_dictionary: None,
         }
     }
     #[must_use]
@@ -311,7 +316,9 @@ impl Section {
     /// `DocumentSummaryInformation` section like an absent one.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.properties.is_empty() && self.dictionary.is_empty()
+        self.properties.is_empty()
+            && self.dictionary.is_empty()
+            && self.opaque_dictionary.is_none()
     }
 
     pub fn property_name(&self, identifier: u32) -> Option<&str> {
@@ -393,6 +400,7 @@ impl Section {
         value: Value,
     ) -> Result<(), OleError> {
         validate_property_name(&name)?;
+        self.require_readable_dictionary()?;
         if !valid_named_property_identifier(identifier) {
             return Err(invalid(format!(
                 "Named property identifier {identifier} is outside the normal property range"
@@ -474,7 +482,7 @@ impl Section {
         self.dictionary_order.retain(|value| *value != identifier);
         self.dictionary.remove(&identifier);
         let removed = self.properties.remove(&identifier);
-        if self.dictionary.is_empty() {
+        if self.dictionary.is_empty() && self.opaque_dictionary.is_none() {
             self.property_order.retain(|value| *value != PID_DICTIONARY);
         }
         removed
@@ -500,6 +508,7 @@ impl Section {
             return Err(invalid("PID 1 cannot be a named property"));
         }
         validate_property_name(&name)?;
+        self.require_readable_dictionary()?;
         if self
             .dictionary
             .iter()
@@ -565,7 +574,18 @@ impl Section {
         self.dictionary.clear();
         self.property_order.clear();
         self.dictionary_order.clear();
+        self.opaque_dictionary = None;
         self.codepage = None;
+    }
+
+    /// Names cannot be merged into a PID 0 kept as opaque source bytes.
+    fn require_readable_dictionary(&self) -> Result<(), OleError> {
+        if self.opaque_dictionary.is_some() {
+            return Err(invalid(
+                "the section's PID 0 is not a readable dictionary; property names cannot be added",
+            ));
+        }
+        Ok(())
     }
 
     /// Return the checked text page declared by PID 1.
@@ -1321,6 +1341,11 @@ pub(crate) fn try_clone_property_set(section: &Section) -> Result<Section, OleEr
         properties,
         property_order: try_clone_vec(&section.property_order, "property order")?,
         dictionary_order: try_clone_vec(&section.dictionary_order, "dictionary order")?,
+        opaque_dictionary: section
+            .opaque_dictionary
+            .as_deref()
+            .map(|bytes| try_copy_bytes(bytes, "opaque property dictionary"))
+            .transpose()?,
     })
 }
 

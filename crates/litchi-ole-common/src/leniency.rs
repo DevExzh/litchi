@@ -147,6 +147,14 @@ pub enum PropertyDefect {
     /// resource limits stay fatal. The drop loses content, so the
     /// property-set editor refuses to rewrite such a stream.
     MalformedValue,
+    /// PID 0, the dictionary identifier, held bytes that are not a
+    /// dictionary (some spreadsheet producers store a typed string there).
+    ///
+    /// The bytes are kept opaque and written back unchanged by a rewrite,
+    /// so nothing is lost; no property names are read from them, as
+    /// LibreOffice ignores such a PID 0 and POI keeps it as an unnamed
+    /// value. The context is 0, the property identifier.
+    OpaqueDictionary,
 }
 
 impl PropertyDefect {
@@ -158,6 +166,7 @@ impl PropertyDefect {
             Self::MalformedValue => {
                 "dropped the malformed property; the rest of the section was kept"
             },
+            Self::OpaqueDictionary => "kept the unreadable PID 0 bytes opaque and unchanged",
         }
     }
 }
@@ -166,8 +175,9 @@ impl PropertyDefect {
 /// 2.20, 2.21).
 ///
 /// The recorded [`ToleratedDefect::context`] is the stored field value for
-/// [`Self::UnsupportedVersion`] and [`Self::SectionCount`], and the section
-/// index for [`Self::SectionSizeMismatch`].
+/// [`Self::UnsupportedVersion`] and [`Self::SectionCount`], the section
+/// index for [`Self::SectionSizeMismatch`] and [`Self::SectionSizeShort`],
+/// and the stream length for [`Self::EmptyStream`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StreamDefect {
@@ -191,6 +201,23 @@ pub enum StreamDefect {
     /// size is clamped to the implied range. Duplicate and out-of-range
     /// offsets stay fatal. The context is the section's descriptor index.
     SectionSizeMismatch,
+    /// A section's size field ended before its own property table or
+    /// property values.
+    ///
+    /// The section is read over the range its descriptor implies (up to the
+    /// next section's offset, or the stream end), as LibreOffice locates
+    /// properties by offset alone and POI bounds them by the stream; a
+    /// rewrite writes the true size. Offsets beyond the implied range stay
+    /// fatal. The context is the section's descriptor index.
+    SectionSizeShort,
+    /// The stream held no property set: every byte was zero (a placeholder
+    /// that was never written), or the header declared no section.
+    ///
+    /// The stream is read as a property set without sections, so it
+    /// carries no property; a rewrite writes a complete stream. A
+    /// nonzero stream whose header is not a property-set header stays
+    /// fatal. The context is the stream length in bytes.
+    EmptyStream,
 }
 
 impl StreamDefect {
@@ -203,6 +230,10 @@ impl StreamDefect {
             Self::SectionSizeMismatch => {
                 "trusted the descriptor-implied section range, clamped to the stream"
             },
+            Self::SectionSizeShort => {
+                "extended the short section to its descriptor-implied range"
+            },
+            Self::EmptyStream => "read the stream as a property set without sections",
         }
     }
 }
@@ -244,8 +275,12 @@ impl Defect {
     pub const fn preserves_content(self) -> bool {
         match self {
             Self::String(StringDefect::MissingTerminator)
-            | Self::Property(PropertyDefect::NonZeroPadding)
-            | Self::Stream(StreamDefect::SectionSizeMismatch) => true,
+            | Self::Property(PropertyDefect::NonZeroPadding | PropertyDefect::OpaqueDictionary)
+            | Self::Stream(
+                StreamDefect::SectionSizeMismatch
+                | StreamDefect::SectionSizeShort
+                | StreamDefect::EmptyStream,
+            ) => true,
             Self::String(StringDefect::LossyDecode | StringDefect::UnsupportedCodePage)
             | Self::Property(PropertyDefect::MalformedValue)
             | Self::Stream(StreamDefect::UnsupportedVersion | StreamDefect::SectionCount) => false,
@@ -473,9 +508,12 @@ mod tests {
             Defect::from(StringDefect::UnsupportedCodePage),
             Defect::from(PropertyDefect::NonZeroPadding),
             Defect::from(PropertyDefect::MalformedValue),
+            Defect::from(PropertyDefect::OpaqueDictionary),
             Defect::from(StreamDefect::UnsupportedVersion),
             Defect::from(StreamDefect::SectionCount),
             Defect::from(StreamDefect::SectionSizeMismatch),
+            Defect::from(StreamDefect::SectionSizeShort),
+            Defect::from(StreamDefect::EmptyStream),
         ];
         for defect in defects {
             assert!(!defect.repair().is_empty(), "{defect:?}");

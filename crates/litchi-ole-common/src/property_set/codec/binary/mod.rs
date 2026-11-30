@@ -46,6 +46,7 @@ impl Stream {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn parse_typed_property(
     data: &[u8],
     codepage: u16,

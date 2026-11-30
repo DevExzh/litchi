@@ -2,8 +2,8 @@
 
 use super::super::binding::Binding;
 use super::super::model::{
-    Metadata, Section, Stream, Value, invalid, try_clone_property_value, try_clone_string,
-    try_vec_with_capacity,
+    DOCUMENT_SUMMARY_INFORMATION_FMTID, Metadata, SUMMARY_INFORMATION_FMTID, Section, Stream,
+    Value, invalid, try_clone_property_value, try_clone_string, try_vec_with_capacity,
 };
 use super::binary::{filetime_to_date, filetime_to_duration};
 use super::support::allocation;
@@ -27,8 +27,10 @@ pub trait PropertySetReader {
     ///
     /// # Errors
     ///
-    /// Returns an error if a present standard stream cannot be read or parsed,
-    /// or if its metadata cannot be projected.
+    /// Returns an error if a present standard stream cannot be read from the
+    /// container, or if its metadata cannot be projected. A stream that is
+    /// present but not a readable property set contributes no fields; parse
+    /// it with [`Self::property_set_stream`] to see why.
     fn get_metadata(&mut self) -> Result<Metadata, Error> {
         project_metadata(|binding| self.property_set(binding))
     }
@@ -78,8 +80,10 @@ pub trait SharedPropertySetReader {
     ///
     /// # Errors
     ///
-    /// Returns an error if a present standard stream cannot be read or parsed,
-    /// or if its metadata cannot be projected.
+    /// Returns an error if a present standard stream cannot be read from the
+    /// container, or if its metadata cannot be projected. A stream that is
+    /// present but not a readable property set contributes no fields; parse
+    /// it with [`Self::property_set_stream`] to see why.
     fn get_metadata(&self) -> Result<Metadata, Error> {
         project_metadata(|binding| self.property_set(binding))
     }
@@ -130,46 +134,54 @@ where
     F: FnMut(Binding) -> Result<Stream, Error>,
 {
     let mut metadata = Metadata::default();
-    match property_set(Binding::SummaryInformation) {
-        Ok(stream) => {
-            let section = stream
-                .sections
-                .first()
-                .ok_or_else(|| invalid("SummaryInformation has no section"))?;
-            extract_summary_info(&mut metadata, section)?;
-        },
-        Err(Error::Cfb(OleError::StreamNotFound)) => {},
-        Err(error) => return Err(error),
+    if let Some(stream) = readable_stream(property_set(Binding::SummaryInformation))?
+        && let Some(section) = stream.section(SUMMARY_INFORMATION_FMTID)
+    {
+        extract_summary_info(&mut metadata, section)?;
     }
-    match property_set(Binding::DocumentSummaryInformation) {
-        Ok(stream) => {
-            let section = stream
-                .sections
-                .first()
-                .ok_or_else(|| invalid("DocumentSummaryInformation has no section"))?;
+    if let Some(stream) = readable_stream(property_set(Binding::DocumentSummaryInformation))? {
+        if let Some(section) = stream.section(DOCUMENT_SUMMARY_INFORMATION_FMTID) {
             extract_document_summary_info(&mut metadata, section)?;
-            for custom_section in stream.sections.iter().skip(1) {
-                metadata
-                    .custom_properties
-                    .try_reserve(custom_section.dictionary.len())
-                    .map_err(|source| allocation("custom properties", source))?;
-                for (property_name, property_value) in custom_section.named_properties() {
-                    if metadata.custom_properties.contains_key(property_name) {
-                        return Err(invalid(format!(
-                            "Duplicate custom property name '{property_name}'"
-                        ))
-                        .into());
-                    }
-                    let owned_name = try_clone_string(property_name, "custom property name")?;
-                    let owned_value = try_clone_property_value(property_value)?;
-                    metadata.custom_properties.insert(owned_name, owned_value);
+        }
+        for custom_section in stream
+            .sections
+            .iter()
+            .filter(|section| section.format_identifier != DOCUMENT_SUMMARY_INFORMATION_FMTID)
+        {
+            metadata
+                .custom_properties
+                .try_reserve(custom_section.dictionary.len())
+                .map_err(|source| allocation("custom properties", source))?;
+            for (property_name, property_value) in custom_section.named_properties() {
+                if metadata.custom_properties.contains_key(property_name) {
+                    return Err(invalid(format!(
+                        "Duplicate custom property name '{property_name}'"
+                    ))
+                    .into());
                 }
+                let owned_name = try_clone_string(property_name, "custom property name")?;
+                let owned_value = try_clone_property_value(property_value)?;
+                metadata.custom_properties.insert(owned_name, owned_value);
             }
-        },
-        Err(Error::Cfb(OleError::StreamNotFound)) => {},
-        Err(error) => return Err(error),
+        }
     }
     Ok(metadata)
+}
+
+/// A metadata stream for projection: `None` when it is absent, or present
+/// but not a readable property set.
+///
+/// Metadata is a projection over the document, so one unreadable stream
+/// costs only its own fields: the other stream is still read, and opening the
+/// document does not fail over it. [`PropertySetReader::property_set_stream`]
+/// still reports the parse failure to a caller that asks for the stream.
+/// Container failures, allocation failures and resource limits propagate.
+fn readable_stream(read: Result<Stream, Error>) -> Result<Option<Stream>, Error> {
+    match read {
+        Ok(stream) => Ok(Some(stream)),
+        Err(Error::Cfb(OleError::StreamNotFound | OleError::InvalidFormat(_))) => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 pub(super) fn try_path_refs(path: &[String]) -> Result<Vec<&str>, OleError> {

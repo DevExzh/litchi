@@ -281,6 +281,7 @@ fn append_codepage_string<S: ByteSink + ?Sized>(
 }
 /// Strictly parses one typed value: a value that would need a repair is an
 /// error, because this path has no report to record it in.
+#[cfg(test)]
 pub(crate) fn parse_typed_property(
     data: &[u8],
     codepage: u16,

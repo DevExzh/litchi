@@ -83,7 +83,12 @@ impl Edit {
     where
         F: FnOnce(&mut Section) -> Result<(), Error>,
     {
-        let mut stream = self.load_stream_for_rewrite(kind)?.unwrap_or_else(|| {
+        // A stream read as holding no section (an all-zero placeholder, a
+        // bare header) is rebuilt like an absent one.
+        let loaded = self
+            .load_stream_for_rewrite(kind)?
+            .filter(|stream| !stream.sections.is_empty());
+        let mut stream = loaded.unwrap_or_else(|| {
             if kind == Binding::UserDefinedProperties {
                 // The user-defined section lives second in the
                 // `DocumentSummaryInformation` stream, whose own section

@@ -1,4 +1,10 @@
-//! Strict PIDDSI validation layered over the generic MS-OLEPS validator.
+//! PIDDSI validation layered over the generic MS-OLEPS validator.
+//!
+//! As for `SummaryInformation`, a section read from a file only has to
+//! satisfy the structural rules ([`validate_structure`]): producers write
+//! `TRUE` into flags [MS-OSHARED] 2.3.3.2.2 asks to be `FALSE`, and sections
+//! without a `CodePage`, and reference readers keep them. The typed PIDDSI
+//! rules apply to what an edit adds or changes ([`validate_changes`]).
 
 use super::super::codec::validate_section as validate_generic;
 use super::super::model::{Section, Stream, Value, invalid};
@@ -10,13 +16,34 @@ use super::model::{
 };
 use litchi_cfb::OleError;
 
-pub(super) fn validate_section(section: &Section) -> Result<(), OleError> {
+/// The rules every Document Summary Information section satisfies, read or
+/// written: its format identifier and the generic grammar.
+pub(super) fn validate_structure(section: &Section) -> Result<(), OleError> {
     if section.format_identifier != super::super::model::DOCUMENT_SUMMARY_INFORMATION_FMTID {
         return Err(invalid(
             "Document Summary Information format identifier does not match",
         ));
     }
-    if section.named_properties().next().is_some() {
+    validate_generic(section, Stream::VERSION_0)
+}
+
+/// Every PIDDSI rule for every property of an authored section.
+pub(super) fn validate_section(section: &Section) -> Result<(), OleError> {
+    validate_changes(section, None)
+}
+
+/// The PIDDSI rules for an edit of `source` (`None` for an authored
+/// section): structure always; the section-wide rules (no dictionary, a
+/// `CodePage`) when the section differs from its source; and the typed rules
+/// for every property whose value differs from the source's.
+pub(super) fn validate_changes(section: &Section, source: Option<&Section>) -> Result<(), OleError> {
+    validate_structure(section)?;
+    if source.is_some_and(|source| source == section) {
+        return Ok(());
+    }
+    if section.named_properties().next().is_some()
+        && source.is_none_or(|source| source.dictionary != section.dictionary)
+    {
         return Err(invalid(
             "Document Summary Information must not contain a Dictionary property",
         ));
@@ -26,12 +53,14 @@ pub(super) fn validate_section(section: &Section) -> Result<(), OleError> {
             "Document Summary Information must contain a CodePage property",
         ));
     }
-    validate_generic(section, Stream::VERSION_0)?;
 
     for identifier in section.property_ids() {
         let Some(value) = section.property(identifier) else {
             continue;
         };
+        if source.and_then(|source| source.property(identifier)) == Some(value) {
+            continue;
+        }
         match identifier {
             CATEGORY | PRESENTATION_FORMAT | MANAGER | COMPANY | CONTENT_TYPE | CONTENT_STATUS
             | LANGUAGE | DOCUMENT_VERSION => validate_string(value, identifier)?,

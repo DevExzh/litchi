@@ -9,7 +9,9 @@ use super::model::{
     PAGE_COUNT, REVISION_NUMBER, SUBJECT, Snapshot, TEMPLATE, THUMBNAIL, TITLE, Thumbnail,
     WORD_COUNT,
 };
-use super::validation::{validate_codepage, validate_section, validate_text_for_page};
+use super::validation::{
+    effective_page, validate_changes, validate_representable, validate_text_for_page,
+};
 use litchi_cfb::OleError;
 
 /// Content-free diagnostics of one property-set commit.
@@ -31,15 +33,24 @@ impl<'source> Edit<'source> {
         })
     }
 
-    /// Publishes the draft after rechecking every PIDSI invariant.
+    /// Publishes the draft after checking the PIDSI rules for what changed.
+    ///
+    /// Every property the edit added or changed must satisfy its typed
+    /// rule; properties kept from the source are preserved as they were
+    /// read. A changed section without a `CodePage` gets the Windows-1252
+    /// one its strings were read with, which [MS-OLEPS] 2.18.1 requires and
+    /// which leaves those strings' bytes unchanged.
     ///
     /// # Errors
     ///
-    /// Returns an error if the draft no longer satisfies the typed
-    /// `SummaryInformation` invariants.
-    pub fn commit(self) -> Result<Commit<'source>, OleError> {
-        validate_section(&self.section)?;
+    /// Returns an error if a changed property, or the changed section as a
+    /// whole, breaks a `SummaryInformation` invariant.
+    pub fn commit(mut self) -> Result<Commit<'source>, OleError> {
         let changed = self.source != &self.section;
+        if changed && self.section.page().is_none() {
+            self.section.set_page(effective_page(&self.section));
+        }
+        validate_changes(&self.section, Some(self.source))?;
         Ok(Commit {
             patch: Patch {
                 source: self.source,
@@ -61,7 +72,7 @@ impl<'source> Edit<'source> {
     ///
     /// Returns an error if an existing string cannot be represented by `page`.
     pub fn set_codepage(&mut self, page: CodePage) -> Result<(), OleError> {
-        validate_codepage(&self.section, page)?;
+        validate_representable(&self.section, page)?;
         self.section.set_page(page);
         Ok(())
     }
@@ -257,11 +268,11 @@ impl<'source> Edit<'source> {
     }
 
     fn set_string(&mut self, identifier: u32, value: &str, field: &str) -> Result<(), OleError> {
-        let page = self
-            .section
-            .page()
-            .ok_or_else(|| invalid("SummaryInformation has no CodePage"))?;
+        let page = effective_page(&self.section);
         validate_text_for_page(value, page, field)?;
+        if self.section.page().is_none() {
+            self.section.set_page(page);
+        }
         let text = try_clone_string(value, "SummaryInformation string")?;
         let property_value = match page {
             CodePage::Utf16Le => Value::Lpwstr(text),
