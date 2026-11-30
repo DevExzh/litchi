@@ -9,6 +9,7 @@ mod support;
 mod tests;
 
 pub use editor::Edit;
+pub(crate) use package::readable_stream;
 pub use package::{PropertySetReader, SharedPropertySetReader};
 
 use super::model::{Section, Value};

@@ -143,10 +143,25 @@ pub enum PropertyDefect {
     ///
     /// The property (and any dictionary name for it) is dropped so every
     /// other property in the section stays readable, as POI's per-property
-    /// resolution and Word's property pages allow. Allocation failures and
-    /// resource limits stay fatal. The drop loses content, so the
-    /// property-set editor refuses to rewrite such a stream.
+    /// resolution and Word's property pages allow. This includes a value
+    /// that trips a per-value element-count or nesting guard. Allocation
+    /// failures and the section and dictionary count ceilings stay fatal.
+    /// The drop loses content, so the property-set editor refuses to
+    /// rewrite such a stream.
     MalformedValue,
+    /// PID 0, the dictionary identifier, held bytes that do not parse as a
+    /// dictionary: some spreadsheet producers store a typed string there,
+    /// and a damaged dictionary reads the same way.
+    ///
+    /// POI retries such a PID 0 as an ordinary typed value and keeps it;
+    /// here the bytes are kept opaque and written back unchanged by a
+    /// rewrite, so nothing is lost, but no property names are read from
+    /// them. (LibreOffice skips PID 0 only in sections that cannot carry a
+    /// dictionary.) The bytes stay tied to the code page they were read
+    /// with, so an edit that changes the section's code page is refused.
+    /// The dictionary-count safety limit stays a hard error. The context is
+    /// 0, the property identifier.
+    OpaqueDictionary,
 }
 
 impl PropertyDefect {
@@ -158,6 +173,7 @@ impl PropertyDefect {
             Self::MalformedValue => {
                 "dropped the malformed property; the rest of the section was kept"
             },
+            Self::OpaqueDictionary => "kept the unreadable PID 0 bytes opaque and unchanged",
         }
     }
 }
@@ -166,8 +182,10 @@ impl PropertyDefect {
 /// 2.20, 2.21).
 ///
 /// The recorded [`ToleratedDefect::context`] is the stored field value for
-/// [`Self::UnsupportedVersion`] and [`Self::SectionCount`], and the section
-/// index for [`Self::SectionSizeMismatch`].
+/// [`Self::UnsupportedVersion`] and [`Self::SectionCount`], the section
+/// index for [`Self::SectionSizeMismatch`] and [`Self::SectionSizeShort`],
+/// the stream length for [`Self::EmptyStream`], and 0 for the unreadable
+/// stream defects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StreamDefect {
@@ -178,7 +196,8 @@ pub enum StreamDefect {
     /// this grammar cannot represent, so a repair would be a judgment call
     /// for a future opt-in [`Leniency`] variant.
     UnsupportedVersion,
-    /// The section count was outside 1..=2 (opt-in class).
+    /// The section count was above 2 (opt-in class); a count of zero is
+    /// [`Self::EmptyStream`].
     ///
     /// Not repaired: the parser rejects this deviation. Skipping sections
     /// beyond the two the model represents would silently lose content, so
@@ -191,6 +210,38 @@ pub enum StreamDefect {
     /// size is clamped to the implied range. Duplicate and out-of-range
     /// offsets stay fatal. The context is the section's descriptor index.
     SectionSizeMismatch,
+    /// A section's size field ended before its own property table or
+    /// property values.
+    ///
+    /// The section is read over the range its descriptor implies (up to the
+    /// next section's offset, or the stream end), as LibreOffice locates
+    /// properties by offset alone and POI bounds them by the stream; a
+    /// rewrite writes the true size. Offsets beyond the implied range stay
+    /// fatal. The context is the section's descriptor index.
+    SectionSizeShort,
+    /// The stream held no property set: every byte was zero (a placeholder
+    /// that was never written), or the header declared no section.
+    ///
+    /// The stream is read as a property set without sections, so it
+    /// carries no property; a rewrite writes a complete stream. A
+    /// nonzero stream whose header is not a property-set header stays
+    /// fatal. The context is the stream length in bytes.
+    EmptyStream,
+    /// The `\x05SummaryInformation` stream ([MS-OLEPS] 2.25.1) is not a
+    /// readable [MS-OLEPS] 2.21 `PropertySetStream`.
+    ///
+    /// Recorded by the metadata readers that read past it
+    /// ([`crate::property_set::PropertySetReader::metadata_with_report`],
+    /// [`crate::property_set::SummaryProperties::from_editor`]): its fields
+    /// read as absent, and the metadata editor refuses any change to the
+    /// stream, so it is never overwritten. [`crate::property_set::Stream::parse`]
+    /// itself still fails on it. The context is 0.
+    UnreadableSummaryInformation,
+    /// The `\x05DocumentSummaryInformation` stream ([MS-OSHARED] 2.3.3.2.2
+    /// and 2.3.3.2.3) is not a readable [MS-OLEPS] 2.21
+    /// `PropertySetStream`; as [`Self::UnreadableSummaryInformation`], for
+    /// the document-summary and user-defined sections it would hold.
+    UnreadableDocumentSummaryInformation,
 }
 
 impl StreamDefect {
@@ -202,6 +253,11 @@ impl StreamDefect {
             Self::SectionCount => "parsed the sections the grammar supports and skipped the rest",
             Self::SectionSizeMismatch => {
                 "trusted the descriptor-implied section range, clamped to the stream"
+            },
+            Self::SectionSizeShort => "extended the short section to its descriptor-implied range",
+            Self::EmptyStream => "read the stream as a property set without sections",
+            Self::UnreadableSummaryInformation | Self::UnreadableDocumentSummaryInformation => {
+                "read past the unreadable stream; its metadata reads as absent"
             },
         }
     }
@@ -244,11 +300,20 @@ impl Defect {
     pub const fn preserves_content(self) -> bool {
         match self {
             Self::String(StringDefect::MissingTerminator)
-            | Self::Property(PropertyDefect::NonZeroPadding)
-            | Self::Stream(StreamDefect::SectionSizeMismatch) => true,
+            | Self::Property(PropertyDefect::NonZeroPadding | PropertyDefect::OpaqueDictionary)
+            | Self::Stream(
+                StreamDefect::SectionSizeMismatch
+                | StreamDefect::SectionSizeShort
+                | StreamDefect::EmptyStream,
+            ) => true,
             Self::String(StringDefect::LossyDecode | StringDefect::UnsupportedCodePage)
             | Self::Property(PropertyDefect::MalformedValue)
-            | Self::Stream(StreamDefect::UnsupportedVersion | StreamDefect::SectionCount) => false,
+            | Self::Stream(
+                StreamDefect::UnsupportedVersion
+                | StreamDefect::SectionCount
+                | StreamDefect::UnreadableSummaryInformation
+                | StreamDefect::UnreadableDocumentSummaryInformation,
+            ) => false,
         }
     }
 }
@@ -473,9 +538,14 @@ mod tests {
             Defect::from(StringDefect::UnsupportedCodePage),
             Defect::from(PropertyDefect::NonZeroPadding),
             Defect::from(PropertyDefect::MalformedValue),
+            Defect::from(PropertyDefect::OpaqueDictionary),
             Defect::from(StreamDefect::UnsupportedVersion),
             Defect::from(StreamDefect::SectionCount),
             Defect::from(StreamDefect::SectionSizeMismatch),
+            Defect::from(StreamDefect::SectionSizeShort),
+            Defect::from(StreamDefect::EmptyStream),
+            Defect::from(StreamDefect::UnreadableSummaryInformation),
+            Defect::from(StreamDefect::UnreadableDocumentSummaryInformation),
         ];
         for defect in defects {
             assert!(!defect.repair().is_empty(), "{defect:?}");

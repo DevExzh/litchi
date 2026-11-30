@@ -462,17 +462,28 @@ impl Snapshot {
     pub fn new(page: CodePage) -> Result<Self, OleError> {
         let mut section = Section::new(SUMMARY_INFORMATION_FMTID);
         section.set_page(page);
-        Self::from_section(&section)
+        super::validation::validate_section(&section)?;
+        Ok(Self { section })
     }
 
-    /// Validates and clones a generic `SummaryInformation` section.
+    /// Checks and clones a generic `SummaryInformation` section read from a
+    /// file.
+    ///
+    /// Only the structure is checked: the format identifier and the generic
+    /// property-set grammar. Values outside the typed PIDSI profile that
+    /// producers write (a thumbnail in another clipboard format, a
+    /// `VT_LPWSTR` string under a byte code page, a revision number that is
+    /// not a number, a missing `CodePage`) are kept exactly as read; the
+    /// typed accessors return `None` for a value they cannot represent, and
+    /// [`Self::property`] still returns it. [`Self::edit`] applies the typed
+    /// rules to what an edit changes.
     ///
     /// # Errors
     ///
-    /// Returns an error if the section violates the `SummaryInformation`
-    /// invariants or cannot be cloned.
+    /// Returns an error if the section is not a structurally valid
+    /// `SummaryInformation` section or cannot be cloned.
     pub fn from_section(section: &Section) -> Result<Self, OleError> {
-        super::validation::validate_section(section)?;
+        super::validation::validate_structure(section)?;
         Ok(Self {
             section: try_clone_property_set(section)?,
         })
@@ -483,7 +494,7 @@ impl Snapshot {
     /// # Errors
     ///
     /// Returns an error if the stream version is unsupported, the required
-    /// section is absent, or the section fails typed validation.
+    /// section is absent, or the section is not structurally valid.
     pub fn from_stream(stream: &Stream) -> Result<Self, OleError> {
         if stream.version != Stream::VERSION_0 {
             return Err(invalid(

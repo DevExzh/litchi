@@ -83,23 +83,37 @@ impl Edit {
     where
         F: FnOnce(&mut Section) -> Result<(), Error>,
     {
-        let mut stream = self.load_stream_for_rewrite(kind)?.unwrap_or_else(|| {
-            if kind == Binding::UserDefinedProperties {
-                // The user-defined section lives second in the
-                // `DocumentSummaryInformation` stream, whose own section
-                // [MS-OSHARED] 2.3.3.2.2 requires to carry a code page: a
-                // blank one would make the stream unreadable to the typed
-                // `document_summary` owner.
-                let mut base =
-                    Section::new(Binding::DocumentSummaryInformation.format_identifier());
-                base.set_page(CodePage::WINDOWS_1252);
-                Stream::new(base)
-            } else {
-                Stream::new(Section::new(kind.format_identifier()))
-            }
-        });
+        // A stream read as holding no section (an all-zero placeholder, a
+        // bare header) keeps its header fields and gains the section.
+        let mut stream = self
+            .load_stream_for_rewrite(kind)?
+            .unwrap_or_else(|| Stream {
+                version: Stream::VERSION_0,
+                system_identifier: 0,
+                class_identifier: super::super::model::Guid::from_bytes([0; 16]),
+                sections: Vec::new(),
+                tolerance: crate::leniency::ToleranceReport::default(),
+            });
+        if kind == Binding::UserDefinedProperties && stream.sections.is_empty() {
+            // The user-defined section lives second in the
+            // `DocumentSummaryInformation` stream, whose own section
+            // [MS-OSHARED] 2.3.3.2.2 requires to carry a code page: a
+            // blank one would make the stream unreadable to the typed
+            // `document_summary` owner.
+            let mut base = Section::new(Binding::DocumentSummaryInformation.format_identifier());
+            base.set_page(CodePage::WINDOWS_1252);
+            stream.add_section(base)?;
+        }
         if stream.section(kind.format_identifier()).is_none() {
-            stream.add_section(Section::new(kind.format_identifier()))?;
+            if kind == Binding::DocumentSummaryInformation {
+                // [MS-OLEPS] 2.21: in a two-section stream the
+                // document-summary section is the first one, so it goes
+                // before a user-defined section the stream already holds.
+                stream.add_section(Section::new(kind.format_identifier()))?;
+                stream.sections.rotate_right(1);
+            } else {
+                stream.add_section(Section::new(kind.format_identifier()))?;
+            }
         }
         let version = stream.version;
         let section = stream
@@ -109,7 +123,7 @@ impl Edit {
         edit(&mut candidate)?;
         validate_section(&candidate, version)?;
         *section = candidate;
-        let bytes = stream.to_bytes()?;
+        let bytes = stream.to_bytes_read_back()?;
         self.stage(kind, Some(bytes))?;
         Ok(())
     }
@@ -147,7 +161,7 @@ impl Edit {
                 .load_stream_for_rewrite(kind)?
                 .ok_or_else(|| invalid("Property Set stream disappeared during removal"))?;
             stream.remove_section(USER_DEFINED_PROPERTIES_FMTID);
-            self.stage(kind, Some(stream.to_bytes()?))?;
+            self.stage(kind, Some(stream.to_bytes_read_back()?))?;
         } else {
             self.stage(kind, None)?;
         }
@@ -234,6 +248,13 @@ impl Edit {
     }
 
     fn load_stream(&self, kind: Binding) -> Result<Option<Stream>, OleError> {
+        self.stream_data(kind).map(Stream::parse).transpose()
+    }
+
+    /// The current bytes of the stream bound to `kind`: the staged
+    /// replacement when there is one, otherwise the source stream; `None`
+    /// when the stream is absent or staged for removal.
+    pub(crate) fn stream_data(&self, kind: Binding) -> Option<&[u8]> {
         let name = kind.name();
         if let Some((_, staged)) = self.staged.iter().find(|(staged_path, _)| {
             staged_path.len() == 1
@@ -241,12 +262,11 @@ impl Edit {
                     .first()
                     .is_some_and(|component| component == name.as_str())
         }) {
-            return staged.as_ref().map(|data| Stream::parse(data)).transpose();
+            return staged.as_deref();
         }
         self.streams
             .iter()
             .find(|(candidate, _)| candidate.len() == 1 && candidate[0] == name.as_str())
-            .map(|(_, data)| Stream::parse(data))
-            .transpose()
+            .map(|(_, data)| data.as_slice())
     }
 }

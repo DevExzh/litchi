@@ -11,11 +11,12 @@ use litchi_ops::{
     BatchItem, BatchMode, Code, Error, File, ItemResult, Props, create, open_bytes, props,
 };
 
+const SUMMARY: &str = "\u{5}SummaryInformation";
 const DOCUMENT_SUMMARY: &str = "\u{5}DocumentSummaryInformation";
 
-/// `bytes` rewritten stream by stream, with the `replaced` stream set to the
+/// `bytes` rewritten stream by stream, with each `replaced` stream set to the
 /// given data and, when `sign` is set, a legacy signature stream.
-fn rewrite(bytes: Vec<u8>, replaced: Option<(&str, &[u8])>, sign: bool) -> Vec<u8> {
+fn rewrite(bytes: Vec<u8>, replaced: &[(&str, &[u8])], sign: bool) -> Vec<u8> {
     use litchi_cfb::{OleFile, OleFileLimits, OleWriter};
 
     let mut source = OleFile::open(Cursor::new(bytes), OleFileLimits::default()).unwrap();
@@ -25,14 +26,14 @@ fn rewrite(bytes: Vec<u8>, replaced: Option<(&str, &[u8])>, sign: bool) -> Vec<u
         for depth in 1..path.len() {
             writer.create_storage(&path[..depth]).unwrap();
         }
-        if replaced.is_some_and(|(name, _)| path == [name]) {
+        if replaced.iter().any(|(name, _)| path == [*name]) {
             continue;
         }
         let data = source.open_stream(&path).unwrap();
         writer.create_stream(&path, &data).unwrap();
     }
-    if let Some((name, data)) = replaced {
-        writer.create_stream(&[name], data).unwrap();
+    for (name, data) in replaced {
+        writer.create_stream(&[*name], data).unwrap();
     }
     if sign {
         writer
@@ -76,7 +77,7 @@ fn titled(format: FileFormat) -> Vec<u8> {
 }
 
 fn signed(format: FileFormat) -> (File, Vec<u8>) {
-    let bytes = rewrite(titled(format), None, true);
+    let bytes = rewrite(titled(format), &[], true);
     let file = open_bytes(bytes.clone()).unwrap();
     assert!(matches!(file, File::Signed(_)), "{format:?}");
     (file, bytes)
@@ -129,23 +130,76 @@ fn each_route(
     }
 }
 
-/// The Document Summary Information stream of this fixture carries a
-/// Dictionary property, which the property-set editor refuses to rewrite.
-fn unrewritable_summary() -> Vec<u8> {
-    let fixture = std::fs::read(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../test-data/ole/doc/documentProperties.doc"),
-    )
-    .unwrap();
-    stream(&fixture, DOCUMENT_SUMMARY).expect("the fixture's document summary stream")
+/// The `SummaryInformation` and `DocumentSummaryInformation` format
+/// identifiers.
+const SUMMARY_FMTID: [u8; 16] = [
+    0xe0, 0x85, 0x9f, 0xf2, 0xf9, 0x4f, 0x68, 0x10, 0xab, 0x91, 0x08, 0x00, 0x2b, 0x27, 0xb3, 0xd9,
+];
+const DOCUMENT_SUMMARY_FMTID: [u8; 16] = [
+    0x02, 0xd5, 0xcd, 0xd5, 0x9c, 0x2e, 0x1b, 0x10, 0x93, 0x97, 0x08, 0x00, 0x2b, 0x2c, 0xf9, 0xae,
+];
+
+/// A one-section property-set stream: a Windows-1252 code page, the
+/// `extra` properties, and the `lossy` property, a `VT_LPWSTR` that holds an
+/// unpaired UTF-16 surrogate.
+///
+/// The reader decodes that string with U+FFFD in place of the surrogate and
+/// does not keep its original bytes, so writing the section back would
+/// change content: the property-set editor refuses to rewrite such a
+/// stream, whichever of its properties an edit changes.
+fn lossy_stream(format_identifier: [u8; 16], lossy: u32, extra: &[(u32, Vec<u8>)]) -> Vec<u8> {
+    let mut properties = vec![(1, vec![2, 0, 0, 0, 0xe4, 0x04, 0, 0])];
+    properties.extend_from_slice(extra);
+    // VT_LPWSTR, three UTF-16 units: an unpaired high surrogate, 'A', NUL.
+    properties.push((
+        lossy,
+        vec![0x1f, 0, 0, 0, 3, 0, 0, 0, 0x00, 0xd8, 0x41, 0, 0, 0, 0, 0],
+    ));
+    let table_end = 8 + 8 * properties.len();
+    let mut table = Vec::new();
+    let mut values = Vec::new();
+    for (identifier, value) in &properties {
+        table.extend_from_slice(&identifier.to_le_bytes());
+        table.extend_from_slice(
+            &u32::try_from(table_end + values.len())
+                .unwrap()
+                .to_le_bytes(),
+        );
+        values.extend_from_slice(value);
+    }
+    let mut data = vec![0xfe, 0xff, 0, 0];
+    data.extend_from_slice(&0u32.to_le_bytes());
+    data.extend_from_slice(&[0; 16]);
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(&format_identifier);
+    data.extend_from_slice(&48u32.to_le_bytes());
+    data.extend_from_slice(
+        &u32::try_from(table_end + values.len())
+            .unwrap()
+            .to_le_bytes(),
+    );
+    data.extend_from_slice(&u32::try_from(properties.len()).unwrap().to_le_bytes());
+    data.extend_from_slice(&table);
+    data.extend_from_slice(&values);
+    data
 }
 
 #[test]
 fn unrewritable_property_sets_refuse_with_a_user_facing_code() {
-    let summary = unrewritable_summary();
+    // PIDSI_SUBJECT and PIDDSI_COMPANY carry the lossily decoded string, so
+    // neither the title nor a custom property can be written back without
+    // losing it.
+    // A VT_LPSTR title "Old", so removing the title is a change too.
+    let title = vec![0x1e, 0, 0, 0, 4, 0, 0, 0, b'O', b'l', b'd', 0];
+    let summary = lossy_stream(SUMMARY_FMTID, 3, &[(2, title)]);
+    let document_summary = lossy_stream(DOCUMENT_SUMMARY_FMTID, 15, &[]);
     for format in [FileFormat::Doc, FileFormat::Xls, FileFormat::Ppt] {
-        let plain = rewrite(titled(format), Some((DOCUMENT_SUMMARY, &summary)), false);
-        let signed = open_bytes(rewrite(plain.clone(), None, true)).unwrap();
+        let plain = rewrite(
+            titled(format),
+            &[(SUMMARY, &summary), (DOCUMENT_SUMMARY, &document_summary)],
+            false,
+        );
+        let signed = open_bytes(rewrite(plain.clone(), &[], true)).unwrap();
         let File::Signed(wrapper) = &signed else {
             panic!("{format:?}: expected a signed file");
         };
@@ -183,6 +237,66 @@ fn unrewritable_property_sets_refuse_with_a_user_facing_code() {
             assert_eq!(file.to_bytes().unwrap(), original, "{format:?}, {state}");
         }
     }
+}
+
+/// The Document Summary Information section of this fixture carries a
+/// Dictionary property, which [MS-OSHARED] does not allow there. The
+/// non-conforming section is preserved as read: it does not block an edit of
+/// the title, which lives in the other stream, nor of a custom property,
+/// which rewrites the stream around it.
+#[test]
+fn non_conforming_property_sets_keep_their_values_when_edited() {
+    use litchi_ole_common::property_set::{
+        DOCUMENT_SUMMARY_INFORMATION_FMTID, Stream, USER_DEFINED_PROPERTIES_FMTID, Value,
+    };
+
+    let fixture = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/ole/doc/documentProperties.doc"),
+    )
+    .unwrap();
+    let source_summary = stream(&fixture, DOCUMENT_SUMMARY).unwrap();
+    let dictionary_name = |data: &[u8]| {
+        Stream::parse(data)
+            .unwrap()
+            .section(DOCUMENT_SUMMARY_INFORMATION_FMTID)
+            .and_then(|section| section.property_name(2).map(str::to_owned))
+    };
+    let source_name = dictionary_name(&source_summary);
+    assert!(source_name.is_some());
+    let file = open_bytes(fixture).unwrap();
+
+    let titled = file
+        .set(
+            "/metadata",
+            props! { litchi_ops::Key::wire("title") => "Changed" },
+        )
+        .unwrap();
+    let reopened = open_bytes(titled.to_bytes().unwrap()).unwrap();
+    assert_eq!(title(&reopened).as_deref(), Some("Changed"));
+    assert_eq!(
+        stream(&reopened.to_bytes().unwrap(), DOCUMENT_SUMMARY).unwrap(),
+        source_summary
+    );
+
+    let custom = file
+        .set(
+            "/metadata",
+            props! { litchi_ops::Key::wire("custom.Department") => "Research" },
+        )
+        .unwrap();
+    let bytes = open_bytes(custom.to_bytes().unwrap())
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+    let edited_summary = stream(&bytes, DOCUMENT_SUMMARY).unwrap();
+    assert_eq!(dictionary_name(&edited_summary), source_name);
+    let parsed = Stream::parse(&edited_summary).unwrap();
+    let department = parsed
+        .section(USER_DEFINED_PROPERTIES_FMTID)
+        .and_then(|section| section.find_named("Department"))
+        .map(|(_, value)| value.clone());
+    assert_eq!(department, Some(Value::Lpstr("Research".into())));
 }
 
 #[test]
