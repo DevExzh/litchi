@@ -14,6 +14,8 @@ use super::PASSWORD_SUGGESTION;
 #[cfg(feature = "xlsx")]
 use super::classify_xlsx_join_source;
 use super::{Code, Error, LIMIT_SUGGESTION, SIGNED_SUGGESTION, Source};
+#[cfg(feature = "rtf")]
+use super::{RTF_HSV_LIMIT_SUGGESTION, RTF_INFO_TEXT_SUGGESTION};
 
 #[test]
 fn atomic_destination_conflicts_keep_their_typed_source_and_file_exists_code() {
@@ -3100,4 +3102,35 @@ fn public_doc_stale_replay_reaches_the_facade_as_invalid_input() {
     let facade = Error::from(native);
     assert_eq!(facade.code(), Code::InvalidInput);
     assert!(matches!(facade.leaf(), Source::DocTransaction(_)));
+}
+
+// RTF bounds no open option raises name the fix instead of the open options.
+#[cfg(feature = "rtf")]
+#[test]
+fn fixed_rtf_bounds_do_not_suggest_raising_open_options() {
+    let hsv: Error = litchi_rtf::Error::LimitExceeded {
+        resource: litchi_rtf::shape::HSV_WHITESPACE_RESOURCE,
+        observed: litchi_rtf::shape::MAX_HSV_WHITESPACE_BYTES + 1,
+        limit: litchi_rtf::shape::MAX_HSV_WHITESPACE_BYTES,
+    }
+    .into();
+    assert_eq!(hsv.code(), Code::LimitExceeded);
+    assert_eq!(hsv.suggestion(), Some(RTF_HSV_LIMIT_SUGGESTION));
+
+    let info: Error = litchi_rtf::edit::Error::InfoTextTooLarge {
+        observed: 65_537,
+        limit: 65_536,
+    }
+    .into();
+    assert_eq!(info.code(), Code::LimitExceeded);
+    assert_eq!(info.suggestion(), Some(RTF_INFO_TEXT_SUGGESTION));
+
+    // A configurable source limit keeps the open-options suggestion.
+    let configurable: Error = litchi_rtf::Error::Limit {
+        kind: litchi_rtf::SourceLimitKind::BinaryBytes,
+        observed: 11,
+        maximum: 10,
+    }
+    .into();
+    assert_eq!(configurable.suggestion(), Some(LIMIT_SUGGESTION));
 }
