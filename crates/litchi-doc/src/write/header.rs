@@ -40,42 +40,79 @@ fn word(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([bytes[at], bytes[at + 1]])
 }
 
+/// The header bytes [`Header::recognise`] reads: through the last page
+/// number.
+pub(crate) const RECOGNISED_LEN: usize = 0x1E;
+
+/// The structural fields of a header prefix: the text end, the first
+/// character formatting page and the six table page numbers.
+struct Frame {
+    text_end: u32,
+    character_page: u16,
+    pages: [u16; 6],
+}
+
+fn frame(prefix: &[u8]) -> Option<Frame> {
+    let header = prefix.get(..RECOGNISED_LEN)?;
+    if !matches!(word(header, 0), IDENT | IDENT_OLE)
+        || word(header, 2) != 0
+        || word(header, 4) != TOOL
+    {
+        return None;
+    }
+    if header[6..14].iter().any(|&byte| byte != 0) {
+        return None;
+    }
+    let text_end = u32::from_le_bytes([header[14], header[15], header[16], header[17]]);
+    if text_end <= PAGE as u32 {
+        return None;
+    }
+    let character_page = u16::try_from(u64::from(text_end).div_ceil(PAGE as u64)).ok()?;
+    let pages: [u16; 6] = std::array::from_fn(|index| word(header, 18 + 2 * index));
+    let mut previous = character_page;
+    for &page in &pages {
+        if page < previous {
+            return None;
+        }
+        previous = page;
+    }
+    Some(Frame {
+        text_end,
+        character_page,
+        pages,
+    })
+}
+
 impl Header {
-    /// Parse the header of `bytes`, or `None` when they are not a Word for
-    /// MS-DOS or Windows Write file.
+    /// Whether `prefix` begins with the header of a Word for MS-DOS or
+    /// Windows Write file: the identifier `0xBE31` or `0xBE32`, a zero
+    /// document type, the `wTool` word `0xAB00`, zero reserved bytes, a text
+    /// end past the header, and page numbers that follow the text and the
+    /// fixed table order. Only the first [`RECOGNISED_LEN`] bytes are read.
+    #[must_use]
+    pub fn recognise(prefix: &[u8]) -> bool {
+        frame(prefix).is_some()
+    }
+
+    /// Parse the header of the whole file `bytes`, or `None` when they are
+    /// not a Word for MS-DOS or Windows Write file ([`Self::recognise`]) or
+    /// a table page lies past the end of the file.
     ///
-    /// The file is recognised by its whole header, not its first word: the
-    /// identifier `0xBE31` or `0xBE32`, a zero document type, the `wTool`
-    /// word `0xAB00`, zero reserved bytes, a text end past the header, and
-    /// page numbers that follow the fixed table order and stay inside the
-    /// file. A nonzero page count at offset 0x60 marks Windows Write; Word
-    /// for MS-DOS keeps that word zero.
+    /// A nonzero page count at offset 0x60 marks Windows Write; Word for
+    /// MS-DOS keeps that word zero.
     #[must_use]
     pub fn parse(bytes: &[u8]) -> Option<Self> {
         let header = bytes.get(..PAGE)?;
-        let ident = word(header, 0);
-        if !matches!(ident, IDENT | IDENT_OLE) || word(header, 2) != 0 || word(header, 4) != TOOL
-        {
-            return None;
-        }
-        if header[6..14].iter().any(|&byte| byte != 0) {
-            return None;
-        }
-        let text_end = u32::from_le_bytes([header[14], header[15], header[16], header[17]]);
-        let text_pages = u64::from(text_end).div_ceil(PAGE as u64);
-        if text_end <= PAGE as u32 {
-            return None;
-        }
-        let character_page = u16::try_from(text_pages).ok()?;
-        let pages: [u16; 6] = std::array::from_fn(|index| word(header, 18 + 2 * index));
+        let Frame {
+            text_end,
+            character_page,
+            pages,
+        } = frame(header)?;
         let file_pages = (bytes.len() as u64).div_ceil(PAGE as u64);
-        let mut previous = character_page;
-        for &page in &pages {
-            if page < previous || u64::from(page) > file_pages {
-                return None;
-            }
-            previous = page;
+        if u64::from(pages[5]) > file_pages {
+            return None;
         }
+        let ident = word(header, 0);
         let write_pages = word(header, 0x60);
         let version = if ident == IDENT && write_pages == 0 {
             Version::WordForDos
@@ -85,7 +122,10 @@ impl Header {
         let (code_page, default_tab, style_sheet) = match version {
             Version::WordForDos => {
                 let path = &header[0x1E..0x60];
-                let end = path.iter().position(|&byte| byte == 0).unwrap_or(path.len());
+                let end = path
+                    .iter()
+                    .position(|&byte| byte == 0)
+                    .unwrap_or(path.len());
                 (
                     word(header, 0x7E),
                     word(header, 0x70),
@@ -184,7 +224,14 @@ pub(super) fn word_for_dos(text_len: u32) -> Vec<u8> {
     header[0..2].copy_from_slice(&IDENT.to_le_bytes());
     header[4..6].copy_from_slice(&TOOL.to_le_bytes());
     header[14..18].copy_from_slice(&text_end.to_le_bytes());
-    let pages = [first + 1, first + 2, first + 2, first + 2, first + 2, first + 2];
+    let pages = [
+        first + 1,
+        first + 2,
+        first + 2,
+        first + 2,
+        first + 2,
+        first + 2,
+    ];
     for (index, page) in pages.into_iter().enumerate() {
         header[18 + 2 * index..20 + 2 * index].copy_from_slice(&page.to_le_bytes());
     }
@@ -222,22 +269,34 @@ mod tests {
 
         let mut bytes = word_for_dos(10);
         bytes[28..30].copy_from_slice(&500u16.to_le_bytes());
+        assert!(Header::recognise(&bytes), "the prefix alone is consistent");
         assert!(Header::parse(&bytes).is_none(), "page past the file end");
 
         let mut bytes = word_for_dos(10);
         bytes[14..18].copy_from_slice(&100u32.to_le_bytes());
         assert!(Header::parse(&bytes).is_none(), "text inside the header");
 
-        assert!(Header::parse(&word_for_dos(10)[..127]).is_none(), "short file");
+        assert!(
+            Header::parse(&word_for_dos(10)[..127]).is_none(),
+            "short file"
+        );
+        assert!(Header::recognise(&word_for_dos(10)[..RECOGNISED_LEN]));
+        assert!(!Header::recognise(&word_for_dos(10)[..RECOGNISED_LEN - 1]));
     }
 
     #[test]
     fn a_page_count_marks_windows_write() {
         let mut bytes = word_for_dos(10);
         bytes[0x60] = 4;
-        assert_eq!(Header::parse(&bytes).unwrap().version(), Version::WindowsWrite);
+        assert_eq!(
+            Header::parse(&bytes).unwrap().version(),
+            Version::WindowsWrite
+        );
         let mut bytes = word_for_dos(10);
         bytes[0] = 0x32;
-        assert_eq!(Header::parse(&bytes).unwrap().version(), Version::WindowsWrite);
+        assert_eq!(
+            Header::parse(&bytes).unwrap().version(),
+            Version::WindowsWrite
+        );
     }
 }

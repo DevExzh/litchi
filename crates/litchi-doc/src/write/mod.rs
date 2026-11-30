@@ -5,8 +5,8 @@
 //! Write 3.1 documents with OLE objects use `0xBE32`), the document text from
 //! byte 128 on, and then whole 128-byte pages of character and paragraph
 //! formatting, the footnote table, the division (section) properties and
-//! table, and the summary sheet. [`Header::parse`] recognises the layout by
-//! its header structure, not by the first bytes alone.
+//! table, and the summary sheet. [`Header::recognise`] recognises the
+//! layout by its header structure, not by the first bytes alone.
 //!
 //! [`crate::Package`] opens a Word for MS-DOS document directly: the reader
 //! parses the text, its character and paragraph formatting, its divisions,
@@ -90,7 +90,9 @@ impl Omission {
     #[must_use]
     pub const fn description(self) -> &'static str {
         match self {
-            Self::StyleSheet => "formatting from the external style sheet is not stored in the file",
+            Self::StyleSheet => {
+                "formatting from the external style sheet is not stored in the file"
+            },
             Self::ParagraphFlags => "paragraph flags other than alignment and borders are not read",
             Self::CharacterFlags => "character flags other than underline and hidden are not read",
             Self::DivisionFormat => "division break kinds and page-number formats are not read",
@@ -170,8 +172,8 @@ impl Defect {
     }
 }
 
-/// Recognise a Word for MS-DOS or Windows Write file by its header
-/// structure; see [`Header::parse`].
+/// The program family of the whole file `bytes`, recognised by its header
+/// structure, or `None`; see [`Header::parse`].
 #[must_use]
 pub fn detect(bytes: &[u8]) -> Option<Version> {
     Header::parse(bytes).map(|header| header.version())

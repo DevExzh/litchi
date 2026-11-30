@@ -193,7 +193,10 @@ fn reads_paragraphs_from_carriage_return_line_feed_pairs() {
     let file = File::plain(b"First line\r\nSecond\tline\x0bwrapped\r\n\x0c");
     let (document, lowered) = read(&file.build());
     let text = document.text().unwrap();
-    assert!(text.starts_with("First line\rSecond\tline\x0bwrapped\r"), "{text:?}");
+    assert!(
+        text.starts_with("First line\rSecond\tline\x0bwrapped\r"),
+        "{text:?}"
+    );
     assert_eq!(lowered.version, super::Version::WordForDos);
     assert!(lowered.omissions.is_empty());
     assert!(defects(&lowered).is_empty(), "{:?}", defects(&lowered));
@@ -224,7 +227,11 @@ fn moves_running_heads_into_header_stories_and_reads_page_numbers() {
     header.push(0x06);
     let mut footer = header.clone();
     footer[16] = 0x0F;
-    file.paragraphs = vec![(base + 13, Some(header)), (base + 21, Some(footer)), (base + 27, None)];
+    file.paragraphs = vec![
+        (base + 13, Some(header)),
+        (base + 21, Some(footer)),
+        (base + 27, None),
+    ];
     file.characters = vec![
         (base + 18, None),
         (base + 19, Some(vec![0x00, 0x00, 0x18, 0x40])),
@@ -232,7 +239,10 @@ fn moves_running_heads_into_header_stories_and_reads_page_numbers() {
     ];
     let (document, lowered) = read(&file.build());
     let text = body(&document);
-    assert!(!text.contains("Header text"), "running heads leave the body: {text:?}");
+    assert!(
+        !text.contains("Header text"),
+        "running heads leave the body: {text:?}"
+    );
     assert!(text.starts_with("Body"), "{text:?}");
     let headers = document.headers_footers().unwrap();
     let all: String = headers.iter().map(|story| story.text()).collect();

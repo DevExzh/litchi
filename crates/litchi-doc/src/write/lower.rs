@@ -207,9 +207,8 @@ pub(crate) struct Lowered {
 /// header, and [`Error::Limit`] or [`Error::Allocation`] when the lowered
 /// streams exceed `limits`.
 pub(crate) fn lower(source: &[u8], limits: SourceLimits) -> Result<Lowered> {
-    let header = Header::parse(source).ok_or_else(|| {
-        Error::Corrupted("the Word for DOS header is not consistent".to_string())
-    })?;
+    let header = Header::parse(source)
+        .ok_or_else(|| Error::Corrupted("the Word for DOS header is not consistent".to_string()))?;
     if header.version() != Version::WordForDos {
         return Err(Error::InvalidFormat(format!(
             "{} documents are not supported",
@@ -294,9 +293,7 @@ impl Story {
             + other.paragraphs.len()
             + other.fields.len()
             + other.references.len();
-        if !budget.charge(units * 2 + runs * 16)
-            || self.text.try_reserve(units).is_err()
-        {
+        if !budget.charge(units * 2 + runs * 16) || self.text.try_reserve(units).is_err() {
             return;
         }
         self.text.extend_from_slice(&other.text);
@@ -451,8 +448,12 @@ impl<'s> Lowering<'s> {
             self.report.record(Defect::TabStops, location);
         }
 
-        let (footnotes, main_end) =
-            tables::footnotes(self.source, &self.header, &mut self.report, &mut self.budget);
+        let (footnotes, main_end) = tables::footnotes(
+            self.source,
+            &self.header,
+            &mut self.report,
+            &mut self.budget,
+        );
         let divisions = tables::divisions(
             self.source,
             &self.header,
@@ -572,7 +573,13 @@ impl<'s> Lowering<'s> {
             let auto = byte == dos::FOOTNOTE;
             story.references.push((story.len(), auto));
             if auto {
-                let format = self.format((Character { special: false, ..properties }, true));
+                let format = self.format((
+                    Character {
+                        special: false,
+                        ..properties
+                    },
+                    true,
+                ));
                 story.push(character::FOOTNOTE, format, &mut self.budget);
                 return;
             }
@@ -585,15 +592,33 @@ impl<'s> Lowering<'s> {
             self.report
                 .record(Defect::SpecialCharacter, cp + PAGE as u32);
         }
-        let format = self.format((Character { special: false, ..properties }, false));
+        let format = self.format((
+            Character {
+                special: false,
+                ..properties
+            },
+            false,
+        ));
         story.push(self.unit(byte), format, &mut self.budget);
     }
 
     /// Append a `PAGE` field without a stored result for a page-number
     /// character.
     fn put_page_field(&mut self, story: &mut Story, properties: Character) {
-        let special = self.format((Character { special: false, ..properties }, true));
-        let plain = self.format((Character { special: false, ..properties }, false));
+        let special = self.format((
+            Character {
+                special: false,
+                ..properties
+            },
+            true,
+        ));
+        let plain = self.format((
+            Character {
+                special: false,
+                ..properties
+            },
+            false,
+        ));
         story
             .fields
             .push((story.len(), [character::FIELD_BEGIN, FIELD_PAGE]));
@@ -609,7 +634,13 @@ impl<'s> Lowering<'s> {
     /// whose last text byte is at `cp`.
     fn mark_formats(&mut self, cp: u32) -> (u32, Option<u32>) {
         let properties = self.character_at(cp);
-        let format = self.format((Character { special: false, ..properties }, false));
+        let format = self.format((
+            Character {
+                special: false,
+                ..properties
+            },
+            false,
+        ));
         (format, self.paragraph_at(cp))
     }
 
@@ -643,9 +674,7 @@ impl<'s> Lowering<'s> {
                 let is_reference = references.next_if_eq(&cp).is_some();
                 let ends_division = cp + 1 == end;
                 let paragraph_end = match byte {
-                    dos::CARRIAGE_RETURN if next == Some(dos::LINE_FEED) && cp + 1 < end => {
-                        Some(2)
-                    },
+                    dos::CARRIAGE_RETURN if next == Some(dos::LINE_FEED) && cp + 1 < end => Some(2),
                     dos::CARRIAGE_RETURN => Some(1),
                     dos::DIVISION if ends_division || self.ends_paragraph_run_at(cp) => Some(1),
                     _ => None,
@@ -677,7 +706,14 @@ impl<'s> Lowering<'s> {
             }
             if pending.has_open_paragraph() {
                 let (format, paragraph) = self.mark_formats(end.saturating_sub(1));
-                self.route(&mut main, &mut pending, &mut section, paragraph, format, !last);
+                self.route(
+                    &mut main,
+                    &mut pending,
+                    &mut section,
+                    paragraph,
+                    format,
+                    !last,
+                );
             }
             // A section ends with its own mark even when its last paragraph
             // was a running head.
@@ -699,7 +735,12 @@ impl<'s> Lowering<'s> {
         }
         if sections.is_empty() {
             let format = self.format((Character::default(), false));
-            main.end_paragraph(character::PARAGRAPH_MARK, format, u32::MAX, &mut self.budget);
+            main.end_paragraph(
+                character::PARAGRAPH_MARK,
+                format,
+                u32::MAX,
+                &mut self.budget,
+            );
             let mut section = self.section(&tables::Division {
                 end: 0,
                 properties: None,
@@ -814,7 +855,12 @@ impl<'s> Lowering<'s> {
             ends.push(story.len());
         }
         let format = self.format((Character::default(), false));
-        story.end_paragraph(character::PARAGRAPH_MARK, format, u32::MAX, &mut self.budget);
+        story.end_paragraph(
+            character::PARAGRAPH_MARK,
+            format,
+            u32::MAX,
+            &mut self.budget,
+        );
         (story, ends)
     }
 
@@ -869,11 +915,21 @@ impl<'s> Lowering<'s> {
                 } else {
                     continue;
                 }
-                story.end_paragraph(character::PARAGRAPH_MARK, format, u32::MAX, &mut self.budget);
+                story.end_paragraph(
+                    character::PARAGRAPH_MARK,
+                    format,
+                    u32::MAX,
+                    &mut self.budget,
+                );
             }
         }
         positions.push(story.len());
-        story.end_paragraph(character::PARAGRAPH_MARK, format, u32::MAX, &mut self.budget);
+        story.end_paragraph(
+            character::PARAGRAPH_MARK,
+            format,
+            u32::MAX,
+            &mut self.budget,
+        );
         positions.push(story.len());
         (story, positions)
     }
@@ -955,7 +1011,9 @@ impl<'s> Lowering<'s> {
             .checked_add(ccp_ftn)
             .and_then(|count| count.checked_add(ccp_hdd))
             .ok_or_else(|| Error::Corrupted("the lowered text exceeds 32-bit positions".into()))?;
-        let text_bytes = usize::try_from(total).unwrap_or(usize::MAX).saturating_mul(2);
+        let text_bytes = usize::try_from(total)
+            .unwrap_or(usize::MAX)
+            .saturating_mul(2);
         let mut word_document = Vec::new();
         if !self
             .budget
@@ -972,7 +1030,10 @@ impl<'s> Lowering<'s> {
 
         // Character and paragraph formatting.
         let mut grpprls = Vec::new();
-        if !self.budget.reserve_items(&mut grpprls, self.format_list.len()) {
+        if !self
+            .budget
+            .reserve_items(&mut grpprls, self.format_list.len())
+        {
             self.budget.check()?;
         }
         for index in 0..self.format_list.len() {
@@ -1015,8 +1076,9 @@ impl<'s> Lowering<'s> {
             base += story.len();
         }
         self.budget.check()?;
-        let lowering_error =
-            |error: std::io::Error| Error::InvalidFormat(format!("lowered Word for DOS formatting: {error}"));
+        let lowering_error = |error: std::io::Error| {
+            Error::InvalidFormat(format!("lowered Word for DOS formatting: {error}"))
+        };
         let character_pages = characters.generate_pages().map_err(lowering_error)?;
         let paragraph_pages = paragraphs.generate_pages().map_err(lowering_error)?;
         for (pages, index) in [
@@ -1046,7 +1108,10 @@ impl<'s> Lowering<'s> {
             if clamped {
                 self.report.record(Defect::PageGeometry, section.location);
             }
-            if !self.budget.reserve_items(&mut word_document, grpprl.len() + 2) {
+            if !self
+                .budget
+                .reserve_items(&mut word_document, grpprl.len() + 2)
+            {
                 self.budget.check()?;
             }
             offsets.push(offset(word_document.len())?);
@@ -1183,7 +1248,10 @@ impl<'s> Lowering<'s> {
     /// code page.
     fn metadata(&self, summary: &Summary) -> litchi_core::Metadata {
         let text = |bytes: &[u8]| {
-            let value: String = bytes.iter().map(|&byte| self.code_page.decode(byte)).collect();
+            let value: String = bytes
+                .iter()
+                .map(|&byte| self.code_page.decode(byte))
+                .collect();
             let value = value.trim().to_string();
             (!value.is_empty()).then_some(value)
         };
@@ -1214,12 +1282,19 @@ static EMPTY_STORY: Story = Story {
 /// zone-less midnight of a year in the 1900s.
 fn date(bytes: &[u8]) -> Option<litchi_core::metadata::Timestamp> {
     let text = std::str::from_utf8(bytes).ok()?;
-    let mut fields = text.trim().split('/').map(|field| field.trim().parse::<u32>().ok());
+    let mut fields = text
+        .trim()
+        .split('/')
+        .map(|field| field.trim().parse::<u32>().ok());
     let (month, day, year) = (fields.next()??, fields.next()??, fields.next()??);
     if fields.next().is_some() || year > 99 {
         return None;
     }
-    litchi_core::metadata::Timestamp::parse(&format!("{}-{month:02}-{day:02}T00:00:00", 1900 + year)).ok()
+    litchi_core::metadata::Timestamp::parse(&format!(
+        "{}-{month:02}-{day:02}T00:00:00",
+        1900 + year
+    ))
+    .ok()
 }
 
 /// The Word 97 file position of lowered character position `cp`.

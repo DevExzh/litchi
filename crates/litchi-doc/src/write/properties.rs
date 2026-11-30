@@ -206,7 +206,9 @@ impl Paragraph {
         if flags & 0xFC != 0
             || byte(bytes, 3, 0) != 0
             || running_head & 0xF0 != 0
-            || bytes.get(17..22).is_some_and(|rest| rest.iter().any(|&b| b != 0))
+            || bytes
+                .get(17..22)
+                .is_some_and(|rest| rest.iter().any(|&b| b != 0))
         {
             unread.note(Omission::ParagraphFlags);
         }
@@ -227,7 +229,9 @@ impl Paragraph {
                 }
             })
             .collect();
-        let sorted = tabs.windows(2).all(|pair| pair[0].position < pair[1].position);
+        let sorted = tabs
+            .windows(2)
+            .all(|pair| pair[0].position < pair[1].position);
         if !sorted {
             tabs.sort_by_key(|tab| tab.position);
             tabs.dedup_by_key(|tab| tab.position);
@@ -446,7 +450,12 @@ mod tests {
         assert!(!resorted);
 
         let division = Division::parse(&[0xD5], &mut unread);
-        assert_eq!(division, Division { ..Division::default() });
+        assert_eq!(
+            division,
+            Division {
+                ..Division::default()
+            }
+        );
         assert_eq!(unread.kinds, [Omission::DivisionFormat]);
     }
 
@@ -458,7 +467,10 @@ mod tests {
             0x00, 0x00, 0x06, 0, 0, 0, 0, 0, 0x90, 0x24, 0x0A, 0x00,
         ];
         let (paragraph, _) = Paragraph::parse(&bytes, &mut unread);
-        assert_eq!((paragraph.right, paragraph.line, paragraph.before), (1440, 280, 240));
+        assert_eq!(
+            (paragraph.right, paragraph.line, paragraph.before),
+            (1440, 280, 240)
+        );
         assert!(paragraph.is_running_head());
         assert_eq!(
             paragraph.tabs,
@@ -477,7 +489,10 @@ mod tests {
         let mut unread = Unread::default();
         let _ = Character::parse(&[0x01, 0x00, 0x18, 0x10], &mut unread);
         let _ = Paragraph::parse(&[0x65], &mut unread);
-        assert_eq!(unread.kinds, [Omission::StyleSheet, Omission::CharacterFlags]);
+        assert_eq!(
+            unread.kinds,
+            [Omission::StyleSheet, Omission::CharacterFlags]
+        );
     }
 
     #[test]

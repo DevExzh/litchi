@@ -60,8 +60,8 @@ pub(super) fn footnotes(
     }
     let main_end = entries[0].1;
     let (notes, end) = entries.split_at(entries.len() - 1);
-    let texts_ordered = entries.windows(2).all(|pair| pair[0].1 <= pair[1].1)
-        && end[0].1 <= text_len;
+    let texts_ordered =
+        entries.windows(2).all(|pair| pair[0].1 <= pair[1].1) && end[0].1 <= text_len;
     let references_ordered = notes.windows(2).all(|pair| pair[0].0 < pair[1].0)
         && notes.iter().all(|&(reference, _)| reference < main_end);
     if !texts_ordered || !references_ordered {
@@ -132,7 +132,10 @@ pub(super) fn divisions(
             return one;
         }
         previous = end;
-        if divisions.last().is_some_and(|last: &Division| last.end >= main_end) {
+        if divisions
+            .last()
+            .is_some_and(|last: &Division| last.end >= main_end)
+        {
             continue;
         }
         divisions.push(Division {
@@ -199,12 +202,18 @@ pub(super) fn summary(source: &[u8], header: &Header, report: &mut Report) -> Op
     };
     let string = |index: usize| {
         let field = &sheet[offsets[index]..offsets[index + 1]];
-        let end = field.iter().position(|&byte| byte == 0).unwrap_or(field.len());
+        let end = field
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(field.len());
         field[..end].to_vec()
     };
     let date = |index: usize| {
         let field = &sheet[offsets[index]..offsets[index + 1].min(offsets[index] + 8)];
-        let end = field.iter().position(|&byte| byte == 0).unwrap_or(field.len());
+        let end = field
+            .iter()
+            .position(|&byte| byte == 0)
+            .unwrap_or(field.len());
         field[..end].trim_ascii().to_vec()
     };
     Some(Summary {

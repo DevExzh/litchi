@@ -144,9 +144,14 @@ mod tests {
     fn read(source: &[u8], pages: std::ops::Range<u16>, end: u32) -> (Vec<Run<u8>>, Report) {
         let mut report = Report::default();
         let mut budget = Budget::new(SourceLimits::default());
-        let runs = runs(source, pages, end, &mut report, &mut budget, |bytes, _, _| {
-            bytes[0]
-        });
+        let runs = runs(
+            source,
+            pages,
+            end,
+            &mut report,
+            &mut budget,
+            |bytes, _, _| bytes[0],
+        );
         (runs, report)
     }
 
@@ -155,7 +160,10 @@ mod tests {
         let mut source = vec![0u8; 2 * PAGE];
         source.extend(page(128, &[(130, 100), (140, 0xFFFF)], &[(100, &[7])]));
         let (runs, report) = read(&source, 2..3, 140);
-        let spans: Vec<_> = runs.iter().map(|r| (r.start, r.end, r.properties)).collect();
+        let spans: Vec<_> = runs
+            .iter()
+            .map(|r| (r.start, r.end, r.properties))
+            .collect();
         assert_eq!(spans, [(128, 130, 7), (130, 140, 0)]);
         assert!(report.tolerance.is_clean());
     }
