@@ -76,9 +76,10 @@ fn classify_host_stream(exists: impl Fn(&str) -> bool) -> Option<FileFormat> {
         return Some(FileFormat::Doc);
     }
 
-    // PowerPoint: check for "PowerPoint Document" stream
+    // PowerPoint: check for the "PowerPoint Document" stream, or the "PP40"
+    // stream of a PowerPoint 4.0 presentation
     #[cfg(feature = "ppt")]
-    if exists("PowerPoint Document") {
+    if exists("PowerPoint Document") || exists("PP40") {
         return Some(FileFormat::Ppt);
     }
 

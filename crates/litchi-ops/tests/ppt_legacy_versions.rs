@@ -1,7 +1,8 @@
-//! A `PowerPoint` 95 presentation through the unified API: its text,
-//! Markdown, metadata, presentation view and text view are read, every edit
-//! and node read is refused naming the release, and an unedited save writes
-//! the exact source.
+//! Presentations older than `PowerPoint` 97 through the unified API. A
+//! `PowerPoint` 95 presentation's text, Markdown, metadata, presentation
+//! view and text view are read, every edit and node read is refused naming
+//! the release, and an unedited save writes the exact source. A
+//! `PowerPoint` 4.0 presentation is refused naming its release.
 
 #![cfg(feature = "ppt")]
 
@@ -185,5 +186,38 @@ fn conversion_to_pptx_carries_the_slide_text() {
         let slides = pptx.presentation().unwrap().slides().unwrap();
         assert_eq!(slides.len(), 3);
         assert!(slides[2].text().unwrap().contains("Short-term Plan"));
+    }
+}
+
+#[test]
+fn a_powerpoint_4_presentation_is_named_whatever_streams_accompany_it() {
+    for extra in [None, Some("Current User")] {
+        let mut writer = litchi_cfb::OleWriter::new();
+        writer
+            .create_stream(&["PP40"], &[0xED, 0xDE, 0xAD, 0x0B, 4, 0, 0, 0])
+            .unwrap();
+        if let Some(name) = extra {
+            writer.create_stream(&[name], &[0; 8]).unwrap();
+        }
+        let mut output = std::io::Cursor::new(Vec::new());
+        writer.write_to(&mut output).unwrap();
+        let bytes = output.into_inner();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("old.ppt");
+        std::fs::write(&path, &bytes).unwrap();
+        for result in [
+            litchi_ops::open_bytes(bytes.clone()),
+            litchi_ops::open(&path),
+        ] {
+            let error = result.unwrap_err();
+            assert_eq!(error.code(), Code::UnsupportedFormat, "{extra:?}: {error}");
+            let mut chain = error.to_string();
+            let mut cause = std::error::Error::source(&error);
+            while let Some(current) = cause {
+                chain.push_str(&current.to_string());
+                cause = current.source();
+            }
+            assert!(chain.contains("PowerPoint 4.0"), "{extra:?}: {chain}");
+        }
     }
 }

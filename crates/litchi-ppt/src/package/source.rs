@@ -307,5 +307,7 @@ impl SourceBackedPackage {
 }
 
 fn shared_is_powerpoint(shared: &SharedOleFile) -> bool {
-    shared.exists(&["PowerPoint Document"]) || shared.exists(&["Current User"])
+    shared.exists(&["PowerPoint Document"])
+        || shared.exists(&["Current User"])
+        || shared.exists(&["PP40"])
 }
