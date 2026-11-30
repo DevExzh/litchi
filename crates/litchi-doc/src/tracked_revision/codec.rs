@@ -745,6 +745,13 @@ pub(super) fn parse_bte(word: &[u8], table: &[u8], index: usize) -> Result<(Vec<
     Ok((fcs, pages))
 }
 
+/// The editor's error for a tracked insertion or text removal in a document
+/// whose CP-indexed tables include one the editor cannot shift (an unmodeled
+/// or malformed table): moving text would leave that table's positions
+/// stale. The tracked-revision family reports it as a typed refusal.
+pub(crate) const UNMODELED_TRACKED_TEXT: &str =
+    "tracked text edit has unmodeled CP-indexed dependencies";
+
 /// The editor's error for a piece table with property modifiers: an `RgPrc`
 /// before the `Pcdt`, or a `Pcd.prm` that is not zero (MS-DOC 2.9.38,
 /// 2.9.177). Fast-saved documents store formatting there, which the editor's

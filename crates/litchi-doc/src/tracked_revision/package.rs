@@ -4,12 +4,12 @@ use super::Limits;
 use super::codec::{
     CLX, DOP, FIB_CCP_TEXT, FIB_FC_LCB, MAX_AUTHORS, MAX_REVISIONS, MAX_TEXT_UNITS, PLCFANDREF,
     PLCFATNBKF, PLCFATNBKL, PLCFBKF, PLCFBKL, PLCFBTE_CHPX, PLCFBTE_PAPX, PLCFFLD_MOM, PLCFTCH,
-    ParsedMetadata, STTBFRMARK, align2, align512, append_table_block, build_papx_pages, corrupted,
-    delete_piece_range, encode_revision, fib_pair, infer_moves, insert_piece, kind_order,
-    merge_adjacent, metadata_from_sprms, papx_sprms, parse_authors, parse_chpx, parse_clx,
-    parse_cp_table, parse_papx, property_metadata, put_fib_pair, put_u32, read_units,
-    replace_papx_revision_sprms, replace_revision_sprms, restore_before_wall, retain_sprms,
-    revision_opcodes, serialize_authors, serialize_clx, slice, split_transform_chpx,
+    ParsedMetadata, STTBFRMARK, UNMODELED_TRACKED_TEXT, align2, align512, append_table_block,
+    build_papx_pages, corrupted, delete_piece_range, encode_revision, fib_pair, infer_moves,
+    insert_piece, kind_order, merge_adjacent, metadata_from_sprms, papx_sprms, parse_authors,
+    parse_chpx, parse_clx, parse_cp_table, parse_papx, property_metadata, put_fib_pair, put_u32,
+    read_units, replace_papx_revision_sprms, replace_revision_sprms, restore_before_wall,
+    retain_sprms, revision_opcodes, serialize_authors, serialize_clx, slice, split_transform_chpx,
     split_transform_papx, strict_sprms, u16_at, u32_at, undefined_table_char_cache,
     validate_metadata, validate_range,
 };
@@ -3087,9 +3087,7 @@ impl RevisionEditor {
         }
         validate_metadata(kind, &metadata)?;
         if !self.unmodeled_cp_tables.is_empty() {
-            return Err(corrupted(
-                "tracked insertion has unmodeled CP-indexed dependencies",
-            ));
+            return Err(corrupted(UNMODELED_TRACKED_TEXT));
         }
         let length =
             u32::try_from(units.len()).map_err(|_| corrupted("tracked text length exceeds u32"))?;
@@ -3305,9 +3303,7 @@ impl RevisionEditor {
     fn delete_revision_text(&mut self, revision: &Revision) -> Result<()> {
         self.reject_destructive_interactions(revision.start_cp, revision.end_cp)?;
         if !self.unmodeled_cp_tables.is_empty() {
-            return Err(corrupted(
-                "tracked text removal has unmodeled CP-indexed dependencies",
-            ));
+            return Err(corrupted(UNMODELED_TRACKED_TEXT));
         }
         let saved_selection = self.saved_selection_splice(revision.start_cp, revision.end_cp, 0)?;
         let mut candidate = self.clone();

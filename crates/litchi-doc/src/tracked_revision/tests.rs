@@ -660,18 +660,50 @@ fn a_valid_table_character_cache_is_shifted_not_rewritten() {
 #[test]
 fn a_malformed_modeled_cp_table_refuses_only_length_changes() {
     // A PlcfSpl whose CPs run backwards.
-    let source = base_doc_with_table(55, &plc(&[0, 9, 4], &[0; 4]));
-    let mut editor = RevisionEditor::open(source, Limits::default()).unwrap();
+    let malformed = plc(&[0, 9, 4], &[0; 4]);
+    let source = base_doc_with_table(55, &malformed);
+    let editor = RevisionEditor::open(source.clone(), Limits::default()).unwrap();
     assert_eq!(editor.unmodeled_length_dependencies(), &[55]);
-    assert!(
-        editor
-            .add_text(
-                2,
-                "new",
-                RevisionKind::Insertion,
-                RevisionMetadata::new("Rev1")
-            )
-            .is_err()
+
+    // A tracked insertion would move text past the table: a typed refusal.
+    let snapshot = Snapshot::open(source.clone(), Limits::default()).unwrap();
+    let mut transaction = snapshot.edit().unwrap();
+    let error = transaction
+        .add_text(
+            2,
+            "new",
+            RevisionKind::Insertion,
+            RevisionMetadata::new("Rev1"),
+        )
+        .unwrap_err();
+    let Error::Refused(refusal) = error else {
+        panic!("expected a refusal, got {error}");
+    };
+    assert_eq!(
+        refusal.kind(),
+        litchi_core::edit::RefusalKind::UnsupportedContent
+    );
+
+    // Marking existing text keeps every CP, so it succeeds and leaves the
+    // malformed table's bytes as they are.
+    let mut editor = RevisionEditor::open(source, Limits::default()).unwrap();
+    editor
+        .add(0, 4, RevisionKind::Insertion, RevisionMetadata::new("Rev1"))
+        .unwrap();
+    let output = editor.finish().unwrap();
+    let package = open_object(output, Targets::default(), Limits::default());
+    let word = package.stream(&["WordDocument".to_string()]).unwrap();
+    let fib = FileInformationBlock::parse(word).unwrap();
+    let table_name = if fib.which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    };
+    let table = package.stream(&[table_name.to_string()]).unwrap();
+    let (offset, length) = fib.get_table_pointer(55).unwrap();
+    assert_eq!(
+        &table[offset as usize..(offset + length) as usize],
+        malformed.as_slice()
     );
 }
 
