@@ -180,6 +180,16 @@ pub(super) fn validate(file: &File) -> Result<Validation> {
         },
         #[cfg(feature = "ppt")]
         FileFormat::Ppt => {
+            let handle = match file {
+                File::Signed(signed) => signed.file(),
+                file => file,
+            };
+            if let File::Ppt(handle) = handle
+                && handle.powerpoint95().is_some()
+            {
+                // The validator checks the PowerPoint 97 record grammar.
+                return Err(handle.powerpoint95_refusal("validating"));
+            }
             let bytes = file.to_bytes()?;
             litchi_ppt::validate_source(
                 Arc::new(litchi_core::OwnedSource::new(bytes)),

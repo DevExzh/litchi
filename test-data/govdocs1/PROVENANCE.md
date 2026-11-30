@@ -17,3 +17,21 @@
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
 - Upstream path: `by_type/ppt-part2.zip`, member `213/213579.ppt`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`ppt/312138.ppt` is copied byte-for-byte from the GovDocs1 corpus: a PowerPoint 95 presentation for legacy-version read coverage of title and body placeholders.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/ppt-part2.zip`, member `312/312138.ppt`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`ppt/549571.ppt` is copied byte-for-byte from the GovDocs1 corpus: a PowerPoint 95 presentation for legacy-version read coverage of text boxes and embedded objects.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/ppt-part3.zip`, member `549/549571.ppt`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`ppt/666436.ppt` is copied byte-for-byte from the GovDocs1 corpus: a PowerPoint 95 presentation for legacy-version read coverage of speaker notes.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/ppt-part3.zip`, member `666/666436.ppt`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.

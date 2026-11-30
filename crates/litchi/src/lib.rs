@@ -302,13 +302,13 @@ pub mod ppt {
         hyperlink, kinsoku, leniency, main_master, master, master_layout, master_style,
         modify_password, named_shows, non_zoom_view, odraw, outline_text, package,
         parse_default_text_ruler, parsers, persist, picture_bullets, placeholder_atom,
-        presentation, presentation_advisor, print_options, privacy, prog_tag_extensions, prog_tags,
-        raw, recolor, records, routing_slip, shape_flags, shape_programmable_tags, shapes, slide,
-        slide_extension, slide_order, slide_round_trip, slide_show_settings, slide_sync,
-        smart_tags, sound_collection, style_text_prop, text, text_bookmark, text_edit,
-        text_extensions, text_format_exception, text_interaction, text_metachar, text_prop,
-        text_ruler, text_run, text_si_exception, text_special_info, theme, transition,
-        validate_source, validation, view_info, view_set_info, writer,
+        powerpoint95, presentation, presentation_advisor, print_options, privacy,
+        prog_tag_extensions, prog_tags, raw, recolor, records, routing_slip, shape_flags,
+        shape_programmable_tags, shapes, slide, slide_extension, slide_order, slide_round_trip,
+        slide_show_settings, slide_sync, smart_tags, sound_collection, style_text_prop, text,
+        text_bookmark, text_edit, text_extensions, text_format_exception, text_interaction,
+        text_metachar, text_prop, text_ruler, text_run, text_si_exception, text_special_info,
+        theme, transition, validate_source, validation, view_info, view_set_info, writer,
     };
     #[cfg(feature = "encryption")]
     pub use litchi_ppt::{EncryptionEntropy, EncryptionProfile};
