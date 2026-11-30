@@ -441,8 +441,8 @@ fn check_replaced_paragraph(candidate: &Package, position: usize, text: &str) ->
         ));
     }
     // A run is hidden by its own `\v`, or by the `\v` of its character
-    // style (`\csN`) or of its paragraph's style (`\sN`), inherited
-    // through `\sbasedonN`.
+    // style (`\csN`) or of its paragraph's style (`\sN`, style 0 when
+    // none is named), inherited through `\sbasedonN`.
     let stylesheet = candidate.model().stylesheet();
     let style_hides = |style_type: crate::StyleType, id: Option<u16>| {
         let mut next = id.and_then(|id| stylesheet.get_typed(style_type, id));
@@ -460,9 +460,11 @@ fn check_replaced_paragraph(candidate: &Package, position: usize, text: &str) ->
         // A chain this long is refused rather than followed further.
         true
     };
+    // A paragraph that names no `\sN` uses style 0, the default paragraph
+    // style `\pard` resets to (RTF 1.9.1, "Style Sheet").
     let paragraph_hidden = style_hides(
         crate::StyleType::Paragraph,
-        paragraph.format().raw().paragraph_style,
+        paragraph.format().raw().paragraph_style.or(Some(0)),
     );
     if paragraph.runs().any(|run| {
         let format = run.format().raw();

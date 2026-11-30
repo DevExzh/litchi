@@ -174,3 +174,30 @@ fn skips_runs_a_hidden_style_hides() {
         litchi_rtf::edit::RefusalKind::UnsupportedContent
     );
 }
+
+#[test]
+fn checks_the_default_paragraph_style() {
+    // A paragraph that names no `\sN` uses style 0, explicit (`\s0`) or
+    // implicit (a stylesheet entry without `\s`). When it sets `\v`, no
+    // visible place remains.
+    for source in [
+        br"{\rtf1{\stylesheet{\s0\v Normal;}{\s1 Body;}}\pard\plain styled\par \pard\plain\s1 Second\par}"
+            .as_slice(),
+        br"{\rtf1{\stylesheet{\v Normal;}{\s1 Body;}}\pard\plain styled\par \pard\plain\s1 Second\par}"
+            .as_slice(),
+    ] {
+        let error = replace_first(source, "New text").err().unwrap();
+        let litchi_rtf::edit::Error::Refused(refusal) = error else {
+            panic!("expected a refusal, got {error:?}");
+        };
+        assert_eq!(
+            refusal.kind(),
+            litchi_rtf::edit::RefusalKind::UnsupportedContent
+        );
+    }
+
+    // A visible default style keeps the edit.
+    let source = br"{\rtf1{\stylesheet{\s0 Normal;}{\s1 Body;}}\pard\plain styled\par \pard\plain\s1 Second\par}";
+    let edited = replace_first(source, "New text").unwrap();
+    assert_eq!(paragraphs(&edited), ["New text", "Second"]);
+}
