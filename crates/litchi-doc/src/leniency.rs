@@ -880,6 +880,10 @@ pub enum Defect {
     PropertySet(litchi_ole_common::leniency::Defect),
     /// An embedded equation that could not be decoded.
     Equation(EquationDefect),
+    /// A Word 6.0/95 deviation the reader repaired, or a Word 6.0/95
+    /// feature the document model does not carry; see
+    /// [`crate::word6::Defect`].
+    Word6(crate::word6::Defect),
 }
 
 impl Defect {
@@ -903,7 +907,14 @@ impl Defect {
             Self::Chp(defect) => defect.repair(),
             Self::PropertySet(defect) => defect.repair(),
             Self::Equation(defect) => defect.repair(),
+            Self::Word6(defect) => defect.repair(),
         }
+    }
+}
+
+impl From<crate::word6::Defect> for Defect {
+    fn from(defect: crate::word6::Defect) -> Self {
+        Self::Word6(defect)
     }
 }
 
@@ -1027,8 +1038,10 @@ pub struct ToleratedDefect {
     /// [`Defect::Chp`], and the property-set context (a property identifier,
     /// stored field value, or section index — see
     /// [`litchi_ole_common::leniency::ToleratedDefect::context`]) for a
-    /// [`Defect::PropertySet`], and the `ObjectPool` storage id for a
-    /// [`Defect::Equation`].
+    /// [`Defect::PropertySet`], the `ObjectPool` storage id for a
+    /// [`Defect::Equation`], and the original `WordDocument` offset or
+    /// Word 6 SPRM opcode for a [`Defect::Word6`] (see
+    /// [`crate::word6::Defect`]).
     ///
     /// The field is 32 bits wide so container, property-set and equation
     /// contexts are carried exactly; every other DOC-level context fits in

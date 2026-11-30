@@ -433,16 +433,24 @@ pub enum Error {
     /// An equation could not be converted or rendered.
     #[cfg(feature = "equation")]
     Equation(litchi_equation::Error),
-    /// The file predates the Word 97 binary format this reader implements.
+    /// The file was written by a Word release this reader does not read.
     ///
-    /// Word 6.0 and Word 95 documents keep the structures that MS-DOC places
-    /// in a table stream inside `WordDocument` instead, so they cannot be read
-    /// as MS-DOC no matter how tolerant the parser is.
+    /// Word 6.0, Word 95 and Word 97 and later are read; a compound file
+    /// whose FIB names an earlier release (Word for Windows 1.x or 2.x) or a
+    /// Word 97 pre-release build is not.
     UnsupportedVersion {
         /// The `nFib` value found in the FIB.
         nfib: u16,
         /// Human-readable name of the originating Word release.
         name: &'static str,
+    },
+    /// A Word 6.0/95 document of a kind this reader does not read, such as a
+    /// Far East (double-byte) document.
+    UnsupportedLegacyDocument {
+        /// The `nFib` value found in the FIB.
+        nfib: u16,
+        /// The kind of document, as a plural noun phrase.
+        kind: &'static str,
     },
 }
 
@@ -526,6 +534,11 @@ impl std::fmt::Debug for Error {
                 .field("nfib", nfib)
                 .field("name", name)
                 .finish(),
+            Self::UnsupportedLegacyDocument { nfib, kind } => formatter
+                .debug_struct("Error::UnsupportedLegacyDocument")
+                .field("nfib", nfib)
+                .field("kind", kind)
+                .finish(),
         }
     }
 }
@@ -601,8 +614,11 @@ impl std::fmt::Display for Error {
             Error::Deferred(error) => write!(f, "deferred DOC metadata error: {error}"),
             Error::UnsupportedVersion { nfib, name } => write!(
                 f,
-                "{name} documents (nFib {nfib:#06x}) predate the Word 97 binary format and are not supported"
+                "{name} documents (nFib {nfib:#06x}) are not supported; Word 6.0 and later documents are read"
             ),
+            Error::UnsupportedLegacyDocument { nfib, kind } => {
+                write!(f, "{kind} (nFib {nfib:#06x}) are not supported")
+            },
         }
     }
 }
@@ -632,7 +648,8 @@ impl std::error::Error for Error {
             | Self::UnsupportedEncryption(_)
             | Self::MalformedEncryptionHeader(_)
             | Self::Deferred(_)
-            | Self::UnsupportedVersion { .. } => None,
+            | Self::UnsupportedVersion { .. }
+            | Self::UnsupportedLegacyDocument { .. } => None,
         }
     }
 }
@@ -954,6 +971,9 @@ impl From<Error> for litchi_core::Error {
             Error::UnsupportedVersion { nfib, name } => litchi_core::Error::InvalidFormat(format!(
                 "{name} documents (nFib {nfib:#06x}) are not supported"
             )),
+            Error::UnsupportedLegacyDocument { nfib, kind } => litchi_core::Error::InvalidFormat(
+                format!("{kind} (nFib {nfib:#06x}) are not supported"),
+            ),
         }
     }
 }

@@ -18,6 +18,7 @@ mod numbering;
 mod prelude;
 pub(in crate::document) mod stories;
 mod subdocuments;
+mod word6;
 
 pub use body::BodyParagraphs;
 pub use layout::Paragraphs;
