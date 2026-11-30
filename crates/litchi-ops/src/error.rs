@@ -1836,6 +1836,10 @@ impl Classify for litchi_doc::Error {
             Self::UnsupportedVersion { .. } | Self::UnsupportedLegacyDocument { .. } => {
                 Class::of(Code::UnsupportedFormat)
             },
+            Self::ReadOnly(_) => Class::suggest(
+                Code::UnsupportedCapability,
+                "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",
+            ),
             // The caller's equation does not convert or render.
             #[cfg(feature = "equation")]
             Self::Equation(error) => match error {

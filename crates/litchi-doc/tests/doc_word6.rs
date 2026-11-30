@@ -1,0 +1,792 @@
+//! Word 6.0 and Word 95 documents read through the Word 97 document model.
+//!
+//! The synthetic documents are built from the Word 6.0 binary layout: the
+//! Word 6 FIB, 8-bit text, one-byte SPRMs, two-byte bin-table page numbers,
+//! 7-byte PAPX `BX` entries and the 8-byte `STD` base.
+
+use std::io::Cursor;
+use std::path::Path;
+
+use litchi_doc::word6::{Defect, Omission, Version};
+use litchi_doc::{Error, OpenOptions, Package, Password};
+
+/// `fcMin` of every synthetic document.
+const TEXT_START: usize = 0x300;
+
+/// One paragraph: its 8-bit text (ending in a paragraph or cell mark), its
+/// Word 6 style index and its Word 6 paragraph SPRMs.
+struct Para {
+    text: Vec<u8>,
+    istd: u16,
+    sprms: Vec<u8>,
+}
+
+/// A Word 6.0 document under construction.
+struct Word6 {
+    nfib: u16,
+    lid: u16,
+    flags: u16,
+    chse: u16,
+    paragraphs: Vec<Para>,
+    /// Character runs as (start, end, Word 6 SPRMs) in text offsets.
+    runs: Vec<(usize, usize, Vec<u8>)>,
+    /// Fonts as (character set, name).
+    fonts: Vec<(u8, &'static str)>,
+    /// Section SPRMs.
+    section: Vec<u8>,
+    /// Header stories (each ending in a paragraph mark) and the section's
+    /// `grpfIhdt`.
+    headers: Option<(u8, Vec<Vec<u8>>)>,
+    /// Lay the text out as two pieces in reverse file order, the second one
+    /// carrying this piece modifier.
+    fast_saved: Option<u16>,
+    /// Leave the CHPX bin table one page short of `cpnBteChp`.
+    short_bin_table: bool,
+}
+
+impl Word6 {
+    fn new() -> Self {
+        Self {
+            nfib: 0x0065,
+            lid: 0x0409,
+            flags: 0,
+            chse: 0,
+            paragraphs: Vec::new(),
+            runs: Vec::new(),
+            fonts: vec![(0, "Times New Roman"), (2, "Symbol")],
+            section: Vec::new(),
+            headers: None,
+            fast_saved: None,
+            short_bin_table: false,
+        }
+    }
+
+    fn paragraph(mut self, text: &[u8], istd: u16, sprms: &[u8]) -> Self {
+        self.paragraphs.push(Para {
+            text: text.to_vec(),
+            istd,
+            sprms: sprms.to_vec(),
+        });
+        self
+    }
+
+    fn run(mut self, start: usize, end: usize, sprms: &[u8]) -> Self {
+        self.runs.push((start, end, sprms.to_vec()));
+        self
+    }
+
+    fn text(&self) -> Vec<u8> {
+        let mut text: Vec<u8> = self.paragraphs.iter().flat_map(|p| p.text.clone()).collect();
+        if let Some((_, stories)) = &self.headers {
+            for story in stories {
+                text.extend_from_slice(story);
+            }
+            text.push(b'\r');
+        }
+        text
+    }
+
+    fn main_len(&self) -> usize {
+        self.paragraphs.iter().map(|p| p.text.len()).sum()
+    }
+
+    /// The Word 6 `STSH`: Normal, Default Paragraph Font and a user
+    /// paragraph style "Quote" (index 11) based on Normal that sets italic.
+    fn stylesheet() -> Vec<u8> {
+        let std = |sti: u16, kind: u16, base: u16, next: u16, name: &str, upx: &[&[u8]]| {
+            let mut std = Vec::new();
+            std.extend_from_slice(&sti.to_le_bytes());
+            std.extend_from_slice(&(kind | (base << 4)).to_le_bytes());
+            std.extend_from_slice(&(u16::try_from(upx.len()).unwrap() | (next << 4)).to_le_bytes());
+            std.extend_from_slice(&0u16.to_le_bytes());
+            std.push(u8::try_from(name.len()).unwrap());
+            std.extend_from_slice(name.as_bytes());
+            std.push(0);
+            for group in upx {
+                if std.len() % 2 == 1 {
+                    std.push(0);
+                }
+                std.extend_from_slice(&u16::try_from(group.len()).unwrap().to_le_bytes());
+                std.extend_from_slice(group);
+            }
+            std
+        };
+        let mut styles: Vec<Option<Vec<u8>>> = vec![None; 12];
+        // Built-in styles may be stored unnamed; Normal is.
+        styles[0] = Some(std(0, 1, 0x0FFF, 0, "", &[&[0, 0], &[]]));
+        styles[10] = Some(std(65, 2, 0x0FFF, 10, "Default Paragraph Font", &[&[]]));
+        styles[11] = Some(std(0x0FFE, 1, 0, 11, "Quote", &[&[11, 0], &[86, 1]]));
+        let mut stsh = Vec::new();
+        stsh.extend_from_slice(&14u16.to_le_bytes());
+        for value in [12u16, 8, 1, 0x5B, 11, 0, 0] {
+            stsh.extend_from_slice(&value.to_le_bytes());
+        }
+        for style in styles {
+            match style {
+                Some(std) => {
+                    stsh.extend_from_slice(&u16::try_from(std.len()).unwrap().to_le_bytes());
+                    stsh.extend_from_slice(&std);
+                },
+                None => stsh.extend_from_slice(&0u16.to_le_bytes()),
+            }
+        }
+        stsh
+    }
+
+    fn font_table(&self) -> Vec<u8> {
+        let mut body = Vec::new();
+        for (charset, name) in &self.fonts {
+            let mut ffn = vec![0x12, 0x90, 0x01, *charset, 0];
+            ffn.extend_from_slice(name.as_bytes());
+            ffn.push(0);
+            body.push(u8::try_from(ffn.len()).unwrap());
+            body.extend_from_slice(&ffn);
+        }
+        let mut table = u16::try_from(body.len() + 2).unwrap().to_le_bytes().to_vec();
+        table.extend_from_slice(&body);
+        table
+    }
+
+    /// The Word 6 `WordDocument` stream.
+    fn word_document(&self) -> Vec<u8> {
+        let text = self.text();
+        let mut stream = vec![0u8; TEXT_START];
+        // In a fast-saved file the two halves of the text are stored in
+        // reverse order.
+        let split = self.main_len() / 2;
+        let file_order: Vec<u8> = if self.fast_saved.is_some() {
+            [&text[split..], &text[..split]].concat()
+        } else {
+            text.clone()
+        };
+        let fc_of = |offset: usize| -> usize {
+            if self.fast_saved.is_some() {
+                if offset < split {
+                    TEXT_START + text.len() - split + offset
+                } else {
+                    TEXT_START + offset - split
+                }
+            } else {
+                TEXT_START + offset
+            }
+        };
+        stream.extend_from_slice(&file_order);
+        let text_end = stream.len();
+
+        // CHPX page: the listed runs, each mapped to its file positions.
+        pad_to_page(&mut stream);
+        let chp_page = stream.len() / 512;
+        let mut runs: Vec<(usize, usize, Vec<u8>)> = Vec::new();
+        for (start, end, sprms) in &self.runs {
+            runs.push((fc_of(*start), fc_of(*end - 1) + 1, sprms.clone()));
+        }
+        runs.sort_by_key(|run| run.0);
+        let mut page = [0u8; 512];
+        let mut boundaries = vec![TEXT_START];
+        let mut entries: Vec<Option<Vec<u8>>> = Vec::new();
+        let mut cursor = TEXT_START;
+        for (start, end, sprms) in &runs {
+            if *start > cursor {
+                boundaries.push(*start);
+                entries.push(None);
+            }
+            boundaries.push(*end);
+            entries.push(Some(sprms.clone()));
+            cursor = *end;
+        }
+        if cursor < text_end {
+            boundaries.push(text_end);
+            entries.push(None);
+        }
+        let count = entries.len();
+        for (index, fc) in boundaries.iter().enumerate() {
+            page[index * 4..index * 4 + 4].copy_from_slice(&u32::try_from(*fc).unwrap().to_le_bytes());
+        }
+        page[511] = u8::try_from(count).unwrap();
+        let mut top = 510usize;
+        for (index, entry) in entries.iter().enumerate() {
+            if let Some(sprms) = entry {
+                top = (top - sprms.len() - 1) & !1;
+                page[top] = u8::try_from(sprms.len()).unwrap();
+                page[top + 1..top + 1 + sprms.len()].copy_from_slice(sprms);
+                page[(count + 1) * 4 + index] = u8::try_from(top / 2).unwrap();
+            }
+        }
+        stream.extend_from_slice(&page);
+        let chp_bounds = (boundaries[0], *boundaries.last().unwrap());
+
+        // PAPX page: one entry per paragraph, in file order.
+        let pap_page = stream.len() / 512;
+        let header_paragraph = Para {
+            text: Vec::new(),
+            istd: 0,
+            sprms: Vec::new(),
+        };
+        let mut paragraph_ranges = Vec::new();
+        let mut offset = 0usize;
+        for paragraph in &self.paragraphs {
+            let end = offset + paragraph.text.len();
+            paragraph_ranges.push((fc_of(offset), fc_of(end - 1) + 1, paragraph));
+            offset = end;
+        }
+        if let Some((_, stories)) = &self.headers {
+            let start = offset;
+            let len: usize = stories.iter().map(Vec::len).sum::<usize>() + 1;
+            paragraph_ranges.push((fc_of(start), fc_of(start + len - 1) + 1, &header_paragraph));
+        }
+        paragraph_ranges.sort_by_key(|range| range.0);
+        let mut page = [0u8; 512];
+        let count = paragraph_ranges.len();
+        for (index, (start, _, _)) in paragraph_ranges.iter().enumerate() {
+            page[index * 4..index * 4 + 4].copy_from_slice(&u32::try_from(*start).unwrap().to_le_bytes());
+        }
+        let last_end = paragraph_ranges.last().unwrap().1;
+        page[count * 4..count * 4 + 4].copy_from_slice(&u32::try_from(last_end).unwrap().to_le_bytes());
+        page[511] = u8::try_from(count).unwrap();
+        let mut top = 510usize;
+        for (index, (_, _, paragraph)) in paragraph_ranges.iter().enumerate() {
+            let body = 2 + paragraph.sprms.len();
+            let words = body.div_ceil(2);
+            top = (top - 1 - words * 2) & !1;
+            page[top] = u8::try_from(words).unwrap();
+            page[top + 1..top + 3].copy_from_slice(&paragraph.istd.to_le_bytes());
+            page[top + 3..top + 3 + paragraph.sprms.len()].copy_from_slice(&paragraph.sprms);
+            page[(count + 1) * 4 + index * 7] = u8::try_from(top / 2).unwrap();
+        }
+        stream.extend_from_slice(&page);
+        let pap_bounds = (paragraph_ranges[0].0, last_end);
+
+        // Tables.
+        let mut pointers = [(0u32, 0u32); 62];
+        let mut put = |stream: &mut Vec<u8>, index: usize, bytes: &[u8]| {
+            pointers[index] = (
+                u32::try_from(stream.len()).unwrap(),
+                u32::try_from(bytes.len()).unwrap(),
+            );
+            stream.extend_from_slice(bytes);
+        };
+        put(&mut stream, 1, &Self::stylesheet());
+        let fonts = self.font_table();
+        put(&mut stream, 15, &fonts);
+        let bin = |bounds: (usize, usize), page: usize| {
+            let mut table = Vec::new();
+            table.extend_from_slice(&u32::try_from(bounds.0).unwrap().to_le_bytes());
+            table.extend_from_slice(&u32::try_from(bounds.1).unwrap().to_le_bytes());
+            table.extend_from_slice(&u16::try_from(page).unwrap().to_le_bytes());
+            table
+        };
+        if !self.short_bin_table {
+            put(&mut stream, 12, &bin(chp_bounds, chp_page));
+        }
+        put(&mut stream, 13, &bin(pap_bounds, pap_page));
+        // Section properties and the section table.
+        let sepx_at = stream.len();
+        let mut section = self.section.clone();
+        if let Some((flags, _)) = &self.headers {
+            section.extend_from_slice(&[153, *flags]);
+        }
+        stream.extend_from_slice(&u16::try_from(section.len()).unwrap().to_le_bytes());
+        stream.extend_from_slice(&section);
+        let main = u32::try_from(self.main_len()).unwrap();
+        let mut sed = Vec::new();
+        sed.extend_from_slice(&0u32.to_le_bytes());
+        sed.extend_from_slice(&(main + 1).to_le_bytes());
+        sed.extend_from_slice(&0u16.to_le_bytes());
+        sed.extend_from_slice(&u32::try_from(sepx_at).unwrap().to_le_bytes());
+        sed.extend_from_slice(&[0; 6]);
+        put(&mut stream, 6, &sed);
+        // An 84-byte Word 6 DOP: no separator stories.
+        put(&mut stream, 31, &[0; 84]);
+        let mut header_len = 0usize;
+        if let Some((_, stories)) = &self.headers {
+            let mut cps = Vec::new();
+            let mut cp = 0u32;
+            for story in stories {
+                cps.extend_from_slice(&cp.to_le_bytes());
+                cp += u32::try_from(story.len()).unwrap();
+            }
+            cps.extend_from_slice(&cp.to_le_bytes());
+            cps.extend_from_slice(&(cp + 3).to_le_bytes());
+            header_len = usize::try_from(cp).unwrap() + 1;
+            put(&mut stream, 11, &cps);
+        }
+        if let Some(prm) = self.fast_saved {
+            let mut clx = vec![0x02];
+            clx.extend_from_slice(&28u32.to_le_bytes());
+            let total = u32::try_from(text.len()).unwrap();
+            let split32 = u32::try_from(split).unwrap();
+            for cp in [0, split32, total] {
+                clx.extend_from_slice(&cp.to_le_bytes());
+            }
+            for (fc, piece_prm) in [(fc_of(0), 0u16), (fc_of(split), prm)] {
+                clx.extend_from_slice(&0u16.to_le_bytes());
+                clx.extend_from_slice(&u32::try_from(fc).unwrap().to_le_bytes());
+                clx.extend_from_slice(&piece_prm.to_le_bytes());
+            }
+            put(&mut stream, 33, &clx);
+        }
+
+        // The FIB.
+        let set16 = |stream: &mut Vec<u8>, at: usize, value: u16| {
+            stream[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        };
+        let set32 = |stream: &mut Vec<u8>, at: usize, value: u32| {
+            stream[at..at + 4].copy_from_slice(&value.to_le_bytes());
+        };
+        set16(&mut stream, 0, 0xA5DC);
+        set16(&mut stream, 2, self.nfib);
+        set16(&mut stream, 6, self.lid);
+        set16(
+            &mut stream,
+            0x0A,
+            self.flags | if self.fast_saved.is_some() { 0x0004 } else { 0 },
+        );
+        set16(&mut stream, 0x14, self.chse);
+        set32(&mut stream, 0x18, u32::try_from(TEXT_START).unwrap());
+        set32(&mut stream, 0x1C, u32::try_from(text_end).unwrap());
+        let length = u32::try_from(stream.len()).unwrap();
+        set32(&mut stream, 0x20, length);
+        set32(&mut stream, 0x34, main);
+        set32(&mut stream, 0x3C, u32::try_from(header_len).unwrap());
+        for (index, (fc, lcb)) in pointers.iter().enumerate() {
+            let at = if index < 38 {
+                0x58 + index * 8
+            } else {
+                0x192 + (index - 38) * 8
+            };
+            set32(&mut stream, at, *fc);
+            set32(&mut stream, at + 4, *lcb);
+        }
+        set16(&mut stream, 0x18A, u16::try_from(chp_page).unwrap());
+        set16(&mut stream, 0x18C, u16::try_from(pap_page).unwrap());
+        set16(&mut stream, 0x18E, 1);
+        set16(&mut stream, 0x190, 1);
+        stream
+    }
+
+    /// The compound file.
+    fn build(&self) -> Vec<u8> {
+        let mut writer = litchi_cfb::OleWriter::new();
+        writer
+            .create_stream(&["WordDocument"], &self.word_document())
+            .unwrap();
+        let mut out = Cursor::new(Vec::new());
+        writer.write_to(&mut out).unwrap();
+        out.into_inner()
+    }
+
+    fn open(&self) -> Package {
+        Package::from_bytes(&self.build()).unwrap()
+    }
+}
+
+fn pad_to_page(stream: &mut Vec<u8>) {
+    stream.resize(stream.len().next_multiple_of(512), 0);
+}
+
+/// Every repair a read recorded that is not a Word 6.0/95 lowering entry.
+fn word97_repairs(package: &Package) -> Vec<litchi_doc::ToleratedDefect> {
+    package
+        .document()
+        .tolerance_report()
+        .defects()
+        .iter()
+        .copied()
+        .filter(|defect| !matches!(defect.defect, litchi_doc::Defect::Word6(_)))
+        .collect()
+}
+
+fn word6_defects(package: &Package) -> Vec<Defect> {
+    package
+        .document()
+        .tolerance_report()
+        .defects()
+        .iter()
+        .filter_map(|defect| match defect.defect {
+            litchi_doc::Defect::Word6(defect) => Some(defect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn word6_paragraphs_runs_and_styles_read_through_the_document_model() {
+    // "Hello world" with a bold "world", then a centred paragraph in the
+    // user style "Quote" (italic).
+    let package = Word6::new()
+        .paragraph(b"Hello world\r", 0, &[])
+        .paragraph(b"Quoted\r", 11, &[5, 1, 17, 0xA0, 0x05])
+        .run(6, 11, &[85, 1, 99, 24, 0])
+        .open();
+    let document = package.document();
+    assert_eq!(document.word_version(), Some(Version::Word6));
+    assert_eq!(package.word_version(), Some(Version::Word6));
+    assert_eq!(document.text().unwrap(), "Hello world\rQuoted\r");
+    let paragraphs = document.paragraphs().unwrap();
+    assert_eq!(paragraphs.len(), 2);
+    let runs = paragraphs[0].runs().unwrap();
+    let bold: Vec<_> = runs
+        .iter()
+        .map(|run| (run.text().unwrap().to_string(), run.bold(), run.font_size()))
+        .collect();
+    assert!(bold.contains(&("world".to_string(), Some(true), Some(24))), "{bold:?}");
+    let quote = &paragraphs[1];
+    assert_eq!(
+        quote.properties().justification,
+        litchi_doc::parts::pap::Justification::Center
+    );
+    assert_eq!(quote.properties().indent_left, Some(1440));
+    assert_eq!(quote.runs().unwrap()[0].italic(), Some(true));
+
+    let stylesheet = document.stylesheet().expect("lowered stylesheet");
+    let names: Vec<_> = stylesheet
+        .styles()
+        .iter()
+        .flatten()
+        .map(|style| (style.index, style.name.clone()))
+        .collect();
+    // The unnamed built-in Normal takes its Word name; the user style moves
+    // past the Word 97 fixed slots.
+    assert!(names.contains(&(0, "Normal".to_string())), "{names:?}");
+    assert!(names.contains(&(10, "Default Paragraph Font".to_string())));
+    assert!(names.contains(&(15, "Quote".to_string())), "{names:?}");
+    assert_eq!(
+        document.font_name(0).unwrap(),
+        Some("Times New Roman"),
+        "the 8-bit font table lowers to the Word 97 one"
+    );
+    assert!(word97_repairs(&package).is_empty(), "{:?}", word97_repairs(&package));
+    assert!(word6_defects(&package).is_empty());
+    assert!(document.word6_omissions().is_empty());
+}
+
+#[test]
+fn word6_tables_come_from_the_in_table_paragraph_properties() {
+    // One row of two cells. sprmTDefTable: 2 cells, boundaries 0, 1440,
+    // 2880, and two Word 6 TCs with a single top border on the first.
+    let mut definition = vec![190, 0, 0, 2];
+    for boundary in [0i16, 1440, 2880] {
+        definition.extend_from_slice(&boundary.to_le_bytes());
+    }
+    definition.extend_from_slice(&[0, 0, 0x09, 0, 0, 0, 0, 0, 0, 0]);
+    definition.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    let cb = u16::try_from(definition.len() - 3 + 1).unwrap();
+    definition[1..3].copy_from_slice(&cb.to_le_bytes());
+    let mut row_end = vec![24, 1, 25, 1];
+    row_end.extend_from_slice(&definition);
+    let package = Word6::new()
+        .paragraph(b"Before\r", 0, &[])
+        .paragraph(b"A\x07", 0, &[24, 1])
+        .paragraph(b"B\x07", 0, &[24, 1])
+        .paragraph(b"\x07", 0, &row_end)
+        .paragraph(b"After\r", 0, &[])
+        .open();
+    let document = package.document();
+    let tables = document.tables().unwrap();
+    assert_eq!(tables.len(), 1);
+    let rows = tables[0].rows().unwrap();
+    assert_eq!(rows.len(), 1);
+    let cells: Vec<_> = rows[0]
+        .cells()
+        .unwrap()
+        .iter()
+        .map(|cell| cell.text().unwrap().to_string())
+        .collect();
+    assert_eq!(cells.len(), 2);
+    assert!(cells[0].starts_with('A') && cells[1].starts_with('B'), "{cells:?}");
+    assert!(word97_repairs(&package).is_empty(), "{:?}", word97_repairs(&package));
+}
+
+#[test]
+fn fast_saved_pieces_read_in_character_order_with_their_modifiers() {
+    // The second half of the text is stored first, and its piece modifier
+    // is the one-byte form of sprmCFBold (opcode 85, operand 1).
+    let prm = (85u16 << 1) | (1 << 8);
+    let package = Word6 {
+        fast_saved: Some(prm),
+        ..Word6::new()
+    }
+    .paragraph(b"First half\r", 0, &[])
+    .paragraph(b"Second half\r", 0, &[])
+    .open();
+    let document = package.document();
+    assert_eq!(document.text().unwrap(), "First half\rSecond half\r");
+    let paragraphs = document.paragraphs().unwrap();
+    assert_eq!(paragraphs.len(), 2);
+    let bold: Vec<_> = paragraphs
+        .iter()
+        .flat_map(|paragraph| paragraph.runs().unwrap())
+        .map(|run| (run.text().unwrap().to_string(), run.bold()))
+        .collect();
+    assert!(
+        bold.iter().any(|(text, bold)| text.contains("half") && *bold == Some(true)),
+        "the modifier of the later piece applies: {bold:?}"
+    );
+    assert!(word97_repairs(&package).is_empty(), "{:?}", word97_repairs(&package));
+}
+
+#[test]
+fn eight_bit_text_decodes_with_the_font_and_document_character_sets() {
+    // Byte 0x8E is "é" in the Macintosh character set and the "Ž" of
+    // Windows-1252; in the Symbol font byte 0x61 is U+F061.
+    let mac = Word6 {
+        chse: 0x0100,
+        fonts: vec![(77, "Times"), (2, "Symbol")],
+        ..Word6::new()
+    }
+    .paragraph(b"caf\x8E a\r", 0, &[])
+    .run(5, 6, &[93, 1, 0])
+    .open();
+    assert_eq!(mac.document().text().unwrap(), "caf\u{e9} \u{f061}\r");
+
+    let windows = Word6::new().paragraph(b"\x8E\r", 0, &[]).open();
+    assert_eq!(windows.document().text().unwrap(), "\u{17d}\r");
+
+    let cyrillic = Word6 {
+        fonts: vec![(204, "Times New Roman Cyr")],
+        ..Word6::new()
+    }
+    .paragraph(b"\xcf\xf0\xe8\r", 0, &[])
+    .run(0, 3, &[93, 0, 0])
+    .open();
+    assert_eq!(cyrillic.document().text().unwrap(), "При\r");
+}
+
+#[test]
+fn sparse_header_tables_expand_to_the_word_97_slots() {
+    // The section has an odd-page header and an odd-page footer only
+    // (grpfIhdt 0x02 | 0x08), so the Word 6 table lists two stories.
+    let package = Word6 {
+        headers: Some((0x0A, vec![b"Head\r".to_vec(), b"Foot\r".to_vec()])),
+        ..Word6::new()
+    }
+    .paragraph(b"Body\r", 0, &[])
+    .open();
+    let document = package.document();
+    let stories: Vec<_> = document
+        .headers_footers()
+        .unwrap()
+        .iter()
+        .map(|story| story.text().trim_end().to_string())
+        .collect();
+    assert!(stories.contains(&"Head".to_string()), "{stories:?}");
+    assert!(stories.contains(&"Foot".to_string()), "{stories:?}");
+    assert!(word97_repairs(&package).is_empty(), "{:?}", word97_repairs(&package));
+    assert!(word6_defects(&package).is_empty(), "{:?}", word6_defects(&package));
+}
+
+#[test]
+fn unread_features_are_reported_never_dropped_silently() {
+    // sprmPAnld (12) carries auto-numbering; sprmCHpsInc (100) has no
+    // Word 97 counterpart.
+    let package = Word6::new()
+        .paragraph(b"Item\r", 0, &[12, 2, 0, 0])
+        .run(0, 4, &[100, 2])
+        .open();
+    let document = package.document();
+    assert_eq!(document.text().unwrap(), "Item\r");
+    assert_eq!(document.word6_omissions(), [Omission::AutoNumbering]);
+    let defects = word6_defects(&package);
+    assert!(defects.contains(&Defect::Omitted(Omission::AutoNumbering)));
+    assert!(defects.contains(&Defect::UnmappedSprm));
+    let unmapped = document
+        .tolerance_report()
+        .defects()
+        .iter()
+        .find(|defect| defect.defect == litchi_doc::Defect::Word6(Defect::UnmappedSprm))
+        .unwrap();
+    assert_eq!(unmapped.context, 100, "the context is the Word 6 opcode");
+}
+
+#[test]
+fn a_short_bin_table_is_completed_from_the_fib_page_counts() {
+    let package = Word6 {
+        short_bin_table: true,
+        ..Word6::new()
+    }
+    .paragraph(b"Bold\r", 0, &[])
+    .run(0, 4, &[85, 1])
+    .open();
+    let document = package.document();
+    assert!(word6_defects(&package).contains(&Defect::IncompleteBinTable));
+    let runs = document.paragraphs().unwrap()[0].runs().unwrap();
+    assert_eq!(runs[0].bold(), Some(true));
+}
+
+#[test]
+fn encrypted_word6_documents_need_a_password_and_are_not_decrypted() {
+    let bytes = Word6 {
+        flags: 0x0100,
+        ..Word6::new()
+    }
+    .paragraph(b"Secret\r", 0, &[])
+    .build();
+    assert!(matches!(
+        Package::from_bytes(&bytes),
+        Err(Error::PasswordRequired)
+    ));
+    let options = OpenOptions::default().password(Password::new("secret".to_string()));
+    assert!(matches!(
+        Package::from_bytes_with_options(&bytes, options),
+        Err(Error::UnsupportedEncryption(
+            litchi_doc::EncryptionKind::XorObfuscation
+        ))
+    ));
+}
+
+#[test]
+fn far_east_word6_documents_are_refused_by_name() {
+    for document in [
+        Word6 {
+            lid: 0x0411,
+            ..Word6::new()
+        },
+        Word6 {
+            flags: 0x4000,
+            ..Word6::new()
+        },
+    ] {
+        let bytes = document.paragraph(b"x\r", 0, &[]).build();
+        match Package::from_bytes(&bytes) {
+            Err(error @ Error::UnsupportedLegacyDocument { nfib: 0x0065, kind }) => {
+                assert!(kind.contains("Far East"), "{kind}");
+                assert!(error.to_string().contains("Far East"), "{error}");
+            },
+            other => panic!("expected the Far East refusal, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn word_1_and_2_fibs_in_a_compound_file_are_refused_by_name() {
+    for (nfib, name) in [(0x0021u16, "Word 1.0"), (0x0045, "Word 2.0")] {
+        let bytes = Word6 {
+            nfib,
+            ..Word6::new()
+        }
+        .paragraph(b"x\r", 0, &[])
+        .build();
+        match Package::from_bytes(&bytes) {
+            Err(error @ Error::UnsupportedVersion { nfib: found, name: found_name }) => {
+                assert_eq!((found, found_name), (nfib, name));
+                assert!(error.to_string().contains("not supported"), "{error}");
+            },
+            other => panic!("expected UnsupportedVersion for {nfib:#06x}, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn a_word_97_layout_stamped_with_a_word6_nfib_is_corrupt() {
+    // A Word 6 nFib names the Word 6 layout, which starts with wIdent
+    // 0xA5DC; the Word 97 identifier makes the FIB inconsistent.
+    let mut stream = Word6::new()
+        .paragraph(b"x\r", 0, &[])
+        .word_document();
+    stream[0..2].copy_from_slice(&0xA5ECu16.to_le_bytes());
+    let mut writer = litchi_cfb::OleWriter::new();
+    writer.create_stream(&["WordDocument"], &stream).unwrap();
+    let mut out = Cursor::new(Vec::new());
+    writer.write_to(&mut out).unwrap();
+    assert!(matches!(
+        Package::from_bytes(&out.into_inner()),
+        Err(Error::Corrupted(_))
+    ));
+}
+
+#[test]
+fn the_package_keeps_and_publishes_the_original_word6_bytes() {
+    let bytes = Word6::new().paragraph(b"Keep me\r", 0, &[]).build();
+    let package = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(package.to_bytes().unwrap(), bytes);
+}
+
+fn fixture(name: &str) -> Package {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/govdocs1/doc")
+        .join(name);
+    Package::open(path).unwrap()
+}
+
+/// Word 97 repairs a fixture is known to need: none.
+fn assert_lowering_is_conformant(package: &Package) {
+    let repairs: Vec<_> = word97_repairs(package)
+        .into_iter()
+        .filter(|defect| {
+            !matches!(
+                defect.defect,
+                litchi_doc::Defect::Container(_) | litchi_doc::Defect::PropertySet(_)
+            )
+        })
+        .collect();
+    assert!(repairs.is_empty(), "{repairs:?}");
+}
+
+#[test]
+fn a_fast_saved_word6_report_with_a_table_and_endnotes() {
+    let package = fixture("387660.doc");
+    let document = package.document();
+    assert_eq!(document.word_version(), Some(Version::Word6));
+    let text = document.text().unwrap();
+    assert!(text.contains("SPTR SITE SELECTION ANALYSIS"), "{}", &text[..200]);
+    let tables = document.tables().unwrap();
+    assert_eq!(tables.len(), 1);
+    assert_eq!(tables[0].rows().unwrap().len(), 24);
+    assert!(!document.endnotes().unwrap().is_empty());
+    assert!(!document.fields().unwrap().is_empty());
+    assert_lowering_is_conformant(&package);
+}
+
+#[test]
+fn a_word6_liaison_statement_with_footnotes_headers_and_a_table() {
+    let package = fixture("894533.doc");
+    let document = package.document();
+    let text = document.text().unwrap();
+    assert!(text.contains("Liaison Statement from SC18/WG8 to SC27"));
+    assert!(!document.footnotes().unwrap().is_empty());
+    assert!(!document.headers_footers().unwrap().is_empty());
+    assert_eq!(document.tables().unwrap().len(), 1);
+    assert_lowering_is_conformant(&package);
+}
+
+#[test]
+fn a_fast_saved_macintosh_word95_addendum() {
+    let package = fixture("532241.doc");
+    let document = package.document();
+    assert_eq!(document.word_version(), Some(Version::Word95));
+    let text = document.text().unwrap();
+    assert!(text.contains("Announcement of Opportunity - Hubble Space Telescope"));
+    // Curly quotes and the dash decode from the Macintosh character set.
+    assert!(!text.contains('\u{fffd}'));
+    assert!(document.word6_omissions().contains(&Omission::AutoNumbering));
+    assert_lowering_is_conformant(&package);
+}
+
+#[test]
+fn a_word95_procedure_with_comments() {
+    let package = fixture("381233.doc");
+    let document = package.document();
+    let text = document.text().unwrap();
+    assert!(text.contains("ASSEMBLY PROCEDURES FOR THE PHENIX"));
+    assert!(!document.comments().unwrap().is_empty());
+    assert_lowering_is_conformant(&package);
+}
+
+#[test]
+fn every_editor_refuses_a_read_only_word6_package() {
+    let package = Word6::new().paragraph(b"Read only\r", 0, &[]).open();
+    let read_only = |error: &dyn std::fmt::Display| {
+        let message = error.to_string();
+        assert!(message.contains("Word 6.0 documents are read-only"), "{message}");
+    };
+    read_only(&package.edit().unwrap_err());
+    read_only(&package.edit_metadata().unwrap_err());
+    read_only(&package.edit_property_sets().unwrap_err());
+    read_only(&package.edit_tracked_revisions().unwrap_err());
+    read_only(&package.edit_embedded_objects().unwrap_err());
+    read_only(&package.edit_captions().unwrap_err());
+    assert!(matches!(
+        package.edit(),
+        Err(litchi_doc::package::edit::Error::Package(Error::ReadOnly(Version::Word6)))
+    ));
+}

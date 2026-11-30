@@ -398,7 +398,7 @@ impl<'s> Lowering<'s> {
             self.copy(index);
         }
         self.lower_bookmarks();
-        self.lower_comments();
+        self.lower_comments(&pieces);
         self.lower_revision_authors();
         self.note_omissions();
 
@@ -852,7 +852,44 @@ impl<'s> Lowering<'s> {
         self.copy(pointer::PLCFBKL);
     }
 
-    fn lower_comments(&mut self) {
+    /// Word 6 starts a comment story with a field that prints the page
+    /// number above the comment, followed by the U+0005 reference mark that
+    /// Word 97 starts the story with. Each story start moves to its mark;
+    /// the heading field stays in the document text.
+    fn comment_stories(&mut self, plc: &[u8], pieces: &PieceTable) -> Vec<u8> {
+        let counts = self.fib.character_counts();
+        let base: u32 = counts[..4].iter().sum();
+        let mut cps: Vec<u32> = plc
+            .chunks_exact(4)
+            .map(|cp| u32::from_le_bytes([cp[0], cp[1], cp[2], cp[3]]))
+            .collect();
+        let mut moved = false;
+        for index in 0..cps.len().saturating_sub(2) {
+            let (start, end) = (cps[index], cps[index + 1]);
+            if self.byte_at(pieces, base + start) == Some(0x05) {
+                continue;
+            }
+            if let Some(mark) = (start..end).find(|&cp| self.byte_at(pieces, base + cp) == Some(0x05)) {
+                cps[index] = mark;
+                moved = true;
+            }
+        }
+        if moved {
+            let location = self.location(pointer::PLCFAND_TXT);
+            self.report.record(Defect::CommentHeading, location);
+        }
+        cps.iter().flat_map(|cp| cp.to_le_bytes()).collect()
+    }
+
+    /// The Word 6 text byte at character position `cp`.
+    fn byte_at(&self, pieces: &PieceTable, cp: u32) -> Option<u8> {
+        let index = pieces.pieces.partition_point(|piece| piece.cp_end <= cp);
+        let piece = pieces.pieces.get(index).filter(|piece| piece.cp_start <= cp)?;
+        let fc = u64::from(piece.fc) + u64::from(cp - piece.cp_start);
+        self.source.get(usize::try_from(fc).ok()?).copied()
+    }
+
+    fn lower_comments(&mut self, pieces: &PieceTable) {
         let location = self.location(pointer::PLCFAND_REF);
         let Some(references) = self.word6_table(pointer::PLCFAND_REF) else {
             return;
@@ -883,7 +920,10 @@ impl<'s> Lowering<'s> {
             })
             .collect();
         self.put(pointer::PLCFAND_REF, &lowered);
-        self.copy(pointer::PLCFAND_TXT);
+        if let Some(stories) = self.word6_table(pointer::PLCFAND_TXT) {
+            let stories = self.comment_stories(stories, pieces);
+            self.put(pointer::PLCFAND_TXT, &stories);
+        }
         self.put(pointer::GRP_ATN_OWNERS, &owners);
         if self.word6_table(pointer::PLCFATN_BKF).is_some() {
             let location = self.location(pointer::PLCFATN_BKF);

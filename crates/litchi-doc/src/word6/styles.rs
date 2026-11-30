@@ -150,7 +150,10 @@ impl Stylesheet {
         let name = std.get(base_len + 1..base_len + 1 + name_len)?.to_vec();
         let mut offset = base_len + 2 + name_len;
         let mut groups = Vec::new();
-        for _ in 0..(count_next & 0x000F).min(kind) {
+        // A paragraph style holds a paragraph and a character group, a
+        // character style a character group.
+        let groups_expected = if kind == 1 { 2 } else { 1 };
+        for _ in 0..(count_next & 0x000F).min(groups_expected) {
             offset = offset.next_multiple_of(2);
             let Some(size) = word(std, offset) else {
                 break;

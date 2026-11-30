@@ -1,4 +1,5 @@
-//! Native-source invalid-profile derivatives; no legacy Word interpretation is claimed.
+//! Native-source invalid-profile derivatives: Word 1.x/2.x FIBs are refused by
+//! version, and a Word 97 layout stamped with a Word 6.0/95 nFib is corrupt.
 #![cfg(feature = "doc")]
 use litchi_ops::{Code, OpenOptions, SourceMode};
 use std::{io::Cursor, path::Path};
@@ -9,7 +10,7 @@ fn native_doc_profile_derivatives_keep_public_unsupported_format_errors() {
             .join("../../test-data/microsoft-office/word")
             .join(name);
         let original = std::fs::read(&path).unwrap();
-        for version in [0x0065u16, 0x0067] {
+        for version in [0x0021u16, 0x0045, 0x0065, 0x0067] {
             let mut source = litchi_cfb::OleFile::open(
                 Cursor::new(&original),
                 litchi_cfb::OleFileLimits::default(),
@@ -42,10 +43,18 @@ fn native_doc_profile_derivatives_keep_public_unsupported_format_errors() {
                     litchi_ops::open_bytes_with(bytes.clone(), &options)
                 }
                 .unwrap_err();
-                assert_eq!(error.code(), Code::UnsupportedFormat, "{name}: {error}");
-                assert!(
-                    matches!(error.leaf(),litchi_ops::error::Source::Doc(litchi_doc::Error::UnsupportedVersion {nfib,..}) if *nfib==version)
-                );
+                if version < 0x0065 {
+                    assert_eq!(error.code(), Code::UnsupportedFormat, "{name}: {error}");
+                    assert!(
+                        matches!(error.leaf(),litchi_ops::error::Source::Doc(litchi_doc::Error::UnsupportedVersion {nfib,..}) if *nfib==version)
+                    );
+                } else {
+                    assert_eq!(error.code(), Code::CorruptFile, "{name}: {error}");
+                    assert!(matches!(
+                        error.leaf(),
+                        litchi_ops::error::Source::Doc(litchi_doc::Error::Corrupted(_))
+                    ));
+                }
             }
             assert!(std::fs::read(changed).unwrap() == bytes);
         }

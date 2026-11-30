@@ -444,6 +444,9 @@ pub enum Error {
         /// Human-readable name of the originating Word release.
         name: &'static str,
     },
+    /// A Word 6.0/95 document was asked to change. The format is read-only:
+    /// such a document can be read and converted, but not edited.
+    ReadOnly(crate::word6::Version),
     /// A Word 6.0/95 document of a kind this reader does not read, such as a
     /// Far East (double-byte) document.
     UnsupportedLegacyDocument {
@@ -534,6 +537,10 @@ impl std::fmt::Debug for Error {
                 .field("nfib", nfib)
                 .field("name", name)
                 .finish(),
+            Self::ReadOnly(version) => formatter
+                .debug_tuple("Error::ReadOnly")
+                .field(version)
+                .finish(),
             Self::UnsupportedLegacyDocument { nfib, kind } => formatter
                 .debug_struct("Error::UnsupportedLegacyDocument")
                 .field("nfib", nfib)
@@ -616,6 +623,10 @@ impl std::fmt::Display for Error {
                 f,
                 "{name} documents (nFib {nfib:#06x}) are not supported; Word 6.0 and later documents are read"
             ),
+            Error::ReadOnly(version) => write!(
+                f,
+                "{version} documents are read-only; convert the document to edit it"
+            ),
             Error::UnsupportedLegacyDocument { nfib, kind } => {
                 write!(f, "{kind} (nFib {nfib:#06x}) are not supported")
             },
@@ -649,6 +660,7 @@ impl std::error::Error for Error {
             | Self::MalformedEncryptionHeader(_)
             | Self::Deferred(_)
             | Self::UnsupportedVersion { .. }
+            | Self::ReadOnly(_)
             | Self::UnsupportedLegacyDocument { .. } => None,
         }
     }
@@ -970,6 +982,9 @@ impl From<Error> for litchi_core::Error {
             },
             Error::UnsupportedVersion { nfib, name } => litchi_core::Error::InvalidFormat(format!(
                 "{name} documents (nFib {nfib:#06x}) are not supported"
+            )),
+            Error::ReadOnly(version) => litchi_core::Error::InvalidFormat(format!(
+                "{version} documents are read-only"
             )),
             Error::UnsupportedLegacyDocument { nfib, kind } => litchi_core::Error::InvalidFormat(
                 format!("{kind} (nFib {nfib:#06x}) are not supported"),

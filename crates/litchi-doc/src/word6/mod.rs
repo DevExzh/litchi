@@ -42,6 +42,14 @@ impl crate::Package {
     pub fn word_version(&self) -> Option<Version> {
         self.document().word_version()
     }
+
+    /// Refuse a change to a Word 6.0/95 package, which is read-only.
+    pub(crate) fn refuse_read_only(&self) -> crate::Result<()> {
+        match self.word_version() {
+            Some(version) => Err(crate::Error::ReadOnly(version)),
+            None => Ok(()),
+        }
+    }
 }
 
 /// The Word release that wrote a Word 6.0/95 document.
@@ -182,6 +190,11 @@ pub enum Defect {
     /// not a Far East document. Its text is decoded with the document code
     /// page, as LibreOffice falls back to.
     FontCharacterSet,
+    /// A comment story started with the page-number heading field Word 6
+    /// prints above a comment. The story starts at its U+0005 reference
+    /// mark instead, as in Word 97; the heading stays in the document text.
+    /// Recorded once per document.
+    CommentHeading,
     /// A header or footer story the section flags call for but the
     /// `PlcfHdd` does not list, or the reverse. The story reads as empty, or
     /// the unlisted story is ignored.
@@ -209,6 +222,7 @@ impl Defect {
             Self::StyleName => "named an unnamed user-defined style after its index",
             Self::StyleLink => "read a style link that names no style as absent",
             Self::FontCharacterSet => "decoded a double-byte font's text with the document code page",
+            Self::CommentHeading => "started each comment at its reference mark, after its heading field",
             Self::HeaderStory => "reconciled the header stories with the section flags",
             Self::Table => "read an inconsistent table as absent",
         }

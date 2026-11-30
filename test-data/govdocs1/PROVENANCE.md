@@ -5,3 +5,9 @@
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
 - Upstream path: `by_type/xls.zip`, member `216/216485.xls`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`doc/387660.doc`, `doc/894533.doc`, `doc/532241.doc` and `doc/381233.doc` are Word 6.0 and Word 95 documents copied byte-for-byte from the GovDocs1 corpus for legacy Word read coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/doc.zip`, members `387/387660.doc`, `894/894533.doc`, `532/532241.doc` and `381/381233.doc`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.

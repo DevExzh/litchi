@@ -905,8 +905,6 @@ enum Refusal {
     Invalid,
     /// A fuzzer-made or garbage file.
     Fuzzed,
-    /// An older format version Litchi does not read (Word 6.0 and 95).
-    Legacy,
     /// Valid input the reader does not support yet (a follow-up).
     Gap,
 }
@@ -1017,30 +1015,6 @@ const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
         "corrupt_file",
         Refusal::Invalid,
         "a style fixture with an empty office:body (ODF requires office:presentation)",
-    ),
-    (
-        "ole/doc/cfb-v3-uninitialized-size-high-word.doc",
-        "unsupported_format",
-        Refusal::Legacy,
-        "a Word 95 document (nFib 0x0068)",
-    ),
-    (
-        "ole/doc/word6-no-table-stream.doc",
-        "unsupported_format",
-        Refusal::Legacy,
-        "a Word 6.0 document (nFib 0x0065)",
-    ),
-    (
-        "poi/test-data/hpsf/TestBug52117.doc",
-        "unsupported_format",
-        Refusal::Legacy,
-        "a Word 6.0 document (nFib 0x0065)",
-    ),
-    (
-        "poi/test-data/hpsf/TestMickey.doc",
-        "unsupported_format",
-        Refusal::Legacy,
-        "a Word 95 document (nFib 0x0068)",
     ),
     (
         "poi/test-data/openxml4j/OPCCompliance_CoreProperties_OnlyOneCorePropertiesPartFAIL.docx",

@@ -462,7 +462,9 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                 },
                 Defect::Omitted(Omission::Picture) => Category::Images,
                 Defect::Omitted(Omission::Macros) => Category::Macros,
-                Defect::Omitted(Omission::CommentRanges) => Category::Comments,
+                Defect::Omitted(Omission::CommentRanges) | Defect::CommentHeading => {
+                    Category::Comments
+                },
                 Defect::Omitted(Omission::Customizations) => Category::Settings,
                 Defect::HeaderStory => Category::HeadersFooters,
                 Defect::StyleProperty | Defect::StyleLink | Defect::StyleName => Category::Styles,
