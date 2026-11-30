@@ -205,10 +205,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- RTF: a text set on several paragraphs, or a text and alignment set,
-  splices each paragraph's own source segment, so producer bodies that write
-  `\pard\plain` before every paragraph accept it and untouched paragraphs keep
-  their bytes; a new `\info` group in a header without tables goes before the
+- RTF: a text set on several paragraphs, an alignment set, or a text and
+  alignment set splices each paragraph's own source segment, so producer
+  bodies that write `\pard\plain` before every paragraph accept it and
+  untouched paragraphs keep their bytes and paragraph properties; a new `\info` group in a header without tables goes before the
   first `\pard`, `\plain` or `\sectd`.
 - Legacy `.xls` files with common real-world metadata deviations (web
   publishing, page breaks, views, selections, panes, scenarios, protection,
