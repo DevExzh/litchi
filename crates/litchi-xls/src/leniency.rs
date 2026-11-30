@@ -1047,11 +1047,15 @@ pub enum WorkbookDefect {
     /// stored its strings without the pad bytes MS-XLS 2.5.278 requires, as
     /// versions of this crate before the pad was written did.
     ///
-    /// The strings are read without the pads: the record's `cb` covers its
-    /// whole tail and the unpadded strings end exactly before `unused3`,
-    /// where the padded reading does not. An edit writes the record anew
-    /// with its pads. The ordinal is the record's byte offset in the
-    /// Workbook stream; the observed value is zero.
+    /// The strings are read without the pads when the record's `cb` covers
+    /// its whole tail, `unused3` is zero, the unpadded strings end exactly
+    /// before `unused3`, and the padded reading does not end there with zero
+    /// pads. Every record those versions wrote reads exactly. A padded record
+    /// whose pads are not all zero and which carries a nonempty `frtRgb`
+    /// can have the same bytes and is then read unpadded too; Excel writes
+    /// neither shape. An edit writes the record anew with its pads. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is zero.
     WebPubStringPadding,
 }
 

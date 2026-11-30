@@ -210,8 +210,9 @@ The format is based on [Keep a Changelog], and this project adheres to
   Excel 5.0/95 workbooks are refused as an unsupported format instead of a
   corrupt file.
 - The `.xls` WebPub writer now emits the pad byte [MS-XLS] 2.5.278 requires
-  after an odd-length string. WebPub records written by earlier versions
-  without it are still read, and recorded as `WorkbookDefect::WebPubStringPadding`.
+  after each string whose option byte and characters have an odd length.
+  WebPub records that earlier versions wrote without it still read exactly,
+  recorded as `WorkbookDefect::WebPubStringPadding`.
 - An `.xls` HeaderFooter record keyed to a custom view (a nonzero
   `guidSView`) is no longer read as the sheet's own header and footer.
 - Compound files litchi writes pad their directory with unused entries that

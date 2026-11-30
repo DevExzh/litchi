@@ -168,22 +168,29 @@ impl WebPub {
         // MS-XLS 2.5.278 pads each WebPubString whose option byte and
         // characters have an odd length. Records this crate wrote before it
         // emitted the pad lack it; they store cb as the whole tail, carry no
-        // frtRgb, and end with two zero unused3 bytes. Such a record is read
-        // unpadded only when the padded reading does not end there, the
-        // unpadded one does, and every pad slot the padded reading met held
-        // a nonzero byte: in an unpadded record those slots land on the
-        // character count of the next string, while a padded record's pads
-        // are zero. A record that needs no pad reads the same either way.
+        // frtRgb, and end with two zero unused3 bytes. The reading is chosen
+        // in this order:
+        // 1. the padded reading, when it ends exactly before unused3 and
+        //    every pad byte it read is zero (pads are written as zero);
+        // 2. otherwise the unpadded reading, when cb is the whole tail,
+        //    unused3 is zero, and that reading ends exactly before unused3;
+        // 3. otherwise the padded reading, whatever lies between the strings
+        //    and unused3 being frtRgb.
+        // Every unpadded record such a writer produced, and every padded
+        // record with zero pads, reads exactly. Rule 2 can still take a
+        // padded record whose pads are not all zero and which carries a
+        // nonempty frtRgb; Excel writes neither (its cb excludes unused3),
+        // and the format leaves those two layouts indistinguishable.
         let mut pad_slots = Vec::new();
         let mut strings = parse_web_pub_strings(data, source, true, &mut pad_slots);
         let mut padded = true;
         let ends_before_unused =
             |parsed: &WebPubStrings| parsed.end + TRAILING_UNUSED_LEN == data.len();
-        if declared_size == Some(tail_size)
+        let zero_padded_exactly =
+            strings.as_ref().is_ok_and(ends_before_unused) && pad_slots.iter().all(|&pad| pad == 0);
+        if !zero_padded_exactly
+            && declared_size == Some(tail_size)
             && data.ends_with(&[0; TRAILING_UNUSED_LEN])
-            && !pad_slots.is_empty()
-            && pad_slots.iter().all(|&pad| pad != 0)
-            && !strings.as_ref().is_ok_and(ends_before_unused)
             && let Ok(unpadded) = parse_web_pub_strings(data, source, false, &mut Vec::new())
             && ends_before_unused(&unpadded)
         {

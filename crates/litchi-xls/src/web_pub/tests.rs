@@ -521,11 +521,32 @@ fn reads_unpadded_strings_an_older_writer_emitted_and_reports_them() {
     assert_eq!(edited.div_id, "Div_12");
 }
 
-/// A padded record with a nonzero pad byte and a two-byte frtRgb, whose cb
-/// covers the whole tail, keeps its padded reading: its pad slots are not
-/// all nonzero, so it cannot be the unpadded form an older writer emitted.
+/// A padded record whose pad bytes are nonzero reads padded when the unpadded
+/// reading does not fit, here with pads 0x05, 0x07 and 0x09 and no frtRgb.
 #[test]
-fn a_padded_record_with_a_nonzero_pad_and_frt_rgb_keeps_its_padded_reading() {
+fn a_padded_record_with_nonzero_pads_keeps_its_padded_reading() {
+    let mut tail = Vec::new();
+    tail.extend_from_slice(&[2, 0, 0, b'a', b'b', 0x05]); // "ab" and pad 0x05
+    tail.extend_from_slice(&[0, 0, 0, 0x07]); // empty stDivId and its pad
+    tail.extend_from_slice(&[0, 0, 0, 0x09]); // empty stTitle and its pad
+    tail.extend_from_slice(&[0, 0]); // unused3
+    let mut payload = WebPubBuilder::new(0x01).build()[..28].to_vec();
+    payload[24..28].copy_from_slice(&(tail.len() as u32).to_le_bytes());
+    payload.extend_from_slice(&tail);
+    let (parsed, unpadded) = WebPub::parse_reporting(&payload).unwrap();
+    assert!(!unpadded);
+    assert_eq!(parsed.file_destination, "ab");
+    assert_eq!(parsed.div_id, "");
+    assert_eq!(parsed.title, "");
+    assert!(parsed.reserved.is_empty());
+}
+
+/// The layout the format leaves ambiguous: a padded record whose pads are
+/// not all zero, carrying a nonempty frtRgb, with cb covering the whole tail,
+/// has the same bytes as an unpadded record an older writer could emit, and
+/// is read as that. Excel writes neither shape (its cb excludes unused3).
+#[test]
+fn a_padded_record_with_a_nonzero_pad_and_frt_rgb_is_the_documented_ambiguity() {
     let mut tail = Vec::new();
     tail.extend_from_slice(&[2, 0, 0, b'a', b'b', 0x05]); // "ab" and pad 0x05
     tail.extend_from_slice(&[0, 0, 0, 0]); // empty stDivId and its pad
@@ -536,9 +557,101 @@ fn a_padded_record_with_a_nonzero_pad_and_frt_rgb_keeps_its_padded_reading() {
     payload[24..28].copy_from_slice(&(tail.len() as u32).to_le_bytes());
     payload.extend_from_slice(&tail);
     let (parsed, unpadded) = WebPub::parse_reporting(&payload).unwrap();
-    assert!(!unpadded);
+    assert!(unpadded);
     assert_eq!(parsed.file_destination, "ab");
-    assert_eq!(parsed.div_id, "");
-    assert_eq!(parsed.title, "");
-    assert_eq!(parsed.reserved, [0, 0]);
+}
+
+/// The strings the exhaustive layout tests combine: empty, odd and even
+/// lengths, so every pad position and every empty-string neighbour occurs.
+const LAYOUT_STRINGS: [&str; 8] = [
+    "",
+    "a",
+    "ab",
+    "abc",
+    "page.htm",
+    "Report.htm",
+    "Div_12",
+    "Sheet1",
+];
+
+/// A workbook-source WebPub payload whose three strings are laid out by
+/// `string`, followed by `frt_rgb` and a zero unused3, with cb covering the
+/// whole tail.
+fn layout_record(strings: [&str; 3], string: impl Fn(&str) -> Vec<u8>, frt_rgb: &[u8]) -> Vec<u8> {
+    let mut tail = Vec::new();
+    for text in strings {
+        tail.extend_from_slice(&string(text));
+    }
+    tail.extend_from_slice(frt_rgb);
+    tail.extend_from_slice(&[0, 0]);
+    let mut payload = WebPubBuilder::new(0x01).build()[..28].to_vec();
+    payload[24..28].copy_from_slice(&(tail.len() as u32).to_le_bytes());
+    payload.extend_from_slice(&tail);
+    payload
+}
+
+/// A WebPubString without its pad, as older writers of this crate emitted it.
+fn unpadded_string(text: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&(text.len() as u16).to_le_bytes());
+    out.push(0);
+    out.extend_from_slice(text.as_bytes());
+    out
+}
+
+fn assert_reads(payload: &[u8], strings: [&str; 3], unpadded: bool, frt_rgb: &[u8]) {
+    let (parsed, reported) =
+        WebPub::parse_reporting(payload).unwrap_or_else(|error| panic!("{strings:?}: {error}"));
+    assert_eq!(
+        [
+            parsed.file_destination.as_str(),
+            parsed.div_id.as_str(),
+            parsed.title.as_str()
+        ],
+        strings,
+        "{strings:?}"
+    );
+    assert_eq!(parsed.reserved, frt_rgb, "{strings:?}");
+    assert_eq!(reported, unpadded, "{strings:?}");
+}
+
+/// Every unpadded record an older writer could emit for these strings reads
+/// back exactly, and is reported when it differs from the padded layout.
+/// Every correctly padded record with zero pads reads back exactly, with and
+/// without frtRgb.
+#[test]
+fn every_unpadded_and_zero_padded_layout_reads_back_exactly() {
+    for dest in LAYOUT_STRINGS {
+        for div in LAYOUT_STRINGS {
+            for title in LAYOUT_STRINGS {
+                let strings = [dest, div, title];
+                let needs_pad = strings.iter().any(|text| text.len().is_multiple_of(2));
+                let old = layout_record(strings, unpadded_string, &[]);
+                assert_reads(&old, strings, needs_pad, &[]);
+                for frt_rgb in [&[][..], &[0, 0][..], &[0x41, 0x01, 0x00][..]] {
+                    let padded = layout_record(strings, web_pub_string, frt_rgb);
+                    assert_reads(&padded, strings, false, frt_rgb);
+                }
+            }
+        }
+    }
+}
+
+/// The empty-string shapes, where an unpadded record's would-be pad slot is a
+/// zero character count or the first unused3 byte.
+#[test]
+fn unpadded_records_with_empty_strings_read_back_exactly() {
+    for strings in [
+        ["", "", ""],
+        ["a", "", ""],
+        ["ab", "", ""],
+        ["", "Div_12", ""],
+        ["page.htm", "", "Sheet1"],
+        ["abc", "ab", ""],
+    ] {
+        let old = layout_record(strings, unpadded_string, &[]);
+        assert_reads(&old, strings, true, &[]);
+        let padded = layout_record(strings, web_pub_string, &[]);
+        assert_reads(&padded, strings, false, &[]);
+    }
 }
