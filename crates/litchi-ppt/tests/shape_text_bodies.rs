@@ -556,6 +556,7 @@ fn libreoffice_paragraph_runs_follow_a_length_change() {
 
 /// A one-slide text deck without a `Pictures` stream, with the nested
 /// storages of [`with_nested_storages`].
+#[cfg(feature = "equation")]
 fn nested_deck_without_pictures() -> Vec<u8> {
     let mut writer = Builder::new();
     let slide = writer.add_slide().unwrap();
