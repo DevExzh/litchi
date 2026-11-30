@@ -128,9 +128,75 @@ fn validates_active_range_across_contiguous_selection_records() {
         .feed_record(WINDOW2_RECORD_TYPE, &window2(0x002e))
         .unwrap();
     collector
-        .feed_record(SELECTION_RECORD_TYPE, &invalid)
+        .feed_record_at(SELECTION_RECORD_TYPE, &invalid, 90)
         .unwrap();
-    assert!(collector.finish().is_err());
+    // The active cell (8, 0) lies outside the active range; both are kept
+    // and the deviation is reported against the view's WINDOW2.
+    let (views, defects) = collector.finish_reporting().unwrap();
+    assert_eq!(views[0].selections()[0].active_row(), 8);
+    assert_eq!(defects.len(), 1);
+    assert_eq!(
+        defects[0].defect,
+        crate::leniency::WorksheetDefect::SelectionActiveCell
+    );
+    let column = u32::from(views[0].selections()[0].active_column());
+    assert_eq!((defects[0].offset, defects[0].raw), (0, 8 | column << 16));
+}
+
+#[test]
+fn window_reserved_bits_and_gridline_color_disagreement_are_repaired() {
+    let mut data = window2(0xf006);
+    data[8..10].copy_from_slice(&3u16.to_le_bytes());
+    data[16..18].copy_from_slice(&9u16.to_le_bytes());
+    let view = parse_window2(&data).expect("reserved fields are ignored");
+    assert_eq!(view.gridline_color_index(), 64);
+
+    let mut found = Vec::new();
+    let mut data = window2(0x0006);
+    data[6..8].copy_from_slice(&8u16.to_le_bytes());
+    let mut collector = ViewCollector::new();
+    collector.feed_record(WINDOW2_RECORD_TYPE, &data).unwrap();
+    found.extend(
+        collector
+            .take_defects()
+            .map(|defect| (defect.defect, defect.raw)),
+    );
+    assert!(found.is_empty(), "a valid explicit color is kept");
+    data[0..2].copy_from_slice(&0x0026u16.to_le_bytes());
+    collector
+        .feed_record_at(WINDOW2_RECORD_TYPE, &data, 50)
+        .unwrap();
+    let defect = collector.take_defects().next().unwrap();
+    assert_eq!(
+        (defect.defect, defect.offset, defect.raw),
+        (crate::leniency::WorksheetDefect::GridlineColor, 50, 8)
+    );
+    let views = collector.finish().unwrap();
+    assert_eq!(views[1].gridline_color_index(), 64);
+}
+
+#[test]
+fn pane_column_past_the_sheet_is_repaired() {
+    let mut data = pane();
+    data[0..2].copy_from_slice(&0u16.to_le_bytes());
+    data[2..4].copy_from_slice(&500u16.to_le_bytes());
+    data[6..8].copy_from_slice(&16384u16.to_le_bytes());
+    data[8] = 2;
+    data[9] = 7;
+    let mut collector = ViewCollector::new();
+    collector
+        .feed_record(WINDOW2_RECORD_TYPE, &window2(0x0026))
+        .unwrap();
+    collector
+        .feed_record_at(PANE_RECORD_TYPE, &data, 70)
+        .unwrap();
+    let defect = collector.take_defects().next().unwrap();
+    assert_eq!(
+        (defect.defect, defect.offset, defect.raw),
+        (crate::leniency::WorksheetDefect::PaneColumn, 70, 16384)
+    );
+    let views = collector.finish().unwrap();
+    assert_eq!(views[0].pane().unwrap().right_pane_left_column(), 0);
 }
 
 #[test]

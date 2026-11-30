@@ -100,7 +100,6 @@ pub(super) fn parse(data: &[u8], tolerance: &mut ToleranceReport) -> Result<Row>
     let first_cell_column = read_u16(data, 2);
     let last_cell_column_exclusive = read_u16(data, 4);
     let height_twips = read_u16(data, 6);
-    let reserved1 = read_u16(data, 8);
     let flags = read_u16(data, 12);
     let format_flags = read_u16(data, 14);
 
@@ -129,16 +128,8 @@ pub(super) fn parse(data: &[u8], tolerance: &mut ToleranceReport) -> Result<Row>
             "ROW height must be between 2 and 8192 twips",
         ));
     }
-    if reserved1 != 0 {
-        return Err(invalid(ROW_RECORD_TYPE, "ROW reserved1 must be zero"));
-    }
-    if flags & 0x0008 != 0 {
-        return Err(invalid(ROW_RECORD_TYPE, "ROW reserved2 must be zero"));
-    }
-    // MS-XLS 2.4.221 requires the complete reserved3 byte to be 0x01.
-    if flags & 0xff00 != 0x0100 {
-        return Err(invalid(ROW_RECORD_TYPE, "ROW reserved3 must be 0x01"));
-    }
+    // MS-XLS 2.4.221 fixes reserved1, reserved2 and reserved3 but directs
+    // readers to ignore them; producers leave reserved3 zero.
 
     let formatted = flags & 0x0080 != 0;
     Ok(Row {
@@ -199,8 +190,18 @@ mod tests {
     #[test]
     fn rejects_malformed_records() {
         assert!(parse(&[0; 15]).is_err());
-        assert!(parse(&payload(0, 0, 0)).is_err());
-        assert!(parse(&payload(0, 0x0200, 0)).is_err());
+        let mut short = payload(0, 0x0100, 0);
+        short[6..8].copy_from_slice(&1u16.to_le_bytes());
+        assert!(parse(&short).is_err());
+    }
+
+    #[test]
+    fn ignores_reserved_fields() {
+        let mut data = payload(3, 0x0008, 0);
+        data[8..10].copy_from_slice(&7u16.to_le_bytes());
+        let row = parse(&data).unwrap();
+        assert_eq!(row.row(), 3);
+        assert!(parse(&payload(0, 0x0200, 0)).is_ok());
     }
 
     #[test]

@@ -740,6 +740,29 @@ pub enum WorksheetDefect {
     /// ordinal is the record's byte offset in the Workbook stream; the
     /// observed value is the paper size.
     PaperSize,
+    /// A `Window2` record (MS-XLS 2.4.346) disagreed with itself about the
+    /// gridline color: `icvHdr` was above 64, or was 64 exactly when
+    /// `fDefaultHdr` was clear.
+    ///
+    /// The gridlines read as drawn in the default color (`fDefaultHdr` set,
+    /// `icvHdr` 64). The ordinal is the record's byte offset in the
+    /// Workbook stream; the observed value is the stored `icvHdr`.
+    GridlineColor,
+    /// A `Pane` record (MS-XLS 2.4.189) stored a right-pane column past 255.
+    ///
+    /// Without a vertical split the column reads as 0; with one, as 255.
+    /// Producers write 16384 for a sheet that has no vertical split. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is the stored `colLeft`.
+    PaneColumn,
+    /// A `Selection` record (MS-XLS 2.4.248) placed its active cell outside
+    /// its active range.
+    ///
+    /// The active cell and the ranges are kept as stored; LibreOffice reads
+    /// them independently. The ordinal is the byte offset of the view's
+    /// `Window2` record in the Workbook stream; the observed value is the
+    /// active row, with the active column in bits 16..24.
+    SelectionActiveCell,
 }
 
 impl WorksheetDefect {
@@ -757,6 +780,9 @@ impl WorksheetDefect {
             },
             WorksheetDefect::ScenarioSelection => SCEN_MAN_RECORD,
             WorksheetDefect::PaperSize => SETUP_RECORD,
+            WorksheetDefect::GridlineColor => WINDOW2_RECORD,
+            WorksheetDefect::PaneColumn => PANE_RECORD,
+            WorksheetDefect::SelectionActiveCell => SELECTION_RECORD,
         }
     }
 
@@ -785,6 +811,13 @@ impl WorksheetDefect {
                 "ScenMan selects a scenario outside its scenario list"
             },
             WorksheetDefect::PaperSize => "Setup paper size is a reserved identifier",
+            WorksheetDefect::GridlineColor => {
+                "WINDOW2 gridline color and default-color flag disagree"
+            },
+            WorksheetDefect::PaneColumn => "PANE right-pane column exceeds 255",
+            WorksheetDefect::SelectionActiveCell => {
+                "SELECTION active cell lies outside its active range"
+            },
         }
     }
 }
@@ -803,6 +836,10 @@ const VERTICAL_PAGE_BREAKS_RECORD: u16 = 0x001A;
 const SCEN_MAN_RECORD: u16 = 0x00AE;
 /// `Setup` (MS-XLS 2.4.257).
 const SETUP_RECORD: u16 = 0x00A1;
+/// `Pane` (MS-XLS 2.4.189).
+const PANE_RECORD: u16 = 0x0041;
+/// `Selection` (MS-XLS 2.4.248).
+const SELECTION_RECORD: u16 = 0x001D;
 
 /// The class of workbook-globals defect the reader repairs the way Excel,
 /// LibreOffice and Apache POI repair it.

@@ -59,9 +59,9 @@ impl WebPub {
 
     /// Parse a `WebPub` payload and retain the owned/opaque wire spans.
     pub(super) fn parse_with_layout(data: &[u8]) -> Result<(Self, WebPubLayout)> {
-        if data.len() < FIXED_LEN + TRAILING_UNUSED_LEN {
+        if data.len() < FIXED_LEN {
             return Err(Error::InvalidLength {
-                expected: FIXED_LEN + TRAILING_UNUSED_LEN,
+                expected: FIXED_LEN,
                 found: data.len(),
             });
         }
@@ -88,7 +88,7 @@ impl WebPub {
         let tail_size = data.len() - FIXED_LEN;
         let declared_size = usize::try_from(declared_size).ok();
         if declared_size != Some(tail_size)
-            && declared_size != Some(tail_size - TRAILING_UNUSED_LEN)
+            && declared_size != tail_size.checked_sub(TRAILING_UNUSED_LEN)
         {
             return Err(invalid("WebPub cb does not match the record size"));
         }
@@ -132,10 +132,12 @@ impl WebPub {
         };
 
         // frtRgb fills the record up to the trailing 2-byte unused3 field.
-        let reserved_end = data.len() - TRAILING_UNUSED_LEN;
-        if offset > reserved_end {
+        // Excel ends most records right after the padded strings, without
+        // either field; the bytes that remain are then all unused3.
+        if offset > data.len() {
             return Err(invalid("WebPub strings overrun the record"));
         }
+        let reserved_end = data.len() - (data.len() - offset).min(TRAILING_UNUSED_LEN);
         let reserved_span = offset..reserved_end;
         let reserved = data[reserved_span.clone()].to_vec();
 
@@ -408,7 +410,21 @@ fn write_web_pub_string(out: &mut Vec<u8>, text: &str) -> Result<()> {
             out.extend_from_slice(&unit.to_le_bytes());
         }
     }
+    if web_pub_string_has_pad(if compressible {
+        char_count
+    } else {
+        char_count * 2
+    }) {
+        out.push(0);
+    }
     Ok(())
+}
+
+/// Whether a `WebPubString` whose characters take `character_bytes` bytes
+/// carries the trailing pad byte: MS-XLS 2.5.278 adds it when the `str`
+/// field, its option byte included, has an odd length.
+fn web_pub_string_has_pad(character_bytes: usize) -> bool {
+    character_bytes.is_multiple_of(2)
 }
 
 fn web_pub_string_layout(text: &str) -> Result<(bool, usize)> {
@@ -427,8 +443,9 @@ fn web_pub_string_layout(text: &str) -> Result<(bool, usize)> {
 }
 
 /// Parse a `WebPubString` (MS-XLS 2.5.278): a 2-byte character count
-/// followed by an `XLUnicodeStringNoCch`. Returns the string and the number
-/// of bytes consumed.
+/// followed by an `XLUnicodeStringNoCch` and, when that field's length is
+/// odd, one ignored pad byte. Returns the string and the number of bytes
+/// consumed, the pad included.
 fn parse_web_pub_string(data: &[u8]) -> Result<(String, usize)> {
     if data.len() < 3 {
         return Err(Error::InvalidLength {
@@ -442,10 +459,17 @@ fn parse_web_pub_string(data: &[u8]) -> Result<(String, usize)> {
     }
     let wide = data[2] & HIGH_BYTE != 0;
     let byte_len = if wide { char_count * 2 } else { char_count };
+    let pad = usize::from(web_pub_string_has_pad(byte_len));
     let bytes = data.get(3..3 + byte_len).ok_or(Error::InvalidLength {
         expected: 3 + byte_len,
         found: data.len(),
     })?;
+    if data.len() < 3 + byte_len + pad {
+        return Err(Error::InvalidLength {
+            expected: 3 + byte_len + pad,
+            found: data.len(),
+        });
+    }
     let text = if wide {
         let units: Vec<u16> = bytes
             .as_chunks::<2>()
@@ -458,5 +482,5 @@ fn parse_web_pub_string(data: &[u8]) -> Result<(String, usize)> {
     } else {
         bytes.iter().map(|&byte| char::from(byte)).collect()
     };
-    Ok((text, 3 + byte_len))
+    Ok((text, 3 + byte_len + pad))
 }

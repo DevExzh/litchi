@@ -8,6 +8,9 @@ fn web_pub_string(text: &str) -> Vec<u8> {
     out.extend_from_slice(&(text.len() as u16).to_le_bytes());
     out.push(0u8); // fHighByte = 0
     out.extend_from_slice(text.as_bytes());
+    if text.len().is_multiple_of(2) {
+        out.push(0); // pad: the flag byte and characters have an odd length
+    }
     out
 }
 
@@ -189,6 +192,27 @@ fn accepts_cb_that_excludes_trailing_unused_field_as_excel_writes_it() {
     let parsed = WebPub::parse(&payload).expect("Excel's cb convention is valid");
     assert_eq!(parsed, WebPub::parse(&strict).unwrap());
     assert_eq!(parsed.title, "Report");
+}
+
+#[test]
+fn reads_padded_strings_without_trailing_fields_as_excel_writes_them() {
+    // MS-XLS 2.5.278 pads a WebPubString whose flag byte and characters
+    // have an odd length. Excel ends the record after the last padded
+    // string and stores cb two bytes short of the strings it wrote.
+    let mut tail = Vec::new();
+    for text in ["C:\\pub\\page.htm", "Report_1", ""] {
+        tail.extend_from_slice(&web_pub_string(text));
+    }
+    assert_eq!(tail.len(), 2 + 16 + 2 + 9 + 1 + 2 + 1 + 1);
+    let mut payload = WebPubBuilder::new(0x01).build()[..28].to_vec();
+    payload[24..28].copy_from_slice(&(tail.len() as u32 - 2).to_le_bytes());
+    payload.extend_from_slice(&tail);
+
+    let parsed = WebPub::parse(&payload).expect("Excel's layout is valid");
+    assert_eq!(parsed.file_destination, "C:\\pub\\page.htm");
+    assert_eq!(parsed.div_id, "Report_1");
+    assert_eq!(parsed.title, "");
+    assert!(parsed.reserved.is_empty());
 }
 
 #[test]

@@ -432,15 +432,13 @@ impl<R: Read + Seek> Reader<R> {
                 &formatting,
                 tolerance,
             )?;
-            view_collector.feed_record(record.kind().get(), record.payload())?;
-            if record.kind().get() == 0x023E {
-                for defect in view_collector.take_zoom_defects() {
-                    tolerance.record(
-                        WorksheetDefect::ZoomLevel,
-                        u32::try_from(record_position).unwrap_or(u32::MAX),
-                        u32::from(defect.raw),
-                    );
-                }
+            view_collector.feed_record_at(
+                record.kind().get(),
+                record.payload(),
+                u32::try_from(record_position).unwrap_or(u32::MAX),
+            )?;
+            for defect in view_collector.take_defects() {
+                tolerance.record(defect.defect, defect.offset, defect.raw);
             }
             page_setup_collector.feed_record(
                 record.kind().get(),
@@ -1188,7 +1186,11 @@ impl<R: Read + Seek> Reader<R> {
         let (row_layouts, column_layouts) = layout_collector.finish();
         worksheet.set_layouts(row_layouts, column_layouts);
         worksheet.set_layout(sheet_layout_collector.finish());
-        worksheet.set_worksheet_views(view_collector.finish()?);
+        let (views, view_defects) = view_collector.finish_reporting()?;
+        for defect in view_defects {
+            tolerance.record(defect.defect, defect.offset, defect.raw);
+        }
+        worksheet.set_worksheet_views(views);
         worksheet.set_page_setup(page_setup_collector.finish()?);
         let (legacy, future, extensions) = conditional_format_collector.finish()?;
         worksheet.set_conditional_formattings(legacy);
