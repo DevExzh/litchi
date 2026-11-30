@@ -31,7 +31,7 @@
 //!   characters, decoded with the code page of the `SummaryInformation`
 //!   property set (Windows-1252 when there is none); a sequence that code
 //!   page cannot decode reads as U+FFFD and is recorded as
-//!   [`PowerPoint95Defect::MalformedText`](crate::leniency::PowerPoint95Defect::MalformedText).
+//!   [`PowerPoint95Defect::MalformedText`].
 //! - A field (the slide number or the date) is kept as the `*` character
 //!   `PowerPoint` stores in its place; its value is not decoded.
 //!
