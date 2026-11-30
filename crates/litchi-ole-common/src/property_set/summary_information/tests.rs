@@ -158,15 +158,33 @@ fn codepage_and_typed_values_are_checked_before_publication() {
     assert!(transaction.set_title(&oversized).is_err());
     assert!(!transaction.commit().unwrap().diagnostics().changed());
 
+    // Values outside the typed profile read from a file are preserved, and
+    // an edit of another property keeps them as they were.
     let mut wrong_type = Section::new(SUMMARY_INFORMATION_FMTID);
     wrong_type.set_page(CodePage::WINDOWS_1252);
     wrong_type.add(TITLE, Value::I4(1)).unwrap();
-    assert!(Snapshot::from_section(&wrong_type).is_err());
+    wrong_type.add(PAGE_COUNT, Value::I4(-1)).unwrap();
+    wrong_type
+        .add(REVISION_NUMBER, Value::Lpstr("1.0".into()))
+        .unwrap();
+    let preserved = Snapshot::from_section(&wrong_type).unwrap();
+    assert_eq!(preserved.title(), None);
+    assert_eq!(preserved.page_count(), None);
+    let mut transaction = preserved.edit().unwrap();
+    transaction.set_subject("subject").unwrap();
+    let commit = transaction.commit().unwrap();
+    assert!(commit.diagnostics().changed());
+    assert_eq!(commit.package().property(TITLE), Some(&Value::I4(1)));
+    assert_eq!(commit.package().property(PAGE_COUNT), Some(&Value::I4(-1)));
 
-    let mut negative_count = Section::new(SUMMARY_INFORMATION_FMTID);
-    negative_count.set_page(CodePage::WINDOWS_1252);
-    negative_count.add(PAGE_COUNT, Value::I4(-1)).unwrap();
-    assert!(Snapshot::from_section(&negative_count).is_err());
+    // A changed value is checked again: an edit cannot author a
+    // nonnumeric revision number.
+    let mut transaction = preserved.edit().unwrap();
+    transaction.set_revision_number("1.1").unwrap();
+    assert!(transaction.commit().is_err());
+    let mut transaction = preserved.edit().unwrap();
+    transaction.set_revision_number("2").unwrap();
+    assert!(transaction.commit().is_ok());
 
     assert_eq!(DocumentSecurity::new(0x10).unknown_bits(), 0x10);
     assert!(
@@ -216,10 +234,19 @@ fn filetime_conversions_and_reversible_patches_are_source_checked() {
 }
 
 #[test]
-fn missing_codepage_and_wrong_identity_are_rejected() {
+fn missing_codepage_is_added_on_change_and_wrong_identity_is_rejected() {
     let mut missing = Section::new(SUMMARY_INFORMATION_FMTID);
     missing.add(TITLE, Value::Lpstr("x".into())).unwrap();
-    assert!(Snapshot::from_section(&missing).is_err());
+    let snapshot = Snapshot::from_section(&missing).unwrap();
+    assert_eq!(snapshot.codepage(), None);
+    let unchanged = snapshot.edit().unwrap().commit().unwrap();
+    assert!(!unchanged.diagnostics().changed());
+    assert_eq!(unchanged.package().page(), None);
+    let mut transaction = snapshot.edit().unwrap();
+    transaction.set_author("author").unwrap();
+    let commit = transaction.commit().unwrap();
+    assert_eq!(commit.package().page(), Some(CodePage::WINDOWS_1252));
+    assert_eq!(commit.package().property(TITLE), missing.property(TITLE));
 
     let mut wrong = Section::new(crate::property_set::DOCUMENT_SUMMARY_INFORMATION_FMTID);
     wrong.set_page(CodePage::WINDOWS_1252);

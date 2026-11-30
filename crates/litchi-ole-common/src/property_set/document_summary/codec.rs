@@ -69,7 +69,10 @@ impl Snapshot {
         i4(self.property(MULTIMEDIA_CLIP_COUNT))
     }
 
-    /// Returns the MS-OSHARED scale flag, which is always false when present.
+    /// Returns the scale flag.
+    ///
+    /// [MS-OSHARED] 2.3.3.2.2 requires it to be false, and an edit cannot set
+    /// it to true, but a true value read from a file is kept and returned.
     #[must_use]
     pub fn scale(&self) -> Option<bool> {
         boolean(self.property(SCALE))
