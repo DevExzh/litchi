@@ -1224,3 +1224,165 @@ fn a_stale_shared_formula_flag_is_ignored() {
     assert!(worksheet.get_cell(1, 0).is_some());
     assert!(worksheet.formula_metadata_defects().is_empty());
 }
+
+// ---------------------------------------------------------------------------
+// Real-world workbook and worksheet metadata deviations
+// ---------------------------------------------------------------------------
+
+const BOF: u16 = 0x0809;
+const EOF: u16 = 0x000A;
+const PROT4REV: u16 = 0x01AF;
+const PROT4REV_PASS: u16 = 0x01BC;
+const RR_TAB_ID: u16 = 0x013D;
+const ROW: u16 = 0x0208;
+const WEB_PUB: u16 = 0x0801;
+
+fn worksheet_defect(defect: litchi_xls::WorksheetDefect) -> Defect {
+    Defect::Worksheet(defect)
+}
+
+fn workbook_defect(defect: litchi_xls::WorkbookDefect) -> Defect {
+    Defect::Workbook(defect)
+}
+
+/// The cell the fixture holds, read through the eager workbook.
+fn assert_fixture_cell(workbook: &Reader<Cursor<Vec<u8>>>) {
+    assert_eq!(
+        workbook
+            .xls_worksheet(0)
+            .unwrap()
+            .get_cell(0, 0)
+            .unwrap()
+            .value(),
+        &CellValue::Float(42.5)
+    );
+}
+
+/// An Excel 5.0/95 workbook (an 8-byte BIFF5 BOF) is refused as an
+/// unsupported version on both paths instead of being misread as BIFF8,
+/// while a 16-byte BIFF8 BOF that merely declares 0x0500 keeps reading.
+#[test]
+fn a_biff5_bof_is_refused_as_an_unsupported_version() {
+    let mut stream = Stream::simple();
+    let bof = stream.payload_mut(BOF, 0);
+    bof[0..2].copy_from_slice(&0x0500u16.to_le_bytes());
+    bof.truncate(8);
+    let (eager, source) = try_open_both(&stream.package(), Leniency::default());
+    let eager = eager.err().expect("the eager open refuses BIFF5");
+    assert!(eager.contains("Unsupported BIFF version: 1280"), "{eager}");
+    assert!(source.is_err());
+
+    let mut stream = Stream::simple();
+    stream.payload_mut(BOF, 0)[0..2].copy_from_slice(&0x0500u16.to_le_bytes());
+    let workbook = Reader::new(Cursor::new(stream.package())).unwrap();
+    assert_fixture_cell(&workbook);
+}
+
+/// `Prot4Rev` without its `Prot4RevPass` reads as an unprotected revision
+/// log without a password.
+#[test]
+fn a_revision_flag_without_its_password_record_is_repaired() {
+    let mut stream = Stream::simple();
+    let index = stream.position(PROT4REV_PASS, 0);
+    stream.records.remove(index);
+    let offset = stream.offset_of_kind(PROT4REV, 0);
+    let workbook = assert_eager_repairs(
+        &stream.package(),
+        &[(
+            workbook_defect(litchi_xls::WorkbookDefect::RevisionPasswordMissing),
+            offset,
+            0,
+        )],
+    );
+    assert!(!workbook.protection().revision_password().is_set());
+    assert_fixture_cell(&workbook);
+}
+
+/// A workbook without `RRTabId` reads with the sequential identifiers.
+#[test]
+fn a_missing_rr_tab_id_reads_as_sequential_identifiers() {
+    let mut stream = Stream::simple();
+    let index = stream.position(RR_TAB_ID, 0);
+    stream.records.remove(index);
+    let workbook = assert_eager_repairs(
+        &stream.package(),
+        &[(
+            workbook_defect(litchi_xls::WorkbookDefect::SheetIdentifiers),
+            0,
+            0,
+        )],
+    );
+    assert_fixture_cell(&workbook);
+}
+
+/// A `WebPub` laid out as Excel writes it — padded strings, no trailing
+/// fields and `cb` two bytes short — is read without a repair.
+#[test]
+fn an_excel_written_web_pub_record_is_read() {
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&WEB_PUB.to_le_bytes());
+    payload.extend_from_slice(&[0; 10]);
+    payload.extend_from_slice(&[0x01, 0x00, 0x00, 0x00, 0, 0, 0, 0]);
+    payload.extend_from_slice(&7u32.to_le_bytes());
+    let mut tail = Vec::new();
+    for text in ["C:\\p.htm", "Div_1", ""] {
+        tail.extend_from_slice(&u16::try_from(text.len()).unwrap().to_le_bytes());
+        tail.push(0);
+        tail.extend_from_slice(text.as_bytes());
+        if text.len() % 2 == 0 {
+            tail.push(0);
+        }
+    }
+    payload.extend_from_slice(&u32::try_from(tail.len() - 2).unwrap().to_le_bytes());
+    payload.extend_from_slice(&tail);
+    let mut stream = Stream::simple();
+    stream.insert_before(EOF, 0, Record::new(WEB_PUB, payload));
+    let workbook = Reader::new(Cursor::new(stream.package())).unwrap();
+    assert!(workbook.tolerance_report().is_clean());
+    let publication = &workbook.web_publications()[0];
+    assert_eq!(publication.file_destination, "C:\\p.htm");
+    assert_eq!(publication.div_id, "Div_1");
+}
+
+/// An empty ROW span stored at column 256 reads as an empty row.
+#[test]
+fn an_empty_row_span_at_column_256_is_repaired() {
+    let mut stream = Stream::simple();
+    let row = stream.payload_mut(ROW, 0);
+    row[2..4].copy_from_slice(&256u16.to_le_bytes());
+    row[4..6].copy_from_slice(&256u16.to_le_bytes());
+    // Producers also leave reserved3 zero; MS-XLS directs readers to ignore it.
+    row[13] = 0;
+    let workbook = assert_eager_repairs(
+        &stream.package(),
+        &[(
+            worksheet_defect(litchi_xls::WorksheetDefect::RowColumnSpan),
+            0,
+            256,
+        )],
+    );
+    assert_fixture_cell(&workbook);
+}
+
+/// A WINDOW2 that names an explicit gridline color while claiming the
+/// default one reads as the default color.
+#[test]
+fn a_window_gridline_color_disagreement_is_repaired() {
+    let mut stream = Stream::simple();
+    let window = stream.payload_mut(WINDOW2, 0);
+    let flags = u16::from_le_bytes([window[0], window[1]]) | 0x0020 | 0xf000;
+    window[0..2].copy_from_slice(&flags.to_le_bytes());
+    window[6..8].copy_from_slice(&8u16.to_le_bytes());
+    let offset = stream.offset_of_kind(WINDOW2, 0);
+    let workbook = assert_eager_repairs(
+        &stream.package(),
+        &[(
+            worksheet_defect(litchi_xls::WorksheetDefect::GridlineColor),
+            offset,
+            8,
+        )],
+    );
+    let view = workbook.xls_worksheet(0).unwrap().worksheet_view().unwrap();
+    assert_eq!(view.gridline_color_index(), 64);
+    assert_fixture_cell(&workbook);
+}
