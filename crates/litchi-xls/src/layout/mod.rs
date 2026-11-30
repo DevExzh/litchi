@@ -1,7 +1,7 @@
 //! BIFF8 worksheet row and column layout records.
 
 use crate::error::{Error, Result};
-use crate::leniency::ToleranceReport;
+use crate::leniency::{ToleranceReport, WorksheetDefect};
 use crate::number_format::Formatting;
 use crate::worksheet::layout::DEF_COL_WIDTH_RECORD_TYPE;
 use std::collections::BTreeMap;
@@ -98,27 +98,10 @@ impl Collector {
                 },
             },
             COLINFO_RECORD_TYPE => {
-                match self.state {
-                    LayoutBlockState::Columns { .. } => {},
-                    LayoutBlockState::Start
-                    | LayoutBlockState::Rows {
-                        after_columns: false,
-                    } => {
-                        return Err(invalid(
-                            record_type,
-                            "COLINFO records require a preceding DefColWidth",
-                        ));
-                    },
-                    LayoutBlockState::ColumnsEnded { .. }
-                    | LayoutBlockState::Rows {
-                        after_columns: true,
-                    } => {
-                        return Err(invalid(
-                            record_type,
-                            "COLINFO records must remain in the COLUMNS collection",
-                        ));
-                    },
-                }
+                // MS-XLS 2.1.7.20.5 opens the COLUMNS collection with
+                // DefColWidth; a COLINFO outside it still describes its
+                // columns and is read where it stands.
+                let in_columns = matches!(self.state, LayoutBlockState::Columns { .. });
                 if self.columns.len() == MAX_COLINFO_RECORDS {
                     return Err(invalid(
                         record_type,
@@ -126,16 +109,25 @@ impl Collector {
                     ));
                 }
                 let column = column::parse(data)?;
+                if !in_columns {
+                    tolerance.record(
+                        WorksheetDefect::ColumnInfoOrder,
+                        u32::from(column.first_column()),
+                        u32::from(column.last_column()),
+                    );
+                }
                 formatting.check_cell_xf(
                     column.format_index(),
                     u32::from(column.first_column()),
                     tolerance,
                 );
                 self.columns.push(column);
-                self.state = LayoutBlockState::Columns { has_colinfo: true };
+                if in_columns {
+                    self.state = LayoutBlockState::Columns { has_colinfo: true };
+                }
             },
             ROW_RECORD_TYPE => {
-                let row = row::parse(data)?;
+                let row = row::parse(data, tolerance)?;
                 if self.last_row.is_some_and(|last| row.row() <= last) {
                     return Err(invalid(
                         record_type,
@@ -198,20 +190,18 @@ mod tests {
     }
 
     #[test]
-    fn collector_enforces_columns_and_sorted_rows() {
+    fn collector_reads_stray_columns_and_enforces_sorted_rows() {
         let formatting = Formatting::default();
         let mut tolerance = ToleranceReport::default();
         let mut collector = Collector::new();
-        assert!(
-            collector
-                .feed_record(
-                    COLINFO_RECORD_TYPE,
-                    &column_payload(0, 0, 0),
-                    &formatting,
-                    &mut tolerance
-                )
-                .is_err()
-        );
+        collector
+            .feed_record(
+                COLINFO_RECORD_TYPE,
+                &column_payload(0, 0, 0),
+                &formatting,
+                &mut tolerance,
+            )
+            .unwrap();
         collector
             .feed_record(
                 DEF_COL_WIDTH_RECORD_TYPE,
@@ -231,16 +221,14 @@ mod tests {
         collector
             .feed_record(0x0200, &[], &formatting, &mut tolerance)
             .unwrap();
-        assert!(
-            collector
-                .feed_record(
-                    COLINFO_RECORD_TYPE,
-                    &column_payload(1, 1, 0),
-                    &formatting,
-                    &mut tolerance,
-                )
-                .is_err()
-        );
+        collector
+            .feed_record(
+                COLINFO_RECORD_TYPE,
+                &column_payload(1, 1, 0),
+                &formatting,
+                &mut tolerance,
+            )
+            .unwrap();
 
         let mut collector = Collector::new();
         collector
@@ -259,16 +247,14 @@ mod tests {
                 &mut tolerance,
             )
             .unwrap();
-        assert!(
-            collector
-                .feed_record(
-                    COLINFO_RECORD_TYPE,
-                    &column_payload(1, 1, 0),
-                    &formatting,
-                    &mut tolerance,
-                )
-                .is_err()
-        );
+        collector
+            .feed_record(
+                COLINFO_RECORD_TYPE,
+                &column_payload(1, 1, 0),
+                &formatting,
+                &mut tolerance,
+            )
+            .unwrap();
         assert!(
             collector
                 .feed_record(
@@ -279,6 +265,9 @@ mod tests {
                 )
                 .is_err()
         );
+        // The three COLINFO records outside the COLUMNS collection are kept
+        // and recorded.
+        assert_eq!(tolerance.count(WorksheetDefect::ColumnInfoOrder), 3);
     }
 }
 
@@ -365,23 +354,23 @@ mod collection_order_tests {
     const LAYOUT_ORDER_EXPECTED: &[&str] = &[
         " =>  ok rows=0 columns=0",
         "D => . ok rows=0 columns=0",
-        "C =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
+        "C => . ok rows=0 columns=1",
         "R => . ok rows=1 columns=0",
         "O => . ok rows=0 columns=0",
         "DD => .. ok rows=0 columns=0",
         "DC => .. ok rows=0 columns=1",
         "DR => .. ok rows=1 columns=0",
         "DO => .. ok rows=0 columns=0",
-        "CD =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CC =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CR =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CO =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
+        "CD => .. ok rows=0 columns=1",
+        "CC => .. ok rows=0 columns=2",
+        "CR => .. ok rows=1 columns=1",
+        "CO => .. ok rows=0 columns=1",
         "RD => . Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
-        "RC => . Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
+        "RC => .. ok rows=1 columns=1",
         "RR => .. ok rows=2 columns=0",
         "RO => .. ok rows=1 columns=0",
         "OD => .. ok rows=0 columns=0",
-        "OC => . Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
+        "OC => .. ok rows=0 columns=1",
         "OR => .. ok rows=1 columns=0",
         "OO => .. ok rows=0 columns=0",
         "DDD => ... ok rows=0 columns=0",
@@ -393,72 +382,72 @@ mod collection_order_tests {
         "DCR => ... ok rows=1 columns=1",
         "DCO => ... ok rows=0 columns=1",
         "DRD => .. Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
-        "DRC => .. Invalid record 0x007D: COLINFO records must remain in the COLUMNS collection",
+        "DRC => ... ok rows=1 columns=1",
         "DRR => ... ok rows=2 columns=0",
         "DRO => ... ok rows=1 columns=0",
         "DOD => ... ok rows=0 columns=0",
-        "DOC => .. Invalid record 0x007D: COLINFO records must remain in the COLUMNS collection",
+        "DOC => ... ok rows=0 columns=1",
         "DOR => ... ok rows=1 columns=0",
         "DOO => ... ok rows=0 columns=0",
-        "CDD =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CDC =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CDR =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CDO =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CCD =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CCC =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CCR =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CCO =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CRD =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CRC =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CRR =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "CRO =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "COD =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "COC =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "COR =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "COO =>  Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
+        "CDD => ... ok rows=0 columns=1",
+        "CDC => ... ok rows=0 columns=2",
+        "CDR => ... ok rows=1 columns=1",
+        "CDO => ... ok rows=0 columns=1",
+        "CCD => ... ok rows=0 columns=2",
+        "CCC => ... ok rows=0 columns=3",
+        "CCR => ... ok rows=1 columns=2",
+        "CCO => ... ok rows=0 columns=2",
+        "CRD => .. Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
+        "CRC => ... ok rows=1 columns=2",
+        "CRR => ... ok rows=2 columns=1",
+        "CRO => ... ok rows=1 columns=1",
+        "COD => ... ok rows=0 columns=1",
+        "COC => ... ok rows=0 columns=2",
+        "COR => ... ok rows=1 columns=1",
+        "COO => ... ok rows=0 columns=1",
         "RDD => . Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
         "RDC => . Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
         "RDR => . Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
         "RDO => . Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
-        "RCD => . Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "RCC => . Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "RCR => . Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "RCO => . Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
+        "RCD => .. Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
+        "RCC => ... ok rows=1 columns=2",
+        "RCR => ... ok rows=2 columns=1",
+        "RCO => ... ok rows=1 columns=1",
         "RRD => .. Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
-        "RRC => .. Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
+        "RRC => ... ok rows=2 columns=1",
         "RRR => ... ok rows=3 columns=0",
         "RRO => ... ok rows=2 columns=0",
         "ROD => .. Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
-        "ROC => .. Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
+        "ROC => ... ok rows=1 columns=1",
         "ROR => ... ok rows=2 columns=0",
         "ROO => ... ok rows=1 columns=0",
         "ODD => ... ok rows=0 columns=0",
         "ODC => ... ok rows=0 columns=1",
         "ODR => ... ok rows=1 columns=0",
         "ODO => ... ok rows=0 columns=0",
-        "OCD => . Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "OCC => . Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "OCR => . Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "OCO => . Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
+        "OCD => ... ok rows=0 columns=1",
+        "OCC => ... ok rows=0 columns=2",
+        "OCR => ... ok rows=1 columns=1",
+        "OCO => ... ok rows=0 columns=1",
         "ORD => .. Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
-        "ORC => .. Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
+        "ORC => ... ok rows=1 columns=1",
         "ORR => ... ok rows=2 columns=0",
         "ORO => ... ok rows=1 columns=0",
         "OOD => ... ok rows=0 columns=0",
-        "OOC => .. Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
+        "OOC => ... ok rows=0 columns=1",
         "OOR => ... ok rows=1 columns=0",
         "OOO => ... ok rows=0 columns=0",
         "DCCOR => ..... ok rows=1 columns=2",
         "DCODC => ... Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
-        "DODOC => .... Invalid record 0x007D: COLINFO records must remain in the COLUMNS collection",
-        "DODCR => ... Invalid record 0x007D: COLINFO records must remain in the COLUMNS collection",
+        "DODOC => ..... ok rows=0 columns=1",
+        "DODCR => ..... ok rows=1 columns=1",
         "DDCC => .... ok rows=0 columns=2",
         "DCDC => .. Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
         "DCRR => .... ok rows=2 columns=1",
         "ODCOR => ..... ok rows=1 columns=1",
         "RRD => .. Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
-        "RRC => .. Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
-        "RORC => ... Invalid record 0x007D: COLINFO records require a preceding DefColWidth",
+        "RRC => ... ok rows=2 columns=1",
+        "RORC => .... ok rows=2 columns=1",
         "DORRO => ..... ok rows=2 columns=0",
         "DDOD => .... ok rows=0 columns=0",
         "DCOOD => .... Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",

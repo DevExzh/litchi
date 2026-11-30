@@ -5,6 +5,17 @@ use super::codec::{
 };
 use super::model::{HyperlinkMoniker, HyperlinkTargetKind, RECORD_TYPE, TOOLTIP_RECORD_TYPE};
 use super::package::HyperlinkCollector;
+
+impl HyperlinkCollector {
+    fn feed(&mut self, record_type: u16, data: &[u8]) -> crate::Result<()> {
+        let mut report = crate::leniency::ToleranceReport::default();
+        self.feed_record(
+            record_type,
+            data,
+            &mut crate::leniency::RecordRepairs::new(&mut report, 0),
+        )
+    }
+}
 use crate::SourceLimits;
 
 fn limits() -> SourceLimits {
@@ -95,18 +106,12 @@ fn parses_url_email_document_file_and_string_monikers() {
 #[test]
 fn links_only_an_immediately_following_matching_tooltip() {
     let mut collector = HyperlinkCollector::new(limits());
-    collector.feed_record(RECORD_TYPE, &url_link()).unwrap();
+    collector.feed(RECORD_TYPE, &url_link()).unwrap();
     let tooltip = tooltip(4, 0, "Open site");
-    collector
-        .feed_record(TOOLTIP_RECORD_TYPE, &tooltip)
-        .unwrap();
+    collector.feed(TOOLTIP_RECORD_TYPE, &tooltip).unwrap();
     assert_eq!(collector.finish()[0].tooltip(), Some("Open site"));
     let mut collector = HyperlinkCollector::new(limits());
-    assert!(
-        collector
-            .feed_record(TOOLTIP_RECORD_TYPE, &tooltip)
-            .is_err()
-    );
+    assert!(collector.feed(TOOLTIP_RECORD_TYPE, &tooltip).is_err());
 }
 
 #[test]
@@ -138,9 +143,9 @@ fn collector_applies_selected_entry_limit_to_tooltip_before_decode() {
         .build()
         .unwrap();
     let mut collector = HyperlinkCollector::new(limits);
-    collector.feed_record(RECORD_TYPE, &link).unwrap();
+    collector.feed(RECORD_TYPE, &link).unwrap();
     assert!(matches!(
-        collector.feed_record(TOOLTIP_RECORD_TYPE, &data),
+        collector.feed(TOOLTIP_RECORD_TYPE, &data),
         Err(crate::Error::Limit {
             kind: crate::LimitKind::EntryBytes,
             observed,
@@ -362,4 +367,47 @@ fn parser_rejects_payload_above_selected_entry_limit_before_string_decoding() {
             maximum,
         }) if observed == data.len() as u64 && maximum == (data.len() - 1) as u64
     ));
+}
+
+#[test]
+fn a_non_nul_hyperlink_string_terminator_is_read_as_the_terminator() {
+    // The display name's terminator slot holds 0x0003, as a common
+    // generator writes it; the text is the units before the slot.
+    let mut data = url_link();
+    let terminator = 32 + 4 + 2 * "Example".len();
+    data[terminator..terminator + 2].copy_from_slice(&3u16.to_le_bytes());
+    let mut collector = HyperlinkCollector::new(limits());
+    let mut report = crate::leniency::ToleranceReport::default();
+    collector
+        .feed_record(
+            RECORD_TYPE,
+            &data,
+            &mut crate::leniency::RecordRepairs::new(&mut report, 400),
+        )
+        .unwrap();
+    assert_eq!(collector.finish()[0].display_name(), Some("Example"));
+    let entry = report.defects()[0];
+    assert_eq!(
+        (entry.defect(), entry.ordinal(), entry.observed()),
+        (
+            crate::leniency::Defect::Worksheet(
+                crate::leniency::WorksheetDefect::HyperlinkStringTerminator
+            ),
+            400,
+            3
+        )
+    );
+    // An embedded NUL before the terminator stays refused.
+    let mut data = url_link();
+    data[32 + 4..32 + 6].copy_from_slice(&0u16.to_le_bytes());
+    assert!(parse_hlink_record(&data, &limits()).is_err());
+    // So does a printable unit in the terminator slot, which could be text,
+    // and an embedded NUL before a control-character terminator.
+    let mut data = url_link();
+    data[terminator..terminator + 2].copy_from_slice(&u16::from(b'X').to_le_bytes());
+    assert!(parse_hlink_record(&data, &limits()).is_err());
+    let mut data = url_link();
+    data[terminator..terminator + 2].copy_from_slice(&3u16.to_le_bytes());
+    data[32 + 4..32 + 6].copy_from_slice(&0u16.to_le_bytes());
+    assert!(parse_hlink_record(&data, &limits()).is_err());
 }

@@ -2,6 +2,7 @@
 
 use super::number_format::{COMPRESSED_CHAR_BYTES, UTF16_CHAR_BYTES, XL_UNICODE_STRING_HIGH_BYTE};
 use crate::error::{Error, Result};
+use crate::leniency::{RecordRepairs, WorksheetDefect};
 
 const HEADER_RECORD_TYPE: u16 = 0x0014;
 const FOOTER_RECORD_TYPE: u16 = 0x0015;
@@ -686,7 +687,11 @@ fn parse_margin(data: &[u8], record_type: u16) -> Result<f64> {
     Ok(margin)
 }
 
-fn parse_page_breaks(data: &[u8], record_type: u16) -> Result<Vec<PageBreak>> {
+fn parse_page_breaks(
+    data: &[u8],
+    record_type: u16,
+    repairs: &mut RecordRepairs<'_>,
+) -> Result<Vec<PageBreak>> {
     if data.len() < 2 {
         return Err(invalid(
             record_type,
@@ -694,11 +699,8 @@ fn parse_page_breaks(data: &[u8], record_type: u16) -> Result<Vec<PageBreak>> {
         ));
     }
     let count = usize::from(read_u16(data, 0));
-    let maximum = if record_type == HORIZONTAL_PAGE_BREAKS_RECORD_TYPE {
-        1026
-    } else {
-        255
-    };
+    let horizontal = record_type == HORIZONTAL_PAGE_BREAKS_RECORD_TYPE;
+    let maximum = if horizontal { 1026 } else { 255 };
     if count > maximum {
         return Err(invalid(
             record_type,
@@ -715,47 +717,73 @@ fn parse_page_breaks(data: &[u8], record_type: u16) -> Result<Vec<PageBreak>> {
             ),
         ));
     }
+    let (range_defect, order_defect) = if horizontal {
+        (
+            WorksheetDefect::HorizontalPageBreakRange,
+            WorksheetDefect::HorizontalPageBreakOrder,
+        )
+    } else {
+        (
+            WorksheetDefect::VerticalPageBreakRange,
+            WorksheetDefect::VerticalPageBreakOrder,
+        )
+    };
     let mut breaks: Vec<PageBreak> = Vec::with_capacity(count);
-    for chunk in data[2..].as_chunks::<6>().0.iter() {
-        let page_break = PageBreak {
+    let mut out_of_order = None;
+    for (index, chunk) in data[2..].as_chunks::<6>().0.iter().enumerate() {
+        let mut page_break = PageBreak {
             position: read_u16(chunk, 0),
             range_start: read_u16(chunk, 2),
             range_end: read_u16(chunk, 4),
         };
-        if page_break.range_end <= page_break.range_start {
-            return Err(invalid(
-                record_type,
-                "page-break range end must be greater than its start",
-            ));
+        // MS-XLS 2.5.160 and 2.5.276 bound the span of a break; LibreOffice
+        // reads only its position. A span that is empty, reversed or past
+        // the sheet is read as the whole sheet, the span Excel writes.
+        let range_valid = page_break.range_end > page_break.range_start
+            && (!horizontal || page_break.range_end <= MAX_HORIZONTAL_BREAK_COLUMN);
+        let position_valid = horizontal || page_break.position <= MAX_VERTICAL_BREAK_COLUMN;
+        if !range_valid || !position_valid {
+            repairs.record(range_defect, u32::from(page_break.range_end));
+            if !range_valid {
+                (page_break.range_start, page_break.range_end) = if horizontal {
+                    (0, SHEET_WIDE_BREAK_COLUMN_END)
+                } else {
+                    (0, SHEET_WIDE_BREAK_ROW_END)
+                };
+            }
+            page_break.position = if horizontal {
+                page_break.position
+            } else {
+                page_break.position.min(MAX_VERTICAL_BREAK_COLUMN)
+            };
         }
-        if record_type == HORIZONTAL_PAGE_BREAKS_RECORD_TYPE && page_break.range_end > 16383 {
-            return Err(invalid(
-                record_type,
-                "horizontal page-break column exceeds 16383",
-            ));
-        }
-        if record_type == VERTICAL_PAGE_BREAKS_RECORD_TYPE && page_break.position > 255 {
-            return Err(invalid(
-                record_type,
-                "vertical page-break column exceeds 255",
-            ));
-        }
-        if let Some(previous) = breaks.last() {
-            if (page_break.position, page_break.range_start)
+        if out_of_order.is_none()
+            && let Some(previous) = breaks.last()
+            && ((page_break.position, page_break.range_start)
                 < (previous.position, previous.range_start)
-            {
-                return Err(invalid(record_type, "page breaks are not sorted"));
-            }
-            if page_break.position == previous.position
-                && page_break.range_start <= previous.range_end
-            {
-                return Err(invalid(record_type, "page-break ranges overlap"));
-            }
+                || (page_break.position == previous.position
+                    && page_break.range_start <= previous.range_end))
+        {
+            out_of_order = Some(index);
         }
         breaks.push(page_break);
     }
+    if let Some(index) = out_of_order {
+        // The breaks are kept in stored order; each still names its own
+        // row or column.
+        repairs.record(order_defect, u32::try_from(index).unwrap_or(u32::MAX));
+    }
     Ok(breaks)
 }
+
+/// The last column a horizontal page break may span (MS-XLS 2.5.160).
+const MAX_HORIZONTAL_BREAK_COLUMN: u16 = 16383;
+/// The last column a vertical page break may sit at: the BIFF8 sheet width.
+const MAX_VERTICAL_BREAK_COLUMN: u16 = 255;
+/// The column span end Excel writes for a sheet-wide row break.
+const SHEET_WIDE_BREAK_COLUMN_END: u16 = 255;
+/// The row span end Excel writes for a sheet-wide column break.
+const SHEET_WIDE_BREAK_ROW_END: u16 = 65535;
 
 fn parse_pls(data: &[u8]) -> Result<Vec<u8>> {
     if data.len() < 2 {
@@ -769,7 +797,7 @@ fn parse_pls(data: &[u8]) -> Result<Vec<u8>> {
     Ok(data[2..].to_vec())
 }
 
-fn parse_setup(data: &[u8]) -> Result<PrintSetup> {
+fn parse_setup(data: &[u8], repairs: &mut RecordRepairs<'_>) -> Result<PrintSetup> {
     if data.len() != 34 {
         return Err(invalid(
             SETUP_RECORD_TYPE,
@@ -794,10 +822,9 @@ fn parse_setup(data: &[u8]) -> Result<PrintSetup> {
         ));
     }
     if !no_printer_settings && (118..=255).contains(&paper_size) {
-        return Err(invalid(
-            SETUP_RECORD_TYPE,
-            "SETUP paper size uses a reserved identifier",
-        ));
+        // Printer drivers assign their own paper identifiers; the value is
+        // kept as stored.
+        repairs.record(WorksheetDefect::PaperSize, u32::from(paper_size));
     }
     let header_margin_inches = read_f64(data, 16);
     let footer_margin_inches = read_f64(data, 24);
@@ -901,7 +928,12 @@ impl PageSetupCollector {
         )
     }
 
-    pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+    pub(crate) fn feed_record(
+        &mut self,
+        record_type: u16,
+        data: &[u8],
+        repairs: &mut RecordRepairs<'_>,
+    ) -> Result<()> {
         if self.collecting_pls {
             if record_type == CONTINUE_RECORD_TYPE {
                 self.page
@@ -947,13 +979,15 @@ impl PageSetupCollector {
                 if self.page.horizontal_page_breaks.is_some() {
                     return Err(Self::duplicate(record_type));
                 }
-                self.page.horizontal_page_breaks = Some(parse_page_breaks(data, record_type)?);
+                self.page.horizontal_page_breaks =
+                    Some(parse_page_breaks(data, record_type, repairs)?);
             },
             VERTICAL_PAGE_BREAKS_RECORD_TYPE => {
                 if self.page.vertical_page_breaks.is_some() {
                     return Err(Self::duplicate(record_type));
                 }
-                self.page.vertical_page_breaks = Some(parse_page_breaks(data, record_type)?);
+                self.page.vertical_page_breaks =
+                    Some(parse_page_breaks(data, record_type, repairs)?);
             },
             HEADER_RECORD_TYPE => {
                 if self.page.header.is_some() {
@@ -1004,6 +1038,24 @@ impl PageSetupCollector {
                 self.page.bottom_margin_inches = Some(parse_margin(data, record_type)?);
             },
             HEADER_FOOTER_RECORD_TYPE => {
+                if data.len() < HEADER_FOOTER_FIXED_LEN {
+                    // A future record too short for its fixed part carries no
+                    // decodable header or footer; it is read as absent.
+                    repairs.record(
+                        WorksheetDefect::HeaderFooterTruncated,
+                        u32::try_from(data.len()).unwrap_or(u32::MAX),
+                    );
+                    return Ok(());
+                }
+                // MS-XLS 2.4.137: a nonzero guidSView keys the record to a
+                // custom view, which Excel writes after the views; only the
+                // sheet's own record (all-zero GUID) is primary. This is the
+                // specified reading, not a repair, so nothing is recorded:
+                // the custom view's record is left out of the sheet's page
+                // setup and its bytes are kept.
+                if data[12..28] != [0; 16] {
+                    return Ok(());
+                }
                 if self.page.header_footer.is_some() {
                     return Err(Self::duplicate(record_type));
                 }
@@ -1017,7 +1069,7 @@ impl PageSetupCollector {
                 if self.page.print_setup.is_some() {
                     return Err(Self::duplicate(record_type));
                 }
-                self.page.print_setup = Some(parse_setup(data)?);
+                self.page.print_setup = Some(parse_setup(data, repairs)?);
             },
             _ => {},
         }
@@ -1065,6 +1117,7 @@ impl PageSetupCollector {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::leniency::{Defect, ToleranceReport};
 
     fn setup(flags: u16) -> [u8; 34] {
         let mut data = [0u8; 34];
@@ -1081,6 +1134,28 @@ mod tests {
         data
     }
 
+    impl PageSetupCollector {
+        fn feed(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+            let mut report = ToleranceReport::default();
+            self.feed_record(record_type, data, &mut RecordRepairs::new(&mut report, 0))
+        }
+    }
+
+    /// Parse page breaks, returning them and the repairs recorded.
+    fn page_breaks(data: &[u8], record_type: u16) -> Result<(Vec<PageBreak>, Vec<(Defect, u32)>)> {
+        let mut report = ToleranceReport::default();
+        let breaks = parse_page_breaks(data, record_type, &mut RecordRepairs::new(&mut report, 9))?;
+        let repairs = report
+            .defects()
+            .iter()
+            .map(|entry| {
+                assert_eq!(entry.ordinal(), 9);
+                (entry.defect(), entry.observed())
+            })
+            .collect();
+        Ok((breaks, repairs))
+    }
+
     fn compressed(text: &str) -> Vec<u8> {
         let mut data = Vec::with_capacity(3 + text.len());
         data.extend_from_slice(&(text.len() as u16).to_le_bytes());
@@ -1093,17 +1168,15 @@ mod tests {
     fn parses_typed_page_setup() {
         let mut collector = PageSetupCollector::new();
         collector
-            .feed_record(HEADER_RECORD_TYPE, &compressed("&Ctitle"))
+            .feed(HEADER_RECORD_TYPE, &compressed("&Ctitle"))
             .unwrap();
-        collector.feed_record(FOOTER_RECORD_TYPE, &[]).unwrap();
-        collector.feed_record(HCENTER_RECORD_TYPE, &[1, 0]).unwrap();
-        collector.feed_record(VCENTER_RECORD_TYPE, &[0, 0]).unwrap();
+        collector.feed(FOOTER_RECORD_TYPE, &[]).unwrap();
+        collector.feed(HCENTER_RECORD_TYPE, &[1, 0]).unwrap();
+        collector.feed(VCENTER_RECORD_TYPE, &[0, 0]).unwrap();
         collector
-            .feed_record(LEFT_MARGIN_RECORD_TYPE, &0.7f64.to_le_bytes())
+            .feed(LEFT_MARGIN_RECORD_TYPE, &0.7f64.to_le_bytes())
             .unwrap();
-        collector
-            .feed_record(SETUP_RECORD_TYPE, &setup(0x0002))
-            .unwrap();
+        collector.feed(SETUP_RECORD_TYPE, &setup(0x0002)).unwrap();
         let page = collector.finish().unwrap().unwrap();
         assert_eq!(page.header(), "&Ctitle");
         assert!(page.is_horizontally_centered());
@@ -1123,31 +1196,102 @@ mod tests {
         assert!(parse_header_footer(&[1, 0], HEADER_RECORD_TYPE).is_err());
         assert!(parse_bool(&[2, 0], HCENTER_RECORD_TYPE).is_err());
         assert!(parse_margin(&f64::NAN.to_le_bytes(), LEFT_MARGIN_RECORD_TYPE).is_err());
-        assert!(parse_setup(&[0; 33]).is_err());
-
-        let mut collector = PageSetupCollector::new();
-        collector.feed_record(HEADER_RECORD_TYPE, &[]).unwrap();
-        assert!(collector.feed_record(HEADER_RECORD_TYPE, &[]).is_err());
-
         assert!(
-            parse_page_breaks(
-                &[1, 0, 4, 0, 2, 0, 2, 0],
-                HORIZONTAL_PAGE_BREAKS_RECORD_TYPE
+            parse_setup(
+                &[0; 33],
+                &mut RecordRepairs::new(&mut ToleranceReport::default(), 0)
             )
             .is_err()
         );
-        let overlapping = [2, 0, 4, 0, 0, 0, 10, 0, 4, 0, 9, 0, 12, 0];
-        assert!(parse_page_breaks(&overlapping, HORIZONTAL_PAGE_BREAKS_RECORD_TYPE).is_err());
+
+        let mut collector = PageSetupCollector::new();
+        collector.feed(HEADER_RECORD_TYPE, &[]).unwrap();
+        assert!(collector.feed(HEADER_RECORD_TYPE, &[]).is_err());
+
+        assert!(page_breaks(&[1, 0, 4, 0, 2, 0, 2], HORIZONTAL_PAGE_BREAKS_RECORD_TYPE).is_err());
+        assert!(page_breaks(&[0], VERTICAL_PAGE_BREAKS_RECORD_TYPE).is_err());
         assert_eq!(parse_pls(&[1, 0]).unwrap(), Vec::<u8>::new());
         assert_eq!(parse_pls(&[3, 32, 1, 2, 3]).unwrap(), [1, 2, 3]);
     }
 
     #[test]
+    fn out_of_bounds_page_break_spans_read_as_the_whole_sheet() {
+        // An empty span and the 0xFFFF column end producers write.
+        let data = [2, 0, 4, 0, 2, 0, 2, 0, 9, 0, 0, 0, 0xff, 0xff];
+        let (breaks, repairs) = page_breaks(&data, HORIZONTAL_PAGE_BREAKS_RECORD_TYPE).unwrap();
+        let spans = breaks
+            .iter()
+            .map(|page_break| {
+                (
+                    page_break.position,
+                    page_break.range_start,
+                    page_break.range_end,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(spans, [(4, 0, 255), (9, 0, 255)]);
+        let range = Defect::Worksheet(WorksheetDefect::HorizontalPageBreakRange);
+        assert_eq!(repairs, [(range, 2), (range, 0xffff)]);
+
+        let data = [1, 0, 0x2c, 0x01, 1, 0, 1, 0];
+        let (breaks, repairs) = page_breaks(&data, VERTICAL_PAGE_BREAKS_RECORD_TYPE).unwrap();
+        assert_eq!(
+            (
+                breaks[0].position,
+                breaks[0].range_start,
+                breaks[0].range_end
+            ),
+            (255, 0, 65535)
+        );
+        assert_eq!(
+            repairs,
+            [(
+                Defect::Worksheet(WorksheetDefect::VerticalPageBreakRange),
+                1
+            )]
+        );
+    }
+
+    #[test]
+    fn unsorted_or_overlapping_page_breaks_keep_their_stored_order() {
+        let overlapping = [2, 0, 4, 0, 0, 0, 10, 0, 4, 0, 9, 0, 12, 0];
+        let (breaks, repairs) =
+            page_breaks(&overlapping, HORIZONTAL_PAGE_BREAKS_RECORD_TYPE).unwrap();
+        assert_eq!(breaks.len(), 2);
+        assert_eq!(
+            repairs,
+            [(
+                Defect::Worksheet(WorksheetDefect::HorizontalPageBreakOrder),
+                1
+            )]
+        );
+        let unsorted = [2, 0, 9, 0, 0, 0, 255, 0, 4, 0, 0, 0, 255, 0];
+        let (breaks, repairs) = page_breaks(&unsorted, HORIZONTAL_PAGE_BREAKS_RECORD_TYPE).unwrap();
+        assert_eq!((breaks[0].position, breaks[1].position), (9, 4));
+        assert_eq!(repairs.len(), 1);
+        let sorted = [2, 0, 4, 0, 0, 0, 255, 0, 9, 0, 0, 0, 255, 0];
+        let (_, repairs) = page_breaks(&sorted, HORIZONTAL_PAGE_BREAKS_RECORD_TYPE).unwrap();
+        assert!(repairs.is_empty());
+    }
+
+    #[test]
+    fn reserved_paper_size_is_kept_and_recorded() {
+        let mut data = setup(0x0002);
+        data[0..2].copy_from_slice(&200u16.to_le_bytes());
+        let mut report = ToleranceReport::default();
+        let setup = parse_setup(&data, &mut RecordRepairs::new(&mut report, 40)).unwrap();
+        assert_eq!(setup.paper_size(), Some(200));
+        let entry = report.defects()[0];
+        assert_eq!(
+            (entry.defect(), entry.ordinal(), entry.observed()),
+            (Defect::Worksheet(WorksheetDefect::PaperSize), 40, 200)
+        );
+    }
+
+    #[test]
     fn partial_page_block_uses_tolerant_defaults() {
         let mut collector = PageSetupCollector::new();
-        collector
-            .feed_record(PRINT_HEADERS_RECORD_TYPE, &[1, 0])
-            .unwrap();
+        collector.feed(PRINT_HEADERS_RECORD_TYPE, &[1, 0]).unwrap();
         let page = collector.finish().unwrap().unwrap();
         assert!(page.print_headers());
         assert!(!page.print_gridlines());
@@ -1158,26 +1302,18 @@ mod tests {
     fn ignores_custom_view_page_records() {
         let mut collector = PageSetupCollector::new();
         collector
-            .feed_record(HEADER_RECORD_TYPE, &compressed("primary"))
+            .feed(HEADER_RECORD_TYPE, &compressed("primary"))
             .unwrap();
+        collector.feed(USER_SVIEW_BEGIN_RECORD_TYPE, &[]).unwrap();
         collector
-            .feed_record(USER_SVIEW_BEGIN_RECORD_TYPE, &[])
+            .feed(HEADER_RECORD_TYPE, &compressed("custom"))
             .unwrap();
-        collector
-            .feed_record(HEADER_RECORD_TYPE, &compressed("custom"))
-            .unwrap();
-        collector
-            .feed_record(USER_SVIEW_END_RECORD_TYPE, &[])
-            .unwrap();
-        collector
-            .feed_record(SETUP_RECORD_TYPE, &setup(0x0002))
-            .unwrap();
+        collector.feed(USER_SVIEW_END_RECORD_TYPE, &[]).unwrap();
+        collector.feed(SETUP_RECORD_TYPE, &setup(0x0002)).unwrap();
         assert_eq!(collector.finish().unwrap().unwrap().header(), "primary");
 
         let mut omitted = PageSetupCollector::new();
-        omitted
-            .feed_record(SETUP_RECORD_TYPE, &setup(0x0002))
-            .unwrap();
+        omitted.feed(SETUP_RECORD_TYPE, &setup(0x0002)).unwrap();
         let page = omitted.finish().unwrap().unwrap();
         assert_eq!(page.header(), "");
         assert_eq!(page.footer(), "");

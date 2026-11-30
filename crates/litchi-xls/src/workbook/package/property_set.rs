@@ -61,36 +61,40 @@ impl Snapshot {
 
         // A blank standard section (no property, not even a code page)
         // carries nothing and is read as absent, so a later edit starts it
-        // afresh instead of failing on the typed owner's code-page rule.
+        // afresh instead of failing on the typed owner's code-page rule. A
+        // stream that is not a readable property set at all, or lacks its
+        // standard section, describes no metadata either and is read as
+        // absent too; container, I/O and resource-limit failures still fail.
         let summary_information = match ole.property_set(Binding::SummaryInformation) {
-            Ok(stream)
-                if stream
-                    .section(SUMMARY_INFORMATION_FMTID)
-                    .is_some_and(Section::is_empty) =>
-            {
-                None
+            Ok(stream) => match stream.section(SUMMARY_INFORMATION_FMTID) {
+                Some(section) if !section.is_empty() => {
+                    absent_if_malformed(SummaryInformation::from_stream(&stream))?
+                },
+                _ => None,
             },
-            Ok(stream) => Some(SummaryInformation::from_stream(&stream)?),
             Err(litchi_ole_common::Error::Cfb(OleError::StreamNotFound)) => None,
+            Err(litchi_ole_common::Error::Cfb(error)) => absent_if_malformed(Err(error))?,
             Err(error) => return Err(error.into()),
         };
 
         let (document_summary_information, user_defined_properties) =
             match ole.property_set(Binding::DocumentSummaryInformation) {
                 Ok(stream) => {
-                    let document_summary_information = if stream
-                        .section(DOCUMENT_SUMMARY_INFORMATION_FMTID)
-                        .is_some_and(|section| !section.is_empty())
-                    {
-                        Some(DocumentSummary::from_stream(&stream)?)
-                    } else {
-                        None
-                    };
+                    let document_summary_information =
+                        match stream.section(DOCUMENT_SUMMARY_INFORMATION_FMTID) {
+                            Some(section) if !section.is_empty() => {
+                                absent_if_malformed(DocumentSummary::from_stream(&stream))?
+                            },
+                            _ => None,
+                        };
                     let user_defined_properties =
                         stream.section(USER_DEFINED_PROPERTIES_FMTID).cloned();
                     (document_summary_information, user_defined_properties)
                 },
                 Err(litchi_ole_common::Error::Cfb(OleError::StreamNotFound)) => (None, None),
+                Err(litchi_ole_common::Error::Cfb(error)) => {
+                    (absent_if_malformed::<DocumentSummary>(Err(error))?, None)
+                },
                 Err(error) => return Err(error.into()),
             };
 
@@ -507,6 +511,17 @@ impl Patch {
     }
 }
 
+/// A typed property-set view, or `None` when its stream breaks the
+/// property-set grammar ([`OleError::InvalidFormat`]): such a stream carries
+/// no readable metadata. Every other failure is returned.
+fn absent_if_malformed<T>(parsed: std::result::Result<T, OleError>) -> Result<Option<T>> {
+    match parsed {
+        Ok(value) => Ok(Some(value)),
+        Err(OleError::InvalidFormat(_)) => Ok(None),
+        Err(error) => Err(litchi_ole_common::Error::from(error).into()),
+    }
+}
+
 impl Package {
     /// The property-set sections of this package.
     ///
@@ -722,6 +737,39 @@ mod tests {
                 .find_named("Department")
                 .is_some()
         );
+    }
+
+    #[test]
+    fn unreadable_or_sectionless_property_sets_read_as_absent() {
+        // A big-endian byte-order mark, an all-zero stream, and a valid
+        // stream without the standard section.
+        let mut wrong_order = PropertyStream::new(Section::new(SUMMARY_INFORMATION_FMTID))
+            .to_bytes()
+            .unwrap();
+        wrong_order[0..2].copy_from_slice(&[0xFF, 0xFE]);
+        let other_section = PropertyStream::new(Section::new(USER_DEFINED_PROPERTIES_FMTID))
+            .to_bytes()
+            .unwrap();
+        for (summary, document_summary) in [
+            (wrong_order.clone(), vec![0u8; 48]),
+            (vec![0u8; 48], wrong_order),
+            (other_section.clone(), other_section),
+        ] {
+            let mut writer = OleWriter::new();
+            writer.create_stream(&["Workbook"], b"xls").unwrap();
+            writer
+                .create_stream(&["\u{0005}SummaryInformation"], &summary)
+                .unwrap();
+            writer
+                .create_stream(&["\u{0005}DocumentSummaryInformation"], &document_summary)
+                .unwrap();
+            let mut output = Cursor::new(Vec::new());
+            writer.write_to(&mut output).unwrap();
+            let snapshot =
+                Snapshot::from_bytes(output.into_inner()).expect("the metadata is read as absent");
+            assert!(snapshot.summary_information().is_none());
+            assert!(snapshot.document_summary_information().is_none());
+        }
     }
 
     #[test]

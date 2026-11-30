@@ -31,6 +31,21 @@ pub(super) const URL_SERIAL_GUID: [u8; 16] = [
 ///
 /// Returns an error if validation, decoding, encoding, or the requested operation fails.
 pub fn parse_hlink_record(data: &[u8], limits: &SourceLimits) -> Result<Hyperlink> {
+    parse_hlink_record_reporting(data, limits).map(|(hyperlink, _)| hyperlink)
+}
+
+/// Parse an `HLink` payload, also returning the stored terminator of the
+/// first `HyperlinkString` whose last code unit was a control character
+/// other than NUL.
+///
+/// [MS-OSHARED] 2.3.7.9 counts the terminating NUL in a `HyperlinkString`'s
+/// length. Some producers store another control character in that last slot;
+/// it is read as the terminator, so the text is the units before it.
+/// LibreOffice skips the display name altogether.
+pub(super) fn parse_hlink_record_reporting(
+    data: &[u8],
+    limits: &SourceLimits,
+) -> Result<(Hyperlink, Option<u16>)> {
     if data.len() > limits.max_entry_bytes() {
         return Err(Error::Limit {
             kind: crate::LimitKind::EntryBytes,
@@ -89,7 +104,8 @@ pub fn parse_hlink_record(data: &[u8], limits: &SourceLimits) -> Result<Hyperlin
             cursor.remaining()
         ));
     }
-    Ok(Hyperlink {
+    let repaired_terminator = cursor.repaired_terminator;
+    let hyperlink = Hyperlink {
         range,
         class_id,
         absolute: flags & 2 != 0,
@@ -102,7 +118,8 @@ pub fn parse_hlink_record(data: &[u8], limits: &SourceLimits) -> Result<Hyperlin
         hyperlink_guid,
         creation_time,
         tooltip: None,
-    })
+    };
+    Ok((hyperlink, repaired_terminator))
 }
 
 pub(super) fn parse_tooltip(
@@ -343,10 +360,17 @@ fn decode_terminated_ansi(data: &[u8]) -> Result<String> {
 struct Cursor<'a> {
     data: &'a [u8],
     position: usize,
+    /// The stored last unit of the first `HyperlinkString` whose terminator
+    /// slot did not hold NUL.
+    repaired_terminator: Option<u16>,
 }
 impl<'a> Cursor<'a> {
     fn new(data: &'a [u8]) -> Self {
-        Self { data, position: 0 }
+        Self {
+            data,
+            position: 0,
+            repaired_terminator: None,
+        }
     }
     fn remaining(&self) -> usize {
         self.data.len().saturating_sub(self.position)
@@ -398,7 +422,17 @@ impl<'a> Cursor<'a> {
         let bytes = units
             .checked_mul(2)
             .ok_or_else(|| Error::InvalidData("HyperlinkString size overflow".to_string()))?;
-        decode_terminated_utf16(self.take(bytes)?)
+        let data = self.take(bytes)?;
+        let last = u16::from_le_bytes([data[bytes - 2], data[bytes - 1]]);
+        // The terminator slot holds a control character (producers write
+        // 0x0003): it is still the terminator, and the text is the units
+        // before it. A printable unit there could be text, so it stays
+        // refused rather than dropped.
+        if last == 0 || last >= 0x0020 {
+            return decode_terminated_utf16(data);
+        }
+        self.repaired_terminator.get_or_insert(last);
+        decode_unterminated_utf16(&data[..bytes - 2])
     }
 }
 

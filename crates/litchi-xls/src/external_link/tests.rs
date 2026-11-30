@@ -24,6 +24,39 @@ fn malformed_supbook_xct_and_crn_are_rejected() {
 }
 
 #[test]
+fn empty_xct_caches_of_an_unused_supporting_link_are_read_and_discarded() {
+    // MS-XLS 2.4.271: virtPath " " marks an unused link whose rgst holds a
+    // " " placeholder per sheet; Excel follows it with an empty XCT each.
+    let unused = [2, 0, 1, 0, 0, b' ', 1, 0, 0, b' ', 1, 0, 0, b' '];
+    let mut collector = ExternalLinkCollector::new();
+    collector
+        .feed_record(SUP_BOOK_RECORD_TYPE, &unused)
+        .unwrap();
+    collector
+        .feed_record(XCT_RECORD_TYPE, &[0, 0, 0, 0])
+        .unwrap();
+    collector
+        .feed_record(XCT_RECORD_TYPE, &[0, 0, 1, 0])
+        .unwrap();
+    assert!(
+        collector
+            .feed_record(XCT_RECORD_TYPE, &[0, 0, 2, 0])
+            .is_err()
+    );
+
+    // A same-sheet link still has no cache.
+    let mut collector = ExternalLinkCollector::new();
+    collector
+        .feed_record(SUP_BOOK_RECORD_TYPE, &[0, 0, 1, 0, 0, 0])
+        .unwrap();
+    assert!(
+        collector
+            .feed_record(XCT_RECORD_TYPE, &[0, 0, 0, 0])
+            .is_err()
+    );
+}
+
+#[test]
 fn xct_cardinality_and_xti_bounds_are_strict() {
     let external = [1, 0, 2, 0, 0, 1, b'A', 1, 0, 0, b'S'];
     let mut collector = ExternalLinkCollector::new();
