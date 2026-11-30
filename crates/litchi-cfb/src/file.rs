@@ -2188,6 +2188,21 @@ impl<R: Read + Seek> OleFile<R> {
         Ok(())
     }
 
+    /// Refuses `path` when the open left that stream unreadable; see
+    /// [`AllocationDefect::UnreadableStream`]. An absent path, or a
+    /// storage, is not refused: this checks only the recorded fault.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OleError::CorruptedFile`] naming the stream when its sector
+    /// chain is broken.
+    pub fn check_stream_readable(&self, path: &[&str]) -> Result<(), OleError> {
+        match self.find_entry(path) {
+            Ok(entry) => self.ensure_stream_readable(entry.sid, path),
+            Err(_) => Ok(()),
+        }
+    }
+
     /// Refuses a read of a stream the open left unreadable.
     fn ensure_stream_readable(&self, sid: u32, path: &[&str]) -> Result<(), OleError> {
         match self

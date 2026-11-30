@@ -392,6 +392,8 @@ fn assert_unreadable(bytes: &[u8], path: &[&str]) {
     .unwrap();
     let mut one = [0u8; 1];
     for result in [
+        file.check_stream_readable(path),
+        shared.check_stream_readable(path),
         file.open_stream(path).map(drop),
         file.read_stream_range(path, 0, &mut one),
         shared.open_stream(path).map(drop),
@@ -440,6 +442,9 @@ fn a_cyclic_multi_sector_mini_stream_opens_and_is_unreadable() {
     );
     assert_unreadable(&faulted, &["Small"]);
     assert_eq!(read_both(&faulted, &["Large"]), pattern(5000, 4));
+    let file = OleFile::open(Cursor::new(faulted.clone()), OleFileLimits::default()).unwrap();
+    file.check_stream_readable(&["Large"]).unwrap();
+    file.check_stream_readable(&["Absent"]).unwrap();
     // The source bytes are kept: a copy of the source is byte-identical.
     let mut file = OleFile::open(Cursor::new(faulted.clone()), OleFileLimits::default()).unwrap();
     let mut copy = Vec::new();
