@@ -198,6 +198,10 @@ The format is based on [Keep a Changelog], and this project adheres to
   every header table, a paragraph text set never writes into a run that a
   hidden character or paragraph style hides, and `\hsv` whitespace over its
   limit is a typed limit error.
+- RTF: a paragraph text set splices only that paragraph, so untouched
+  paragraphs keep their source bytes; the whole-body rewrite refuses bodies
+  with formatting controls it would drop (a `\v0` undoing a hidden style lost
+  its effect). Fixed RTF reader bounds no longer suggest raising open options.
 - RTF opens Word producer syntax it refused (starred `\pn`, per-section
   `\pnseclvl`, fields in legacy text boxes, out-of-range parameters and more)
   as recorded `ToleranceReport` repairs, and reads grouped `\info` statistics
