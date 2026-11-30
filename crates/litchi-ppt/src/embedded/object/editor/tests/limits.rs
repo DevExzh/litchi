@@ -28,6 +28,7 @@ fn rejects_a_projected_incremental_stream_above_the_publication_limit() {
         source_limits: crate::SourceLimits::default(),
         cfb_limits: litchi_cfb::OleFileLimits::default(),
         streams: Vec::new(),
+        directory: super::super::SourceDirectory::default(),
         document_path: vec!["PowerPoint Document".into()],
         current_user_path: vec!["Current User".into()],
         document: vec![0; 8],

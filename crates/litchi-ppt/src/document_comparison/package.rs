@@ -260,6 +260,15 @@ pub(crate) fn from_presentation(presentation: &Presentation) -> Result<DocumentS
     snapshot_from_presentation(presentation, Limits::default())
 }
 
+/// Whether the presentation's live document declares a reviewer diff tree,
+/// read from the record headers of its review payload without decoding or
+/// validating the review records.
+pub(crate) fn declares_diff_tree(presentation: &Presentation) -> Result<bool> {
+    let offset = presentation.slide_directory().document_offset();
+    let (record, _) = Record::parse_strict(presentation.document_stream(), offset)?;
+    super::codec::declares_diff_tree(&record)
+}
+
 fn snapshot_from_presentation(
     presentation: &Presentation,
     limits: Limits,
