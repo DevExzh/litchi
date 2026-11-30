@@ -528,15 +528,24 @@ impl Package {
             mut book,
             mut report,
             notes,
+            charged,
         } = lowered;
         book.properties = metadata.clone();
-        let written = crate::writer::book::write(&book).map_err(|error| match error {
-            crate::writer::book::WriteError::Reopen(error) => error,
-            crate::writer::book::WriteError::Container(error) => Error::Cfb(error),
-            crate::writer::book::WriteError::SheetFeatures(_) => Error::Reader(
-                ReaderError::Internal("the BIFF8 image of a legacy workbook was refused"),
-            ),
-        })?;
+        // The internal copy is read under the caller's limits and leniency.
+        let copy_options = OpenOptions::default()
+            .source_limits(options.source_limits_value())
+            .leniency(options.leniency_value())
+            .compatibility_profile(options.compatibility_profile_value());
+        let written =
+            crate::writer::book::write_with_options(&book, copy_options).map_err(|error| {
+                match error {
+                    crate::writer::book::WriteError::Reopen(error) => error,
+                    crate::writer::book::WriteError::Container(error) => Error::Cfb(error),
+                    crate::writer::book::WriteError::SheetFeatures(_) => Error::Reader(
+                        ReaderError::Internal("the BIFF8 image of a legacy workbook was refused"),
+                    ),
+                }
+            })?;
         drop(book);
         crate::legacy::record_findings(version, &mut report, &written.findings);
         let image = written.package;
@@ -545,6 +554,18 @@ impl Package {
                 "the BIFF8 image of a legacy workbook is not eager",
             )));
         };
+        // The internal copy shares the aggregate budget the read charged.
+        let maximum =
+            u64::try_from(options.source_limits_value().max_aggregate_bytes()).unwrap_or(u64::MAX);
+        let observed = charged
+            .saturating_add(u64::try_from(reader.get_ref().get_ref().len()).unwrap_or(u64::MAX));
+        if observed > maximum {
+            return Err(Error::Reader(ReaderError::Limit {
+                kind: LimitKind::AggregateBytes,
+                observed,
+                maximum,
+            }));
+        }
         let metadata_cache = OnceLock::new();
         let _ = metadata_cache.set(metadata);
         Ok(Self {
@@ -1107,7 +1128,9 @@ impl Package {
             }
             match &self.inner.state {
                 PackageState::Eager { reader, .. } => {
-                    if self.inner.signed {
+                    // The internal copy of a legacy package carries no
+                    // signature, whatever the original does.
+                    if self.inner.signed && self.inner.legacy.is_none() {
                         let probe = litchi_ole_common::object::Probe::open_with_options(
                             reader.get_ref().get_ref().clone(),
                             litchi_ole_common::object::OpenOptions::new()
@@ -1117,12 +1140,22 @@ impl Package {
                         .map_err(Error::Object)?;
                         crate::cell_values::Snapshot::from_probe(probe).map_err(Error::Reader)
                     } else {
-                        crate::cell_values::Snapshot::from_slice_with_limits_and_cfb(
-                            reader.get_ref().get_ref(),
-                            limits,
-                            cfb_limits,
-                        )
-                        .map_err(Error::Reader)
+                        let snapshot =
+                            crate::cell_values::Snapshot::from_slice_with_limits_and_cfb(
+                                reader.get_ref().get_ref(),
+                                limits,
+                                cfb_limits,
+                            )
+                            .map_err(Error::Reader)?;
+                        match &self.inner.legacy {
+                            Some(legacy) => {
+                                let (bytes, stream) = legacy_published_source(legacy)?;
+                                snapshot
+                                    .with_published_source(bytes, stream)
+                                    .map_err(Error::Reader)
+                            },
+                            None => Ok(snapshot),
+                        }
                     }
                 },
                 PackageState::Source { cfb, .. } => {
@@ -1358,7 +1391,7 @@ impl Workbook {
             PackageState::Eager { reader, .. } => match &self.package.legacy {
                 Some(legacy) => {
                     let mut report = legacy.report.clone();
-                    report.absorb(reader.tolerance_report().clone());
+                    crate::legacy::absorb_copy_report(&mut report, reader.tolerance_report());
                     Ok(report)
                 },
                 None => Ok(reader.tolerance_report().clone()),
@@ -1799,6 +1832,27 @@ fn eager_metadata(ole_file: &mut OleFile<Cursor<Vec<u8>>>) -> Metadata {
         .get_metadata()
         .map(Metadata::from)
         .unwrap_or_default()
+}
+
+/// The original file of a legacy package and its workbook stream: the
+/// `Book` stream of an Excel 5.0/95 compound file, or the whole record
+/// stream of an Excel 4.0 worksheet.
+fn legacy_published_source(legacy: &crate::legacy::LegacyOrigin) -> Result<(Arc<[u8]>, Arc<[u8]>)> {
+    let bytes: Arc<[u8]> = Arc::from(legacy.bytes.as_slice());
+    if legacy.version == crate::records::BiffVersion::Biff4 {
+        return Ok((Arc::clone(&bytes), bytes));
+    }
+    let mut ole = OleFile::open(
+        Cursor::new(&legacy.bytes[..]),
+        litchi_cfb::OleFileLimits::default(),
+    )?;
+    let name = if ole.exists(&["Workbook"]) {
+        "Workbook"
+    } else {
+        "Book"
+    };
+    let stream: Arc<[u8]> = Arc::from(ole.open_stream(&[name])?);
+    Ok((bytes, stream))
 }
 
 /// The `Book` stream of an Excel 5.0/95 workbook, or `None` when the

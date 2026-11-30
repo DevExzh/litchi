@@ -479,11 +479,23 @@ pub fn detect_format_from_reader_with_tail<R: Read + Seek, T: ZipTail>(
             return Some(FileFormat::Rtf);
         }
 
-        // An Excel 2.x-4.0 file is a bare BIFF record stream; its `BOF`
-        // fits the header.
+        // An Excel 2.x-4.0 file is a bare BIFF record stream: its `BOF` and
+        // the next record header fit in 24 bytes.
         #[cfg(feature = "xls")]
-        if litchi_xls::biff4::is_bare_stream(&header[..header_len]) {
-            return Some(FileFormat::Xls);
+        {
+            reader.seek(SeekFrom::Start(0)).ok()?;
+            let mut prefix = [0_u8; 24];
+            let mut filled = 0;
+            while filled < prefix.len() {
+                let read = reader.read(&mut prefix[filled..]).ok()?;
+                if read == 0 {
+                    break;
+                }
+                filled += read;
+            }
+            if litchi_xls::biff4::is_bare_stream(&prefix[..filled]) {
+                return Some(FileFormat::Xls);
+            }
         }
 
         #[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]

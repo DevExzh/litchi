@@ -1478,8 +1478,10 @@ fn read_only(file: &File) -> Option<Refusal> {
             refusal(
                 "File::export or File::convert_to(FileFormat::Xlsx)",
                 match version {
-                    litchi_xls::records::BiffVersion::Biff4 => "Excel 4.0 worksheets are read-only",
-                    _ => "Excel 5.0/95 workbooks are read-only",
+                    litchi_xls::records::BiffVersion::Biff4 => {
+                        "Excel 4.0 worksheets are read-only; they export to XLSX or XLSB only"
+                    },
+                    _ => "Excel 5.0/95 workbooks are read-only; they export to XLSX or XLSB only",
                 },
             )
         }),

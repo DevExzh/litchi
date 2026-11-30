@@ -156,13 +156,8 @@ impl File {
         #[cfg(feature = "xls")]
         if let Self::Xls(handle) = self
             && target == FileFormat::Xls
-            && let Some(version) = handle.legacy_version()
         {
-            return Err(litchi_xls::Error::ReadOnly {
-                version,
-                operation: "convert to XLS",
-            }
-            .into());
+            handle.refuse_read_only("converting to Xls")?;
         }
         // A Word 6.0/95 source converts to DOCX only: any other target would
         // re-serialize it as a DOC or another format the refusal does not

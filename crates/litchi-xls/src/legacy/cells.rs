@@ -16,13 +16,16 @@ pub(super) struct CellList {
     /// Whether the cells arrived ordered by row, then column, without
     /// repeats.
     ordered: bool,
+    /// The number of `XF` records known; zero while there are none.
+    pub(super) xf_count: usize,
 }
 
 impl CellList {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(xf_count: usize) -> Self {
         Self {
             cells: Vec::new(),
             ordered: true,
+            xf_count,
         }
     }
 
@@ -34,8 +37,26 @@ impl CellList {
             .map_err(|_error| Error::Allocation("reading legacy cells"))
     }
 
-    /// Store a cell whose room [`CellList::reserve`] charged.
-    pub(super) fn push(&mut self, row: u16, column: u16, xf: u16, value: Value, offset: usize) {
+    /// Store a cell whose room [`CellList::reserve`] charged. A value that is
+    /// not a finite number reads as blank ([`Class::NonFiniteNumber`]), and an
+    /// XF index past the table as the default cell format
+    /// ([`Class::XfReference`]).
+    pub(super) fn push(
+        &mut self,
+        reading: &mut Reading,
+        row: u16,
+        column: u16,
+        xf: u16,
+        mut value: Value,
+        offset: usize,
+    ) {
+        if let Value::Number(number) = value
+            && !number.is_finite()
+        {
+            reading.record(Class::NonFiniteNumber, offset, u32::from(row));
+            value = Value::Blank;
+        }
+        let xf = checked_xf(reading, xf, self.xf_count, offset);
         let (row, column) = (u32::from(row), u32::from(column));
         if let Some((last, _)) = self.cells.last()
             && (last.row, last.column) >= (row, column)
@@ -65,7 +86,7 @@ impl CellList {
         offset: usize,
     ) -> Result<()> {
         self.reserve(reading, 1)?;
-        self.push(row, column, xf, value, offset);
+        self.push(reading, row, column, xf, value, offset);
         Ok(())
     }
 
@@ -94,6 +115,18 @@ impl CellList {
         cells.extend(self.cells.into_iter().map(|(cell, _)| cell));
         Ok(cells)
     }
+}
+
+/// `xf`, or the default cell format (XF 15, or 0 in a table of 15 or fewer)
+/// when it is past a table of `count` XFs, recorded as
+/// [`Class::XfReference`] against the record at `offset`. Nothing is checked
+/// while no XF is known.
+pub(super) fn checked_xf(reading: &mut Reading, xf: u16, count: usize, offset: usize) -> u16 {
+    if count == 0 || usize::from(xf) < count {
+        return xf;
+    }
+    reading.record(Class::XfReference, offset, u32::from(xf));
+    if count > 15 { 15 } else { 0 }
 }
 
 /// A cell's position and XF index: the first six bytes of every cell

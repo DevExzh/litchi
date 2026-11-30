@@ -143,21 +143,31 @@ impl Xls {
     }
 
     /// Refuse an edit of a read-only Excel 4.0 or Excel 5.0/95 workbook.
-    fn refuse_read_only(&self) -> Result<()> {
-        match self.legacy_version() {
-            Some(version) => Err(litchi_xls::Error::ReadOnly {
-                version,
-                operation: "edit the workbook",
-            }
-            .into()),
-            None => Ok(()),
-        }
+    ///
+    /// The error names the version and `action` (such as "editing the
+    /// workbook") and suggests the conversion to XLSX.
+    pub(crate) fn refuse_read_only(&self, action: &str) -> Result<()> {
+        let Some(version) = self.legacy_version() else {
+            return Ok(());
+        };
+        let files = match version {
+            litchi_xls::records::BiffVersion::Biff4 => "Excel 4.0 worksheets",
+            _ => "Excel 5.0/95 workbooks",
+        };
+        Err(Error::new(
+            crate::Code::UnsupportedCapability,
+            format!("{files} are read-only: {action} is not supported"),
+        )
+        .with_format(FileFormat::Xls)
+        .with_suggestion(
+            "convert the workbook to XLSX with File::export or File::convert_to(FileFormat::Xlsx)",
+        ))
     }
 
     /// Admit a primary package edit under signature and source guards.
     pub(crate) fn admit_edit(&self) -> Result<()> {
         self.check_source()?;
-        self.refuse_read_only()?;
+        self.refuse_read_only("editing the workbook")?;
         if self.is_encrypted() {
             return Err(litchi_xls::package::Error::EncryptionPolicy.into());
         }
@@ -171,7 +181,7 @@ impl Xls {
     /// changed package is rejected by the publication fence.
     pub(crate) fn admit_edit_for_write(&self) -> Result<()> {
         self.check_source_for_write()?;
-        self.refuse_read_only()?;
+        self.refuse_read_only("editing the workbook")?;
         if self.is_encrypted() {
             return Err(litchi_xls::package::Error::EncryptionPolicy.into());
         }
@@ -401,6 +411,8 @@ impl Xls {
 
     pub(crate) fn write_to<W: std::io::Write>(&self, sink: &mut W) -> Result<()> {
         if self.signature() == Signature::RemovalAuthorized {
+            // Removing the signature rewrites the compound file.
+            self.refuse_read_only("removing the signature")?;
             let bytes = signature::unsign_compound_file(
                 self.owner().to_bytes()?,
                 litchi_sign::cfb::Format::Xls,
@@ -595,6 +607,7 @@ impl Xls {
             return Err(signature::refusal(FileFormat::Xls));
         }
         if self.0.signature() == Signature::RemovalAuthorized {
+            self.refuse_read_only("removing the signature")?;
             let bytes = self.owner().source_bytes()?;
             let bytes = signature::unsign_compound_file(bytes, litchi_sign::cfb::Format::Xls)?;
             return Ok(Package::from_bytes(&bytes)?);

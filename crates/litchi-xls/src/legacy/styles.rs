@@ -5,7 +5,6 @@ use std::collections::HashMap;
 
 use super::{Class, Reading, read_u16, reserve_one};
 use crate::error::{Error, Result};
-use crate::leniency::CellFormatDefect;
 use crate::records::BiffVersion;
 use crate::writer::book::{
     Alignment, Border, CellStyle, CellStyleKind, Color, Fill, Font, HAlign, Line, LineStyle,
@@ -13,12 +12,83 @@ use crate::writer::book::{
 };
 use litchi_core::RGBColor;
 
+/// What one number-format identifier costs the budget: its index entry.
+const FORMAT_INDEX_CHARGE: usize = 32;
+
+/// The highest built-in number-format identifier.
+const MAX_BUILT_IN_FORMAT_ID: u16 = 81;
+
+/// Whether a workbook may define a number format with `id`: the
+/// locale-dependent built-ins and the custom range ([MS-XLS] 2.4.126).
+fn is_permitted_format_id(id: u16) -> bool {
+    matches!(id, 5..=8 | 23..=26 | 41..=44 | 63..=66 | 164..=392)
+}
+
+/// The locale-independent built-in number formats ([MS-XLS] 2.4.126),
+/// written as Excel writes them.
+const BUILT_IN_FORMATS: [(u16, &str); 28] = [
+    (0, "General"),
+    (1, "0"),
+    (2, "0.00"),
+    (3, "#,##0"),
+    (4, "#,##0.00"),
+    (9, "0%"),
+    (10, "0.00%"),
+    (11, "0.00E+00"),
+    (12, "# ?/?"),
+    (13, "# ??/??"),
+    (14, "m/d/yy"),
+    (15, "d-mmm-yy"),
+    (16, "d-mmm"),
+    (17, "mmm-yy"),
+    (18, "h:mm AM/PM"),
+    (19, "h:mm:ss AM/PM"),
+    (20, "h:mm"),
+    (21, "h:mm:ss"),
+    (22, "m/d/yy h:mm"),
+    (37, "#,##0 ;(#,##0)"),
+    (38, "#,##0 ;[Red](#,##0)"),
+    (39, "#,##0.00;(#,##0.00)"),
+    (40, "#,##0.00;[Red](#,##0.00)"),
+    (45, "mm:ss"),
+    (46, "[h]:mm:ss"),
+    (47, "mmss.0"),
+    (48, "##0.0E+0"),
+    (49, "@"),
+];
+
+/// The built-in identifier of an Excel 4.0 format `code`, compared with
+/// its backslash escapes removed (Excel 4.0 writes `d\-mmm\-yy` for
+/// `d-mmm-yy`).
+fn built_in_format(code: &str) -> Option<u16> {
+    let mut plain = String::with_capacity(code.len());
+    let mut characters = code.chars();
+    while let Some(character) = characters.next() {
+        if character == '\\' {
+            if let Some(next) = characters.next() {
+                plain.push(next);
+            }
+        } else {
+            plain.push(character);
+        }
+    }
+    if plain.eq_ignore_ascii_case("General") {
+        return Some(0);
+    }
+    BUILT_IN_FORMATS
+        .iter()
+        .find(|(_, built_in)| *built_in == plain)
+        .map(|(id, _)| *id)
+}
+
 /// The first number-format identifier an Excel 4.0 format is given; Excel
 /// 4.0 numbers its formats by their order instead of by identifier.
 const EXCEL4_FIRST_FORMAT_ID: u16 = 164;
 
 /// One cell format as the stream stores it.
 struct RawXf {
+    /// The offset of the `XF` record.
+    offset: usize,
     font: u16,
     number_format: u16,
     style: bool,
@@ -39,9 +109,13 @@ pub(super) struct StyleTables {
     formats: Vec<(u16, String)>,
     /// For Excel 4.0, the identifier each format ordinal was given.
     excel4_format_ids: Vec<u16>,
+    /// For Excel 4.0, the custom identifiers given so far.
+    excel4_custom_formats: usize,
+    /// The position of each identifier in `formats`.
+    format_positions: HashMap<u16, usize>,
     xfs: Vec<RawXf>,
-    /// Named styles as `(XF index, kind)`.
-    named: Vec<(u16, CellStyleKind)>,
+    /// Named styles as `(XF index, kind, record offset)`.
+    named: Vec<(u16, CellStyleKind, usize)>,
     palette: Option<[RGBColor; 56]>,
 }
 
@@ -120,7 +194,12 @@ impl StyleTables {
                 0x22 => Underline::DoubleAccounting,
                 _ => Underline::None,
             };
-            font.family = family;
+            font.family = if family <= 5 {
+                family
+            } else {
+                reading.record(Class::FontFamily, offset, u32::from(family));
+                0
+            };
             font.charset = charset;
             14
         };
@@ -128,6 +207,9 @@ impl StyleTables {
             reading.malformed(kind, offset);
             return Ok(());
         };
+        if name.is_empty() {
+            reading.record(Class::FontName, offset, 0);
+        }
         font.name = name;
         reserve_one(&mut reading.budget, &mut self.fonts, "reading legacy fonts")?;
         self.fonts.push(font);
@@ -142,11 +224,15 @@ impl StyleTables {
             return Ok(());
         };
         let identifier = if reading.version == BiffVersion::Biff4 {
-            let identifier = if code.eq_ignore_ascii_case("General") {
-                0
-            } else {
-                let ordinal = u16::try_from(self.excel4_format_ids.len()).unwrap_or(u16::MAX);
-                EXCEL4_FIRST_FORMAT_ID.saturating_add(ordinal)
+            // A code that is a built-in format keeps the built-in
+            // identifier; any other gets a custom one.
+            let identifier = match built_in_format(&code) {
+                Some(identifier) => identifier,
+                None => {
+                    let ordinal = u16::try_from(self.excel4_custom_formats).unwrap_or(u16::MAX);
+                    self.excel4_custom_formats += 1;
+                    EXCEL4_FIRST_FORMAT_ID.saturating_add(ordinal)
+                },
             };
             reserve_one(
                 &mut reading.budget,
@@ -154,7 +240,7 @@ impl StyleTables {
                 "reading legacy number formats",
             )?;
             self.excel4_format_ids.push(identifier);
-            if identifier == 0 {
+            if identifier < EXCEL4_FIRST_FORMAT_ID {
                 return Ok(());
             }
             identifier
@@ -163,14 +249,25 @@ impl StyleTables {
                 reading.malformed(0x041E, offset);
                 return Ok(());
             };
+            let repeated = self.format_positions.get(&identifier).copied();
+            if !is_permitted_format_id(identifier) || repeated.is_some() {
+                reading.record(Class::FormatIdentifier, offset, u32::from(identifier));
+            }
+            if let Some(index) = repeated {
+                // The later record is kept, as Excel keeps it.
+                reading.budget.charge(code.len())?;
+                self.formats[index].1 = code;
+                return Ok(());
+            }
             identifier
         };
-        reading.budget.charge(code.len())?;
+        reading.budget.charge(code.len() + FORMAT_INDEX_CHARGE)?;
         reserve_one(
             &mut reading.budget,
             &mut self.formats,
             "reading legacy number formats",
         )?;
+        self.format_positions.insert(identifier, self.formats.len());
         self.formats.push((identifier, code));
         Ok(())
     }
@@ -179,9 +276,14 @@ impl StyleTables {
     /// bytes).
     fn xf(&mut self, reading: &mut Reading, data: &[u8], offset: usize) -> Result<()> {
         let xf = if reading.version == BiffVersion::Biff4 {
-            biff4_xf(data, &self.excel4_format_ids)
+            // A clear used-attribute bit (bits 2-7 of byte 5) on a cell XF
+            // takes that attribute from the parent style, which is not read.
+            if data.len() == 12 && data[2] & 0x04 == 0 && data[5] >> 2 != 0x3F {
+                reading.note(Class::UsedAttributeFlags, offset)?;
+            }
+            biff4_xf(data, &self.excel4_format_ids, offset)
         } else {
-            biff5_xf(data)
+            biff5_xf(data, offset)
         };
         match xf {
             Some(xf) => {
@@ -233,7 +335,7 @@ impl StyleTables {
             &mut self.named,
             "reading legacy styles",
         )?;
-        self.named.push((xf, kind));
+        self.named.push((xf, kind, offset));
         Ok(())
     }
 
@@ -281,6 +383,7 @@ impl StyleTables {
             return Ok(styles);
         }
         let font_count = styles.fonts.len();
+        let format_ids = &self.format_positions;
         let mut style_slot = Vec::new();
         style_slot
             .try_reserve_exact(self.xfs.len())
@@ -316,12 +419,22 @@ impl StyleTables {
             let font = if font < font_count {
                 u32::try_from(font).unwrap_or(0)
             } else {
-                reading.report_mut().record(
-                    CellFormatDefect::FontReference,
-                    u32::try_from(index).unwrap_or(u32::MAX),
-                    u32::from(raw.font),
+                reading.record(Class::FontReference, raw.offset, u32::from(raw.font));
+                0
+            };
+            // A format that is neither built in nor defined renders as
+            // General.
+            let number_format = if raw.number_format > MAX_BUILT_IN_FORMAT_ID
+                && !format_ids.contains_key(&raw.number_format)
+            {
+                reading.record(
+                    Class::NumberFormatReference,
+                    raw.offset,
+                    u32::from(raw.number_format),
                 );
                 0
+            } else {
+                raw.number_format
             };
             let fill = intern(&mut fills, &mut styles.fills, raw.fill);
             let border = intern(&mut borders, &mut styles.borders, raw.border);
@@ -330,7 +443,7 @@ impl StyleTables {
                 own_slot.or_else(|| style_slot.get(usize::from(raw.parent)).copied().flatten());
             let xf = Xf {
                 font,
-                number_format: raw.number_format,
+                number_format,
                 fill,
                 border,
                 alignment: raw.alignment,
@@ -360,10 +473,10 @@ impl StyleTables {
             styles.borders.push(Border::default());
         }
         styles.cell_styles.clear();
-        for (xf, kind) in self.named {
+        for (xf, kind, offset) in self.named {
             match style_slot.get(usize::from(xf)).copied().flatten() {
                 Some(slot) => styles.cell_styles.push(CellStyle { xf: slot, kind }),
-                None => reading.record(Class::MalformedRecord, 0, 0x0293),
+                None => reading.record(Class::MalformedRecord, offset, 0x0293),
             }
         }
         Ok(styles)
@@ -524,7 +637,7 @@ fn xf_flags(flags: u16) -> (bool, bool, bool, bool, u16) {
 
 /// An Excel 5.0/95 XF: `ifnt`, `ifmt`, flags, alignment, orientation, then
 /// the fill and bottom border (32 bits) and the other borders (32 bits).
-fn biff5_xf(data: &[u8]) -> Option<RawXf> {
+fn biff5_xf(data: &[u8], offset: usize) -> Option<RawXf> {
     if data.len() != 16 {
         return None;
     }
@@ -535,6 +648,7 @@ fn biff5_xf(data: &[u8]) -> Option<RawXf> {
     let fill_bottom = u32::from_le_bytes([data[8], data[9], data[10], data[11]]);
     let sides = u32::from_le_bytes([data[12], data[13], data[14], data[15]]);
     Some(RawXf {
+        offset,
         font,
         number_format,
         style,
@@ -567,7 +681,7 @@ fn biff5_xf(data: &[u8]) -> Option<RawXf> {
 /// An Excel 4.0 XF: one-byte `ifnt` and format ordinal, flags, alignment
 /// with orientation, the used-attribute bits, the fill (16 bits) and one
 /// byte per border (top, left, bottom, right).
-fn biff4_xf(data: &[u8], format_ids: &[u16]) -> Option<RawXf> {
+fn biff4_xf(data: &[u8], format_ids: &[u16], offset: usize) -> Option<RawXf> {
     if data.len() != 12 {
         return None;
     }
@@ -577,6 +691,7 @@ fn biff4_xf(data: &[u8], format_ids: &[u16]) -> Option<RawXf> {
     let fill_bits = u32::from(read_u16(data, 6)?);
     let side = |byte: u8| line(u32::from(byte & 0x07), biff4_color(u32::from(byte >> 3)));
     Some(RawXf {
+        offset,
         font: u16::from(data[0]),
         number_format,
         style,

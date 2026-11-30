@@ -260,6 +260,14 @@ pub struct Written {
 /// written workbook cannot be reopened; content beyond the BIFF8 limits is
 /// reported as [`crate::writer::book::Finding`]s instead.
 pub fn write(book: &Book) -> Result<Written, WriteError> {
+    write_with_options(book, crate::OpenOptions::default())
+}
+
+/// [`write`], reopening the written workbook under `options`.
+pub(crate) fn write_with_options(
+    book: &Book,
+    options: crate::OpenOptions<'_>,
+) -> Result<Written, WriteError> {
     let mut writer = Writer::new(book);
     let features = writer.features();
     let stream = writer.workbook_stream();
@@ -280,7 +288,8 @@ pub fn write(book: &Book) -> Result<Written, WriteError> {
     }
     let mut output = std::io::Cursor::new(Vec::new());
     ole.write_to(&mut output).map_err(WriteError::Container)?;
-    let package = Package::from_bytes(&output.into_inner()).map_err(WriteError::Reopen)?;
+    let package =
+        Package::from_owned_bytes(output.into_inner(), options).map_err(WriteError::Reopen)?;
     let package = writer.apply_features(package, features)?;
     Ok(Written {
         package,

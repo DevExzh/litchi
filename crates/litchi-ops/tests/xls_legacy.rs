@@ -221,3 +221,88 @@ fn read_only_capability_follow_ups_name_each_formats_conversion() {
         }
     }
 }
+
+/// The refusal text names the version and what was refused, at the top
+/// level of the error.
+#[test]
+fn legacy_refusals_name_the_version_and_the_refused_action() {
+    let file = open(fixture("600796.xls")).unwrap();
+    let error = file
+        .set(
+            "/metadata",
+            props! { litchi_ops::Key::wire("title") => "changed" },
+        )
+        .unwrap_err();
+    let text = error.to_string();
+    assert!(text.contains("Excel 5.0/95"), "{text}");
+    assert!(text.contains("document properties"), "{text}");
+    assert!(!text.contains("editing the workbook"), "{text}");
+    let text = file
+        .set(
+            "/sheet[1]/A1",
+            props! { litchi_ops::Key::wire("value") => "changed" },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(
+        text.contains("Excel 5.0/95") && text.contains("editing the workbook"),
+        "{text}"
+    );
+}
+
+/// Removing the signature of a signed Excel 5.0/95 workbook would rewrite
+/// it, so its publication is refused as read-only; the signed file itself
+/// still saves its exact bytes.
+#[test]
+fn a_signed_legacy_workbook_refuses_signature_removal() {
+    let original = std::fs::read(fixture("600796.xls")).unwrap();
+    let book = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(original.as_slice()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap()
+    .open_stream(&["Book"])
+    .unwrap();
+    let mut ole = litchi_cfb::writer::OleWriter::new();
+    ole.create_stream_owned(&["Book"], book).unwrap();
+    ole.create_stream_owned(&["_xmlsignatures"], vec![0; 16])
+        .unwrap();
+    let mut signed = std::io::Cursor::new(Vec::new());
+    ole.write_to(&mut signed).unwrap();
+    let signed = signed.into_inner();
+    let file = open_bytes(signed.clone()).unwrap();
+    let litchi_ops::File::Signed(handle) = file else {
+        panic!("a signed workbook");
+    };
+    assert_eq!(handle.file().to_bytes().unwrap(), signed);
+    let unsigned = handle.unsign();
+    let error = unsigned.to_bytes().unwrap_err();
+    assert_read_only(&error, "Excel 5.0/95");
+    assert!(error.message().contains("signature"), "{error}");
+}
+
+/// The Excel 5.0/95 "sheet displayed" flag does not become page-break
+/// preview in the XLSX conversion.
+#[cfg(feature = "conversion")]
+#[test]
+fn legacy_conversion_keeps_the_normal_view() {
+    use std::io::Read as _;
+    let converted = open(fixture("600796.xls"))
+        .unwrap()
+        .convert_to(FileFormat::Xlsx)
+        .unwrap();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(converted.output)).unwrap();
+    let mut sheets = 0;
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).unwrap();
+        let name = entry.name().unwrap().to_string();
+        if !name.starts_with("xl/worksheets/sheet") {
+            continue;
+        }
+        let mut xml = String::new();
+        entry.read_to_string(&mut xml).unwrap();
+        assert!(!xml.contains("pageBreakPreview"), "{name}");
+        sheets += 1;
+    }
+    assert!(sheets > 0);
+}

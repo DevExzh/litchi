@@ -108,11 +108,11 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
     let mut tables = StyleTables::default();
     let mut globals = Globals::default();
     let mut catalog: Vec<Boundsheet> = Vec::new();
-    loop {
+    let globals_end = loop {
         let record = next_record(&mut records, "Book stream globals EOF")?;
         let (kind, data, offset) = (record.kind().get(), record.payload(), record.offset());
         match kind {
-            EOF => break,
+            EOF => break offset + record.encoded().len(),
             FILEPASS => return Err(encrypted(reading.version)),
             0x0085 => match boundsheet(reading, data, offset)? {
                 Some(entry) => {
@@ -127,13 +127,14 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
             },
             0x0012 => globals.structure_protected = read_u16(data, 0).is_some_and(|flag| flag != 0),
             0x0013 => globals.password = read_u16(data, 0).filter(|hash| *hash != 0),
-            0x0018 => reading.note(Class::DefinedNames, offset),
+            0x0018 => reading.note(Class::DefinedNames, offset)?,
             _ if globals.record(reading, kind, data, offset) => {},
             _ if tables.record(reading, kind, data, offset)? => {},
             _ if is_structural(kind) => {},
-            _ => reading.note_record(kind, offset),
+            _ => reading.note_record(kind, offset)?,
         }
-    }
+    };
+    reading.budget.charge(globals_end)?;
     reading.end_substream();
     let mut book = Book::default();
     let mut names = SheetNames::default();
@@ -141,9 +142,16 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
     lowered_index
         .try_reserve_exact(catalog.len())
         .map_err(|_error| Error::Allocation("reading the sheet catalog"))?;
+    let mut substreams = Substreams::new(reading, &catalog, globals_end, stream.len())?;
     for entry in catalog {
         let sheet = match entry.sheet_type {
-            0 => worksheet_at(reading, stream, &entry)?,
+            0 => match substreams.claim(entry.position) {
+                Ok(end) => worksheet_at(reading, &stream[..end], &entry, tables.xf_count())?,
+                Err(reason) => {
+                    reading.record(Class::SheetPosition, entry.offset, reason);
+                    None
+                },
+            },
             other => {
                 reading.record(Class::SheetContent, entry.offset, u32::from(other));
                 None
@@ -156,16 +164,150 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
             book.sheets.push(sheet);
         }
     }
+    unlisted_substreams(reading, stream, globals_end, &substreams);
     let tab = |index: usize| lowered_index.get(index).copied().flatten().unwrap_or(0);
     book.active_sheet = tab(globals.active_tab);
     book.first_visible_sheet = tab(globals.first_tab);
     finish_book(reading, book, tables, &globals)
 }
 
-/// The sheet names given so far, by their caseless identity.
+/// Why a `BOUNDSHEET` position is not read, the observed value of its
+/// [`Class::SheetPosition`] entry.
+const POSITION_OUTSIDE: u32 = 0;
+const POSITION_IN_GLOBALS: u32 = 1;
+const POSITION_REPEATED: u32 = 2;
+const POSITION_UNTERMINATED: u32 = 3;
+
+/// The worksheet positions of the sheet catalog, each read at most once.
+///
+/// A worksheet starting at a position is read up to the next listed
+/// position (or the end of the stream), so the substreams read never
+/// overlap and the whole stream is read at most once.
+struct Substreams {
+    /// The distinct listed positions past the globals, ascending.
+    starts: Vec<usize>,
+    /// Whether the substream at each start was read.
+    read: Vec<bool>,
+    globals_end: usize,
+    stream_len: usize,
+}
+
+impl Substreams {
+    fn new(
+        reading: &mut Reading,
+        catalog: &[Boundsheet],
+        globals_end: usize,
+        stream_len: usize,
+    ) -> Result<Self> {
+        reading
+            .budget
+            .charge(catalog.len().saturating_mul(size_of::<usize>() + 1))?;
+        let mut starts = Vec::new();
+        starts
+            .try_reserve_exact(catalog.len())
+            .map_err(|_error| Error::Allocation("reading the sheet catalog"))?;
+        starts.extend(
+            catalog
+                .iter()
+                .map(|entry| entry.position)
+                .filter(|position| (globals_end..stream_len).contains(position)),
+        );
+        starts.sort_unstable();
+        starts.dedup();
+        let mut read = Vec::new();
+        read.try_reserve_exact(starts.len())
+            .map_err(|_error| Error::Allocation("reading the sheet catalog"))?;
+        read.resize(starts.len(), false);
+        Ok(Self {
+            starts,
+            read,
+            globals_end,
+            stream_len,
+        })
+    }
+
+    /// The end of the window the substream at `position` is read in, or
+    /// why it is not read.
+    fn claim(&mut self, position: usize) -> std::result::Result<usize, u32> {
+        if position < self.globals_end {
+            return Err(POSITION_IN_GLOBALS);
+        }
+        let index = self
+            .starts
+            .binary_search(&position)
+            .map_err(|_| POSITION_OUTSIDE)?;
+        if std::mem::replace(&mut self.read[index], true) {
+            return Err(POSITION_REPEATED);
+        }
+        Ok(self
+            .starts
+            .get(index + 1)
+            .copied()
+            .unwrap_or(self.stream_len))
+    }
+
+    fn was_read(&self, position: usize) -> bool {
+        self.starts
+            .binary_search(&position)
+            .is_ok_and(|index| self.read[index])
+    }
+}
+
+/// Record the top-level substreams after the globals that no read
+/// `BOUNDSHEET` entry points at ([`Class::UnlistedSubstream`]), and the
+/// bytes after the last one ([`Class::TrailingData`]), in one linear pass.
+fn unlisted_substreams(
+    reading: &mut Reading,
+    stream: &[u8],
+    globals_end: usize,
+    substreams: &Substreams,
+) {
+    let Some(rest) = stream.get(globals_end..) else {
+        return;
+    };
+    let Ok(records) = records(rest) else {
+        return;
+    };
+    let mut depth = 0_usize;
+    let mut end = globals_end;
+    for record in records {
+        let Ok(record) = record else {
+            break;
+        };
+        let offset = globals_end + record.offset();
+        match record.kind().get() {
+            BOF_BIFF5 | BOF_BIFF4 | BOF_BIFF3 | BOF_BIFF2 => {
+                if depth == 0 && !substreams.was_read(offset) {
+                    let dt = read_u16(record.payload(), 2).unwrap_or(0);
+                    reading.record(Class::UnlistedSubstream, offset, u32::from(dt));
+                }
+                depth += 1;
+            },
+            EOF if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    end = offset + record.encoded().len();
+                }
+            },
+            _ if depth == 0 => break,
+            _ => {},
+        }
+    }
+    if end < stream.len() {
+        reading.record(
+            Class::TrailingData,
+            end,
+            u32::try_from(stream.len() - end).unwrap_or(u32::MAX),
+        );
+    }
+}
+
+/// The sheet names given so far, by their caseless identity, and the next
+/// suffix to try for each repeated base name.
 #[derive(Default)]
 struct SheetNames {
     keys: std::collections::HashSet<String>,
+    suffixes: std::collections::HashMap<String, usize>,
 }
 
 impl SheetNames {
@@ -191,19 +333,46 @@ impl SheetNames {
             base = "Sheet".to_owned();
         }
         let mut candidate = truncate(&base, units);
-        let mut ordinal = 1_usize;
-        while self.keys.contains(&crate::sheet_name::key(&candidate)) {
-            ordinal += 1;
-            let suffix = format!(" ({ordinal})");
-            let room = units.saturating_sub(suffix.encode_utf16().count());
-            candidate = format!("{}{suffix}", truncate(&base, room));
+        let base_key = crate::sheet_name::key(&candidate);
+        if self.keys.contains(&base_key) {
+            // Each base name keeps its next suffix, so every suffix is
+            // tried at most once per base name and the names are given in
+            // linear time.
+            let ordinal = self.suffixes.entry(base_key).or_insert(1);
+            loop {
+                *ordinal += 1;
+                let suffix = format!(" ({ordinal})");
+                let room = units.saturating_sub(suffix.encode_utf16().count());
+                candidate = format!("{}{suffix}", truncate(&base, room));
+                if !self.keys.contains(&crate::sheet_name::key(&candidate)) {
+                    break;
+                }
+            }
         }
         if candidate != name {
-            reading.record(Class::SheetName, offset, 1);
+            reading.record(Class::SheetName, offset, sheet_name_fault(name));
         }
-        reading.budget.charge(candidate.len().saturating_mul(2))?;
+        reading
+            .budget
+            .charge(candidate.len().saturating_mul(4).saturating_add(64))?;
         self.keys.insert(crate::sheet_name::key(&candidate));
         Ok(candidate)
+    }
+}
+
+/// What a repaired sheet name had wrong, the observed value of its
+/// [`Class::SheetName`] entry: the first forbidden character, 0x27 for an
+/// edge apostrophe, zero for an empty name, and the number of UTF-16 code
+/// units of a repeated name.
+fn sheet_name_fault(name: &str) -> u32 {
+    match crate::records::sheet_name_fault(name) {
+        Some(crate::records::SheetNameFault::ForbiddenCharacter(character)) => u32::from(character),
+        Some(crate::records::SheetNameFault::EdgeApostrophe) => 0x27,
+        Some(crate::records::SheetNameFault::Empty) => 0,
+        Some(crate::records::SheetNameFault::TooLong { utf16_units }) => {
+            u32::try_from(utf16_units).unwrap_or(u32::MAX)
+        },
+        None => u32::try_from(name.encode_utf16().count()).unwrap_or(u32::MAX),
     }
 }
 
@@ -220,7 +389,12 @@ fn truncate(text: &str, units: usize) -> String {
 
 /// The worksheet a `BOUNDSHEET` entry points at, or `None` (recorded) when
 /// it points elsewhere or at a sheet this reader does not read.
-fn worksheet_at(reading: &mut Reading, stream: &[u8], entry: &Boundsheet) -> Result<Option<Sheet>> {
+fn worksheet_at(
+    reading: &mut Reading,
+    stream: &[u8],
+    entry: &Boundsheet,
+    xf_count: usize,
+) -> Result<Option<Sheet>> {
     let bof = stream
         .get(entry.position..)
         .filter(|rest| rest.len() >= 8)
@@ -244,14 +418,26 @@ fn worksheet_at(reading: &mut Reading, stream: &[u8], entry: &Boundsheet) -> Res
     let mut sheet = Sheet::new(entry.name.clone());
     sheet.visibility = entry.visibility;
     let mut globals = Globals::default();
-    let read = read_worksheet(
+    let window = &stream[entry.position..];
+    reading.budget.charge(window.len())?;
+    let read = match read_worksheet(
         reading,
-        &stream[entry.position..],
+        window,
         entry.position,
         &mut sheet,
         None,
         &mut globals,
-    )?;
+        xf_count,
+    ) {
+        Ok(read) => read,
+        // The substream does not end before the next listed one.
+        Err(Error::Eof(_)) => {
+            reading.end_substream();
+            reading.record(Class::SheetPosition, entry.offset, POSITION_UNTERMINATED);
+            return Ok(None);
+        },
+        Err(error) => return Err(error),
+    };
     if read.dialog {
         reading.record(Class::SheetContent, entry.offset, 0);
         return Ok(None);
@@ -294,6 +480,7 @@ pub(super) fn read_single_worksheet(reading: &mut Reading, stream: &[u8]) -> Res
     let mut tables = StyleTables::default();
     let mut globals = Globals::default();
     let mut sheet = Sheet::new("Sheet1");
+    reading.budget.charge(stream.len())?;
     let read = read_worksheet(
         reading,
         stream,
@@ -301,6 +488,7 @@ pub(super) fn read_single_worksheet(reading: &mut Reading, stream: &[u8]) -> Res
         &mut sheet,
         Some(&mut tables),
         &mut globals,
+        0,
     )?;
     if read.end < stream.len() {
         reading.record(
@@ -328,34 +516,9 @@ fn finish_book(
     book.palette = tables.custom_palette();
     let xf_count = tables.xf_count();
     book.styles = tables.finish(reading)?;
-    if xf_count > 0 {
-        // A cell, row or column format outside the XF table falls back to
-        // the default cell format, as Excel renders it.
-        let fallback = if xf_count > 15 { 15 } else { 0 };
-        let mut check = |xf: &mut u32| {
-            if usize::try_from(*xf).is_ok_and(|index| index >= xf_count) {
-                reading
-                    .report_mut()
-                    .record(crate::leniency::CellFormatDefect::XfReference, 0, *xf);
-                *xf = fallback;
-            }
-        };
-        for sheet in &mut book.sheets {
-            for cell in &mut sheet.cells {
-                check(&mut cell.xf);
-            }
-            for row in sheet.rows.values_mut() {
-                if let Some(xf) = &mut row.xf {
-                    check(xf);
-                }
-            }
-            for column in &mut sheet.columns {
-                if let Some(xf) = &mut column.xf {
-                    check(xf);
-                }
-            }
-        }
-    } else {
+    // Without any XF record every cell, row and column uses the default
+    // format; references past a known table were repaired while reading.
+    if xf_count == 0 {
         for sheet in &mut book.sheets {
             for cell in &mut sheet.cells {
                 cell.xf = 0;
@@ -396,7 +559,18 @@ struct PageState {
     header_footer_margins: Option<(f64, f64)>,
     frozen: bool,
     pane: Option<(u16, u16, u16, u16, u8)>,
-    selections: Vec<(u8, (u32, u32), Vec<Range>)>,
+    selections: Vec<Selection>,
+    /// A `SETUP` record was read.
+    setup: bool,
+}
+
+/// One `SELECTION` record.
+struct Selection {
+    pane: u8,
+    active_cell: (u32, u32),
+    active_range: usize,
+    ranges: Vec<Range>,
+    offset: usize,
 }
 
 /// Read one worksheet substream (starting at its `BOF`) of `stream`, whose
@@ -413,6 +587,7 @@ fn read_worksheet(
     sheet: &mut Sheet,
     mut tables: Option<&mut StyleTables>,
     globals: &mut Globals,
+    xf_count: usize,
 ) -> Result<WorksheetRead> {
     let mut records = records(stream)?;
     let bof = next_record(&mut records, "worksheet BOF")?;
@@ -427,7 +602,7 @@ fn read_worksheet(
             found: bof.kind().get(),
         });
     }
-    let mut cells = CellList::new();
+    let mut cells = CellList::new(xf_count);
     let mut pending_formula: Option<(u16, u16, u16, usize)> = None;
     let mut pending_note: Option<PendingNote> = None;
     let mut page = PageState::default();
@@ -475,7 +650,7 @@ fn read_worksheet(
             EOF => break record.offset() + record.encoded().len(),
             FILEPASS => return Err(encrypted(reading.version)),
             BOF_BIFF5 | BOF_BIFF4 | BOF_BIFF3 | BOF_BIFF2 => {
-                reading.note(Class::EmbeddedChart, offset);
+                reading.note(Class::EmbeddedChart, offset)?;
                 skip_substream(&mut records)?;
             },
             0x0201 => match cells::position(data) {
@@ -520,7 +695,7 @@ fn read_worksheet(
                 match (cells::position(data), text) {
                     (Some((row, column, xf)), Some(text)) => {
                         if kind == 0x00D6 {
-                            reading.note(Class::RichTextRuns, offset);
+                            reading.note(Class::RichTextRuns, offset)?;
                         }
                         cells.add(reading, row, column, xf, cells::text(text), offset)?;
                     },
@@ -529,7 +704,7 @@ fn read_worksheet(
             },
             0x00BD | 0x00BE => packed_cells(reading, &mut cells, kind, data, offset)?,
             0x0006 | 0x0406 => {
-                reading.note(Class::FormulaText, base);
+                reading.note(Class::FormulaText, base)?;
                 match (cells::position(data), cells::formula_result(data)) {
                     (Some((row, column, xf)), Some(Some(value))) => {
                         cells.add(reading, row, column, xf, value, offset)?;
@@ -543,16 +718,24 @@ fn read_worksheet(
             // A STRING without a formula before it, and the array, shared
             // and table formulas whose cells keep their cached results.
             0x0207 => reading.malformed(kind, offset),
-            0x0221 | 0x04BC | 0x0236 => reading.note(Class::FormulaText, base),
+            0x0221 | 0x04BC | 0x0236 => reading.note(Class::FormulaText, base)?,
             0x0208 => match row_info(data) {
-                Some((row, info)) => {
+                Some((row, mut info)) => {
+                    info.xf = info.xf.map(|xf| {
+                        let xf = u16::try_from(xf).unwrap_or(u16::MAX);
+                        u32::from(cells::checked_xf(reading, xf, cells.xf_count, offset))
+                    });
                     reading.budget.charge(2 * size_of::<RowInfo>() + 16)?;
                     sheet.rows.insert(u32::from(row), info);
                 },
                 None => reading.malformed(kind, offset),
             },
             0x007D => match column_info(data) {
-                Some(info) => {
+                Some(mut info) => {
+                    info.xf = info.xf.map(|xf| {
+                        let xf = u16::try_from(xf).unwrap_or(u16::MAX);
+                        u32::from(cells::checked_xf(reading, xf, cells.xf_count, offset))
+                    });
                     reserve_one(
                         &mut reading.budget,
                         &mut sheet.columns,
@@ -586,7 +769,18 @@ fn read_worksheet(
                     view.zeros = flags & 0x0010 != 0;
                     view.right_to_left = flags & 0x0040 != 0;
                     view.selected = flags & 0x0200 != 0;
-                    view.page_layout_break = flags & 0x0400 != 0;
+                    // 0x0400 says the sheet is the one displayed, which the
+                    // active tab carries; the page-break preview flag
+                    // (0x0800) is later than these formats.
+                    // Outline symbols (0x0080) shown, the default gridline
+                    // colour (0x0020) and a frozen pane without a split
+                    // (0x0100) are what the model writes.
+                    if flags & 0x0080 == 0
+                        || flags & 0x0020 == 0
+                        || (flags & 0x0008 != 0 && flags & 0x0100 == 0)
+                    {
+                        reading.record(Class::ViewFlags, offset, u32::from(flags));
+                    }
                     view.top_row = u32::from(read_u16(data, 2).unwrap_or(0));
                     view.left_column = u32::from(read_u16(data, 4).unwrap_or(0));
                 },
@@ -618,6 +812,14 @@ fn read_worksheet(
             0x00DD => sheet.protection.scenarios = read_u16(data, 0).is_some_and(|flag| flag != 0),
             0x0081 => match read_u16(data, 0) {
                 Some(flags) => {
+                    // Automatic page breaks shown (0x0001) and outline
+                    // symbols shown (0x0400), without applied outline styles
+                    // (0x0020), window synchronisation (0x3000) or the
+                    // alternate expression and formula entry (0xC000), are
+                    // what the model writes.
+                    if flags & 0x0001 == 0 || flags & 0x0400 == 0 || flags & 0xF020 != 0 {
+                        reading.record(Class::ViewFlags, offset, u32::from(flags));
+                    }
                     dialog = flags & 0x0010 != 0;
                     sheet.outline_below = flags & 0x0040 != 0;
                     sheet.outline_right = flags & 0x0080 != 0;
@@ -662,15 +864,19 @@ fn read_worksheet(
             },
             0x00A1 => setup(reading, sheet, &mut page, data, offset),
             0x001A | 0x001B => breaks(reading, sheet, kind, data, offset)?,
-            0x0018 | 0x0218 => reading.note(Class::DefinedNames, offset),
-            _ if is_drawing(kind) => reading.note(Class::DrawingObjects, offset),
+            0x0018 | 0x0218 => reading.note(Class::DefinedNames, offset)?,
+            _ if is_drawing(kind) => reading.note(Class::DrawingObjects, offset)?,
             _ if globals.record(reading, kind, data, offset) => {},
             _ if match tables.as_deref_mut() {
-                Some(tables) => tables.record(reading, kind, data, offset)?,
+                Some(tables) => {
+                    let formatting = tables.record(reading, kind, data, offset)?;
+                    cells.xf_count = tables.xf_count();
+                    formatting
+                },
                 None => false,
             } => {},
             _ if is_structural(kind) => {},
-            _ => reading.note_record(kind, offset),
+            _ => reading.note_record(kind, offset)?,
         }
     };
     finish_note(reading, sheet, &mut pending_note)?;
@@ -688,7 +894,7 @@ fn read_worksheet(
     if let Some(width) = standard_width {
         sheet.default_column_width = Some(width);
     }
-    finish_page(reading, sheet, page, base);
+    finish_page(reading, sheet, page, base)?;
     sheet.cells = cells.finish(reading)?;
     reading.end_substream();
     Ok(WorksheetRead { end, dialog })
@@ -745,7 +951,7 @@ fn packed_cells(
             Value::Blank
         };
         let column = first.saturating_add(u16::try_from(index).unwrap_or(u16::MAX));
-        cells.push(row, column, xf, value, offset);
+        cells.push(reading, row, column, xf, value, offset);
     }
     Ok(())
 }
@@ -899,11 +1105,12 @@ fn selection(
         let pane = *data.first()?;
         let row = read_u16(data, 1)?;
         let column = read_u16(data, 3)?;
+        let active_range = usize::from(read_u16(data, 5)?);
         let count = usize::from(read_u16(data, 7)?);
         let refs = data.get(9..9 + count * 6)?;
-        Some((pane, row, column, count, refs))
+        Some((pane, row, column, active_range, count, refs))
     })();
-    let Some((pane, row, column, count, refs)) = parsed else {
+    let Some((pane, row, column, active_range, count, refs)) = parsed else {
         reading.malformed(0x001D, offset);
         return Ok(());
     };
@@ -927,8 +1134,13 @@ fn selection(
         &mut page.selections,
         "reading selections",
     )?;
-    page.selections
-        .push((pane, (u32::from(row), u32::from(column)), ranges));
+    page.selections.push(Selection {
+        pane,
+        active_cell: (u32::from(row), u32::from(column)),
+        active_range,
+        ranges,
+        offset,
+    });
     Ok(())
 }
 
@@ -951,6 +1163,23 @@ fn setup(
         reading.malformed(0x00A1, offset);
         return;
     };
+    page.setup = true;
+    let no_printer_settings = flags & 0x0004 != 0;
+    if !no_printer_settings && (118..=255).contains(&paper) {
+        // A printer driver's own paper identifier, kept as stored.
+        reading.record(Class::PaperSize, offset, u32::from(paper));
+    }
+    // Page order (0x0001), black-and-white (0x0008), draft (0x0010) and
+    // notes (0x0020) printing and a first page number (0x0080) are not in
+    // the model, nor are the resolution and copies the printer settings
+    // carry.
+    let printer_fields = !no_printer_settings
+        && (read_u16(data, 12).is_some_and(|resolution| resolution != 600)
+            || read_u16(data, 14).is_some_and(|resolution| resolution != 600)
+            || read_u16(data, 32).is_some_and(|copies| copies > 1));
+    if flags & 0x00B9 != 0 || printer_fields {
+        reading.record(Class::PageSetupFields, offset, u32::from(flags));
+    }
     let setup = &mut sheet.page_setup;
     setup.fit_width = Some(fit_width);
     setup.fit_height = Some(fit_height);
@@ -1001,17 +1230,32 @@ fn breaks(
     for entry in data[2..2 + count * 2].chunks_exact(2) {
         target.push(u32::from(u16::from_le_bytes([entry[0], entry[1]])));
     }
-    // Excel lists breaks in ascending order once each.
-    target.sort_unstable();
-    target.dedup();
     Ok(())
 }
 
 /// Apply the collected page and view state: margins, panes and the
 /// selection of the active pane. Selections of other panes are recorded as
 /// [`Class::CellSelection`].
-fn finish_page(reading: &mut Reading, sheet: &mut Sheet, page: PageState, base: usize) {
-    if page.margins.iter().any(Option::is_some) || page.header_footer_margins.is_some() {
+fn finish_page(
+    reading: &mut Reading,
+    sheet: &mut Sheet,
+    page: PageState,
+    base: usize,
+) -> Result<()> {
+    // Excel lists page breaks in ascending order once each.
+    for breaks in [
+        &mut sheet.page_setup.row_breaks,
+        &mut sheet.page_setup.column_breaks,
+    ] {
+        breaks.sort_unstable();
+        breaks.dedup();
+    }
+    // The model writes the printer settings with the margins, so a SETUP
+    // record gives margins (Excel's defaults where none are stored).
+    if page.setup
+        || page.margins.iter().any(Option::is_some)
+        || page.header_footer_margins.is_some()
+    {
         let [left, right, top, bottom] = [
             page.margins[0].unwrap_or(0.75),
             page.margins[1].unwrap_or(0.75),
@@ -1048,12 +1292,25 @@ fn finish_page(reading: &mut Reading, sheet: &mut Sheet, page: PageState, base: 
             });
         }
     }
-    for (pane, active_cell, ranges) in page.selections {
-        if pane == active_pane {
-            sheet.view.active_cell = Some(active_cell);
-            sheet.view.selection = ranges;
-        } else {
-            reading.note(Class::CellSelection, base);
+    for selection in page.selections {
+        if selection.pane != active_pane {
+            reading.note(Class::CellSelection, base)?;
+            continue;
         }
+        let (row, column) = selection.active_cell;
+        let inside = selection
+            .ranges
+            .get(selection.active_range)
+            .is_some_and(|range| range.contains(row, column));
+        if !inside {
+            reading.record(
+                Class::ActiveCell,
+                selection.offset,
+                (row & 0xFFFF) | (column & 0xFFFF) << 16,
+            );
+        }
+        sheet.view.active_cell = Some(selection.active_cell);
+        sheet.view.selection = selection.ranges;
     }
+    Ok(())
 }

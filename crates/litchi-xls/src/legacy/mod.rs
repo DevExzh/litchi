@@ -68,7 +68,8 @@ pub(crate) enum BareStream {
 }
 
 /// Classify bytes that begin with a pre-BIFF8 `BOF` record, or `None` when
-/// they do not begin with one.
+/// they do not begin with one. The `BOF` payload and the next record header
+/// must be within `bytes`; 24 bytes are enough to decide.
 pub(crate) fn classify_bare_stream(bytes: &[u8]) -> Option<BareStream> {
     let header = bytes.get(..8)?;
     let kind = u16::from_le_bytes([header[0], header[1]]);
@@ -80,6 +81,12 @@ pub(crate) fn classify_bare_stream(bytes: &[u8]) -> Option<BareStream> {
         _ => return None,
     };
     if !(4..=16).contains(&length) {
+        return None;
+    }
+    // The BOF payload fits, and a plausible record header follows it: every
+    // stream holds at least one more record (its EOF).
+    let next = bytes.get(4 + length..8 + length)?;
+    if usize::from(u16::from_le_bytes([next[2], next[3]])) > litchi_biff::MAX_RECORD_BYTES {
         return None;
     }
     let dt = u16::from_le_bytes([header[6], header[7]]);
@@ -121,71 +128,119 @@ pub(crate) struct LegacyOrigin {
 pub(crate) enum Class {
     FormulaText,
     MissingStringResult,
+    NonFiniteNumber,
     DefinedNames,
     EmbeddedChart,
     DrawingObjects,
     RichTextRuns,
     TextDecoding,
+    CodePage,
     CellSelection,
+    ActiveCell,
+    ViewFlags,
+    PageSetupFields,
+    PaperSize,
+    FontFamily,
+    FontName,
+    FontReference,
+    NumberFormatReference,
+    XfReference,
     OtherRecord,
     DuplicateCell,
     MalformedRecord,
     TrailingData,
     Biff8Limit,
+    UsedAttributeFlags,
+    FormatIdentifier,
     SheetContent,
     SheetPosition,
+    UnlistedSubstream,
     SheetName,
     VbaProject,
 }
 
 impl Class {
-    fn biff5(self) -> crate::biff5::Defect {
+    /// The Excel 5.0/95 defect, or `None` for the classes only an Excel 4.0
+    /// worksheet produces.
+    fn biff5(self) -> Option<crate::biff5::Defect> {
         use crate::biff5::Defect;
-        match self {
+        Some(match self {
             Self::FormulaText => Defect::FormulaText,
             Self::MissingStringResult => Defect::MissingStringResult,
+            Self::NonFiniteNumber => Defect::NonFiniteNumber,
             Self::DefinedNames => Defect::DefinedNames,
             Self::EmbeddedChart => Defect::EmbeddedChart,
             Self::DrawingObjects => Defect::DrawingObjects,
             Self::RichTextRuns => Defect::RichTextRuns,
             Self::TextDecoding => Defect::TextDecoding,
+            Self::CodePage => Defect::CodePage,
             Self::CellSelection => Defect::CellSelection,
+            Self::ActiveCell => Defect::ActiveCell,
+            Self::ViewFlags => Defect::ViewFlags,
+            Self::PageSetupFields => Defect::PageSetupFields,
+            Self::PaperSize => Defect::PaperSize,
+            Self::FontFamily => Defect::FontFamily,
+            Self::FontName => Defect::FontName,
+            Self::FontReference => Defect::FontReference,
+            Self::NumberFormatReference => Defect::NumberFormatReference,
+            Self::XfReference => Defect::XfReference,
             Self::OtherRecord => Defect::OtherRecord,
             Self::DuplicateCell => Defect::DuplicateCell,
             Self::MalformedRecord => Defect::MalformedRecord,
             Self::TrailingData => Defect::TrailingData,
             Self::Biff8Limit => Defect::Biff8Limit,
+            Self::FormatIdentifier => Defect::FormatIdentifier,
             Self::SheetContent => Defect::SheetContent,
             Self::SheetPosition => Defect::SheetPosition,
+            Self::UnlistedSubstream => Defect::UnlistedSubstream,
             Self::SheetName => Defect::SheetName,
             Self::VbaProject => Defect::VbaProject,
-        }
+            Self::UsedAttributeFlags => return None,
+        })
     }
 
     /// The Excel 4.0 defect, or `None` for the classes only a workbook
-    /// (sheet catalog, Visual Basic project) can produce.
+    /// (sheet catalog, Visual Basic project) produces.
     fn biff4(self) -> Option<crate::biff4::Defect> {
         use crate::biff4::Defect;
         Some(match self {
             Self::FormulaText => Defect::FormulaText,
             Self::MissingStringResult => Defect::MissingStringResult,
+            Self::NonFiniteNumber => Defect::NonFiniteNumber,
             Self::DefinedNames => Defect::DefinedNames,
             Self::EmbeddedChart => Defect::EmbeddedChart,
             Self::DrawingObjects => Defect::DrawingObjects,
             Self::RichTextRuns => Defect::RichTextRuns,
             Self::TextDecoding => Defect::TextDecoding,
+            Self::CodePage => Defect::CodePage,
             Self::CellSelection => Defect::CellSelection,
+            Self::ActiveCell => Defect::ActiveCell,
+            Self::ViewFlags => Defect::ViewFlags,
+            Self::PageSetupFields => Defect::PageSetupFields,
+            Self::PaperSize => Defect::PaperSize,
+            Self::FontFamily => Defect::FontFamily,
+            Self::FontName => Defect::FontName,
+            Self::FontReference => Defect::FontReference,
+            Self::NumberFormatReference => Defect::NumberFormatReference,
+            Self::XfReference => Defect::XfReference,
             Self::OtherRecord => Defect::OtherRecord,
             Self::DuplicateCell => Defect::DuplicateCell,
             Self::MalformedRecord => Defect::MalformedRecord,
             Self::TrailingData => Defect::TrailingData,
             Self::Biff8Limit => Defect::Biff8Limit,
-            Self::SheetContent | Self::SheetPosition | Self::SheetName | Self::VbaProject => {
-                return None;
-            },
+            Self::UsedAttributeFlags => Defect::UsedAttributeFlags,
+            Self::FormatIdentifier
+            | Self::SheetContent
+            | Self::SheetPosition
+            | Self::UnlistedSubstream
+            | Self::SheetName
+            | Self::VbaProject => return None,
         })
     }
 }
+
+/// What one tallied class costs the budget: its tree node.
+const TALLY_ENTRY_CHARGE: usize = 64;
 
 /// The stream-wide byte budget decoded content is charged against.
 pub(crate) struct Budget {
@@ -199,6 +254,11 @@ impl Budget {
             used: 0,
             maximum: u64::try_from(maximum).unwrap_or(u64::MAX),
         }
+    }
+
+    /// The bytes charged so far.
+    pub(crate) fn used(&self) -> u64 {
+        self.used
     }
 
     /// Charge `bytes` before they are allocated.
@@ -260,25 +320,31 @@ impl Reading {
             if let Some(defect) = class.biff4() {
                 self.report.record(defect, ordinal, observed);
             }
-        } else {
-            self.report.record(class.biff5(), ordinal, observed);
+        } else if let Some(defect) = class.biff5() {
+            self.report.record(defect, ordinal, observed);
         }
     }
 
     /// Record a class reported once per substream, with its count.
-    pub(crate) fn note(&mut self, class: Class, offset: usize) {
-        self.note_keyed(class, 0, offset);
+    pub(crate) fn note(&mut self, class: Class, offset: usize) -> Result<()> {
+        self.note_keyed(class, 0, offset)
     }
 
     /// Record a record type this reader does not interpret, once per
     /// substream and record type.
-    pub(crate) fn note_record(&mut self, kind: u16, offset: usize) {
-        self.note_keyed(Class::OtherRecord, kind, offset);
+    pub(crate) fn note_record(&mut self, kind: u16, offset: usize) -> Result<()> {
+        self.note_keyed(Class::OtherRecord, kind, offset)
     }
 
-    fn note_keyed(&mut self, class: Class, key: u16, offset: usize) {
-        let entry = self.tally.entry((class, key)).or_insert((offset, 0));
-        entry.1 = entry.1.saturating_add(1);
+    fn note_keyed(&mut self, class: Class, key: u16, offset: usize) -> Result<()> {
+        if let Some(entry) = self.tally.get_mut(&(class, key)) {
+            entry.1 = entry.1.saturating_add(1);
+            return Ok(());
+        }
+        // A new entry is one more tree node.
+        self.budget.charge(TALLY_ENTRY_CHARGE)?;
+        self.tally.insert((class, key), (offset, 1));
+        Ok(())
     }
 
     /// Flush the substream's tallied classes into the report.
@@ -298,10 +364,6 @@ impl Reading {
         self.record(Class::MalformedRecord, offset, u32::from(kind));
     }
 
-    pub(crate) fn report_mut(&mut self) -> &mut ToleranceReport {
-        &mut self.report
-    }
-
     /// Select the code page a `CODEPAGE` record names.
     pub(crate) fn set_codepage(&mut self, data: &[u8], offset: usize) {
         let Some(raw) = read_u16(data, 0) else {
@@ -318,11 +380,7 @@ impl Reading {
         match litchi_codepage::Mbcs::require(u32::from(codepage)) {
             Ok(page) => self.page = page,
             Err(_) => {
-                self.report.record(
-                    crate::leniency::EncodingDefect::UnsupportedCodePage,
-                    u32::try_from(offset).unwrap_or(u32::MAX),
-                    u32::from(raw),
-                );
+                self.record(Class::CodePage, offset, u32::from(raw));
                 self.page = litchi_codepage::Mbcs::WINDOWS_1252;
             },
         }
@@ -422,10 +480,14 @@ pub(crate) struct Lowered {
     pub(crate) book: Book,
     pub(crate) report: ToleranceReport,
     pub(crate) notes: Vec<Vec<crate::sheet_features::Note>>,
+    /// The bytes the read charged against the aggregate limit.
+    pub(crate) charged: u64,
 }
 
 impl Lowered {
-    fn new(mut book: Book, report: ToleranceReport) -> Self {
+    fn new(mut book: Book, reading: Reading) -> Self {
+        let charged = reading.budget.used();
+        let report = reading.into_report();
         let notes = book
             .sheets
             .iter_mut()
@@ -447,6 +509,7 @@ impl Lowered {
             book,
             report,
             notes,
+            charged,
         }
     }
 }
@@ -458,14 +521,41 @@ pub(crate) fn lower_biff5(stream: &[u8], max_bytes: usize, has_vba: bool) -> Res
     if has_vba {
         reading.record(Class::VbaProject, 0, 1);
     }
-    Ok(Lowered::new(book, reading.into_report()))
+    Ok(Lowered::new(book, reading))
 }
 
 /// Read an Excel 4.0 worksheet file.
 pub(crate) fn lower_biff4(bytes: &[u8], max_bytes: usize) -> Result<Lowered> {
     let mut reading = Reading::new(BiffVersion::Biff4, Budget::new(max_bytes));
     let book = sheet::read_single_worksheet(&mut reading, bytes)?;
-    Ok(Lowered::new(book, reading.into_report()))
+    Ok(Lowered::new(book, reading))
+}
+
+/// Append the repairs the BIFF8 reader made while reading the internal copy
+/// of a legacy file. The classes the translation validates against the
+/// original records (and records itself) are left out; any other entry
+/// cannot be located in the original file, so its ordinal and observed
+/// value are zeroed.
+pub(crate) fn absorb_copy_report(report: &mut ToleranceReport, copy: &ToleranceReport) {
+    use crate::leniency::{CellFormatDefect, Defect, FormattingDefect, WorksheetDefect};
+    for entry in copy.defects() {
+        let validated = matches!(
+            entry.defect(),
+            Defect::Worksheet(WorksheetDefect::SelectionActiveCell | WorksheetDefect::PaperSize)
+                | Defect::CellFormat(
+                    CellFormatDefect::NumberFormatReference
+                        | CellFormatDefect::FormatIdentifier
+                        | CellFormatDefect::FontReference
+                        | CellFormatDefect::XfReference
+                )
+                | Defect::Formatting(
+                    FormattingDefect::FontFamily | FormattingDefect::FontNameEmpty
+                )
+        );
+        if !validated {
+            report.record(entry.defect(), 0, 0);
+        }
+    }
 }
 
 /// Record the writer's decisions about content BIFF8 cannot hold, each as
