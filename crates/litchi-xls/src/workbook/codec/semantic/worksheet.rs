@@ -653,8 +653,16 @@ impl<R: Read + Seek> Reader<R> {
                     });
                 }
                 crate::web_pub::WEB_PUB_RECORD_TYPE => { // WebPub
-                    worksheet
-                        .add_web_publication(crate::web_pub::WebPub::parse(record.payload())?);
+                    let (publication, unpadded) =
+                        crate::web_pub::WebPub::parse_reporting(record.payload())?;
+                    if unpadded {
+                        tolerance.record(
+                            crate::leniency::WorkbookDefect::WebPubStringPadding,
+                            u32::try_from(record_position).unwrap_or(u32::MAX),
+                            0,
+                        );
+                    }
+                    worksheet.add_web_publication(publication);
                 }
                 crate::custom_view::USER_S_VIEW_BEGIN_RECORD_TYPE => { // UserSViewBegin
                     let begin =

@@ -477,3 +477,46 @@ fn patch_rejects_stale_source_without_mutating_it() {
     assert!(commit.patch().apply(&stale).is_err());
     assert_eq!(stale.finish(), stale_before);
 }
+
+/// A WebPub record without its string pads, as this crate wrote one before
+/// it emitted them: cb covers the whole tail and two unused3 bytes end it.
+fn unpadded_record() -> Vec<u8> {
+    let mut tail = Vec::new();
+    for text in ["ab.htm", "Div_12", ""] {
+        tail.extend_from_slice(&(text.len() as u16).to_le_bytes());
+        tail.push(0);
+        tail.extend_from_slice(text.as_bytes());
+    }
+    tail.extend_from_slice(&[0, 0]);
+    let mut payload = WebPubBuilder::new(0x01).build()[..28].to_vec();
+    payload[24..28].copy_from_slice(&(tail.len() as u32).to_le_bytes());
+    payload.extend_from_slice(&tail);
+    payload
+}
+
+#[test]
+fn reads_unpadded_strings_an_older_writer_emitted_and_reports_them() {
+    let (parsed, unpadded) = WebPub::parse_reporting(&unpadded_record()).unwrap();
+    assert!(unpadded);
+    assert_eq!(parsed.file_destination, "ab.htm");
+    assert_eq!(parsed.div_id, "Div_12");
+    assert_eq!(parsed.title, "");
+
+    // Records that need no pad, and padded ones, are not reported.
+    let mut builder = WebPubBuilder::new(0x01);
+    builder.file_destination = "ab.htm".to_string();
+    builder.div_id = "Div_12".to_string();
+    let (padded, unpadded) = WebPub::parse_reporting(&builder.build()).unwrap();
+    assert!(!unpadded);
+    assert_eq!(padded, parsed);
+
+    // An edit writes the unpadded record anew, with its pads.
+    let snapshot = Snapshot::parse(unpadded_record()).unwrap();
+    let mut transaction = snapshot.edit();
+    transaction.set_title("New").unwrap();
+    let commit = transaction.commit().unwrap();
+    let (edited, unpadded) = WebPub::parse_reporting(commit.package().bytes()).unwrap();
+    assert!(!unpadded);
+    assert_eq!(edited.title, "New");
+    assert_eq!(edited.div_id, "Div_12");
+}

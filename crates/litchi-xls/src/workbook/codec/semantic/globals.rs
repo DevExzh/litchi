@@ -174,8 +174,16 @@ impl<R: Read + Seek> Reader<R> {
                     );
                 },
                 crate::web_pub::WEB_PUB_RECORD_TYPE => {
-                    self.web_publications
-                        .push(crate::web_pub::WebPub::parse(record.payload())?);
+                    let (publication, unpadded) =
+                        crate::web_pub::WebPub::parse_reporting(record.payload())?;
+                    if unpadded {
+                        tolerance.report_mut().record(
+                            crate::leniency::WorkbookDefect::WebPubStringPadding,
+                            record_offset(record),
+                            0,
+                        );
+                    }
+                    self.web_publications.push(publication);
                 },
                 crate::mdx_metadata::MDT_INFO_RECORD_TYPE
                 | crate::mdx_metadata::MDX_STR_RECORD_TYPE

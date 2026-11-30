@@ -1011,6 +1011,16 @@ pub enum WorkbookDefect {
     /// Each record is an independent setting and is read where it stands.
     /// The observed value is the out-of-order record's type.
     EnvironmentOrder,
+    /// A `WebPub` record (MS-XLS 2.4.344), in the globals or a worksheet,
+    /// stored its strings without the pad bytes MS-XLS 2.5.278 requires, as
+    /// versions of this crate before the pad was written did.
+    ///
+    /// The strings are read without the pads: the record's `cb` covers its
+    /// whole tail and the unpadded strings end exactly before `unused3`,
+    /// where the padded reading does not. An edit writes the record anew
+    /// with its pads. The ordinal is the record's byte offset in the
+    /// Workbook stream; the observed value is zero.
+    WebPubStringPadding,
 }
 
 impl WorkbookDefect {
@@ -1026,6 +1036,7 @@ impl WorkbookDefect {
             WorkbookDefect::SheetIdentifiers => Some(RR_TAB_ID_RECORD),
             WorkbookDefect::WindowSize => Some(WINDOW1_RECORD),
             WorkbookDefect::EnvironmentOrder => None,
+            WorkbookDefect::WebPubStringPadding => Some(WEB_PUB_RECORD),
         }
     }
 
@@ -1043,6 +1054,7 @@ impl WorkbookDefect {
             },
             WorkbookDefect::WindowSize => "Window1 width or height is not positive",
             WorkbookDefect::EnvironmentOrder => "Workbook environment record is out of BIFF8 order",
+            WorkbookDefect::WebPubStringPadding => "WebPub strings lack their pad bytes",
         }
     }
 }
@@ -1057,6 +1069,8 @@ const BOOK_BOOL_RECORD: u16 = 0x00DA;
 const RR_TAB_ID_RECORD: u16 = 0x013D;
 /// `Window1` (MS-XLS 2.4.345).
 const WINDOW1_RECORD: u16 = 0x003D;
+/// `WebPub` (MS-XLS 2.4.344).
+const WEB_PUB_RECORD: u16 = 0x0801;
 
 /// One class of defect repaired while a workbook was read.
 ///
