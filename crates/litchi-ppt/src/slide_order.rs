@@ -808,14 +808,19 @@ impl Snapshot {
         }
         // Reviewer diff trees make the source read-only for edits, so only
         // their presence matters here. PowerPoint writes `Diff10` containers
-        // that MS-PPT 2.4.20 does not describe exactly; review data the
-        // strict codec cannot read still proves that review history exists.
+        // that MS-PPT 2.4.20 does not describe exactly: a `DiffTree10` record
+        // the strict codec cannot read still proves that review history
+        // exists. Other damage to the review payload keeps its own error.
         let has_review_history = match presentation
             .document_comparison()
             .and_then(|comparison| comparison.review())
         {
             Ok(review) => review.diff_tree_count() != 0,
-            Err(PackageError::Corrupted(_) | PackageError::InvalidFormat(_)) => true,
+            Err(PackageError::Corrupted(_) | PackageError::InvalidFormat(_))
+                if crate::document_comparison::package::declares_diff_tree(&presentation)? =>
+            {
+                true
+            },
             Err(error) => return Err(error.into()),
         };
         let chain_repaired = presentation
