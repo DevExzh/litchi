@@ -22,6 +22,26 @@ const DOCUMENT_PATHS: [&[&str]; 2] = [
     &["PP97_DUALSTORAGE", "PowerPoint Document"],
     &["PowerPoint Document"],
 ];
+/// The presentation stream of a file without a dual storage.
+const ROOT_DOCUMENT: &[&str] = &["PowerPoint Document"];
+/// The streams `PowerPoint` 95 writes beside its document stream.
+const POWERPOINT_95_STREAMS: [&[&str]; 2] = [&["Header"], &["PersistentStorage Directory"]];
+/// The stream `PowerPoint` 4.0 keeps its presentation in.
+const POWERPOINT_40_STREAM: &[&str] = &["PP40"];
+
+/// The typed error of a `PowerPoint` 95 presentation: a root document stream
+/// beside the `PowerPoint` 95 streams (`layout`) whose live `UserEditAtom`
+/// cannot be found because its Current User stream is not a
+/// `CurrentUserAtom` and it has none.
+fn powerpoint_95(error: Error, layout: bool) -> Error {
+    match error {
+        Error::InvalidFormat(_) if layout => Error::UnsupportedVersion {
+            name: "PowerPoint 95",
+        },
+        error => error,
+    }
+}
+
 /// Per `DOCUMENT_PATHS` entry, the Current User candidates.
 const CURRENT_USER_PATHS: [&[&[&str]]; 2] = [
     &[&["PP97_DUALSTORAGE", "Current User"]],
@@ -48,7 +68,15 @@ impl Presentation {
             source_limits.max_input_bytes,
             "PowerPoint Document",
         )?
-        .ok_or_else(|| Error::InvalidFormat("PowerPoint Document stream not found".to_string()))?;
+        .ok_or_else(|| {
+            if ole.exists(POWERPOINT_40_STREAM) && !ole.directory_exists(POWERPOINT_40_STREAM) {
+                Error::UnsupportedVersion {
+                    name: "PowerPoint 4.0",
+                }
+            } else {
+                Error::InvalidFormat("PowerPoint Document stream not found".to_string())
+            }
+        })?;
         let current_user = locate_stream(
             ole,
             CURRENT_USER_PATHS[document.0],
@@ -128,7 +156,14 @@ impl Presentation {
             current_user_data.as_deref(),
             source_limits,
             &mut tolerance,
-        )?;
+        )
+        .map_err(|error| {
+            let layout = DOCUMENT_PATHS[document.0] == ROOT_DOCUMENT
+                && POWERPOINT_95_STREAMS
+                    .iter()
+                    .all(|path| ole.exists(path) && !ole.directory_exists(path));
+            powerpoint_95(error, layout)
+        })?;
         let mut parser = RecordParser::new();
         #[cfg(feature = "encryption")]
         if let Some(encryption) = &encrypted {
@@ -248,7 +283,15 @@ impl Presentation {
             source_limits.max_input_bytes,
             "PowerPoint Document",
         )?
-        .ok_or_else(|| Error::InvalidFormat("PowerPoint Document stream not found".to_string()))?;
+        .ok_or_else(|| {
+            if shared.stream_len(POWERPOINT_40_STREAM).is_ok() {
+                Error::UnsupportedVersion {
+                    name: "PowerPoint 4.0",
+                }
+            } else {
+                Error::InvalidFormat("PowerPoint Document stream not found".to_string())
+            }
+        })?;
         let storage = DOCUMENT_PATHS
             .iter()
             .position(|path| *path == document.0)
@@ -329,7 +372,14 @@ impl Presentation {
             current_user_data.as_deref(),
             source_limits,
             &mut tolerance,
-        )?;
+        )
+        .map_err(|error| {
+            let layout = document.0 == ROOT_DOCUMENT
+                && POWERPOINT_95_STREAMS
+                    .iter()
+                    .all(|path| shared.stream_len(path).is_ok());
+            powerpoint_95(error, layout)
+        })?;
         let mut parser = RecordParser::new();
         #[cfg(feature = "encryption")]
         if let Some(encryption) = &encrypted {

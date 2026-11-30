@@ -1635,3 +1635,54 @@ fn a_length_prefixed_user_name_in_current_user_recovers_the_live_user_edit() {
         )],
     );
 }
+
+// ---------------------------------------------------------------------------
+// Presentations of PowerPoint releases before PowerPoint 97.
+// ---------------------------------------------------------------------------
+
+fn legacy_compound_file(streams: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut writer = litchi_cfb::OleWriter::new();
+    for (name, data) in streams {
+        writer.create_stream(&[name], data).unwrap();
+    }
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    output.into_inner()
+}
+
+#[test]
+fn powerpoint_95_and_4_presentations_are_unsupported_versions() {
+    let powerpoint_95 = legacy_compound_file(&[
+        ("Current User", b"\x04\0\0\0USGS"),
+        ("Header", &[0x11; 57]),
+        ("PersistentStorage Directory", &[0x22; 62]),
+        ("PowerPoint Document", &[0x5A; 128]),
+    ]);
+    let powerpoint_4 =
+        legacy_compound_file(&[("Current User", b"\x04USGS"), ("PP40", &[0x33; 200])]);
+    for (bytes, expected) in [
+        (powerpoint_95, "PowerPoint 95"),
+        (powerpoint_4, "PowerPoint 4.0"),
+    ] {
+        let result =
+            Reader::from_reader(Cursor::new(bytes)).and_then(|mut package| package.presentation());
+        assert!(
+            matches!(
+                result,
+                Err(litchi_ppt::Error::UnsupportedVersion { name }) if name == expected
+            ),
+            "{expected}: {:?}",
+            result.err()
+        );
+    }
+    // Without the PowerPoint 95 streams, the same document stream stays a
+    // format error.
+    let damaged = legacy_compound_file(&[
+        ("Current User", b"\x04\0\0\0USGS"),
+        ("PowerPoint Document", &[0x5A; 128]),
+    ]);
+    assert!(matches!(
+        Reader::from_reader(Cursor::new(damaged)).and_then(|mut package| package.presentation()),
+        Err(litchi_ppt::Error::InvalidFormat(_))
+    ));
+}

@@ -55,7 +55,8 @@ pub(crate) fn is_isolatable_shape_error(error: &crate::package::Error) -> bool {
         | Error::PasswordRequired
         | Error::InvalidPassword
         | Error::UnsupportedEncryption(_)
-        | Error::MalformedEncryptionHeader(_) => false,
+        | Error::MalformedEncryptionHeader(_)
+        | Error::UnsupportedVersion { .. } => false,
         #[cfg(feature = "sign")]
         Error::Signature(_) => false,
     }

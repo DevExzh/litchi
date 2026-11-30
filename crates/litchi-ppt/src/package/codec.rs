@@ -387,11 +387,9 @@ fn validate_powerpoint_document_stream<R: Read + Seek>(ole: &OleFile<R>) -> Resu
     }
     // PowerPoint 4.0 keeps its presentation in a `PP40` stream.
     if ole.exists(&["PP40"]) && !ole.directory_exists(&["PP40"]) {
-        return Err(Error::InvalidFormat(
-            "not a PowerPoint 97 or later presentation: a PP40 stream holds a PowerPoint 4.0 \
-             presentation, which is not supported"
-                .to_string(),
-        ));
+        return Err(Error::UnsupportedVersion {
+            name: "PowerPoint 4.0",
+        });
     }
 
     Err(Error::InvalidFormat(
