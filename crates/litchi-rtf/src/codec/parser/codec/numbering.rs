@@ -328,6 +328,7 @@ impl<'a> Parser<'a> {
             ));
         }
         let group_offset = self.token_offset(self.pos.saturating_sub(1));
+        let group_inner = self.pos;
         self.pos += 1; // ignorable-destination marker
         let level_index = match self.tokens.get(self.pos) {
             Some(Token::Control(ControlWord::LegacySectionNumberingLevel(value))) => {
@@ -358,12 +359,18 @@ impl<'a> Parser<'a> {
         while self.pos < self.tokens.len() {
             match self.tokens.get(self.pos) {
                 Some(Token::CloseBrace) => {
+                    let Some(numbering_format) = format else {
+                        // A level without a numbering style has no definition
+                        // the model can hold; keep it as inert syntax.
+                        self.pos = group_inner;
+                        self.preserve_unknown_destination()?;
+                        self.tolerance.record(
+                            crate::leniency::DestinationDefect::UninterpretableDestination,
+                            group_offset,
+                        );
+                        return Ok(());
+                    };
                     self.pos += 1;
-                    let numbering_format = format.ok_or_else(|| {
-                        crate::Error::MalformedDocument(
-                            "RTF pnseclvl destination has no numbering format".to_string(),
-                        )
-                    })?;
                     let mut level =
                         crate::LegacySectionNumberingLevel::new(level_index, numbering_format);
                     level.start_at = start_at;

@@ -1664,6 +1664,9 @@ pub(crate) struct Parser<'a> {
     /// While a table-of-contents entry is read, the `\tcfN` and `\tclN`
     /// controls found in its nested groups, with their source offsets.
     nested_entry_controls: Option<Vec<(ControlWord<'a>, usize)>>,
+    /// Offsets of story text whose character baseline differed from the
+    /// one its paragraph retains, recorded once parsing completes.
+    mixed_story_baselines: RefCell<Vec<usize>>,
     /// Offset of the `\fcharset` control of each font whose charset has no
     /// code-page mapping, so its first use can be recorded.
     unmapped_charset_fonts: HashMap<FontRef, usize>,

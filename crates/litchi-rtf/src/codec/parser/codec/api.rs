@@ -57,6 +57,7 @@ impl<'a> Parser<'a> {
             tolerance: crate::leniency::ToleranceReport::default(),
             uninterpretable_groups: Vec::new(),
             nested_entry_controls: None,
+            mixed_story_baselines: RefCell::new(Vec::new()),
             unmapped_charset_fonts: HashMap::new(),
             unmapped_charset_uses: RefCell::new(Vec::new()),
             opaque_nodes: Vec::new(),
@@ -656,6 +657,12 @@ impl<'a> Parser<'a> {
         }
         self.parse_provenance.document_valid = true;
 
+        for offset in self.mixed_story_baselines.take() {
+            self.tolerance.record(
+                crate::leniency::DestinationDefect::MixedStoryBaseline,
+                offset,
+            );
+        }
         for (_, offset) in self.unmapped_charset_uses.take() {
             self.tolerance
                 .record(crate::leniency::FontDefect::UnmappedCharset, offset);

@@ -378,6 +378,13 @@ pub enum DestinationDefect {
     /// beside it holds the same blip. The empty wrapper is retained as inert
     /// opaque syntax and contributes no picture.
     EmptyPictureCompatibility,
+    /// A header/footer, note, or shape-text paragraph mixed superscript,
+    /// subscript, or raised and lowered runs.
+    ///
+    /// The read model holds one character baseline per paragraph of these
+    /// stories. The paragraph keeps the baseline of its first run; the text
+    /// of every run is read, and the source bytes are kept.
+    MixedStoryBaseline,
 }
 
 impl DestinationDefect {
@@ -406,6 +413,9 @@ impl DestinationDefect {
             },
             Self::EmptyPictureCompatibility => {
                 "retained the picture wrapper without picture data as inert opaque syntax"
+            },
+            Self::MixedStoryBaseline => {
+                "kept the paragraph's first character baseline for its later differing runs"
             },
         }
     }
@@ -778,6 +788,7 @@ mod tests {
             Defect::from(DestinationDefect::IgnoredControl),
             Defect::from(DestinationDefect::CoincidentListMarker),
             Defect::from(DestinationDefect::EmptyPictureCompatibility),
+            Defect::from(DestinationDefect::MixedStoryBaseline),
             Defect::from(ReviewDefect::UnattributedRevision),
         ];
         for defect in defects {
