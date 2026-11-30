@@ -10,6 +10,7 @@ use super::semantic::validate_section;
 use super::support::allocation;
 use crate::Error;
 use crate::protection::{Limits as ProtectionLimits, reject_protected_container};
+use litchi_cfb::consts::STGTY_STORAGE;
 use litchi_cfb::{OleError, OleFile, OleFileLimits, OleWriter};
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -18,6 +19,9 @@ use std::io::Cursor;
 pub struct Edit {
     original: Vec<u8>,
     cfb_limits: OleFileLimits,
+    /// Every storage of the source, empty and nested ones included, parents
+    /// before children.
+    storages: Vec<Vec<String>>,
     streams: Vec<(Vec<String>, Vec<u8>)>,
     staged: HashMap<Vec<String>, Option<Vec<u8>>>,
 }
@@ -32,7 +36,7 @@ impl Edit {
     /// file, a contained stream cannot be read, or editor storage cannot be
     /// allocated.
     pub fn new(bytes: Vec<u8>, limits: OleFileLimits) -> Result<Self, Error> {
-        let streams = {
+        let (storages, streams) = {
             let mut ole = OleFile::open(Cursor::new(bytes.as_slice()), limits)?;
             let max_entries = ole.directory_entry_count();
             reject_protected_container(
@@ -40,6 +44,7 @@ impl Edit {
                 "Property Set editing",
                 ProtectionLimits { max_entries },
             )?;
+            let storages = storage_paths(&ole)?;
             let paths = ole.list_streams();
             let mut streams = try_vec_with_capacity(paths.len(), "property-set editor streams")?;
             for path in paths {
@@ -47,11 +52,12 @@ impl Edit {
                 let data = ole.open_stream(&refs)?;
                 streams.push((path, data));
             }
-            streams
+            (storages, streams)
         };
         Ok(Self {
             original: bytes,
             cfb_limits: limits,
+            storages,
             streams,
             staged: HashMap::new(),
         })
@@ -170,6 +176,12 @@ impl Edit {
         // writer reuse the source sector layout while the stream set still
         // matches; a source it cannot adopt is serialized from scratch.
         writer.adopt_source_layout(&self.original, self.cfb_limits)?;
+        // Storages are recreated explicitly: an empty one has no stream path
+        // that would imply it, and the source layout is only reused while the
+        // directory keeps its shape.
+        for path in &self.storages {
+            writer.create_storage(&try_path_refs(path)?)?;
+        }
         let written_capacity = self
             .streams
             .len()
@@ -248,5 +260,152 @@ impl Edit {
             .find(|(candidate, _)| candidate.len() == 1 && candidate[0] == name.as_str())
             .map(|(_, data)| Stream::parse(data))
             .transpose()
+    }
+}
+
+/// Collects every storage path of `ole` in breadth-first order, so a parent
+/// always precedes its children.
+fn storage_paths(ole: &OleFile<Cursor<&[u8]>>) -> Result<Vec<Vec<String>>, OleError> {
+    let max_entries = ole.directory_entry_count();
+    let mut storages: Vec<Vec<String>> = Vec::new();
+    let mut parent: Vec<String> = Vec::new();
+    let mut next = 0;
+    loop {
+        let mut children = Vec::new();
+        ole.visit_directory_entry_refs(&try_path_refs(&parent)?, max_entries, |entry| {
+            if entry.entry_type == STGTY_STORAGE {
+                let mut path = clone_path(&parent, 1)?;
+                path.push(try_clone_string(
+                    &entry.name,
+                    "property-set editor storage name",
+                )?);
+                children
+                    .try_reserve(1)
+                    .map_err(|source| allocation("property-set editor storages", source))?;
+                children.push(path);
+            }
+            Ok::<(), OleError>(())
+        })?;
+        storages
+            .try_reserve(children.len())
+            .map_err(|source| allocation("property-set editor storages", source))?;
+        storages.extend(children);
+        let Some(path) = storages.get(next) else {
+            return Ok(storages);
+        };
+        parent = clone_path(path, 0)?;
+        next += 1;
+    }
+}
+
+fn clone_path(path: &[String], extra: usize) -> Result<Vec<String>, OleError> {
+    let mut output = try_vec_with_capacity(
+        path.len().saturating_add(extra),
+        "property-set editor storage path",
+    )?;
+    for component in path {
+        output.push(try_clone_string(
+            component,
+            "property-set editor storage path",
+        )?);
+    }
+    Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::model::{SUMMARY_INFORMATION_FMTID, Value};
+    use super::*;
+
+    const STORAGE_MODIFIED: u64 = 0x01D0_0000_0000_0001;
+
+    /// A Word-like source with an empty root storage, an embedded object
+    /// that holds an empty nested storage, and a large host stream.
+    fn source_with_empty_storages() -> Vec<u8> {
+        let property_set = Stream::new(Section::new(SUMMARY_INFORMATION_FMTID))
+            .to_bytes()
+            .unwrap();
+        let mut writer = OleWriter::new();
+        writer
+            .create_stream(&["WordDocument"], &[0x5A; 8192])
+            .unwrap();
+        writer
+            .create_stream(&["\u{0005}SummaryInformation"], &property_set)
+            .unwrap();
+        writer.create_storage(&["Macros"]).unwrap();
+        writer.create_storage(&["ObjectPool"]).unwrap();
+        writer.create_storage(&["ObjectPool", "_1"]).unwrap();
+        writer
+            .create_storage(&["ObjectPool", "_1", "ObjectPool"])
+            .unwrap();
+        writer
+            .set_storage_clsid(&["ObjectPool", "_1"], [0x22; 16])
+            .unwrap();
+        writer
+            .set_storage_metadata(&["ObjectPool"], 0, STORAGE_MODIFIED, STORAGE_MODIFIED)
+            .unwrap();
+        writer
+            .create_stream(&["ObjectPool", "_1", "WordDocument"], &[0x33; 600])
+            .unwrap();
+        let mut output = Cursor::new(Vec::new());
+        writer.write_to(&mut output).unwrap();
+        output.into_inner()
+    }
+
+    #[test]
+    fn a_title_edit_keeps_empty_and_nested_storages() {
+        let source = source_with_empty_storages();
+        let mut editor = Edit::new(source.clone(), OleFileLimits::default()).unwrap();
+        editor
+            .update(Binding::SummaryInformation, |section| {
+                Ok(section.add(2, Value::Lpstr("Edited title".into()))?)
+            })
+            .unwrap();
+        let edited = editor.finish().unwrap();
+
+        let mut before = OleFile::open(Cursor::new(source), OleFileLimits::default()).unwrap();
+        let mut after = OleFile::open(Cursor::new(edited), OleFileLimits::default()).unwrap();
+        for storage in [
+            &["Macros"][..],
+            &["ObjectPool"],
+            &["ObjectPool", "_1"],
+            &["ObjectPool", "_1", "ObjectPool"],
+        ] {
+            assert!(after.directory_exists(storage), "{storage:?}");
+        }
+        let nested = after.list_directory_entries(&["ObjectPool"]).unwrap();
+        assert_eq!(nested[0].clsid, "22222222-2222-2222-2222-222222222222");
+        for stream in [&["WordDocument"][..], &["ObjectPool", "_1", "WordDocument"]] {
+            assert_eq!(
+                after.open_stream(stream).unwrap(),
+                before.open_stream(stream).unwrap(),
+                "{stream:?}"
+            );
+        }
+        assert_ne!(
+            after.open_stream(&["\u{0005}SummaryInformation"]).unwrap(),
+            before.open_stream(&["\u{0005}SummaryInformation"]).unwrap()
+        );
+        // The directory kept its shape, so the writer reused the source
+        // layout: the source directory image, storage timestamps included,
+        // and the host stream's sectors are carried over.
+        let pool = |file: &OleFile<Cursor<Vec<u8>>>| {
+            let roots = file.list_directory_entries(&[]).unwrap();
+            let pool = roots
+                .iter()
+                .find(|entry| entry.name == "ObjectPool")
+                .unwrap();
+            pool.modified_time
+        };
+        assert_eq!(pool(&after), STORAGE_MODIFIED);
+        let host = |file: &OleFile<Cursor<Vec<u8>>>| {
+            let roots = file.list_directory_entries(&[]).unwrap();
+            roots
+                .iter()
+                .find(|entry| entry.name == "WordDocument")
+                .unwrap()
+                .start_sector
+        };
+        assert_eq!(host(&after), host(&before));
     }
 }
