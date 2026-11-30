@@ -1268,3 +1268,71 @@ mod zip_candidates {
         );
     }
 }
+
+/// A compound file whose directory names a legacy host stream but whose
+/// container fails validation is reported as a typed container error of
+/// that format, by both open routes and by detection; one without a host
+/// stream stays "not a recognized Office file".
+#[cfg(all(feature = "doc", feature = "xls"))]
+mod damaged_containers {
+    use litchi_core::FileFormat;
+
+    use crate::Code;
+
+    /// A compound file holding `host` as a two-mini-sector stream whose
+    /// MiniFAT links its first mini sector to itself.
+    fn mini_chain_cycle(host: &str) -> Vec<u8> {
+        let mut writer = litchi_cfb::OleWriter::new();
+        writer.create_stream(&[host], &[0x41; 100]).unwrap();
+        let mut output = std::io::Cursor::new(Vec::new());
+        writer.write_to(&mut output).unwrap();
+        let mut bytes = output.into_inner();
+        let minifat_sector = u32::from_le_bytes(bytes[0x3C..0x40].try_into().unwrap()) as usize;
+        let entry = (minifat_sector + 1) * 512;
+        bytes[entry..entry + 4].copy_from_slice(&0u32.to_le_bytes());
+        assert!(
+            litchi_cfb::OleFile::open(
+                std::io::Cursor::new(bytes.clone()),
+                litchi_cfb::OleFileLimits::default()
+            )
+            .is_err()
+        );
+        bytes
+    }
+
+    #[test]
+    fn a_damaged_container_with_a_host_stream_is_a_corrupt_file_of_that_format() {
+        for (host, format) in [
+            ("WordDocument", FileFormat::Doc),
+            ("Workbook", FileFormat::Xls),
+        ] {
+            let bytes = mini_chain_cycle(host);
+            assert_eq!(
+                crate::detect::detect_file_format_from_bytes(
+                    &bytes,
+                    &crate::detect::SourceLimits::default()
+                ),
+                Some(format)
+            );
+            let from_bytes = crate::open_bytes(bytes.clone()).expect_err("damaged container");
+            assert_eq!(from_bytes.code(), Code::CorruptFile, "{from_bytes:?}");
+            assert_eq!(from_bytes.format(), Some(format));
+            #[cfg(any(unix, windows))]
+            {
+                let temporary = super::super::temporary_with(&bytes, "");
+                let from_path = crate::open(temporary.path()).expect_err("damaged container");
+                assert_eq!(from_path.code(), Code::CorruptFile, "{from_path:?}");
+                assert_eq!(from_path.format(), Some(format));
+            }
+        }
+    }
+
+    #[test]
+    fn a_damaged_container_without_a_host_stream_is_not_an_office_file() {
+        let bytes = mini_chain_cycle("Other");
+        let error = crate::open_bytes(bytes).expect_err("damaged container");
+        assert_eq!(error.code(), Code::UnsupportedFormat);
+        assert_eq!(error.detected(), None);
+        assert_eq!(error.format(), None);
+    }
+}

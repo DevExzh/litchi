@@ -8,6 +8,7 @@ use crate::consts::{
     DIRENTRY_SIZE, ENDOFCHAIN, FREESECT, HEADER_DIFAT_ENTRIES, HEADER_DIFAT_OFFSET, MAXREGSECT,
     NUM_FAT_SECTORS_OFFSET, SECTOR_SHIFT_OFFSET, SECTOR_SHIFT_V3, SECTOR_SIZE_V3, SECTOR_SIZE_V4,
 };
+use crate::leniency::AllocationDefect;
 use crate::{OleError, OleFile, OleFileLimits, SharedOleFileLimits, writer::OleWriter};
 
 fn sample_file() -> Vec<u8> {
@@ -92,7 +93,7 @@ fn assert_open_repairs_surplus_chain(bytes: Vec<u8>, expected: &[u8]) {
     let mut file = OleFile::open(Cursor::new(bytes), OleFileLimits::default()).unwrap();
     assert!(
         file.tolerance_report()
-            .contains(crate::AllocationDefect::ChainLongerThanSize)
+            .contains(AllocationDefect::ChainLongerThanSize)
     );
     assert_eq!(file.open_stream(&["Data"]).unwrap(), expected);
 }
@@ -499,14 +500,105 @@ fn rejects_directory_and_fat_sector_overlap() {
     assert!(OleFile::open(Cursor::new(bytes), OleFileLimits::default()).is_err());
 }
 
-#[test]
-fn rejects_fat_sector_without_fatsect_marker() {
-    let mut bytes = sample_file();
+fn fat_sector_entry_offset(bytes: &[u8]) -> (u32, usize) {
     let sector_size = 1usize << u16::from_le_bytes([bytes[0x1E], bytes[0x1F]]);
-    let first_fat_sector = read_u32(&bytes, 0x4C) as usize;
-    let fat_offset = (first_fat_sector + 1) * sector_size + first_fat_sector * 4;
-    write_u32(&mut bytes, fat_offset, 0xFFFF_FFFF);
+    let first_fat_sector = read_u32(bytes, 0x4C);
+    let offset = (first_fat_sector as usize + 1) * sector_size + first_fat_sector as usize * 4;
+    (first_fat_sector, offset)
+}
+
+#[test]
+fn opens_fat_sectors_whose_own_entry_is_not_fatsect_and_records_it() {
+    // `OLE::Storage_Lite`-style writers chain the FAT sectors to each other
+    // and end the last one with ENDOFCHAIN; others leave FREESECT or a stray
+    // link there. The header still names the sector as the FAT.
+    for stale in [ENDOFCHAIN, FREESECT, 0] {
+        let mut bytes = sample_file();
+        let (fat_sector, entry_offset) = fat_sector_entry_offset(&bytes);
+        write_u32(&mut bytes, entry_offset, stale);
+        let mut file = OleFile::open(Cursor::new(bytes.clone()), OleFileLimits::default())
+            .expect("an unmarked FAT sector is a recorded repair");
+        assert_eq!(
+            file.tolerance_report().defects(),
+            [crate::ToleratedDefect {
+                defect: AllocationDefect::TableSectorMarker.into(),
+                context: fat_sector,
+            }],
+            "stale entry {stale:#x}"
+        );
+        assert_eq!(file.open_stream(&["Data"]).unwrap(), b"payload");
+        // The positional reader shares the same ingress.
+        let shared = crate::SharedOleFile::open_owned_vec(
+            Arc::new(bytes),
+            litchi_core::SourceVersion::new(1, 0),
+            SharedOleFileLimits::default(),
+        )
+        .unwrap();
+        assert!(
+            shared
+                .tolerance_report()
+                .contains(AllocationDefect::TableSectorMarker)
+        );
+    }
+}
+
+#[test]
+fn a_stream_chain_into_an_unmarked_fat_sector_is_still_rejected() {
+    let mut bytes = sample_file();
+    let (fat_sector, entry_offset) = fat_sector_entry_offset(&bytes);
+    write_u32(&mut bytes, entry_offset, ENDOFCHAIN);
+    // Point the directory chain at the FAT sector: the marker repair must
+    // not let two structures share it.
+    write_u32(&mut bytes, 0x30, fat_sector);
     assert!(OleFile::open(Cursor::new(bytes), OleFileLimits::default()).is_err());
+}
+
+#[test]
+fn a_stream_chain_link_into_an_unmarked_fat_sector_is_still_rejected() {
+    // A multi-sector stream whose first FAT link runs into the FAT sector,
+    // whose own entry is a stale ENDOFCHAIN. The repair restores FATSECT
+    // before any chain is walked, so the chain cannot end inside the FAT
+    // sector and adopt it as stream data.
+    let mut bytes = regular_stream_file();
+    let (fat_sector, entry_offset) = fat_sector_entry_offset(&bytes);
+    write_u32(&mut bytes, entry_offset, ENDOFCHAIN);
+    let start = data_start_sector(&bytes);
+    let sector_size = SECTOR_SIZE_V3;
+    let link = (read_u32(&bytes, 0x4C) as usize + 1) * sector_size + start as usize * 4;
+    write_u32(&mut bytes, link, fat_sector);
+    let error = OleFile::open(Cursor::new(bytes), OleFileLimits::default())
+        .expect_err("a chain through a FAT sector is rejected");
+    assert!(
+        matches!(
+            &error,
+            OleError::CorruptedFile(message)
+                if message == "Invalid sector marker 0xFFFFFFFD in regular stream chain"
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn ignores_unclaimed_sectors_past_the_end_of_the_fat_and_records_them() {
+    let mut bytes = sample_file();
+    let sector_size = SECTOR_SIZE_V3;
+    assert_eq!(read_u32(&bytes, NUM_FAT_SECTORS_OFFSET), 1);
+    let fat_entries = sector_size / 4;
+    // Pad to the last sector the single FAT sector describes, then append
+    // two more sectors of producer junk that no FAT entry covers.
+    let covered_len = (fat_entries + 1) * sector_size;
+    bytes.resize(covered_len, 0);
+    bytes.extend(std::iter::repeat_n(0xA5, 2 * sector_size));
+    let mut file = OleFile::open(Cursor::new(bytes), OleFileLimits::default())
+        .expect("trailing sectors that nothing can name are a recorded repair");
+    assert_eq!(
+        file.tolerance_report().defects(),
+        [crate::ToleratedDefect {
+            defect: AllocationDefect::TrailingSectorsBeyondFat.into(),
+            context: u32::try_from(fat_entries).unwrap(),
+        }]
+    );
+    assert_eq!(file.open_stream(&["Data"]).unwrap(), b"payload");
 }
 
 #[test]

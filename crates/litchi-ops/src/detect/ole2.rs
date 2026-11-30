@@ -36,36 +36,55 @@ pub(crate) fn detect_ole2_format_from_reader<R: Read + Seek>(
     reader: &mut R,
     limits: &super::SourceLimits,
 ) -> Option<FileFormat> {
-    // Try to open as OLE file - this will validate the format and parse structure
-    let ole_file = match litchi_cfb::OleFile::open(reader, limits.cfb()) {
-        Ok(ole) => ole,
-        Err(_) => return None,
-    };
+    match litchi_cfb::OleFile::open(&mut *reader, limits.cfb()) {
+        Ok(ole_file) => classify_host_stream(|name| ole_file.exists(&[name])),
+        // A container that fails validation still names its host stream in
+        // an intact directory. Classifying it by that name lets the format's
+        // own open report the container failure as a typed error for that
+        // format, rather than the file being called unrecognized.
+        Err(
+            litchi_cfb::OleError::CorruptedFile(_)
+            | litchi_cfb::OleError::InvalidFormat(_)
+            | litchi_cfb::OleError::LimitExceeded { .. },
+        ) => {
+            let names = litchi_cfb::scan_root_stream_names(reader, limits.cfb()).ok()?;
+            classify_host_stream(|name| {
+                names
+                    .iter()
+                    .any(|found| litchi_cfb::directory_names_equal(found, name))
+            })
+        },
+        Err(_) => None,
+    }
+}
 
-    // Check for specific streams to determine the format
-    // These checks follow the OLE2 specification and known stream names
-
+/// Classifies a compound file by the root streams `exists` reports.
+///
+/// The checks follow the stream names each legacy format's host stream
+/// carries.
+#[cfg(any(feature = "doc", feature = "ppt", feature = "xls"))]
+fn classify_host_stream(exists: impl Fn(&str) -> bool) -> Option<FileFormat> {
     // An encrypted OOXML package is no legacy document, even beside the
     // stub `WordDocument` stream Word 2007 writes.
-    if ole_file.exists(&["EncryptionInfo"]) && ole_file.exists(&["EncryptedPackage"]) {
+    if exists("EncryptionInfo") && exists("EncryptedPackage") {
         return None;
     }
 
     // Word document: check for "WordDocument" stream
     #[cfg(feature = "doc")]
-    if ole_file.exists(&["WordDocument"]) {
+    if exists("WordDocument") {
         return Some(FileFormat::Doc);
     }
 
     // PowerPoint: check for "PowerPoint Document" stream
     #[cfg(feature = "ppt")]
-    if ole_file.exists(&["PowerPoint Document"]) {
+    if exists("PowerPoint Document") {
         return Some(FileFormat::Ppt);
     }
 
     // Excel: check for "Workbook" or "Book" stream
     #[cfg(feature = "xls")]
-    if ole_file.exists(&["Workbook"]) || ole_file.exists(&["Book"]) {
+    if exists("Workbook") || exists("Book") {
         return Some(FileFormat::Xls);
     }
 
