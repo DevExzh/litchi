@@ -70,6 +70,7 @@ fn parses_window_zoom_pane_and_selection() {
 #[test]
 fn rejects_malformed_and_out_of_order_view_records() {
     assert!(parse_window2(&[0; 17]).is_err());
+    assert!(parse_window2(&[0; 9]).is_err());
     assert!(parse_scl(&[0, 0, 1, 0]).is_err());
     assert!(parse_pane(&[0; 9], false).is_err());
     assert!(parse_selection(&[0; 8]).is_err());
@@ -326,4 +327,12 @@ fn selection_padding_after_the_declared_ranges_is_ignored() {
     let parsed = parse_selection(&padded).unwrap();
     assert_eq!(parsed.ranges().len(), 1);
     assert!(parse_selection(&selection(3)[..14]).is_err());
+}
+
+#[test]
+fn a_ten_byte_worksheet_window2_reads_with_the_default_zoom() {
+    let view = parse_window2(&window2(0x06b6)[..10]).unwrap();
+    assert_eq!(view.normal_zoom_percent(), None);
+    assert_eq!(view.page_break_zoom_percent(), None);
+    assert_eq!(view.gridline_color_index(), 64);
 }

@@ -78,7 +78,10 @@ pub(super) fn parse_window2_reporting(
     data: &[u8],
     defects: &mut Vec<(WorksheetDefect, u32)>,
 ) -> Result<View> {
-    if data.len() != 18 {
+    // A worksheet WINDOW2 is 18 bytes; some producers write the 10-byte
+    // chart-sheet form, without the zoom and trailing fields. LibreOffice
+    // and POI read it, and the absent zooms are the default zoom.
+    if !matches!(data.len(), 10 | 18) {
         return Err(invalid(
             WINDOW2_RECORD_TYPE,
             format!("WINDOW2 payload must be 18 bytes, found {}", data.len()),
@@ -129,14 +132,20 @@ pub(super) fn parse_window2_reporting(
         first_visible_row,
         first_visible_column: crate::utils::truncate_u16_to_u8(first_visible_column),
         gridline_color_index,
-        page_break_zoom_percent: window_zoom(
-            read_u16(data, 10, WINDOW2_RECORD_TYPE, "WINDOW2.page_break_zoom")?,
-            defects,
-        ),
-        normal_zoom_percent: window_zoom(
-            read_u16(data, 12, WINDOW2_RECORD_TYPE, "WINDOW2.normal_zoom")?,
-            defects,
-        ),
+        page_break_zoom_percent: match data.len() {
+            18 => window_zoom(
+                read_u16(data, 10, WINDOW2_RECORD_TYPE, "WINDOW2.page_break_zoom")?,
+                defects,
+            ),
+            _ => None,
+        },
+        normal_zoom_percent: match data.len() {
+            18 => window_zoom(
+                read_u16(data, 12, WINDOW2_RECORD_TYPE, "WINDOW2.normal_zoom")?,
+                defects,
+            ),
+            _ => None,
+        },
         zoom_fraction: None,
         pane: None,
         selections: Vec::new(),
