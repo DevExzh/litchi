@@ -2371,9 +2371,12 @@ impl Transaction {
             crate::text_edit::Snapshot::from_shared_bytes(self.working.shared_bytes())?;
         let mut text_edit = match text_snapshot.edit_text_in(source_target, self.opened_source()) {
             Ok(text_edit) => text_edit,
-            Err(crate::text_edit::Error::Refused(crate::text_edit::Refusal::NoTextAtom)) => {
+            Err(crate::text_edit::Error::Refused(
+                crate::text_edit::Refusal::NoTextAtom | crate::text_edit::Refusal::NoTextbox,
+            )) => {
                 // Outline-backed placeholder text is owned by the live
-                // document; the batch owner publishes that body.
+                // document, and an empty or missing text body gains a text
+                // atom; the batch owner publishes those bodies.
                 return self
                     .set_shape_texts_mapped(&[(target, after.as_str())])
                     .map(drop);
@@ -2381,7 +2384,19 @@ impl Transaction {
             Err(error) => return Err(error.into()),
         };
         let before = text_edit.text().to_string();
-        text_edit.set_text(after.clone())?;
+        match text_edit.set_text(after.clone()) {
+            Ok(()) => {},
+            // A replacement a TextBytesAtom cannot hold is rewritten as a
+            // TextCharsAtom by the batch owner.
+            Err(crate::text_edit::Error::Refused(
+                crate::text_edit::Refusal::IncompatibleEncoding,
+            )) => {
+                return self
+                    .set_shape_texts_mapped(&[(target, after.as_str())])
+                    .map(drop);
+            },
+            Err(error) => return Err(error.into()),
+        }
         let (commit, verified) = text_edit.commit_verified()?;
         if commit.patch().is_empty() {
             return Ok(());

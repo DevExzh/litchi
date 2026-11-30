@@ -545,10 +545,22 @@ fn group_with_member_anchors(child_anchor: bool, host_anchor: bool) -> Vec<u8> {
         host_anchor_atom(&mut member_body);
     }
     let mut body = Vec::new();
-    write::container(&mut body, 0, OutContainer::Sp, &header_body, Limits::default())
-        .expect("write group header");
-    write::container(&mut body, 0, OutContainer::Sp, &member_body, Limits::default())
-        .expect("write member");
+    write::container(
+        &mut body,
+        0,
+        OutContainer::Sp,
+        &header_body,
+        Limits::default(),
+    )
+    .expect("write group header");
+    write::container(
+        &mut body,
+        0,
+        OutContainer::Sp,
+        &member_body,
+        Limits::default(),
+    )
+    .expect("write member");
     let mut group = Vec::new();
     write::container(&mut group, 0, OutContainer::Spgr, &body, Limits::default())
         .expect("write group");

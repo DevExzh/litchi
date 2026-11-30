@@ -200,7 +200,10 @@ fn keeps_undocumented_records_after_the_end_atom() {
         commit.snapshot().structure().custom_table_styles,
         Some(CustomTableStylesPlacement::AfterEndDocument)
     );
-    assert_eq!(commit.patch().inverse().apply(commit.snapshot()).unwrap(), snapshot);
+    assert_eq!(
+        commit.patch().inverse().apply(commit.snapshot()).unwrap(),
+        snapshot
+    );
 }
 
 #[test]

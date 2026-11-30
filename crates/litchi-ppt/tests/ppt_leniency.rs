@@ -1592,13 +1592,44 @@ fn current_user_header_and_size_deviations_are_read_and_recorded() {
     );
 
     // The record type still identifies the stream: a Current User atom of
-    // another type is refused.
-    let mut bytes = deck.bytes;
-    bytes[at + 2..at + 4].copy_from_slice(&0x0FF5u16.to_le_bytes());
-    assert!(
-        Reader::from_reader(Cursor::new(bytes))
-            .unwrap()
-            .presentation()
-            .is_err()
+    // another type is unreadable, and the live UserEditAtom is recovered by
+    // the document-stream scan instead.
+    let edit_offset = u32::from_le_bytes(deck.bytes[at + 16..at + 20].try_into().unwrap());
+    let deck = deck.patch_u16(at + 2, 0x0FF5);
+    deck.assert_opens(
+        &[0],
+        &[open_time(
+            PersistDefect::UnreadableCurrentUser,
+            edit_offset,
+            None,
+        )],
+    );
+}
+
+#[test]
+fn a_length_prefixed_user_name_in_current_user_recovers_the_live_user_edit() {
+    let deck = Deck::new(2);
+    let pattern = [0x00, 0x00, 0xF6, 0x0F];
+    let at = deck
+        .bytes
+        .windows(16)
+        .position(|window| {
+            window.starts_with(&pattern) && window[12..16] == 0xE391_C05Fu32.to_le_bytes()
+        })
+        .expect("Current User atom");
+    let edit_offset = u32::from_le_bytes(deck.bytes[at + 16..at + 20].try_into().unwrap());
+    // A PowerPoint 95 style stream: a length-prefixed user name in place of
+    // the CurrentUserAtom, here in the same sector.
+    let deck = deck
+        .patch_u32(at, 4)
+        .patch_u32(at + 4, u32::from_le_bytes(*b"USGS"));
+    let deck = deck.patch_u32(at + 12, 0);
+    deck.assert_opens(
+        &[0, 1],
+        &[open_time(
+            PersistDefect::UnreadableCurrentUser,
+            edit_offset,
+            None,
+        )],
     );
 }

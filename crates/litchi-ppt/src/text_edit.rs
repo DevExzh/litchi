@@ -1931,6 +1931,7 @@ impl Transaction {
         check_replacement(
             self.resolved.kind,
             &self.resolved.payload,
+            self.resolved.kind,
             &encoded,
             self.resolved.resize_blocker.as_ref(),
             &self.resolved.pins,
@@ -1974,6 +1975,7 @@ impl Transaction {
         check_replacement(
             self.resolved.kind,
             &self.resolved.payload,
+            self.resolved.kind,
             &encoded,
             self.resolved.resize_blocker.as_ref(),
             &self.resolved.pins,
@@ -2619,6 +2621,8 @@ struct BatchTextTarget {
 struct PreparedBatchText {
     resolved: Resolved,
     replacement: String,
+    /// The encoding of `encoded` (see [`replacement_kind`]).
+    after_kind: TextKind,
     encoded: Vec<u8>,
     /// The slide-list text body the shape's `OutlineTextRefAtom` selects, when
     /// the shape's text lives in the live document instead of its drawing.
@@ -2866,12 +2870,13 @@ pub(crate) fn replace_shape_texts_batch(
             pins: text.pins,
             source_view: None,
         };
-        let encoded_len = encoded_replacement_len(&target.replacement, resolved.kind)?;
+        let after_kind = replacement_kind(&target.replacement, resolved.kind);
+        let encoded_len = encoded_replacement_len(&target.replacement, after_kind)?;
         encoded_bytes = encoded_bytes.checked_add(encoded_len).ok_or_else(|| {
             PackageError::ResourceLimit("PPT shape-text batch encoded byte count overflow".into())
         })?;
         require_batch_text_budget(replacement_bytes, encoded_bytes, max_output_bytes)?;
-        let encoded = encode_replacement(&target.replacement, resolved.kind)?;
+        let encoded = encode_replacement(&target.replacement, after_kind)?;
         if encoded.len() != encoded_len {
             return Err(PackageError::Corrupted(
                 "PPT shape-text batch replacement size preflight disagrees with encoding".into(),
@@ -2881,6 +2886,7 @@ pub(crate) fn replace_shape_texts_batch(
         check_replacement(
             resolved.kind,
             &resolved.payload,
+            after_kind,
             &encoded,
             resolved.resize_blocker.as_ref(),
             &resolved.pins,
@@ -2889,6 +2895,7 @@ pub(crate) fn replace_shape_texts_batch(
             prepared.push(PreparedBatchText {
                 resolved,
                 replacement: target.replacement,
+                after_kind,
                 encoded,
                 outline_body,
                 change,
@@ -2916,6 +2923,7 @@ pub(crate) fn replace_shape_texts_batch(
                 shape_id: prepared.resolved.native_shape_id,
                 kind: prepared.resolved.kind,
                 before: &prepared.resolved.payload,
+                after_kind: prepared.after_kind,
                 after: &prepared.encoded,
                 change: prepared.change,
             };
@@ -2936,6 +2944,7 @@ pub(crate) fn replace_shape_texts_batch(
                 shape_id: prepared.resolved.native_shape_id,
                 kind: prepared.resolved.kind,
                 before: &prepared.resolved.payload,
+                after_kind: prepared.after_kind,
                 after: &prepared.encoded,
                 change: prepared.change,
             });
@@ -3096,6 +3105,7 @@ pub(crate) fn differential_readback_for_test(
                 shape_id: *shape_id,
                 kind: text.kind,
                 before: &text.payload,
+                after_kind: text.kind,
                 after: encoded,
                 change: BodyChange::Replace,
             });
@@ -3330,12 +3340,14 @@ pub(crate) fn replace_notes_text(
         .into());
     }
     let atom = inspect_slide(&original, shape_id)?;
-    let encoded_len = encoded_replacement_len(replacement, atom.kind)?;
+    let after_kind = replacement_kind(replacement, atom.kind);
+    let encoded_len = encoded_replacement_len(replacement, after_kind)?;
     require_batch_text_budget(replacement.len(), encoded_len, max_output_bytes)?;
-    let encoded = encode_replacement(replacement, atom.kind)?;
+    let encoded = encode_replacement(replacement, after_kind)?;
     check_replacement(
         atom.kind,
         &atom.payload,
+        after_kind,
         &encoded,
         atom.resize_blocker.as_ref(),
         &atom.pins,
@@ -3346,6 +3358,7 @@ pub(crate) fn replace_notes_text(
             shape_id,
             kind: atom.kind,
             before: &atom.payload,
+            after_kind,
             after: &encoded,
             change: BodyChange::Replace,
         }],
@@ -3393,15 +3406,28 @@ pub(crate) fn rewrite_shape_text_by_id(
     if atom.text == replacement {
         return Ok(None);
     }
-    let encoded = encode_replacement(replacement, atom.kind)?;
+    let after_kind = replacement_kind(replacement, atom.kind);
+    let encoded = encode_replacement(replacement, after_kind)?;
     check_replacement(
         atom.kind,
         &atom.payload,
+        after_kind,
         &encoded,
         atom.resize_blocker.as_ref(),
         &atom.pins,
     )?;
-    rewrite_slide(slide, shape_id, atom.kind, &atom.payload, &encoded).map(Some)
+    rewrite_slide_grouped(
+        slide,
+        &[ShapeTextRewrite {
+            shape_id,
+            kind: atom.kind,
+            before: &atom.payload,
+            after_kind,
+            after: &encoded,
+            change: BodyChange::Replace,
+        }],
+    )
+    .map(Some)
 }
 
 /// Give an empty text body its first text atom.
@@ -4075,31 +4101,44 @@ fn inspect_text_records<'a>(
 fn check_replacement(
     kind: TextKind,
     payload: &[u8],
+    after_kind: TextKind,
     encoded: &[u8],
     resize_blocker: Option<&Refusal>,
     pins: &[(usize, &'static str)],
 ) -> Result<()> {
-    if encoded.len() != payload.len()
+    if text_units(kind, payload.len())? != text_units(after_kind, encoded.len())?
         && let Some(refusal) = resize_blocker
     {
         return Err(Error::Refused(refusal.clone()));
     }
-    let width = match kind {
-        TextKind::Bytes => 1,
-        TextKind::Chars => 2,
+    let unit_at = |kind: TextKind, bytes: &[u8], position: usize| match kind {
+        TextKind::Bytes => bytes.get(position).map(|byte| u16::from(*byte)),
+        TextKind::Chars => {
+            let start = position.checked_mul(2)?;
+            let pair = bytes.get(start..start.checked_add(2)?)?;
+            Some(u16::from_le_bytes([pair[0], pair[1]]))
+        },
     };
     for &(pin, record) in pins {
-        let unit = pin
-            .checked_mul(width)
-            .and_then(|start| Some(start..start.checked_add(width)?));
-        let same = unit.is_some_and(|unit| {
-            payload.get(unit.clone()).is_some() && payload.get(unit.clone()) == encoded.get(unit)
-        });
-        if !same {
+        let source = unit_at(kind, payload, pin);
+        if source.is_none() || source != unit_at(after_kind, encoded, pin) {
             return Err(Error::Refused(Refusal::TextRangeDependency { record }));
         }
     }
     Ok(())
+}
+
+/// The encoding a replacement is written in: the source atom's, or
+/// `TextCharsAtom` when the source is a `TextBytesAtom` and the replacement
+/// has a character above U+00FF, which a `TextBytesAtom` cannot hold
+/// (MS-PPT 2.9.43).
+fn replacement_kind(value: &str, kind: TextKind) -> TextKind {
+    match kind {
+        TextKind::Bytes if value.chars().any(|character| u32::from(character) > 0xFF) => {
+            TextKind::Chars
+        },
+        kind => kind,
+    }
 }
 
 /// The refusal a length-changing replacement of a text body meets, or
@@ -4162,8 +4201,12 @@ fn rewrite_slide(
 #[derive(Debug, Clone, Copy)]
 struct ShapeTextRewrite<'a> {
     shape_id: u32,
+    /// The encoding of the source text atom (`before`).
     kind: TextKind,
     before: &'a [u8],
+    /// The encoding of the replacement (`after`): the source encoding, or
+    /// `TextCharsAtom` when a `TextBytesAtom` cannot hold the replacement.
+    after_kind: TextKind,
     after: &'a [u8],
     change: BodyChange,
 }
@@ -4309,12 +4352,13 @@ fn rewrite_shape_container_grouped(
                     &rewritten,
                     replacement.kind,
                     replacement.before,
+                    replacement.after_kind,
                     replacement.after,
                 )?,
                 BodyChange::InsertAtom => insert_into_textbox(
                     &rewritten,
                     replacement.after,
-                    text_units(replacement.kind, replacement.after.len())?,
+                    text_units(replacement.after_kind, replacement.after.len())?,
                 )?,
                 BodyChange::CreateTextbox => {
                     return Err(Error::Refused(Refusal::AmbiguousTextbox));
@@ -4366,21 +4410,23 @@ fn add_textbox(record: &[u8], replacement: &ShapeTextRewrite<'_>) -> Result<Vec<
         .contains(kind)
     });
     let after_options = || {
-        kinds.iter().take_while(|kind| {
-            [
-                OFFICEART_FSPGR,
-                OFFICEART_SP,
-                OFFICEART_OPT,
-                OFFICEART_SECONDARY_OPT,
-                OFFICEART_TERTIARY_OPT,
-            ]
-            .contains(kind)
-        })
-        .count()
+        kinds
+            .iter()
+            .take_while(|kind| {
+                [
+                    OFFICEART_FSPGR,
+                    OFFICEART_SP,
+                    OFFICEART_OPT,
+                    OFFICEART_SECONDARY_OPT,
+                    OFFICEART_TERTIARY_OPT,
+                ]
+                .contains(kind)
+            })
+            .count()
     };
     let position = after_anchor.map_or_else(after_options, |index| index + 1);
-    let units = text_units(replacement.kind, replacement.after.len())?;
-    let textbox_data = body::new_textbox_records(replacement.kind, replacement.after, units)?;
+    let units = text_units(replacement.after_kind, replacement.after.len())?;
+    let textbox_data = body::new_textbox_records(replacement.after_kind, replacement.after, units)?;
     let length = u32::try_from(textbox_data.len())
         .map_err(|_err| PackageError::ResourceLimit("PPT text-edit record exceeds u32".into()))?;
     let mut data = Vec::with_capacity(record.len().saturating_add(textbox_data.len() + 8));
@@ -4635,7 +4681,7 @@ fn rewrite_shape_container(
             continue;
         }
         textbox_count += 1;
-        let rewritten = rewrite_textbox(child, kind, before, after)?;
+        let rewritten = rewrite_textbox(child, kind, before, kind, after)?;
         replaced = true;
         data.extend_from_slice(&rewritten);
     }
@@ -4651,12 +4697,19 @@ fn rewrite_shape_container(
     rebuild(record, &data).map_err(Into::into)
 }
 
-fn rewrite_textbox(textbox: &[u8], kind: TextKind, before: &[u8], after: &[u8]) -> Result<Vec<u8>> {
-    let data = rewrite_text_records(children(textbox)?, kind, before, after)?;
+fn rewrite_textbox(
+    textbox: &[u8],
+    kind: TextKind,
+    before: &[u8],
+    after_kind: TextKind,
+    after: &[u8],
+) -> Result<Vec<u8>> {
+    let data = rewrite_text_records(children(textbox)?, kind, before, after_kind, after)?;
     rebuild(textbox, &data).map_err(Into::into)
 }
 
-/// Rewrites the text atom of one text body and, when the text length
+/// Rewrites the text atom of one text body (as a `TextCharsAtom` when
+/// `after_kind` differs from the source `kind`) and, when the text length
 /// changes, the annotation records after it (see
 /// [`body::Annotations::resize`]), returning the body's re-encoded records.
 /// Every other record is copied exactly.
@@ -4664,12 +4717,13 @@ fn rewrite_text_records<'a>(
     records: impl Iterator<Item = PackageResult<&'a [u8]>>,
     kind: TextKind,
     before: &[u8],
+    after_kind: TextKind,
     after: &[u8],
 ) -> Result<Vec<u8>> {
     let mut count = 0usize;
     let mut data = Vec::with_capacity(after.len().saturating_add(64));
     let old_text_units = text_units(kind, before.len())?;
-    let new_text_units = text_units(kind, after.len())?;
+    let new_text_units = text_units(after_kind, after.len())?;
     let mut annotations = body::Annotations::default();
     for child_result in records {
         let child = child_result?;
@@ -4686,7 +4740,11 @@ fn rewrite_text_records<'a>(
                 )
                 .into());
             }
-            let rewritten = rebuild(child, after)?;
+            let rewritten = if after_kind == kind {
+                rebuild(child, after)?
+            } else {
+                body::text_atom_record(after_kind, after)?
+            };
             data.extend_from_slice(&rewritten);
         } else if count > 0 && old_text_units != new_text_units {
             data.extend_from_slice(&annotations.resize(child, old_text_units, new_text_units)?);
@@ -4920,14 +4978,15 @@ fn rewrite_outline_bodies(
                 let body = match rewrite.change {
                     BodyChange::InsertAtom => body::insert_text_atom(
                         records.iter().copied(),
-                        rewrite.kind,
+                        rewrite.after_kind,
                         rewrite.after,
-                        text_units(rewrite.kind, rewrite.after.len())?,
+                        text_units(rewrite.after_kind, rewrite.after.len())?,
                     )?,
                     BodyChange::Replace | BodyChange::CreateTextbox => rewrite_text_records(
                         records.iter().map(|record| Ok(*record)),
                         rewrite.kind,
                         rewrite.before,
+                        rewrite.after_kind,
                         rewrite.after,
                     )?,
                 };
@@ -5193,6 +5252,7 @@ mod tests {
                 shape_id: *shape_id,
                 kind: *kind,
                 before,
+                after_kind: *kind,
                 after,
                 change: super::BodyChange::Replace,
             })
@@ -7043,10 +7103,21 @@ mod tests {
     #[test]
     fn resize_closure_refuses_repeated_and_position_bearing_records() {
         for (rejected, refusal) in [
-            (vec![special_info_record(4), special_info_record(4)], Refusal::DependencyClosure),
-            (vec![ruler_record(), ruler_record()], Refusal::DependencyClosure),
             (
-                vec![style_record(4), special_info_record(4), ruler_record(), ruler_record()],
+                vec![special_info_record(4), special_info_record(4)],
+                Refusal::DependencyClosure,
+            ),
+            (
+                vec![ruler_record(), ruler_record()],
+                Refusal::DependencyClosure,
+            ),
+            (
+                vec![
+                    style_record(4),
+                    special_info_record(4),
+                    ruler_record(),
+                    ruler_record(),
+                ],
                 Refusal::DependencyClosure,
             ),
             (
@@ -7084,7 +7155,12 @@ mod tests {
                 },
             ),
             (
-                vec![raw_record(0, 0, crate::RecordType::StyleTextPropAtom as u16, &[1, 0])],
+                vec![raw_record(
+                    0,
+                    0,
+                    crate::RecordType::StyleTextPropAtom as u16,
+                    &[1, 0],
+                )],
                 Refusal::TextRangeDependency {
                     record: "StyleTextPropAtom",
                 },
@@ -7125,9 +7201,7 @@ mod tests {
             collapsed,
             raw_record(0, 0, crate::RecordType::StyleTextPropAtom as u16, &expected)
         );
-        let special = seen
-            .resize(&multi_run_special_info_record(), 3, 6)
-            .unwrap();
+        let special = seen.resize(&multi_run_special_info_record(), 3, 6).unwrap();
         let mut expected = Vec::new();
         expected.extend_from_slice(&7_u32.to_le_bytes());
         expected.extend_from_slice(&0x0002_u32.to_le_bytes());
@@ -7137,7 +7211,8 @@ mod tests {
             raw_record(0, 0, crate::RecordType::TextSpecInfoAtom as u16, &expected)
         );
         assert_eq!(
-            seen.resize(&master_record(&[(2, 1), (2, 0)]), 3, 6).unwrap(),
+            seen.resize(&master_record(&[(2, 1), (2, 0)]), 3, 6)
+                .unwrap(),
             master_record(&[(7, 1)])
         );
         assert_eq!(
@@ -7208,7 +7283,12 @@ mod tests {
             0xF,
             0,
             crate::RecordType::InteractiveInfo as u16,
-            &raw_record(0, 0, crate::RecordType::InteractiveInfoAtom as u16, &[0; 16]),
+            &raw_record(
+                0,
+                0,
+                crate::RecordType::InteractiveInfoAtom as u16,
+                &[0; 16],
+            ),
         )
     }
 

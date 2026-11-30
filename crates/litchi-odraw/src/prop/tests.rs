@@ -367,8 +367,8 @@ fn skips_a_simple_property_repeated_with_the_same_value() {
     push_property(&mut data, Id::FillRectBottom.raw(), 6_864_350);
     push_property(&mut data, Id::FillRectRight.raw(), 9_150_350);
     push_property(&mut data, Id::FillRectBottom.raw(), 6_864_350);
-    let props = Props::parse(&opt_record(&data, 4), crate::Limits::default())
-        .expect("identical repeats");
+    let props =
+        Props::parse(&opt_record(&data, 4), crate::Limits::default()).expect("identical repeats");
     assert_eq!(props.iter().count(), 2);
     assert_eq!(props.get_int(Id::FillRectRight), Some(9_150_350));
     assert_eq!(props.get_int(Id::FillRectBottom), Some(6_864_350));

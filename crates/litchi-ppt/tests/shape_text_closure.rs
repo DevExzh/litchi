@@ -3,9 +3,9 @@
 //! `PowerPoint` writes a `TextSpecialInfoAtom` and a `TextRulerAtom` beside
 //! almost every text atom, and keeps title/body placeholder text in the
 //! slide list (`OutlineTextRefAtom`, MS-PPT 2.9.78) instead of the drawing.
-//! These tests pin that both now accept a text of another length, that the
-//! formatting ranges which cannot be resized losslessly still refuse, and
-//! that every other shape, slide and stream is preserved.
+//! These tests pin that both accept a text of another length, that the
+//! records whose ranges a replacement would remove still refuse, and that
+//! every other shape, slide and stream is preserved.
 
 use litchi_cfb::{OleFile, OleFileLimits, OleWriter};
 use litchi_ppt::Package;
@@ -206,7 +206,10 @@ fn position_dependent_ranges_keep_the_same_length_contract() {
             let error = edit
                 .set_shape_text(target(slide, shape), "a text of some other length entirely")
                 .err();
-            error.as_ref().and_then(refusal) == Some(&Refusal::DependencyClosure)
+            matches!(
+                error.as_ref().and_then(refusal),
+                Some(Refusal::TextRangeDependency { record }) if record.ends_with("MCAtom")
+            )
         })
         .expect("datetime.ppt has a field-bearing text body");
     // The refusal leaves the edit usable and the same-length edit still works.
@@ -222,13 +225,13 @@ fn position_dependent_ranges_keep_the_same_length_contract() {
         })
         .collect();
     let mut edit = source.edit().unwrap();
-    assert_eq!(
+    assert!(matches!(
         edit.set_shape_text(target(slide, shape), "different length!")
             .err()
             .as_ref()
             .and_then(refusal),
-        Some(&Refusal::DependencyClosure)
-    );
+        Some(Refusal::TextRangeDependency { record }) if record.ends_with("MCAtom")
+    ));
     if same_length != *original {
         edit.set_shape_text(target(slide, shape), same_length.as_str())
             .unwrap();
@@ -273,9 +276,10 @@ fn signed_outline_text_admits_exact_noops_and_refuses_changes() {
 
 /// Corpus coverage of a length-changing replacement: every top-level shape of
 /// every readable, unencrypted PPT fixture under `test-data`, one edit per
-/// shape. No target used to accept a changed length; the remaining refusals are
-/// shapes without a text body and the position-dependent records the closure
-/// keeps.
+/// shape. Several formatting runs collapse to the first ones and empty text
+/// bodies gain a text atom; the remaining refusals are shapes that cannot
+/// hold text (lines, pictures, tables, groups) and the metacharacter fields,
+/// bookmarks and partial interactions a replacement would remove.
 #[test]
 fn corpus_length_change_coverage_is_pinned() {
     const DECKS: &[&str] = &[
@@ -303,7 +307,7 @@ fn corpus_length_change_coverage_is_pinned() {
         "poi/test-data/slideshow/testPPT_oleWorkbook.ppt",
         "poi/test-data/slideshow/text-margins.ppt",
     ];
-    let (mut changed, mut closure, mut no_text_atom, mut no_textbox) = (0, 0, 0, 0);
+    let (mut changed, mut closure, mut ranges, mut no_text_atom, mut no_textbox) = (0, 0, 0, 0, 0);
     for deck in DECKS {
         let package = Package::from_bytes(&fixture(deck)).unwrap();
         let shapes = texts(&package);
@@ -322,6 +326,7 @@ fn corpus_length_change_coverage_is_pinned() {
                     },
                     Err(error) => match refusal(&error) {
                         Some(Refusal::DependencyClosure) => closure += 1,
+                        Some(Refusal::TextRangeDependency { .. }) => ranges += 1,
                         Some(Refusal::NoTextAtom) => no_text_atom += 1,
                         Some(Refusal::NoTextbox) => no_textbox += 1,
                         other => panic!("{deck} {slide}/{shape}: unexpected {other:?}"),
@@ -331,7 +336,7 @@ fn corpus_length_change_coverage_is_pinned() {
         }
     }
     assert_eq!(
-        (changed, closure, no_text_atom, no_textbox),
-        (129, 47, 13, 25)
+        (changed, closure, ranges, no_text_atom, no_textbox),
+        (173, 0, 20, 0, 21)
     );
 }
