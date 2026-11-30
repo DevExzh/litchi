@@ -167,3 +167,43 @@ fn a_bytes_atom_is_rewritten_as_chars_for_text_it_cannot_hold() {
     replace(&source, 0, "中文");
     replace(&source, 0, "Ünïcode \u{2013} text with a longer length");
 }
+
+fn govdocs_fixture(name: &str) -> Vec<u8> {
+    let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/govdocs1/ppt")
+        .join(name);
+    std::fs::read(path).expect("GovDocs1 PPT fixture")
+}
+
+#[test]
+fn records_after_the_end_document_atom_do_not_block_edits() {
+    // The DocumentContainer ends with EndDocumentAtom followed by an
+    // undocumented 64-byte record (type 0x041A).
+    let source = govdocs_fixture("213579.ppt");
+    let trailing = [0x00, 0x00, 0x1A, 0x04, 0x40, 0x00, 0x00, 0x00];
+    assert!(source.windows(8).any(|window| window == trailing));
+    let published = replace(&source, 0, "LitchiMarker");
+    let bytes = published.to_bytes().unwrap();
+    assert!(bytes.windows(8).any(|window| window == trailing));
+}
+
+#[test]
+fn unreadable_reviewer_history_is_a_review_history_refusal() {
+    // PowerPoint's Diff10 containers in this deck omit the typed flags that
+    // MS-PPT 2.4.20 places after the Diff10Atom.
+    let package = Package::from_bytes(&govdocs_fixture("123307.ppt")).unwrap();
+    let mut edit = package.edit().unwrap();
+    let error = edit.set_shape_text(target(0), "LitchiMarker").unwrap_err();
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&error);
+    let mut review_history = false;
+    while let Some(current) = source {
+        review_history |= matches!(
+            current.downcast_ref::<slide_order::Error>(),
+            Some(slide_order::Error::Refused(
+                slide_order::Refusal::ReviewHistoryDependency
+            ))
+        );
+        source = current.source();
+    }
+    assert!(review_history, "{error}");
+}
