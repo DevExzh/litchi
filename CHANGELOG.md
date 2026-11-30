@@ -200,6 +200,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF: a text set on several paragraphs, or a text and alignment set,
+  splices each paragraph's own source segment, so producer bodies that write
+  `\pard\plain` before every paragraph accept it and untouched paragraphs keep
+  their bytes; a new `\info` group in a header without tables goes before the
+  first `\pard`, `\plain` or `\sectd`.
 - DOC text edits give the text they write the paragraph properties of the
   paragraph it joins, so LibreOffice keeps the paragraph, list and table
   structure of an edited file.
