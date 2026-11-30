@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_doc::Error::UnsupportedStructure` with `litchi_doc::UnsupportedStructure`
+  reports a well-formed DOC structure the source-backed editor does not carry
+  through an edit.
 - `litchi_doc` reports the new repairs as `StyleDefect` variants
   (`BaseStyle`, `NextStyle`, `FixedStyleId`, `PropertyCount`,
   `TruncatedPropertySet`, `PropertySetPadding`, `TrailingPropertyBytes`),
@@ -167,6 +170,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC text edits give the text they write the paragraph properties of the
+  paragraph it joins, so LibreOffice keeps the paragraph, list and table
+  structure of an edited file.
+- DOC files whose FIB pairs a Word pointer count with a `cswNew` or `nFibNew`
+  value MS-DOC does not list are no longer reported as protected: protection
+  is read from the DOP and the range-protection tables.
 - RTF opens Word producer syntax it refused (starred `\pn`, per-section
   `\pnseclvl`, fields in legacy text boxes, out-of-range parameters and more)
   as recorded `ToleranceReport` repairs, and reads grouped `\info` statistics
