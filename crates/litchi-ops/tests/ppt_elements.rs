@@ -487,8 +487,9 @@ fn run_formatting_and_text_set_round_trip() {
         );
         assert_eq!(source.to_bytes().unwrap(), before);
 
-        // The same text length keeps every run; a changed length over
-        // several runs refuses with a typed error.
+        // The same text length keeps every run, and so does a changed length:
+        // the edited run keeps its formatting and every other run its text
+        // and formatting, through a save and reopen.
         let same = reopen(
             &read
                 .set(run, props! { litchi_ops::Key::wire("text") => "NEW WORLD" })
@@ -496,13 +497,32 @@ fn run_formatting_and_text_set_round_trip() {
         );
         assert_eq!(text(&same, run), "NEW WORLD");
         assert_eq!(prop(&same, run, "bold").as_deref(), Some("true"));
-        assert!(
-            read.set(
-                run,
-                props! { litchi_ops::Key::wire("text") => "much longer text" }
-            )
-            .is_err()
-        );
+        let longer = reopen(&reopen(
+            &read
+                .set(
+                    run,
+                    props! { litchi_ops::Key::wire("text") => "much longer text" },
+                )
+                .unwrap(),
+        ));
+        assert_eq!(text(&longer, run), "much longer text");
+        for key in ["bold", "size", "color", "underline"] {
+            assert_eq!(prop(&longer, run, key), prop(&read, run, key), "{key}");
+        }
+        for other in [
+            "/slide[1]/shape[1]/paragraph[1]/run[1]",
+            "/slide[1]/shape[1]/paragraph[2]",
+            "/slide[1]/shape[1]/paragraph[2]/run[1]",
+        ] {
+            assert_eq!(text(&longer, other), text(&read, other), "{other}");
+            for key in ["bold", "size", "color", "underline"] {
+                assert_eq!(
+                    prop(&longer, other, key),
+                    prop(&read, other, key),
+                    "{other} {key}"
+                );
+            }
+        }
 
         // A run hyperlink.
         let linked = source
@@ -537,6 +557,55 @@ fn run_formatting_and_text_set_round_trip() {
                 .unwrap_err()
                 .code(),
             Code::PathNotFound
+        );
+    });
+}
+
+#[test]
+fn a_text_change_that_cuts_a_run_hyperlink_is_refused() {
+    each_owner(&text_deck(), |source| {
+        let linked = reopen(
+            &source
+                .add(
+                    "/slide[1]/shape[1]/paragraph[2]/run[1]",
+                    NewNode::wire("hyperlink")
+                        .prop(litchi_ops::Key::wire("link"), "https://example.com/run"),
+                )
+                .expect("run hyperlink")
+                .file,
+        );
+        // "world\rSe" -> "X" replaces the start of the linked "Second line".
+        let error = linked
+            .set(
+                "/slide[1]/shape[1]",
+                props! { litchi_ops::Key::wire("text") => "Hello brave\u{b}new Xcond line" },
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        let mut chain = error.to_string();
+        let mut cause = std::error::Error::source(&error);
+        while let Some(current) = cause {
+            chain.push_str(&current.to_string());
+            cause = current.source();
+        }
+        assert!(chain.contains("TextInteractiveInfoAtom"), "{chain}");
+        // A change beside the link keeps it.
+        let kept = reopen(
+            &linked
+                .set(
+                    "/slide[1]/shape[1]",
+                    props! { litchi_ops::Key::wire("text") => "Hi\u{b}new world\rSecond line" },
+                )
+                .unwrap(),
+        );
+        assert_eq!(
+            prop(
+                &kept,
+                "/slide[1]/shape[1]/paragraph[2]/run[1]/hyperlink",
+                "link"
+            )
+            .as_deref(),
+            Some("https://example.com/run")
         );
     });
 }

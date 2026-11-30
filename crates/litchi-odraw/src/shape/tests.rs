@@ -513,3 +513,77 @@ fn typed_group_bounds_do_not_drop_future_records() {
     assert_eq!(extension.data(), &[0xAA, 0xBB]);
     assert!(extension.data_offset(&bytes).is_some());
 }
+
+/// A standalone group whose member is a child shape with a `ChildAnchor`
+/// and/or a host `ClientAnchor`.
+fn group_with_member_anchors(child_anchor: bool, host_anchor: bool) -> Vec<u8> {
+    fn host_anchor_atom(body: &mut Vec<u8>) {
+        let mut anchor = Vec::new();
+        for coordinate in [10_i32, 20, 110, 70] {
+            anchor.extend_from_slice(&coordinate.to_le_bytes());
+        }
+        write::atom(body, 0, Atom::ClientAnchor, &anchor, Limits::default())
+            .expect("write host anchor");
+    }
+    let mut header_body = Vec::new();
+    write::spgr(&mut header_body, 0, 0, 1000, 500, Limits::default()).expect("write group bounds");
+    ShapeBuilder::new(Native::FREEFORM, 1)
+        .with_flags(Flags::GROUP | Flags::HAVE_ANCHOR)
+        .write(&mut header_body, Limits::default())
+        .expect("write group shape");
+    host_anchor_atom(&mut header_body);
+    let mut member_body = Vec::new();
+    ShapeBuilder::new(Native::RECTANGLE, 2)
+        .with_flags(Flags::CHILD | Flags::HAVE_ANCHOR | Flags::HAVE_SPT)
+        .write(&mut member_body, Limits::default())
+        .expect("write member shape");
+    if child_anchor {
+        write::child_anchor(&mut member_body, 10, 20, 110, 70, Limits::default())
+            .expect("write child anchor");
+    }
+    if host_anchor {
+        host_anchor_atom(&mut member_body);
+    }
+    let mut body = Vec::new();
+    write::container(
+        &mut body,
+        0,
+        OutContainer::Sp,
+        &header_body,
+        Limits::default(),
+    )
+    .expect("write group header");
+    write::container(
+        &mut body,
+        0,
+        OutContainer::Sp,
+        &member_body,
+        Limits::default(),
+    )
+    .expect("write member");
+    let mut group = Vec::new();
+    write::container(&mut group, 0, OutContainer::Spgr, &body, Limits::default())
+        .expect("write group");
+    group
+}
+
+#[test]
+fn reads_a_group_child_that_carries_only_a_host_anchor() {
+    let bytes = group_with_member_anchors(false, true);
+    let (record, _) = Record::parse(&bytes, 0, Limits::default()).expect("valid group");
+    let group = Shape::from_record(record, Limits::default())
+        .expect("a group child with only a host anchor");
+    let member = &group.children()[0];
+    assert_eq!(member.id(), 2);
+    assert!(member.anchor().is_none());
+    assert!(member.client_anchor().is_some());
+
+    let bytes = group_with_member_anchors(true, true);
+    let (record, _) = Record::parse(&bytes, 0, Limits::default()).expect("valid group");
+    assert!(matches!(
+        Shape::from_record(record, Limits::default()),
+        Err(Error::MalformedShape {
+            reason: "shape contains both child and host anchors",
+        })
+    ));
+}

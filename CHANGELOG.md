@@ -29,6 +29,17 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Typed XLSB column spans through `litchi_xlsb::builder::ColumnSpan` and
   `Worksheet::set_column_span` or `set_column_span_with`, including supported
   column default cell styles.
+- PPT shape-text edits change the length of multi-run text, re-encode
+  `TextBytesAtom` text as `TextCharsAtom`, fill empty text bodies and give
+  text boxes and AutoShapes a new `ClientTextbox`; formatting, interaction,
+  bookmark and field positions follow the minimal edit of the text, and a
+  range the edit would cut is a typed refusal. Reading and editing tolerate
+  records after `EndDocumentAtom`, OfficeArt array properties without
+  complex bytes, simple properties repeated with the same value and group
+  children anchored by a host `ClientAnchor` (read as POI reads them, not
+  recorded), and an out-of-range text margin or an unreadable Current User
+  stream (recorded as `ShapeDefect::OutOfRangeTextMargin` and
+  `PersistDefect::UnreadableCurrentUser`).
 - RTF `File::set("/metadata", ..)` and `litchi_rtf::Package::edit_info` write
   the `\info` group by exact source splicing, and a paragraph text set on
   Word-style RTF bodies splices the paragraph's own source segment.
@@ -91,6 +102,22 @@ The format is based on [Keep a Changelog], and this project adheres to
 - `OleWriter` directory metadata set for one entry (or one root field) now
   replaces the value adopted from a source for that entry only; every other
   entry keeps its adopted class ID, state bits and timestamps.
+- PPT shape-text refusals for metacharacter fields, bookmarks and
+  interaction ranges are now `Refusal::TextRangeDependency { record }`,
+  naming the record, instead of `Refusal::DependencyClosure`, and a
+  `StyleTextPropAtom` whose runs cannot be framed is that refusal instead of
+  a package `Corrupted` error; callers matching the old errors must match
+  the new variant.
+- PowerPoint 95 and PowerPoint 4.0 presentations are reported as
+  `litchi_ppt::Error::UnsupportedVersion` (`unsupported_format`) instead of a
+  corrupt file. PPT edits that publish through the shared record editor
+  (shape text, slide order, equations, embedded objects and the other
+  presentation editors) accept files with nested storages, republished with
+  their directory metadata; font and picture-bullet edits still refuse them.
+  Every presentation editor refuses a dual-format file with a
+  `PP97_DUALSTORAGE` copy (`litchi_ppt::Error::DualFormat`,
+  `slide_order::Refusal::DualFormatSource`); metadata edits write only the
+  root property-set streams.
 - `litchi_doc::Document::saved_selection` and `table_character_cache` return
   `Ok(None)` for an invalid record instead of an error, and the open records an
   `AuxiliaryTableDefect`. DOC body edits no longer refuse with

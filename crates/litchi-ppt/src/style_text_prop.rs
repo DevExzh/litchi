@@ -49,7 +49,7 @@ impl TextPFRun {
     /// Parse one `TextPFRun` from the start of `data`.
     ///
     /// Returns the decoded run and the number of bytes consumed.
-    fn parse_prefix(data: &[u8]) -> Result<(Self, usize)> {
+    pub(crate) fn parse_prefix(data: &[u8]) -> Result<(Self, usize)> {
         require_bytes(data, 0, 6, "TextPFRun header")?;
         let count = read_u32(data, 0);
         if count == 0 {
@@ -105,7 +105,7 @@ impl TextCFRun {
     /// Parse one `TextCFRun` from the start of `data`.
     ///
     /// Returns the decoded run and the number of bytes consumed.
-    fn parse_prefix(data: &[u8]) -> Result<(Self, usize)> {
+    pub(crate) fn parse_prefix(data: &[u8]) -> Result<(Self, usize)> {
         require_bytes(data, 0, 4, "TextCFRun header")?;
         let count = read_u32(data, 0);
         if count == 0 {
@@ -123,6 +123,10 @@ impl TextCFRun {
         data
     }
 }
+
+/// Formatting runs: each run's coverage count and its raw bytes, count
+/// included.
+pub(crate) type Runs<'a> = Vec<(u32, &'a [u8])>;
 
 /// A parsed `StyleTextPropAtom` record (MS-PPT 2.9.44) with the
 /// paragraph-level and character-level formatting runs of the corresponding
@@ -214,6 +218,55 @@ impl StyleTextPropAtom {
             paragraph_runs,
             character_runs,
         })
+    }
+
+    /// The paragraph and character runs of a `StyleTextPropAtom` payload that
+    /// cover `coverage` positions, framed by their masks as the reader frames
+    /// them (`crate::text_prop::parse_style_text_prop_atom_with_report`), and the
+    /// byte length they span. Exception values are not validated: reserved or
+    /// forbidden mask bits that other producers set (LibreOffice writes paragraph
+    /// runs with the indent masks MS-PPT 2.9.45 reserves for master styles) are
+    /// copied with their bytes. The paragraph runs end where they cover
+    /// `coverage`, also when a producer miscounted the last one; a short last
+    /// character run is extended over the remaining positions.
+    pub(crate) fn frame_runs(
+        payload: &[u8],
+        coverage: usize,
+    ) -> Option<(Runs<'_>, Runs<'_>, usize)> {
+        let read_u32 = |offset: usize| {
+            payload
+                .get(offset..)?
+                .first_chunk::<4>()
+                .map(|bytes| u32::from_le_bytes(*bytes))
+        };
+        let mut offset = 0usize;
+        let mut paragraphs = Vec::new();
+        let mut covered = 0usize;
+        while covered < coverage {
+            let count = read_u32(offset).filter(|count| *count != 0)?;
+            let mask = read_u32(offset.checked_add(6)?)?;
+            let length = crate::text_prop::paragraph_property_size(payload, offset + 10, mask)
+                .ok()?
+                .checked_add(10)?;
+            paragraphs.push((count, payload.get(offset..offset.checked_add(length)?)?));
+            covered = covered.saturating_add(usize::try_from(count).ok()?);
+            offset += length;
+        }
+        let mut characters = Vec::new();
+        covered = 0;
+        while covered < coverage && offset < payload.len() {
+            let count = read_u32(offset).filter(|count| *count != 0)?;
+            let mask = read_u32(offset.checked_add(4)?)?;
+            let length = crate::text_prop::character_property_size(mask).checked_add(8)?;
+            characters.push((count, payload.get(offset..offset.checked_add(length)?)?));
+            covered = covered.saturating_add(usize::try_from(count).ok()?);
+            offset += length;
+        }
+        if covered < coverage {
+            let (count, _) = characters.last_mut()?;
+            *count = count.checked_add(u32::try_from(coverage - covered).ok()?)?;
+        }
+        Some((paragraphs, characters, offset))
     }
 
     /// Serialize the complete `StyleTextPropAtom`, including its header.
@@ -344,75 +397,6 @@ impl StyleTextPropAtom {
         data.extend_from_slice(&payload);
         Ok(Some(data))
     }
-
-    /// Rewrites only the two coverage counts of a style atom that has one
-    /// paragraph run and one character run (optionally followed by a
-    /// one-character run for the paragraph mark, which stays exact).
-    ///
-    /// The raw record remains authoritative: exception bytes, reserved bits,
-    /// and header spelling are copied exactly. `None` means that distributing
-    /// a changed length across several formatting runs would require a
-    /// semantic choice by the caller.
-    pub(crate) fn resize_single_run_record(
-        record_bytes: &[u8],
-        old_text_length: usize,
-        new_text_length: usize,
-    ) -> Result<Option<Vec<u8>>> {
-        let (record, consumed) = Record::parse_strict(record_bytes, 0)?;
-        if consumed != record_bytes.len() {
-            return Err(corrupted("StyleTextPropAtom has trailing record bytes"));
-        }
-        let parsed = Self::parse_record(&record, old_text_length)?;
-        let old_coverage = u32::try_from(old_text_length)
-            .ok()
-            .and_then(|length| length.checked_add(1))
-            .ok_or_else(|| corrupted("StyleTextPropAtom old text length exceeds u32"))?;
-        // One character run over the text and its paragraph mark, or one run
-        // over the text followed by a one-character run for the mark, which
-        // `PowerPoint` writes when the mark carries other character
-        // properties. The first run is resized; the mark run stays exact.
-        let ([paragraph], character) = (
-            parsed.paragraph_runs.as_slice(),
-            parsed.character_runs.as_slice(),
-        ) else {
-            return Ok(None);
-        };
-        let (character, mark) = match character {
-            [character] => (character, 1),
-            [character, mark] if mark.count == 1 && character.count == old_coverage - 1 => {
-                (character, 0)
-            },
-            _ => return Ok(None),
-        };
-        if paragraph.count != old_coverage || character.count + 1 - mark != old_coverage {
-            return Err(corrupted(
-                "StyleTextPropAtom single runs do not cover the old text",
-            ));
-        }
-        let new_coverage = u32::try_from(new_text_length)
-            .ok()
-            .and_then(|length| length.checked_add(1))
-            .ok_or_else(|| corrupted("StyleTextPropAtom new text length exceeds u32"))?;
-        let new_character_coverage = new_coverage - 1 + mark;
-        if new_character_coverage == 0 {
-            return Ok(None);
-        }
-        let character_count_offset = 8usize
-            .checked_add(paragraph.to_payload().len())
-            .ok_or_else(|| corrupted("StyleTextPropAtom run offset overflows"))?;
-        let character_count_end = character_count_offset
-            .checked_add(4)
-            .ok_or_else(|| corrupted("StyleTextPropAtom run offset overflows"))?;
-        if character_count_end > record_bytes.len() {
-            return Err(corrupted("StyleTextPropAtom character run is truncated"));
-        }
-
-        let mut rewritten = record_bytes.to_vec();
-        rewritten[8..12].copy_from_slice(&new_coverage.to_le_bytes());
-        rewritten[character_count_offset..character_count_end]
-            .copy_from_slice(&new_character_coverage.to_le_bytes());
-        Ok(Some(rewritten))
-    }
 }
 
 fn corrupted(message: impl Into<String>) -> Error {
@@ -494,15 +478,6 @@ mod tests {
         data
     }
 
-    fn raw_style_record(payload: &[u8]) -> Vec<u8> {
-        let mut bytes = Vec::new();
-        bytes.extend_from_slice(&0u16.to_le_bytes());
-        bytes.extend_from_slice(&STYLE_TEXT_PROP_TYPE.to_le_bytes());
-        bytes.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
-        bytes.extend_from_slice(payload);
-        bytes
-    }
-
     #[test]
     fn parses_runs_and_round_trips() {
         let payload = sample_payload();
@@ -536,63 +511,6 @@ mod tests {
         assert_eq!(
             StyleTextPropAtom::parse(&serialized[8..], 9).unwrap(),
             parsed
-        );
-    }
-
-    #[test]
-    fn single_run_resize_changes_only_the_two_coverage_counts() {
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&4u32.to_le_bytes());
-        payload.extend_from_slice(&0u16.to_le_bytes());
-        payload.extend_from_slice(&0u32.to_le_bytes());
-        payload.extend_from_slice(&4u32.to_le_bytes());
-        payload.extend_from_slice(&0u32.to_le_bytes());
-        let source = raw_style_record(&payload);
-        let resized = StyleTextPropAtom::resize_single_run_record(&source, 3, 9)
-            .unwrap()
-            .unwrap();
-        let mut expected = source;
-        expected[8..12].copy_from_slice(&10u32.to_le_bytes());
-        expected[18..22].copy_from_slice(&10u32.to_le_bytes());
-        assert_eq!(resized, expected);
-    }
-
-    #[test]
-    fn mark_run_stays_exact_when_the_text_run_is_resized() {
-        let mut payload = Vec::new();
-        payload.extend_from_slice(&4u32.to_le_bytes());
-        payload.extend_from_slice(&0u16.to_le_bytes());
-        payload.extend_from_slice(&0u32.to_le_bytes());
-        payload.extend_from_slice(&3u32.to_le_bytes());
-        payload.extend_from_slice(&0u32.to_le_bytes());
-        payload.extend_from_slice(&1u32.to_le_bytes());
-        payload.extend_from_slice(&0u32.to_le_bytes());
-        let source = raw_style_record(&payload);
-        let resized = StyleTextPropAtom::resize_single_run_record(&source, 3, 9)
-            .unwrap()
-            .unwrap();
-        let mut expected = source.clone();
-        expected[8..12].copy_from_slice(&10u32.to_le_bytes());
-        expected[18..22].copy_from_slice(&9u32.to_le_bytes());
-        assert_eq!(resized, expected);
-        // An empty text would leave the text run empty.
-        assert!(
-            StyleTextPropAtom::resize_single_run_record(&source, 3, 0)
-                .unwrap()
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn multi_run_style_resize_requires_a_semantic_dependency_choice() {
-        assert!(
-            StyleTextPropAtom::resize_single_run_record(
-                &raw_style_record(&sample_payload()),
-                9,
-                12,
-            )
-            .unwrap()
-            .is_none()
         );
     }
 

@@ -66,13 +66,23 @@ pub struct Array<'data> {
 impl<'data> Array<'data> {
     /// Validates an entire `IMsoArray`, including its exact payload extent.
     ///
+    /// Empty `data` is an array without elements: producers write array
+    /// properties such as `fillShadeColors` and `lineDashStyle` with a zero
+    /// `op` and no complex bytes, which POI reads as an empty array and
+    /// LibreOffice as an absent property. Its header fields read as zero and
+    /// [`Self::raw_data`] stays empty, so the property re-encodes exactly.
+    ///
     /// # Errors
     ///
-    /// Returns `Error::MalformedProperties` when the data is shorter than the
-    /// six-byte header, the allocation count is smaller than the element
-    /// count, or the payload does not match its exact declared extent, and
-    /// `Error::ArithmeticOverflow` when the declared extent overflows.
+    /// Returns `Error::MalformedProperties` when non-empty data is shorter
+    /// than the six-byte header, the allocation count is smaller than the
+    /// element count, or the payload does not match its exact declared
+    /// extent, and `Error::ArithmeticOverflow` when the declared extent
+    /// overflows.
     pub fn new(data: &'data [u8]) -> Result<Self> {
+        if data.is_empty() {
+            return Ok(Self { data });
+        }
         let header = data.get(..6).ok_or(Error::MalformedProperties {
             reason: "array property is shorter than its six-byte header",
         })?;
@@ -113,21 +123,29 @@ impl<'data> Array<'data> {
     #[inline]
     #[must_use]
     pub fn element_count(&self) -> u16 {
-        u16::from_le_bytes([self.data[0], self.data[1]])
+        self.header_field(0)
     }
 
     /// Returns the maximum number of elements the producer allocated.
     #[inline]
     #[must_use]
     pub fn element_count_in_memory(&self) -> u16 {
-        u16::from_le_bytes([self.data[2], self.data[3]])
+        self.header_field(2)
     }
 
     /// Returns the exact unsigned `cbElem` field.
     #[inline]
     #[must_use]
     pub fn raw_element_size(&self) -> u16 {
-        u16::from_le_bytes([self.data[4], self.data[5]])
+        self.header_field(4)
+    }
+
+    /// One little-endian header field, zero for an array without a header.
+    #[inline]
+    fn header_field(&self, offset: usize) -> u16 {
+        self.data
+            .get(offset..offset + 2)
+            .map_or(0, |bytes| u16::from_le_bytes([bytes[0], bytes[1]]))
     }
 
     /// Returns the number of encoded bytes per element.

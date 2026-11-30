@@ -1,19 +1,17 @@
 //! Source-checked, lossless edits of text already owned by a PPT shape.
 //!
-//! Length-changing replacement is supported when the selected text body is a
-//! `TextHeaderAtom` and one `TextCharsAtom` or `TextBytesAtom` followed by at
-//! most one each of:
-//!
-//! - a `StyleTextPropAtom` with one paragraph run and one character run
-//!   (optionally plus a one-character run for the paragraph mark);
-//! - a `TextSpecialInfoAtom` with one run, or one text run plus a mark run;
-//! - a `TextRulerAtom`, which holds no character position.
-//!
-//! The coverage counts are then updated with the text atom and every owning
-//! container length. `[MS-PPT]` associates other formatting, interaction,
-//! bookmark, metacharacter, and multi-run special-information records with
-//! UTF-16 positions; their presence remains a typed dependency-closure
-//! refusal for a changed length (same-length replacement stays available).
+//! A replacement is read as the minimal edit of the text: its common prefix
+//! and suffix are unchanged and only the span between them is replaced. A
+//! changed length remaps the records that annotate the body by character
+//! position (`StyleTextPropAtom`, `TextSpecialInfoAtom`,
+//! `MasterTextPropAtom`, interaction and bookmark ranges, metacharacter
+//! fields): runs keep their exact exceptions, the replacement takes the
+//! formatting of the run where the span starts, and every later position
+//! moves by the length difference. A range or field the span would cut or
+//! remove is a typed refusal naming its record, as is a repeated, unknown or
+//! unreadable annotation record. A replacement a `TextBytesAtom` cannot hold
+//! is written as a `TextCharsAtom`; an empty text body gains a text atom,
+//! and a text box or `AutoShape` without one gains a `ClientTextbox`.
 //!
 //! The text of a title or body placeholder that `PowerPoint` keeps in the
 //! slide list (its `ClientTextbox` holds only an `OutlineTextRefAtom`, MS-PPT
@@ -64,6 +62,7 @@ use litchi_cfb::{
 use litchi_core::{ReadAt, SourceVersion};
 use litchi_ole_common::source_backed_overlay::SourceBackedOverlayPublisher;
 
+mod body;
 mod family;
 mod readback;
 #[cfg(test)]
@@ -138,8 +137,10 @@ pub enum Refusal {
     /// The replacement cannot be represented by the original text atom's
     /// encoding while preserving its byte length.
     IncompatibleEncoding,
-    /// The replacement changes UTF-16 position counts and would invalidate
-    /// formatting, interaction, or special-information ranges.
+    /// The replacement changes UTF-16 position counts and the text body
+    /// holds a record whose relationship to the text is not modeled: a
+    /// repeated or unknown annotation record, or a body that does not open
+    /// with its header and text atom.
     DependencyClosure,
     /// The source-backed splice contract cannot change the encoded text-atom
     /// length. The ordinary editor remains available for its narrower
@@ -150,6 +151,15 @@ pub enum Refusal {
     UnsupportedDependency,
     /// The selected slide has no notes page to hold speaker-notes text.
     NoNotesPage,
+    /// The replacement changes the text at character positions that the
+    /// named record of the selected text body annotates: a metacharacter
+    /// field, a bookmark, an interaction over part of the text, or
+    /// formatting runs that cannot be read. Replacing the text would remove
+    /// the record's subject.
+    TextRangeDependency {
+        /// The `[MS-PPT]` name of the record.
+        record: &'static str,
+    },
 }
 
 impl fmt::Display for Refusal {
@@ -191,6 +201,10 @@ impl fmt::Display for Refusal {
                 "source-backed PPT shape-text replacement must preserve encoded atom length"
             ),
             Self::NoNotesPage => write!(formatter, "PPT slide has no notes page"),
+            Self::TextRangeDependency { record } => write!(
+                formatter,
+                "replacement text would remove the text ranges of the PPT shape's {record}"
+            ),
             Self::UnsupportedDependency => write!(
                 formatter,
                 "selected PPT shape text has an unsupported dependency record"
@@ -220,7 +234,8 @@ impl Refusal {
             | Self::IncompatibleEncoding
             | Self::DependencyClosure
             | Self::LengthChange
-            | Self::UnsupportedDependency => RefusalKind::UnsupportedContent,
+            | Self::UnsupportedDependency
+            | Self::TextRangeDependency { .. } => RefusalKind::UnsupportedContent,
         }
     }
 }
@@ -1916,8 +1931,9 @@ impl Transaction {
         check_replacement(
             self.resolved.kind,
             &self.resolved.payload,
+            self.resolved.kind,
             &encoded,
-            self.resolved.can_resize,
+            self.resolved.resize_blocker.as_ref(),
             &self.resolved.pins,
         )?;
         self.replacement = Some(candidate);
@@ -1959,8 +1975,9 @@ impl Transaction {
         check_replacement(
             self.resolved.kind,
             &self.resolved.payload,
+            self.resolved.kind,
             &encoded,
-            self.resolved.can_resize,
+            self.resolved.resize_blocker.as_ref(),
             &self.resolved.pins,
         )?;
         let target_slide = rewrite_slide(
@@ -2304,9 +2321,11 @@ struct Resolved {
     kind: TextKind,
     payload: Vec<u8>,
     text: String,
-    can_resize: bool,
-    /// The text positions of the body's metacharacter fields.
-    pins: Vec<usize>,
+    /// The refusal a length-changing replacement meets, or `None` when every
+    /// dependent range can follow the new text.
+    resize_blocker: Option<Refusal>,
+    /// The metacharacter fields, interactions and bookmarks of the body.
+    pins: Vec<body::PositionedRange>,
     /// The source parse of the target's slide, which the commit readback
     /// verifies the publication against incrementally.
     source_view: Option<Arc<readback::SourceSlideView>>,
@@ -2374,7 +2393,7 @@ fn resolved_from_shared_location(
         kind: text.kind,
         payload: text.payload,
         text: text.text,
-        can_resize: text.can_resize,
+        resize_blocker: text.resize_blocker,
         pins: text.pins,
         source_view: None,
     })
@@ -2592,16 +2611,34 @@ struct BatchTextTarget {
     slide_persist_id: u32,
     native_shape_id: u32,
     slide_record: Arc<[u8]>,
+    /// Whether the shape may gain a new `ClientTextbox`: a text box or an
+    /// `AutoShape`, but not a line, connector, picture, table or group.
+    admits_new_textbox: bool,
 }
 
 #[derive(Debug)]
 struct PreparedBatchText {
     resolved: Resolved,
     replacement: String,
+    /// The encoding of `encoded` (see [`replacement_kind`]).
+    after_kind: TextKind,
     encoded: Vec<u8>,
     /// The slide-list text body the shape's `OutlineTextRefAtom` selects, when
     /// the shape's text lives in the live document instead of its drawing.
     outline_body: Option<usize>,
+    /// How the selected text body changes.
+    change: BodyChange,
+}
+
+/// How a shape-text replacement changes the selected text body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BodyChange {
+    /// The body's one text atom is replaced.
+    Replace,
+    /// The body has a `TextHeaderAtom` but no text atom; one is inserted.
+    InsertAtom,
+    /// The shape has no `ClientTextbox`; a new one is added.
+    CreateTextbox,
 }
 
 /// Replaces a bounded caller-preflighted set of semantic shape targets through
@@ -2698,6 +2735,7 @@ pub(crate) fn replace_shape_texts_batch(
             slide_persist_id,
             native_shape_id,
             slide_record,
+            admits_new_textbox: matches!(shape, ShapeEnum::TextBox(_) | ShapeEnum::AutoShape(_)),
         });
         requested_shapes
             .entry(slide_persist_id)
@@ -2711,7 +2749,7 @@ pub(crate) fn replace_shape_texts_batch(
     let mut index_failures = BTreeSet::new();
     let mut prepared = Vec::with_capacity(targets.len());
     let mut encoded_bytes = 0usize;
-    let mut inspected_shapes = BTreeMap::<(u32, u32), (TextAtom, Option<usize>)>::new();
+    let mut inspected_shapes = BTreeMap::<(u32, u32), (TextAtom, Option<usize>, BodyChange)>::new();
     let mut live_document: Option<Vec<u8>> = None;
 
     // Complete text/dependency resolution and replacement validation before
@@ -2749,7 +2787,7 @@ pub(crate) fn replace_shape_texts_batch(
                 },
             }
         }
-        let (text, outline_body) = match inspected_shapes
+        let (text, outline_body, change) = match inspected_shapes
             .get(&(target.slide_persist_id, target.native_shape_id))
         {
             Some(inspected) => inspected.clone(),
@@ -2767,29 +2805,48 @@ pub(crate) fn replace_shape_texts_batch(
                     inspect_indexed_shape_text(index, target.native_shape_id)
                 };
                 let inspected = match inspected {
-                    Ok(text) => (text, None),
+                    Ok(text) => (text, None, BodyChange::Replace),
                     Err(Error::Refused(Refusal::NoTextAtom)) => {
-                        // A placeholder whose text lives in the slide
-                        // list holds only an `OutlineTextRefAtom`
-                        // (MS-PPT 2.9.78); its body is edited in the live
-                        // document instead of the drawing.
-                        let Some(body) =
-                            outline_reference(&target.slide_record, target.native_shape_id)?
-                        else {
-                            return Err(Error::Refused(Refusal::NoTextAtom));
-                        };
-                        if live_document.is_none() {
-                            live_document = Some(editor.persisted_record(document_persist_id)?);
+                        match outline_reference(&target.slide_record, target.native_shape_id)? {
+                            // A placeholder whose text lives in the slide
+                            // list holds only an `OutlineTextRefAtom`
+                            // (MS-PPT 2.9.78); its body is edited in the
+                            // live document instead of the drawing.
+                            Some(body) => {
+                                if live_document.is_none() {
+                                    live_document =
+                                        Some(editor.persisted_record(document_persist_id)?);
+                                }
+                                let document = live_document.as_deref().ok_or_else(|| {
+                                    PackageError::Corrupted(
+                                        "PPT outline text lost its live document".into(),
+                                    )
+                                })?;
+                                match inspect_outline_body(document, target.slide_persist_id, body)
+                                {
+                                    Ok(text) => (text, Some(body), BodyChange::Replace),
+                                    Err(Error::Refused(Refusal::NoTextAtom)) => {
+                                        inspect_empty_outline_body(
+                                            document,
+                                            target.slide_persist_id,
+                                            body,
+                                        )?;
+                                        (TextAtom::empty(), Some(body), BodyChange::InsertAtom)
+                                    },
+                                    Err(error) => return Err(error),
+                                }
+                            },
+                            None => {
+                                inspect_empty_textbox(
+                                    &target.slide_record,
+                                    target.native_shape_id,
+                                )?;
+                                (TextAtom::empty(), None, BodyChange::InsertAtom)
+                            },
                         }
-                        let document = live_document.as_deref().ok_or_else(|| {
-                            PackageError::Corrupted(
-                                "PPT outline text lost its live document".into(),
-                            )
-                        })?;
-                        (
-                            inspect_outline_body(document, target.slide_persist_id, body)?,
-                            Some(body),
-                        )
+                    },
+                    Err(Error::Refused(Refusal::NoTextbox)) if target.admits_new_textbox => {
+                        (TextAtom::empty(), None, BodyChange::CreateTextbox)
                     },
                     Err(error) => return Err(error),
                 };
@@ -2808,16 +2865,17 @@ pub(crate) fn replace_shape_texts_batch(
             kind: text.kind,
             payload: text.payload,
             text: text.text,
-            can_resize: text.can_resize,
+            resize_blocker: text.resize_blocker,
             pins: text.pins,
             source_view: None,
         };
-        let encoded_len = encoded_replacement_len(&target.replacement, resolved.kind)?;
+        let after_kind = replacement_kind(&target.replacement, resolved.kind);
+        let encoded_len = encoded_replacement_len(&target.replacement, after_kind)?;
         encoded_bytes = encoded_bytes.checked_add(encoded_len).ok_or_else(|| {
             PackageError::ResourceLimit("PPT shape-text batch encoded byte count overflow".into())
         })?;
         require_batch_text_budget(replacement_bytes, encoded_bytes, max_output_bytes)?;
-        let encoded = encode_replacement(&target.replacement, resolved.kind)?;
+        let encoded = encode_replacement(&target.replacement, after_kind)?;
         if encoded.len() != encoded_len {
             return Err(PackageError::Corrupted(
                 "PPT shape-text batch replacement size preflight disagrees with encoding".into(),
@@ -2827,16 +2885,19 @@ pub(crate) fn replace_shape_texts_batch(
         check_replacement(
             resolved.kind,
             &resolved.payload,
+            after_kind,
             &encoded,
-            resolved.can_resize,
+            resolved.resize_blocker.as_ref(),
             &resolved.pins,
         )?;
         if target.replacement != resolved.text {
             prepared.push(PreparedBatchText {
                 resolved,
                 replacement: target.replacement,
+                after_kind,
                 encoded,
                 outline_body,
+                change,
             });
         }
     }
@@ -2861,7 +2922,9 @@ pub(crate) fn replace_shape_texts_batch(
                 shape_id: prepared.resolved.native_shape_id,
                 kind: prepared.resolved.kind,
                 before: &prepared.resolved.payload,
+                after_kind: prepared.after_kind,
                 after: &prepared.encoded,
+                change: prepared.change,
             };
             if outline
                 .insert((prepared.resolved.slide_persist_id, body), rewrite)
@@ -2880,7 +2943,9 @@ pub(crate) fn replace_shape_texts_batch(
                 shape_id: prepared.resolved.native_shape_id,
                 kind: prepared.resolved.kind,
                 before: &prepared.resolved.payload,
+                after_kind: prepared.after_kind,
                 after: &prepared.encoded,
+                change: prepared.change,
             });
     }
     let mut staged_slides = BTreeMap::<u32, Vec<u8>>::new();
@@ -3039,7 +3104,9 @@ pub(crate) fn differential_readback_for_test(
                 shape_id: *shape_id,
                 kind: text.kind,
                 before: &text.payload,
+                after_kind: text.kind,
                 after: encoded,
+                change: BodyChange::Replace,
             });
     }
     for (persist_id, rewrites) in grouped {
@@ -3272,14 +3339,16 @@ pub(crate) fn replace_notes_text(
         .into());
     }
     let atom = inspect_slide(&original, shape_id)?;
-    let encoded_len = encoded_replacement_len(replacement, atom.kind)?;
+    let after_kind = replacement_kind(replacement, atom.kind);
+    let encoded_len = encoded_replacement_len(replacement, after_kind)?;
     require_batch_text_budget(replacement.len(), encoded_len, max_output_bytes)?;
-    let encoded = encode_replacement(replacement, atom.kind)?;
+    let encoded = encode_replacement(replacement, after_kind)?;
     check_replacement(
         atom.kind,
         &atom.payload,
+        after_kind,
         &encoded,
-        atom.can_resize,
+        atom.resize_blocker.as_ref(),
         &atom.pins,
     )?;
     let staged = rewrite_slide_grouped(
@@ -3288,7 +3357,9 @@ pub(crate) fn replace_notes_text(
             shape_id,
             kind: atom.kind,
             before: &atom.payload,
+            after_kind,
             after: &encoded,
+            change: BodyChange::Replace,
         }],
     )?;
     editor.replace_persisted_record(notes_persist_id, staged)?;
@@ -3334,31 +3405,41 @@ pub(crate) fn rewrite_shape_text_by_id(
     if atom.text == replacement {
         return Ok(None);
     }
-    let encoded = encode_replacement(replacement, atom.kind)?;
+    let after_kind = replacement_kind(replacement, atom.kind);
+    let encoded = encode_replacement(replacement, after_kind)?;
     check_replacement(
         atom.kind,
         &atom.payload,
+        after_kind,
         &encoded,
-        atom.can_resize,
+        atom.resize_blocker.as_ref(),
         &atom.pins,
     )?;
-    rewrite_slide(slide, shape_id, atom.kind, &atom.payload, &encoded).map(Some)
+    rewrite_slide_grouped(
+        slide,
+        &[ShapeTextRewrite {
+            shape_id,
+            kind: atom.kind,
+            before: &atom.payload,
+            after_kind,
+            after: &encoded,
+            change: BodyChange::Replace,
+        }],
+    )
+    .map(Some)
 }
 
 /// Give an empty text body its first text atom.
 ///
-/// The shape's `ClientTextbox` must hold a `TextHeaderAtom` followed only by
-/// at most one each of `StyleTextPropAtom`, `TextSpecialInfoAtom` and
-/// `TextRulerAtom`: the records [`resize_dependency_closure_is_modeled`]
-/// admits. A `TextCharsAtom` is inserted after the header and the style and
-/// special-information runs grow from the paragraph mark alone to cover the
-/// new text. An empty replacement keeps the body.
+/// The shape's `ClientTextbox` must hold a `TextHeaderAtom` and no text
+/// atom. A `TextCharsAtom` is inserted after the header and the annotation
+/// records grow from the paragraph mark alone to cover the new text (see
+/// [`body::insert_text_atom`]). An empty replacement keeps the body.
 fn insert_text_atom(slide: &[u8], shape_id: u32, replacement: &str) -> Result<Option<Vec<u8>>> {
     if replacement.is_empty() {
         return Ok(None);
     }
     let encoded = encode_replacement(replacement, TextKind::Chars)?;
-    let units = text_units(TextKind::Chars, encoded.len())?;
     let mut drawing_count = 0usize;
     let mut matches = 0usize;
     let rewritten = rewrite_ppt_record(slide, 0, &mut |record| {
@@ -3370,7 +3451,6 @@ fn insert_text_atom(slide: &[u8], shape_id: u32, replacement: &str) -> Result<Op
             drawing_payload(record)?,
             shape_id,
             &encoded,
-            units,
             0,
             &mut matches,
         )?;
@@ -3395,7 +3475,6 @@ fn insert_into_officeart(
     record: &[u8],
     shape_id: u32,
     encoded: &[u8],
-    units: usize,
     depth: usize,
     matches: &mut usize,
 ) -> Result<Vec<u8>> {
@@ -3412,7 +3491,7 @@ fn insert_into_officeart(
             let child = child?;
             if record_type(child)? == OFFICEART_CLIENT_TEXTBOX {
                 textboxes += 1;
-                data.extend_from_slice(&insert_into_textbox(child, encoded, units)?);
+                data.extend_from_slice(&insert_into_textbox(child, TextKind::Chars, encoded)?);
             } else {
                 data.extend_from_slice(child);
             }
@@ -3432,7 +3511,6 @@ fn insert_into_officeart(
             child?,
             shape_id,
             encoded,
-            units,
             depth + 1,
             matches,
         )?);
@@ -3440,85 +3518,9 @@ fn insert_into_officeart(
     rebuild(record, &data).map_err(Into::into)
 }
 
-/// A record that may follow the text atom of a body whose text length
-/// changes: it holds no character position, or one run whose coverage is
-/// resized with the text.
-#[derive(Clone, Copy)]
-enum PositionFreeRecord {
-    /// `StyleTextPropAtom`, resized.
-    Style,
-    /// `TextSpecialInfoAtom`, resized.
-    SpecialInfo,
-    /// `TextRulerAtom`, kept exact.
-    Ruler,
-}
-
-/// The records seen after a text body's text atom, in source order.
-///
-/// Each position-free record is admitted at most once, in any order. Any
-/// other record, or a repeated one, ends the classification: the body is not
-/// one whose length can change.
-#[derive(Default)]
-struct TextBodyShape {
-    style: bool,
-    special_info: bool,
-    ruler: bool,
-}
-
-impl TextBodyShape {
-    /// Admits the next record after the text atom, or `None` when the body
-    /// is not one whose length can change.
-    fn admit(&mut self, record_type: u16) -> Option<PositionFreeRecord> {
-        let (record, seen) = if record_type == RecordType::StyleTextPropAtom as u16 {
-            (PositionFreeRecord::Style, &mut self.style)
-        } else if record_type == RecordType::TextSpecInfoAtom as u16 {
-            (PositionFreeRecord::SpecialInfo, &mut self.special_info)
-        } else if record_type == RecordType::TextRulerAtom as u16 {
-            (PositionFreeRecord::Ruler, &mut self.ruler)
-        } else {
-            return None;
-        };
-        if std::mem::replace(seen, true) {
-            return None;
-        }
-        Some(record)
-    }
-}
-
-fn insert_into_textbox(textbox: &[u8], encoded: &[u8], units: usize) -> Result<Vec<u8>> {
+fn insert_into_textbox(textbox: &[u8], kind: TextKind, encoded: &[u8]) -> Result<Vec<u8>> {
     let records = children(textbox)?.collect::<PackageResult<Vec<_>>>()?;
-    let [header, rest @ ..] = records.as_slice() else {
-        return Err(Error::Refused(Refusal::NoTextAtom));
-    };
-    if record_type(header)? != RecordType::TextHeaderAtom as u16 {
-        return Err(Error::Refused(Refusal::NoTextAtom));
-    }
-    let mut shape = TextBodyShape::default();
-    let mut data = Vec::with_capacity(textbox.len().saturating_add(encoded.len() + 8));
-    data.extend_from_slice(header);
-    let length = u32::try_from(encoded.len())
-        .map_err(|_err| PackageError::ResourceLimit("PPT text atom exceeds u32".into()))?;
-    data.extend_from_slice(&0_u16.to_le_bytes());
-    data.extend_from_slice(&(RecordType::TextCharsAtom as u16).to_le_bytes());
-    data.extend_from_slice(&length.to_le_bytes());
-    data.extend_from_slice(encoded);
-    for record in rest {
-        // Another record, or a repeated one, may hold a character position.
-        let Some(kind) = shape.admit(record_type(record)?) else {
-            return Err(Error::Refused(Refusal::NoTextAtom));
-        };
-        match kind {
-            PositionFreeRecord::Style => data.extend_from_slice(
-                &crate::StyleTextPropAtom::resize_single_run_record(record, 0, units)?
-                    .ok_or(Error::Refused(Refusal::DependencyClosure))?,
-            ),
-            PositionFreeRecord::SpecialInfo => data.extend_from_slice(
-                &crate::TextSpecialInfoRuns::resize_single_run_record(record, 0, units)?
-                    .ok_or(Error::Refused(Refusal::DependencyClosure))?,
-            ),
-            PositionFreeRecord::Ruler => data.extend_from_slice(record),
-        }
-    }
+    let data = body::insert_text_atom(records, kind, encoded)?;
     rebuild(textbox, &data).map_err(Into::into)
 }
 
@@ -3609,7 +3611,7 @@ pub(crate) fn inspect_shape_anchor(bytes: &[u8], target: Target) -> Result<crate
 
 #[cfg(test)]
 pub(crate) fn shape_text_can_resize(bytes: &[u8], target: Target) -> Result<bool> {
-    resolve(bytes, target).map(|resolved| resolved.can_resize)
+    resolve(bytes, target).map(|resolved| resolved.resize_blocker.is_none())
 }
 
 #[cfg(test)]
@@ -3717,9 +3719,71 @@ struct TextAtom {
     kind: TextKind,
     payload: Vec<u8>,
     text: String,
-    can_resize: bool,
-    /// The text positions of the body's metacharacter fields.
-    pins: Vec<usize>,
+    /// The refusal a length-changing replacement meets, or `None` when every
+    /// dependent range can follow the new text.
+    resize_blocker: Option<Refusal>,
+    /// The metacharacter fields, interactions and bookmarks of the body.
+    pins: Vec<body::PositionedRange>,
+}
+
+impl TextAtom {
+    /// The text of a body that has no text atom yet.
+    const fn empty() -> Self {
+        Self {
+            kind: TextKind::Chars,
+            payload: Vec::new(),
+            text: String::new(),
+            resize_blocker: None,
+            pins: Vec::new(),
+        }
+    }
+}
+
+/// Checks that the selected shape's `ClientTextbox` is an empty text body
+/// that [`body::insert_text_atom`] can give a text atom.
+fn inspect_empty_textbox(slide: &[u8], shape_id: u32) -> Result<()> {
+    let (_, consumed) = crate::Record::parse_strict(slide, 0)?;
+    if consumed != slide.len() {
+        return Err(PackageError::Corrupted("selected slide has trailing bytes".into()).into());
+    }
+    let drawing = find_ppt_record(slide, RecordType::PPDrawing as u16, 0)?
+        .ok_or(Error::Refused(Refusal::ShapeNotFound))?;
+    let mut matches = 0usize;
+    visit_officeart(
+        drawing_payload(drawing)?,
+        shape_id,
+        0,
+        &mut matches,
+        &mut |textbox| {
+            let records = children(textbox)?.collect::<PackageResult<Vec<_>>>()?;
+            body::insert_text_atom(records, TextKind::Chars, &[]).map(drop)
+        },
+    )?;
+    match matches {
+        0 => Err(Error::Refused(Refusal::ShapeNotFound)),
+        1 => Ok(()),
+        _ => Err(Error::Refused(Refusal::AmbiguousShape)),
+    }
+}
+
+/// Checks that the slide-list text body an outline-backed shape selects is
+/// an empty text body that [`body::insert_text_atom`] can give a text atom.
+fn inspect_empty_outline_body(document: &[u8], slide_persist_id: u32, body: usize) -> Result<()> {
+    let mut found = false;
+    for_each_outline_body(slide_list_of(document)?, |key, records| {
+        if key == Some((slide_persist_id, body)) {
+            if std::mem::replace(&mut found, true) {
+                return Err(Error::Refused(Refusal::AmbiguousTextbox));
+            }
+            body::insert_text_atom(records.iter().copied(), TextKind::Chars, &[])?;
+        }
+        Ok(())
+    })?;
+    if found {
+        Ok(())
+    } else {
+        Err(Error::Refused(Refusal::NoTextAtom))
+    }
 }
 
 #[derive(Debug)]
@@ -3963,34 +4027,33 @@ fn inspect_text_records<'a>(
 ) -> Result<TextAtom> {
     let mut atom = None;
     let mut child_types = Vec::new();
-    let mut style_record = None;
-    let mut special_info_record = None;
-    let mut pins = Vec::new();
+    let mut annotations = Vec::new();
+    let mut positioned = Vec::new();
     for child_result in records {
         let child = child_result?;
         let child_type = record_type(child)?;
         child_types.push(child_type);
-        if is_metacharacter(child_type) {
-            let position = drawing_payload(child)?
-                .first_chunk::<4>()
-                .map(|bytes| u32::from_le_bytes(*bytes))
-                .ok_or_else(|| PackageError::Corrupted("metacharacter atom is truncated".into()))?;
-            pins.push(usize::try_from(position).unwrap_or(usize::MAX));
-        }
+        positioned.push(child);
         if child_type == RecordType::StyleTextPropAtom as u16
-            && style_record.replace(child).is_some()
+            && child_types
+                .iter()
+                .filter(|kind| **kind == child_type)
+                .count()
+                > 1
         {
             return Err(Error::Refused(Refusal::DependencyClosure));
-        }
-        if child_type == RecordType::TextSpecInfoAtom as u16 {
-            special_info_record = Some(child);
         }
         let atom_kind = match child_type {
             value if value == RecordType::TextBytesAtom as u16 => Some(TextKind::Bytes),
             value if value == RecordType::TextCharsAtom as u16 => Some(TextKind::Chars),
             _ => None,
         };
-        let Some(kind) = atom_kind else { continue };
+        let Some(kind) = atom_kind else {
+            if atom.is_some() {
+                annotations.push(child);
+            }
+            continue;
+        };
         if atom.is_some() {
             return Err(Error::Refused(Refusal::MultipleTextAtoms));
         }
@@ -4003,125 +4066,87 @@ fn inspect_text_records<'a>(
             kind,
             payload,
             text,
-            can_resize: false,
+            resize_blocker: None,
             pins: Vec::new(),
         });
     }
     let mut text_atom = atom.ok_or(Error::Refused(Refusal::NoTextAtom))?;
-    text_atom.pins = pins;
-    text_atom.can_resize = resize_dependency_closure_is_modeled(
+    text_units(text_atom.kind, text_atom.payload.len())?;
+    text_atom.pins = body::positioned_ranges(positioned)?;
+    text_atom.resize_blocker = resize_blocker(
         &child_types,
-        style_record,
-        special_info_record,
-        text_units(text_atom.kind, text_atom.payload.len())?,
+        annotations,
+        &body::TextChange::units(text_atom.kind, &text_atom.payload),
     )?;
     Ok(text_atom)
 }
 
-/// Refuse a replacement whose length change has unmodeled dependent ranges,
-/// or that writes another character at a metacharacter field's position: the
-/// field (`*` for a date, time, slide number, header or footer) would become
-/// plain text without a word.
+/// Refuse a replacement whose length change meets `resize_blocker`, that
+/// writes another character at a metacharacter field's position (the field,
+/// `*` for a date, time, slide number, header or footer, would become plain
+/// text without a word), or whose length change cuts or removes an
+/// interaction or bookmark range.
 fn check_replacement(
     kind: TextKind,
     payload: &[u8],
+    after_kind: TextKind,
     encoded: &[u8],
-    can_resize: bool,
-    pins: &[usize],
+    resize_blocker: Option<&Refusal>,
+    pins: &[body::PositionedRange],
 ) -> Result<()> {
-    if encoded.len() != payload.len() && !can_resize {
-        return Err(Error::Refused(Refusal::DependencyClosure));
+    let resized = text_units(kind, payload.len())? != text_units(after_kind, encoded.len())?;
+    if resized && let Some(refusal) = resize_blocker {
+        return Err(Error::Refused(refusal.clone()));
     }
-    let width = match kind {
-        TextKind::Bytes => 1,
-        TextKind::Chars => 2,
-    };
-    for &pin in pins {
-        let unit = pin
-            .checked_mul(width)
-            .and_then(|start| Some(start..start.checked_add(width)?));
-        let same = unit.is_some_and(|unit| {
-            payload.get(unit.clone()).is_some() && payload.get(unit.clone()) == encoded.get(unit)
-        });
-        if !same {
-            return Err(Error::Refused(Refusal::DependencyClosure));
+    let change = body::TextChange::between(
+        &body::TextChange::units(kind, payload),
+        &body::TextChange::units(after_kind, encoded),
+    );
+    for pin in pins {
+        // A same-length replacement moves no range; only fields are checked.
+        if resized || matches!(pin, body::PositionedRange::Field { .. }) {
+            pin.check(&change)?;
         }
     }
     Ok(())
 }
 
-fn is_metacharacter(record: u16) -> bool {
-    [
-        RecordType::SlideNumberMCAtom,
-        RecordType::DateTimeMCAtom,
-        RecordType::GenericDateMCAtom,
-        RecordType::HeaderMCAtom,
-        RecordType::FooterMCAtom,
-        RecordType::RtfDateTimeMCAtom,
-    ]
-    .iter()
-    .any(|kind| *kind as u16 == record)
+/// The encoding a replacement is written in: the source atom's, or
+/// `TextCharsAtom` when the source is a `TextBytesAtom` and the replacement
+/// has a character above U+00FF, which a `TextBytesAtom` cannot hold
+/// (MS-PPT 2.9.43).
+fn replacement_kind(value: &str, kind: TextKind) -> TextKind {
+    match kind {
+        TextKind::Bytes if value.chars().any(|character| u32::from(character) > 0xFF) => {
+            TextKind::Chars
+        },
+        kind => kind,
+    }
 }
 
-/// Whether a length-changing replacement keeps every dependent range of the
-/// text body valid.
+/// The refusal a length-changing replacement of a text body meets, or
+/// `None` when every dependent range of the body can follow the new text.
 ///
-/// The body must be a `TextHeaderAtom` followed by its one text atom, then at
-/// most one each of:
-///
-/// - `StyleTextPropAtom` with one paragraph run and one character run, whose
-///   two coverage counts are resized;
-/// - `TextSpecialInfoAtom` with one run (language and spelling), whose
-///   coverage count is resized;
-/// - `TextRulerAtom`, which holds indents and tab stops but no character
-///   position, so it stays exact.
-///
-/// Any other record (interactions, bookmarks, metacharacter fields, several
-/// formatting runs) associates data with character positions that a whole
-/// replacement would invalidate; the body then keeps the same-length-only
-/// contract and a changed length is a typed dependency-closure refusal.
-fn resize_dependency_closure_is_modeled(
+/// The body must be a `TextHeaderAtom` followed by its one text atom; the
+/// records after the atom (`annotations`) are then classified by
+/// [`body::Annotations::resize`]. A body in another order is a
+/// [`Refusal::DependencyClosure`]: which text its records annotate is not
+/// modeled.
+fn resize_blocker<'a>(
     child_types: &[u16],
-    style_record: Option<&[u8]>,
-    special_info_record: Option<&[u8]>,
-    old_text_units: usize,
-) -> Result<bool> {
+    annotations: impl IntoIterator<Item = &'a [u8]>,
+    old_units: &[u16],
+) -> Result<Option<Refusal>> {
     let text_header = RecordType::TextHeaderAtom as u16;
     let text_bytes = RecordType::TextBytesAtom as u16;
     let text_chars = RecordType::TextCharsAtom as u16;
-    let [header, text, rest @ ..] = child_types else {
-        return Ok(false);
+    let [header, text, ..] = child_types else {
+        return Ok(Some(Refusal::DependencyClosure));
     };
     if *header != text_header || (*text != text_bytes && *text != text_chars) {
-        return Ok(false);
+        return Ok(Some(Refusal::DependencyClosure));
     }
-    let mut shape = TextBodyShape::default();
-    for child_type in rest {
-        if shape.admit(*child_type).is_none() {
-            return Ok(false);
-        }
-    }
-    if let Some(style_bytes) = style_record
-        && crate::StyleTextPropAtom::resize_single_run_record(
-            style_bytes,
-            old_text_units,
-            old_text_units,
-        )?
-        .is_none()
-    {
-        return Ok(false);
-    }
-    if let Some(special_info_bytes) = special_info_record
-        && crate::TextSpecialInfoRuns::resize_single_run_record(
-            special_info_bytes,
-            old_text_units,
-            old_text_units,
-        )?
-        .is_none()
-    {
-        return Ok(false);
-    }
-    Ok(true)
+    body::resize_blocker(annotations, old_units)
 }
 
 fn rewrite_slide(
@@ -4159,9 +4184,14 @@ fn rewrite_slide(
 #[derive(Debug, Clone, Copy)]
 struct ShapeTextRewrite<'a> {
     shape_id: u32,
+    /// The encoding of the source text atom (`before`).
     kind: TextKind,
     before: &'a [u8],
+    /// The encoding of the replacement (`after`): the source encoding, or
+    /// `TextCharsAtom` when a `TextBytesAtom` cannot hold the replacement.
+    after_kind: TextKind,
     after: &'a [u8],
+    change: BodyChange,
 }
 
 fn rewrite_slide_grouped(slide: &[u8], replacements: &[ShapeTextRewrite<'_>]) -> Result<Vec<u8>> {
@@ -4300,20 +4330,96 @@ fn rewrite_shape_container_grouped(
         textbox_count += 1;
         let mut rewritten = child.to_vec();
         for replacement in replacements {
-            rewritten = rewrite_textbox(
-                &rewritten,
-                replacement.kind,
-                replacement.before,
-                replacement.after,
-            )?;
+            rewritten = match replacement.change {
+                BodyChange::Replace => rewrite_textbox(
+                    &rewritten,
+                    replacement.kind,
+                    replacement.before,
+                    replacement.after_kind,
+                    replacement.after,
+                )?,
+                BodyChange::InsertAtom => {
+                    insert_into_textbox(&rewritten, replacement.after_kind, replacement.after)?
+                },
+                BodyChange::CreateTextbox => {
+                    return Err(Error::Refused(Refusal::AmbiguousTextbox));
+                },
+            };
         }
         data.extend_from_slice(&rewritten);
     }
     if textbox_count == 0 {
+        if let [replacement] = replacements
+            && replacement.change == BodyChange::CreateTextbox
+        {
+            return add_textbox(record, replacement);
+        }
         return Err(Error::Refused(Refusal::NoTextbox));
     }
     if textbox_count > 1 {
         return Err(Error::Refused(Refusal::AmbiguousTextbox));
+    }
+    rebuild(record, &data).map_err(Into::into)
+}
+
+/// Adds a new `OfficeArtClientTextbox` holding the replacement to a shape
+/// container that has none.
+///
+/// MS-ODRAW 2.2.14 orders a shape container's records as group, shape,
+/// options, child anchor, client anchor, client data, client textbox
+/// (MS-PPT 2.9.76), then the second secondary and tertiary option tables. The new
+/// textbox therefore follows the last anchor or client-data record, or the
+/// shape's option tables when it has neither.
+fn add_textbox(record: &[u8], replacement: &ShapeTextRewrite<'_>) -> Result<Vec<u8>> {
+    const OFFICEART_CHILD_ANCHOR: u16 = 0xF00F;
+    const OFFICEART_CLIENT_DATA: u16 = 0xF011;
+    const OFFICEART_FSPGR: u16 = 0xF009;
+    const OFFICEART_OPT: u16 = 0xF00B;
+    const OFFICEART_SECONDARY_OPT: u16 = 0xF121;
+    const OFFICEART_TERTIARY_OPT: u16 = 0xF122;
+    let records = children(record)?.collect::<PackageResult<Vec<_>>>()?;
+    let kinds = records
+        .iter()
+        .map(|child| record_type(child))
+        .collect::<PackageResult<Vec<_>>>()?;
+    let after_anchor = kinds.iter().rposition(|kind| {
+        [
+            OFFICEART_CHILD_ANCHOR,
+            OFFICEART_CLIENT_ANCHOR,
+            OFFICEART_CLIENT_DATA,
+        ]
+        .contains(kind)
+    });
+    let after_options = || {
+        kinds
+            .iter()
+            .take_while(|kind| {
+                [
+                    OFFICEART_FSPGR,
+                    OFFICEART_SP,
+                    OFFICEART_OPT,
+                    OFFICEART_SECONDARY_OPT,
+                    OFFICEART_TERTIARY_OPT,
+                ]
+                .contains(kind)
+            })
+            .count()
+    };
+    let position = after_anchor.map_or_else(after_options, |index| index + 1);
+    text_units(replacement.after_kind, replacement.after.len())?;
+    let textbox_data = body::new_textbox_records(replacement.after_kind, replacement.after)?;
+    let length = u32::try_from(textbox_data.len())
+        .map_err(|_err| PackageError::ResourceLimit("PPT text-edit record exceeds u32".into()))?;
+    let mut data = Vec::with_capacity(record.len().saturating_add(textbox_data.len() + 8));
+    for child in &records[..position] {
+        data.extend_from_slice(child);
+    }
+    data.extend_from_slice(&0x000F_u16.to_le_bytes());
+    data.extend_from_slice(&OFFICEART_CLIENT_TEXTBOX.to_le_bytes());
+    data.extend_from_slice(&length.to_le_bytes());
+    data.extend_from_slice(&textbox_data);
+    for child in &records[position..] {
+        data.extend_from_slice(child);
     }
     rebuild(record, &data).map_err(Into::into)
 }
@@ -4556,7 +4662,7 @@ fn rewrite_shape_container(
             continue;
         }
         textbox_count += 1;
-        let rewritten = rewrite_textbox(child, kind, before, after)?;
+        let rewritten = rewrite_textbox(child, kind, before, kind, after)?;
         replaced = true;
         data.extend_from_slice(&rewritten);
     }
@@ -4572,24 +4678,38 @@ fn rewrite_shape_container(
     rebuild(record, &data).map_err(Into::into)
 }
 
-fn rewrite_textbox(textbox: &[u8], kind: TextKind, before: &[u8], after: &[u8]) -> Result<Vec<u8>> {
-    let data = rewrite_text_records(children(textbox)?, kind, before, after)?;
+fn rewrite_textbox(
+    textbox: &[u8],
+    kind: TextKind,
+    before: &[u8],
+    after_kind: TextKind,
+    after: &[u8],
+) -> Result<Vec<u8>> {
+    let data = rewrite_text_records(children(textbox)?, kind, before, after_kind, after)?;
     rebuild(textbox, &data).map_err(Into::into)
 }
 
-/// Rewrites the text atom of one text body and resizes the dependent ranges
-/// [`resize_dependency_closure_is_modeled`] admits, returning the body's
-/// re-encoded records. Every other record is copied exactly.
+/// Rewrites the text atom of one text body (as a `TextCharsAtom` when
+/// `after_kind` differs from the source `kind`) and, when the text length
+/// changes, the annotation records after it (see
+/// [`body::Annotations::resize`]), returning the body's re-encoded records.
+/// Every other record is copied exactly.
 fn rewrite_text_records<'a>(
     records: impl Iterator<Item = PackageResult<&'a [u8]>>,
     kind: TextKind,
     before: &[u8],
+    after_kind: TextKind,
     after: &[u8],
 ) -> Result<Vec<u8>> {
     let mut count = 0usize;
     let mut data = Vec::with_capacity(after.len().saturating_add(64));
     let old_text_units = text_units(kind, before.len())?;
-    let new_text_units = text_units(kind, after.len())?;
+    let new_text_units = text_units(after_kind, after.len())?;
+    let change = body::TextChange::between(
+        &body::TextChange::units(kind, before),
+        &body::TextChange::units(after_kind, after),
+    );
+    let mut annotations = body::Annotations::default();
     for child_result in records {
         let child = child_result?;
         let record_type = record_type(child)?;
@@ -4605,28 +4725,14 @@ fn rewrite_text_records<'a>(
                 )
                 .into());
             }
-            let rewritten = rebuild(child, after)?;
+            let rewritten = if after_kind == kind {
+                rebuild(child, after)?
+            } else {
+                body::text_atom_record(after_kind, after)?
+            };
             data.extend_from_slice(&rewritten);
-        } else if record_type == RecordType::StyleTextPropAtom as u16
-            && old_text_units != new_text_units
-        {
-            let rewritten = crate::StyleTextPropAtom::resize_single_run_record(
-                child,
-                old_text_units,
-                new_text_units,
-            )?
-            .ok_or(Error::Refused(Refusal::DependencyClosure))?;
-            data.extend_from_slice(&rewritten);
-        } else if record_type == RecordType::TextSpecInfoAtom as u16
-            && old_text_units != new_text_units
-        {
-            let rewritten = crate::TextSpecialInfoRuns::resize_single_run_record(
-                child,
-                old_text_units,
-                new_text_units,
-            )?
-            .ok_or(Error::Refused(Refusal::DependencyClosure))?;
-            data.extend_from_slice(&rewritten);
+        } else if count > 0 && old_text_units != new_text_units {
+            data.extend_from_slice(&annotations.resize(child, &change)?);
         } else {
             data.extend_from_slice(child);
         }
@@ -4854,12 +4960,20 @@ fn rewrite_outline_bodies(
     for_each_outline_body(slide_list, |key, records| {
         match key.and_then(|key| rewrites.get(&key)) {
             Some(rewrite) => {
-                let body = rewrite_text_records(
-                    records.iter().map(|record| Ok(*record)),
-                    rewrite.kind,
-                    rewrite.before,
-                    rewrite.after,
-                )?;
+                let body = match rewrite.change {
+                    BodyChange::InsertAtom => body::insert_text_atom(
+                        records.iter().copied(),
+                        rewrite.after_kind,
+                        rewrite.after,
+                    )?,
+                    BodyChange::Replace | BodyChange::CreateTextbox => rewrite_text_records(
+                        records.iter().map(|record| Ok(*record)),
+                        rewrite.kind,
+                        rewrite.before,
+                        rewrite.after_kind,
+                        rewrite.after,
+                    )?,
+                };
                 list_data.extend_from_slice(&body);
                 applied = applied.saturating_add(1);
             },
@@ -5122,7 +5236,9 @@ mod tests {
                 shape_id: *shape_id,
                 kind: *kind,
                 before,
+                after_kind: *kind,
                 after,
+                change: super::BodyChange::Replace,
             })
             .collect::<Vec<_>>();
         let grouped = super::rewrite_slide_grouped(&slide_record, &grouped_plans).unwrap();
@@ -6798,7 +6914,7 @@ mod tests {
         assert_eq!(supplied.kind, standalone.kind);
         assert_eq!(supplied.payload, standalone.payload);
         assert_eq!(supplied.text, standalone.text);
-        assert_eq!(supplied.can_resize, standalone.can_resize);
+        assert_eq!(supplied.resize_blocker, standalone.resize_blocker);
     }
 
     #[test]
@@ -6852,48 +6968,14 @@ mod tests {
             Err(Error::Refused(Refusal::IncompatibleEncoding))
         ));
 
-        assert!(
-            !super::resize_dependency_closure_is_modeled(
-                &[
-                    crate::RecordType::TextHeaderAtom as u16,
-                    crate::RecordType::TextBytesAtom as u16,
-                    crate::RecordType::StyleTextPropAtom as u16,
-                    crate::RecordType::TextInteractiveInfoAtom as u16,
-                ],
-                None,
-                None,
-                3,
-            )
-            .unwrap()
+        // A repeated ruler keeps the same-length contract; an interaction
+        // is checked against the replacement.
+        assert_eq!(blocker(&[style_record(4), interactive_record(0, 2)]), None);
+        assert_eq!(
+            blocker(&[ruler_record(), ruler_record()]),
+            Some(Refusal::DependencyClosure)
         );
-        // A repeated position-free record is not one modeled body either.
-        assert!(
-            !super::resize_dependency_closure_is_modeled(
-                &[
-                    crate::RecordType::TextHeaderAtom as u16,
-                    crate::RecordType::TextBytesAtom as u16,
-                    crate::RecordType::TextRulerAtom as u16,
-                    crate::RecordType::TextRulerAtom as u16,
-                ],
-                None,
-                None,
-                3,
-            )
-            .unwrap()
-        );
-        assert!(
-            super::resize_dependency_closure_is_modeled(
-                &[
-                    crate::RecordType::TextHeaderAtom as u16,
-                    crate::RecordType::TextBytesAtom as u16,
-                    crate::RecordType::TextRulerAtom as u16,
-                ],
-                None,
-                None,
-                3,
-            )
-            .unwrap()
-        );
+        assert_eq!(blocker(&[ruler_record()]), None);
     }
 
     #[test]
@@ -6956,80 +7038,286 @@ mod tests {
         ));
     }
 
-    fn child_types(rest: &[crate::RecordType]) -> Vec<u16> {
+    /// The resize blocker of the three-unit `TextBytesAtom` body "abc" whose
+    /// text atom is followed by `rest`.
+    fn blocker(rest: &[Vec<u8>]) -> Option<Refusal> {
         let mut types = vec![
             crate::RecordType::TextHeaderAtom as u16,
             crate::RecordType::TextBytesAtom as u16,
         ];
-        types.extend(rest.iter().map(|kind| *kind as u16));
-        types
+        for record in rest {
+            types.push(super::record_type(record).unwrap());
+        }
+        super::resize_blocker(&types, rest.iter().map(Vec::as_slice), &units("abc")).unwrap()
     }
 
-    fn closure_is_modeled(rest: &[crate::RecordType]) -> bool {
-        super::resize_dependency_closure_is_modeled(&child_types(rest), None, None, 3).unwrap()
+    fn units(text: &str) -> Vec<u16> {
+        text.encode_utf16().collect()
+    }
+
+    fn change(old: &str, new: &str) -> super::body::TextChange {
+        super::body::TextChange::between(&units(old), &units(new))
+    }
+
+    fn field_record(kind: crate::RecordType, position: u32) -> Vec<u8> {
+        raw_record(0, 0, kind as u16, &position.to_le_bytes())
+    }
+
+    fn bookmark_record(begin: u32, end: u32) -> Vec<u8> {
+        let mut payload = begin.to_le_bytes().to_vec();
+        payload.extend_from_slice(&end.to_le_bytes());
+        payload.extend_from_slice(&7_u32.to_le_bytes());
+        raw_record(0, 0, crate::RecordType::TextBookmarkAtom as u16, &payload)
     }
 
     #[test]
-    fn resize_closure_admits_each_position_free_record_once_in_any_order() {
-        use crate::RecordType::{
-            StyleTextPropAtom as Style, TextRulerAtom as Ruler, TextSpecInfoAtom as Special,
-        };
+    fn resize_closure_admits_each_annotation_record_once_in_any_order() {
+        let style = || style_record(4);
+        let special = || special_info_record(4);
+        let ruler = ruler_record;
         for accepted in [
-            &[][..],
-            &[Style],
-            &[Special],
-            &[Ruler],
-            &[Style, Special],
-            &[Special, Style],
-            &[Ruler, Style],
-            &[Style, Special, Ruler],
-            &[Style, Ruler, Special],
-            &[Special, Style, Ruler],
-            &[Special, Ruler, Style],
-            &[Ruler, Style, Special],
-            &[Ruler, Special, Style],
+            vec![],
+            vec![style()],
+            vec![special()],
+            vec![ruler()],
+            vec![style(), special()],
+            vec![special(), style()],
+            vec![ruler(), style()],
+            vec![style(), special(), ruler()],
+            vec![style(), ruler(), special()],
+            vec![special(), ruler(), style()],
+            vec![ruler(), style(), special()],
+            vec![master_record(&[(4, 0)])],
+            vec![interactive_info(), interactive_record(0, 3)],
+            vec![style(), interactive_info(), interactive_record(1, 2)],
+            vec![field_record(crate::RecordType::SlideNumberMCAtom, 1)],
+            vec![bookmark_record(0, 1)],
+            // Miscounted runs are read the way the reader clamps them.
+            vec![style_record(9), special_info_record(2)],
         ] {
-            assert!(closure_is_modeled(accepted), "{accepted:?}");
+            assert_eq!(blocker(&accepted), None, "{accepted:?}");
         }
     }
 
     #[test]
-    fn resize_closure_rejects_repeated_and_position_bearing_records() {
-        use crate::RecordType::{
-            StyleTextPropAtom as Style, TextBytesAtom as Bytes, TextHeaderAtom as Header,
-            TextInteractiveInfoAtom as Interactive, TextRulerAtom as Ruler,
-            TextSpecInfoAtom as Special,
-        };
-        for rejected in [
-            &[Style, Style][..],
-            &[Special, Special],
-            &[Ruler, Ruler],
-            &[Style, Special, Style],
-            &[Style, Special, Ruler, Special],
-            &[Ruler, Special, Style, Ruler],
-            &[Interactive],
-            &[Style, Interactive],
-            &[Style, Special, Ruler, Interactive],
-            &[Header],
-            &[Bytes],
+    fn resize_closure_refuses_repeated_unknown_and_unreadable_records() {
+        for (rejected, refusal) in [
+            (
+                vec![special_info_record(4), special_info_record(4)],
+                Refusal::DependencyClosure,
+            ),
+            (
+                vec![ruler_record(), ruler_record()],
+                Refusal::DependencyClosure,
+            ),
+            (
+                vec![
+                    style_record(4),
+                    special_info_record(4),
+                    ruler_record(),
+                    ruler_record(),
+                ],
+                Refusal::DependencyClosure,
+            ),
+            (
+                vec![raw_record(
+                    0,
+                    0,
+                    crate::RecordType::StyleTextPropAtom as u16,
+                    &[1, 0],
+                )],
+                Refusal::TextRangeDependency {
+                    record: "StyleTextPropAtom",
+                },
+            ),
+            (vec![text_header()], Refusal::DependencyClosure),
         ] {
-            assert!(!closure_is_modeled(rejected), "{rejected:?}");
+            assert_eq!(blocker(&rejected), Some(refusal), "{rejected:?}");
         }
         // The body must open with its header and one text atom.
-        let modeled = |types: &[u16]| {
-            super::resize_dependency_closure_is_modeled(types, None, None, 3).unwrap()
-        };
-        assert!(!modeled(&[]));
-        assert!(!modeled(&[Header as u16]));
-        assert!(!modeled(&[Bytes as u16, Header as u16]));
-        assert!(!modeled(&[Header as u16, Ruler as u16]));
-        assert!(modeled(&[
-            Header as u16,
-            crate::RecordType::TextCharsAtom as u16
-        ]));
+        let order = |types: &[u16]| super::resize_blocker(types, [], &units("abc")).unwrap();
+        use crate::RecordType::{TextBytesAtom as Bytes, TextHeaderAtom as Header};
+        assert_eq!(order(&[]), Some(Refusal::DependencyClosure));
+        assert_eq!(order(&[Header as u16]), Some(Refusal::DependencyClosure));
+        assert_eq!(
+            order(&[Bytes as u16, Header as u16]),
+            Some(Refusal::DependencyClosure)
+        );
+        assert_eq!(
+            order(&[Header as u16, crate::RecordType::TextCharsAtom as u16]),
+            None
+        );
     }
 
-    const TEXTBOX_UNITS: usize = 2;
+    /// The expected `StyleTextPropAtom` of `multi_run_style_record` remapped:
+    /// paragraph runs `(count, indent)`, then character runs `(count, bold)`.
+    fn expected_style(paragraphs: &[(u32, u16)], characters: &[(u32, bool)]) -> Vec<u8> {
+        let mut payload = Vec::new();
+        for (count, indent) in paragraphs {
+            payload.extend_from_slice(&count.to_le_bytes());
+            payload.extend_from_slice(&indent.to_le_bytes());
+            payload.extend_from_slice(&0_u32.to_le_bytes());
+        }
+        for (count, bold) in characters {
+            payload.extend_from_slice(&count.to_le_bytes());
+            if *bold {
+                payload.extend_from_slice(&0x0001_u32.to_le_bytes());
+                payload.extend_from_slice(&0x0001_u16.to_le_bytes());
+            } else {
+                payload.extend_from_slice(&0_u32.to_le_bytes());
+            }
+        }
+        raw_record(0, 0, crate::RecordType::StyleTextPropAtom as u16, &payload)
+    }
+
+    #[test]
+    fn annotation_resize_follows_the_minimal_edit() {
+        // `multi_run_style_record` formats "a\rb": paragraph runs "a\r" and
+        // "b" + mark, a bold "a" and a plain rest.
+        let resize = |record: Vec<u8>, change: &super::body::TextChange| {
+            super::body::Annotations::default().resize(&record, change)
+        };
+        // A whole replacement takes the first run's formatting; the
+        // paragraph mark keeps the last character run's.
+        let whole = change("a\rb", "LitchiMarker");
+        assert_eq!(
+            resize(multi_run_style_record(), &whole).unwrap(),
+            expected_style(&[(13, 1)], &[(12, true), (1, false)])
+        );
+        // An insertion into the second paragraph keeps the first one and the
+        // bold run exact.
+        let insertion = change("a\rb", "a\rXYb");
+        assert_eq!(
+            resize(multi_run_style_record(), &insertion).unwrap(),
+            expected_style(&[(2, 1), (4, 0)], &[(1, true), (5, false)])
+        );
+        // A new paragraph mark inside the first paragraph's span keeps one
+        // paragraph run over both new paragraphs.
+        assert_eq!(
+            resize(multi_run_style_record(), &change("a\rb", "x\ry\rb")).unwrap(),
+            expected_style(&[(4, 1), (2, 0)], &[(3, true), (3, false)])
+        );
+
+        let mut special = Vec::new();
+        for (count, language) in [(12_u32, 0x0409_u16), (1, 0x0407)] {
+            special.extend_from_slice(&count.to_le_bytes());
+            special.extend_from_slice(&0x0002_u32.to_le_bytes());
+            special.extend_from_slice(&language.to_le_bytes());
+        }
+        assert_eq!(
+            resize(multi_run_special_info_record(), &whole).unwrap(),
+            raw_record(0, 0, crate::RecordType::TextSpecInfoAtom as u16, &special)
+        );
+        assert_eq!(
+            resize(master_record(&[(2, 1), (2, 0)]), &whole).unwrap(),
+            master_record(&[(13, 1)])
+        );
+        assert_eq!(
+            resize(master_record(&[(2, 1), (2, 0)]), &insertion).unwrap(),
+            master_record(&[(2, 1), (4, 0)])
+        );
+
+        // Ranges over the whole edited span follow it; ranges beside it move
+        // with the text; fields beside it move.
+        assert_eq!(
+            resize(interactive_record(0, 4), &whole).unwrap(),
+            interactive_record(0, 13)
+        );
+        assert_eq!(
+            resize(interactive_record(0, 1), &insertion).unwrap(),
+            interactive_record(0, 1)
+        );
+        assert_eq!(
+            resize(interactive_record(2, 3), &insertion).unwrap(),
+            interactive_record(4, 5)
+        );
+        assert_eq!(
+            resize(bookmark_record(2, 4), &insertion).unwrap(),
+            bookmark_record(4, 6)
+        );
+        assert_eq!(
+            resize(field_record(crate::RecordType::FooterMCAtom, 2), &insertion).unwrap(),
+            field_record(crate::RecordType::FooterMCAtom, 4)
+        );
+        // Ranges and fields partly or entirely inside the replaced span are
+        // refused, never dropped.
+        for (record, name) in [
+            (interactive_record(1, 2), "TextInteractiveInfoAtom"),
+            (interactive_record(0, 1), "TextInteractiveInfoAtom"),
+            (bookmark_record(1, 3), "TextBookmarkAtom"),
+            (
+                field_record(crate::RecordType::SlideNumberMCAtom, 0),
+                "SlideNumberMCAtom",
+            ),
+        ] {
+            assert!(
+                matches!(
+                    resize(record, &whole),
+                    Err(Error::Refused(Refusal::TextRangeDependency { record })) if record == name
+                ),
+                "{name}"
+            );
+        }
+        // An emptied range is refused too.
+        assert!(matches!(
+            resize(interactive_record(0, 3), &change("a\rb", "")),
+            Err(Error::Refused(Refusal::TextRangeDependency {
+                record: "TextInteractiveInfoAtom"
+            }))
+        ));
+        // A reversed range after the edited span is refused without
+        // underflow.
+        assert!(matches!(
+            resize(interactive_record(3, 1), &insertion),
+            Err(Error::Refused(Refusal::TextRangeDependency {
+                record: "TextInteractiveInfoAtom"
+            }))
+        ));
+        // A second style atom is ambiguous.
+        let mut seen = super::body::Annotations::default();
+        seen.resize(&style_record(4), &whole).unwrap();
+        assert!(matches!(
+            seen.resize(&style_record(4), &whole),
+            Err(Error::Refused(Refusal::DependencyClosure))
+        ));
+    }
+
+    #[test]
+    fn replacement_check_refuses_ranges_the_change_would_cut() {
+        use super::body::PositionedRange;
+        let link = PositionedRange::Span {
+            begin: 0,
+            end: 2,
+            record: "TextInteractiveInfoAtom",
+        };
+        let field = PositionedRange::Field {
+            position: 1,
+            record: "DateTimeMCAtom",
+        };
+        let check = |old: &str, new: &str, pins: &[PositionedRange]| {
+            super::check_replacement(
+                super::TextKind::Bytes,
+                old.as_bytes(),
+                super::TextKind::Bytes,
+                new.as_bytes(),
+                None,
+                pins,
+            )
+        };
+        // A same-length change moves no range; the field must stay.
+        check("abc", "xbc", &[link]).unwrap();
+        assert!(check("a*c", "axc", &[field]).is_err());
+        check("a*c", "a*x", &[field]).unwrap();
+        // A changed length cuts the link over "ab" of "abc" -> "aXYZ".
+        assert!(matches!(
+            check("abc", "aXYZ", &[link]),
+            Err(Error::Refused(Refusal::TextRangeDependency {
+                record: "TextInteractiveInfoAtom"
+            }))
+        ));
+        check("abc", "abcdef", &[link, field]).unwrap();
+    }
+
     const TEXTBOX_TEXT: [u8; 4] = [b'h', 0, b'i', 0];
 
     fn text_header() -> Vec<u8> {
@@ -7064,18 +7352,72 @@ mod tests {
         raw_record(0, 0, crate::RecordType::TextRulerAtom as u16, &[0, 0, 0, 0])
     }
 
-    fn interactive_record() -> Vec<u8> {
+    fn interactive_record(begin: i32, end: i32) -> Vec<u8> {
+        let mut payload = begin.to_le_bytes().to_vec();
+        payload.extend_from_slice(&end.to_le_bytes());
         raw_record(
             0,
             0,
             crate::RecordType::TextInteractiveInfoAtom as u16,
-            &[0; 8],
+            &payload,
         )
+    }
+
+    fn interactive_info() -> Vec<u8> {
+        raw_record(
+            0xF,
+            0,
+            crate::RecordType::InteractiveInfo as u16,
+            &raw_record(
+                0,
+                0,
+                crate::RecordType::InteractiveInfoAtom as u16,
+                &[0; 16],
+            ),
+        )
+    }
+
+    fn master_record(runs: &[(u32, u16)]) -> Vec<u8> {
+        let mut payload = Vec::new();
+        for (count, level) in runs {
+            payload.extend_from_slice(&count.to_le_bytes());
+            payload.extend_from_slice(&level.to_le_bytes());
+        }
+        raw_record(0, 0, crate::RecordType::MasterTextPropAtom as u16, &payload)
+    }
+
+    /// Two paragraph runs and two character runs (the first bold) over three
+    /// text units and the paragraph mark.
+    fn multi_run_style_record() -> Vec<u8> {
+        let mut payload = Vec::new();
+        payload.extend_from_slice(&2_u32.to_le_bytes());
+        payload.extend_from_slice(&1_u16.to_le_bytes());
+        payload.extend_from_slice(&0_u32.to_le_bytes());
+        payload.extend_from_slice(&2_u32.to_le_bytes());
+        payload.extend_from_slice(&0_u16.to_le_bytes());
+        payload.extend_from_slice(&0_u32.to_le_bytes());
+        payload.extend_from_slice(&1_u32.to_le_bytes());
+        payload.extend_from_slice(&0x0001_u32.to_le_bytes());
+        payload.extend_from_slice(&0x0001_u16.to_le_bytes());
+        payload.extend_from_slice(&3_u32.to_le_bytes());
+        payload.extend_from_slice(&0_u32.to_le_bytes());
+        raw_record(0, 0, crate::RecordType::StyleTextPropAtom as u16, &payload)
+    }
+
+    /// Two special-information runs in different languages.
+    fn multi_run_special_info_record() -> Vec<u8> {
+        let mut payload = Vec::new();
+        for (count, language) in [(1_u32, 0x0409_u16), (3, 0x0407)] {
+            payload.extend_from_slice(&count.to_le_bytes());
+            payload.extend_from_slice(&0x0002_u32.to_le_bytes());
+            payload.extend_from_slice(&language.to_le_bytes());
+        }
+        raw_record(0, 0, crate::RecordType::TextSpecInfoAtom as u16, &payload)
     }
 
     fn insert_into(children: &[Vec<u8>]) -> Result<Vec<u8>, Error> {
         let textbox = raw_record(0xF, 0, super::OFFICEART_CLIENT_TEXTBOX, &children.concat());
-        super::insert_into_textbox(&textbox, &TEXTBOX_TEXT, TEXTBOX_UNITS)
+        super::insert_into_textbox(&textbox, super::TextKind::Chars, &TEXTBOX_TEXT)
     }
 
     fn inserted_textbox(children: &[Vec<u8>]) -> Vec<u8> {
@@ -7130,20 +7472,12 @@ mod tests {
         );
     }
 
-    fn assert_dependency_closure(children: &[Vec<u8>]) {
-        let result = insert_into(children);
-        assert!(
-            matches!(result, Err(Error::Refused(Refusal::DependencyClosure))),
-            "{result:?}"
-        );
-    }
-
     #[test]
     fn textbox_insertion_refuses_bodies_it_cannot_classify() {
         assert_no_text_atom(&[]);
         assert_no_text_atom(&[ruler_record()]);
         assert_no_text_atom(&[ruler_record(), text_header()]);
-        assert_no_text_atom(&[text_header(), interactive_record()]);
+        assert_no_text_atom(&[text_header(), interactive_record(0, 0)]);
         assert_no_text_atom(&[text_header(), text_header()]);
         assert_no_text_atom(&[text_header(), style_record(1), style_record(1)]);
         assert_no_text_atom(&[
@@ -7159,52 +7493,38 @@ mod tests {
             special_info_record(1),
             style_record(1),
         ]);
-        assert_no_text_atom(&[text_header(), ruler_record(), interactive_record()]);
+        assert_no_text_atom(&[text_header(), ruler_record(), interactive_record(0, 0)]);
     }
 
     #[test]
     fn textbox_insertion_reports_the_first_failing_record() {
-        // A special-info run that covers more than the empty body and its
-        // paragraph mark cannot be resized.
-        assert_dependency_closure(&[text_header(), special_info_record(5)]);
-        assert_dependency_closure(&[text_header(), special_info_record(5), interactive_record()]);
-        assert_dependency_closure(&[
-            text_header(),
-            special_info_record(5),
-            special_info_record(5),
-        ]);
-        assert_dependency_closure(&[
-            text_header(),
-            ruler_record(),
-            special_info_record(5),
-            ruler_record(),
-        ]);
+        // Miscounted runs of an empty body collapse to the new text.
+        assert_eq!(
+            insert_into(&[text_header(), special_info_record(5)]).unwrap(),
+            inserted_textbox(&[special_info_record(3)])
+        );
+        assert_eq!(
+            insert_into(&[text_header(), style_record(7)]).unwrap(),
+            inserted_textbox(&[style_record(3)])
+        );
         // An earlier unclassifiable or repeated record wins over a later
         // record that cannot be resized.
-        assert_no_text_atom(&[text_header(), interactive_record(), special_info_record(5)]);
+        let unreadable = raw_record(0, 0, crate::RecordType::StyleTextPropAtom as u16, &[1, 0]);
+        assert_no_text_atom(&[text_header(), interactive_record(0, 0), unreadable.clone()]);
         assert_no_text_atom(&[
             text_header(),
             ruler_record(),
             ruler_record(),
-            special_info_record(5),
+            unreadable.clone(),
         ]);
-        // A malformed record is a package error, also ahead of later records.
-        let malformed = raw_record(0, 0, crate::RecordType::StyleTextPropAtom as u16, &[1, 0]);
-        let result = insert_into(&[text_header(), malformed, interactive_record()]);
+        // Unreadable runs are a named refusal, also ahead of later records.
+        let result = insert_into(&[text_header(), unreadable, interactive_record(0, 0)]);
         assert!(
             matches!(
                 &result,
-                Err(Error::Package(crate::package::Error::Corrupted(message)))
-                    if message == "TextPFRun header is truncated"
-            ),
-            "{result:?}"
-        );
-        let result = insert_into(&[text_header(), style_record(7), style_record(1)]);
-        assert!(
-            matches!(
-                &result,
-                Err(Error::Package(crate::package::Error::Corrupted(message)))
-                    if message == "TextPFRun has invalid character coverage"
+                Err(Error::Refused(Refusal::TextRangeDependency {
+                    record: "StyleTextPropAtom"
+                }))
             ),
             "{result:?}"
         );
