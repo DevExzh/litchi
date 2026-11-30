@@ -147,8 +147,11 @@ pub enum AllocationDefect {
     ///
     /// This is what surplus chain links and interrupted saves leave behind.
     /// MS-CFB defines no reader behavior for unreferenced sectors and no
-    /// reference reader inspects them; the sector is never read. The
-    /// context is the physical sector index.
+    /// reference reader inspects them; the sector is never read. A stream
+    /// left unreadable ([`AllocationDefect::UnreadableStream`]) claims the
+    /// sectors its chain reaches before the fault, so they are not reported
+    /// here; only sectors no followed link reaches are. The context is the
+    /// physical sector index.
     UnclaimedAllocatedSector,
     /// A zero-length stream's start sector was not `ENDOFCHAIN`.
     ///
@@ -190,18 +193,21 @@ pub enum AllocationDefect {
     /// once, with the first uncovered physical sector as the context. A
     /// structure that claims a sector past the end of the FAT stays fatal.
     TrailingSectorsBeyondFat,
-    /// The header declared a MiniFAT whose sector chain cannot be followed,
-    /// but nothing in the file is stored in the mini stream.
+    /// The header declared a MiniFAT whose chain runs past its declared
+    /// sector count or leaves the FAT or the file, and nothing in the file is
+    /// stored in the mini stream.
     ///
     /// MS-CFB 2.4 uses the MiniFAT only to locate streams smaller than the
-    /// mini-stream cutoff. When the root entry's mini stream is empty and no
-    /// stream is smaller than the cutoff, the MiniFAT is never read:
-    /// LibreOffice (`StgIo`) and POI consult it only when a small stream is
-    /// opened. The broken chain (for example a stale start that points into
-    /// another stream) is ignored and the MiniFAT is read as empty, which
-    /// changes no stream's bytes. A MiniFAT that a stream needs stays fatal
-    /// when its chain is broken. The context is the declared MiniFAT start
-    /// sector.
+    /// mini-stream cutoff. LibreOffice (`StgIo`) and POI walk the MiniFAT
+    /// chain while loading: they follow it to its end whatever the declared
+    /// count says and stop at an out-of-range link, so both accept these two
+    /// faults, and both refuse a chain that revisits a sector, which stays
+    /// fatal here too. When the root entry's mini stream is empty and no
+    /// stream is smaller than the cutoff, no read consults the MiniFAT: the
+    /// chain (for example a stale start that points into another stream) is
+    /// ignored and the MiniFAT is read as empty, which changes no stream's
+    /// bytes. A MiniFAT that a stream needs stays fatal when its chain is
+    /// broken. The context is the declared MiniFAT start sector.
     UnusedMiniFat,
     /// One stream's own sector chain cannot be followed; the file opens and
     /// that stream cannot be read.
@@ -212,9 +218,11 @@ pub enum AllocationDefect {
     /// needs that stream. The same applies here: no data is substituted,
     /// reading the stream fails with a typed error naming it, and a write
     /// that has to re-serialize it is refused. The header, the allocation
-    /// tables, the directory and the root mini stream must still be sound,
-    /// and two structures sharing a sector stays fatal. The context is the
-    /// stream's directory SID.
+    /// tables, the directory and the root mini stream must still be sound.
+    /// The sectors (or mini sectors) the chain reaches before the fault are
+    /// claimed for the stream, so a chain that shares one with another
+    /// structure or stream stays fatal, as does a mini sector past the root
+    /// mini stream. The context is the stream's directory SID.
     UnreadableStream(StreamChainFault),
 }
 
@@ -225,7 +233,7 @@ pub enum StreamChainFault {
     /// The chain revisits a sector before it covers the stream's size.
     Cycle,
     /// A link (or the start sector) names a sector outside the allocation
-    /// table, the file, or the root mini stream.
+    /// table or the file.
     OutOfRange,
 }
 
@@ -250,7 +258,7 @@ impl AllocationDefect {
                 "used the FAT and DIFAT sectors the header and DIFAT name; their own stale entries were not followed"
             },
             Self::UnusedMiniFat => {
-                "ignored the broken MiniFAT chain; no stream is stored in the mini stream"
+                "ignored the over-long or out-of-range MiniFAT chain; no stream is stored in the mini stream"
             },
             Self::UnreadableStream(_) => {
                 "left the stream with a broken sector chain unreadable; nothing was substituted"
@@ -402,9 +410,10 @@ pub struct ToleratedDefect {
     /// Which defect class was repaired.
     pub defect: Defect,
     /// Where the defect was found: a directory SID for stream and directory
-    /// defects, a physical sector index for
-    /// [`AllocationDefect::UnclaimedAllocatedSector`], and the field value
-    /// documented on each [`HeaderDefect`].
+    /// defects (including [`AllocationDefect::UnreadableStream`]), a
+    /// physical sector index for [`AllocationDefect::UnclaimedAllocatedSector`],
+    /// the start sector for [`AllocationDefect::UnusedMiniFat`], and the
+    /// field value documented on each [`HeaderDefect`].
     pub context: u32,
 }
 

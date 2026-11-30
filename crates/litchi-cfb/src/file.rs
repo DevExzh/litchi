@@ -365,6 +365,32 @@ fn claim_sector_conflict_error(
     ))
 }
 
+/// Claims each of `sectors` in the mini stream for one stream. A sector past
+/// the root mini stream, or one another stream already claimed, is fatal.
+fn claim_mini_sectors(
+    sectors: &[u32],
+    capacity: usize,
+    claimed: &mut CheckedBitSet,
+) -> Result<(), OleError> {
+    for &sector in sectors {
+        let sector_index = usize::try_from(sector).map_err(|_err| {
+            OleError::CorruptedFile("mini stream sector index does not fit usize".to_string())
+        })?;
+        if sector_index >= capacity {
+            return Err(OleError::CorruptedFile(
+                "Mini stream references storage outside the root mini stream".to_string(),
+            ));
+        }
+        if claimed.contains(sector_index) {
+            return Err(OleError::CorruptedFile(format!(
+                "Mini sector {sector} is claimed by multiple streams"
+            )));
+        }
+        claimed.insert(sector_index)?;
+    }
+    Ok(())
+}
+
 /// Where the root mini stream ends, in mini sectors: the bound every byte of a
 /// mini stream must lie within.
 ///
@@ -1438,15 +1464,8 @@ impl<R: Read + Seek> OleFile<R> {
                 OleError::CorruptedFile("MiniFAT sector count does not fit usize".to_string())
             })?;
             let unusable = self.mini_stream_unused()
-                && matches!(
-                    collect_sector_chain_exact(
-                        &self.fat,
-                        plan.first_minifat_sector,
-                        count,
-                        "MiniFAT",
-                    ),
-                    Err(OleError::CorruptedFile(_))
-                );
+                && self
+                    .minifat_chain_is_overlong_or_out_of_range(plan.first_minifat_sector, count)?;
             if unusable {
                 // Nothing is stored in the mini stream, so the broken
                 // MiniFAT chain is never read; it stays unclaimed.
@@ -1748,6 +1767,43 @@ impl<R: Read + Seek> OleFile<R> {
             })
     }
 
+    /// Whether the declared MiniFAT chain runs past its declared sector
+    /// count or leaves the FAT or the file, without revisiting a sector.
+    ///
+    /// LibreOffice (`StgIo`) and POI both walk the MiniFAT chain while
+    /// loading: they stop at an out-of-range link and ignore the declared
+    /// count, but refuse a chain that revisits a sector. Only the faults
+    /// both accept qualify for [`AllocationDefect::UnusedMiniFat`].
+    fn minifat_chain_is_overlong_or_out_of_range(
+        &self,
+        start: u32,
+        declared: usize,
+    ) -> Result<bool, OleError> {
+        let mut visited = CheckedBitSet::try_with_capacity(self.fat.len(), "MiniFAT chain map")?;
+        let mut sector = start;
+        let mut length = 0usize;
+        loop {
+            if sector == ENDOFCHAIN {
+                return Ok(length > declared);
+            }
+            if sector >= MAXREGSECT {
+                return Ok(false);
+            }
+            let Some(index) = usize::try_from(sector)
+                .ok()
+                .filter(|&index| index < self.fat.len() && index < self.sector_roles.len())
+            else {
+                return Ok(true);
+            };
+            if visited.contains(index) {
+                return Ok(false);
+            }
+            visited.insert(index)?;
+            length += 1;
+            sector = self.fat[index];
+        }
+    }
+
     /// Load the Mini FAT (for small streams)
     fn load_minifat(
         &mut self,
@@ -2026,6 +2082,14 @@ impl<R: Read + Seek> OleFile<R> {
                     Ok(end) => end,
                     Err(error) => match mini_scratch.take_fault() {
                         Some(fault) => {
+                            // The sectors the chain reached before its fault
+                            // are the stream's own: claim them, so sharing
+                            // with another stream stays fatal.
+                            claim_mini_sectors(
+                                mini_scratch.sectors(),
+                                mini_sector_capacity,
+                                &mut claimed_mini_sectors,
+                            )?;
                             self.defer_unreadable_stream(sid, fault)?;
                             continue;
                         },
@@ -2037,25 +2101,11 @@ impl<R: Read + Seek> OleFile<R> {
                     self.tolerance
                         .record(AllocationDefect::ChainLongerThanSize, sid);
                 }
-                for &sector in mini_scratch.sectors() {
-                    let sector_index = usize::try_from(sector).map_err(|_err| {
-                        OleError::CorruptedFile(
-                            "mini stream sector index does not fit usize".to_string(),
-                        )
-                    })?;
-                    if sector_index >= mini_sector_capacity {
-                        return Err(OleError::CorruptedFile(
-                            "Mini stream references storage outside the root mini stream"
-                                .to_string(),
-                        ));
-                    }
-                    if claimed_mini_sectors.contains(sector_index) {
-                        return Err(OleError::CorruptedFile(format!(
-                            "Mini sector {sector} is claimed by multiple streams"
-                        )));
-                    }
-                    claimed_mini_sectors.insert(sector_index)?;
-                }
+                claim_mini_sectors(
+                    mini_scratch.sectors(),
+                    mini_sector_capacity,
+                    &mut claimed_mini_sectors,
+                )?;
                 // Every byte the stream takes from its mini sectors must lie
                 // inside the root mini stream, as every reader requires. The
                 // capacity above counts a partial last mini sector whole;
@@ -2084,6 +2134,12 @@ impl<R: Read + Seek> OleFile<R> {
                     Ok(end) => end,
                     Err(error) => match regular_scratch.take_fault() {
                         Some(fault) => {
+                            // Claim the sectors reached before the fault, so
+                            // sharing with another structure stays fatal.
+                            self.claim_chain(
+                                regular_scratch.sectors(),
+                                PhysicalSectorRole::RegularStream,
+                            )?;
                             self.defer_unreadable_stream(sid, fault)?;
                             continue;
                         },
@@ -2091,10 +2147,15 @@ impl<R: Read + Seek> OleFile<R> {
                     },
                 };
                 // A sector the FAT covers but the file does not hold is a
-                // link out of range, confined to this stream.
-                if regular_scratch.sectors().iter().any(|&sector| {
+                // link out of range, confined to this stream. The sectors
+                // before it are claimed as above.
+                if let Some(outside) = regular_scratch.sectors().iter().position(|&sector| {
                     usize::try_from(sector).map_or(true, |index| index >= self.sector_roles.len())
                 }) {
+                    self.claim_chain(
+                        &regular_scratch.sectors()[..outside],
+                        PhysicalSectorRole::RegularStream,
+                    )?;
                     self.defer_unreadable_stream(sid, StreamChainFault::OutOfRange)?;
                     continue;
                 }
@@ -4792,7 +4853,8 @@ impl SectorChainScratch {
     }
 
     /// The fault of the last failed [`Self::collect_bounded`] walk, when it
-    /// lies in the chain's own links.
+    /// lies in the chain's own links. [`Self::sectors`] then holds the
+    /// sectors the walk reached before the fault.
     fn take_fault(&mut self) -> Option<StreamChainFault> {
         self.fault.take()
     }
@@ -4938,7 +5000,13 @@ impl SectorChainScratch {
                 .clear_walk(&self.sectors, allocation_table.len());
         } else {
             self.visited.clear_table(allocation_table.len());
-            self.reset();
+            if fault.is_some() {
+                // A fault in the chain's own links keeps the sectors reached
+                // before it, which the caller claims for the stream.
+                self.reset_visited();
+            } else {
+                self.reset();
+            }
             self.fault = fault;
         }
         result
@@ -5547,7 +5615,10 @@ mod tests {
             Err(OleError::CorruptedFile(message))
                 if message == "Cycle detected in regular stream chain at sector 0"
         ));
-        assert!(scratch.sectors.is_empty());
+        // A fault in the chain's own links keeps the sectors reached before
+        // it, for the caller to claim.
+        assert_eq!(scratch.take_fault(), Some(StreamChainFault::Cycle));
+        assert_eq!(scratch.sectors(), &[0, 1]);
         assert_eq!(scratch.visited.bit_len, 0);
 
         scratch
@@ -5641,7 +5712,9 @@ mod tests {
                         }
                     },
                     Err(_) => {
-                        assert!(scratch.sectors.is_empty());
+                        if scratch.take_fault().is_none() {
+                            assert!(scratch.sectors.is_empty());
+                        }
                         assert_eq!(scratch.visited.bit_len, 0);
                     },
                 }

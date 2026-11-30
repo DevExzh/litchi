@@ -306,7 +306,79 @@ fn chain_faults_within_the_declared_length_stay_fatal_or_leave_the_stream_unread
         );
         assert_unreadable(&faulted, &["Data"]);
         assert_eq!(read_both(&faulted, &["Other"]), b"other");
+        // The sectors the chain reached before its fault belong to the
+        // stream; only the ones past it are unreferenced.
+        let unclaimed: Vec<u32> = report
+            .iter()
+            .filter(|tolerated| {
+                tolerated.defect == AllocationDefect::UnclaimedAllocatedSector.into()
+            })
+            .map(|tolerated| tolerated.context)
+            .collect();
+        assert_eq!(unclaimed, sectors[4..], "{fault:?}");
     }
+}
+
+/// A stream left unreadable still owns the sectors its chain reached, so a
+/// chain that shares one with another stream stays fatal.
+#[test]
+fn an_unreadable_chain_that_shares_a_sector_stays_fatal() {
+    let bytes = build(&[
+        (&["Data"], &pattern(4096, 5)),
+        (&["Other"], &pattern(5000, 6)),
+    ]);
+    let (_, data) = entry(&bytes, "Data");
+    let sectors = chain(&bytes, read_u32(&bytes, data + 116), 8, false);
+    let mut faulted = bytes.clone();
+    // `Data` cycles back from its fourth sector, and `Other` starts in the
+    // part of `Data` that its chain reached.
+    let at = fat_offset(&faulted, sectors[3]);
+    write_u32(&mut faulted, at, sectors[1]);
+    let (_, other) = entry(&bytes, "Other");
+    write_u32(&mut faulted, other + 116, sectors[2]);
+    for opened in [
+        OleFile::open(Cursor::new(faulted.clone()), OleFileLimits::default()).map(drop),
+        SharedOleFile::open_owned(
+            Arc::from(faulted.clone()),
+            SourceVersion::new(0x7d, 0),
+            SharedOleFileLimits::default(),
+        )
+        .map(drop),
+    ] {
+        assert!(
+            matches!(&opened, Err(OleError::CorruptedFile(message)) if message.contains("claimed by both")),
+            "{opened:?}"
+        );
+    }
+}
+
+/// A MiniFAT whose chain revisits a sector stays fatal even when nothing
+/// uses the mini stream: LibreOffice and POI both refuse it while loading.
+#[test]
+fn a_cyclic_minifat_stays_fatal_even_when_nothing_uses_it() {
+    let bytes = build(&[
+        (&["Large"], &pattern(4096, 4)),
+        (&["Host"], &pattern(5000, 6)),
+    ]);
+    let (_, large) = entry(&bytes, "Large");
+    let large_start = read_u32(&bytes, large + 116);
+    let mut cyclic = bytes.clone();
+    // A declared two-sector MiniFAT over `Large`'s first sector, whose FAT
+    // link is turned back to itself.
+    write_u32(&mut cyclic, 0x3c, large_start);
+    write_u32(&mut cyclic, 0x40, 2);
+    let at = fat_offset(&cyclic, large_start);
+    write_u32(&mut cyclic, at, large_start);
+    assert!(OleFile::open(Cursor::new(cyclic), OleFileLimits::default()).is_err());
+
+    // An out-of-range link is accepted, like an over-long chain.
+    let mut out_of_range = bytes.clone();
+    write_u32(&mut out_of_range, 0x3c, 5000);
+    write_u32(&mut out_of_range, 0x40, 1);
+    assert_eq!(
+        recorded(&open_report(&out_of_range)),
+        [(AllocationDefect::UnusedMiniFat.into(), 5000)]
+    );
 }
 
 /// Both readers refuse `path` with a typed error that names it.

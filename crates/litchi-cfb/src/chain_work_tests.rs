@@ -159,7 +159,9 @@ fn sector_chain_scratch_matches_fresh_maps_over_random_call_sequences() {
                 by_sector += usize::from(restores_by_sector(&table, scratch.sectors().len()));
             } else {
                 refused += 1;
-                assert!(scratch.sectors().is_empty());
+                if scratch.take_fault().is_none() {
+                    assert!(scratch.sectors().is_empty());
+                }
                 assert_eq!(scratch.visited.bit_len, 0);
             }
         }
@@ -324,6 +326,12 @@ fn fresh_map_allocation_validation(file: &mut OleFile<Cursor<Vec<u8>>>) -> Resul
                 Ok(walk) => walk,
                 Err(error) => match own_chain_fault(&error) {
                     Some(fault) => {
+                        let reached = chain_prefix(&file.minifat, start_sector, sector_count);
+                        claim_mini_sectors(
+                            &reached,
+                            mini_sector_capacity,
+                            &mut claimed_mini_sectors,
+                        )?;
                         file.defer_unreadable_stream(sid, fault)?;
                         continue;
                     },
@@ -372,15 +380,18 @@ fn fresh_map_allocation_validation(file: &mut OleFile<Cursor<Vec<u8>>>) -> Resul
                 Ok(walk) => walk,
                 Err(error) => match own_chain_fault(&error) {
                     Some(fault) => {
+                        let reached = chain_prefix(&file.fat, start_sector, sector_count);
+                        file.claim_chain(&reached, PhysicalSectorRole::RegularStream)?;
                         file.defer_unreadable_stream(sid, fault)?;
                         continue;
                     },
                     None => return Err(error),
                 },
             };
-            if chain.iter().any(|&sector| {
+            if let Some(outside) = chain.iter().position(|&sector| {
                 usize::try_from(sector).map_or(true, |index| index >= file.sector_roles.len())
             }) {
+                file.claim_chain(&chain[..outside], PhysicalSectorRole::RegularStream)?;
                 file.defer_unreadable_stream(sid, StreamChainFault::OutOfRange)?;
                 continue;
             }
@@ -393,6 +404,27 @@ fn fresh_map_allocation_validation(file: &mut OleFile<Cursor<Vec<u8>>>) -> Resul
         }
     }
     Ok(())
+}
+
+/// The sectors a walk of at most `count` sectors reaches before it leaves
+/// `table` or revisits a sector.
+fn chain_prefix(table: &[u32], start: u32, count: usize) -> Vec<u32> {
+    let mut reached = Vec::new();
+    let mut sector = start;
+    while reached.len() < count {
+        let Some(index) = usize::try_from(sector)
+            .ok()
+            .filter(|&index| index < table.len())
+        else {
+            break;
+        };
+        if reached.contains(&sector) {
+            break;
+        }
+        reached.push(sector);
+        sector = table[index];
+    }
+    reached
 }
 
 /// The fault a chain walk error reports when it lies in the chain's own
