@@ -142,6 +142,16 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Fixed
 
 - Compound files whose final sector is short now open.
+- DOC files open when a style names a missing base or next style, a fixed
+  slot carries another style identifier, or a style record's formatting sets
+  are miscounted, cut short, oddly padded or followed by extra bytes; each
+  repair is recorded in the tolerance report.
+- DOC body edits no longer fail on the saved selection: Word's 44-byte window
+  state record is read, an invalid selection reads as absent and is reset once
+  text moves, and a valid one follows the edit like a cursor. Edits also open
+  past a stale table-character cache, a malformed modeled CP table and
+  paragraphs without a full style index, and fast-saved piece tables are
+  refused as unsupported content instead of a corrupt file.
 - Pictures referenced several times in a DOC file are extracted once.
 - XLSX → XLS conversion retains anonymous comment text and cell coordinates.
   BIFF requires a non-empty author, so it writes one neutral space and reports
