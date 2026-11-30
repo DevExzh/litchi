@@ -13,8 +13,8 @@
 use litchi_ppt::powerpoint95::{Bounds, Presentation, ShapeText, SlideSize, TextRole};
 
 use super::model::{
-    Deck, Layout, LayoutRole, Master, Paragraph, Placeholder, PlaceholderKind, Run, RunProps,
-    Shape, ShapeKind, Slide, TextBody, Xfrm,
+    Autofit, Deck, Layout, LayoutRole, Master, Paragraph, Placeholder, PlaceholderKind, Run,
+    RunProps, Shape, ShapeKind, Slide, TextBody, Xfrm,
 };
 use super::ppt_read::{master_to_emu, role_name};
 use crate::error::Result;
@@ -224,8 +224,11 @@ fn frame_xfrm(frame: Frame, width: i64, height: i64) -> Xfrm {
 }
 
 /// Unformatted paragraphs at line feeds, a vertical tab as a line break.
+/// The source font sizes are not decoded, so the text shrinks to its frame
+/// rather than overflow it.
 fn body(text: &str) -> TextBody {
     let mut body = TextBody::plain("");
+    body.props.autofit = Some(Autofit::Normal);
     body.paragraphs = text
         .split('\n')
         .map(|line| {
