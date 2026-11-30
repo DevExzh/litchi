@@ -616,6 +616,38 @@ pub(super) fn parse_papx(word: &[u8], table: &[u8]) -> Result<Vec<PapxRun>> {
     Ok(output)
 }
 
+/// One PAPX FKP page that gives the text at `fc..fc_end` the PAPX run
+/// covering `mark_fc`, the mark of the paragraph the text belongs to.
+/// `None` when the PAPX bin table does not parse or no run covers the mark;
+/// the caller then leaves the text without PAPX coverage, as before.
+pub(crate) fn appended_text_papx_page(
+    word: &[u8],
+    table: &[u8],
+    mark_fc: u32,
+    fc: u32,
+    fc_end: u32,
+) -> Result<Option<Vec<u8>>> {
+    let Ok(runs) = parse_papx(word, table) else {
+        return Ok(None);
+    };
+    let Some(run) = runs
+        .iter()
+        .find(|run| run.start <= mark_fc && mark_fc < run.end)
+    else {
+        return Ok(None);
+    };
+    let mut run = run.clone();
+    run.start = fc;
+    run.end = fc_end;
+    let mut pages = build_papx_pages(std::slice::from_ref(&run))?;
+    if pages.len() != 1 {
+        return Err(corrupted(
+            "appended text PAPX unexpectedly spans multiple FKPs",
+        ));
+    }
+    Ok(pages.pop().map(|page| page.bytes))
+}
+
 pub(super) struct BuiltPapxPage {
     pub(super) start: u32,
     pub(super) end: u32,
