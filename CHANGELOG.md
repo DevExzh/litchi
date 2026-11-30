@@ -207,9 +207,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 - PPT edits of dual-format presentations are refused with `Error::DualFormat`
   on every write path, document-property sets included; a file holding only
   a `PP40` stream is named PowerPoint 4.0 instead of an unrecognized file; a
-  record length that overruns the document stream is read as a framing
-  overrun instead of failing the open with a source limit, and the skipped
-  record is reported as `RecordFramingDefect::OverrunningRecord`.
+  top-level record length that overruns the document stream is read as a
+  framing overrun instead of failing the open with a source limit. The skip
+  ends only at a record that fits the stream, and every skip and every
+  top-level record read cut short is reported (`RecordFramingDefect`).
+  PowerPoint 95 text its code page cannot decode reads as U+FFFD and is
+  reported (`PowerPoint95Defect::MalformedText`).
 - Compound files litchi writes pad their directory with unused entries that
   carry `NOSTREAM` sibling and child IDs, and a storage or stream deleted and
   created again in an edited file no longer keeps the old entry's class ID,
