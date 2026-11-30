@@ -423,12 +423,12 @@ pub(crate) fn locate_head_user_edit(
     let Some(recovered) = last_user_edit(document_data, limits)? else {
         return Err(match defect {
             PersistDefect::MissingCurrentUser => Error::StreamNotFound("Current User".to_string()),
-            // PowerPoint 95 and earlier write another Current User layout
-            // and no UserEditAtom; neither is a damaged 97-2003 file.
+            // The open path names a PowerPoint 95 file from its streams
+            // (`Error::UnsupportedVersion`); without them this is a damaged
+            // or unknown document stream.
             PersistDefect::UnreadableCurrentUser => Error::InvalidFormat(
-                "not a PowerPoint 97 or later presentation: the Current User stream is not a \
-                 CurrentUserAtom and the document stream has no UserEditAtom (PowerPoint 95 \
-                 and earlier formats are not supported)"
+                "the Current User stream is not a CurrentUserAtom and the document stream has \
+                 no UserEditAtom, so the live presentation edit cannot be located"
                     .to_string(),
             ),
             _ => {
@@ -1076,12 +1076,11 @@ mod tests {
                 )]
             );
         }
-        // Without any UserEditAtom the stream is not a PowerPoint 97 or later
-        // presentation.
+        // Without any UserEditAtom the live edit cannot be located.
         let (head, _) = locate(b"", Some(b"\x04\0\0\0USGS"));
         assert!(matches!(
             head,
-            Err(Error::InvalidFormat(message)) if message.contains("PowerPoint 95")
+            Err(Error::InvalidFormat(message)) if message.contains("no UserEditAtom")
         ));
 
         // The last of several UserEditAtoms wins.

@@ -17,12 +17,17 @@ struct Descriptor {
 impl<'data> Props<'data> {
     /// Parses an Opt-family record while borrowing all complex values.
     ///
+    /// A simple property repeated with the same identifier, flags and value
+    /// is read once; an array property without complex bytes is an empty
+    /// array (see [`Array::new`]).
+    ///
     /// # Errors
     ///
     /// Returns `Error::MalformedProperties` when the record is not an
     /// Opt-family table, has the wrong `recVer`, declares truncated or
     /// overlapping headers and complex payloads, repeats a property
-    /// identifier, or leaves unclaimed trailing bytes, and
+    /// identifier with other flags or another value or repeats a complex
+    /// property, or leaves unclaimed trailing bytes, and
     /// `Error::ArithmeticOverflow` when a computed offset overflows.
     pub fn parse(opt: &Record<'data>, limits: Limits) -> Result<Self> {
         if opt.len() > limits.max_record_bytes {
