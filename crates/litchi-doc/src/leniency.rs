@@ -300,14 +300,16 @@ pub enum AuxiliaryTableDefect {
     RevisionAuthorResolution,
     /// The saved selection (`Selsf`, FIB index 30) is not a valid selection
     /// of the main story: its fields break MS-DOC 2.9.244, a CP lies past the
-    /// main story, or the record cannot be located. The document reports no
-    /// saved selection.
+    /// main story, or the record cannot be located (`lcbWss` is shorter than
+    /// a `Selsf`, or the range leaves the table stream). The document reports
+    /// no saved selection.
     ///
     /// The record is a Word UI cache that LibreOffice never reads. Its bytes
     /// stay as they are on a save and on an edit that keeps the main-story
-    /// length; an edit that moves main-story text writes an insertion point at
-    /// the start of the document in its place, so the saved file carries a
-    /// valid selection.
+    /// length. When an edit moves main-story text, a record that can be
+    /// located is overwritten with an insertion point at the start of the
+    /// document, so the saved file carries a valid selection; a record that
+    /// cannot be located is left untouched.
     SavedSelection,
     /// The deprecated table-character cache (`PlcfTch`, FIB index 93) failed
     /// to parse. The document reports no cache.

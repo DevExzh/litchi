@@ -378,7 +378,9 @@ impl SavedSelection {
     /// first CP of a selected object, which moves after it
     /// ([`Self::side_of_insertion_at_first_cp`]). The mapping keeps the CPs in
     /// order; should the mapped record still be invalid, it is replaced by an
-    /// insertion point at the start of the replacement.
+    /// insertion point at the start of the replacement. A table or text-block
+    /// selection whose range the edit intersects is replaced the same way,
+    /// because its CPs must stay row or line starts.
     pub(crate) fn remap_for_splice(
         &self,
         start: u32,
@@ -386,6 +388,13 @@ impl SavedSelection {
         added: u32,
         new_ccp: u32,
     ) -> Result<[u8; SELSF_SIZE]> {
+        // Whole table rows and text blocks must start and end at row or line
+        // starts (MS-DOC 2.9.244), which a CP moved inside an edit is not.
+        let intersects = start < self.cp_lim && end > self.cp_first
+            || start == end && self.cp_first < start && start < self.cp_lim;
+        if intersects && (self.is_table_selection() || self.is_block_selection()) {
+            return insertion_point_record(start.min(new_ccp));
+        }
         let side = if start == end && start == self.cp_first {
             self.side_of_insertion_at_first_cp()
         } else {
@@ -1270,9 +1279,15 @@ mod tests {
         let selection = SavedSelection::parse_bytes(&data).unwrap();
         assert!(selection.validate_main_story_bound(3).is_err());
         assert!(selection.validate_main_story_bound(8).is_ok());
-        let remapped = selection.remap_for_splice(4, 8, 2, 10).unwrap();
-        assert_eq!(i32::from_le_bytes(remapped[8..12].try_into().unwrap()), 6);
-        assert_eq!(i32::from_le_bytes(remapped[28..32].try_into().unwrap()), 4);
+        // An edit before the block shifts every active CP, cpAnchorShrink too.
+        let remapped = selection.remap_for_splice(1, 3, 1, 7).unwrap();
+        assert_eq!(i32::from_le_bytes(remapped[8..12].try_into().unwrap()), 7);
+        assert_eq!(i32::from_le_bytes(remapped[28..32].try_into().unwrap()), 3);
+        // An edit inside it leaves an insertion point at the edit start.
+        assert_eq!(
+            selection.remap_for_splice(4, 8, 2, 10).unwrap(),
+            insertion_point_record(4).unwrap()
+        );
     }
 
     fn remapped_cps(remapped: &[u8; SELSF_SIZE]) -> (i32, i32, i32) {
@@ -1366,17 +1381,29 @@ mod tests {
 
     #[test]
     fn a_mapping_that_leaves_an_invalid_record_resets_to_an_insertion_point() {
-        // Mapping changes only CPs, so a whole-row table selection keeps its
-        // flags and edges and stays valid.
+        // An edit that intersects whole table rows or a text block cannot
+        // keep their row or line starts, so the record becomes an insertion
+        // point at the edit start; an edit before them only shifts them.
         let mut rows = record(1 << 11);
         rows[16..20].copy_from_slice(&0x0040_0000u32.to_le_bytes());
         rows[32..34].copy_from_slice(&MIN_TABLE_EDGE.to_le_bytes());
         rows[34..36].copy_from_slice(&MAX_TABLE_EDGE.to_le_bytes());
         let rows = SavedSelection::parse_bytes(&rows).unwrap();
-        assert_eq!(
-            remapped_cps(&rows.remap_for_splice(2, 6, 1, 7).unwrap()),
-            (2, 5, 2)
-        );
+        let block = SavedSelection::parse_bytes(&record(1 << 13)).unwrap();
+        for selection in [&rows, &block] {
+            assert_eq!(
+                selection.remap_for_splice(2, 6, 1, 7).unwrap(),
+                insertion_point_record(2).unwrap()
+            );
+            assert_eq!(
+                selection.remap_for_splice(6, 6, 3, 11).unwrap(),
+                insertion_point_record(6).unwrap()
+            );
+            assert_eq!(
+                remapped_cps(&selection.remap_for_splice(1, 3, 0, 6).unwrap()),
+                (2, 6, 2)
+            );
+        }
 
         // A main story that ends before a mapped CP cannot hold the record.
         let selection = SavedSelection::parse_bytes(&record(0)).unwrap();
