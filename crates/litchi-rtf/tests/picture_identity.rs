@@ -1,3 +1,5 @@
+mod repair_support;
+
 use litchi_rtf::raw::Tree;
 use litchi_rtf::{ImageType, Picture, PictureIdentity, write::Writer};
 use std::borrow::Cow;
@@ -71,9 +73,6 @@ fn accepts_real_empty_uid_but_rejects_malformed_identity_content() {
         r"{\rtf1{\pict\pngblip\bliptag1\bliptag2 00}}",
         r"{\rtf1{\pict\pngblip\blipupi96\blipupi97 00}}",
         r"{\rtf1{\pict\pngblip{\*\blipuid 00112233445566778899aabbccddeeff}{\*\blipuid 00112233445566778899aabbccddeeff} 00}}",
-        r"{\rtf1{\pict\pngblip\blipupi-1 00}}",
-        r"{\rtf1{\pict\pngblip\blipupi0 00}}",
-        r"{\rtf1{\pict\pngblip\blipupi65536 00}}",
         r"{\rtf1{\pict\pngblip\blipupi96\bliptag1 00}}",
         r"{\rtf1{\pict\pngblip{\*\blipuid 00112233445566778899aabbccddeeff}\blipupi96 00}}",
         r"{\rtf1{\pict\pngblip{\*\blipuid 0} 00}}",
@@ -178,4 +177,26 @@ fn parses_multiple_bundled_libreoffice_identity_fixtures() {
             ][..]
         )
     );
+}
+
+#[test]
+fn out_of_range_blip_units_per_inch_are_ignored() {
+    use litchi_rtf::leniency::ParameterDefect;
+
+    for (source, defect) in [
+        (
+            r"{\rtf1{\pict\pngblip\blipupi-1 00}}",
+            litchi_rtf::leniency::Defect::from(ParameterDefect::OutOfRangeValue),
+        ),
+        (
+            r"{\rtf1{\pict\pngblip\blipupi0 00}}",
+            litchi_rtf::leniency::Defect::from(ParameterDefect::OutOfRangeValue),
+        ),
+        (
+            r"{\rtf1{\pict\pngblip\blipupi65536 00}}",
+            litchi_rtf::leniency::Defect::from(ParameterDefect::OutOfRangeValue),
+        ),
+    ] {
+        repair_support::assert_repaired(source, defect);
+    }
 }

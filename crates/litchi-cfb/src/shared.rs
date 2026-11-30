@@ -4035,14 +4035,14 @@ fn minifat_singleflight_poisoned() -> OleError {
 }
 
 /// A private local cursor used only to feed the existing validated parser.
-struct ReadAtCursor {
+pub(crate) struct ReadAtCursor {
     source: Arc<dyn ReadAt>,
     length: u64,
     position: u64,
 }
 
 impl ReadAtCursor {
-    fn new(source: Arc<dyn ReadAt>, length: u64) -> Self {
+    pub(crate) fn new(source: Arc<dyn ReadAt>, length: u64) -> Self {
         Self {
             source,
             length,

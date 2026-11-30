@@ -1,3 +1,5 @@
+mod repair_support;
+
 use litchi_rtf::raw::Tree;
 use litchi_rtf::{
     LegacyHorizontalAnchor, LegacyTextDirection, LegacyVerticalAnchor, write::Writer,
@@ -63,11 +65,9 @@ fn rejects_misplaced_malformed_active_and_binary_legacy_text_boxes() {
         r"{\rtf1{\*\do\dptxbx\dpysize-1{\dptxbxtext x}}}",
         r"{\rtf1{\*\do\dptxbx\dptxbxmar-1{\dptxbxtext x}}}",
         r"{\rtf1{\*\do\dptxbx{\dptxbxtext}}}",
-        r"{\rtf1{\*\do\dptxbx{\dptxbxtext{\field danger}}}}",
-        r"{\rtf1{\*\do\dptxbx{\dptxbxtext{\object danger}}}}",
         r"{\rtf1{\*\do\dptxbx{\dptxbxtext{\pict 00}}}}",
-        r"{\rtf1{\*\do\dptxbx{\dptxbxtext{\shp danger}}}}",
         r"{\rtf1{\*\do\dptxbx{\dptxbxtext{\formfield danger}}}}",
+        r"{\rtf1{\*\do\dptxbx{\dptxbxtext{\shp danger}}}}",
         r"{\rtf1{\*\do\dptxbx{\dptxbxtext\bin2 xx}}}",
         r"{\rtf1{\*\do\dptxbx\bin2 xx{\dptxbxtext x}}}",
     ];
@@ -173,4 +173,26 @@ fn parses_named_libreoffice_legacy_text_box_fixtures() {
     assert!(text_box.text.contains("hello"));
     assert_eq!((text_box.x, text_box.y), (Some(227), Some(227)));
     assert_eq!((text_box.width, text_box.height), (Some(11911), Some(9709)));
+}
+
+#[test]
+fn nested_field_and_object_text_is_read_as_plain_text() {
+    use litchi_rtf::leniency::DestinationDefect;
+
+    for (source, defect) in [
+        (
+            r"{\rtf1{\*\do\dptxbx{\dptxbxtext{\field danger}}}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::LegacyTextBoxNestedDestination),
+        ),
+        (
+            r"{\rtf1{\*\do\dptxbx{\dptxbxtext{\object danger}}}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::LegacyTextBoxNestedDestination),
+        ),
+        (
+            r"{\rtf1{\*\do\dptxbx{\dptxbxtext Page {\pict 00}}}}",
+            litchi_rtf::leniency::Defect::from(DestinationDefect::LegacyTextBoxNestedDestination),
+        ),
+    ] {
+        repair_support::assert_repaired(source, defect);
+    }
 }

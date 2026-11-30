@@ -29,6 +29,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Typed XLSB column spans through `litchi_xlsb::builder::ColumnSpan` and
   `Worksheet::set_column_span` or `set_column_span_with`, including supported
   column default cell styles.
+- RTF `File::set("/metadata", ..)` and `litchi_rtf::Package::edit_info` write
+  the `\info` group by exact source splicing, and a paragraph text set on
+  Word-style RTF bodies splices the paragraph's own source segment.
 - `PropertySetReader::metadata_with_report`, `SharedPropertySetReader::metadata_with_report`
   and `SummaryProperties::tolerance_report` record a metadata stream that is
   not a readable property set (`StreamDefect::UnreadableSummaryInformation`,
@@ -164,6 +167,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF opens Word producer syntax it refused (starred `\pn`, per-section
+  `\pnseclvl`, fields in legacy text boxes, out-of-range parameters and more)
+  as recorded `ToleranceReport` repairs, and reads grouped `\info` statistics
+  and starred `\info` text.
 - Compound files whose final sector is short now open.
 - DOC files open when a style names a missing base or next style, a fixed
   slot carries another style identifier, or a style record's formatting sets
@@ -175,6 +182,14 @@ The format is based on [Keep a Changelog], and this project adheres to
   past a stale table-character cache, a malformed modeled CP table and
   paragraphs without a full style index, and fast-saved piece tables are
   refused as unsupported content instead of a corrupt file.
+- Compound files whose FAT sectors are not marked `FATSECT`, or that carry
+  sectors past the end of the FAT, now open, with each repair recorded.
+  Edits of files whose directory entries hold a stream CLSID or a storage
+  allocation no longer fail, and metadata and object edits keep empty and
+  nested storages and their class IDs and timestamps instead of failing with
+  "CFB storage path ... does not exist".
+- A damaged compound file whose directory names a DOC, XLS or PPT host stream
+  is reported as a corrupt file of that format, not as an unrecognized file.
 - Setting a DOC, XLS or PPT metadata property no longer fails over unrelated
   property-set values producers write (thumbnails in other clipboard formats,
   `VT_LPWSTR` under a byte code page, missing code pages, nonnumeric revision

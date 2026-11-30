@@ -29,10 +29,15 @@ fn literal_byte1252_transport_is_exact_and_changed_write_is_atomic_on_refusal() 
     assert!(noop.package().same_snapshot(&document));
     assert_eq!(noop.package().to_bytes().unwrap(), source);
 
+    // The body span is located by byte offset in the 8-bit transport.
     let mut edit = document.edit();
     edit.replace_paragraph_text(Position::new(0), "changed")
         .unwrap();
-    assert!(matches!(edit.commit(), Err(Error::Rtf(_))));
+    let changed = edit.commit().unwrap();
+    assert_eq!(
+        changed.package().to_bytes().unwrap(),
+        br"{\rtf1\ansi\ansicpg1252 changed}"
+    );
     assert_eq!(document.to_bytes().unwrap(), source);
 }
 

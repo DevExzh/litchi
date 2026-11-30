@@ -954,9 +954,9 @@ const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
     ),
     (
         "libreoffice-core/sw/qa/core/data/ww8/fail/redline-1.doc",
-        "unsupported_format",
+        "corrupt_file",
         Refusal::Fuzzed,
-        "LibreOffice's must-fail case: a compound file with a corrupt DIFAT (first index out of range)",
+        "LibreOffice's must-fail case: a compound file with a corrupt header whose directory still names WordDocument",
     ),
     (
         "libreoffice-core/sw/qa/extras/rtfexport/data/all_gaps_word.rtf",
@@ -975,12 +975,6 @@ const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
         "corrupt_file",
         Refusal::Invalid,
         "a \\datafield with an odd number of hexadecimal digits",
-    ),
-    (
-        "libreoffice-core/sw/qa/extras/rtfexport/data/tdf167569-2.rtf",
-        "corrupt_file",
-        Refusal::Invalid,
-        "a revision root outside the revision-save table",
     ),
     (
         "libreoffice-core/sw/qa/extras/rtfimport/data/fdo53556.rtf",
@@ -1061,18 +1055,6 @@ const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
         "Apache POI's OPC-conformance negative case: a part name derived from another part's name",
     ),
     (
-        "poi/test-data/spreadsheet/1900DateWindowing.xls",
-        "unsupported_format",
-        Refusal::Invalid,
-        "a compound file whose FAT sectors are not marked FATSECT ([MS-CFB] requires it)",
-    ),
-    (
-        "poi/test-data/spreadsheet/1904DateWindowing.xls",
-        "unsupported_format",
-        Refusal::Invalid,
-        "a compound file whose FAT sectors are not marked FATSECT ([MS-CFB] requires it)",
-    ),
-    (
         "poi/test-data/spreadsheet/57456.xls",
         "corrupt_file",
         Refusal::Invalid,
@@ -1103,6 +1085,28 @@ const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
         "\\ansicpg10007 (Mac Cyrillic) has no exact codec; refused as unsupported",
     ),
 ];
+
+/// POI's date-windowing workbooks name their only FAT sector in the header
+/// but leave its own FAT entry `ENDOFCHAIN` instead of `FATSECT`. The
+/// container reader repairs that marker and records it; the workbooks then
+/// join the byte-identical round trip below like every other opened file.
+#[test]
+fn poi_windowing_workbooks_open_with_a_recorded_fat_marker_repair() {
+    let marker = litchi_cfb::Defect::from(litchi_cfb::AllocationDefect::TableSectorMarker);
+    for relative in [
+        "poi/test-data/spreadsheet/1900DateWindowing.xls",
+        "poi/test-data/spreadsheet/1904DateWindowing.xls",
+    ] {
+        let file = open(test_data().join(relative)).expect(relative);
+        assert_eq!(file.format(), Some(FileFormat::Xls), "{relative}");
+        let report = file.tolerance_report().expect(relative);
+        assert!(
+            report.repairs().contains(&marker.repair()),
+            "{relative}: {:?}",
+            report.repairs()
+        );
+    }
+}
 
 #[test]
 fn open_empty_edit_save_is_byte_identical() {

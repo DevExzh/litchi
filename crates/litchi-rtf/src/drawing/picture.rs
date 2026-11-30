@@ -59,9 +59,11 @@ impl PictureShapeProperties<'_> {
                     )
                 })?;
             if bytes > MAX_PICTURE_SHAPE_PROPERTY_BYTES {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF picture shape properties exceed the text safety limit".to_string(),
-                ));
+                return Err(crate::Error::LimitExceeded {
+                    resource: "RTF picture shape-property bytes",
+                    observed: bytes,
+                    limit: MAX_PICTURE_SHAPE_PROPERTY_BYTES,
+                });
             }
         }
         Ok(())

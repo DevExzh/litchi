@@ -1835,6 +1835,15 @@
     },
     {
       "subject": "operation",
+      "verb": "get",
+      "element": "metadata",
+      "context": "path-read",
+      "code": "unsupported_capability",
+      "followUp": "File::metadata(); /metadata node reads with the shared metadata vocabulary",
+      "reason": "`set(\"/metadata\", ..)` writes the `\\info` group (root-metadata keys); the path is set-only, and reads go through File::metadata()"
+    },
+    {
+      "subject": "operation",
       "verb": "set",
       "element": "run",
       "context": "native-source-closure",

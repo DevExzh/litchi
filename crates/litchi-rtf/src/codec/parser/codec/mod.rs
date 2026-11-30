@@ -28,6 +28,92 @@ const BODY_BLOCK_RESERVE_SOURCE_MULTIPLIER: usize = 24;
 const MAX_BODY_BLOCK_RESERVE_BYTES: usize = 16 * 1_048_576;
 const MIN_BODY_BLOCK_RESERVE_SOURCE_BYTES: usize = 64 * 1_024;
 
+/// The token index just past the group that opens at `start`, or the end of
+/// the stream for an unclosed group.
+pub(crate) fn group_end(tokens: &[Token<'_>], start: usize) -> usize {
+    let mut depth = 0usize;
+    for (index, token) in tokens.iter().enumerate().skip(start) {
+        match token {
+            Token::OpenBrace => depth += 1,
+            Token::CloseBrace => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return index + 1;
+                }
+            },
+            Token::Control(_) | Token::Text(_) | Token::Binary(_) => {},
+        }
+    }
+    tokens.len()
+}
+
+/// Whether the group opening at `start` is a starred destination
+/// (`{\*\dest ...}`) the reader may retain as inert syntax when it cannot
+/// interpret it.
+///
+/// Only destinations whose content the read model can do without qualify:
+/// Word's legacy paragraph and section numbering (`\pn`, `\pnseclvlN`),
+/// which readers that interpret `\listtext` and list tables may skip, the
+/// `\shppict` picture wrapper, whose `\nonshppict` sibling or shape
+/// carries the same picture, and destinations the reader does not know.
+/// Every other destination keeps its strict reading, and so does a group
+/// holding protection syntax (`\passwordhash`, `\password`,
+/// `\protusertbl`, `\protstart`, `\protend`), which must never be
+/// skipped.
+pub(super) fn is_retainable_destination(tokens: &[Token<'_>], start: usize) -> bool {
+    start != 0
+        && matches!(tokens.get(start), Some(Token::OpenBrace))
+        && matches!(
+            tokens.get(start + 1),
+            Some(Token::Control(ControlWord::IgnorableDestination))
+        )
+        && matches!(
+            tokens.get(start + 2),
+            Some(Token::Control(
+                ControlWord::LegacyParagraphNumbering(_)
+                    | ControlWord::LegacySectionNumberingLevel(_)
+                    | ControlWord::ShapePicture(_)
+                    | ControlWord::Unknown(..)
+            ))
+        )
+        && !tokens
+            .get(start..group_end(tokens, start))
+            .unwrap_or_default()
+            .iter()
+            .any(|token| {
+                matches!(
+                    token,
+                    Token::Control(
+                        ControlWord::PasswordHash
+                            | ControlWord::Password
+                            | ControlWord::ProtectionUserTable
+                            | ControlWord::ProtectionRangeStart
+                            | ControlWord::ProtectionRangeEnd
+                    )
+                )
+            })
+}
+
+/// The innermost retainable starred group (see [`is_retainable_destination`])
+/// still open at token `failure`, where the pre-pass found a misplaced
+/// control.
+fn enclosing_retainable_destination(tokens: &[Token<'_>], failure: usize) -> Option<usize> {
+    let mut starts = Vec::new();
+    for (index, token) in tokens.iter().enumerate().take(failure) {
+        match token {
+            Token::OpenBrace => starts.push(index),
+            Token::CloseBrace => {
+                starts.pop();
+            },
+            Token::Control(_) | Token::Text(_) | Token::Binary(_) => {},
+        }
+    }
+    starts
+        .into_iter()
+        .rev()
+        .find(|&start| is_retainable_destination(tokens, start))
+}
+
 fn initial_body_block_capacity(
     source_len: Option<usize>,
     potential_blocks: usize,
@@ -66,12 +152,13 @@ pub(crate) enum RtfEncoding {
     Cp850,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct DeferredText {
     parts: Vec<DeferredTextPart>,
     source_len: usize,
 }
 
+#[derive(Clone)]
 enum DeferredTextPart {
     Bytes(Vec<u8>),
     Unicode(String),
@@ -376,7 +463,7 @@ fn append_transport_bytes(buffer: &mut impl Extend<u8>, text: &str) -> crate::Re
     Ok(())
 }
 
-fn control_symbol_text(control: &ControlWord<'_>) -> Option<&'static str> {
+pub(crate) fn control_symbol_text(control: &ControlWord<'_>) -> Option<&'static str> {
     match control {
         ControlWord::NonBreakingSpace => Some("\u{00A0}"),
         ControlWord::OptionalHyphen => Some("\u{00AD}"),
@@ -912,38 +999,79 @@ fn table_indent_unit(parameter: Option<i32>) -> crate::Result<crate::TableIndent
         )),
     }
 }
+/// Clamp a table width value into `0..=maximum`, noting the repair.
+///
+/// Word writes percentage widths above 100% (`\trftsWidth2\trwWidth6199`)
+/// and negative widths; LibreOffice passes them to the layout, which limits
+/// them to the table's range.
+fn clamped_table_value(value: i32, maximum: u16, repaired: &mut bool) -> u16 {
+    let clamped = value.clamp(0, i32::from(maximum));
+    if clamped != value {
+        *repaired = true;
+    }
+    u16::try_from(clamped).unwrap_or(maximum)
+}
+
+/// Resolve a preferred width from its `\...ftsWidthN` unit and value.
+///
+/// A value without its unit control and a nonzero value for a null or auto
+/// unit carry no width and are ignored; an out-of-range value is clamped.
+/// Each repair sets `repaired`.
 fn resolve_preferred_width(
     unit: Option<crate::TablePreferredWidthUnit>,
     value: Option<i32>,
+    repaired: &mut bool,
+) -> crate::Result<Option<crate::TablePreferredWidth>> {
+    resolve_table_width(unit, value, "preferred width", false, repaired)
+}
+
+fn resolve_table_width(
+    unit: Option<crate::TablePreferredWidthUnit>,
+    value: Option<i32>,
+    name: &str,
+    zero_default: bool,
+    repaired: &mut bool,
 ) -> crate::Result<Option<crate::TablePreferredWidth>> {
     let Some(width_unit) = unit else {
-        return if value.is_none() {
-            Ok(None)
-        } else {
-            Err(crate::Error::MalformedDocument(
-                "RTF preferred-width value lacks its unit control".to_string(),
-            ))
-        };
+        if value.is_some() {
+            *repaired = true;
+        }
+        return Ok(None);
+    };
+    let value = if zero_default {
+        Some(value.unwrap_or(0))
+    } else {
+        value
     };
     let width_value = match width_unit {
         crate::TablePreferredWidthUnit::Null | crate::TablePreferredWidthUnit::Auto => {
             if value.is_some_and(|v| v != 0) {
-                return Err(crate::Error::MalformedDocument(
-                    "RTF null or auto preferred width must omit its value or use zero".to_string(),
-                ));
+                *repaired = true;
             }
             None
         },
-        crate::TablePreferredWidthUnit::Percent => Some(required_table_value(
-            value,
-            "preferred width percentage",
-            crate::MAX_TABLE_WIDTH_PERCENT as u16,
-        )?),
-        crate::TablePreferredWidthUnit::Twips => Some(required_table_value(
-            value,
-            "preferred width",
-            crate::MAX_TABLE_GEOMETRY_TWIPS as u16,
-        )?),
+        crate::TablePreferredWidthUnit::Percent => {
+            let parameter = value.ok_or_else(|| {
+                crate::Error::MalformedDocument(format!(
+                    "RTF {name} percentage requires a numeric parameter"
+                ))
+            })?;
+            Some(clamped_table_value(
+                parameter,
+                crate::MAX_TABLE_WIDTH_PERCENT as u16,
+                repaired,
+            ))
+        },
+        crate::TablePreferredWidthUnit::Twips => {
+            let parameter = value.ok_or_else(|| {
+                crate::Error::MalformedDocument(format!("RTF {name} requires a numeric parameter"))
+            })?;
+            Some(clamped_table_value(
+                parameter,
+                crate::MAX_TABLE_GEOMETRY_TWIPS as u16,
+                repaired,
+            ))
+        },
     };
     Ok(Some(crate::TablePreferredWidth::new(
         width_unit,
@@ -954,56 +1082,37 @@ fn resolve_invisible_width(
     unit: Option<crate::TablePreferredWidthUnit>,
     value: Option<i32>,
     side: &str,
+    repaired: &mut bool,
 ) -> crate::Result<Option<crate::TablePreferredWidth>> {
-    let Some(width_unit) = unit else {
-        return if value.is_none() {
-            Ok(None)
-        } else {
-            Err(crate::Error::MalformedDocument(format!(
-                "RTF {side} invisible-width value lacks its unit control"
-            )))
-        };
-    };
-    let width_value = match width_unit {
-        crate::TablePreferredWidthUnit::Null | crate::TablePreferredWidthUnit::Auto => {
-            if value.is_some_and(|v| v != 0) {
-                return Err(crate::Error::MalformedDocument(format!(
-                    "RTF null or auto {side} invisible width must omit its value or use zero"
-                )));
-            }
-            None
-        },
-        crate::TablePreferredWidthUnit::Percent => Some(required_table_value(
-            Some(value.unwrap_or(0)),
-            &format!("{side} invisible width percentage"),
-            crate::MAX_TABLE_WIDTH_PERCENT as u16,
-        )?),
-        crate::TablePreferredWidthUnit::Twips => Some(required_table_value(
-            Some(value.unwrap_or(0)),
-            &format!("{side} invisible width"),
-            crate::MAX_TABLE_GEOMETRY_TWIPS as u16,
-        )?),
-    };
-    Ok(Some(crate::TablePreferredWidth::new(
-        width_unit,
-        width_value,
-    )?))
+    resolve_table_width(
+        unit,
+        value,
+        &format!("{side} invisible width"),
+        true,
+        repaired,
+    )
 }
-fn resolve_row_geometry(state: &State) -> crate::Result<crate::TableRowGeometry> {
+fn resolve_row_geometry(
+    state: &State,
+    repaired: &mut bool,
+) -> crate::Result<crate::TableRowGeometry> {
     let mut geometry = state.table_row_geometry;
     geometry.set_preferred_width(resolve_preferred_width(
         state.table_width_unit,
         state.table_width_value,
+        repaired,
     )?);
     geometry.set_leading_invisible_width(resolve_invisible_width(
         state.table_leading_width_unit,
         state.table_leading_width_value,
         "leading",
+        repaired,
     )?);
     geometry.set_trailing_invisible_width(resolve_invisible_width(
         state.table_trailing_width_unit,
         state.table_trailing_width_value,
         "trailing",
+        repaired,
     )?);
     if state.table_indent_value.is_some() || state.table_indent_unit.is_some() {
         let unit = state
@@ -1568,6 +1677,19 @@ pub(crate) struct Parser<'a> {
     parse_provenance: crate::validation::ParseProvenance,
     /// Repairs applied while tokenizing and parsing, in discovery order.
     tolerance: crate::leniency::ToleranceReport,
+    /// Sorted token indices of the starred groups read as inert opaque
+    /// destinations; see [`Parser::with_uninterpretable_groups`].
+    uninterpretable_groups: Vec<usize>,
+    /// The retainable destination whose interpretation failed, and the
+    /// token position the failure was raised at; see
+    /// [`Parser::interpret_retainable_destination`].
+    retainable_failure: Option<(usize, usize)>,
+    /// While a table-of-contents entry is read, the `\tcfN` and `\tclN`
+    /// controls found in its nested groups, with their source offsets.
+    nested_entry_controls: Option<Vec<(ControlWord<'a>, usize)>>,
+    /// Offsets of story text whose character baseline differed from the
+    /// one its paragraph retains, recorded once parsing completes.
+    mixed_story_baselines: RefCell<Vec<usize>>,
     /// Offset of the `\fcharset` control of each font whose charset has no
     /// code-page mapping, so its first use can be recorded.
     unmapped_charset_fonts: HashMap<FontRef, usize>,

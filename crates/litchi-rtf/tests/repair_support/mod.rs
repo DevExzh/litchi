@@ -6,6 +6,11 @@
 //! outcome for such sources: a hard error, or a successful parse whose only
 //! repairs are recorded parameter defects.
 
+#![allow(
+    dead_code,
+    reason = "each test binary includes this module and uses a subset of it"
+)]
+
 use litchi_rtf::leniency::{Defect, ToleranceReport};
 
 pub(crate) trait Outcome {
@@ -37,4 +42,19 @@ pub(crate) fn rejected_or_parameter_repaired(outcome: &impl Outcome) -> bool {
                 .iter()
                 .all(|tolerated| matches!(tolerated.defect, Defect::Parameter(_)))
     })
+}
+
+/// Parse `source` with the default options and assert that it opens with
+/// `defect` among its recorded repairs.
+pub(crate) fn assert_repaired(source: &str, defect: impl Into<Defect>) {
+    let defect = defect.into();
+    let tree = litchi_rtf::raw::Tree::parse(source, litchi_rtf::read::OpenOptions::default())
+        .unwrap_or_else(|error| panic!("rejected {source}: {error}"));
+    assert!(
+        tree.tolerance_report()
+            .iter()
+            .any(|tolerated| tolerated.defect == defect),
+        "{source} did not record {defect:?}: {:?}",
+        tree.tolerance_report()
+    );
 }

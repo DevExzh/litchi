@@ -25,6 +25,9 @@ pub(crate) use directory::DirectoryBuilder;
 /// OLE2 header generation
 mod header;
 
+/// Directory identity adopted from a source.
+mod identity;
+
 /// Source-anchored sector layout policy for the core writer.
 mod layout;
 pub use layout::{SectorLayoutFallback, SectorLayoutPolicy, SectorLayoutReport};

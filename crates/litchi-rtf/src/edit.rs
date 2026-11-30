@@ -30,6 +30,7 @@ use std::sync::{Arc, OnceLock};
 
 mod composition;
 mod destination_splice;
+mod info;
 mod layout_source;
 mod marks;
 mod picture_payload;
@@ -39,6 +40,7 @@ pub use composition::{
     Composition, CompositionConflict, CompositionError, CompositionLimits, ConflictSet,
     DurableComposition, DurableMergePlan, MergePlan, MergeResolution, Prepared,
 };
+pub use info::{InfoEdit, InfoNumber, InfoText, InfoTime};
 pub use picture_payload::{
     MAX_PICTURE_PAYLOAD_OPERATIONS, MAX_PICTURE_REMOVAL_OPERATIONS, PicturePayloadReplacement,
 };
@@ -5169,6 +5171,27 @@ impl Edit {
                         if refusal.kind() == RefusalKind::UnsupportedContent =>
                     {
                         producer_paragraphs::commit(source, &operation)
+                    },
+                    result => result,
+                }
+            },
+            // A paragraph text replacement with single-line text that the
+            // plain-body path refuses falls back to splicing the producer
+            // paragraph's text.
+            [
+                operation @ Operation::Text {
+                    after,
+                    raw_structure: None,
+                    ..
+                },
+            ] if self.paragraph_batch_len == Some(1) && !after.contains('\n') => {
+                let operation = operation.clone();
+                let source = self.source.clone();
+                match self.commit_staged() {
+                    Err(Error::Refused(refusal))
+                        if refusal.kind() == RefusalKind::UnsupportedContent =>
+                    {
+                        producer_paragraphs::commit_text(source, &operation)
                     },
                     result => result,
                 }
@@ -12203,7 +12226,19 @@ fn ordinary_body_source_span(
             .map(str::to_owned)
             .map_err(|error| Error::Write(error.to_string()))?
     } else {
-        source.iter().map(|byte| char::from(*byte)).collect()
+        // RTF syntax is ASCII. One `?` per non-ASCII byte keeps every token
+        // span a byte offset into `source` and cannot join a control word;
+        // a Latin-1 view would widen each high byte to two UTF-8 bytes.
+        source
+            .iter()
+            .map(|byte| {
+                if byte.is_ascii() {
+                    char::from(*byte)
+                } else {
+                    '?'
+                }
+            })
+            .collect()
     };
     let arena = Bump::new();
     let mut lexer =
@@ -14960,6 +14995,13 @@ impl Patch {
     > {
         use litchi_core::patch::{BlobBundle, ReversibleOperation};
 
+        if self.changes.len() == 0 && !self.is_noop() {
+            // An information-group edit changes the source without a body
+            // change the durable vocabulary describes.
+            return Err(litchi_core::patch::PatchError::InvalidText {
+                field: "RTF information-group patches are source-bound",
+            });
+        }
         if self
             .changes
             .iter()
