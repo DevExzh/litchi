@@ -7,6 +7,10 @@
 //! file whose only stream, `WordDocument`, holds the file's bytes. The
 //! package publishes the original bytes, never that image.
 //!
+//! Word for MS-DOS files are flat too: a 128-byte header instead of a FIB,
+//! then the text and the tables on 128-byte pages, also addressed by file
+//! offset (see [`crate::write`]).
+//!
 //! Each flat format is one [`Kind`]: a header recogniser here and a
 //! lowering arm in the document reader.
 
@@ -23,12 +27,26 @@ pub(crate) const HEADER_LEN: usize = 0x20;
 pub(crate) enum Kind {
     /// Word for Windows 2.0: `wIdent` 0xA5DB, `nFib` 0x2D.
     Word2,
+    /// Word for MS-DOS, and the Windows Write files that share its layout:
+    /// a header that [`crate::write::Header::recognise`] accepts.
+    Write,
+}
+
+/// A flat file lowered into the Word 97 representation, one variant per
+/// lowering.
+#[derive(Debug)]
+pub(crate) enum Lowered {
+    /// A Word for MS-DOS file.
+    Write(crate::write::Lowered),
 }
 
 /// The flat format whose FIB `header` begins, if any. Only the first
 /// [`HEADER_LEN`] bytes are read.
 pub(crate) fn recognise(header: &[u8]) -> Option<Kind> {
     let header = header.get(..HEADER_LEN)?;
+    if crate::write::Header::recognise(header) {
+        return Some(Kind::Write);
+    }
     let word = |at: usize| u16::from_le_bytes([header[at], header[at + 1]]);
     let long = |at: usize| {
         u32::from_le_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
@@ -88,24 +106,27 @@ pub(crate) fn image(bytes: &[u8], limits: SourceLimits) -> Result<OleFile<Cursor
 /// # Errors
 ///
 /// Returns [`Error::UnsupportedVersion`] for a release this reader does not
-/// read yet.
+/// read yet, and the errors of [`crate::write`]'s lowering for a Word for
+/// MS-DOS file.
 pub(crate) fn lower(
     kind: Kind,
     bytes: &[u8],
     has_password: bool,
     limits: SourceLimits,
-) -> Result<crate::word6::Lowered> {
-    let _ = (bytes, has_password, limits);
+) -> Result<Lowered> {
+    let _ = has_password;
     match kind {
         Kind::Word2 => Err(Error::UnsupportedVersion {
             nfib: 0x002D,
             name: "Word 2.0",
         }),
+        Kind::Write => crate::write::lower(bytes, limits).map(Lowered::Write),
     }
 }
 
 /// Whether `header` begins with the FIB of a Word-family file stored without
-/// a compound file, such as a Word for Windows 2.0 document.
+/// a compound file, such as a Word for Windows 2.0 document, or with the
+/// header of a Word for MS-DOS file.
 ///
 /// Only the first 32 bytes are read; a shorter `header` is not recognised.
 /// [`crate::Package`] reads such a file read-only; see

@@ -176,6 +176,17 @@ pub(super) fn read(bytes: &[u8]) -> (crate::Document, super::Lowered) {
     (package.document(), lowered)
 }
 
+/// The omitted formatting kinds `lowered` records.
+fn omissions(lowered: &super::Lowered) -> Vec<Omission> {
+    defects(lowered)
+        .into_iter()
+        .filter_map(|defect| match defect {
+            Defect::Omitted(omission) => Some(omission),
+            _ => None,
+        })
+        .collect()
+}
+
 fn defects(lowered: &super::Lowered) -> Vec<Defect> {
     lowered
         .tolerance
@@ -198,7 +209,7 @@ fn reads_paragraphs_from_carriage_return_line_feed_pairs() {
         "{text:?}"
     );
     assert_eq!(lowered.version, super::Version::WordForDos);
-    assert!(lowered.omissions.is_empty());
+    assert!(omissions(&lowered).is_empty());
     assert!(defects(&lowered).is_empty(), "{:?}", defects(&lowered));
 }
 
@@ -287,7 +298,7 @@ fn reads_divisions_and_their_page_layout() {
     let sections = document.sections();
     assert_eq!(sections.len(), 2);
     assert_eq!(document.text().unwrap().matches('\x0c').count(), 1);
-    assert_eq!(lowered.omissions, [Omission::DivisionFormat]);
+    assert_eq!(omissions(&lowered), [Omission::DivisionFormat]);
 }
 
 #[test]
@@ -308,7 +319,7 @@ fn styled_text_records_the_external_style_sheet() {
     let mut file = File::plain(b"Styled\r\n");
     file.paragraphs = vec![(PAGE as u32 + 8, Some(vec![0x65]))];
     let (_, lowered) = read(&file.build());
-    assert_eq!(lowered.omissions, [Omission::StyleSheet]);
+    assert_eq!(omissions(&lowered), [Omission::StyleSheet]);
 }
 
 #[test]

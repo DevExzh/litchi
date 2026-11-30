@@ -11,6 +11,7 @@ mod field_support;
 mod fields;
 mod fonts;
 mod layout;
+mod legacy;
 mod links;
 mod media;
 mod metadata;

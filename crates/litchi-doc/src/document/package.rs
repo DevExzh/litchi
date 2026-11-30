@@ -109,13 +109,14 @@ impl Document {
         // further; both are lowered into the Word 97 representation the rest
         // of this reader consumes. The package keeps the original bytes.
         let has_password = options.credential().is_some();
-        let lowered = match flat {
-            Some(kind) => Some(crate::flat::lower(
-                kind,
-                &word_document,
-                has_password,
-                source_limits,
-            )?),
+        let mut write_lowered = None;
+        let lowered: Option<crate::word6::Lowered> = match flat {
+            Some(kind) => {
+                let crate::flat::Lowered::Write(lowered) =
+                    crate::flat::lower(kind, &word_document, has_password, source_limits)?;
+                write_lowered = Some(lowered);
+                None
+            },
             None => {
                 let fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
                 match crate::word6::Version::from_nfib(fib.version()) {
@@ -129,11 +130,13 @@ impl Document {
             },
         };
         let word6 = lowered.as_ref().map(|lowered| lowered.version);
+        let write_version = write_lowered.as_ref().map(|lowered| lowered.version);
         let mut word6_tolerance = None;
         let mut word6_styles = None;
         let mut word6_omissions = Vec::new();
-        let (fib, table_stream, data_stream) = match lowered {
-            Some(lowered) => {
+        let mut lowered_metadata = None;
+        let (fib, table_stream, data_stream) = match (lowered, write_lowered) {
+            (Some(lowered), _) => {
                 word_document = Arc::new(lowered.word_document);
                 let fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
                 word6_tolerance = Some(lowered.tolerance);
@@ -141,7 +144,16 @@ impl Document {
                 word6_omissions = lowered.omissions;
                 (fib, lowered.table, lowered.data)
             },
-            None => {
+            // A Word for MS-DOS file is lowered the same way; it has no
+            // stylesheet of its own and no Data stream.
+            (None, Some(lowered)) => {
+                word_document = Arc::new(lowered.word_document);
+                let fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
+                word6_tolerance = Some(lowered.tolerance);
+                lowered_metadata = Some(Arc::new(lowered.metadata));
+                (fib, lowered.table, None)
+            },
+            (None, None) => {
                 // Parse the File Information Block (FIB) from the start of
                 // WordDocument.
                 let mut fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
@@ -586,6 +598,8 @@ impl Document {
             story_indexes: super::model::StoryIndexCache::new(),
             word_version: word6,
             word6_omissions: word6_omissions.into_boxed_slice(),
+            write_version,
+            lowered_metadata,
         }))
     }
 

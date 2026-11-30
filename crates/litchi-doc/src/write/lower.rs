@@ -192,7 +192,8 @@ pub(crate) struct Lowered {
     pub(crate) version: Version,
     pub(crate) word_document: Vec<u8>,
     pub(crate) table: Vec<u8>,
-    pub(crate) omissions: Vec<Omission>,
+    /// The repairs and omitted formatting, as [`crate::Defect::Write`]
+    /// entries.
     pub(crate) tolerance: ToleranceReport,
     /// The summary sheet's properties.
     pub(crate) metadata: litchi_core::Metadata,
@@ -202,7 +203,7 @@ pub(crate) struct Lowered {
 ///
 /// # Errors
 ///
-/// Returns [`Error::InvalidFormat`] for a Windows Write document,
+/// Returns [`Error::UnsupportedWriteVersion`] for a Windows Write document,
 /// [`Error::Corrupted`] when `source` has no readable Word for MS-DOS
 /// header, and [`Error::Limit`] or [`Error::Allocation`] when the lowered
 /// streams exceed `limits`.
@@ -210,10 +211,7 @@ pub(crate) fn lower(source: &[u8], limits: SourceLimits) -> Result<Lowered> {
     let header = Header::parse(source)
         .ok_or_else(|| Error::Corrupted("the Word for DOS header is not consistent".to_string()))?;
     if header.version() != Version::WordForDos {
-        return Err(Error::InvalidFormat(format!(
-            "{} documents are not supported",
-            header.version()
-        )));
+        return Err(Error::UnsupportedWriteVersion(header.version()));
     }
     Lowering::new(source, header, Budget::new(limits)).run()
 }
@@ -480,7 +478,6 @@ impl<'s> Lowering<'s> {
             version: Version::WordForDos,
             word_document: lowered,
             table: self.table,
-            omissions: self.report.omissions,
             tolerance: self.report.tolerance,
             metadata,
         })

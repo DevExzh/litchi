@@ -44,9 +44,10 @@ impl crate::Package {
         self.document().word_version()
     }
 
-    /// Refuse a change to a Word 6.0/95 package, which is read-only.
+    /// Refuse a change to a package older than Word 97 (Word 6.0/95 or
+    /// Word for MS-DOS), which is read-only.
     pub(crate) fn refuse_read_only(&self) -> crate::Result<()> {
-        match self.word_version() {
+        match self.document().legacy_version() {
             Some(version) => Err(crate::Error::ReadOnly(version)),
             None => Ok(()),
         }

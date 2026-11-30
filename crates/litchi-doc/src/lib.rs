@@ -104,6 +104,7 @@ pub mod footnote;
 pub mod header_footer;
 pub mod hyperlink;
 pub mod image;
+mod legacy;
 pub mod leniency;
 pub mod package;
 pub mod source_backed;
@@ -175,6 +176,7 @@ pub use footnote::{Endnote, Footnote};
 pub use header_footer::HeaderFooter;
 pub use hyperlink::Hyperlink;
 pub use image::{Image, ImageError};
+pub use legacy::LegacyVersion;
 pub use leniency::{
     AuxiliaryTableDefect, BookmarkDefect, ChpDefect, CommentDefect, Defect, EquationDefect,
     Leniency, PapxDefect, PieceDefect, RsidDefect, SectionDefect, SprmDefect, StshifDefect,

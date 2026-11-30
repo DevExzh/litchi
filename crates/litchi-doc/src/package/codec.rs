@@ -779,6 +779,11 @@ impl Package {
         let mut ole = crate::flat::image(&bytes, source_limits)?;
         let document = Document::from_flat_image(&mut ole, kind, options)?;
         let mut package = Self::from_validated_ole(ole, document, source_limits, leniency, false)?;
+        // The image has no property-set streams; a flat format that stores
+        // document properties of its own supplies them.
+        if let Some(metadata) = package.document.lowered_metadata() {
+            package.metadata = Arc::clone(metadata);
+        }
         let bytes = Arc::new(OwnedSource::new(bytes));
         let version = bytes.version()?;
         package.flat = Some(Arc::new(super::model::FlatSource { bytes, version }));
