@@ -1409,6 +1409,7 @@ mod tests {
                 catalog: OnceLock::new(),
                 edit_snapshot: None,
                 workbook_stream: OnceLock::new(),
+                legacy: None,
             }),
         };
 

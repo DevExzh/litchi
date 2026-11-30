@@ -265,3 +265,25 @@ fn virtual_paths_encode() {
         "\u{1}\u{1}Ca\u{3}b.xls"
     );
 }
+
+#[test]
+fn a_protected_sheet_without_object_protection_reopens() {
+    let mut sheet = Sheet::new("Locked");
+    sheet.cells = vec![cell(0, 0, Value::Number(1.0))];
+    sheet.protection = SheetProtection {
+        protected: true,
+        objects: false,
+        scenarios: true,
+        password_hash: None,
+    };
+    let book = Book {
+        sheets: vec![sheet],
+        ..Book::default()
+    };
+    let written = write(&book).unwrap();
+    let workbook = written.package.workbook();
+    let reader = workbook.reader_ref().unwrap();
+    let protection = reader.xls_worksheet(0).unwrap().protection();
+    assert!(protection.is_protected());
+    assert!(!protection.objects_protected());
+}
