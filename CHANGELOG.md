@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_doc::Document::text_boxes_at` returns the text boxes a floating
+  anchor shows, including those inside an anchored group.
 - Excel 5.0/95 (`.xls` with a `Book` stream) workbooks and Excel 4.0 (bare
   BIFF4) worksheets open through `litchi_xls::Package` and `litchi::open` and
   read like any XLS (sheets, cell values with formula cached results, number
@@ -262,6 +264,15 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC paragraphs, tables and conversion read revision marks whose author
+  index `SttbfRMark` does not hold (with an empty author), character styles
+  that carry paragraph SPRMs, and comment stories that begin with a `PAGE`
+  field; each repair is recorded in the tolerance report.
+- DOCX element views and Markdown read past body-level `bookmarkStart` and
+  `bookmarkEnd` markers.
+- DOC to DOCX conversion carries text boxes into the DOCX body as flattened
+  text instead of dropping them, and writes custom properties whose values
+  hold line breaks.
 - RTF: a paragraph-layout set (spacing, indents, keep settings, frames)
   splices the paragraph's own controls and restores what later paragraphs
   inherited, instead of rewriting the body; the rewrite now runs only on
