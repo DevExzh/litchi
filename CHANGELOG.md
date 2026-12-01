@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_convert::Reason::UnreadableStream` names the compound-file stream a
+  conversion could not read (in Python, `ReasonKind.UnreadableStream` with
+  `ConversionReason.stream`); `unreadable_property_set` on the DOC, XLS and
+  PPT packages names an unreadable summary-information stream.
 - Word 6.0 and Word 95 `.doc` documents open through `litchi_doc::Package` and
   `litchi::open` and read like any DOC (text, paragraphs, runs, styles, tables,
   sections, headers, notes, comments, fields, metafile pictures), with
@@ -229,10 +233,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Compound files LibreOffice opens no longer fail to open in litchi when one
   stream's own sector chain cycles or points outside the file: the stream is
   recorded as unreadable, reading it fails with a typed error naming it, and
-  rewrites that need it are refused. A DOC whose summary-information stream
-  is unreadable opens and reports the stream when its metadata is queried. An
-  over-long or out-of-range MiniFAT chain that no stream uses and a classic
-  Mac root entry name are repaired and recorded.
+  rewrites that need it are refused. A DOC, XLS or PPT file whose
+  summary-information stream is unreadable opens; its metadata query fails,
+  typed, naming the stream, instead of returning empty metadata, metadata
+  writes are refused, and a conversion succeeds without the document
+  properties and records a finding naming the stream. An over-long or
+  out-of-range MiniFAT chain that no stream uses and a classic Mac root entry
+  name are repaired and recorded; a cyclic MiniFAT is reported as a cycle.
 - RTF: an alignment set on a paragraph whose alignment later paragraphs
   inherit copies the alignment in effect to the next paragraph instead of
   rewriting the body, so untouched paragraphs keep their properties;
