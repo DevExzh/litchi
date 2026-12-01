@@ -351,6 +351,20 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC: Word 6.0/95 associated strings (title, subject, keywords, comments,
+  author, last author and template) are read instead of dropped, and an
+  unreadable table is recorded as `word6::Defect::Table`. The
+  `SummaryInformation` property set takes precedence; a field it leaves
+  absent or empty, or every field when it is missing or unreadable, comes
+  from the associated strings, so Word 6.0/95 files whose property set
+  cannot be read keep their title and authors in metadata, views and DOCX
+  conversion. The comments of a Word 6.0/95 or Word for Windows 2.0 file's
+  associated strings become the metadata description.
+- DOC: Word 6.0/95, Word for Windows 2.0 and Word for Macintosh 4/5 style,
+  bookmark, comment-author and revision-author names decode in the table
+  character set (`chseTables`): Mac Roman for Macintosh files, otherwise the
+  code page of the document language, as LibreOffice reads them, instead of
+  Windows-1252 or the language code page.
 - PPT: a group member whose shape atom leaves its child flag unset is read
   as the member it is, recorded as `ShapeDefect::MemberWithoutChildFlag`; the
   external-object list reads past a media record that is neither a media nor
