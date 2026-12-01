@@ -320,6 +320,28 @@ fn cell_parts(cell: &crate::view::document::Cell) -> Result<Vec<CellPart>> {
             return Ok(parts);
         }
     }
+    #[cfg(feature = "doc")]
+    if let crate::view::document::Cell::Doc(cell) = cell {
+        // A cell's special characters show what they stand for, as in a
+        // paragraph; its text leaves out page breaks, as `Cell::text` does.
+        let paragraphs = cell.paragraphs()?;
+        let mut special = false;
+        let mut texts = Vec::with_capacity(paragraphs.len());
+        for paragraph in &paragraphs {
+            let runs = paragraph.runs()?;
+            special |= runs.iter().any(|run| run.properties().is_spec);
+            texts.push(
+                runs.iter()
+                    .map(litchi_doc::Run::displayed_text)
+                    .collect::<String>(),
+            );
+        }
+        if special {
+            let mut text = texts.join("\n");
+            text.retain(|character| character != '\u{c}');
+            return Ok(vec![CellPart::Text(text)]);
+        }
+    }
     Ok(vec![CellPart::Text(cell.text()?)])
 }
 
