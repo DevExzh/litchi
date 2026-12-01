@@ -148,10 +148,7 @@ fn validates_active_range_across_contiguous_selection_records() {
     let (views, defects) = collector.finish_reporting().unwrap();
     assert_eq!(views[0].selections()[0].active_row(), 8);
     assert_eq!(defects.len(), 1);
-    assert_eq!(
-        defects[0].defect,
-        crate::leniency::WorksheetDefect::SelectionActiveCell
-    );
+    assert_eq!(defects[0].defect, WorksheetDefect::SelectionActiveCell);
     let column = u32::from(views[0].selections()[0].active_column());
     assert_eq!((defects[0].offset, defects[0].raw), (0, 8 | column << 16));
 }
@@ -182,7 +179,7 @@ fn window_reserved_bits_and_gridline_color_disagreement_are_repaired() {
     let defect = collector.take_defects().next().unwrap();
     assert_eq!(
         (defect.defect, defect.offset, defect.raw),
-        (crate::leniency::WorksheetDefect::GridlineColor, 50, 8)
+        (WorksheetDefect::GridlineColor, 50, 8)
     );
     let views = collector.finish().unwrap();
     assert_eq!(views[1].gridline_color_index(), 64);
@@ -206,7 +203,7 @@ fn pane_column_past_the_sheet_is_repaired() {
     let defect = collector.take_defects().next().unwrap();
     assert_eq!(
         (defect.defect, defect.offset, defect.raw),
-        (crate::leniency::WorksheetDefect::PaneColumn, 70, 16384)
+        (WorksheetDefect::PaneColumn, 70, 16384)
     );
     let views = collector.finish().unwrap();
     assert_eq!(views[0].pane().unwrap().right_pane_left_column(), 0);
