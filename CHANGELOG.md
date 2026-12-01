@@ -190,9 +190,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   mark (see Fixed), so in fast-saved documents tables can regroup: rows move
   into or out of a table and adjacent tables can merge or split. The
   `/body/tbl[n]` and `/body/p[n]` paths of the unified API shift in those
-  files; in GovDocs1 samples this affected 12 of 300 Word 97 files, 9 of 147
-  fast-saved Word 97 files, 65 of 2,653 Word 6.0/95 files and 1 of 31 Word for
-  Windows 2.0 files. Paragraph counts and text do not change.
+  files, which include some Word 97, Word 6.0/95 and Word for Windows 2.0
+  files. Paragraph counts and text do not change.
 - DOC: the Markdown export and the text, annotated, outline and stats views
   show a symbol (`sprmCSymbol`) as its symbol character, a private-use
   character of its symbol font, instead of its stored placeholder, and show
@@ -398,7 +397,10 @@ The format is based on [Keep a Changelog], and this project adheres to
   dropping it.
 - DOC: a body text replacement of a paragraph whose text is a special
   character, such as a symbol or a custom note mark, is refused as
-  structural content instead of drawing the new text as that symbol.
+  structural content instead of drawing the new text as that symbol, also
+  through `litchi_doc::source_backed` and for an empty paragraph whose mark
+  is such a character. An inserted paragraph does not copy that formatting
+  from its neighbour's mark.
 - DOC: a paragraph takes its properties from its paragraph mark, so a
   fast-saved document whose paragraph text and mark lie in different pieces
   reads the mark's alignment, indents, style and table membership; a
