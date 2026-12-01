@@ -150,7 +150,7 @@ fn every_editor_refuses_a_read_only_macintosh_package() {
     assert!(matches!(
         package.edit(),
         Err(litchi_doc::package::edit::Error::Package(Error::ReadOnly(
-            Version::MacWord
+            litchi_doc::LegacyVersion::Word6(Version::MacWord)
         )))
     ));
     match litchi_doc::raw::Reader::from_bytes(&fixture("033248.doc")) {
