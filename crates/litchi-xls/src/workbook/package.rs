@@ -14,7 +14,7 @@ use super::validation_only::CellDecoding;
 use crate::defined_names::DefinedNameSlot;
 use crate::encryption::prepare_workbook_stream_with_state;
 use crate::error::{Error, Result};
-use crate::leniency::{ToleranceLog, ToleranceReport};
+use crate::leniency::{ToleranceLog, ToleranceReport, WorkbookDefect};
 use crate::number_format::Formatting;
 use crate::pivot_table;
 use crate::records::{BiffVersion, Encoding};
@@ -301,6 +301,53 @@ impl<R: Read + Seek> Reader<R> {
 
         crate::xml_map::validate_list_columns(self.xml_map.as_ref(), &self.worksheets)?;
 
+        // An unreadable PivotCache, or PivotTables that do not match their
+        // caches, leave every PivotTable and cache out, recorded; the
+        // output cells read as stored, as Excel keeps them when it removes
+        // an unreadable PivotTable. Resource limits stay errors.
+        match self.read_pivot_caches() {
+            Ok(()) => {},
+            Err(error) if is_unreadable_pivot(&error) => {
+                self.tolerance.record(
+                    WorkbookDefect::PivotCacheUnreadable,
+                    0,
+                    pivot_error_record(&error),
+                );
+                self.pivot_caches = Vec::new();
+                for worksheet in &mut self.worksheets {
+                    worksheet.clear_pivot_tables();
+                }
+            },
+            Err(error) => return Err(error),
+        }
+
+        let visible_tabs = bound_sheets
+            .iter()
+            .map(|sheet| matches!(sheet.visible, crate::records::SheetVisible::Visible))
+            .collect::<Vec<_>>();
+        let selected_worksheet_tabs = self
+            .sheets
+            .iter()
+            .map(|sheet| {
+                sheet
+                    .parsed_worksheet_index()
+                    .and_then(|index| self.worksheets.get(index))
+                    .and_then(|worksheet| worksheet.worksheet_view())
+                    .map(crate::view::View::is_selected)
+            })
+            .collect::<Vec<_>>();
+        self.workbook_view.validate_sheet_state(
+            &visible_tabs,
+            &selected_worksheet_tabs,
+            &mut self.tolerance,
+        )?;
+
+        Ok(())
+    }
+
+    /// Read the PivotCache storage streams and check the PivotTables
+    /// against them.
+    fn read_pivot_caches(&mut self) -> Result<()> {
         let cache_paths = pivot_cache_stream_paths(self.ole_file.list_streams());
         let mut pivot_caches = Vec::with_capacity(cache_paths.len());
         for (expected_stream_id, path) in cache_paths {
@@ -331,28 +378,6 @@ impl<R: Read + Seek> Reader<R> {
             &self.pivot_caches,
             &self.pivot_cache_stream_ids,
         )?;
-
-        let visible_tabs = bound_sheets
-            .iter()
-            .map(|sheet| matches!(sheet.visible, crate::records::SheetVisible::Visible))
-            .collect::<Vec<_>>();
-        let selected_worksheet_tabs = self
-            .sheets
-            .iter()
-            .map(|sheet| {
-                sheet
-                    .parsed_worksheet_index()
-                    .and_then(|index| self.worksheets.get(index))
-                    .and_then(|worksheet| worksheet.worksheet_view())
-                    .map(crate::view::View::is_selected)
-            })
-            .collect::<Vec<_>>();
-        self.workbook_view.validate_sheet_state(
-            &visible_tabs,
-            &selected_worksheet_tabs,
-            &mut self.tolerance,
-        )?;
-
         Ok(())
     }
 
@@ -988,5 +1013,27 @@ mod source_limit_tests {
                 _ => result.unwrap(),
             }
         }
+    }
+}
+
+/// Whether a PivotCache or PivotTable error is one of unreadable content (a
+/// record or stream that breaks the PivotTable rules), not a resource limit,
+/// allocation failure or container error, which stay errors.
+fn is_unreadable_pivot(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::InvalidRecord { .. }
+            | Error::InvalidLength { .. }
+            | Error::InvalidData(_)
+            | Error::UnexpectedEndOfStream(_)
+            | Error::Eof(_)
+    )
+}
+
+/// The record type an unreadable PivotTable error names, or zero.
+fn pivot_error_record(error: &Error) -> u32 {
+    match error {
+        Error::InvalidRecord { record_type, .. } => u32::from(*record_type),
+        _ => 0,
     }
 }

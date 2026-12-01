@@ -13,7 +13,7 @@ use super::model::{
     PivotQueryTag, PivotSourceType, PivotViewDef, PivotViewEx9, PivotViewExtension, PivotViewField,
     PivotViewItem,
 };
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// Complete pivot table definition aggregated from multiple SX* records.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,10 +153,10 @@ impl PivotTableBuild {
             .checked_add(count)
             .ok_or_else(|| cache_invalid(record_type, "PivotTable extension size overflow"))?;
         if self.extension_bytes > MAX_PIVOT_EXTENSION_BYTES {
-            return Err(cache_invalid(
-                record_type,
-                "PivotTable extensions exceed resource bound",
-            ));
+            return Err(Error::TooMany {
+                collection: "PivotTable extension bytes",
+                limit: MAX_PIVOT_EXTENSION_BYTES,
+            });
         }
         Ok(())
     }
@@ -200,10 +200,10 @@ impl PivotTableBuild {
                 field.items.push(item.clone());
                 self.table.items.push(item);
                 if self.table.items.len() > MAX_PIVOT_ITEMS {
-                    return Err(cache_invalid(
-                        record_type,
-                        "PivotTable items exceed resource bound",
-                    ));
+                    return Err(Error::TooMany {
+                        collection: "PivotTable items",
+                        limit: MAX_PIVOT_ITEMS,
+                    });
                 }
             },
             SXVDEX_TYPE => {
@@ -423,6 +423,9 @@ impl PivotTableBuild {
 pub(crate) struct PivotTableCollector {
     current: Option<PivotTableBuild>,
     completed: Vec<PivotTable>,
+    /// A record of the sheet's PivotTable views could not be read; the
+    /// remaining view records are consumed unread and the sheet keeps none.
+    abandoned: bool,
 }
 
 impl PivotTableCollector {
@@ -430,7 +433,16 @@ impl PivotTableCollector {
         Self {
             current: None,
             completed: Vec::new(),
+            abandoned: false,
         }
+    }
+
+    /// Stop reading the sheet's PivotTable views after one could not be
+    /// read.
+    pub(crate) fn abandon(&mut self) {
+        self.abandoned = true;
+        self.current = None;
+        self.completed.clear();
     }
 
     fn push_current(&mut self) -> Result<()> {
@@ -439,10 +451,10 @@ impl PivotTableCollector {
         };
         let table = build.finish()?;
         if self.completed.len() == MAX_PIVOT_VIEWS_PER_SHEET {
-            return Err(cache_invalid(
-                SXVIEW_TYPE,
-                "PivotTable view count exceeds resource bound",
-            ));
+            return Err(Error::TooMany {
+                collection: "PivotTable views on one sheet",
+                limit: MAX_PIVOT_VIEWS_PER_SHEET,
+            });
         }
         if self
             .completed
@@ -461,6 +473,13 @@ impl PivotTableCollector {
     /// Returns true when the record belongs to the `PivotTable` aggregate.
     pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<bool> {
         let pivot_record = is_worksheet_view_record(record_type);
+        if self.abandoned {
+            // A query table's QsiSXTag is not a PivotTable view record.
+            if record_type == QSI_SX_TAG_TYPE {
+                return Ok(parse_qsi_sx_tag(data).is_ok_and(|tag| tag.table_type == 1));
+            }
+            return Ok(pivot_record);
+        }
         if record_type == SXVIEW_TYPE {
             self.push_current()?;
             self.current = Some(PivotTableBuild::new(parse_sxview(data)?));
@@ -490,6 +509,9 @@ impl PivotTableCollector {
     }
 
     pub(crate) fn finish(mut self) -> Result<Vec<PivotTable>> {
+        if self.abandoned {
+            return Ok(Vec::new());
+        }
         self.push_current()?;
         Ok(self.completed)
     }

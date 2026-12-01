@@ -573,15 +573,23 @@ impl<R: Read + Seek> Reader<R> {
                 pending_string_formula = Some(formula);
             }
 
-            if !query_table_consumed
-                && pivot_table_collector
-                    .feed_record(record.kind().get(), record.payload())
-                    .map_err(|error| Error::InvalidRecord {
-                        record_type: record.kind().get(),
-                        message: error.to_string(),
-                    })?
-            {
-                continue;
+            if !query_table_consumed {
+                match pivot_table_collector.feed_record(record.kind().get(), record.payload()) {
+                    Ok(true) => continue,
+                    Ok(false) => {},
+                    Err(error) if is_unreadable_pivot(&error) => {
+                        // The sheet's PivotTables are left out and recorded;
+                        // their output cells read as stored, as Excel keeps
+                        // them when it removes an unreadable PivotTable.
+                        RecordRepairs::new(tolerance, record_position).record(
+                            WorksheetDefect::PivotTableUnreadable,
+                            u32::from(record.kind().get()),
+                        );
+                        pivot_table_collector.abandon();
+                        continue;
+                    },
+                    Err(error) => return Err(error),
+                }
             }
 
             match record.kind().get() {
@@ -1228,7 +1236,16 @@ impl<R: Read + Seek> Reader<R> {
             .collect();
         shared.sort_unstable_by_key(crate::shared_formula::SharedFormula::anchor);
         worksheet.set_shared_formulas(shared);
-        for table in pivot_table_collector.finish()? {
+        let tables = match pivot_table_collector.finish() {
+            Ok(tables) => tables,
+            Err(error) if is_unreadable_pivot(&error) => {
+                RecordRepairs::new(tolerance, region.base_position)
+                    .record(WorksheetDefect::PivotTableUnreadable, 0);
+                Vec::new()
+            },
+            Err(error) => return Err(error),
+        };
+        for table in tables {
             worksheet.add_pivot_table(table)?;
         }
         worksheet.set_query_tables(query_table_collector.finish());
@@ -1261,4 +1278,18 @@ impl<R: Read + Seek> Reader<R> {
         worksheet.mark_source_bound();
         Ok(worksheet)
     }
+}
+
+/// Whether a PivotTable view error is one of an unreadable view (a record
+/// that breaks the PivotTable rules), not a resource limit or allocation
+/// failure, which stay errors.
+fn is_unreadable_pivot(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::InvalidRecord { .. }
+            | Error::InvalidLength { .. }
+            | Error::InvalidData(_)
+            | Error::UnexpectedEndOfStream(_)
+            | Error::Eof(_)
+    )
 }

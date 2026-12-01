@@ -918,6 +918,16 @@ pub enum WorksheetDefect {
     /// record's byte offset in the Workbook stream; the observed value is
     /// the stored value.
     OutlineLevel,
+    /// A worksheet's PivotTable view records (MS-XLS 2.1.7.20.6
+    /// PIVOTVIEW) could not be read.
+    ///
+    /// The sheet's PivotTables are left out; their output cells read as
+    /// stored, as Excel keeps them when it removes an unreadable PivotTable.
+    /// A PivotTable resource limit stays an error. The ordinal is the byte
+    /// offset in the Workbook stream of the record that could not be read
+    /// (of the worksheet's `BOF` when the last view is incomplete); the
+    /// observed value is its record type, or zero.
+    PivotTableUnreadable,
 }
 
 impl WorksheetDefect {
@@ -949,6 +959,7 @@ impl WorksheetDefect {
             WorksheetDefect::ColumnInfoCount => COLINFO_RECORD,
             WorksheetDefect::FormulaAttribute => 0x0221,
             WorksheetDefect::OutlineLevel => GUTS_RECORD,
+            WorksheetDefect::PivotTableUnreadable => 0x00B0,
         }
     }
 
@@ -1008,6 +1019,9 @@ impl WorksheetDefect {
                 "Array formula holds a PtgAttr form read as a no-op"
             },
             WorksheetDefect::OutlineLevel => "Guts stores an outline level of one",
+            WorksheetDefect::PivotTableUnreadable => {
+                "a worksheet's PivotTable views cannot be read"
+            },
         }
     }
 }
@@ -1135,6 +1149,15 @@ pub enum WorkbookDefect {
     /// ordinal is zero; the observed value is the active sheet index or the
     /// stored count.
     SheetSelection,
+    /// A PivotCache storage stream (MS-XLS 2.1.7.2) could not be read, or a
+    /// PivotTable view did not match its cache.
+    ///
+    /// Every PivotTable and PivotCache is left out; the output cells read
+    /// as stored, as Excel keeps them when it removes an unreadable
+    /// PivotTable. A PivotTable resource limit stays an error. The ordinal
+    /// is zero; the observed value is the record type the failure names, or
+    /// zero.
+    PivotCacheUnreadable,
 }
 
 impl WorkbookDefect {
@@ -1154,6 +1177,7 @@ impl WorkbookDefect {
             WorkbookDefect::DifferentialFormatOrder => Some(0x088D),
             WorkbookDefect::DefinedNameShortcut => Some(0x0018),
             WorkbookDefect::SheetSelection => Some(WINDOW1_RECORD),
+            WorkbookDefect::PivotCacheUnreadable => None,
         }
     }
 
@@ -1180,6 +1204,9 @@ impl WorkbookDefect {
             },
             WorkbookDefect::SheetSelection => {
                 "Window1 active sheet or selected count disagrees with Window2"
+            },
+            WorkbookDefect::PivotCacheUnreadable => {
+                "a PivotCache cannot be read or a PivotTable does not match it"
             },
         }
     }
