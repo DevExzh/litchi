@@ -18,6 +18,10 @@ use zeroize::Zeroizing;
 /// Maximum spin count admitted by the published Agile schema.
 pub const SPEC_MAX_SPIN_COUNT: u32 = 10_000_000;
 
+/// Highest [`Limits::max_password_chars`] this crate accepts, which is also
+/// its default.
+pub const MAX_PASSWORD_CHARS: usize = 255;
+
 /// Result returned by this module.
 pub type Result<T> = std::result::Result<T, Error>;
 
@@ -137,7 +141,7 @@ impl Limits {
         // Office normally writes 100,000. A caller must explicitly opt in
         // to the schema maximum when handling unusually expensive input.
         max_spin_count: 1_000_000,
-        max_password_chars: 255,
+        max_password_chars: MAX_PASSWORD_CHARS,
         max_plaintext_bytes: 512 * 1024 * 1024,
         max_encrypted_bytes: 520 * 1024 * 1024,
         max_output_bytes: 528 * 1024 * 1024,
@@ -171,7 +175,7 @@ impl Limits {
                 "max_spin_count exceeds the MS-OFFCRYPTO schema maximum",
             ));
         }
-        if self.max_password_chars == 0 || self.max_password_chars > 255 {
+        if self.max_password_chars == 0 || self.max_password_chars > MAX_PASSWORD_CHARS {
             return Err(Error::InvalidLimit(
                 "max_password_chars must be between 1 and 255",
             ));

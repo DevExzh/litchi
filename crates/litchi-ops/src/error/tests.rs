@@ -1117,6 +1117,75 @@ fn row_resource_limits_are_limit_exceeded() {
         .into(),
         super::BATCH_LIMIT_SUGGESTION,
     );
+    #[cfg(feature = "encryption")]
+    {
+        use litchi_crypto::ooxml::{Error as CryptoError, Limits};
+
+        let crypto = |resource: &'static str, maximum: u64| CryptoError::Limit {
+            resource,
+            actual: maximum.saturating_add(1),
+            maximum,
+        };
+        let defaults = Limits::DEFAULT;
+        let as_u64 = |value: usize| u64::try_from(value).expect("limit fits u64");
+        for (resource, maximum) in [
+            ("input", as_u64(defaults.max_input_bytes)),
+            ("compound input", as_u64(defaults.max_input_bytes)),
+            ("input bytes", as_u64(defaults.max_input_bytes)),
+            ("EncryptionInfo", as_u64(defaults.max_info_bytes)),
+            ("Agile XML", as_u64(defaults.max_xml_bytes)),
+            ("Agile XML depth", as_u64(defaults.max_xml_depth)),
+            ("Agile XML nodes", as_u64(defaults.max_xml_nodes)),
+            ("Agile XML attributes", as_u64(defaults.max_xml_attributes)),
+            ("Agile spin count", u64::from(defaults.max_spin_count)),
+            ("plaintext", as_u64(defaults.max_plaintext_bytes)),
+            ("declared plaintext", as_u64(defaults.max_plaintext_bytes)),
+            ("EncryptedPackage", as_u64(defaults.max_encrypted_bytes)),
+            ("compound output", as_u64(defaults.max_output_bytes)),
+            ("directory bytes", as_u64(defaults.max_cfb_directory_bytes)),
+            (
+                "allocation table bytes",
+                as_u64(defaults.max_cfb_allocation_table_bytes),
+            ),
+            // A password bound lowered below its ceiling can be raised again.
+            ("password characters", 10),
+        ] {
+            check_with(
+                crypto(resource, maximum).into(),
+                super::OOXML_ENCRYPTION_LIMIT_SUGGESTION,
+            );
+        }
+        // The password bound defaults to its ceiling; bounds at their
+        // ceilings, the `DataSpaces` bounds and unnamed bounds are fixed.
+        for (resource, maximum) in [
+            (
+                "password characters",
+                as_u64(litchi_crypto::ooxml::MAX_PASSWORD_CHARS),
+            ),
+            (
+                "Agile spin count",
+                u64::from(litchi_crypto::ooxml::SPEC_MAX_SPIN_COUNT),
+            ),
+            ("input", litchi_cfb::OleFileLimits::MAX_INPUT_BYTES),
+            (
+                "directory bytes",
+                litchi_cfb::OleFileLimits::MAX_DIRECTORY_BYTES,
+            ),
+            (
+                "allocation table bytes",
+                litchi_cfb::OleFileLimits::MAX_ALLOCATION_TABLE_BYTES,
+            ),
+            ("DataSpaces aggregate", 10),
+            ("DataSpaces XML nodes", 10),
+            ("directory entries", 10),
+        ] {
+            check(crypto(resource, maximum).into());
+        }
+        assert_eq!(
+            defaults.max_password_chars,
+            litchi_crypto::ooxml::MAX_PASSWORD_CHARS
+        );
+    }
 }
 
 /// The OLE property-set bounds are fixed in the reader and writer: no open

@@ -2811,14 +2811,47 @@ impl Classify for litchi_rtf::edit::Error {
     }
 }
 
+/// Whether raising a field of `OpenOptions::ooxml_encryption_limits` can lift
+/// the named OOXML encryption bound above `maximum`, the limit in force.
+///
+/// A bound is raisable only while it is below the ceiling the crypto limits
+/// accept for its field; the password bound defaults to its ceiling. The
+/// `DataSpaces` bounds and any other resource are capped below the
+/// selectable limits or fixed, so no option raises them.
+#[cfg(feature = "encryption")]
+fn ooxml_encryption_limit_is_raisable(resource: &str, maximum: u64) -> bool {
+    use litchi_cfb::OleFileLimits;
+    use litchi_crypto::ooxml::{MAX_PASSWORD_CHARS, SPEC_MAX_SPIN_COUNT};
+
+    let ceiling = match resource {
+        "password characters" => u64::try_from(MAX_PASSWORD_CHARS).unwrap_or(u64::MAX),
+        "Agile spin count" => u64::from(SPEC_MAX_SPIN_COUNT),
+        "input" | "compound input" | "input bytes" => OleFileLimits::MAX_INPUT_BYTES,
+        "directory bytes" => OleFileLimits::MAX_DIRECTORY_BYTES,
+        "allocation table bytes" => OleFileLimits::MAX_ALLOCATION_TABLE_BYTES,
+        "EncryptionInfo"
+        | "Agile XML"
+        | "Agile XML depth"
+        | "Agile XML nodes"
+        | "Agile XML attributes"
+        | "plaintext"
+        | "declared plaintext"
+        | "EncryptedPackage"
+        | "compound output" => u64::MAX,
+        _ => return false,
+    };
+    maximum < ceiling
+}
+
 #[cfg(feature = "encryption")]
 impl Classify for litchi_crypto::ooxml::Error {
     fn classify(&self) -> Class {
         match self {
             Self::Io(error) => error.classify(),
             Self::Password => Class::suggest(Code::InvalidArgument, WRONG_PASSWORD_SUGGESTION),
-            // The `DataSpaces` bounds are capped below the selectable ones.
-            Self::Limit { resource, .. } if !resource.starts_with("DataSpaces") => {
+            Self::Limit {
+                resource, maximum, ..
+            } if ooxml_encryption_limit_is_raisable(resource, *maximum) => {
                 Class::suggest(Code::LimitExceeded, OOXML_ENCRYPTION_LIMIT_SUGGESTION)
             },
             Self::Limit { .. } => Class::of(Code::LimitExceeded),
