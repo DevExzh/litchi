@@ -147,8 +147,11 @@ pub enum AllocationDefect {
     ///
     /// This is what surplus chain links and interrupted saves leave behind.
     /// MS-CFB defines no reader behavior for unreferenced sectors and no
-    /// reference reader inspects them; the sector is never read. The
-    /// context is the physical sector index.
+    /// reference reader inspects them; the sector is never read. A stream
+    /// left unreadable ([`AllocationDefect::UnreadableStream`]) claims the
+    /// sectors its chain reaches before the fault, so they are not reported
+    /// here; only sectors no followed link reaches are. The context is the
+    /// physical sector index.
     UnclaimedAllocatedSector,
     /// A zero-length stream's start sector was not `ENDOFCHAIN`.
     ///
@@ -190,6 +193,49 @@ pub enum AllocationDefect {
     /// once, with the first uncovered physical sector as the context. A
     /// structure that claims a sector past the end of the FAT stays fatal.
     TrailingSectorsBeyondFat,
+    /// The header declared a MiniFAT whose chain runs past its declared
+    /// sector count (or ends at that count with a marker other than
+    /// `ENDOFCHAIN`) or leaves the FAT or the file, and nothing in the file
+    /// is stored in the mini stream.
+    ///
+    /// MS-CFB 2.4 uses the MiniFAT only to locate streams smaller than the
+    /// mini-stream cutoff. LibreOffice (`StgIo`) walks the MiniFAT chain
+    /// while loading: it follows it to its end whatever the declared count
+    /// says and stops at a marker or an out-of-range link, so it accepts
+    /// these faults; it refuses a chain that revisits a sector, as POI does,
+    /// which stays fatal here too. When the root entry's mini stream is empty and no
+    /// stream is smaller than the cutoff, no read consults the MiniFAT: the
+    /// chain (for example a stale start that points into another stream) is
+    /// ignored and the MiniFAT is read as empty, which changes no stream's
+    /// bytes. A MiniFAT that a stream needs stays fatal when its chain is
+    /// broken. The context is the declared MiniFAT start sector.
+    UnusedMiniFat,
+    /// One stream's own sector chain cannot be followed; the file opens and
+    /// that stream cannot be read.
+    ///
+    /// LibreOffice builds each stream's page chain only when the stream is
+    /// read (`StgStrm`), so a cycle or an out-of-range link confined to one
+    /// stream does not stop the document from opening when the filter never
+    /// needs that stream. The same applies here: no data is substituted,
+    /// reading the stream fails with a typed error naming it, and a write
+    /// that has to re-serialize it is refused. The header, the allocation
+    /// tables, the directory and the root mini stream must still be sound.
+    /// The sectors (or mini sectors) the chain reaches before the fault are
+    /// claimed for the stream, so a chain that shares one with another
+    /// structure or stream stays fatal, as does a mini sector past the root
+    /// mini stream. The context is the stream's directory SID.
+    UnreadableStream(StreamChainFault),
+}
+
+/// Why a stream's own sector chain could not be followed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum StreamChainFault {
+    /// The chain revisits a sector before it covers the stream's size.
+    Cycle,
+    /// A link (or the start sector) names a sector outside the allocation
+    /// table or the file.
+    OutOfRange,
 }
 
 impl AllocationDefect {
@@ -211,6 +257,12 @@ impl AllocationDefect {
             },
             Self::TableSectorMarker => {
                 "used the FAT and DIFAT sectors the header and DIFAT name; their own stale entries were not followed"
+            },
+            Self::UnusedMiniFat => {
+                "ignored the over-long or out-of-range MiniFAT chain; no stream is stored in the mini stream"
+            },
+            Self::UnreadableStream(_) => {
+                "left the stream with a broken sector chain unreadable; nothing was substituted"
             },
             Self::TrailingSectorsBeyondFat => {
                 "ignored the physical sectors past the end of the FAT; nothing can name them"
@@ -269,7 +321,9 @@ pub enum DirectoryDefect {
     ///
     /// SID 0 is the root by position, as LibreOffice takes it; the root has
     /// no siblings, so its links are cleared in memory and never followed.
-    /// A root name that is not NUL-terminated is read as "Root Entry".
+    /// A root name that is not NUL-terminated, or whose length field is odd
+    /// or zero (classic Mac writers store an 8-bit "Root Entry"), is read as
+    /// "Root Entry".
     /// The context is zero.
     RootEntryFields,
     /// An unused (`STGTY_EMPTY`) entry carried leftover name bytes.
@@ -357,9 +411,10 @@ pub struct ToleratedDefect {
     /// Which defect class was repaired.
     pub defect: Defect,
     /// Where the defect was found: a directory SID for stream and directory
-    /// defects, a physical sector index for
-    /// [`AllocationDefect::UnclaimedAllocatedSector`], and the field value
-    /// documented on each [`HeaderDefect`].
+    /// defects (including [`AllocationDefect::UnreadableStream`]), a
+    /// physical sector index for [`AllocationDefect::UnclaimedAllocatedSector`],
+    /// the start sector for [`AllocationDefect::UnusedMiniFat`], and the
+    /// field value documented on each [`HeaderDefect`].
     pub context: u32,
 }
 
@@ -548,6 +603,11 @@ mod tests {
             Defect::from(AllocationDefect::DifatChainEnd),
             Defect::from(AllocationDefect::TableSectorMarker),
             Defect::from(AllocationDefect::TrailingSectorsBeyondFat),
+            Defect::from(AllocationDefect::UnusedMiniFat),
+            Defect::from(AllocationDefect::UnreadableStream(StreamChainFault::Cycle)),
+            Defect::from(AllocationDefect::UnreadableStream(
+                StreamChainFault::OutOfRange,
+            )),
             Defect::from(DirectoryDefect::SiblingNameOrder),
             Defect::from(DirectoryDefect::UnreachableEntry),
             Defect::from(DirectoryDefect::NodeColor),

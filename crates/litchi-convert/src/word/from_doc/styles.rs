@@ -8,7 +8,8 @@ use litchi_doc::parts::pap::ParagraphProperties;
 use litchi_doc::parts::styles::StyleKind as DocStyleKind;
 
 use super::{Reader, props};
-use crate::report::Category;
+use crate::Result;
+use crate::report::{Category, Location, Reason};
 use crate::word::model::{
     BuiltinStyle, LevelAlignment, LevelSuffix, LevelText, ListDefinition, ListInstance, ListKind,
     ListLevel, NumberFormat, NumberingRef, ParaProps, RunProps, Style, StyleKind,
@@ -45,9 +46,9 @@ pub(crate) const fn builtin_style(sti: u16) -> Option<BuiltinStyle> {
 }
 
 impl Reader<'_, '_, '_> {
-    pub(super) fn read_styles(&mut self) {
+    pub(super) fn read_styles(&mut self) -> Result<()> {
         let Some(sheet) = self.document.stylesheet() else {
-            return;
+            return Ok(());
         };
         let header = sheet.header().clone();
         let default_font = |reader: &Self, index: i16| {
@@ -63,6 +64,11 @@ impl Reader<'_, '_, '_> {
         self.model.defaults.run.fonts.east_asia = east_asia;
 
         let mut taken = HashSet::new();
+        // Styles are referenced by identifier, but readers such as
+        // LibreOffice resolve them by name ([ECMA-376] 17.7.4.9 does not
+        // require names to be unique), so a repeated name is numbered.
+        let mut names = HashSet::new();
+        let mut renamed = false;
         let definitions: Vec<_> = sheet.styles().iter().flatten().cloned().collect();
         for definition in &definitions {
             let kind = match definition.kind {
@@ -79,11 +85,13 @@ impl Reader<'_, '_, '_> {
                 },
                 _ => style_id(&definition.name, &mut taken),
             };
+            let name = unique_name(&definition.name, &mut names);
+            renamed |= name != definition.name;
             self.styles
                 .insert(definition.index, self.model.styles.len());
             self.model.styles.push(Style {
                 id,
-                name: definition.name.clone(),
+                name,
                 kind,
                 based_on: None,
                 next: None,
@@ -168,6 +176,11 @@ impl Reader<'_, '_, '_> {
             style.paragraph = paragraph;
             self.recorder.converted(Category::Styles, 1);
         }
+        if renamed {
+            self.recorder
+                .degraded(Category::Styles, Location::Document, Reason::Approximated)?;
+        }
+        Ok(())
     }
 
     /// The fully resolved run formatting of character style `index`.
@@ -331,4 +344,34 @@ fn level_text(text: &str) -> Vec<LevelText> {
         parts.push(LevelText::Literal(literal));
     }
     parts
+}
+
+/// `name`, or the first of `name (2)`, `name (3)`, … that no earlier style
+/// has, compared without regard to case as Word compares style names.
+fn unique_name(name: &str, names: &mut HashSet<String>) -> String {
+    if names.insert(name.to_lowercase()) {
+        return name.to_owned();
+    }
+    let mut number = 2usize;
+    loop {
+        let candidate = format!("{name} ({number})");
+        if names.insert(candidate.to_lowercase()) {
+            return candidate;
+        }
+        number += 1;
+    }
+}
+
+#[cfg(test)]
+mod unique_name_tests {
+    use super::*;
+
+    #[test]
+    fn a_repeated_style_name_is_numbered() {
+        let mut names = HashSet::new();
+        assert_eq!(unique_name("Body Text 2", &mut names), "Body Text 2");
+        assert_eq!(unique_name("body text 2", &mut names), "body text 2 (2)");
+        assert_eq!(unique_name("Body Text 2", &mut names), "Body Text 2 (3)");
+        assert_eq!(unique_name("Quote", &mut names), "Quote");
+    }
 }

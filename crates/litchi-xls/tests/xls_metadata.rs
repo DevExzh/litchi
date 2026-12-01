@@ -286,3 +286,75 @@ fn excel_workbooks_keep_their_other_streams() {
     let bytes = edited.to_bytes().unwrap();
     assert_eq!(root_clsid(&bytes), root_clsid(&source));
 }
+
+/// A workbook whose `\u{5}DocumentSummaryInformation` sector chain cycles
+/// opens, eagerly and source-backed, and keeps its sheets, but its metadata
+/// fails typed, naming the stream, instead of reading as empty.
+#[test]
+fn an_unreadable_property_set_fails_the_metadata_accessor_not_the_open() {
+    let mut bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/govdocs1/xls/216485.xls"),
+    )
+    .unwrap();
+    let pristine = Package::from_bytes(&bytes).unwrap();
+    assert!(pristine.metadata().unwrap().author.is_some());
+    assert!(pristine.metadata().unwrap().company.is_some());
+    assert_eq!(pristine.unreadable_property_set(), None);
+    // The stream starts at sector 353; its first FAT link (in FAT sector
+    // 252) is turned back to itself.
+    let link = (252 + 1) * 512 + (353 % 128) * 4;
+    assert_eq!(&bytes[link..link + 4], &354u32.to_le_bytes());
+    bytes[link..link + 4].copy_from_slice(&353u32.to_le_bytes());
+    let eager = Package::from_bytes(&bytes).expect("the workbook stream is intact");
+    let cfb = std::sync::Arc::new(
+        litchi_cfb::SharedOleFile::open(
+            std::sync::Arc::new(litchi_core::OwnedSource::new(bytes)),
+            litchi_cfb::SharedOleFileLimits::default(),
+        )
+        .unwrap(),
+    );
+    let source = Package::from_source(
+        litchi_xls::raw::source_backed_workbook_from_shared_ole_file(
+            cfb,
+            litchi_xls::SourceBackedLimits::default(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    for package in [eager, source] {
+        assert_eq!(
+            package.sheet_catalog().unwrap().len(),
+            pristine.sheet_catalog().unwrap().len()
+        );
+        let error = package
+            .metadata()
+            .expect_err("the property set is unreadable");
+        assert!(
+            matches!(
+                error,
+                PackageError::Cfb(litchi_cfb::OleError::CorruptedFile(_))
+            ),
+            "{error:?}"
+        );
+        assert!(
+            error.to_string().contains("DocumentSummaryInformation"),
+            "{error}"
+        );
+        assert_eq!(
+            package.unreadable_property_set(),
+            Some("\u{5}DocumentSummaryInformation")
+        );
+        // The summary properties stay readable for a conversion.
+        let readable = package.readable_metadata().unwrap();
+        assert_eq!(readable.author, pristine.metadata().unwrap().author);
+        assert_eq!(readable.company, None);
+        let write = || -> Result<(), Error> {
+            let mut edit = package.edit_metadata()?;
+            edit.merge_metadata(&metadata())?;
+            let _ = edit.commit()?;
+            Ok(())
+        };
+        assert!(write().is_err(), "the metadata write needs the stream");
+    }
+}

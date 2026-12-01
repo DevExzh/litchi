@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_convert::Reason::UnreadableStream` names the property-set stream a
+  conversion could not read and the `litchi_convert::PropertyGroup` (core,
+  extended or custom) it dropped (in Python, `ReasonKind.UnreadableStream`
+  with `ConversionReason.stream` and `ConversionReason.dropped`).
+  `unreadable_property_set` on the DOC, XLS and PPT packages names an
+  unreadable summary-information stream, and `readable_metadata` projects the
+  stream that stays readable; `readable_metadata` is also on the OLE
+  property-set reader traits.
 - Excel 5.0/95 (`.xls` with a `Book` stream) workbooks and Excel 4.0 (bare
   BIFF4) worksheets open through `litchi_xls::Package` and `litchi::open` and
   read like any XLS (sheets, cell values with formula cached results, number
@@ -41,6 +49,17 @@ The format is based on [Keep a Changelog], and this project adheres to
   `Package::is_flat_file` and `Package::source_len` describe the package.
   Raw part access, dump and validation refuse them with
   `unsupported_capability`.
+- Word for Macintosh 4/5 `.doc` files, also flat files, open the same way and
+  are read-only on the same terms; `Document::word_version` returns
+  `word6::Version::MacWord`. Their font names come from the file's font
+  table, their page size and margins from the document properties, and
+  their title, subject, keywords and authors from the summary strings, and
+  text without a stored size is 12 points, the format's default;
+  properties whose Macintosh layout is not established (borders, shading,
+  frame positions, and the whole property group of a fast-saved piece) and
+  tables the reader does not interpret are recorded as
+  the new `Word2Defect::UnverifiedProperty` and `Word2Defect::UnreadTable`,
+  and a font number the file does not name as `Word2Defect::UnknownFont`.
 - Word for DOS `.doc` files (not compound files) are detected by their header
   structure and open through `litchi_doc::Package` and `litchi::open`: text in
   the file's MS-DOS code page, character and paragraph formatting, divisions
@@ -149,6 +168,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** `litchi_doc::Package::metadata` returns a `Result`: it fails,
+  naming the stream, when a summary-information stream cannot be read.
 - `litchi_xls::sheet_features::Note::author` is an `Option<String>`: `None`
   for an Excel 4.0 or Excel 5.0/95 note, whose records have no author. Such a
   note reads without an author and converts to XLSX with an empty author.
@@ -281,6 +302,26 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Capabilities: Save is reported unsupported on the unsigned handle of a
   read-only legacy file (PowerPoint 95, Excel 5.0/95 or 4.0, Word 6.0/95,
   2.0 or for MS-DOS), whose signature removal would rewrite it.
+- Compound files LibreOffice opens no longer fail to open in litchi when one
+  stream's own sector chain cycles or points outside the file: the stream is
+  recorded as unreadable, reading it fails with a typed error naming it, and
+  rewrites that need it are refused. A DOC, XLS or PPT file whose
+  summary-information stream is unreadable opens; its metadata query fails,
+  typed, naming the stream, instead of returning empty metadata, metadata
+  writes are refused, and a conversion succeeds, carries the properties of
+  the other stream and records a finding naming the stream and the property
+  group dropped. An over-long or
+  out-of-range MiniFAT chain that no stream uses and a classic Mac root entry
+  name are repaired and recorded; a cyclic MiniFAT is reported as a cycle.
+- DOC: a paragraph takes its properties from its paragraph mark, so a
+  fast-saved document whose paragraph text and mark lie in different pieces
+  reads the mark's alignment, indents, style and table membership; a
+  paragraph the reader joins across a section mark keeps the properties of
+  its first part.
+- DOC: a line height of 0 without the multiple-line flag reads as at least
+  0 (single spacing) instead of exactly 0.
+- DOC to DOCX conversion gives each style a unique name: a repeated style
+  name is numbered, and the conversion report records it.
 - RTF: a paragraph-layout set (spacing, indents, keep settings, frames)
   splices the paragraph's own controls and restores what later paragraphs
   inherited, instead of rewriting the body; the rewrite now runs only on

@@ -329,7 +329,8 @@ with open("presentation.pptx", "rb") as f:
   table/row/column and range coordinates, shape-container metadata, slide and
   detail fields.
 - **`ConversionReason`**: typed `kind`, optional target `limit`, `value`,
-  `maximum`, producer `field`, source/target image kinds and detail.
+  `maximum`, producer `field`, the unreadable `stream` and the
+  `PropertyGroup` it `dropped`, source/target image kinds and detail.
 - `ReasonKind.CommentAuthorNormalized`: an XLSX note had no author. XLS output
   retains its text and cell coordinates while using one neutral space for the
   required BIFF author field. `OnLoss.Fail` refuses this degraded conversion.

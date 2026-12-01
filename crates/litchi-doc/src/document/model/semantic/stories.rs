@@ -168,7 +168,8 @@ impl StoryIndex {
                     "story paragraphs tile the story"
                 );
                 let depth = pap
-                    .and_then(|table| table.properties_at(start))
+                    .and(extractor.paragraph_run(start, end))
+                    .map(|run| &run.properties)
                     .map_or(0, |properties| properties.table_depth());
                 let (Ok(first), Ok(next)) =
                     (u32::try_from(paragraph), u32::try_from(paragraph + 1))

@@ -366,7 +366,13 @@ impl Snapshot {
         // boundary as a typed refusal instead of trying to normalize it.
         let editor =
             crate::embedded::object::Editor::open_records(self.bytes.to_vec(), self.source_limits)
-                .map_err(|_error| Error::Refused(Refusal::UnsupportedSource))?;
+                .map_err(|error| {
+                    if crate::slide_order::is_container_corruption(&error) {
+                        Error::Package(error)
+                    } else {
+                        Error::Refused(Refusal::UnsupportedSource)
+                    }
+                })?;
         let (shape_target, source_view) = shape_target?;
         let mut resolved = resolve_with_shape_target(target, shape_target, &editor)?;
         resolved.source_view = source_view.map(Arc::new);

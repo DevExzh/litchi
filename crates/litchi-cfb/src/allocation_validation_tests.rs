@@ -610,8 +610,25 @@ fn rejects_incorrect_minifat_sector_count() {
     assert!(OleFile::open(Cursor::new(bytes), OleFileLimits::default()).is_err());
 }
 
+/// The file opens, records the stream as unreadable, and reading it fails
+/// with a typed error that names it.
+fn assert_unreadable_data_stream(bytes: Vec<u8>, fault: crate::StreamChainFault) {
+    let mut file = OleFile::open(Cursor::new(bytes), OleFileLimits::default())
+        .expect("a fault confined to one stream's chain defers to its read");
+    assert!(
+        file.tolerance_report()
+            .contains(AllocationDefect::UnreadableStream(fault)),
+        "{:?}",
+        file.tolerance_report().defects()
+    );
+    assert!(matches!(
+        file.open_stream(&["Data"]),
+        Err(OleError::CorruptedFile(message)) if message.contains("\"Data\"") && message.contains("cannot be read")
+    ));
+}
+
 #[test]
-fn open_rejects_minifat_cycles_and_invalid_markers() {
+fn open_defers_minifat_cycles_and_rejects_invalid_markers() {
     fn corrupt_first_data_mini_sector(bytes: &mut [u8], next: u32) {
         write_u32(
             bytes,
@@ -623,10 +640,7 @@ fn open_rejects_minifat_cycles_and_invalid_markers() {
     let mut cycle = mini_stream_file();
     let mini_start = data_start_sector(&cycle);
     corrupt_first_data_mini_sector(&mut cycle, mini_start);
-    assert!(matches!(
-        OleFile::open(Cursor::new(cycle), OleFileLimits::default()),
-        Err(OleError::CorruptedFile(message)) if message.contains("Cycle detected")
-    ));
+    assert_unreadable_data_stream(cycle, crate::StreamChainFault::Cycle);
 
     let mut invalid_marker = mini_stream_file();
     corrupt_first_data_mini_sector(&mut invalid_marker, MAXREGSECT);
@@ -637,7 +651,7 @@ fn open_rejects_minifat_cycles_and_invalid_markers() {
 }
 
 #[test]
-fn open_rejects_fat_stream_cycles_and_invalid_markers() {
+fn open_defers_fat_stream_cycles_and_rejects_invalid_markers() {
     fn corrupt_first_data_sector(bytes: &mut [u8], next: u32) {
         write_u32(
             bytes,
@@ -649,10 +663,7 @@ fn open_rejects_fat_stream_cycles_and_invalid_markers() {
     let mut cycle = regular_stream_file();
     let data_start = data_start_sector(&cycle);
     corrupt_first_data_sector(&mut cycle, data_start);
-    assert!(matches!(
-        OleFile::open(Cursor::new(cycle), OleFileLimits::default()),
-        Err(OleError::CorruptedFile(message)) if message.contains("Cycle detected")
-    ));
+    assert_unreadable_data_stream(cycle, crate::StreamChainFault::Cycle);
 
     let mut invalid_marker = regular_stream_file();
     corrupt_first_data_sector(&mut invalid_marker, MAXREGSECT);
