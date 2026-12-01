@@ -99,7 +99,17 @@ pub(super) fn parse(data: &[u8], tolerance: &mut ToleranceReport) -> Result<Row>
     let row = read_u16(data, 0);
     let first_cell_column = read_u16(data, 2);
     let last_cell_column_exclusive = read_u16(data, 4);
-    let height_twips = read_u16(data, 6);
+    let stored_height = read_u16(data, 6);
+    // Excel 3.0 to 95 set bit 15 of the height on a row whose height was not
+    // changed by hand; some BIFF8 producers still do. LibreOffice masks it.
+    let height_twips = stored_height & 0x7fff;
+    if stored_height != height_twips {
+        tolerance.record(
+            WorksheetDefect::RowHeightFlag,
+            u32::from(row),
+            u32::from(stored_height),
+        );
+    }
     let flags = read_u16(data, 12);
     let format_flags = read_u16(data, 14);
 
@@ -169,6 +179,18 @@ mod tests {
         data[12..14].copy_from_slice(&flags.to_le_bytes());
         data[14..16].copy_from_slice(&format_flags.to_le_bytes());
         data
+    }
+
+    #[test]
+    fn a_height_with_bit_15_set_reads_without_it() {
+        let mut data = payload(4, 0x0100, 0x000f);
+        data[6..8].copy_from_slice(&0x8131u16.to_le_bytes());
+        let mut report = ToleranceReport::default();
+        let row = super::parse(&data, &mut report).unwrap();
+        assert_eq!(row.height_twips(), 0x0131);
+        assert_eq!(report.count(WorksheetDefect::RowHeightFlag), 1);
+        data[6..8].copy_from_slice(&0x8000u16.to_le_bytes());
+        assert!(parse(&data).is_err());
     }
 
     #[test]

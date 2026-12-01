@@ -1008,6 +1008,12 @@ pub enum WorksheetDefect {
     /// LibreOffice inserts no link for it. The ordinal is the record's byte
     /// offset in the Workbook stream; the observed value is its flags.
     HyperlinkTarget,
+    /// A `Row` record (MS-XLS 2.4.221) set bit 15 of `miyRw`, the flag
+    /// Excel 3.0 to 95 used for a height not changed by hand.
+    ///
+    /// The height is read without the bit, as LibreOffice reads it. The
+    /// ordinal is the row index; the observed value is the stored `miyRw`.
+    RowHeightFlag,
 }
 
 impl WorksheetDefect {
@@ -1048,6 +1054,7 @@ impl WorksheetDefect {
             WorksheetDefect::HeaderEmptyString => 0x0014,
             WorksheetDefect::FooterEmptyString => 0x0015,
             WorksheetDefect::HyperlinkTarget => HLINK_RECORD,
+            WorksheetDefect::RowHeightFlag => ROW_RECORD,
         }
     }
 
@@ -1124,6 +1131,9 @@ impl WorksheetDefect {
                 "Footer stores an empty string as its count alone"
             },
             WorksheetDefect::HyperlinkTarget => "HLink names neither a moniker nor a location",
+            WorksheetDefect::RowHeightFlag => {
+                "Row height sets the bit Excel 95 used for a default height"
+            },
         }
     }
 }
