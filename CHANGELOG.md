@@ -283,6 +283,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF: in a body without `\pard`, a paragraph-property splice that restores
+  later paragraphs with a `\pard` replay repeats the controls before the
+  first text, on both sides of any header table, bookmark, field or other
+  group there (and refuses one the reader does not model), a replay never
+  repeats document, section or header controls, and the whole-body layout
+  rewrite refuses a body whose first text follows paragraph controls it
+  would reset.
 - Compound files LibreOffice opens no longer fail to open in litchi when one
   stream's own sector chain cycles or points outside the file: the stream is
   recorded as unreadable, reading it fails with a typed error naming it, and
