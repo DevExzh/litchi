@@ -262,6 +262,25 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPT: a group member whose shape atom leaves its child flag unset is read
+  as the member it is, recorded as `ShapeDefect::MemberWithoutChildFlag`; the
+  external-object list reads past a media record that is neither a media nor
+  a path atom, a PowerPoint 9 hyperlink extension naming an undefined
+  hyperlink and an OLE object without storage, recorded as the new
+  `ExternalObjectDefect`, instead of failing `ole_objects`,
+  `external_media` and `hyperlinks` as a whole; the text of a presentation
+  without slide text is empty instead of a placeholder sentence; native group
+  anchors are written in place, so groups converted from PPTX keep their
+  position and size.
+- PPTX: notes of a slide with many attributes read instead of hitting the
+  per-attribute limit; a slide holding a graphic frame of an unmodeled kind,
+  an `mc:AlternateContent` shape or an unknown shape element reads its other
+  shapes and views, keeping that shape opaque.
+- Conversion: PPT animations that do not decode are dropped with a finding
+  instead of failing the conversion.
+- Capabilities: Save is reported unsupported on the unsigned handle of a
+  read-only legacy file (PowerPoint 95, Excel 5.0/95 or 4.0, Word 6.0/95,
+  2.0 or for MS-DOS), whose signature removal would rewrite it.
 - RTF: a paragraph-layout set (spacing, indents, keep settings, frames)
   splices the paragraph's own controls and restores what later paragraphs
   inherited, instead of rewriting the body; the rewrite now runs only on
