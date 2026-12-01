@@ -78,7 +78,7 @@
 - Upstream path: `by_type/xls.zip`, member `192/192300.xls`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
 
-`xls/613690.xls` is copied byte-for-byte from the GovDocs1 corpus: an Excel 97-2003 workbook with PivotTable view records the reader cannot read, for real-world read coverage.
+`xls/613690.xls` is copied byte-for-byte from the GovDocs1 corpus: an Excel 97-2003 workbook with query tables whose `SXAddl` records follow their `QsiSXTag`, for real-world read coverage.
 
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
 - Upstream path: `by_type/xls.zip`, member `613/613690.xls`.
