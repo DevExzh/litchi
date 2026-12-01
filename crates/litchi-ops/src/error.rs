@@ -1990,6 +1990,8 @@ impl Classify for litchi_doc::writer::WriteError {
             WriteError::EncryptedMetadata => {
                 Class::suggest(Code::UnsupportedCapability, ENCRYPTED_METADATA_SUGGESTION)
             },
+            // A property-set refusal keeps the shared OLE classification.
+            WriteError::Properties(error) => error.classify(),
         }
     }
 }
@@ -2303,6 +2305,8 @@ impl Classify for litchi_ppt::writer::WriteError {
             Self::EncryptedMetadata => {
                 Class::suggest(Code::UnsupportedCapability, ENCRYPTED_METADATA_SUGGESTION)
             },
+            // A property-set refusal keeps the shared OLE classification.
+            Self::Properties(error) => error.classify(),
             _ => Class::of(Code::UnsupportedCapability),
         }
     }

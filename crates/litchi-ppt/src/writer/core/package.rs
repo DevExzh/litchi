@@ -828,10 +828,10 @@ impl Builder {
         // A presentation without properties keeps the fixed blank streams
         // byte for byte; one with properties carries the serialized sections.
         // A container failure stays an OLE error; a stream that would not
-        // read back as written is refused as data this writer cannot store.
+        // read back as written keeps its typed property-set refusal.
         let streams = self.properties.to_streams().map_err(|error| match error {
             litchi_ole_common::Error::Cfb(error) => WriteError::Ole(error),
-            error => WriteError::InvalidData(error.to_string()),
+            error => WriteError::Properties(error),
         })?;
         let (summary_info, doc_summary) = match streams {
             Some(streams) => streams.into_parts(),

@@ -1720,6 +1720,23 @@ fn doc_write_errors_keep_the_write_type_and_map_native_categories() {
         WriteError::Package(PackageError::Corrupted("bad package".into())),
         Code::CorruptFile,
     );
+    // A property set the writer would not write as read is the shared
+    // property-set refusal, not a corrupt file.
+    let refused = assert_code(
+        WriteError::Properties(property_set_refusal()),
+        Code::UnsupportedCapability,
+    );
+    assert!(matches!(refused.leaf(), Source::DocWrite(_)));
+}
+
+/// The typed refusal of a property set that would not read back as written.
+#[cfg(any(feature = "doc", feature = "ppt"))]
+fn property_set_refusal() -> litchi_ole_common::Error {
+    litchi_ole_common::Error::Refused(litchi_core::edit::Refusal::new(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "write_property_set",
+        "the serialized property set would not read back as written",
+    ))
 }
 
 #[cfg(feature = "doc")]
@@ -2410,6 +2427,14 @@ fn ppt_authoring_errors_preserve_their_typed_cause() {
     assert_code(
         litchi_ppt::Error::Authoring(litchi_ppt::WriteError::EncryptionEntropyRequired),
         Code::InvalidArgument,
+    );
+    // A property set the writer would not write as read is the shared
+    // property-set refusal, not an invalid argument.
+    assert_code(
+        litchi_ppt::Error::Authoring(litchi_ppt::WriteError::Properties(
+            property_set_refusal(),
+        )),
+        Code::UnsupportedCapability,
     );
 }
 

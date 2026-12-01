@@ -56,6 +56,12 @@ pub enum WriteError {
     /// whose encrypted summary stream ([MS-OFFCRYPTO] 2.3.5.4) is not
     /// produced; the builder refuses rather than store them in plaintext.
     EncryptedMetadata,
+    /// The presentation properties cannot be serialized into the OLE
+    /// property-set streams. A property set that would not read back as
+    /// written, or one read from a stream with content-changing repairs, is
+    /// the typed refusal [`litchi_ole_common::Error::Refused`] with
+    /// [`litchi_core::edit::RefusalKind::UnsupportedContent`].
+    Properties(litchi_ole_common::Error),
 }
 
 impl std::fmt::Debug for WriteError {
@@ -88,6 +94,10 @@ impl std::fmt::Debug for WriteError {
                 .field(error)
                 .finish(),
             Self::EncryptedMetadata => formatter.write_str("WriteError::EncryptedMetadata"),
+            Self::Properties(error) => formatter
+                .debug_tuple("WriteError::Properties")
+                .field(error)
+                .finish(),
         }
     }
 }
@@ -141,6 +151,7 @@ impl std::fmt::Display for WriteError {
                 f,
                 "PPT document properties cannot be written with password-to-open encryption"
             ),
+            WriteError::Properties(e) => write!(f, "PPT document properties error: {e}"),
         }
     }
 }
@@ -156,6 +167,7 @@ impl std::error::Error for WriteError {
             Self::Vba(error) => Some(error),
             Self::Graph(error) => Some(error),
             Self::Metadata(error) => Some(error),
+            Self::Properties(error) => Some(error),
             Self::InvalidData(_) | Self::EncryptedMetadata => None,
         }
     }
