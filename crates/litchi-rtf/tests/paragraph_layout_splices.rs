@@ -272,3 +272,56 @@ fn a_pard_replay_leaves_document_level_controls_out() {
         br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\uc1\pard\plain\keepn\deftab360 \f0\fs20 A\par \pard\plain\f0\fs20 B\par}"
     );
 }
+
+#[test]
+fn a_root_group_before_the_first_text_keeps_the_controls_around_it() {
+    // A bookmark, an ignorable destination or a field between the body's
+    // first controls and its text is not a header table: the controls on
+    // both sides stay paragraph state, the replay repeats them, and the new
+    // control goes before the group, where LibreOffice still reads it.
+    let header = r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}";
+    let keep_next = ParagraphLayoutPatch::new().with_keep_with_next(true);
+    for (body, expected) in [
+        (
+            r"\nowidctlpar\hyphpar0{\*\future42 y}A\par B\par C\par}",
+            r"\nowidctlpar\hyphpar0\keepn{\*\future42 y}A\par \pard\nowidctlpar\hyphpar0 B\par C\par}",
+        ),
+        (
+            r"\nowidctlpar\hyphpar0{\*\bkmkstart x}A{\*\bkmkend x}\par B\par C\par}",
+            r"\nowidctlpar\hyphpar0\keepn{\*\bkmkstart x}A{\*\bkmkend x}\par \pard\nowidctlpar\hyphpar0 B\par C\par}",
+        ),
+        (
+            r"\nowidctlpar{\*\bkmkstart x}\hyphpar0 A{\*\bkmkend x}\par B\par C\par}",
+            r"\nowidctlpar\keepn{\*\bkmkstart x}\hyphpar0 A{\*\bkmkend x}\par \pard\nowidctlpar\hyphpar0 B\par C\par}",
+        ),
+        // A bookmark-only lead.
+        (
+            r"{\*\bkmkstart x}A{\*\bkmkend x}\par B\par C\par}",
+            r"\keepn{\*\bkmkstart x}A{\*\bkmkend x}\par \pard B\par C\par}",
+        ),
+    ] {
+        let source = format!("{header}{body}");
+        assert_eq!(
+            String::from_utf8(relayout(source.as_bytes(), 0, keep_next)).unwrap(),
+            format!("{header}{expected}")
+        );
+    }
+    // The first paragraph's own control after a bookmark is its own: it
+    // goes, and the next paragraph, which inherited it, gets a copy.
+    let own = format!(
+        "{header}{}",
+        r"\nowidctlpar{\*\bkmkstart x}\keepn A{\*\bkmkend x}\par B\par C\par}"
+    );
+    assert_eq!(
+        String::from_utf8(relayout(
+            own.as_bytes(),
+            0,
+            ParagraphLayoutPatch::new().with_keep_with_next(false)
+        ))
+        .unwrap(),
+        format!(
+            "{header}{}",
+            r"\nowidctlpar{\*\bkmkstart x}A{\*\bkmkend x}\par \keepn B\par C\par}"
+        )
+    );
+}

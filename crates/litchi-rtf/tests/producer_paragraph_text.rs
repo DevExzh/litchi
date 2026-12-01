@@ -657,3 +657,14 @@ fn paragraph_resets_inside_destinations_are_not_the_paragraphs_own() {
         br"{\rtf1\pard\qc\nowidctlpar\li720{\f0 {\header\pard\nowidctlpar\fs20 Head\par}A}\par \ql B\par}"
     );
 }
+
+#[test]
+fn a_field_before_the_first_text_keeps_the_controls_before_it() {
+    // The field result is the paragraph's first text; the new control goes
+    // before the field, after the body's first controls.
+    let source = br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\nowidctlpar\hyphpar0{\field{\*\fldinst PAGE}{\fldrslt 1}} A\par B\par C\par}";
+    assert_eq!(
+        realign(source, 0, litchi_rtf::Alignment::Center),
+        br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\nowidctlpar\hyphpar0\qc{\field{\*\fldinst PAGE}{\fldrslt 1}} A\par \ql B\par C\par}"
+    );
+}

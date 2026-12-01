@@ -563,7 +563,7 @@ struct InfoLayout {
 /// Header destinations RTF 1.9.1 (`<File>`, `<header>`) places before the
 /// information group, and the default-formatting destinations Word writes
 /// among them.
-const HEADER_TABLES: [&[u8]; 18] = [
+pub(super) const HEADER_TABLES: [&[u8]; 18] = [
     b"fonttbl",
     b"filetbl",
     b"colortbl",

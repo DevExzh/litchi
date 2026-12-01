@@ -886,12 +886,22 @@ pub(super) fn commit_properties(
     // header group (or `\rtf1`). In a body without `\pard` the ones from
     // there to the first text are paragraph state too.
     let mut lead_start = 0usize;
+    // Whether the open root-level group is a header table; any other group
+    // before the first text (a bookmark, an ignorable destination) leaves
+    // the controls around it in the lead.
+    let mut header_group = false;
     // Each own control, and whether a control word ends right before it.
     let mut own_controls: Vec<(Range<usize>, bool)> = Vec::new();
     let mut word_end: Option<usize> = None;
     // The first paragraph of a body without a `\pard` starts at its text;
-    // its root-level controls before that are its own too.
+    // its root-level controls before that (after the header) are its own
+    // too.
     let mut preamble: Vec<(Range<usize>, bool)> = Vec::new();
+    // The first root-level group after the header that precedes the first
+    // paragraph's text (a bookmark or field): new controls for a first
+    // paragraph without a `\pard` go before it, where LibreOffice still
+    // reads paragraph controls.
+    let mut lead_group: Option<usize> = None;
     // Where the new controls go, and whether they need a delimiter space
     // of their own (at a segment start or after a group close, where text
     // may follow).
@@ -932,11 +942,20 @@ pub(super) fn commit_properties(
             && !raw.ends_with(b" "))
         .then_some(span.end);
         let depth = in_effect.len().saturating_sub(1);
-        if span.start < body_start
-            && ((matches!(token, Token::CloseBrace) && depth == 2)
-                || (depth == 1 && control_name(raw) == b"rtf"))
-        {
-            lead_start = span.end;
+        if span.start < body_start {
+            if matches!(token, Token::OpenBrace) && depth == 1 {
+                header_group = opens_header_table(bytes.get(span.end..).unwrap_or_default());
+                if !header_group {
+                    lead_group.get_or_insert(span.start);
+                }
+            }
+            if (matches!(token, Token::CloseBrace) && depth == 2 && header_group)
+                || (depth == 1 && control_name(raw) == b"rtf")
+            {
+                lead_start = span.end;
+                lead_group = None;
+                preamble.clear();
+            }
         }
         if defpap_depth.is_some_and(|open| depth < open) {
             defpap_depth = None;
@@ -965,6 +984,9 @@ pub(super) fn commit_properties(
             segment_depth = Some(depth);
             if position == 0 && depth == 1 {
                 own_controls = std::mem::take(&mut preamble);
+                if let Some(group) = lead_group {
+                    insert_at = (group, false);
+                }
             }
         }
         let at_segment_depth = in_target && segment_depth == Some(depth);
@@ -1015,7 +1037,6 @@ pub(super) fn commit_properties(
                     replay_state.pop();
                     destinations.pop();
                 }
-                preamble.clear();
                 // A paragraph that starts inside a group continues after the
                 // group closes; what was written inside it ends there.
                 let outer = in_effect.len().saturating_sub(1);
@@ -1503,13 +1524,20 @@ pub(super) fn ensure_body_lead_is_document_level(
     let (tokens, spans) = lexer.tokenize_with_spans()?;
     let mut depth = 0usize;
     let mut lead: Vec<Range<usize>> = Vec::new();
+    let mut header_group = false;
     for (token, span) in tokens.iter().zip(&spans) {
         let raw = view.as_bytes().get(span.clone()).unwrap_or_default();
         match token {
-            Token::OpenBrace => depth += 1,
+            Token::OpenBrace => {
+                if depth == 1 {
+                    header_group =
+                        opens_header_table(view.as_bytes().get(span.end..).unwrap_or_default());
+                }
+                depth += 1;
+            },
             Token::CloseBrace => {
                 depth = depth.saturating_sub(1);
-                if depth == 1 {
+                if depth == 1 && header_group {
                     lead.clear();
                 }
             },
@@ -1529,6 +1557,25 @@ pub(super) fn ensure_body_lead_is_document_level(
             "the body's first text follows root-level controls a whole-body rewrite would reset",
         ))
     }
+}
+
+/// Whether the group whose `{` precedes `after` is a header table (font,
+/// colour, style and list tables, the information group, the generator,
+/// ...), whose end the document's own root-level controls follow.
+fn opens_header_table(after: &[u8]) -> bool {
+    let after = after.trim_ascii_start();
+    let after = after
+        .strip_prefix(br"\*")
+        .map_or(after, <[u8]>::trim_ascii_start);
+    let Some(rest) = after.strip_prefix(b"\\") else {
+        return false;
+    };
+    let length = rest
+        .iter()
+        .take_while(|byte| byte.is_ascii_alphabetic())
+        .count();
+    let word = rest.get(..length).unwrap_or_default();
+    word == b"info" || super::info::HEADER_TABLES.contains(&word)
 }
 
 /// Whether the control word at `raw` sets document-level state (encoding,
@@ -2953,7 +3000,31 @@ fn verify_with_copies(
 
 #[cfg(test)]
 mod tests {
-    use super::{Error, Package, segments};
+    use super::{Error, Package, ensure_body_lead_is_document_level, segments};
+
+    #[test]
+    fn the_rewrite_guard_reads_controls_on_both_sides_of_a_lead_group() {
+        let check = |input: &str| {
+            let source = Package::parse(input).unwrap();
+            let body_start = input.rfind("A\\par").unwrap();
+            ensure_body_lead_is_document_level(&source, input.as_bytes(), body_start)
+        };
+        // A bookmark between the paragraph controls and the first text does
+        // not end the lead; a header table does.
+        assert!(
+            check(
+                r"{\rtf1\ansi{\fonttbl{\f0 F;}}\nowidctlpar{\*\bkmkstart x}{\*\bkmkend x}A\par B}"
+            )
+            .is_err()
+        );
+        assert!(
+            check(
+                r"{\rtf1\ansi{\fonttbl{\f0 F;}}{\*\bkmkstart x}\nowidctlpar{\*\bkmkend x}A\par B}"
+            )
+            .is_err()
+        );
+        assert!(check(r"{\rtf1\ansi\nowidctlpar{\fonttbl{\f0 F;}}\deftab360{\*\bkmkstart x}\f0{\*\bkmkend x}A\par B}").is_ok());
+    }
 
     /// The blocks `input` is cut into (source text, whether it is a
     /// paragraph) and whether the last one has no `\par`, or the refusal.
