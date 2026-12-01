@@ -1157,7 +1157,7 @@ impl MarkdownWriter {
             )
         } else {
             // Fallback for non-OOXML runs (e.g., OLE format)
-            let text = displayed_run_text(&run)?;
+            let text = displayed_run_text(run)?;
             if text.is_empty() {
                 return Ok(());
             }
@@ -1172,7 +1172,7 @@ impl MarkdownWriter {
 
         #[cfg(all(feature = "doc", not(feature = "docx")))]
         let (text, bold, italic, strikethrough, vertical_pos) = {
-            let text = displayed_run_text(&run)?;
+            let text = displayed_run_text(run)?;
             if text.is_empty() {
                 return Ok(());
             }
@@ -1188,7 +1188,7 @@ impl MarkdownWriter {
         // For rtf, odf features (without doc/ooxml)
         #[cfg(not(any(feature = "doc", feature = "docx")))]
         let (text, bold, italic, strikethrough) = {
-            let text = displayed_run_text(&run)?;
+            let text = displayed_run_text(run)?;
             if text.is_empty() {
                 return Ok(());
             }
@@ -1923,7 +1923,7 @@ impl MarkdownWriter {
         for run in runs {
             // For OOXML, just extract text without parsing properties
             // since we only need text for list detection
-            let run_text = displayed_run_text(&run)?;
+            let run_text = displayed_run_text(run)?;
             text.push_str(&run_text);
         }
 
@@ -1945,7 +1945,7 @@ impl MarkdownWriter {
         for run in runs {
             // OPTIMIZATION: Get text first to check if we need to skip/process this run
             // Only parse properties if we actually need to write the run
-            let run_text = displayed_run_text(&run)?;
+            let run_text = displayed_run_text(run)?;
             let run_len = run_text.len();
 
             // Skip runs that are part of the marker
@@ -2192,6 +2192,7 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
 /// A source's line, page and column breaks become a space; every other
 /// control character, such as a DOC field mark, note reference or object
 /// anchor, has no text and is dropped.
+#[cfg(feature = "doc")]
 pub(super) fn without_controls(markdown: String) -> String {
     if !markdown
         .chars()
