@@ -7,7 +7,29 @@ use crate::revision::{
     DisplayFieldRevisionMark, NumberingRevisionMark, RevisionKind, RevisionMark, RevisionReason,
     decode_dttm,
 };
+use std::borrow::Cow;
 use std::sync::Arc;
+
+/// The text `text`, stored with `properties`, as Word displays it.
+///
+/// A special character (`fSpec`) stores a placeholder: a symbol run
+/// (`sprmCSymbol`) shows its symbol's character for each placeholder
+/// character, and the current page number (0x00) shows nothing, since its
+/// number depends on the page. Other text is returned unchanged.
+pub(crate) fn displayed<'a>(text: &'a str, properties: &CharacterProperties) -> Cow<'a, str> {
+    if !properties.is_spec {
+        return Cow::Borrowed(text);
+    }
+    if let Some(symbol) = properties.symbol
+        && let Some(character) = char::from_u32(u32::from(symbol.character))
+    {
+        return Cow::Owned(std::iter::repeat_n(character, text.chars().count()).collect());
+    }
+    if text.contains('\0') {
+        return Cow::Owned(text.replace('\0', ""));
+    }
+    Cow::Borrowed(text)
+}
 
 /// A paragraph in a Word document.
 ///
@@ -116,7 +138,12 @@ impl Paragraph {
         }
     }
 
-    /// Get the text content of this paragraph.
+    /// Get the text content of this paragraph, as stored.
+    ///
+    /// A special character's stored text is a placeholder: the run's
+    /// [`CharacterProperties::is_spec`] flag and its
+    /// [`CharacterProperties::symbol`] name what Word displays, and
+    /// [`Run::displayed_text`] gives that text.
     ///
     /// # Performance
     ///
@@ -404,9 +431,23 @@ impl Run {
         }
     }
 
-    /// Get the text content of this run.
+    /// Get the text content of this run, as stored.
+    ///
+    /// A special character's stored text is a placeholder; the run's
+    /// [`CharacterProperties::is_spec`] flag and its
+    /// [`CharacterProperties::symbol`] name what Word displays, and
+    /// [`Self::displayed_text`] gives that text.
     pub fn text(&self) -> Result<&str> {
         Ok(&self.text)
+    }
+
+    /// The text this run displays: its stored text, except that a symbol
+    /// (`sprmCSymbol`) shows its symbol's character, a private-use character
+    /// of its symbol font, for each placeholder, and the current page number
+    /// special character (0x00) shows nothing.
+    #[must_use]
+    pub fn displayed_text(&self) -> Cow<'_, str> {
+        displayed(&self.text, &self.properties)
     }
 
     /// The run's character positions.

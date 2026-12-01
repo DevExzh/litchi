@@ -182,6 +182,38 @@ fn plain_text_converts_losslessly_both_ways() {
 }
 
 #[test]
+fn doc_picture_alternative_text_reaches_docx() {
+    let path = common::corpus_root().join("word/word-visual-objects.doc");
+    let converted = convert(&common::read(&path), FileFormat::Docx, &Options::new()).unwrap();
+    let package = litchi_docx::Package::from_bytes(&converted.output).unwrap();
+    let xml = String::from_utf8_lossy(package.document().unwrap().part().xml_bytes()).into_owned();
+    for description in [
+        "INLINE_ALT_007: abstract JPEG with overlapping colored curves.",
+        "FLOATING_ALT_007: synthetic PNG poster anchored at middle right with square wrapping.",
+    ] {
+        assert!(
+            xml.contains(&format!("descr=\"{description}\"")),
+            "{description}"
+        );
+    }
+}
+
+#[test]
+fn a_doc_page_number_character_becomes_a_page_field() {
+    // Word 6.0: each footer holds the current page number special character.
+    let path = common::corpus_root().join("../govdocs1/doc/483117.doc");
+    let converted = convert(&common::read(&path), FileFormat::Docx, &Options::new()).unwrap();
+    let package = litchi_docx::Package::from_bytes(&converted.output).unwrap();
+    let footers = package.document().unwrap().footers().unwrap();
+    assert!(!footers.is_empty());
+    for footer in &footers {
+        let xml = String::from_utf8_lossy(footer.xml_bytes());
+        assert!(xml.contains(" PAGE </w:instrText>"), "{xml}");
+        assert!(!xml.contains('\0'));
+    }
+}
+
+#[test]
 fn doc_macros_are_reported_for_docx() {
     let path = common::corpus_root().join("word/word-recorded-macro.doc");
     let converted = convert(&common::read(&path), FileFormat::Docx, &Options::new()).unwrap();
@@ -581,8 +613,7 @@ fn header_picture_survives_docx_docx_round_trip() {
     assert_eq!(back_pictures, source_pictures);
 }
 
-/// A DOC text box carries its text into the DOCX body at its anchor, as a
-/// flattened text box, instead of being dropped.
+/// A field in a DOC text box shows its result, never its instruction.
 #[test]
 fn doc_text_box_fields_show_their_results_not_their_instructions() {
     use litchi_doc::builder::Builder;
@@ -617,6 +648,8 @@ fn doc_text_box_fields_show_their_results_not_their_instructions() {
     }
 }
 
+/// A DOC text box carries its text into the DOCX body at its anchor, as a
+/// flattened text box, instead of being dropped.
 #[test]
 fn doc_text_boxes_carry_their_text_into_docx() {
     use litchi_doc::builder::Builder;

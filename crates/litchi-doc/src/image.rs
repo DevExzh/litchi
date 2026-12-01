@@ -304,6 +304,56 @@ impl Image {
         self.pic_offset
     }
 
+    /// The alternative text of an inline PICF's picture, from the OfficeArt
+    /// shape after the PICF; `None` when the shape has none or the PICF
+    /// holds a raw metafile instead of OfficeArt data.
+    pub(crate) fn inline_description(
+        &self,
+        data_stream: &[u8],
+    ) -> Result<Option<String>, ImageError> {
+        if let Some((_, shape_id)) = self.drawing {
+            return Err(ImageError::DrawingStoreRequired(shape_id));
+        }
+        let base = usize::try_from(self.pic_offset)
+            .map_err(|_| ImageError::InvalidPicOffset(self.pic_offset))?;
+        let pic_fields = PictureFields::try_parse(data_stream, base)
+            .ok_or(ImageError::InvalidPicOffset(self.pic_offset))?;
+        let block_end = usize::try_from(pic_fields.lcb)
+            .ok()
+            .and_then(|length| base.checked_add(length))
+            .filter(|end| *end <= data_stream.len())
+            .ok_or(ImageError::InvalidPictureLength(pic_fields.lcb))?;
+        let mut offset = base
+            .checked_add(size_of::<PictureFields>())
+            .filter(|offset| *offset <= block_end)
+            .ok_or(ImageError::InvalidPictureLength(pic_fields.lcb))?;
+        if metafile::payload(&pic_fields, &data_stream[offset..block_end]).is_some() {
+            return Ok(None);
+        }
+        if pic_fields.mm == 0x66 {
+            let name_len = data_stream
+                .get(offset)
+                .ok_or(ImageError::InvalidPicOffset(self.pic_offset))?;
+            offset = offset
+                .checked_add(1 + usize::from(*name_len))
+                .filter(|offset| *offset <= block_end)
+                .ok_or(ImageError::InvalidPictureLength(pic_fields.lcb))?;
+        }
+        // The shape comes first; the picture's BLIP records follow it.
+        let (record, _) = litchi_odraw::Record::parse(
+            &data_stream[..block_end],
+            offset,
+            litchi_odraw::Limits::default(),
+        )
+        .map_err(ImageError::DecodeOfficeArtRecord)?;
+        if record.kind() != litchi_odraw::RecordKind::SpContainer {
+            return Ok(None);
+        }
+        let shape =
+            litchi_odraw::Container::try_new(record).map_err(ImageError::DecodeOfficeArtRecord)?;
+        shape_description(&shape)
+    }
+
     /// Get raw image data from the document buffer (zero-copy when possible).
     ///
     /// This method extracts an inline PICF's stored BLIP data. Metafile bytes
@@ -405,6 +455,29 @@ impl Image {
         // has no stored picture; a BLIP that fails to parse is reported as such.
         Err(picture_error.map_or(ImageError::NoPicture, ImageError::ExtractImageFailed))
     }
+}
+
+/// The alternative text of the picture `shape` draws: its `wzDescription`
+/// property (0x0381, [MS-ODRAW] 2.3.4.3), a NUL-terminated UTF-16LE string,
+/// `None` when it is absent or empty.
+pub(crate) fn shape_description(
+    shape: &litchi_odraw::Container<'_>,
+) -> Result<Option<String>, ImageError> {
+    let props = litchi_odraw::prop::Props::from_container(shape, litchi_odraw::Limits::default())
+        .map_err(ImageError::DecodeOfficeArtRecord)?;
+    let Some(data) = props.get_binary(litchi_odraw::prop::Id::GroupDescription) else {
+        return Ok(None);
+    };
+    let units = data
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .take_while(|&unit| unit != 0);
+    let text: String = char::decode_utf16(units)
+        .map(|unit| unit.unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
+    Ok((!text.is_empty()).then_some(text))
 }
 
 /// Recognize an inline PICF run and create its image descriptor. Floating
