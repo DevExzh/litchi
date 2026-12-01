@@ -225,6 +225,40 @@ impl Edit {
         Ok(output.into_inner())
     }
 
+    /// A copy of the staged replacements, for [`Self::restore_staged`].
+    pub(crate) fn save_staged(&self) -> Result<HashMap<Vec<String>, Option<Vec<u8>>>, OleError> {
+        let mut saved = HashMap::new();
+        saved
+            .try_reserve(self.staged.len())
+            .map_err(|source| allocation("staged property-set streams", source))?;
+        for (path, replacement) in &self.staged {
+            let mut key = try_vec_with_capacity(path.len(), "staged property-set stream path")?;
+            for component in path {
+                key.push(try_clone_string(
+                    component,
+                    "staged property-set stream path",
+                )?);
+            }
+            let replacement = match replacement {
+                Some(bytes) => {
+                    let mut copy =
+                        try_vec_with_capacity(bytes.len(), "staged property-set stream")?;
+                    copy.extend_from_slice(bytes);
+                    Some(copy)
+                },
+                None => None,
+            };
+            saved.insert(key, replacement);
+        }
+        Ok(saved)
+    }
+
+    /// Puts back the staged replacements [`Self::save_staged`] copied,
+    /// undoing every staging since.
+    pub(crate) fn restore_staged(&mut self, saved: HashMap<Vec<String>, Option<Vec<u8>>>) {
+        self.staged = saved;
+    }
+
     fn stage(&mut self, kind: Binding, replacement: Option<Vec<u8>>) -> Result<(), OleError> {
         let name = kind.name();
         let mut key = try_vec_with_capacity(1, "staged property-set stream path")?;
@@ -247,12 +281,12 @@ impl Edit {
     /// property) would be written back as if it were the source, so such a
     /// stream is refused here; content-preserving repairs simply rewrite in
     /// canonical form.
-    fn load_stream_for_rewrite(&self, kind: Binding) -> Result<Option<Stream>, OleError> {
+    fn load_stream_for_rewrite(&self, kind: Binding) -> Result<Option<Stream>, Error> {
         let stream = self.load_stream(kind)?;
         if let Some(stream) = &stream {
             if !stream.tolerance_report().preserves_content() {
-                return Err(invalid(
-                    "Property Set stream was read with content-changing repairs; refusing to rewrite it",
+                return Err(Error::lossy_property_set(
+                    "the Property Set stream was read with content-changing repairs; refusing to rewrite it",
                 ));
             }
         }

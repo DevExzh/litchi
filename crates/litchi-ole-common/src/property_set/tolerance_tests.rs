@@ -1319,3 +1319,162 @@ fn a_document_summary_section_is_written_before_the_user_defined_one() {
         Some(&Value::Lpstr("x".into()))
     );
 }
+
+// --- Typed refusals, atomic staging and the non-simple editor ---
+
+fn is_content_refusal(error: &crate::Error) -> bool {
+    matches!(
+        error,
+        crate::Error::Refused(refusal)
+            if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent
+    )
+}
+
+/// A stream that would not read back as written, and a stream read with a
+/// content-changing repair, are refused as content the edit cannot carry,
+/// not as a malformed file.
+#[test]
+fn read_back_and_lossy_refusals_are_typed_content_refusals() {
+    let opaque = summary_stream(&[
+        codepage_property(1252),
+        (0, vec![0, 0]),
+        (PID_TITLE, lpstr(b"Old\0")),
+    ]);
+    let refused = set_title(compound_file(&opaque), "New").unwrap_err();
+    assert!(is_content_refusal(&refused), "{refused:?}");
+    assert!(refused.to_string().contains("read back"), "{refused}");
+
+    let mut overrun = typed(VT_LPSTR, &u32le(u32::MAX));
+    overrun.extend_from_slice(b"xx\0\0");
+    let lossy = summary_stream(&[
+        codepage_property(1252),
+        (PID_TITLE, lpstr(b"Old\0")),
+        (PID_SUBJECT, overrun),
+    ]);
+    let refused = set_title(compound_file(&lossy), "New").unwrap_err();
+    assert!(is_content_refusal(&refused), "{refused:?}");
+    let mut editor = Edit::new(compound_file(&lossy), OleFileLimits::default()).unwrap();
+    let section = editor
+        .property_set(Binding::SummaryInformation)
+        .unwrap()
+        .unwrap();
+    let refused = editor
+        .replace(Binding::SummaryInformation, section)
+        .unwrap_err();
+    assert!(is_content_refusal(&refused), "{refused:?}");
+}
+
+/// When a later replacement is refused, `stage_changes` takes back the ones
+/// it already staged: the editor is left as it was.
+#[test]
+fn stage_changes_stages_nothing_when_a_replacement_is_refused() {
+    let summary = summary_stream(&[codepage_property(1252), (PID_TITLE, lpstr(b"Old\0"))]);
+    // The user-defined section's PID 0 `00 00` cannot be written back, so
+    // rewriting the DocumentSummaryInformation stream is refused after the
+    // SummaryInformation one is staged.
+    let user_defined = one_section_stream(
+        USER_DEFINED_PROPERTIES_FMTID,
+        &[codepage_property(1252), (0, vec![0, 0]), (2, lpstr(b"v\0"))],
+    );
+    let document_summary = sections_stream(&[
+        (
+            DOCUMENT_SUMMARY_INFORMATION_FMTID,
+            section_body(&[codepage_property(1252)]),
+        ),
+        (USER_DEFINED_PROPERTIES_FMTID, user_defined[48..].to_vec()),
+    ]);
+    let file = compound_file_with(&[
+        (Binding::SummaryInformation, &summary),
+        (Binding::DocumentSummaryInformation, &document_summary),
+    ]);
+    let mut editor = Edit::new(file.clone(), OleFileLimits::default()).unwrap();
+    let initial = SummaryProperties::from_editor(&editor).unwrap();
+    let mut properties = initial.clone();
+    properties.set("Title", "New").unwrap();
+    properties.set("Company", "Company").unwrap();
+    let refused = properties.stage_changes(&initial, &mut editor).unwrap_err();
+    assert!(is_content_refusal(&refused), "{refused:?}");
+    assert_eq!(editor.finish().unwrap(), file);
+}
+
+/// A non-simple property set holding `contents` as its `CONTENTS` stream.
+fn non_simple_snapshot(contents: &[u8]) -> non_simple::Snapshot {
+    let mut writer = OleWriter::new();
+    writer.create_stream(&["CONTENTS"], contents).unwrap();
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    non_simple::Snapshot::open(output.into_inner(), non_simple::Limits::default()).unwrap()
+}
+
+/// The non-simple editor refuses, as the simple one does, to write a
+/// `CONTENTS` stream that would not read back as written, and to rewrite
+/// one read with a content-changing repair.
+#[test]
+fn the_non_simple_editor_refuses_what_would_not_read_back_or_was_read_lossily() {
+    let custom = Guid::from_bytes([0x11; 16]);
+    let opaque = non_simple_snapshot(&one_section_stream(
+        custom,
+        &[
+            codepage_property(1252),
+            (0, vec![0, 0]),
+            (2, typed(VT_I4, &u32le(1))),
+        ],
+    ));
+    assert!(
+        opaque
+            .contents()
+            .unwrap()
+            .tolerance_report()
+            .contains(PropertyDefect::OpaqueDictionary)
+    );
+    let mut edit = opaque.edit();
+    edit.set_property(custom, 3, Value::I4(2)).unwrap();
+    let refused = edit.commit().err().unwrap();
+    assert!(is_content_refusal(&refused), "{refused:?}");
+    assert!(refused.to_string().contains("read back"), "{refused}");
+
+    let mut overrun = typed(VT_LPSTR, &u32le(u32::MAX));
+    overrun.extend_from_slice(b"xx\0\0");
+    let lossy = non_simple_snapshot(&one_section_stream(
+        custom,
+        &[
+            codepage_property(1252),
+            (2, typed(VT_I4, &u32le(1))),
+            (3, overrun),
+        ],
+    ));
+    assert!(
+        !lossy
+            .contents()
+            .unwrap()
+            .tolerance_report()
+            .preserves_content()
+    );
+    let mut edit = lossy.edit();
+    edit.set_property(custom, 4, Value::I4(2)).unwrap();
+    let refused = edit.commit().err().unwrap();
+    assert!(is_content_refusal(&refused), "{refused:?}");
+    assert!(
+        refused.to_string().contains("content-changing repairs"),
+        "{refused}"
+    );
+
+    // A clean CONTENTS stream still takes the edit.
+    let clean = non_simple_snapshot(&one_section_stream(
+        custom,
+        &[codepage_property(1252), (2, typed(VT_I4, &u32le(1)))],
+    ));
+    let mut edit = clean.edit();
+    edit.set_property(custom, 3, Value::I4(2)).unwrap();
+    let committed = edit.commit().unwrap();
+    assert_eq!(
+        committed
+            .package()
+            .contents()
+            .unwrap()
+            .section(custom)
+            .unwrap()
+            .property(3),
+        Some(&Value::I4(2))
+    );
+}

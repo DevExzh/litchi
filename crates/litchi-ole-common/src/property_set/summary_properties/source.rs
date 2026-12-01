@@ -72,19 +72,32 @@ impl SummaryProperties {
     ///
     /// # Errors
     ///
-    /// Returns an error, staging nothing, if a changed section belongs to a
-    /// stream `base` read as unreadable or with a content-changing repair,
-    /// and an error if the editor refuses a replacement.
+    /// Returns an error if a changed section belongs to a stream `base` read
+    /// as unreadable or with a content-changing repair, or if the editor
+    /// refuses a replacement. Either way nothing is staged: the editor's
+    /// staged streams are what they were before the call.
     pub fn stage_changes(&self, base: &Self, editor: &mut Edit) -> Result<bool, Error> {
+        let saved = editor.save_staged()?;
+        let staged = self.stage_changes_into(base, editor);
+        if staged.is_err() {
+            editor.restore_staged(saved);
+        }
+        staged
+    }
+
+    fn stage_changes_into(&self, base: &Self, editor: &mut Edit) -> Result<bool, Error> {
         let (summary, document_summary, user_defined) = self.sections();
         let (base_summary, base_document_summary, base_user_defined) = base.sections();
         // Refuse before anything is staged, whatever a second parse of the
         // stream would do.
         if summary != base_summary {
-            require_writable(base.summary_source, "SummaryInformation")?;
+            require_writable(base.summary_source, Binding::SummaryInformation)?;
         }
         if document_summary != base_document_summary || user_defined != base_user_defined {
-            require_writable(base.document_summary_source, "DocumentSummaryInformation")?;
+            require_writable(
+                base.document_summary_source,
+                Binding::DocumentSummaryInformation,
+            )?;
         }
         let mut changed = false;
         if summary != base_summary {
@@ -143,17 +156,23 @@ fn read_source(
     Ok((stream, source))
 }
 
-/// Refuses a change to a stream that was not read exactly.
-fn require_writable(source: Source, stream: &str) -> Result<(), Error> {
+/// Refuses a change to a stream that was not read exactly: a lossy read is
+/// a typed content refusal, and a stream that is not a property set at all
+/// is reported as malformed.
+fn require_writable(source: Source, kind: Binding) -> Result<(), Error> {
+    let summary = kind == Binding::SummaryInformation;
     match source {
         Source::Writable => Ok(()),
-        Source::Lossy => Err(invalid(format!(
-            "the {stream} stream was read with content-changing repairs; refusing to rewrite it"
-        ))
-        .into()),
-        Source::Unreadable => Err(invalid(format!(
-            "the {stream} stream is not a readable property set; refusing to replace it"
-        ))
+        Source::Lossy => Err(Error::lossy_property_set(if summary {
+            "the SummaryInformation stream was read with content-changing repairs; refusing to rewrite it"
+        } else {
+            "the DocumentSummaryInformation stream was read with content-changing repairs; refusing to rewrite it"
+        })),
+        Source::Unreadable => Err(invalid(if summary {
+            "the SummaryInformation stream is not a readable property set; refusing to replace it"
+        } else {
+            "the DocumentSummaryInformation stream is not a readable property set; refusing to replace it"
+        })
         .into()),
     }
 }

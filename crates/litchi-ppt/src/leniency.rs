@@ -1124,8 +1124,12 @@ impl ToleranceReport {
     /// in discovery order, each stream's overflow count joining this
     /// report's.
     ///
-    /// `read` parses one stream by path. An absent or unreadable stream
-    /// records nothing and does not fail the open: no presentation content
+    /// `read` parses one stream by path. A stream that is present but not a
+    /// property set at all is recorded as
+    /// [`litchi_ole_common::leniency::StreamDefect::UnreadableSummaryInformation`]
+    /// or
+    /// [`litchi_ole_common::leniency::StreamDefect::UnreadableDocumentSummaryInformation`].
+    /// No absent or unreadable stream fails the open: no presentation content
     /// depends on the metadata, and the property-set accessors still report
     /// the failure when the metadata is asked for.
     pub(crate) fn append_property_sets(
@@ -1137,9 +1141,25 @@ impl ToleranceReport {
             litchi_ole_common::Error,
         >,
     ) {
-        for name in PROPERTY_SET_STREAMS {
-            let Ok(stream) = read(&[name]) else {
-                continue;
+        use litchi_ole_common::leniency::StreamDefect;
+        for (name, unreadable) in PROPERTY_SET_STREAMS.into_iter().zip([
+            StreamDefect::UnreadableSummaryInformation,
+            StreamDefect::UnreadableDocumentSummaryInformation,
+        ]) {
+            let stream = match read(&[name]) {
+                Ok(stream) => stream,
+                // A stream that is not a property set at all carries no
+                // metadata; it is read as absent, and that is recorded.
+                Err(litchi_ole_common::Error::Cfb(litchi_cfb::OleError::InvalidFormat(_))) => {
+                    self.record(
+                        Defect::PropertySet(litchi_ole_common::leniency::Defect::Stream(
+                            unreadable,
+                        )),
+                        0,
+                    );
+                    continue;
+                },
+                Err(_) => continue,
             };
             let parsed = stream.tolerance_report();
             for tolerated in parsed.defects() {

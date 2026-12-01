@@ -180,6 +180,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** `litchi_ole_common::property_set::SummaryProperties::to_streams`
+  returns `litchi_ole_common::Error`. A property set that would not read
+  back as written, or a stream read with content-changing repairs, is now
+  refused as `Error::Refused` with `RefusalKind::UnsupportedContent`
+  (`unsupported_capability` through the unified API) instead of a
+  malformed-file error.
 - XLS workbooks that Excel and LibreOffice open despite deviations now read
   with typed tolerance-report entries instead of being refused: repeated
   comment GUIDs and object ids, a 256th `COLINFO`, a late `DXF`, a stray
@@ -331,10 +337,10 @@ The format is based on [Keep a Changelog], and this project adheres to
   without slide text is empty instead of a placeholder sentence, and a slide
   whose text cannot be read fails the presentation's text instead of being
   left out; native group anchors are written in place, so groups converted
-  from PPTX keep their position and size; 16-byte client anchors are read
-  and written left, top, right, bottom, as PowerPoint writes them and
-  LibreOffice reads them, so the shapes PowerPoint anchors that way keep
-  their position.
+  from PPTX keep their position and size; 16-byte client anchors, including
+  the frame of a replaced equation, are read and written left, top, right,
+  bottom, as PowerPoint writes them and LibreOffice reads them, so the
+  shapes PowerPoint anchors that way keep their position.
 - PPTX: notes of a slide with many attributes read instead of hitting the
   per-attribute limit; a slide holding a graphic frame of an unmodeled kind,
   an `mc:AlternateContent` shape or an unknown shape element reads its other
@@ -344,6 +350,16 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Capabilities: Save is reported unsupported on the unsigned handle of a
   read-only legacy compound file (PowerPoint 95, Excel 5.0/95 or Word
   6.0/95), whose signature removal would rewrite it.
+- The non-simple property-set editor refuses a `CONTENTS` stream that
+  would not read back as written and a source `CONTENTS` read with
+  content-changing repairs, as the simple editor does, instead of writing
+  output that no longer holds the original bytes.
+- `SummaryProperties::stage_changes` stages nothing when a replacement is
+  refused, instead of leaving the replacements before it staged.
+- A DOC or PPT file whose summary-information stream is present but not a
+  property set lists `UnreadableSummaryInformation` or
+  `UnreadableDocumentSummaryInformation` in its tolerance report, as XLS
+  does.
 - DOC paragraphs, tables and conversion read revision marks whose author
   index `SttbfRMark` does not hold (with an empty author), character styles
   that carry paragraph SPRMs, and comment stories that begin with a `PAGE`
