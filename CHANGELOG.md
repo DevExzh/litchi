@@ -253,6 +253,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF: in a body without `\pard`, a paragraph-property splice that restores
+  later paragraphs with a `\pard` replay repeats the controls before the
+  first text (and refuses one the reader does not model), a replay leaves
+  document-level controls out, and the whole-body layout rewrite refuses a
+  body whose first text follows paragraph controls it would reset.
 - RTF: a paragraph-layout set (spacing, indents, keep settings, frames)
   splices the paragraph's own controls and restores what later paragraphs
   inherited, instead of rewriting the body; the rewrite now runs only on
