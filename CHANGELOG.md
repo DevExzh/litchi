@@ -180,6 +180,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** `litchi_ole_common::property_set::SummaryProperties::to_streams`
+  returns `litchi_ole_common::Error`. A property set that would not read
+  back as written, or a stream read with content-changing repairs, is now
+  refused as `Error::Refused` with `RefusalKind::UnsupportedContent`
+  (`unsupported_capability` through the unified API) instead of a
+  malformed-file error.
 - XLS workbooks that Excel and LibreOffice open despite deviations now read
   with typed tolerance-report entries instead of being refused: repeated
   comment GUIDs and object ids, a 256th `COLINFO`, a late `DXF`, a stray
@@ -321,6 +327,16 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- The non-simple property-set editor refuses a `CONTENTS` stream that
+  would not read back as written and a source `CONTENTS` read with
+  content-changing repairs, as the simple editor does, instead of writing
+  output that no longer holds the original bytes.
+- `SummaryProperties::stage_changes` stages nothing when a replacement is
+  refused, instead of leaving the replacements before it staged.
+- A DOC or PPT file whose summary-information stream is present but not a
+  property set lists `UnreadableSummaryInformation` or
+  `UnreadableDocumentSummaryInformation` in its tolerance report, as XLS
+  does.
 - DOC paragraphs, tables and conversion read revision marks whose author
   index `SttbfRMark` does not hold (with an empty author), character styles
   that carry paragraph SPRMs, and comment stories that begin with a `PAGE`

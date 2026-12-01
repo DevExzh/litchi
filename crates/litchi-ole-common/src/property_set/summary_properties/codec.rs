@@ -1,8 +1,9 @@
 //! Serialization of [`SummaryProperties`] into property-set streams.
 
 use super::super::binding::Binding;
-use super::super::model::{CodePage, Section, Stream, invalid, try_clone_property_set};
+use super::super::model::{CodePage, Section, Stream, try_clone_property_set};
 use super::model::{Source, SummaryProperties};
+use crate::Error;
 use litchi_cfb::{OleError, OleWriter};
 
 /// The `PropertySetStream.SystemIdentifier` the writers record: the
@@ -76,12 +77,12 @@ impl SummaryProperties {
     /// for the wire format, or an allocation failure), or if it was read from
     /// a stream that needed a content-changing repair, which would be
     /// written as if it were the source.
-    pub fn to_streams(&self) -> Result<Option<Streams>, OleError> {
+    pub fn to_streams(&self) -> Result<Option<Streams>, Error> {
         if self.is_empty() {
             return Ok(None);
         }
         if self.summary_source == Source::Lossy || self.document_summary_source == Source::Lossy {
-            return Err(invalid(
+            return Err(Error::lossy_property_set(
                 "the properties were read from a stream that needed content-changing repairs; refusing to write them",
             ));
         }
@@ -93,7 +94,7 @@ impl SummaryProperties {
     }
 }
 
-fn serialize(first: &Section, second: Option<&Section>) -> Result<Vec<u8>, OleError> {
+fn serialize(first: &Section, second: Option<&Section>) -> Result<Vec<u8>, Error> {
     let mut stream = Stream::new(with_codepage(first)?);
     stream.system_identifier = SYSTEM_IDENTIFIER;
     if let Some(section) = second {
