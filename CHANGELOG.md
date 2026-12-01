@@ -137,6 +137,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   note reads without an author and converts to XLSX with an empty author.
 - The XLS workbook writer leaves out `OBJPROTECT` for a protected sheet whose
   objects are not protected, so the written workbook reopens.
+- The XLS workbook writer's `SELECTION` names the selected range that holds
+  the active cell instead of always the first one.
 - `litchi_doc::Error::UnsupportedVersion`, now raised only for Word 1.x/2.x
   and pre-release FIBs, says which releases are read instead of "predate the
   Word 97 binary format".
