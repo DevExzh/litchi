@@ -243,11 +243,9 @@ impl From<&str> for PivotCacheItem {
 
 impl PivotCacheItem {
     pub(crate) fn validate(&self) -> Result<()> {
+        // An empty `SXString` is a cache item Excel writes for an empty text
+        // value; it reads as the empty string, as LibreOffice reads it.
         match self {
-            Self::String(value) if value.is_empty() => Err(cache_invalid(
-                0x00CD,
-                "empty strings must use PivotCacheItem::Empty",
-            )),
             Self::Number(value) if !value.is_finite() => Err(cache_invalid(
                 0x00C9,
                 "PivotCache numeric items must be finite",

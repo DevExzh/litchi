@@ -581,7 +581,7 @@ impl<R: Read + Seek> Reader<R> {
                         // The sheet's PivotTables are left out and recorded;
                         // their output cells read as stored, as Excel keeps
                         // them when it removes an unreadable PivotTable.
-                        RecordRepairs::new(tolerance, record_position).record(
+                        RecordRepairs::new(tolerance, region.base_position).record(
                             WorksheetDefect::PivotTableUnreadable,
                             u32::from(record.kind().get()),
                         );

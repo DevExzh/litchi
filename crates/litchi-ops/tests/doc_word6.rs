@@ -223,3 +223,38 @@ fn markdown_carries_no_control_characters() {
     let markdown = open(fixture("621978.doc")).unwrap().to_markdown().unwrap();
     assert!(markdown.contains("\\*\u{f050}Fi, where,"), "{markdown}");
 }
+
+/// Removing the signature of a signed Word 6.0 document would rewrite it,
+/// so the unsigned handle reports and refuses its save as read-only; the
+/// signed file itself still saves its exact bytes.
+#[test]
+fn a_signed_word6_document_refuses_signature_removal() {
+    let original = std::fs::read(fixture("894533.doc")).unwrap();
+    let mut source = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(original.as_slice()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    let mut writer = litchi_cfb::OleWriter::new();
+    for path in source.list_streams() {
+        let names: Vec<&str> = path.iter().map(String::as_str).collect();
+        let data = source.open_stream(&names).unwrap();
+        writer.create_stream(&names, &data).unwrap();
+    }
+    writer.create_stream(&["_xmlsignatures"], &[0; 16]).unwrap();
+    let mut signed = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut signed).unwrap();
+    let signed = signed.into_inner();
+    let litchi_ops::File::Signed(handle) = open_bytes(signed.clone()).unwrap() else {
+        panic!("a signed document");
+    };
+    assert_eq!(handle.file().to_bytes().unwrap(), signed);
+    let unsigned = handle.unsign();
+    assert_eq!(
+        unsigned.capabilities().verb(Verb::Save).code(),
+        Some(Code::UnsupportedCapability)
+    );
+    let error = unsigned.to_bytes().unwrap_err();
+    assert_read_only(&error, "Word 6.0");
+    assert!(error.message().contains("signature"), "{error}");
+}

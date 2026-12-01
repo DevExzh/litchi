@@ -14,10 +14,12 @@ fn count(package: &Package, defect: impl Into<Defect>) -> usize {
     package.workbook().tolerance_report().unwrap().count(defect)
 }
 
+/// The query tables' `SXAddl` records are not PivotTable records, so
+/// nothing is left out.
 #[test]
-fn unreadable_pivot_tables_are_left_out_and_recorded() {
+fn query_table_records_are_not_read_as_pivot_tables() {
     let package = open("613690.xls");
-    assert!(count(&package, WorksheetDefect::PivotTableUnreadable) >= 1);
+    assert_eq!(count(&package, WorksheetDefect::PivotTableUnreadable), 0);
     assert!(!package.workbook().text().unwrap().is_empty());
 }
 

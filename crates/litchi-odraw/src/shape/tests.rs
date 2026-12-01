@@ -587,3 +587,130 @@ fn reads_a_group_child_that_carries_only_a_host_anchor() {
         })
     ));
 }
+
+/// A drawing whose nested group holds one ellipse that carries a
+/// `ChildAnchor` but leaves its `CHILD` flag unset, as `PowerPoint` writes
+/// for a group nested in a group; or, with `root_child`, whose top-level
+/// rectangle sets the flag.
+fn drawing_with_child_flag_deviation(root_child: bool) -> Vec<u8> {
+    let mut member_body = Vec::new();
+    ShapeBuilder::new(Native::ELLIPSE, 4)
+        .with_flags(Flags::HAVE_ANCHOR | Flags::HAVE_SPT)
+        .write(&mut member_body, Limits::default())
+        .expect("write member shape atom");
+    write::child_anchor(&mut member_body, 10, 20, 110, 70, Limits::default())
+        .expect("write child anchor");
+    let mut member = Vec::new();
+    write::container(
+        &mut member,
+        0,
+        OutContainer::Sp,
+        &member_body,
+        Limits::default(),
+    )
+    .expect("write member container");
+
+    let mut header_body = Vec::new();
+    write::spgr(&mut header_body, 0, 0, 1000, 500, Limits::default()).expect("write group bounds");
+    ShapeBuilder::new(Native::FREEFORM, 3)
+        .with_flags(Flags::GROUP | Flags::HAVE_ANCHOR)
+        .write(&mut header_body, Limits::default())
+        .expect("write group shape");
+    let mut anchor = Vec::new();
+    for coordinate in [100_i32, 200, 500, 400] {
+        anchor.extend_from_slice(&coordinate.to_le_bytes());
+    }
+    write::atom(
+        &mut header_body,
+        0,
+        Atom::ClientAnchor,
+        &anchor,
+        Limits::default(),
+    )
+    .expect("write group anchor");
+    let mut group_body = Vec::new();
+    write::container(
+        &mut group_body,
+        0,
+        OutContainer::Sp,
+        &header_body,
+        Limits::default(),
+    )
+    .expect("write group header");
+    group_body.extend_from_slice(&member);
+    let mut group = Vec::new();
+    write::container(
+        &mut group,
+        0,
+        OutContainer::Spgr,
+        &group_body,
+        Limits::default(),
+    )
+    .expect("write nested group");
+
+    let mut root_body = patriarch(1);
+    if root_child {
+        let mut body = Vec::new();
+        ShapeBuilder::new(Native::RECTANGLE, 2)
+            .with_flags(Flags::CHILD | Flags::HAVE_ANCHOR | Flags::HAVE_SPT)
+            .write(&mut body, Limits::default())
+            .expect("write root shape atom");
+        write::child_anchor(&mut body, 10, 20, 110, 70, Limits::default())
+            .expect("write child anchor");
+        write::container(
+            &mut root_body,
+            0,
+            OutContainer::Sp,
+            &body,
+            Limits::default(),
+        )
+        .expect("write root shape");
+    }
+    root_body.extend_from_slice(&group);
+    let mut root = Vec::new();
+    write::container(
+        &mut root,
+        0,
+        OutContainer::Spgr,
+        &root_body,
+        Limits::default(),
+    )
+    .expect("write root group");
+    let mut drawing_body = Vec::new();
+    write::dg(&mut drawing_body, 5, 5, Limits::default()).expect("write drawing atom");
+    drawing_body.extend_from_slice(&root);
+    let mut bytes = Vec::new();
+    write::container(
+        &mut bytes,
+        0,
+        OutContainer::Dg,
+        &drawing_body,
+        Limits::default(),
+    )
+    .expect("write drawing");
+    bytes
+}
+
+#[test]
+fn a_group_member_without_the_child_flag_is_read_as_a_member() {
+    let bytes = drawing_with_child_flag_deviation(false);
+    let shapes = parse(&bytes, Limits::default()).expect("parse drawing");
+    let member = &shapes[0].children()[0];
+    assert_eq!(member.id(), 4);
+    assert!(!member.flags().contains(Flags::CHILD));
+    assert!(member.anchor().is_some());
+}
+
+#[test]
+fn a_top_level_shape_that_claims_to_be_a_child_is_refused() {
+    let error = parse(&drawing_with_child_flag_deviation(true), Limits::default()).unwrap_err();
+    assert!(
+        matches!(
+            error,
+            Error::MalformedShape {
+                reason: "shape CHILD flag disagrees with its group membership"
+            }
+        ),
+        "{error:?}"
+    );
+}

@@ -265,7 +265,9 @@ impl Presentation {
     /// then the repairs made while each main master's drawing is parsed
     /// (by [`Self::header_footers`]), then those made while each slide's
     /// shapes and each slide's speaker-notes shapes are parsed, in slide
-    /// order.
+    /// order, then those made while the external-object list is read (by
+    /// [`Self::hyperlinks`], [`Self::external_media`] and
+    /// [`Self::ole_objects`]).
     ///
     /// Each entry is located by the persist ID of its slide or notes page and
     /// the shape ID of its text box (see [`crate::DefectLocation`]). An empty
@@ -298,7 +300,64 @@ impl Presentation {
                 notes.shapes_with_report(&mut report)?;
             }
         }
+        self.record_external_object_repairs(&mut report);
         Ok(report)
+    }
+
+    /// Record the repairs [`Self::hyperlinks`], [`Self::external_media`] and
+    /// [`Self::ole_objects`] make. A list one of them cannot read records
+    /// nothing here and does not fail the report: that accessor reports the
+    /// failure itself, and the rest of the presentation does not depend on
+    /// the list.
+    fn record_external_object_repairs(&self, report: &mut crate::leniency::ToleranceReport) {
+        use crate::leniency::{DefectLocation, ExternalObjectDefect, Skips};
+        let Ok(document) = self.live_document_ref() else {
+            return;
+        };
+        let source_limits = self.inner.source_limits;
+        let mut found = crate::leniency::ToleranceReport::default();
+        if Hyperlinks::parse_with(document, &source_limits, &mut Skips::Record(&mut found)).is_ok()
+        {
+            report.append(&found);
+        }
+        let mut found = crate::leniency::ToleranceReport::default();
+        if MediaCollection::parse_with(
+            document,
+            &self.media_limits(),
+            &mut Skips::Record(&mut found),
+        )
+        .is_ok()
+        {
+            report.append(&found);
+        }
+        if let Ok(Some(objects)) = OleCollection::parse(document, &source_limits) {
+            for object in &objects.objects {
+                let persist_id = object.persist_id();
+                if self.inner.persist_mapping.get_offset(persist_id).is_none() {
+                    report.record_at(
+                        ExternalObjectDefect::MissingObjectStorage,
+                        object.id(),
+                        DefectLocation {
+                            persist_id: Some(persist_id),
+                            shape_id: None,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
+    fn media_limits(&self) -> MediaLimits {
+        let source_limits = self.inner.source_limits;
+        MediaLimits {
+            max_root_bytes: source_limits
+                .max_record_bytes()
+                .min(source_limits.max_input_bytes()),
+            max_record_bytes: source_limits.max_record_bytes(),
+            max_depth: source_limits.max_depth(),
+            max_records: source_limits.max_events(),
+            max_owner_references: source_limits.max_events(),
+        }
     }
 
     /// Get iterator over all slides with zero-copy borrowing.
@@ -714,9 +773,13 @@ impl Presentation {
         Ok(())
     }
 
-    /// Return strictly validated inert audio/video metadata from `ExObjListContainer`.
+    /// Return validated inert audio/video metadata from `ExObjListContainer`.
     ///
     /// Paths are never accessed and embedded sound bytes are never decoded or played.
+    /// A record of a video or linked audio container that is neither its
+    /// media nor its path atom is passed over, as
+    /// [`crate::ExternalObjectDefect::UnknownMediaChild`] in
+    /// [`Self::collect_tolerance_report`].
     ///
     /// # Errors
     ///
@@ -724,16 +787,12 @@ impl Presentation {
     pub fn external_media(&self) -> Result<Option<MediaCollection>> {
         let document = self.live_document_ref()?;
         let source_limits = self.inner.source_limits;
-        let media_limits = MediaLimits {
-            max_root_bytes: source_limits
-                .max_record_bytes()
-                .min(source_limits.max_input_bytes()),
-            max_record_bytes: source_limits.max_record_bytes(),
-            max_depth: source_limits.max_depth(),
-            max_records: source_limits.max_events(),
-            max_owner_references: source_limits.max_events(),
-        };
-        let Some(media) = MediaCollection::parse(document, &media_limits)? else {
+        let Some(media) = MediaCollection::parse_with(
+            document,
+            &self.media_limits(),
+            &mut crate::leniency::Skips::Record(&mut crate::leniency::ToleranceReport::default()),
+        )?
+        else {
             return Ok(None);
         };
         let _ = OleCollection::parse(document, &source_limits)?;
@@ -742,17 +801,24 @@ impl Presentation {
         Ok(Some(media))
     }
 
-    /// Return the document's strictly validated hyperlink definitions.
+    /// Return the document's validated hyperlink definitions.
     ///
     /// Targets remain inert: this method never opens a URL, path, presentation,
-    /// or named show.
+    /// or named show. A `PowerPoint` 9 extension that names an undefined
+    /// hyperlink is passed over, as
+    /// [`crate::ExternalObjectDefect::UnknownHyperlinkExtension`] in
+    /// [`Self::collect_tolerance_report`].
     ///
     /// # Errors
     ///
     /// Returns an error if the operation fails.
     pub fn hyperlinks(&self) -> Result<Hyperlinks> {
         let source_limits = self.inner.source_limits;
-        Hyperlinks::parse(&self.live_document_record()?, &source_limits)
+        Hyperlinks::parse_with(
+            &self.live_document_record()?,
+            &source_limits,
+            &mut crate::leniency::Skips::Record(&mut crate::leniency::ToleranceReport::default()),
+        )
     }
 
     /// Resolve a click interaction: a URL, a slide of this presentation or a
@@ -816,17 +882,18 @@ impl Presentation {
 
     /// Return inert embedded and linked OLE metadata without loading object storage.
     ///
+    /// An object whose persist ID has no storage is still listed, and
+    /// [`Self::ole_storage`] reads its storage as absent; it is recorded as
+    /// [`crate::ExternalObjectDefect::MissingObjectStorage`] in
+    /// [`Self::collect_tolerance_report`].
+    ///
     /// # Errors
     ///
     /// Returns an error if the operation fails.
     pub fn ole_objects(&self) -> Result<Option<OleCollection>> {
         let document = self.live_document_ref()?;
         let source_limits = self.inner.source_limits;
-        let Some(objects) = OleCollection::parse(document, &source_limits)? else {
-            return Ok(None);
-        };
-        objects.validate_persist_mapping(&self.inner.persist_mapping)?;
-        Ok(Some(objects))
+        OleCollection::parse(document, &source_limits)
     }
 
     /// Resolve a persisted embedded OLE-object storage as bounded inert bytes.
@@ -1381,7 +1448,10 @@ impl Presentation {
         Ok(values)
     }
 
-    /// Extract all text from the presentation.
+    /// Extract all text from the presentation, the text of each slide
+    /// that has any separated by a blank line. A presentation without
+    /// slide text gives an empty string, and a slide whose text cannot be
+    /// read fails the whole extraction.
     ///
     /// # Performance
     ///
@@ -1404,9 +1474,7 @@ impl Presentation {
 
         for (idx, entry) in self.inner.slide_directory.entries().iter().enumerate() {
             let slide = Slide::from_slide_data(factory.parse_slide(entry.persist_id())?, idx + 1);
-            let Ok(slide_text) = slide.text() else {
-                continue;
-            };
+            let slide_text = slide.text()?;
             if slide_text.is_empty() {
                 continue;
             }
@@ -1416,11 +1484,7 @@ impl Presentation {
             text.push_str(slide_text);
         }
 
-        Ok(if text.is_empty() {
-            String::from("No text content found in presentation")
-        } else {
-            text
-        })
+        Ok(text)
     }
 
     /// Fast text extraction that skips shape parsing.

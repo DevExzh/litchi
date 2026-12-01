@@ -201,16 +201,24 @@ pub(crate) fn validate_meta(
             reason: "shape PATRIARCH flag disagrees with its container topology",
         });
     }
-    let expected_child = match role {
-        Role::Patriarch | Role::Root => Some(false),
-        Role::Member => Some(true),
-        Role::Standalone => None,
+    // The container nesting decides group membership. A group member
+    // whose CHILD flag is unset (PowerPoint writes one for a group nested in
+    // a group) is read as the member it is: LibreOffice (`msdffimp.cxx`) and
+    // POI (`HSLFGroupShape`) never read the flag. The flag stays visible
+    // through `Shape::flags` for a caller that records the deviation. A
+    // top-level shape that claims to be a child is still refused.
+    let child = match role {
+        Role::Patriarch | Role::Root => {
+            if flags.contains(Flags::CHILD) {
+                return Err(Error::MalformedShape {
+                    reason: "shape CHILD flag disagrees with its group membership",
+                });
+            }
+            false
+        },
+        Role::Member => true,
+        Role::Standalone => flags.contains(Flags::CHILD),
     };
-    if expected_child.is_some_and(|expected| flags.contains(Flags::CHILD) != expected) {
-        return Err(Error::MalformedShape {
-            reason: "shape CHILD flag disagrees with its group membership",
-        });
-    }
 
     if meta.child_anchor.is_some() && meta.client_anchor.is_some() {
         return Err(Error::MalformedShape {
@@ -233,7 +241,7 @@ pub(crate) fn validate_meta(
     // (`HSLFShape.getAnchor`) then reads that host anchor, and the host
     // reader does the same, so only a child with both anchors (rejected
     // above) stays malformed.
-    if !flags.contains(Flags::CHILD) && meta.child_anchor.is_some() {
+    if !child && meta.child_anchor.is_some() {
         return Err(Error::MalformedShape {
             reason: "non-child shape uses a ChildAnchor",
         });

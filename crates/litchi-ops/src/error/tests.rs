@@ -980,12 +980,22 @@ fn row_resource_limits_are_limit_exceeded() {
             }
             .into(),
         );
-        check(
-            litchi_xls::Error::ReaderLimit {
-                collection: "external cached cells",
-                limit: 10,
-            }
-            .into(),
+        let reader_limit: Error = litchi_xls::Error::ReaderLimit {
+            collection: "external cached cells",
+            limit: 10,
+        }
+        .into();
+        let builder: Error = litchi_xls::package::Error::BuilderOutput {
+            input: "comment",
+            repair: litchi_xls::Defect::Worksheet(litchi_xls::WorksheetDefect::CommentGuid),
+        }
+        .into();
+        assert_eq!(builder.code(), Code::InvalidArgument, "{builder:?}");
+        assert_eq!(reader_limit.code(), Code::LimitExceeded, "{reader_limit:?}");
+        assert_eq!(
+            reader_limit.suggestion(),
+            Some(super::READER_LIMIT_SUGGESTION),
+            "{reader_limit:?}"
         );
         check(
             litchi_xls::SourceBackedError::ResourceLimit {

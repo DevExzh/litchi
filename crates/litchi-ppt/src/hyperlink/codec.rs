@@ -6,6 +6,7 @@ use super::model::{
     MacroNameAtom,
 };
 use crate::consts::RecordType;
+use crate::leniency::{DefectLocation, ExternalObjectDefect, Skips};
 use crate::package::{Error, Result, SourceLimits};
 use crate::records::{Record, RecordParseSession};
 use std::borrow::Cow;
@@ -672,6 +673,16 @@ impl Hyperlinks {
     /// extension record is invalid, or an extension references an unknown or
     /// duplicate hyperlink ID.
     pub fn parse(root: &Record, limits: &SourceLimits) -> Result<Self> {
+        Self::parse_with(root, limits, &mut Skips::Refuse)
+    }
+
+    /// [`Self::parse`], passing over, under [`Skips::Record`], an extension
+    /// that names an undefined hyperlink.
+    pub(crate) fn parse_with(
+        root: &Record,
+        limits: &SourceLimits,
+        skips: &mut Skips<'_>,
+    ) -> Result<Self> {
         let mut lists = Vec::new();
         collect_records(root, RecordType::ExObjList, &mut lists, limits)?;
         if lists.len() > 1 {
@@ -697,11 +708,20 @@ impl Hyperlinks {
                 ));
             }
             extension_ids.push(id);
-            let hyperlink = result.get_mut(id).ok_or_else(|| {
-                Error::Corrupted(
-                    "PowerPoint 9 hyperlink extension references an unknown hyperlink".to_string(),
-                )
-            })?;
+            let Some(hyperlink) = result.get_mut(id) else {
+                skips.skip(
+                    ExternalObjectDefect::UnknownHyperlinkExtension,
+                    id,
+                    DefectLocation::default(),
+                    || {
+                        Error::Corrupted(
+                            "PowerPoint 9 hyperlink extension references an unknown hyperlink"
+                                .to_string(),
+                        )
+                    },
+                )?;
+                continue;
+            };
             hyperlink.extension = Some(extension);
         }
         Ok(result)
