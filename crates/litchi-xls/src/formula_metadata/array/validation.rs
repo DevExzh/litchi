@@ -500,6 +500,7 @@ fn validate_attribute(
         // know.
         _ if !authored => {
             controls.ignored_attributes = controls.ignored_attributes.saturating_add(1);
+            controls.unchecked = true;
             Ok(4)
         },
         _ => Err(invalid("PtgAttr contains an invalid attribute form")),
@@ -601,6 +602,9 @@ struct ControlStack {
     len: usize,
     /// `PtgAttr` tokens a read takes as no-ops.
     ignored_attributes: u32,
+    /// An attribute of unknown form was read as a no-op; the control flow
+    /// it may have been part of is no longer checked.
+    unchecked: bool,
 }
 
 impl ControlStack {
@@ -612,10 +616,14 @@ impl ControlStack {
             frames: [ControlFrame::EMPTY; MAX_CONTROL_DEPTH],
             len: 0,
             ignored_attributes: 0,
+            unchecked: false,
         }
     }
 
     fn push_if(&mut self, attr_end: usize, first_offset: u16) -> Result<()> {
+        if self.unchecked {
+            return Ok(());
+        }
         self.push(ControlFrame {
             kind: Self::IF,
             attr_end,
@@ -630,6 +638,9 @@ impl ControlStack {
         branch_count: usize,
         offsets: [u16; MAX_BRANCHES + 1],
     ) -> Result<()> {
+        if self.unchecked {
+            return Ok(());
+        }
         self.push(ControlFrame {
             kind: Self::CHOOSE,
             attr_end,
@@ -650,6 +661,9 @@ impl ControlStack {
     }
 
     fn push_goto(&mut self, end: usize, offset: u16) -> Result<()> {
+        if self.unchecked {
+            return Ok(());
+        }
         let frame =
             self.frames
                 .get_mut(self.len.checked_sub(1).ok_or_else(|| {
@@ -686,7 +700,7 @@ impl ControlStack {
     }
 
     fn maybe_close(&mut self, raw_function: u16, arity: usize, end: usize) -> Result<()> {
-        if self.len == 0 {
+        if self.len == 0 || self.unchecked {
             return Ok(());
         }
         let frame = self.frames[self.len - 1];
@@ -717,7 +731,7 @@ impl ControlStack {
     }
 
     fn finish(&self) -> Result<()> {
-        if self.len != 0 {
+        if self.len != 0 && !self.unchecked {
             return Err(invalid("PtgAttr control expression is not terminated"));
         }
         Ok(())

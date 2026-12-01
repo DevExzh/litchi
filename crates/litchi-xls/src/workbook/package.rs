@@ -347,8 +347,11 @@ impl<R: Read + Seek> Reader<R> {
                     .map(crate::view::View::is_selected)
             })
             .collect::<Vec<_>>();
-        self.workbook_view
-            .validate_sheet_state(&visible_tabs, &selected_worksheet_tabs)?;
+        self.workbook_view.validate_sheet_state(
+            &visible_tabs,
+            &selected_worksheet_tabs,
+            &mut self.tolerance,
+        )?;
 
         Ok(())
     }

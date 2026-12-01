@@ -911,6 +911,13 @@ pub enum WorksheetDefect {
     /// are kept as stored. The ordinal is the record's byte offset in the
     /// Workbook stream; the observed value is the number of such tokens.
     FormulaAttribute,
+    /// A `Guts` record (MS-XLS 2.4.134) stored a maximum outline level of
+    /// one, which encodes no level as zero does.
+    ///
+    /// Read as no outline level, as LibreOffice reads it. The ordinal is the
+    /// record's byte offset in the Workbook stream; the observed value is
+    /// the stored value.
+    OutlineLevel,
 }
 
 impl WorksheetDefect {
@@ -941,6 +948,7 @@ impl WorksheetDefect {
             WorksheetDefect::ObjectIdentifier | WorksheetDefect::CommentGuid => OBJ_RECORD,
             WorksheetDefect::ColumnInfoCount => COLINFO_RECORD,
             WorksheetDefect::FormulaAttribute => 0x0221,
+            WorksheetDefect::OutlineLevel => GUTS_RECORD,
         }
     }
 
@@ -999,6 +1007,7 @@ impl WorksheetDefect {
             WorksheetDefect::FormulaAttribute => {
                 "Array formula holds a PtgAttr form read as a no-op"
             },
+            WorksheetDefect::OutlineLevel => "Guts stores an outline level of one",
         }
     }
 }
@@ -1117,6 +1126,15 @@ pub enum WorkbookDefect {
     /// LibreOffice ignore it. The ordinal is the record's byte offset in the
     /// Workbook stream; the observed value is the stored key.
     DefinedNameShortcut,
+    /// The primary `Window1` (MS-XLS 2.4.345) named an active sheet its
+    /// `Window2` does not select, or a selected sheet count (`ctabSel`)
+    /// that disagrees with the sheets' `Window2` records.
+    ///
+    /// Both are view state Excel and LibreOffice re-derive: the active sheet
+    /// stays active and the count is taken from the `Window2` records. The
+    /// ordinal is zero; the observed value is the active sheet index or the
+    /// stored count.
+    SheetSelection,
 }
 
 impl WorkbookDefect {
@@ -1135,6 +1153,7 @@ impl WorkbookDefect {
             WorkbookDefect::WebPubStringPadding => Some(WEB_PUB_RECORD),
             WorkbookDefect::DifferentialFormatOrder => Some(0x088D),
             WorkbookDefect::DefinedNameShortcut => Some(0x0018),
+            WorkbookDefect::SheetSelection => Some(WINDOW1_RECORD),
         }
     }
 
@@ -1158,6 +1177,9 @@ impl WorkbookDefect {
             },
             WorkbookDefect::DefinedNameShortcut => {
                 "Lbl that is not a command macro has a shortcut key"
+            },
+            WorkbookDefect::SheetSelection => {
+                "Window1 active sheet or selected count disagrees with Window2"
             },
         }
     }

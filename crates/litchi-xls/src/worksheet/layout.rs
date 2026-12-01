@@ -186,7 +186,7 @@ impl Collector {
         self.last_rank = Some(self.last_rank.map_or(rank, |previous| previous.max(rank)));
 
         match record_type {
-            GUTS_RECORD_TYPE => self.parse_guts(data)?,
+            GUTS_RECORD_TYPE => self.parse_guts(data, repairs)?,
             DEFAULT_ROW_HEIGHT_RECORD_TYPE => self.parse_default_row_height(data)?,
             WSBOOL_RECORD_TYPE => self.parse_wsbool(data)?,
             DEF_COL_WIDTH_RECORD_TYPE => self.parse_def_col_width(data)?,
@@ -195,12 +195,12 @@ impl Collector {
         Ok(())
     }
 
-    fn parse_guts(&mut self, data: &[u8]) -> Result<()> {
+    fn parse_guts(&mut self, data: &[u8], repairs: &mut RecordRepairs<'_>) -> Result<()> {
         require_length(GUTS_RECORD_TYPE, data, 8)?;
         self.layout.row_gutter_width = read_u16(data, 0);
         self.layout.column_gutter_height = read_u16(data, 2);
-        self.layout.max_row_outline_level = decode_outline_level(read_u16(data, 4))?;
-        self.layout.max_column_outline_level = decode_outline_level(read_u16(data, 6))?;
+        self.layout.max_row_outline_level = decode_outline_level(read_u16(data, 4), repairs)?;
+        self.layout.max_column_outline_level = decode_outline_level(read_u16(data, 6), repairs)?;
         Ok(())
     }
 
@@ -271,9 +271,15 @@ impl Collector {
     }
 }
 
-fn decode_outline_level(encoded: u16) -> Result<u8> {
+fn decode_outline_level(encoded: u16, repairs: &mut RecordRepairs<'_>) -> Result<u8> {
     match encoded {
         0 => Ok(0),
+        // [MS-XLS] 2.4.134 stores the level plus one, or zero for none; one
+        // names zero levels too, as LibreOffice reads it.
+        1 => {
+            repairs.record(WorksheetDefect::OutlineLevel, 1);
+            Ok(0)
+        },
         2..=8 => Ok(crate::utils::truncate_u16_to_u8(encoded - 1)),
         _ => invalid(
             GUTS_RECORD_TYPE,
@@ -325,10 +331,17 @@ mod tests {
                 .is_err()
         );
 
+        // An outline level of one reads as none; nine and above are refused.
         let mut collector = Collector::new();
         assert!(
             collector
                 .feed(GUTS_RECORD_TYPE, &[0, 0, 0, 0, 1, 0, 0, 0])
+                .is_ok()
+        );
+        let mut collector = Collector::new();
+        assert!(
+            collector
+                .feed(GUTS_RECORD_TYPE, &[0, 0, 0, 0, 9, 0, 0, 0])
                 .is_err()
         );
 
