@@ -314,11 +314,11 @@ fn overlapping_xls_merges_keep_the_first_and_report_the_rest() {
     let mut sheet = Sheet::new("Merged");
     // B2:B3, then B2:D2 over its first cell, then the disjoint B4:E4.
     sheet.merges = vec![range(1, 1, 2, 1), range(1, 1, 1, 3), range(3, 1, 3, 4)];
-    let book = Book {
+    let workbook = Book {
         sheets: vec![sheet],
         ..Book::default()
     };
-    let xls = litchi_xls::writer::book::write(&book)
+    let xls = litchi_xls::writer::book::write(&workbook)
         .unwrap()
         .package
         .to_bytes()
