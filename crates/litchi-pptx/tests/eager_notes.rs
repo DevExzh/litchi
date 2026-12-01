@@ -167,3 +167,27 @@ fn eager_notes_match_source_closure_refusals() {
         assert!(slide.notes().is_err());
     }
 }
+
+/// The notes of a slide whose own XML holds more than 64 KiB of attributes
+/// read: the per-attribute source limit does not bound the attributes of a
+/// whole part.
+#[test]
+fn notes_of_a_slide_with_many_attributes_read() {
+    let mut builder = litchi_pptx::builder::Builder::new().expect("package");
+    let slide = builder
+        .presentation()
+        .expect("presentation")
+        .add_slide()
+        .expect("slide");
+    slide.set_title("Crowded");
+    for index in 0..1500 {
+        slide.add_text_box(&format!("Box {index}"), 10, 20, 30, 40);
+    }
+    slide.set_notes("Crowded note");
+    let bytes = builder.build().expect("package").to_bytes().expect("bytes");
+    let package = Package::from_bytes(&bytes).expect("eager package");
+    let presentation = package.presentation().expect("presentation");
+    let slides = presentation.slides().expect("slides");
+    let notes = slides[0].notes().expect("notes").expect("present");
+    assert!(notes.text().expect("notes text").contains("Crowded note"));
+}

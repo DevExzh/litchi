@@ -60,6 +60,7 @@ pub struct Limits {
     pub max_output_bytes: usize,
     pub max_depth: usize,
     pub max_nodes: usize,
+    /// Attribute bytes of one part, every attribute together.
     pub max_attribute_bytes: usize,
     pub max_text_bytes: usize,
     pub max_total_bytes: usize,
@@ -90,10 +91,10 @@ impl Limits {
             max_output_bytes: min_usize(self.max_output_bytes, part),
             max_depth: min_usize(self.max_depth, source.max_depth()),
             max_nodes: min_usize(self.max_nodes, source.max_events()),
-            max_attribute_bytes: min_usize(
-                self.max_attribute_bytes,
-                source.max_xml_attribute_bytes(),
-            ),
+            // `max_attribute_bytes` bounds every attribute of one part
+            // together, while the source limit bounds each attribute on its
+            // own, so the part size caps it, as it caps the text.
+            max_attribute_bytes: min_usize(self.max_attribute_bytes, part),
             max_text_bytes: min_usize(self.max_text_bytes, part),
             max_total_bytes: min_usize(
                 self.max_total_bytes,
