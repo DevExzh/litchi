@@ -274,17 +274,14 @@ pub(crate) fn write_with_options(
     let mut ole = litchi_cfb::writer::OleWriter::new();
     ole.create_stream_owned(&["Workbook"], stream)
         .map_err(WriteError::Container)?;
-    match litchi_ole_common::property_set::summary_properties::SummaryProperties::from_metadata(
-        &book.properties,
-    ) {
-        Ok(properties) => {
-            if let Ok(Some(streams)) = properties.to_streams() {
-                streams
-                    .write_into(&mut ole)
-                    .map_err(WriteError::Container)?;
-            }
-        },
-        Err(_) => writer.findings.push(Finding::PropertiesNotWritten),
+    let properties =
+        litchi_ole_common::property_set::summary_properties::SummaryProperties::from_metadata(
+            &book.properties,
+        );
+    if let Some(streams) = property_streams(properties.ok().as_ref(), &mut writer.findings) {
+        streams
+            .write_into(&mut ole)
+            .map_err(WriteError::Container)?;
     }
     let mut output = std::io::Cursor::new(Vec::new());
     ole.write_to(&mut output).map_err(WriteError::Container)?;
@@ -296,6 +293,23 @@ pub(crate) fn write_with_options(
         findings: writer.findings,
         summary: writer.summary,
     })
+}
+
+/// The property-set streams of `properties`, or `None` when there is
+/// nothing to write. Properties that cannot be represented (`None`) or whose
+/// streams would not be written as given are left out and recorded as
+/// [`Finding::PropertiesNotWritten`], never dropped silently.
+fn property_streams(
+    properties: Option<&litchi_ole_common::property_set::SummaryProperties>,
+    findings: &mut Vec<Finding>,
+) -> Option<litchi_ole_common::property_set::summary_properties::Streams> {
+    match properties.map(litchi_ole_common::property_set::SummaryProperties::to_streams) {
+        Some(Ok(streams)) => streams,
+        None | Some(Err(_)) => {
+            findings.push(Finding::PropertiesNotWritten);
+            None
+        },
+    }
 }
 
 /// The encoded validations and conditional formats of one sheet.

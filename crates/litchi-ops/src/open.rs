@@ -16,6 +16,7 @@ use std::sync::Arc;
 use litchi_core::FileFormat;
 
 use crate::detect::tail::{NoZipTail, ZipTail};
+use crate::error::UNIFIED_INPUT_SCOPE;
 use crate::error::{Error, Result};
 use crate::{File, OpenOptions};
 
@@ -326,7 +327,7 @@ pub(crate) fn check_input_len(observed: u64, limit: u64) -> Result<()> {
                 resource: litchi_core::Resource::InputBytes,
                 observed,
                 limit,
-                scope: Arc::from("unified open input"),
+                scope: Arc::from(UNIFIED_INPUT_SCOPE),
             })
             .into(),
         );

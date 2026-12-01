@@ -210,6 +210,26 @@ The format is based on [Keep a Changelog], and this project adheres to
   refused as `Error::Refused` with `RefusalKind::UnsupportedContent`
   (`unsupported_capability` through the unified API) instead of a
   malformed-file error.
+- **Breaking:** `litchi_doc::writer::WriteError` and `litchi_ppt::WriteError`
+  have a new `Properties` variant: the fresh DOC and PPT writers report the
+  property-set refusal of `SummaryProperties::to_streams` as
+  `WriteError::Properties(litchi_ole_common::Error)` instead of
+  `WriteError::InvalidData`, so the unified API classifies it as
+  `unsupported_capability` instead of `corrupt_file` (DOC) or
+  `invalid_argument` (PPT).
+- A `limit_exceeded` suggestion names the open option that raises the
+  bound (`OpenOptions::max_input_bytes`, `ooxml_limits`,
+  `ooxml_encryption_limits`, `rtf_options`, `odf_options`,
+  `pages_options`, `ppt_source_limits`, `DocOptions::source_limits`), or
+  `batch::SourceLimits` and `calc::Options` for their bounds; a bound no
+  open option raises, such as the OLE property-set bounds or an OOXML
+  encryption bound already at its ceiling (the password-length bound by
+  default), no longer suggests raising one.
+- An XLS PivotCache field that stores cache items without `fAllAtoms`
+  ([MS-XLS] 2.4.283 requires `catm` to be zero then) is unreadable again
+  (the PivotCache is left out and reported); a field with `fAllAtoms` and
+  no items, as Excel writes calculated fields, and a grouping field that
+  stores only group items still read.
 - XLS workbooks that Excel and LibreOffice open despite deviations now read
   with typed tolerance-report entries instead of being refused: repeated
   comment GUIDs and object ids, a 256th `COLINFO`, a late `DXF`, a stray
@@ -357,6 +377,9 @@ The format is based on [Keep a Changelog], and this project adheres to
   document's title, author and other summary properties empty, recorded as
   `StreamDefect::ByteSwappedFormatIdentifier` in the DOC, XLS and PPT
   tolerance reports; a rewrite stores the FMTID little-endian.
+- The XLS workbook writer records `Finding::PropertiesNotWritten` when the
+  document properties convert but their property-set streams cannot be
+  written, instead of leaving them out silently.
 - PPT: a group member whose shape atom leaves its child flag unset is read
   as the member it is, recorded as `ShapeDefect::MemberWithoutChildFlag`; the
   external-object list reads past a media record that is neither a media nor

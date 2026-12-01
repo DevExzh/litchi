@@ -218,7 +218,7 @@ fn unrewritable_property_sets_refuse_with_a_user_facing_code() {
                     if state == "signed" && route.ends_with("batch") {
                         assert_signed_refusal(error, &what);
                     } else {
-                        assert_eq!(error.code(), Code::CorruptFile, "{what}: {error}");
+                        assert_eq!(error.code(), Code::UnsupportedCapability, "{what}: {error}");
                         assert_eq!(error.format(), Some(format), "{what}");
                     }
                 });
@@ -231,7 +231,7 @@ fn unrewritable_property_sets_refuse_with_a_user_facing_code() {
                 .unwrap_err();
             assert_eq!(
                 error.code(),
-                Code::CorruptFile,
+                Code::UnsupportedCapability,
                 "{format:?}, {state}: {error}"
             );
             assert_eq!(file.to_bytes().unwrap(), original, "{format:?}, {state}");

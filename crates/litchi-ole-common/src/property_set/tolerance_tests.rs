@@ -1737,3 +1737,75 @@ fn byte_swapped_format_identifiers_are_repaired_only_when_unambiguous() {
     assert!(stream.tolerance_report().is_clean());
     assert!(stream.section(swap(custom)).is_some());
 }
+
+/// An element-only edit (no `CONTENTS` change) re-serializes the source
+/// `CONTENTS`, so it is refused typed when that stream would not read back
+/// as written (an opaque PID 0) or was read with content-changing repairs,
+/// and the source stays unchanged.
+#[test]
+fn the_non_simple_editor_refuses_element_only_edits_of_unwritable_contents() {
+    let custom = Guid::from_bytes([0x11; 16]);
+    let opaque = non_simple_snapshot(&one_section_stream(
+        custom,
+        &[
+            codepage_property(1252),
+            (0, vec![0, 0]),
+            (2, typed(VT_I4, &u32le(1))),
+        ],
+    ));
+    let mut edit = opaque.edit();
+    edit.set_stream(&["Extra"], b"payload".to_vec()).unwrap();
+    let refused = edit.commit().err().unwrap();
+    assert!(is_content_refusal(&refused), "{refused:?}");
+    assert!(refused.to_string().contains("read back"), "{refused}");
+    // The no-op commit still publishes the exact source.
+    let noop = opaque.edit().commit().unwrap();
+    assert_eq!(noop.package().source_shared(), opaque.source_shared());
+
+    let mut overrun = typed(VT_LPSTR, &u32le(u32::MAX));
+    overrun.extend_from_slice(b"xx\0\0");
+    let lossy = non_simple_snapshot(&one_section_stream(
+        custom,
+        &[
+            codepage_property(1252),
+            (2, typed(VT_I4, &u32le(1))),
+            (3, overrun),
+        ],
+    ));
+    let mut edit = lossy.edit();
+    edit.set_stream(&["Extra"], b"payload".to_vec()).unwrap();
+    let refused = edit.commit().err().unwrap();
+    assert!(is_content_refusal(&refused), "{refused:?}");
+    assert!(
+        refused.to_string().contains("content-changing repairs"),
+        "{refused}"
+    );
+}
+
+/// `replace_contents` on a source whose `CONTENTS` was read with
+/// content-changing repairs is refused typed at commit, even with a clean
+/// candidate.
+#[test]
+fn the_non_simple_editor_refuses_replacing_lossy_contents() {
+    let custom = Guid::from_bytes([0x11; 16]);
+    let mut overrun = typed(VT_LPSTR, &u32le(u32::MAX));
+    overrun.extend_from_slice(b"xx\0\0");
+    let lossy = non_simple_snapshot(&one_section_stream(
+        custom,
+        &[
+            codepage_property(1252),
+            (2, typed(VT_I4, &u32le(1))),
+            (3, overrun),
+        ],
+    ));
+    let mut candidate = lossy.contents().unwrap();
+    candidate.sections[0].remove(3);
+    let mut edit = lossy.edit();
+    edit.replace_contents(candidate).unwrap();
+    let refused = edit.commit().err().unwrap();
+    assert!(is_content_refusal(&refused), "{refused:?}");
+    assert!(
+        refused.to_string().contains("content-changing repairs"),
+        "{refused}"
+    );
+}
