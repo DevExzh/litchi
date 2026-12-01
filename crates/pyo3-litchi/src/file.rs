@@ -1415,10 +1415,10 @@ impl File {
         exc_type: Option<Bound<'_, PyAny>>,
         exc_value: Option<Bound<'_, PyAny>>,
         traceback: Option<Bound<'_, PyAny>>,
-    ) -> bool {
+    ) {
+        // Returns None: the exception, if any, propagates.
         let _ = (exc_type, exc_value, traceback);
         self.close(py);
-        false
     }
 
     fn __repr__(&self) -> String {

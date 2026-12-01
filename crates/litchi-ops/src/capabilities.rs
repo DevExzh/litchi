@@ -509,12 +509,23 @@ const IWORK_STRUCTURE: Refusal = Refusal {
     reason: "the iWork leaf has no such structural transaction yet",
 };
 
+/// The follow-up of a read-only Word document. The capability report is
+/// data every front end shows, so the follow-ups name no API: each language
+/// has its own `export` and `convert_to`, and the command line `convert`.
+const CONVERT_TO_DOCX: &str = "convert the document to DOCX and edit the copy";
+/// The follow-up of a read-only Excel workbook.
+#[cfg(feature = "xls")]
+const CONVERT_TO_XLSX: &str = "convert the workbook to XLSX and edit the copy";
+/// The follow-up of a read-only `PowerPoint` 95 presentation.
+#[cfg(feature = "ppt")]
+const CONVERT_TO_PPTX: &str = "convert the presentation to PPTX and edit the copy";
+
 /// The refusal of the node reads, edits and re-serializing exports of a
 /// read-only `PowerPoint` 95 presentation.
 #[cfg(feature = "ppt")]
 const POWERPOINT_95: Refusal = Refusal {
     code: Code::UnsupportedCapability,
-    follow_up: "convert the presentation to PPTX (File::convert_to) and edit that",
+    follow_up: CONVERT_TO_PPTX,
     reason: "a PowerPoint 95 presentation is read-only: its text, Markdown, metadata, presentation view and text view are read, and an unedited save writes its exact bytes",
 };
 
@@ -522,7 +533,7 @@ const POWERPOINT_95: Refusal = Refusal {
 /// on validation, for a Word-family file stored without a compound file.
 const FLAT_FILE: Refusal = Refusal {
     code: Code::UnsupportedCapability,
-    follow_up: "File::export or File::convert_to(FileFormat::Docx)",
+    follow_up: CONVERT_TO_DOCX,
     reason: "a Word-family file stored without a compound file is read-only and has no package structure",
 };
 
@@ -1506,7 +1517,7 @@ fn read_only(file: &File) -> Option<Refusal> {
             .word_version()
             .map(|version| {
                 refusal(
-                    "File::export or File::convert_to(FileFormat::Docx)",
+                    CONVERT_TO_DOCX,
                     match version {
                         litchi_doc::word6::Version::Word2 => {
                             "Word for Windows 2.0 documents are read-only"
@@ -1522,7 +1533,7 @@ fn read_only(file: &File) -> Option<Refusal> {
             })
             .or_else(|| match handle.legacy_version()? {
                 litchi_doc::LegacyVersion::Write(_) => Some(refusal(
-                    "File::export or File::convert_to(FileFormat::Docx)",
+                    CONVERT_TO_DOCX,
                     "Word for DOS documents are read-only",
                 )),
                 _ => None,
@@ -1530,7 +1541,7 @@ fn read_only(file: &File) -> Option<Refusal> {
         #[cfg(feature = "xls")]
         File::Xls(handle) => handle.legacy_version().map(|version| {
             refusal(
-                "File::export or File::convert_to(FileFormat::Xlsx)",
+                CONVERT_TO_XLSX,
                 match version {
                     litchi_xls::records::BiffVersion::Biff4 => {
                         "Excel 4.0 worksheets are read-only; they export to XLSX or XLSB only"
@@ -1565,9 +1576,7 @@ fn signature_removal(file: &File) -> Option<Refusal> {
             #[cfg(feature = "ppt")]
             File::Ppt(handle) => (
                 handle.signature(),
-                handle
-                    .powerpoint95()
-                    .map(|_| "File::export or File::convert_to(FileFormat::Pptx)"),
+                handle.powerpoint95().map(|_| CONVERT_TO_PPTX),
             ),
             _ => return None,
         };

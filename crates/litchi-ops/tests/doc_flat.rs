@@ -49,6 +49,11 @@ fn assert_read_only(error: &litchi_ops::Error) {
         error.suggestion().is_some_and(|text| text.contains("DOCX")),
         "{error:?}"
     );
+    assert_eq!(
+        error.remedy(),
+        Some(litchi_ops::error::Remedy::Convert(FileFormat::Docx)),
+        "{error}"
+    );
 }
 
 #[test]

@@ -22,7 +22,8 @@ impl From<atomic::Error> for Publish {
 struct SnapshotSink {
     bytes: Vec<u8>,
     maximum: usize,
-    exceeded: bool,
+    /// The size the snapshot reached when it passed `maximum`.
+    exceeded: Option<usize>,
     budget: Option<Budget>,
     budget_error: Option<ResourceLimit>,
 }
@@ -30,7 +31,7 @@ struct SnapshotSink {
 impl Write for SnapshotSink {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         if bytes.len() > self.maximum.saturating_sub(self.bytes.len()) {
-            self.exceeded = true;
+            self.exceeded = Some(self.bytes.len().saturating_add(bytes.len()));
             return Err(io::Error::other("conversion input limit exceeded"));
         }
         let amount = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
@@ -54,7 +55,7 @@ fn snapshot_bytes(file: &File, options: &Options) -> Result<Vec<u8>> {
     let mut sink = SnapshotSink {
         bytes: Vec::new(),
         maximum,
-        exceeded: false,
+        exceeded: None,
         budget: options.budget.clone(),
         budget_error: None,
     };
@@ -67,9 +68,14 @@ fn snapshot_bytes(file: &File, options: &Options) -> Result<Vec<u8>> {
     };
     match result {
         Ok(_) => Ok(sink.bytes),
-        Err(_error) if sink.exceeded => Err(Error::new(
-            Code::LimitExceeded,
-            "conversion input limit exceeded while serializing the edited snapshot",
+        // The snapshot is the conversion's input, so its bound is
+        // `Limits::max_input_bytes`, as for a file converted from its path.
+        Err(_error) if let Some(observed) = sink.exceeded => Err(Error::from_conversion(
+            litchi_convert::Error::LimitExceeded {
+                limit: litchi_convert::LimitKind::InputBytes,
+                observed: u64::try_from(observed).unwrap_or(u64::MAX),
+                maximum: options.limits.max_input_bytes,
+            },
         )),
         Err(_error) if sink.budget_error.is_some() => Err(Error::from_conversion(
             litchi_convert::Error::Budget(sink.budget_error.take().expect("budget error")),
@@ -246,6 +252,30 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_past_max_input_bytes_reports_the_conversion_bound() {
+        let file = crate::create(FileFormat::Docx).unwrap();
+        let options = Options::new().limits(Limits::new().max_input_bytes(16));
+        let error = file.convert_to_with(FileFormat::Doc, &options).unwrap_err();
+        assert_eq!(error.code(), Code::LimitExceeded, "{error:?}");
+        assert_eq!(
+            error.remedy(),
+            Some(crate::error::Remedy::RaiseLimit),
+            "{error:?}"
+        );
+        assert!(
+            matches!(
+                error.leaf(),
+                crate::error::Source::Conversion(litchi_convert::Error::LimitExceeded {
+                    limit: litchi_convert::LimitKind::InputBytes,
+                    maximum: 16,
+                    ..
+                })
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
     fn export_destination_extension_is_checked() {
         let file = crate::create(FileFormat::Docx).unwrap();
         let error = file.export("converted.txt").unwrap_err();
@@ -261,7 +291,7 @@ mod tests {
         let mut sink = SnapshotSink {
             bytes: Vec::new(),
             maximum: usize::MAX,
-            exceeded: false,
+            exceeded: None,
             budget: Some(budget.clone()),
             budget_error: None,
         };
@@ -279,7 +309,7 @@ mod tests {
         let mut sink = SnapshotSink {
             bytes: Vec::new(),
             maximum: usize::MAX,
-            exceeded: false,
+            exceeded: None,
             budget: Some(zero.clone()),
             budget_error: None,
         };

@@ -15,12 +15,14 @@
 //!   "code": code, "suggestion": ...}`, plus `item` and `property` when the
 //!   error names them.
 
+use std::borrow::Cow;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::cell::RefCell;
 
 use litchi_ops::batch::{Applied, BatchItem, ItemResult};
+use litchi_ops::error::Remedy;
 use litchi_ops::node::{Node, SerializeError, View, ViewOptions};
 use litchi_ops::{Code, Error, Result};
 use serde::Serialize;
@@ -217,8 +219,25 @@ pub(crate) fn error(error: &Error, json: bool) {
     if let Some(property) = error.property_wire() {
         let _ = writeln!(stderr, "  property: {property}");
     }
-    if let Some(suggestion) = error.suggestion() {
+    if let Some(suggestion) = suggestion(error) {
         let _ = writeln!(stderr, "  suggestion: {suggestion}");
+    }
+}
+
+/// The error's suggestion in the command line's terms: a read-only
+/// document's conversion is `litchi convert`, where the library names its
+/// Rust methods.
+fn suggestion(error: &Error) -> Option<Cow<'_, str>> {
+    match error.remedy() {
+        Some(Remedy::Convert(target)) => {
+            let name = format!("{target:?}");
+            Some(Cow::Owned(format!(
+                "convert it with `litchi convert INPUT OUTPUT.{}` and edit the {} copy",
+                name.to_ascii_lowercase(),
+                name.to_ascii_uppercase(),
+            )))
+        },
+        _ => error.suggestion().map(Cow::Borrowed),
     }
 }
 
@@ -238,7 +257,7 @@ pub(crate) fn warnings(warnings: &[Error]) {
         if let Some(property) = warning.property_wire() {
             let _ = writeln!(stderr, "  property: {property}");
         }
-        if let Some(suggestion) = warning.suggestion() {
+        if let Some(suggestion) = suggestion(warning) {
             let _ = writeln!(stderr, "  suggestion: {suggestion}");
         }
     }
@@ -250,7 +269,7 @@ struct ErrorJson<'a> {
     error: &'a str,
     code: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    suggestion: Option<&'a str>,
+    suggestion: Option<Cow<'a, str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     item: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -266,7 +285,7 @@ impl<'a> ErrorJson<'a> {
         Self {
             error: error.message(),
             code: error.code().as_str(),
-            suggestion: error.suggestion(),
+            suggestion: suggestion(error),
             item: error.item(),
             property: error.property_wire(),
             warnings: error.warnings().iter().map(ErrorJson::of).collect(),
@@ -293,7 +312,7 @@ pub(crate) struct ItemJson<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    suggestion: Option<&'a str>,
+    suggestion: Option<Cow<'a, str>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     property: Option<&'a str>,
     /// The failed input item, echoed so a caller can inspect and retry it.
@@ -338,7 +357,7 @@ impl<'a> ItemJson<'a> {
             matched: None,
             error: Some(error.message()),
             code: Some(error.code().as_str()),
-            suggestion: error.suggestion(),
+            suggestion: suggestion(error),
             property: error.property_wire(),
             item,
             warnings: error.warnings().iter().map(ErrorJson::of).collect(),

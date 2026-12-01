@@ -875,7 +875,7 @@ impl Ppt {
             format!("{operation} a {version} presentation is not supported; it is read-only"),
         )
         .with_format(FileFormat::Ppt)
-        .with_suggestion("convert the presentation to PPTX (`File::convert_to`) and edit that")
+        .with_conversion_remedy(FileFormat::Pptx)
     }
 
     /// Removing the signature of a `PowerPoint` 95 presentation would

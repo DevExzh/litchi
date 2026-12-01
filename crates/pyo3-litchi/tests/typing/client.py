@@ -40,8 +40,25 @@ def build() -> Tuple[File, Path]:
     return added
 
 
+def text_of(data: bytes) -> str:
+    # The context managers never suppress an exception (``__exit__``
+    # returns None), so a return inside the block ends every path.
+    with litchi_py.open_bytes(data) as file:
+        return file.text()
+
+
+def paragraph_added(document: File) -> Commit[None]:
+    # Names bound inside the block stay bound after it.
+    with document.edit() as edit:
+        edit.add("/body", ElementKind.Paragraph, {"text": "Staged"})
+    commit = edit.commit()
+    return commit
+
+
 def main() -> None:
     document, path = build()
+    assert text_of(document.to_bytes()).startswith("Hello")
+    assert_type(paragraph_added(document), Commit[None])
     node = document.get(path, depth=1)
     assert_type(node, NodeView)
     assert node["type"] == "paragraph" and node.get("text") == "Hello"

@@ -44,6 +44,18 @@ DEFAULT_CODES: Dict[str, ErrorCode] = {
 }
 
 
+#: Python suggestions of an edit of a read-only legacy file.
+CONVERT_TO_DOCX = (
+    "convert the document to DOCX with File.export or File.convert_to(FileFormat.Docx) and edit the copy"
+)
+CONVERT_TO_XLSX = (
+    "convert the workbook to XLSX with File.export or File.convert_to(FileFormat.Xlsx) and edit the copy"
+)
+CONVERT_TO_PPTX = (
+    "convert the presentation to PPTX with File.export or File.convert_to(FileFormat.Pptx) and edit the copy"
+)
+
+
 def family(name: str) -> Type[LitchiError]:
     """The exception class ``litchi_py`` exports as ``name``."""
     cls: object = getattr(L, name)
@@ -248,7 +260,7 @@ class RaisedErrorTests(unittest.TestCase):
             self.assertIs(type(error), L.UnsupportedError)
             self.assertIs(error.code, ErrorCode.UnsupportedCapability)
             self.assertIn("read-only", error.message)
-            self.assertIn("DOCX", error.suggestion or "")
+            self.assertEqual(error.suggestion, CONVERT_TO_DOCX)
         else:
             raise AssertionError("editing a Word 6.0 document did not raise")
         # The untouched source still saves byte for byte.
@@ -266,10 +278,82 @@ class RaisedErrorTests(unittest.TestCase):
             self.assertIs(error.code, ErrorCode.UnsupportedCapability)
             self.assertIn("Word for Windows 2.0", error.message)
             self.assertIn("read-only", error.message)
-            self.assertIn("DOCX", error.suggestion or "")
+            self.assertEqual(error.suggestion, CONVERT_TO_DOCX)
         else:
             raise AssertionError("editing a Word 2.0 document did not raise")
         self.assertEqual(file.to_bytes(), read_fixture("govdocs1/doc/883207.doc"))
+
+    def test_read_only_refusals_name_the_python_conversion(self) -> None:
+        cases: Tuple[Tuple[str, str, str], ...] = (
+            ("govdocs1/xls/107188.xls", "/Sheet1/A1", CONVERT_TO_XLSX),
+            ("govdocs1/xls/600796.xls", "/Sheet1/A1", CONVERT_TO_XLSX),
+            ("govdocs1/ppt/312138.ppt", "/slide[1]", CONVERT_TO_PPTX),
+        )
+        for relative, path, suggestion in cases:
+            with self.subTest(fixture=relative):
+                file = L.open(fixture(relative))
+                try:
+                    file.set(path, {"text": "changed"})
+                except LitchiError as error:
+                    self.assertIs(error.code, ErrorCode.UnsupportedCapability)
+                    self.assertIn("read-only", error.message)
+                    self.assertEqual(error.suggestion, suggestion)
+                else:
+                    raise AssertionError(f"editing {relative} did not raise")
+
+    def test_conversion_suggestions_name_python_api(self) -> None:
+        # Every name the suggestion uses exists in litchi_py.
+        for suggestion in (CONVERT_TO_DOCX, CONVERT_TO_XLSX, CONVERT_TO_PPTX):
+            self.assertNotIn("::", suggestion)
+        self.assertTrue(callable(L.File.export) and callable(L.File.convert_to))
+        for member in ("Docx", "Xlsx", "Pptx"):
+            self.assertIsInstance(getattr(L.FileFormat, member), L.FileFormat)
+
+    def test_a_fixed_limit_keeps_its_suggestion(self) -> None:
+        # The 64 KiB bound of an RTF information text is fixed in the
+        # reader: no option raises it, so its advice reaches Python.
+        file = L.open(fixture("rtf/testUnicode.rtf"))
+        try:
+            file.set("/metadata", {"title": "x" * (64 * 1024 + 1)})
+        except LitchiError as error:
+            self.assertIs(error.code, ErrorCode.LimitExceeded)
+            self.assertEqual(
+                error.suggestion,
+                "shorten the value to at most 64 KiB, the most an RTF reader decodes as one text run",
+            )
+        else:
+            raise AssertionError("a 64 KiB title did not raise")
+
+    def test_a_limit_only_a_rust_option_raises_has_no_suggestion(self) -> None:
+        # Rust raises the batch item bound with `batch::SourceLimits`, which
+        # litchi_py does not take: its default stands, so there is no advice.
+        file = L.create(L.FileFormat.Docx)
+        items = ",".join(['{"command":"get","path":"/"}'] * 100_001)
+        try:
+            file.batch(f"[{items}]")
+        except LitchiError as error:
+            self.assertIs(error.code, ErrorCode.LimitExceeded)
+            self.assertIsNone(error.suggestion)
+        else:
+            raise AssertionError("a batch past the item bound did not raise")
+
+    def test_a_conversion_limit_names_its_keyword(self) -> None:
+        file = L.open(fixture("ooxml/docx/Hyperlink.docx"))
+        for keyword, suggestion in (
+            ("max_output_bytes", "raise max_output_bytes if the output size is acceptable"),
+            ("max_input_bytes", "raise max_input_bytes if the input is trusted"),
+        ):
+            with self.subTest(keyword=keyword):
+                try:
+                    if keyword == "max_output_bytes":
+                        file.convert_to(L.FileFormat.Doc, max_output_bytes=16)
+                    else:
+                        file.convert_to(L.FileFormat.Doc, max_input_bytes=16)
+                except LitchiError as error:
+                    self.assertIs(error.code, ErrorCode.LimitExceeded)
+                    self.assertEqual(error.suggestion, suggestion)
+                else:
+                    raise AssertionError(f"{keyword}=16 did not raise")
 
     def test_encrypted_document(self) -> None:
         error = raised(L.Document, fixture("ole/doc/PasswordProtected.doc"))

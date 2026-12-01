@@ -18,6 +18,9 @@ The format is based on [Keep a Changelog], and this project adheres to
   number special character shows nothing.
 - `litchi_doc::Document::text_boxes_at` returns the text boxes a floating
   anchor shows, including those inside an anchored group.
+- `litchi_ops::error::Remedy`, returned by `Error::remedy`, gives the
+  recovery an error's suggestion describes as data: a conversion of a
+  read-only document, or whether an option raises an exceeded bound.
 - `litchi_xls::Error::ReaderLimit` reports a workbook that holds more of
   something than a fixed reader bound (external sheets and cached cells,
   scenario, table-feature and defined-name continuation bytes, PivotTable
@@ -375,6 +378,21 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Python and command-line suggestions name their own API. An edit of a
+  read-only legacy DOC, XLS or PPT file suggests
+  `File.export or File.convert_to(FileFormat.Docx)` (or `Xlsx`, `Pptx`) in
+  Python and `litchi convert INPUT OUTPUT.docx` on the command line instead
+  of the Rust methods; the capability report's follow-up for those files
+  names no API.
+- Python keeps the suggestion of a `limit_exceeded` error whose bound is
+  fixed, such as an XLS reader bound ("save a copy of the workbook with
+  fewer of them"), and names `max_input_bytes` or `max_output_bytes` for a
+  conversion bound of `File.convert_to` and `File.export`; only a bound that
+  a Rust-only option raises still has no suggestion. A conversion whose
+  snapshot exceeds `max_input_bytes` reports the conversion input bound.
+- Python: `File.__exit__` and `Edit.__exit__` return None and are typed
+  `-> None`, so a `return` inside `with litchi_py.open(...)` type-checks
+  under mypy and pyright.
 - OLE property sets: a `SummaryInformation`, `DocumentSummaryInformation`
   or user-defined section whose FMTID is stored byte-swapped, as Macintosh
   Word 6 writes it, is read as the standard section instead of being

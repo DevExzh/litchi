@@ -13,7 +13,7 @@ use litchi_core::{ExecutionError, FileFormat, Resource, ResourceLimit, SourceVer
 use super::PASSWORD_SUGGESTION;
 #[cfg(feature = "xlsx")]
 use super::classify_xlsx_join_source;
-use super::{Code, Error, LIMIT_SUGGESTION, SIGNED_SUGGESTION, Source};
+use super::{Code, Error, LIMIT_SUGGESTION, Remedy, SIGNED_SUGGESTION, Source};
 #[cfg(feature = "rtf")]
 use super::{RTF_FIXED_LIMIT_SUGGESTION, RTF_HSV_LIMIT_SUGGESTION, RTF_INFO_TEXT_SUGGESTION};
 
@@ -887,6 +887,14 @@ fn row_resource_limits_are_limit_exceeded() {
         assert_eq!(error.code(), Code::LimitExceeded, "{error:?}");
         assert_eq!(error.suggestion(), Some(suggestion), "{error:?}");
         assert!(std::error::Error::source(&error).is_some());
+        // A suggestion that raises an option says so first; every other
+        // bound is fixed.
+        let remedy = if suggestion.starts_with("raise ") {
+            Remedy::RaiseLimit
+        } else {
+            Remedy::FixedLimit
+        };
+        assert_eq!(error.remedy(), Some(remedy), "{error:?}");
     };
     let check = |error: Error| check_with(error, LIMIT_SUGGESTION);
     check(litchi_core::Error::ResourceLimit(resource_limit()).into());
@@ -1027,6 +1035,11 @@ fn row_resource_limits_are_limit_exceeded() {
         assert_eq!(
             reader_limit.suggestion(),
             Some(super::READER_LIMIT_SUGGESTION),
+            "{reader_limit:?}"
+        );
+        assert_eq!(
+            reader_limit.remedy(),
+            Some(Remedy::FixedLimit),
             "{reader_limit:?}"
         );
         check(

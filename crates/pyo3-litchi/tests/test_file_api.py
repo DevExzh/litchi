@@ -959,7 +959,9 @@ class LifecycleTests(ErrorAssertions):
             with file:
                 raise KeyError("inside")
         self.assertTrue(file.closed)
-        self.assertIs(file.__exit__(None, None, None), False)
+        # It never suppresses: the runtime returns None, as the stub says.
+        exit_: Callable[[None, None, None], object] = getattr(file, "__exit__")
+        self.assertIsNone(exit_(None, None, None))
 
     def test_reads_after_close(self) -> None:
         file = open_fixture(SIMPLE)
