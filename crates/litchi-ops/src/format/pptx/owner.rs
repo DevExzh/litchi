@@ -7,7 +7,6 @@
 use litchi_core::{Metadata, Position};
 use litchi_pptx::master_layout::SlideLayoutKind;
 use litchi_pptx::presentation::{modern_comments, related};
-use litchi_pptx::shape::Shape;
 use litchi_pptx::shape::owned::Scene;
 
 use super::{Pptx, PptxOwner};
@@ -647,22 +646,18 @@ impl Pptx {
     }
 }
 
+/// The scene of a slide, master or layout, refused when its shape XML
+/// needed a repair. A graphic frame of an unmodeled kind (such as a
+/// `com:legacyDrawing` compatibility frame), an `mc:AlternateContent` shape
+/// or an unknown shape element stays in the scene as an opaque shape: it
+/// has no node of its own, the views pass over it as they pass over the
+/// other graphic frames they do not describe, and edits elsewhere on the
+/// slide keep its XML.
 fn strict_scene(scene: Scene) -> Result<Scene> {
     if !scene.tolerance_report().is_clean() {
         Err(Error::from(pptx::Error::Invalid(
             "slide scene requires strict shape XML".into(),
         )))
-    } else if scene.views().any(|shape| {
-        matches!(
-            shape,
-            Shape::Frame(_) | Shape::Content(_) | Shape::Unknown(_)
-        )
-    }) {
-        Err(Error::new(
-            crate::error::Code::UnsupportedCapability,
-            "slide scene contains a shape kind without a unified projection",
-        )
-        .with_format(litchi_core::FileFormat::Pptx))
     } else {
         Ok(scene)
     }

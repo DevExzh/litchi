@@ -235,6 +235,126 @@ mod tests {
         ));
     }
 
+    /// A one-slide PPT whose text box carries a Fade `AnimationInfoAtom`.
+    fn animated_ppt() -> Vec<u8> {
+        let mut shape = litchi_pptx::authoring::Shape::new(
+            7,
+            litchi_pptx::authoring::ShapeKind::Shape { text_box: true },
+        );
+        shape.xfrm = Some(litchi_pptx::authoring::Xfrm {
+            cx: 2_000_000,
+            cy: 800_000,
+            ..litchi_pptx::authoring::Xfrm::default()
+        });
+        shape.text = Some(litchi_pptx::authoring::TextBody::plain("Animated"));
+        let mut timing = litchi_pptx::animations::Sequence::new();
+        timing.add(litchi_pptx::animations::EffectInstance::new(
+            7,
+            litchi_pptx::animations::Effect::Fade,
+        ));
+        let mut deck = litchi_pptx::authoring::Deck {
+            width: 9_144_000,
+            height: 6_858_000,
+            ..litchi_pptx::authoring::Deck::default()
+        };
+        let mut slide = litchi_pptx::authoring::Slide::new(vec![shape]);
+        slide.timing = Some(timing);
+        deck.slides.push(slide);
+        let source = litchi_pptx::authoring::write(&deck).unwrap();
+        pptx_to_ppt(&source, &Options::new())
+            .unwrap()
+            .output
+            .to_bytes()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_group_converts_to_ppt_in_place() {
+        use litchi_pptx::authoring::{Shape, ShapeKind, TextBody, Xfrm};
+        let mut member = Shape::new(8, ShapeKind::Shape { text_box: true });
+        member.xfrm = Some(Xfrm {
+            cx: 1_270_000,
+            cy: 635_000,
+            ..Xfrm::default()
+        });
+        member.text = Some(TextBody::plain("Member"));
+        let mut group = Shape::new(
+            7,
+            ShapeKind::Group {
+                children: vec![member],
+                child: (0, 0, 2_540_000, 1_270_000),
+            },
+        );
+        // 1in by 0.5in from the slide's top-left, 2in by 1in.
+        group.xfrm = Some(Xfrm {
+            x: 914_400,
+            y: 457_200,
+            cx: 1_828_800,
+            cy: 914_400,
+            ..Xfrm::default()
+        });
+        let mut deck = litchi_pptx::authoring::Deck {
+            width: 9_144_000,
+            height: 6_858_000,
+            ..litchi_pptx::authoring::Deck::default()
+        };
+        deck.slides
+            .push(litchi_pptx::authoring::Slide::new(vec![group]));
+        let source = litchi_pptx::authoring::write(&deck).unwrap();
+        let converted = pptx_to_ppt(&source, &Options::new()).unwrap();
+        let presentation = converted.output.presentation().unwrap();
+        let slides = presentation.slides().unwrap();
+        let shapes = slides[0].shapes().unwrap();
+        let litchi_ppt::shapes::ShapeEnum::Group(group) = &shapes[0] else {
+            panic!("expected a group");
+        };
+        // Master units, 576 per inch.
+        assert_eq!(
+            (group.left(), group.top(), group.width(), group.height()),
+            (576, 288, 1152, 576)
+        );
+        assert_eq!(group.children().len(), 1);
+    }
+
+    #[test]
+    fn an_animation_record_that_does_not_decode_is_a_finding() {
+        // Diamond with direction 0x02, which MS-PPT 2.8.2 does not allow and
+        // the legacy reader refuses: the slide converts with its text, and
+        // its animations are dropped as unreadable.
+        let mut bytes = animated_ppt();
+        let header = [0x01, 0x00, 0xF1, 0x0F, 0x1C, 0x00, 0x00, 0x00];
+        let at = bytes
+            .windows(header.len())
+            .position(|window| window == header)
+            .expect("AnimationInfoAtom header")
+            + header.len();
+        bytes[at + 21] = 0x11;
+        bytes[at + 22] = 0x02;
+        let source = litchi_ppt::Package::from_bytes_with_options(
+            &bytes,
+            ppt_open_options(&Options::new()).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            source.presentation().unwrap().slides().unwrap()[0]
+                .animations()
+                .is_err()
+        );
+        let converted = ppt_to_pptx(&source, &Options::new()).unwrap();
+        assert!(converted.report.findings().iter().any(|finding| {
+            finding.category == crate::report::Category::Animations
+                && finding.reason == crate::report::Reason::UnreadableSource
+        }));
+        let slide = converted
+            .output
+            .presentation()
+            .unwrap()
+            .slide(0)
+            .unwrap()
+            .unwrap();
+        assert!(slide.text().unwrap().contains("Animated"));
+    }
+
     #[test]
     fn fade_animation_round_trips_through_the_legacy_leaf_writer() {
         let mut shape = litchi_pptx::authoring::Shape::new(

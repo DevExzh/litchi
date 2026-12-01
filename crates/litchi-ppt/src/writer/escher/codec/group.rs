@@ -100,6 +100,8 @@ fn build_group_shape_header(group: &GroupShape, role: GroupRole) -> Result<Vec<u
     container.add_data(&shape.build()?);
 
     if let Some(anchor_data) = group.anchor {
+        // A 16-byte ClientAnchor is left, top, right, bottom like a
+        // ChildAnchor, as `PowerPoint` writes it.
         let anchor_kind = match role {
             GroupRole::Patriarch | GroupRole::RootMember => record_type::CLIENT_ANCHOR,
             GroupRole::NestedMember => record_type::CHILD_ANCHOR,

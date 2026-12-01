@@ -126,7 +126,8 @@ pub(super) fn bounds(shape: &Node) -> Option<Bounds> {
                         anchor[index + 3],
                     ])
                 };
-                Some(Bounds::from_edges(at(4), at(0), at(8), at(12)))
+                // Left first, as `PowerPoint` writes the 16-byte form.
+                Some(Bounds::from_edges(at(0), at(4), at(8), at(12)))
             },
             _ => None,
         };

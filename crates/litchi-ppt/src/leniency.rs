@@ -426,6 +426,12 @@ pub enum ShapeDefect {
     /// Producers write small negative margins, which LibreOffice still
     /// renders as written. The context is the property identifier.
     OutOfRangeTextMargin,
+    /// A group member's shape atom left its `fChild` flag unset
+    /// ([MS-ODRAW] 2.2.40 `OfficeArtFSP`), as `PowerPoint` writes for a group
+    /// nested in a group. The container nesting decides membership, as
+    /// LibreOffice and POI decide it, so the shape is read as the member it
+    /// is. The context is the shape's raw flags.
+    MemberWithoutChildFlag,
 }
 
 impl ShapeDefect {
@@ -450,6 +456,9 @@ impl ShapeDefect {
             },
             Self::OutOfRangeTextMargin => {
                 "treated a text margin outside the MS-ODRAW range as absent so its default applies"
+            },
+            Self::MemberWithoutChildFlag => {
+                "read a group member whose shape atom does not set the child flag as a member"
             },
         }
     }
@@ -737,6 +746,83 @@ impl RecordFramingDefect {
     }
 }
 
+/// A defect of the external-object list (`ExObjListContainer`, [MS-PPT]
+/// 2.10.1) the reader repairs the way LibreOffice repairs it: one object's
+/// unreadable part is passed over and the rest of the list still reads.
+///
+/// These repairs are found when the list is read, so they are listed by
+/// [`crate::Presentation::collect_tolerance_report`]. The context is
+/// documented per variant. Every repair is applied under every
+/// [`Leniency`] variant. Edits of the list still refuse these records,
+/// since a rewrite cannot carry what the reader did not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ExternalObjectDefect {
+    /// An `ExVideoContainer`, `ExMIDIAudioContainer` or
+    /// `ExWAVAudioLinkContainer` held a record other than its media atom
+    /// and its optional path atom, such as the Macintosh file alias older
+    /// Macintosh `PowerPoint` versions write beside, or instead of, the
+    /// path. The record is passed over, as LibreOffice passes it over when
+    /// it looks for the path. The context is `(object ID << 16) | record
+    /// type`, the object ID cut to 16 bits.
+    UnknownMediaChild,
+    /// An embedded or linked OLE object names a persist ID the persist
+    /// directory does not hold. The object's definition still reads; its
+    /// storage reads as absent. The context is the object ID; the location's
+    /// [`DefectLocation::persist_id`] is the missing persist ID.
+    MissingObjectStorage,
+    /// A `PowerPoint` 9 hyperlink extension (`ExHyperlink9Container`)
+    /// names a hyperlink the external-object list does not define; the
+    /// extension is passed over. The context is the hyperlink ID it names.
+    UnknownHyperlinkExtension,
+}
+
+impl ExternalObjectDefect {
+    /// A short, stable description of what the repair did.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::UnknownMediaChild => {
+                "passed over a record of an external media object that is neither its media nor its path atom"
+            },
+            Self::MissingObjectStorage => {
+                "kept an OLE object whose persist ID has no storage, its storage read as absent"
+            },
+            Self::UnknownHyperlinkExtension => {
+                "passed over a PowerPoint 9 hyperlink extension that names an undefined hyperlink"
+            },
+        }
+    }
+}
+
+/// What a reader does with a record it can pass over.
+pub(crate) enum Skips<'r> {
+    /// Refuse the record: the caller rewrites what it reads and cannot
+    /// carry a record it did not read.
+    Refuse,
+    /// Pass over the record and record the repair.
+    Record(&'r mut ToleranceReport),
+}
+
+impl Skips<'_> {
+    /// Pass over one record with `defect`, or refuse it with `refusal`.
+    pub(crate) fn skip(
+        &mut self,
+        defect: impl Into<Defect>,
+        context: u32,
+        location: DefectLocation,
+        refusal: impl FnOnce() -> crate::package::Error,
+    ) -> crate::package::Result<()> {
+        match self {
+            Self::Refuse => Err(refusal()),
+            Self::Record(report) => {
+                report.record_at(defect, context, location);
+                Ok(())
+            },
+        }
+    }
+}
+
 /// A defect of a `PowerPoint` 95 presentation, read by
 /// [`crate::powerpoint95::Presentation`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -787,6 +873,8 @@ pub enum Defect {
     RecordFraming(RecordFramingDefect),
     /// A defect of a `PowerPoint` 95 presentation, repaired at open time.
     PowerPoint95(PowerPoint95Defect),
+    /// An external-object list defect, repaired when the list is read.
+    ExternalObject(ExternalObjectDefect),
     /// A compound-file (CFB) repair the container reader applied while the
     /// presentation's OLE file was opened; see [`litchi_cfb::Defect`] for the
     /// closed set of container repairs and their substitutions. Applied under
@@ -813,6 +901,7 @@ impl Defect {
             Self::UserEditChain(defect) => defect.repair(),
             Self::RecordFraming(defect) => defect.repair(),
             Self::PowerPoint95(defect) => defect.repair(),
+            Self::ExternalObject(defect) => defect.repair(),
             Self::Container(defect) => defect.repair(),
             Self::PropertySet(defect) => defect.repair(),
         }
@@ -852,6 +941,12 @@ impl From<ShapeDefect> for Defect {
 impl From<PowerPoint95Defect> for Defect {
     fn from(defect: PowerPoint95Defect) -> Self {
         Self::PowerPoint95(defect)
+    }
+}
+
+impl From<ExternalObjectDefect> for Defect {
+    fn from(defect: ExternalObjectDefect) -> Self {
+        Self::ExternalObject(defect)
     }
 }
 

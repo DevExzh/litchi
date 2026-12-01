@@ -36,9 +36,14 @@ impl Data {
                 i16_at(payload, 4),
                 i16_at(payload, 6),
             )?)),
+            // The 8-byte form orders its fields top, left, right, bottom, as
+            // [MS-PPT] 2.12.8 `SmallRectStruct` lists them. The 16-byte form
+            // is left, top, right, bottom: `PowerPoint` writes it so and
+            // LibreOffice (`SdrEscherImport::ProcessClientAnchor2`) reads it
+            // so, although [MS-PPT] 2.12.7 `RectStruct` lists top first.
             RECT_LEN => Ok(Self::Full(Rect::new(
-                i32_at(payload, 4),
                 i32_at(payload, 0),
+                i32_at(payload, 4),
                 i32_at(payload, 8),
                 i32_at(payload, 12),
             )?)),
@@ -74,8 +79,8 @@ impl Data {
                 writer.write_all(&value.bottom.to_le_bytes())?;
             },
             Self::Full(value) => {
-                writer.write_all(&value.top.to_le_bytes())?;
                 writer.write_all(&value.left.to_le_bytes())?;
+                writer.write_all(&value.top.to_le_bytes())?;
                 writer.write_all(&value.right.to_le_bytes())?;
                 writer.write_all(&value.bottom.to_le_bytes())?;
             },

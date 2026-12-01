@@ -29,16 +29,25 @@ pub(in crate::writer::core) struct FontPublicationPlan {
     pub(in crate::writer::core) save_with_fonts: bool,
 }
 
+/// The OfficeArt group for `group`. Its anchor is in EMU; a slide-level
+/// group's `ClientAnchor` takes master units, and a nested group's
+/// `ChildAnchor` stays in the EMU of its parent's child coordinate space,
+/// as its sibling shapes' anchors do.
 fn group_shape(
     group: &WritableGroup,
+    nested: bool,
     hyperlinks: &super::super::hyperlink::HyperlinkCollection,
     sound_ids: &std::collections::HashMap<u32, u32>,
 ) -> GroupShape {
-    let anchor = ChildAnchor {
-        left: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.left)),
-        top: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.top)),
-        right: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.right)),
-        bottom: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.bottom)),
+    let anchor = if nested {
+        group.anchor
+    } else {
+        ChildAnchor {
+            left: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.left)),
+            top: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.top)),
+            right: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.right)),
+            bottom: i32::from(emu_i32_to_ppt_master_i16_round(group.anchor.bottom)),
+        }
     };
     let mut result = GroupShape::nested(0, anchor, group.coordinate_space);
     for child in &group.children {
@@ -54,7 +63,7 @@ fn group_shape(
                 result.push_shape(0, anchor, data);
             },
             WritableGroupChild::Group(nested) => {
-                result.push_group(group_shape(nested, hyperlinks, sound_ids));
+                result.push_group(group_shape(nested, true, hyperlinks, sound_ids));
             },
         }
     }
@@ -621,7 +630,7 @@ impl Builder {
                 let escher_groups: Vec<GroupShape> = slide
                     .groups
                     .iter()
-                    .map(|group| group_shape(group, &self.hyperlinks, &sound_id_mapping))
+                    .map(|group| group_shape(group, false, &self.hyperlinks, &sound_id_mapping))
                     .collect();
                 // Chart frames referencing this slide's embedded chart objects
                 let chart_frames: Vec<super::super::chart::ChartFrame> = chart_plans

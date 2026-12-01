@@ -352,6 +352,29 @@ The format is based on [Keep a Changelog], and this project adheres to
 - The XLS workbook writer records `Finding::PropertiesNotWritten` when the
   document properties convert but their property-set streams cannot be
   written, instead of leaving them out silently.
+- PPT: a group member whose shape atom leaves its child flag unset is read
+  as the member it is, recorded as `ShapeDefect::MemberWithoutChildFlag`; the
+  external-object list reads past a media record that is neither a media nor
+  a path atom, a PowerPoint 9 hyperlink extension naming an undefined
+  hyperlink and an OLE object without storage, recorded as the new
+  `ExternalObjectDefect`, instead of failing `ole_objects`,
+  `external_media` and `hyperlinks` as a whole; the text of a presentation
+  without slide text is empty instead of a placeholder sentence, and a slide
+  whose text cannot be read fails the presentation's text instead of being
+  left out; native group anchors are written in place, so groups converted
+  from PPTX keep their position and size; 16-byte client anchors, including
+  the frame of a replaced equation, are read and written left, top, right,
+  bottom, as PowerPoint writes them and LibreOffice reads them, so the
+  shapes PowerPoint anchors that way keep their position.
+- PPTX: notes of a slide with many attributes read instead of hitting the
+  per-attribute limit; a slide holding a graphic frame of an unmodeled kind,
+  an `mc:AlternateContent` shape or an unknown shape element reads its other
+  shapes and views, keeping that shape opaque.
+- Conversion: PPT animations that do not decode are dropped with a finding
+  instead of failing the conversion.
+- Capabilities: Save is reported unsupported on the unsigned handle of a
+  read-only legacy compound file (PowerPoint 95, Excel 5.0/95 or Word
+  6.0/95), whose signature removal would rewrite it.
 - The non-simple property-set editor refuses a `CONTENTS` stream that
   would not read back as written and a source `CONTENTS` read with
   content-changing repairs, as the simple editor does, instead of writing

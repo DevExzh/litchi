@@ -12,6 +12,7 @@ use super::read::{
     SP_CONTAINER,
 };
 use super::tree::Node;
+use crate::client_anchor;
 use crate::embedded::storage::{Kind as StorageKind, Storage};
 use crate::package::{Error, Result};
 
@@ -447,10 +448,9 @@ pub(super) fn set_bounds(shape: &mut Node, bounds: Bounds) -> Result<()> {
         match payload.len() {
             8 => *payload = small_rect(bounds)?,
             16 => {
-                payload.clear();
-                for value in [bounds.top, bounds.left, bounds.right, bounds.bottom] {
-                    payload.extend_from_slice(&value.to_le_bytes());
-                }
+                let rect =
+                    client_anchor::Rect::new(bounds.left, bounds.top, bounds.right, bounds.bottom)?;
+                *payload = client_anchor::Data::Full(rect).to_bytes();
             },
             _ => {},
         }
@@ -538,5 +538,59 @@ mod tests {
         expected.extend_from_slice(&[0xF4, 0x39, 0xB2, 0x71]);
         expected.extend_from_slice(&[0; 12]);
         assert_eq!(comp_obj(&MtefTarget::EquationEditor3), expected);
+    }
+
+    /// A frame whose shape container holds only `anchor`.
+    fn frame(anchor_type: u16, payload: Vec<u8>) -> Node {
+        Node::container(
+            SP_CONTAINER,
+            0,
+            vec![Node::atom(0, 0, anchor_type, payload)],
+        )
+    }
+
+    fn anchor_payload(shape: &Node, anchor_type: u16) -> Vec<u8> {
+        shape
+            .child(anchor_type)
+            .and_then(Node::payload)
+            .expect("the frame keeps its anchor")
+            .to_vec()
+    }
+
+    #[test]
+    fn set_bounds_keeps_the_full_client_anchor_left_first() {
+        let mut original = Vec::new();
+        for value in [100_i32, 200, 1100, 700] {
+            original.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut shape = frame(CLIENT_ANCHOR, original.clone());
+        let read = super::super::read::bounds(&shape).unwrap();
+        assert_eq!(read, Bounds::from_edges(100, 200, 1100, 700));
+
+        set_bounds(&mut shape, read).unwrap();
+        assert_eq!(anchor_payload(&shape, CLIENT_ANCHOR), original);
+
+        let moved = Bounds::from_edges(10, 20, 30, 40);
+        set_bounds(&mut shape, moved).unwrap();
+        let mut expected = Vec::new();
+        for value in [10_i32, 20, 30, 40] {
+            expected.extend_from_slice(&value.to_le_bytes());
+        }
+        assert_eq!(anchor_payload(&shape, CLIENT_ANCHOR), expected);
+        assert_eq!(super::super::read::bounds(&shape), Some(moved));
+    }
+
+    #[test]
+    fn set_bounds_keeps_the_small_client_anchor_top_first() {
+        let mut original = Vec::new();
+        for value in [200_i16, 100, 1100, 700] {
+            original.extend_from_slice(&value.to_le_bytes());
+        }
+        let mut shape = frame(CLIENT_ANCHOR, original.clone());
+        let read = super::super::read::bounds(&shape).unwrap();
+        assert_eq!(read, Bounds::from_edges(100, 200, 1100, 700));
+
+        set_bounds(&mut shape, read).unwrap();
+        assert_eq!(anchor_payload(&shape, CLIENT_ANCHOR), original);
     }
 }

@@ -227,14 +227,15 @@ fn shape_kinds_have_independent_ordinals_and_keep_z_order() {
 }
 
 #[test]
-fn generic_frames_fail_with_an_explicit_unsupported_capability() {
+fn generic_frames_are_opaque_shapes_without_nodes() {
     for file in files(presentation::bytes_with_generic_frame()) {
+        // A graphic frame of an unmodeled kind has no node, so it takes no
+        // `shape` position, and the slide still reads.
         let error = file
             .get("/slide[1]/shape[1]")
-            .expect_err("generic frames have no unified projection");
-        assert_eq!(error.code(), Code::UnsupportedCapability);
-        assert_eq!(error.format(), Some(litchi_core::FileFormat::Pptx));
-        assert!(error.to_string().contains("unified projection"));
+            .expect_err("a generic frame has no node");
+        assert_eq!(error.code(), Code::PathNotFound);
+        file.view(Mode::Annotated).expect("annotated view");
     }
 }
 
@@ -652,4 +653,64 @@ fn cached_nodes_and_children_iterators_fence_source_revision_changes() {
         children.next().is_none(),
         "failed children iterator is fused"
     );
+}
+
+/// A one-slide deck whose slide also holds a `com:legacyDrawing`
+/// compatibility graphic frame, as PowerPoint writes for a legacy diagram.
+fn deck_with_compatibility_frame() -> Vec<u8> {
+    let mut builder = litchi_pptx::builder::Builder::new().expect("package");
+    let slide = builder
+        .presentation()
+        .expect("presentation")
+        .add_slide()
+        .expect("slide");
+    slide.set_title("Kept");
+    let bytes = builder.build().expect("package").to_bytes().expect("bytes");
+    let mut package =
+        litchi_opc::OpcPackage::from_bytes(&bytes, litchi_opc::SourceLimits::default()).unwrap();
+    let uri = litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap();
+    let part = package.get_part_mut(&uri).unwrap();
+    let xml = String::from_utf8(part.blob().to_vec()).unwrap();
+    let frame = r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="900" name="Diagram 5"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/></p:xfrm><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/compatibility"><com:legacyDrawing xmlns:com="http://schemas.openxmlformats.org/drawingml/2006/compatibility" spid="_x0000_s1026"/></a:graphicData></a:graphic></p:graphicFrame>"#;
+    let xml = xml.replacen("</p:spTree>", &format!("{frame}</p:spTree>"), 1);
+    part.set_blob(xml.into_bytes());
+    let mut out = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut out)).unwrap();
+    out
+}
+
+#[test]
+fn a_compatibility_graphic_frame_does_not_refuse_the_slide() {
+    for file in files(deck_with_compatibility_frame()) {
+        for mode in [Mode::Text, Mode::Annotated, Mode::Outline, Mode::Stats] {
+            assert!(file.capabilities().view(mode).is_supported(), "{mode:?}");
+            let rendered = file
+                .view(mode)
+                .unwrap_or_else(|error| panic!("{mode:?}: {error}"));
+            if matches!(mode, Mode::Text | Mode::Annotated) {
+                assert!(rendered.contains("Kept"), "{mode:?}: {rendered}");
+            }
+        }
+        // The frame has no node of its own; the slide's other shapes do.
+        let slide = file.get("/slide[1]").unwrap();
+        let children = slide.children().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(children.len(), 1);
+        assert_eq!(text(&children[0]).as_deref(), Some("Kept"));
+        let edited = file
+            .set(
+                "/slide[1]/shape[1]",
+                litchi_ops::props! { litchi_ops::Key::wire("text") => "Edited" },
+            )
+            .unwrap();
+        let bytes = edited.to_bytes().unwrap();
+        let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+        assert!(reopened.text().unwrap().contains("Edited"));
+        let package =
+            litchi_opc::OpcPackage::from_bytes(&bytes, litchi_opc::SourceLimits::default())
+                .unwrap();
+        let slide = package
+            .get_part(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+            .unwrap();
+        assert!(String::from_utf8_lossy(slide.blob()).contains("com:legacyDrawing"));
+    }
 }

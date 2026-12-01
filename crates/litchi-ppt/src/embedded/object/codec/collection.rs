@@ -10,6 +10,7 @@ use super::wire::{
 use crate::consts::RecordType;
 use crate::external_media::{Collection as MediaCollection, Limits as MediaLimits};
 use crate::hyperlink::Hyperlinks;
+use crate::leniency::{Skips, ToleranceReport};
 use crate::package::{Error, Result, SourceLimits};
 use crate::records::{Record, RecordParseSession};
 use std::borrow::Cow;
@@ -163,15 +164,20 @@ impl Collection {
             }
             objects.push(object);
         }
+        // The media and hyperlink collections are read only to compare their
+        // IDs with the OLE objects', which a record either reader passes over
+        // does not change.
         let media_limits = media_limits(*limits);
-        if let Some(media) = MediaCollection::parse(root, &media_limits)?
+        let mut skipped = ToleranceReport::default();
+        if let Some(media) =
+            MediaCollection::parse_with(root, &media_limits, &mut Skips::Record(&mut skipped))?
             && objects
                 .iter()
                 .any(|object| media.get(object.id()).is_some())
         {
             return corrupted("external-object list reuses an ID for OLE and media objects");
         }
-        let hyperlinks = Hyperlinks::parse(root, limits)?;
+        let hyperlinks = Hyperlinks::parse_with(root, limits, &mut Skips::Record(&mut skipped))?;
         if objects.iter().any(|object| {
             hyperlinks
                 .hyperlinks
