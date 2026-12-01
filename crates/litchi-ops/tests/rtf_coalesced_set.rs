@@ -310,7 +310,7 @@ fn text_and_alignment_on_different_paragraphs_keep_untouched_paragraph_bytes() {
             .expect("text and alignment on different paragraphs");
         assert_eq!(
             commit.file().to_bytes().unwrap(),
-            br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain One\par \pard\qc \plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
+            br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain One\par \pard\plain\qc B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
         );
         let aligned = source
             .set(
@@ -320,7 +320,7 @@ fn text_and_alignment_on_different_paragraphs_keep_untouched_paragraph_bytes() {
             .expect("alignment only");
         assert_eq!(
             aligned.to_bytes().unwrap(),
-            br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain A\par \pard\qc \plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
+            br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain A\par \pard\plain\qc B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
         );
     });
 }

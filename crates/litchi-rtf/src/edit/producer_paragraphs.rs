@@ -466,11 +466,18 @@ pub(super) fn paragraph_hides_text(
 /// Publishes one paragraph's alignment on a producer source by setting the
 /// alignment control of its own segment.
 ///
-/// The alignment controls (`\ql`, `\qc`, `\qr`, `\qj`) after the segment's
-/// last root-level `\pard` are replaced, or one is written right after that
-/// `\pard` (or at the segment start). Every byte outside the segment is
-/// copied verbatim; the candidate must read back with only that paragraph's
-/// alignment changed.
+/// The alignment controls after the segment's last `\pard` are replaced, or
+/// one is written after that `\pard` and the `\plain` and `\sN` controls
+/// that follow it (or at the segment start), at the shallowest group depth
+/// the paragraph reaches. Paragraph properties persist until the next
+/// `\pard`, so when later paragraphs inherit the target's alignment, the
+/// alignment control in effect at the end of its segment is copied to the
+/// start of the next segment (and after each group close on the way back to
+/// the changed group); that copy restores every inheriting paragraph. Where
+/// no alignment control is in effect the copy is `\ql`, which is refused for
+/// right-to-left text and for paragraphs whose style sets an alignment.
+/// Every other byte is copied verbatim; the candidate must read back with
+/// only that paragraph's alignment changed.
 pub(super) fn commit_alignment(
     source: Package,
     position: usize,
@@ -519,59 +526,225 @@ pub(super) fn commit_alignment(
     let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
         .for_document(source.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
-    let mut depth = 0_isize;
-    let mut controls: Vec<Range<usize>> = Vec::new();
-    let mut after_pard = range.start;
-    for (token, span) in tokens.iter().zip(&spans) {
-        if span.start < range.start {
-            continue;
-        }
-        if span.end > range.end {
-            break;
-        }
-        match token {
-            Token::OpenBrace => depth += 1,
-            Token::CloseBrace => depth -= 1,
-            Token::Control(ControlWord::Pard) if depth <= 0 => {
-                after_pard = span.end;
-                controls.clear();
-            },
-            Token::Control(
-                ControlWord::LeftAlign
-                | ControlWord::Center
-                | ControlWord::RightAlign
-                | ControlWord::Justify,
-            ) if depth <= 0 => controls.push(span.clone()),
-            _ => {},
-        }
-    }
+    let bytes = source_bytes;
     let control: &[u8] = match alignment {
         crate::Alignment::Left => br"\ql",
         crate::Alignment::Center => br"\qc",
         crate::Alignment::Right => br"\qr",
         crate::Alignment::Justify => br"\qj",
     };
-    let mut output = Vec::with_capacity(source_bytes.len().saturating_add(4));
-    if controls.is_empty() {
-        output.extend_from_slice(source_bytes.get(..after_pard).unwrap_or_default());
+    // Paragraph state through the end of the target's segment: per open
+    // group, the alignment control in effect; whether a right-to-left
+    // direction was set; and the target's own `\pard` run and alignment
+    // controls at the shallowest depth its segment reaches.
+    let mut in_effect: Vec<Option<Range<usize>>> = vec![None];
+    let mut own_controls: Vec<Range<usize>> = Vec::new();
+    // Where the new control goes, and whether it needs a delimiter space
+    // of its own (at a segment start or after a group close, where text may
+    // follow).
+    let mut insert_at = (range.start, true);
+    let mut segment_depth = None;
+    let mut in_pard_run = false;
+    // Whether the target's own paragraph break has been read.
+    let mut ended = false;
+    let mut rtl = false;
+    let mut cursor = tokens.len();
+    for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
+        if span.start >= range.end {
+            cursor = index;
+            break;
+        }
+        let raw = bytes.get(span.clone()).unwrap_or_default();
+        let depth = in_effect.len().saturating_sub(1);
+        let in_target = span.start >= range.start;
+        if in_target && segment_depth.is_none() {
+            segment_depth = Some(depth);
+        }
+        let at_segment_depth = in_target && segment_depth == Some(depth);
+        if in_target && in_pard_run {
+            if at_segment_depth
+                && matches!(
+                    token,
+                    Token::Control(ControlWord::Plain | ControlWord::ParagraphStyle(_))
+                )
+            {
+                insert_at = (control_end(bytes, span), false);
+            } else if !matches!(token, Token::Text(text) if text.trim().is_empty()) {
+                in_pard_run = false;
+            }
+        }
+        rtl |= is_right_to_left(raw);
+        match token {
+            Token::OpenBrace => {
+                let current = in_effect.last().cloned().flatten();
+                in_effect.push(current);
+            },
+            Token::CloseBrace => {
+                if in_effect.len() > 1 {
+                    in_effect.pop();
+                }
+                // A paragraph that starts inside a group continues after the
+                // group closes; what was written inside it ends there.
+                let outer = in_effect.len().saturating_sub(1);
+                if in_target && !ended && segment_depth.is_some_and(|segment| outer < segment) {
+                    segment_depth = Some(outer);
+                    own_controls.clear();
+                    insert_at = (span.end, true);
+                    in_pard_run = false;
+                }
+            },
+            Token::Control(ControlWord::Pard) => {
+                if let Some(level) = in_effect.last_mut() {
+                    *level = None;
+                }
+                if at_segment_depth {
+                    own_controls.clear();
+                    insert_at = (control_end(bytes, span), false);
+                    in_pard_run = true;
+                }
+            },
+            Token::Control(
+                ControlWord::Par
+                | ControlWord::TableCell
+                | ControlWord::TableRow
+                | ControlWord::SectionBreak,
+            ) if in_target => ended = true,
+            Token::Control(_) if is_alignment_control(raw) => {
+                if let Some(level) = in_effect.last_mut() {
+                    *level = Some(span.clone());
+                }
+                if at_segment_depth {
+                    own_controls.push(span.clone());
+                }
+            },
+            _ => {},
+        }
+    }
+    // The new control is in effect from the group it is written in, the
+    // shallowest one the target's segment reaches, until that group closes
+    // or a `\pard` or alignment control in it takes over. Inside that span
+    // each restore point gets the alignment in effect there in the source:
+    // the target's end, and each group close that returns from there
+    // towards the changed group. The inheriting paragraphs start before the
+    // span ends.
+    let change_depth = segment_depth.unwrap_or(0);
+    let mut depth = in_effect.len().saturating_sub(1);
+    let mut restores: Vec<(usize, Option<Range<usize>>)> = Vec::new();
+    let mut stop = range.end;
+    let mut crosses_row = false;
+    if change_depth >= 1 && depth >= change_depth {
+        restores.push((range.end, in_effect.last().cloned().flatten()));
+        let mut lowest = depth;
+        stop = bytes.len();
+        for (token, span) in tokens.iter().zip(&spans).skip(cursor) {
+            let raw = bytes.get(span.clone()).unwrap_or_default();
+            match token {
+                Token::OpenBrace => depth += 1,
+                Token::CloseBrace => {
+                    depth = depth.saturating_sub(1);
+                    if depth < change_depth {
+                        stop = span.start;
+                        break;
+                    }
+                    if depth < lowest {
+                        lowest = depth;
+                        let level = in_effect.get(depth).cloned().flatten();
+                        restores.push((span.end, level));
+                    }
+                },
+                Token::Control(ControlWord::Pard) if depth == change_depth && lowest == depth => {
+                    stop = span.start;
+                    break;
+                },
+                Token::Control(_)
+                    if depth == change_depth && lowest == depth && is_alignment_control(raw) =>
+                {
+                    stop = span.start;
+                    break;
+                },
+                Token::Control(ControlWord::TableRowDefaults | ControlWord::InTable) => {
+                    crosses_row = true;
+                },
+                _ => {},
+            }
+            rtl |= is_right_to_left(raw);
+        }
+    }
+    let inheritors: Vec<usize> = cut
+        .ranges
+        .iter()
+        .enumerate()
+        .skip(position.saturating_add(1))
+        .take_while(|(_, next)| next.start < stop)
+        .map(|(index, _)| index)
+        .collect();
+    let mut insertions: Vec<(usize, Vec<u8>)> = Vec::new();
+    if !inheritors.is_empty() {
+        if crosses_row {
+            return Err(Error::unsupported_source(
+                "a table row inherits the realigned paragraph's alignment",
+            ));
+        }
+        for (at, level) in &restores {
+            let restore = match level {
+                Some(span) => {
+                    let raw = bytes.get(span.clone()).unwrap_or_default();
+                    raw.strip_suffix(b" ").unwrap_or(raw).to_vec()
+                },
+                None => {
+                    // Without an alignment control a paragraph takes its
+                    // style's alignment, or its writing direction's start;
+                    // an explicit `\ql` keeps that only for left-to-right
+                    // paragraphs whose styles set no alignment.
+                    if rtl {
+                        return Err(Error::unsupported_source(
+                            "right-to-left paragraphs inherit the realigned paragraph's default alignment",
+                        ));
+                    }
+                    if inheritors
+                        .iter()
+                        .any(|&index| inherits_style_alignment(&source, index))
+                    {
+                        return Err(Error::unsupported_source(
+                            "paragraphs that inherit the realigned paragraph's alignment take it from their style",
+                        ));
+                    }
+                    br"\ql".to_vec()
+                },
+            };
+            insertions.push((*at, restore));
+        }
+    }
+    let mut output = Vec::with_capacity(bytes.len().saturating_add(8));
+    let mut copied = 0usize;
+    if own_controls.is_empty() {
+        let (at, delimited) = insert_at;
+        output.extend_from_slice(bytes.get(..at).unwrap_or_default());
         output.extend_from_slice(control);
-        output.push(b' ');
-        output.extend_from_slice(source_bytes.get(after_pard..).unwrap_or_default());
+        if delimited {
+            output.push(b' ');
+        }
+        copied = at;
     } else {
-        let mut cursor = 0usize;
-        for span in &controls {
-            output.extend_from_slice(source_bytes.get(cursor..span.start).unwrap_or_default());
+        for span in &own_controls {
+            output.extend_from_slice(bytes.get(copied..span.start).unwrap_or_default());
             output.extend_from_slice(control);
-            if source_bytes
+            if bytes
                 .get(span.clone())
                 .is_some_and(|raw| raw.ends_with(b" "))
             {
                 output.push(b' ');
             }
-            cursor = span.end;
+            copied = span.end;
         }
-        output.extend_from_slice(source_bytes.get(cursor..).unwrap_or_default());
     }
+    for (at, restore) in &insertions {
+        output.extend_from_slice(bytes.get(copied..*at).unwrap_or_default());
+        output.extend_from_slice(restore);
+        output.push(b' ');
+        copied = *at;
+    }
+    output.extend_from_slice(bytes.get(copied..).unwrap_or_default());
     let snapshot =
         Package::from_bytes_with_options(&output, source.options()).map_err(|_error| {
             Error::unsupported_source("the realigned paragraph segment does not parse as RTF")
@@ -587,6 +760,62 @@ pub(super) fn commit_alignment(
         .collect();
     verify(&source, &snapshot, &order, None)?;
     Ok(snapshot)
+}
+
+/// Where a control written after the control word at `span` goes: before
+/// the word's delimiter space (`\s1 ` becomes `\s1\qc `), or right after a
+/// word that has none.
+fn control_end(bytes: &[u8], span: &Range<usize>) -> usize {
+    if bytes
+        .get(span.clone())
+        .is_some_and(|raw| raw.ends_with(b" "))
+    {
+        span.end - 1
+    } else {
+        span.end
+    }
+}
+
+/// Whether the control word at `raw` sets paragraph alignment (`\ql`, `\qc`,
+/// `\qr`, `\qj`, `\qd`, `\qt`, `\qkN`).
+fn is_alignment_control(raw: &[u8]) -> bool {
+    matches!(
+        control_name(raw),
+        b"ql" | b"qc" | b"qr" | b"qj" | b"qd" | b"qt" | b"qk"
+    )
+}
+
+/// Whether the control word at `raw` sets a right-to-left paragraph,
+/// section or document direction.
+fn is_right_to_left(raw: &[u8]) -> bool {
+    matches!(control_name(raw), b"rtlpar" | b"rtlsect" | b"rtldoc")
+}
+
+/// Whether body paragraph `index` of `source` takes an alignment other than
+/// left, or a writing direction, from its paragraph style.
+fn inherits_style_alignment(source: &Package, index: usize) -> bool {
+    let Some(paragraph) = source.body().paragraphs().nth(index) else {
+        return true;
+    };
+    let stylesheet = source.model().stylesheet();
+    let mut next = stylesheet.get_typed(
+        crate::StyleType::Paragraph,
+        paragraph.format().raw().paragraph_style.unwrap_or(0),
+    );
+    for _ in 0..MAX_STYLE_INHERITANCE {
+        let Some(style) = next else {
+            return false;
+        };
+        if let Some(format) = &style.paragraph
+            && (format.alignment != crate::Alignment::Left || format.direction.is_some())
+        {
+            return true;
+        }
+        next = style
+            .based_on
+            .and_then(|id| stylesheet.get_typed(crate::StyleType::Paragraph, id));
+    }
+    true
 }
 
 /// Most `\sbasedonN` links followed when resolving whether a style hides
