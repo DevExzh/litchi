@@ -17,6 +17,7 @@ use super::{
     MAX_CACHED_CELLS, MAX_EXTERNAL_NAME_BYTES, MAX_EXTERNAL_NAMES, MAX_EXTERNAL_REFERENCES,
     MAX_SUPPORTING_BOOKS, SUP_BOOK_RECORD_TYPE, XCT_RECORD_TYPE,
 };
+use crate::leniency::{RecordRepairs, WorkbookDefect};
 use crate::{Error, Result};
 
 struct PendingCache {
@@ -72,6 +73,8 @@ pub(crate) struct ExternalLinkCollector {
     block: SupBookBlockState,
     cached_cells: usize,
     external_name_bytes: usize,
+    /// The longest overlong sheet name of the last SupBook fed, if any.
+    overlong_sheet_name: Option<u16>,
 }
 
 /// A validated workbook-global BIFF8 stream with contextual external-link
@@ -298,6 +301,20 @@ impl ExternalLinkCollector {
         Self::default()
     }
 
+    /// Feed one globals record, recording the repairs it needs.
+    pub(crate) fn feed_record_with(
+        &mut self,
+        record_type: u16,
+        data: &[u8],
+        repairs: &mut RecordRepairs<'_>,
+    ) -> Result<()> {
+        self.feed_record(record_type, data)?;
+        if let Some(length) = self.overlong_sheet_name.take() {
+            repairs.record(WorkbookDefect::ExternalSheetName, u32::from(length));
+        }
+        Ok(())
+    }
+
     pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
         if self
             .pending
@@ -402,7 +419,9 @@ impl ExternalLinkCollector {
                         limit: MAX_SUPPORTING_BOOKS,
                     });
                 }
-                self.books.push(parse_sup_book(data)?);
+                let (book, overlong_sheet_name) = parse_sup_book(data)?;
+                self.overlong_sheet_name = overlong_sheet_name;
+                self.books.push(book);
                 self.block = SupBookBlockState::Open;
                 self.names_allowed = true;
             },

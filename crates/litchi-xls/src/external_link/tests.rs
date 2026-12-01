@@ -498,3 +498,28 @@ fn reader_bounds_on_external_sheets_and_cached_cells_are_typed_limits() {
         "{outcome:?}"
     );
 }
+
+#[test]
+fn an_external_sheet_name_longer_than_31_characters_is_read_as_stored() {
+    let long = "Labor and Indirect Rates (NSF)+C88";
+    let (book, overlong) = parse_sup_book(&external_supbook("book.xls", &["S", long])).unwrap();
+    assert_eq!(overlong, Some(34));
+    let super::model::SupportingBook::ExternalWorkbook(book) = book else {
+        panic!("expected an external workbook");
+    };
+    assert_eq!(book.sheets[1].name, long);
+
+    let mut collector = ExternalLinkCollector::new();
+    let mut report = crate::leniency::ToleranceReport::default();
+    collector
+        .feed_record_with(
+            SUP_BOOK_RECORD_TYPE,
+            &external_supbook("book.xls", &[long]),
+            &mut crate::leniency::RecordRepairs::new(&mut report, 0),
+        )
+        .unwrap();
+    assert_eq!(
+        report.count(crate::leniency::WorkbookDefect::ExternalSheetName),
+        1
+    );
+}

@@ -1298,6 +1298,13 @@ pub enum WorkbookDefect {
     /// record's byte offset in the Workbook stream; the observed value is
     /// zero.
     BookExtUnreadable,
+    /// A `SupBook` record (MS-XLS 2.4.271) named an external sheet with more
+    /// than the 31 characters a BIFF8 sheet name holds.
+    ///
+    /// Excel writes such names for some links; the name is read as stored,
+    /// as LibreOffice reads it. The ordinal is the record's byte offset in
+    /// the Workbook stream; the observed value is the longest name's length.
+    ExternalSheetName,
 }
 
 impl WorkbookDefect {
@@ -1320,6 +1327,7 @@ impl WorkbookDefect {
             WorkbookDefect::PivotCacheUnreadable => None,
             WorkbookDefect::DefinedNameText => Some(0x0018),
             WorkbookDefect::BookExtUnreadable => Some(0x0863),
+            WorkbookDefect::ExternalSheetName => Some(0x01AE),
         }
     }
 
@@ -1352,6 +1360,9 @@ impl WorkbookDefect {
             },
             WorkbookDefect::DefinedNameText => "user-defined Lbl name is empty or contains NUL",
             WorkbookDefect::BookExtUnreadable => "BookExt does not frame as a BookExt record",
+            WorkbookDefect::ExternalSheetName => {
+                "SupBook names an external sheet longer than 31 characters"
+            },
         }
     }
 }

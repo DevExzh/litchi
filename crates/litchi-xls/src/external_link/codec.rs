@@ -355,7 +355,19 @@ fn read_u16_checked(data: &[u8], offset: usize, record_type: u16) -> Result<u16>
     Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
 }
 
-pub(super) fn parse_sup_book(data: &[u8]) -> Result<SupportingBook> {
+/// Parse a `SupBook` payload, also returning the length of its longest
+/// external sheet name when one is longer than the 31 characters a BIFF8
+/// sheet name holds.
+///
+/// Excel writes such names for some links and LibreOffice reads them, so
+/// they are read as stored, up to the 255 characters their count allows.
+pub(super) fn parse_sup_book(data: &[u8]) -> Result<(SupportingBook, Option<u16>)> {
+    let mut longest_overlong = None;
+    let book = parse_sup_book_names(data, &mut longest_overlong)?;
+    Ok((book, longest_overlong))
+}
+
+fn parse_sup_book_names(data: &[u8], longest_overlong: &mut Option<u16>) -> Result<SupportingBook> {
     if data.len() < 4 || data.len() > 8224 {
         return invalid(
             SUP_BOOK_RECORD_TYPE,
@@ -410,7 +422,11 @@ pub(super) fn parse_sup_book(data: &[u8]) -> Result<SupportingBook> {
     }
     let mut names = Vec::with_capacity(sheet_count);
     for _ in 0..sheet_count {
-        let (name, next) = parse_unicode_string(data, offset, 31, SUP_BOOK_RECORD_TYPE)?;
+        let count = data.get(offset..offset + 2).map(|bytes| read_u16(bytes, 0));
+        let (name, next) = parse_unicode_string(data, offset, 255, SUP_BOOK_RECORD_TYPE)?;
+        if let Some(count) = count.filter(|count| *count > 31) {
+            *longest_overlong = (*longest_overlong).max(Some(count));
+        }
         names.push(name);
         offset = next;
     }

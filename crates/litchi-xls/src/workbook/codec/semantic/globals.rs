@@ -111,7 +111,11 @@ impl<R: Read + Seek> Reader<R> {
                 &mut RecordRepairs::new(tolerance.report_mut(), record.offset() as u64),
             )?;
             function_group_collector.feed_record(record.kind().get(), record.payload())?;
-            external_link_collector.feed_record(record.kind().get(), record.payload())?;
+            external_link_collector.feed_record_with(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance.report_mut(), record.offset() as u64),
+            )?;
 
             match record.kind().get() {
                 crate::font::FONT_RECORD_TYPE => {
