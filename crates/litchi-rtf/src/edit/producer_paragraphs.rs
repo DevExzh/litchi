@@ -124,8 +124,8 @@ struct Segments {
 enum Slot<'a> {
     Source(usize),
     New(&'a str),
-    /// A source paragraph whose alignment is set to the given value.
-    Realigned(usize, crate::Alignment),
+    /// A source paragraph that reads back with the given paragraph format.
+    Reformatted(usize, &'a crate::types::Paragraph),
 }
 
 /// Publishes one paragraph insertion, removal, move or swap on a producer
@@ -463,25 +463,366 @@ pub(super) fn paragraph_hides_text(
     })
 }
 
-/// Publishes one paragraph's alignment on a producer source by setting the
-/// alignment control of its own segment.
-///
-/// The alignment controls after the segment's last `\pard` are replaced, or
-/// one is written after that `\pard` and the `\plain` and `\sN` controls
-/// that follow it (or at the segment start), at the shallowest group depth
-/// the paragraph reaches. Paragraph properties persist until the next
-/// `\pard`, so when later paragraphs inherit the target's alignment, the
-/// alignment control in effect at the end of its segment is copied to the
-/// start of the next segment (and after each group close on the way back to
-/// the changed group); that copy restores every inheriting paragraph. Where
-/// no alignment control is in effect the copy is `\ql`, which is refused for
-/// right-to-left text and for paragraphs whose style sets an alignment.
-/// Every other byte is copied verbatim; the candidate must read back with
-/// only that paragraph's alignment changed.
-pub(super) fn commit_alignment(
-    source: Package,
+/// A paragraph property that a source splice sets, with the control words
+/// that set it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Property {
+    Alignment,
+    SpaceBefore,
+    SpaceAfter,
+    LeftIndent,
+    RightIndent,
+    FirstLineIndent,
+    KeepTogether,
+    KeepWithNext,
+    PageBreakBefore,
+    Frame,
+}
+
+impl Property {
+    /// The control words that set the property. `\qnatural` is Cocoa's
+    /// natural alignment, which Apple readers apply when it comes last.
+    fn names(self) -> &'static [&'static [u8]] {
+        match self {
+            Self::Alignment => &[b"ql", b"qc", b"qr", b"qj", b"qd", b"qt", b"qk", b"qnatural"],
+            Self::SpaceBefore => &[b"sb"],
+            Self::SpaceAfter => &[b"sa"],
+            Self::LeftIndent => &[b"li", b"lin"],
+            Self::RightIndent => &[b"ri", b"rin"],
+            Self::FirstLineIndent => &[b"fi"],
+            Self::KeepTogether => &[b"keep"],
+            Self::KeepWithNext => &[b"keepn"],
+            Self::PageBreakBefore => &[b"pagebb"],
+            Self::Frame => &[
+                b"absw",
+                b"absh",
+                b"phmrg",
+                b"phpg",
+                b"phcol",
+                b"posx",
+                b"posnegx",
+                b"posxc",
+                b"posxi",
+                b"posxo",
+                b"posxr",
+                b"posxl",
+                b"pvmrg",
+                b"pvpg",
+                b"pvpara",
+                b"posy",
+                b"posnegy",
+                b"posyil",
+                b"posyt",
+                b"posyc",
+                b"posyb",
+                b"posyin",
+                b"posyout",
+                b"abslock",
+                b"nowrap",
+                b"dxfrtext",
+                b"dfrmtxtx",
+                b"dfrmtxty",
+                b"wrapdefault",
+                b"wraparound",
+                b"wraptight",
+                b"wrapthrough",
+                b"overlay",
+                b"absnoovrlp",
+                b"frmtxlrtb",
+                b"frmtxtbrl",
+                b"frmtxbtlr",
+                b"frmtxlrtbv",
+                b"frmtxtbrlv",
+            ],
+        }
+    }
+
+    fn sets(self, raw: &[u8]) -> bool {
+        let name = control_name(raw);
+        self.names().contains(&name)
+    }
+
+    /// Whether the reader models the control word at `raw`, which sets the
+    /// property; it does not model `\qd`, `\qt`, `\qk` or `\qnatural`.
+    fn read_by_reader(self, raw: &[u8]) -> bool {
+        self != Self::Alignment || matches!(control_name(raw), b"ql" | b"qc" | b"qr" | b"qj")
+    }
+
+    /// The control a restore writes where no control of the property is in
+    /// effect: the value a `\pard` leaves. A property that only a `\pard`
+    /// can switch off has none.
+    fn default_control(self) -> Option<&'static [u8]> {
+        match self {
+            Self::Alignment => Some(br"\ql"),
+            Self::SpaceBefore => Some(br"\sb0"),
+            Self::SpaceAfter => Some(br"\sa0"),
+            Self::LeftIndent => Some(br"\li0"),
+            Self::RightIndent => Some(br"\ri0"),
+            Self::FirstLineIndent => Some(br"\fi0"),
+            Self::KeepTogether | Self::KeepWithNext | Self::PageBreakBefore | Self::Frame => None,
+        }
+    }
+
+    /// Whether the property's physical side follows the writing direction:
+    /// `\ql` is physically left, while a right-to-left paragraph without an
+    /// alignment control starts at the right, and `\lin` and `\rin` are
+    /// logical.
+    fn follows_direction(self) -> bool {
+        matches!(self, Self::Alignment | Self::LeftIndent | Self::RightIndent)
+    }
+
+    /// Whether a paragraph style sets the property to something other than
+    /// the value a `\pard` leaves.
+    fn set_by(self, style: &crate::types::Paragraph) -> bool {
+        match self {
+            Self::Alignment => {
+                style.alignment != crate::Alignment::Left || style.direction.is_some()
+            },
+            Self::SpaceBefore => style.spacing.before != 0,
+            Self::SpaceAfter => style.spacing.after != 0,
+            Self::LeftIndent => style.indentation.left != 0 || style.direction.is_some(),
+            Self::RightIndent => style.indentation.right != 0 || style.direction.is_some(),
+            Self::FirstLineIndent => style.indentation.first_line != 0,
+            Self::KeepTogether => style.keep_together,
+            Self::KeepWithNext => style.keep_next,
+            Self::PageBreakBefore => style.page_break_before,
+            Self::Frame => style.frame.is_some(),
+        }
+    }
+}
+
+/// A group inside a paragraph's segment that resets paragraph state with
+/// its own `\pard`: its depth, its own controls of the changed properties
+/// (each with whether a control word ends right before it), where new
+/// controls go, and whether its `\pard` run of `\plain` and `\sN`
+/// controls continues.
+struct NestedReset {
+    depth: usize,
+    own: Vec<(Range<usize>, bool)>,
+    insert_at: usize,
+    in_run: bool,
+}
+
+/// One property a splice sets on the target paragraph: the control words
+/// that write its new value (none to switch it off).
+pub(super) struct PropertyChange {
+    property: Property,
+    control: Vec<u8>,
+}
+
+/// The property changes and the expected read-back paragraph format for a
+/// new alignment.
+pub(super) fn alignment_change(
+    source: &Package,
     position: usize,
     alignment: crate::Alignment,
+) -> Result<(Vec<PropertyChange>, crate::types::Paragraph), Error> {
+    let mut expected = *paragraph_format(source, position)?;
+    expected.alignment = alignment;
+    let control = match alignment {
+        crate::Alignment::Left => br"\ql".to_vec(),
+        crate::Alignment::Center => br"\qc".to_vec(),
+        crate::Alignment::Right => br"\qr".to_vec(),
+        crate::Alignment::Justify => br"\qj".to_vec(),
+    };
+    Ok((
+        vec![PropertyChange {
+            property: Property::Alignment,
+            control,
+        }],
+        expected,
+    ))
+}
+
+/// Refuse a layout change that a paragraph's other controls override:
+/// automatic spacing (`\sbauto`, `\saauto`) replaces `\sb` and `\sa`, and
+/// character-unit indents (`\culi`, `\curi`, `\cufi`) or mirrored indents
+/// replace the twips indents.
+pub(super) fn check_layout_change(
+    raw: &crate::types::Paragraph,
+    before: super::ParagraphLayout,
+    after: super::ParagraphLayout,
+) -> Result<(), Error> {
+    if before.space_before() != after.space_before() && raw.spacing_policy.automatic_before {
+        return Err(Error::unsupported_source(
+            "the paragraph's space before is automatic (\\sbauto), which overrides \\sb",
+        ));
+    }
+    if before.space_after() != after.space_after() && raw.spacing_policy.automatic_after {
+        return Err(Error::unsupported_source(
+            "the paragraph's space after is automatic (\\saauto), which overrides \\sa",
+        ));
+    }
+    let logical = raw.logical_indentation;
+    let character_units = [
+        logical.left_character_units,
+        logical.right_character_units,
+        logical.first_line_character_units,
+    ]
+    .iter()
+    .any(|units| units.is_some_and(|units| units != 0));
+    let indents_change = before.left_indent() != after.left_indent()
+        || before.right_indent() != after.right_indent()
+        || before.first_line_indent() != after.first_line_indent();
+    if indents_change && (character_units || logical.mirrored) {
+        return Err(Error::unsupported_source(
+            "the paragraph's indents are set in character units or mirrored, which override twips indents",
+        ));
+    }
+    Ok(())
+}
+
+/// The property changes and the expected read-back paragraph format for a
+/// layout change from `before` to `after`.
+pub(super) fn layout_changes(
+    source: &Package,
+    position: usize,
+    before: super::ParagraphLayout,
+    after: super::ParagraphLayout,
+) -> Result<(Vec<PropertyChange>, crate::types::Paragraph), Error> {
+    let raw = *paragraph_format(source, position)?;
+    let mut expected = raw;
+    let mut changes = Vec::new();
+    let number = |name: &str, value: i32| format!("\\{name}{value}").into_bytes();
+    if before.space_before() != after.space_before() {
+        expected.spacing.before = after.space_before();
+        changes.push(PropertyChange {
+            property: Property::SpaceBefore,
+            control: number("sb", after.space_before()),
+        });
+    }
+    if before.space_after() != after.space_after() {
+        expected.spacing.after = after.space_after();
+        changes.push(PropertyChange {
+            property: Property::SpaceAfter,
+            control: number("sa", after.space_after()),
+        });
+    }
+    let logical = raw.logical_indentation;
+    // A logical indent in effect is written with the physical one, so the
+    // two agree whichever a reader applies last.
+    if before.left_indent() != after.left_indent() {
+        expected.indentation.left = after.left_indent();
+        let mut control = number("li", after.left_indent());
+        if logical.start.is_some() {
+            expected.logical_indentation.start = Some(after.left_indent());
+            control.extend_from_slice(&number("lin", after.left_indent()));
+        }
+        changes.push(PropertyChange {
+            property: Property::LeftIndent,
+            control,
+        });
+    }
+    if before.right_indent() != after.right_indent() {
+        expected.indentation.right = after.right_indent();
+        let mut control = number("ri", after.right_indent());
+        if logical.end.is_some() {
+            expected.logical_indentation.end = Some(after.right_indent());
+            control.extend_from_slice(&number("rin", after.right_indent()));
+        }
+        changes.push(PropertyChange {
+            property: Property::RightIndent,
+            control,
+        });
+    }
+    if before.first_line_indent() != after.first_line_indent() {
+        expected.indentation.first_line = after.first_line_indent();
+        changes.push(PropertyChange {
+            property: Property::FirstLineIndent,
+            control: number("fi", after.first_line_indent()),
+        });
+    }
+    let toggles = [
+        (
+            Property::KeepTogether,
+            before.keep_together(),
+            after.keep_together(),
+            br"\keep".as_slice(),
+        ),
+        (
+            Property::KeepWithNext,
+            before.keep_with_next(),
+            after.keep_with_next(),
+            br"\keepn".as_slice(),
+        ),
+        (
+            Property::PageBreakBefore,
+            before.page_break_before(),
+            after.page_break_before(),
+            br"\pagebb".as_slice(),
+        ),
+    ];
+    for (property, old, new, control) in toggles {
+        if old != new {
+            changes.push(PropertyChange {
+                property,
+                control: if new { control.to_vec() } else { Vec::new() },
+            });
+        }
+    }
+    expected.keep_together = after.keep_together();
+    expected.keep_next = after.keep_with_next();
+    expected.page_break_before = after.page_break_before();
+    if before.frame() != after.frame() {
+        if raw.drop_cap.is_some() {
+            return Err(Error::unsupported_source(
+                "the paragraph's frame carries a drop cap",
+            ));
+        }
+        expected.frame = after.frame();
+        let mut control = Vec::new();
+        if let Some(frame) = after.frame() {
+            crate::write::Writer::new(&mut control)
+                .write_paragraph_frame(frame, None)
+                .map_err(|error| Error::Write(error.to_string()))?;
+        }
+        changes.push(PropertyChange {
+            property: Property::Frame,
+            control,
+        });
+    }
+    Ok((changes, expected))
+}
+
+fn paragraph_format(source: &Package, position: usize) -> Result<&crate::types::Paragraph, Error> {
+    source
+        .body()
+        .paragraphs()
+        .nth(position)
+        .map(|paragraph| paragraph.format().raw())
+        .ok_or(Error::ParagraphOutOfRange {
+            position,
+            count: source.paragraph_count(),
+        })
+}
+
+/// Publishes paragraph properties on a producer source by setting their
+/// control words in the target paragraph's own segment.
+///
+/// The target's own controls of each changed property are removed and the
+/// new value is written where the first of them stood, or after the
+/// paragraph's `\pard` (or a section break before its text) and the
+/// `\plain` and `\sN` controls that follow it, or at the segment start.
+/// Its own controls are those after its last `\pard` at the shallowest
+/// group depth the paragraph reaches, or in the innermost group with a
+/// `\pard` of its own that is open where the paragraph ends.
+///
+/// Paragraph properties persist until the next `\pard`, so when later
+/// paragraphs inherit a changed property, the next segment's start (and
+/// each group close on the way back to the changed group) gets the
+/// property's controls in effect there in the source. Where none is in
+/// effect it gets the value a `\pard` leaves (`\ql`, `\sb0`, ...), unless
+/// right-to-left text, a style or `\defpap` would read that differently, or
+/// the property has no such value (keep settings, frames); then it gets a
+/// `\pard` and every state-setting control since the last one, which
+/// restores the inherited state whole. Every other byte is copied verbatim;
+/// the candidate must read back with only the target's format changed, to
+/// `expected`.
+pub(super) fn commit_properties(
+    source: Package,
+    position: usize,
+    changes: &[PropertyChange],
+    expected: crate::types::Paragraph,
 ) -> Result<Package, Error> {
     super::ensure_changed_publication_allowed(&source)?;
     let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
@@ -527,27 +868,53 @@ pub(super) fn commit_alignment(
         .for_document(source.options().leniency_value());
     let (tokens, spans) = lexer.tokenize_with_spans()?;
     let bytes = source_bytes;
-    let control: &[u8] = match alignment {
-        crate::Alignment::Left => br"\ql",
-        crate::Alignment::Center => br"\qc",
-        crate::Alignment::Right => br"\qr",
-        crate::Alignment::Justify => br"\qj",
-    };
+    let changed = |raw: &[u8]| changes.iter().any(|change| change.property.sets(raw));
     // Paragraph state through the end of the target's segment: per open
-    // group, the alignment control in effect; whether a right-to-left
-    // direction was set; and the target's own `\pard` run and alignment
-    // controls at the shallowest depth its segment reaches.
-    let mut in_effect: Vec<Option<Range<usize>>> = vec![None];
-    let mut own_controls: Vec<Range<usize>> = Vec::new();
-    // Where the new control goes, and whether it needs a delimiter space
-    // of its own (at a segment start or after a group close, where text may
-    // follow).
+    // group, the changed properties' controls in effect (the last of each
+    // name, in source order); whether a right-to-left direction was set; the
+    // changed properties' controls `\defpap` sets; and the target's own
+    // `\pard` run and controls at the shallowest depth its segment reaches.
+    let mut in_effect: Vec<Vec<Range<usize>>> = vec![Vec::new()];
+    // Per open group, every state-setting control since the last `\pard`
+    // that reset its paragraph state, and whether the body holds a
+    // root-level `\pard` before the target's end: a `\pard` followed by
+    // those controls restores the state.
+    let mut replay_state: Vec<Vec<Range<usize>>> = vec![Vec::new()];
+    let body_start = cut.ranges.first().map_or(range.start, |first| first.start);
+    let mut pard_in_body = false;
+    // Each own control, and whether a control word ends right before it.
+    let mut own_controls: Vec<(Range<usize>, bool)> = Vec::new();
+    let mut word_end: Option<usize> = None;
+    // The first paragraph of a body without a `\pard` starts at its text;
+    // its root-level controls before that are its own too.
+    let mut preamble: Vec<(Range<usize>, bool)> = Vec::new();
+    // Where the new controls go, and whether they need a delimiter space
+    // of their own (at a segment start or after a group close, where text
+    // may follow).
     let mut insert_at = (range.start, true);
     let mut segment_depth = None;
     let mut in_pard_run = false;
-    // Whether the target's own paragraph break has been read.
+    // Groups inside the target's segment that reset paragraph state with a
+    // `\pard` of their own, and the deepest one still open where the
+    // paragraph ends: its properties are the ones in effect there.
+    let mut nested: Vec<NestedReset> = Vec::new();
+    // Where the paragraph's first text starts, and where new controls would
+    // go just before it: LibreOffice applies paragraph controls only before
+    // the text, so new controls placed after it are also written there.
+    let mut first_text: Option<usize> = None;
+    let mut before_text = insert_at;
+    let mut chosen: Option<NestedReset> = None;
+    // Per open group, whether it or a group around it is a destination
+    // (header, shape text, field instruction, ...), whose paragraphs belong
+    // to another story.
+    let mut destinations: Vec<bool> = vec![false];
+    // Whether the target's own paragraph break, or its first text, has been
+    // read.
     let mut ended = false;
+    let mut seen_text = false;
     let mut rtl = false;
+    let mut defaults: Vec<Range<usize>> = Vec::new();
+    let mut defpap_depth: Option<usize> = None;
     let mut cursor = tokens.len();
     for (index, (token, span)) in tokens.iter().zip(&spans).enumerate() {
         if span.start >= range.end {
@@ -555,18 +922,66 @@ pub(super) fn commit_alignment(
             break;
         }
         let raw = bytes.get(span.clone()).unwrap_or_default();
+        let after_word = word_end == Some(span.start);
+        word_end = (matches!(token, Token::Control(_))
+            && !control_name(raw).is_empty()
+            && !raw.ends_with(b" "))
+        .then_some(span.end);
         let depth = in_effect.len().saturating_sub(1);
+        if defpap_depth.is_some_and(|open| depth < open) {
+            defpap_depth = None;
+        }
+        if defpap_depth.is_some() {
+            if matches!(token, Token::Control(_)) && changed(raw) {
+                defaults.push(span.clone());
+            }
+            if let Token::OpenBrace = token {
+                in_effect.push(Vec::new());
+                replay_state.push(Vec::new());
+                destinations.push(true);
+            } else if let Token::CloseBrace = token {
+                in_effect.pop();
+                replay_state.pop();
+                destinations.pop();
+            }
+            continue;
+        }
+        if control_name(raw) == b"defpap" {
+            defpap_depth = Some(depth);
+            continue;
+        }
         let in_target = span.start >= range.start;
         if in_target && segment_depth.is_none() {
             segment_depth = Some(depth);
+            if position == 0 && depth == 1 {
+                own_controls = std::mem::take(&mut preamble);
+            }
         }
         let at_segment_depth = in_target && segment_depth == Some(depth);
-        if in_target && in_pard_run {
-            if at_segment_depth
+        let in_destination = destinations.last().copied().unwrap_or(false);
+        let in_story = in_target && !in_destination;
+        let section_reset = matches!(control_name(raw), b"sect" | b"sectd");
+        if let Some(reset) = nested.last_mut()
+            && reset.in_run
+            && !ended
+        {
+            if reset.depth == depth
                 && matches!(
                     token,
                     Token::Control(ControlWord::Plain | ControlWord::ParagraphStyle(_))
                 )
+            {
+                reset.insert_at = control_end(bytes, span);
+            } else if !matches!(token, Token::Text(text) if text.trim().is_empty()) {
+                reset.in_run = false;
+            }
+        }
+        if in_target && in_pard_run {
+            if at_segment_depth
+                && (matches!(
+                    token,
+                    Token::Control(ControlWord::Plain | ControlWord::ParagraphStyle(_))
+                ) || section_reset)
             {
                 insert_at = (control_end(bytes, span), false);
             } else if !matches!(token, Token::Text(text) if text.trim().is_empty()) {
@@ -576,16 +991,25 @@ pub(super) fn commit_alignment(
         rtl |= is_right_to_left(raw);
         match token {
             Token::OpenBrace => {
-                let current = in_effect.last().cloned().flatten();
+                let current = in_effect.last().cloned().unwrap_or_default();
                 in_effect.push(current);
+                let current = replay_state.last().cloned().unwrap_or_default();
+                replay_state.push(current);
+                destinations.push(
+                    in_destination || opens_destination(bytes.get(span.end..).unwrap_or_default()),
+                );
             },
             Token::CloseBrace => {
                 if in_effect.len() > 1 {
                     in_effect.pop();
+                    replay_state.pop();
+                    destinations.pop();
                 }
+                preamble.clear();
                 // A paragraph that starts inside a group continues after the
                 // group closes; what was written inside it ends there.
                 let outer = in_effect.len().saturating_sub(1);
+                nested.retain(|reset| reset.depth <= outer);
                 if in_target && !ended && segment_depth.is_some_and(|segment| outer < segment) {
                     segment_depth = Some(outer);
                     own_controls.clear();
@@ -593,173 +1017,452 @@ pub(super) fn commit_alignment(
                     in_pard_run = false;
                 }
             },
+            Token::Text(text) if in_story && !text.trim().is_empty() => {
+                if first_text.is_none() {
+                    first_text = Some(span.start);
+                    before_text = insert_at;
+                }
+                seen_text = true;
+            },
             Token::Control(ControlWord::Pard) => {
                 if let Some(level) = in_effect.last_mut() {
-                    *level = None;
+                    level.clear();
                 }
+                if let Some(level) = replay_state.last_mut() {
+                    level.clear();
+                }
+                pard_in_body |= depth == 1 && span.start >= body_start;
+                preamble.clear();
                 if at_segment_depth {
+                    // Text before the paragraph's own `\pard` (a list
+                    // marker) does not hold its properties.
                     own_controls.clear();
                     insert_at = (control_end(bytes, span), false);
                     in_pard_run = true;
+                    first_text = None;
+                } else if in_story && !ended && segment_depth.is_some_and(|segment| depth > segment)
+                {
+                    nested.retain(|reset| reset.depth < depth);
+                    nested.push(NestedReset {
+                        depth,
+                        own: Vec::new(),
+                        insert_at: control_end(bytes, span),
+                        in_run: true,
+                    });
                 }
             },
-            Token::Control(
-                ControlWord::Par
-                | ControlWord::TableCell
-                | ControlWord::TableRow
-                | ControlWord::SectionBreak,
-            ) if in_target => ended = true,
-            Token::Control(_) if is_alignment_control(raw) => {
+            // A section break before the paragraph's text resets paragraph
+            // properties in LibreOffice, so the new controls follow it.
+            Token::Control(_) if section_reset && at_segment_depth && !seen_text => {
+                own_controls.clear();
+                insert_at = (control_end(bytes, span), false);
+                in_pard_run = true;
+            },
+            Token::Control(ControlWord::Par | ControlWord::TableCell | ControlWord::TableRow)
+                if in_story =>
+            {
+                if !ended {
+                    chosen = nested.pop();
+                }
+                ended = true;
+            },
+            Token::Control(_) if in_story && control_name(raw) == b"sect" => {
+                if !ended {
+                    chosen = nested.pop();
+                }
+                ended = true;
+            },
+            Token::Control(_) if changed(raw) && !in_target && depth == 1 => {
                 if let Some(level) = in_effect.last_mut() {
-                    *level = Some(span.clone());
+                    let name = control_name(raw);
+                    level.retain(|earlier| {
+                        control_name(bytes.get(earlier.clone()).unwrap_or_default()) != name
+                    });
+                    level.push(span.clone());
+                }
+                preamble.push((span.clone(), after_word));
+            },
+            Token::Control(_) if changed(raw) => {
+                if let Some(level) = in_effect.last_mut() {
+                    let name = control_name(raw);
+                    level.retain(|earlier| {
+                        control_name(bytes.get(earlier.clone()).unwrap_or_default()) != name
+                    });
+                    level.push(span.clone());
                 }
                 if at_segment_depth {
-                    own_controls.push(span.clone());
+                    own_controls.push((span.clone(), after_word));
+                } else if !ended
+                    && !in_destination
+                    && let Some(reset) = nested.last_mut()
+                    && reset.depth == depth
+                {
+                    reset.own.push((span.clone(), after_word));
                 }
             },
             _ => {},
         }
+        if matches!(token, Token::Control(control) if !matches!(control, ControlWord::Pard))
+            && sets_state(raw)
+            && let Some(level) = replay_state.last_mut()
+        {
+            level.push(span.clone());
+        }
     }
-    // The new control is in effect from the group it is written in, the
-    // shallowest one the target's segment reaches, until that group closes
-    // or a `\pard` or alignment control in it takes over. Inside that span
-    // each restore point gets the alignment in effect there in the source:
-    // the target's end, and each group close that returns from there
-    // towards the changed group. The inheriting paragraphs start before the
-    // span ends.
-    let change_depth = segment_depth.unwrap_or(0);
+    let writes_logical_indent = |change: &PropertyChange| {
+        matches!(
+            change.property,
+            Property::LeftIndent | Property::RightIndent
+        ) && change
+            .control
+            .windows(4)
+            .any(|window| window == br"\lin" || window == br"\rin")
+    };
+    if rtl && changes.iter().any(writes_logical_indent) {
+        return Err(Error::unsupported_source(
+            "right-to-left text reads \\lin and \\rin as the logical start and end",
+        ));
+    }
+    // The new controls are in effect from the group they are written in,
+    // the shallowest one the target's segment reaches, until that group
+    // closes or a `\pard` in it takes over; a property's inheritance also
+    // ends at a control of it in that group. Inside that span each restore
+    // point gets the controls in effect there in the source: the target's
+    // end, and each group close that returns from there towards the changed
+    // group. The inheriting paragraphs start before the span ends.
+    let chosen_depth = chosen.as_ref().map(|reset| reset.depth);
+    let change_depth = match chosen {
+        Some(reset) => {
+            own_controls = reset.own;
+            insert_at = (reset.insert_at, false);
+            reset.depth
+        },
+        None => segment_depth.unwrap_or(0),
+    };
     let mut depth = in_effect.len().saturating_sub(1);
-    let mut restores: Vec<(usize, Option<Range<usize>>)> = Vec::new();
-    let mut stop = range.end;
+    // Each restore point: where it goes, the changed properties' controls
+    // in effect there and the state a `\pard` replay restores there.
+    let mut restores: Vec<(usize, Vec<Range<usize>>, Vec<Range<usize>>)> = Vec::new();
+    let mut stops: Vec<usize> = vec![range.end; changes.len()];
     let mut crosses_row = false;
     if change_depth >= 1 && depth >= change_depth {
-        restores.push((range.end, in_effect.last().cloned().flatten()));
+        restores.push((
+            range.end,
+            in_effect.last().cloned().unwrap_or_default(),
+            replay_state.last().cloned().unwrap_or_default(),
+        ));
         let mut lowest = depth;
-        stop = bytes.len();
+        let mut open: Vec<bool> = vec![true; changes.len()];
+        stops.fill(bytes.len());
         for (token, span) in tokens.iter().zip(&spans).skip(cursor) {
             let raw = bytes.get(span.clone()).unwrap_or_default();
+            let at_change = depth == change_depth && lowest == depth;
+            let mut close_all = false;
             match token {
                 Token::OpenBrace => depth += 1,
                 Token::CloseBrace => {
                     depth = depth.saturating_sub(1);
                     if depth < change_depth {
-                        stop = span.start;
-                        break;
-                    }
-                    if depth < lowest {
+                        close_all = true;
+                    } else if depth < lowest {
                         lowest = depth;
-                        let level = in_effect.get(depth).cloned().flatten();
-                        restores.push((span.end, level));
+                        restores.push((
+                            span.end,
+                            in_effect.get(depth).cloned().unwrap_or_default(),
+                            replay_state.get(depth).cloned().unwrap_or_default(),
+                        ));
                     }
                 },
-                Token::Control(ControlWord::Pard) if depth == change_depth && lowest == depth => {
-                    stop = span.start;
-                    break;
-                },
-                Token::Control(_)
-                    if depth == change_depth && lowest == depth && is_alignment_control(raw) =>
-                {
-                    stop = span.start;
-                    break;
-                },
-                Token::Control(ControlWord::TableRowDefaults | ControlWord::InTable) => {
-                    crosses_row = true;
+                Token::Control(ControlWord::Pard) if at_change => close_all = true,
+                Token::Control(_) if at_change => {
+                    for ((change, flag), stop) in changes.iter().zip(&mut open).zip(&mut stops) {
+                        if *flag && change.property.sets(raw) {
+                            *flag = false;
+                            *stop = span.start;
+                        }
+                    }
                 },
                 _ => {},
             }
+            if matches!(
+                token,
+                Token::Control(ControlWord::TableRowDefaults | ControlWord::InTable)
+            ) {
+                crosses_row = true;
+            }
             rtl |= is_right_to_left(raw);
+            if close_all {
+                for (flag, stop) in open.iter_mut().zip(&mut stops) {
+                    if *flag {
+                        *flag = false;
+                        *stop = span.start;
+                    }
+                }
+            }
+            if open.iter().all(|flag| !flag) {
+                break;
+            }
         }
     }
-    let inheritors: Vec<usize> = cut
-        .ranges
-        .iter()
-        .enumerate()
-        .skip(position.saturating_add(1))
-        .take_while(|(_, next)| next.start < stop)
-        .map(|(index, _)| index)
-        .collect();
-    let mut insertions: Vec<(usize, Vec<u8>)> = Vec::new();
-    if !inheritors.is_empty() {
+    // Per restore point, the copies to write, or whether only a `\pard`
+    // replay restores what the inheriting paragraphs had.
+    let mut plans: Vec<(Vec<u8>, bool)> = restores.iter().map(|_| (Vec::new(), false)).collect();
+    for (change, stop) in changes.iter().zip(&stops) {
+        let inheritors: Vec<usize> = cut
+            .ranges
+            .iter()
+            .enumerate()
+            .skip(position.saturating_add(1))
+            .take_while(|(_, next)| next.start < *stop)
+            .map(|(index, _)| index)
+            .collect();
+        if inheritors.is_empty() {
+            continue;
+        }
+        let property = change.property;
         if crosses_row {
             return Err(Error::unsupported_source(
-                "a table row inherits the realigned paragraph's alignment",
+                "a table row inherits the paragraph property being set",
             ));
         }
-        for (at, level) in &restores {
-            let restore = match level {
-                Some(span) => {
-                    let raw = bytes.get(span.clone()).unwrap_or_default();
-                    raw.strip_suffix(b" ").unwrap_or(raw).to_vec()
-                },
-                None => {
-                    // Without an alignment control a paragraph takes its
-                    // style's alignment, or its writing direction's start;
-                    // an explicit `\ql` keeps that only for left-to-right
-                    // paragraphs whose styles set no alignment.
-                    if rtl {
-                        return Err(Error::unsupported_source(
-                            "right-to-left paragraphs inherit the realigned paragraph's default alignment",
-                        ));
-                    }
-                    if inheritors
-                        .iter()
-                        .any(|&index| inherits_style_alignment(&source, index))
-                    {
-                        return Err(Error::unsupported_source(
-                            "paragraphs that inherit the realigned paragraph's alignment take it from their style",
-                        ));
-                    }
-                    br"\ql".to_vec()
-                },
-            };
-            insertions.push((*at, restore));
-        }
-    }
-    let mut output = Vec::with_capacity(bytes.len().saturating_add(8));
-    let mut copied = 0usize;
-    if own_controls.is_empty() {
-        let (at, delimited) = insert_at;
-        output.extend_from_slice(bytes.get(..at).unwrap_or_default());
-        output.extend_from_slice(control);
-        if delimited {
-            output.push(b' ');
-        }
-        copied = at;
-    } else {
-        for span in &own_controls {
-            output.extend_from_slice(bytes.get(copied..span.start).unwrap_or_default());
-            output.extend_from_slice(control);
-            if bytes
-                .get(span.clone())
-                .is_some_and(|raw| raw.ends_with(b" "))
-            {
-                output.push(b' ');
+        for ((at, level, _), plan) in restores.iter().zip(&mut plans) {
+            // A point no inheriting paragraph starts at or after restores
+            // nothing.
+            let reaches = inheritors.iter().any(|&index| {
+                cut.ranges
+                    .get(index)
+                    .is_some_and(|next| next.start >= *at || next.end > *at)
+            });
+            if *at > *stop || !reaches {
+                continue;
             }
-            copied = span.end;
+            let copies: Vec<&Range<usize>> = level
+                .iter()
+                .filter(|span| property.sets(bytes.get((*span).clone()).unwrap_or_default()))
+                .collect();
+            // A frame has controls no other control undoes.
+            if property == Property::Frame {
+                plan.1 = true;
+                continue;
+            }
+            // Copies the reader reads restore the property alone; `\qnatural`
+            // and the alignments it does not model need the default before
+            // them.
+            let read = copies.iter().any(|span| {
+                property.read_by_reader(bytes.get((*span).clone()).unwrap_or_default())
+            });
+            let mut copied = Vec::new();
+            for span in copies {
+                let raw = bytes.get(span.clone()).unwrap_or_default();
+                copied.extend_from_slice(raw.strip_suffix(b" ").unwrap_or(raw));
+            }
+            if read {
+                plan.0.extend_from_slice(&copied);
+                continue;
+            }
+            // Without a control of the property a paragraph takes its
+            // style's or `\defpap`'s value, or for alignment its writing
+            // direction's start; the explicit default keeps that only where
+            // neither sets one and the text runs left to right. Otherwise
+            // only a `\pard` replay restores it.
+            let default_set = |default: &[u8]| {
+                defaults.iter().any(|span| {
+                    let raw = bytes.get(span.clone()).unwrap_or_default();
+                    property.sets(raw) && raw.trim_ascii_end() != default
+                })
+            };
+            let provable = |default: &[u8]| {
+                let reads_differently = default_set(default)
+                    || property.follows_direction() && rtl
+                    || inheritors
+                        .iter()
+                        .any(|&index| inherits_style_property(&source, index, property));
+                !reads_differently
+            };
+            match property.default_control() {
+                Some(default) if provable(default) => {
+                    plan.0.extend_from_slice(default);
+                    plan.0.extend_from_slice(&copied);
+                },
+                _ => plan.1 = true,
+            }
         }
     }
-    for (at, restore) in &insertions {
-        output.extend_from_slice(bytes.get(copied..*at).unwrap_or_default());
-        output.extend_from_slice(restore);
-        output.push(b' ');
-        copied = *at;
+    let mut insertions: Vec<(usize, Vec<u8>)> = Vec::new();
+    for ((at, _, replay), (copies, needs_replay)) in restores.iter().zip(plans) {
+        if needs_replay {
+            // A section reset among them would restart the section.
+            if replay
+                .iter()
+                .any(|span| control_name(bytes.get(span.clone()).unwrap_or_default()) == b"sectd")
+            {
+                return Err(Error::unsupported_source(
+                    "the paragraph state later paragraphs inherit includes a section reset",
+                ));
+            }
+            // Without a `\pard` in the body the state is what the body set
+            // since its start.
+            let mut restore = br"\pard".to_vec();
+            for span in replay
+                .iter()
+                .filter(|span| pard_in_body || span.start >= body_start)
+            {
+                let raw = bytes.get(span.clone()).unwrap_or_default();
+                restore.extend_from_slice(raw.strip_suffix(b" ").unwrap_or(raw));
+            }
+            insertions.push((*at, restore));
+        } else if !copies.is_empty() {
+            insertions.push((*at, copies));
+        }
+    }
+    let mut control: Vec<u8> = Vec::new();
+    for change in changes {
+        control.extend_from_slice(&change.control);
+    }
+    // The own controls go, each run of adjacent ones as one span; the new
+    // ones take the first run's place, or the insertion point.
+    let mut runs: Vec<(Range<usize>, bool)> = Vec::new();
+    for (span, after_word) in &own_controls {
+        match runs.last_mut() {
+            Some((run, _)) if run.end == span.start => run.end = span.end,
+            _ => runs.push((span.clone(), *after_word)),
+        }
+    }
+    let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
+    let mut removals = runs.iter();
+    match removals.next() {
+        Some((first, after_word)) => {
+            if control.is_empty() {
+                control = removal(bytes, first, *after_word);
+            } else if bytes.get(first.end.wrapping_sub(1)) == Some(&b' ')
+                || needs_delimiter(bytes, first.end)
+            {
+                control.push(b' ');
+            }
+            edits.push((first.clone(), control));
+        },
+        None => {
+            if !control.is_empty() && (insert_at.1 || needs_delimiter(bytes, insert_at.0)) {
+                control.push(b' ');
+            }
+            edits.push((insert_at.0..insert_at.0, control));
+        },
+    }
+    for (span, after_word) in removals {
+        edits.push((span.clone(), removal(bytes, span, *after_word)));
+    }
+    let placed = own_controls
+        .first()
+        .map_or(insert_at.0, |(first, _)| first.start);
+    if chosen_depth.is_none() && first_text.is_some_and(|text| placed > text) {
+        let mut written: Vec<u8> = Vec::new();
+        for change in changes {
+            written.extend_from_slice(&change.control);
+        }
+        if !written.is_empty() {
+            if before_text.1 || needs_delimiter(bytes, before_text.0) {
+                written.push(b' ');
+            }
+            edits.push((before_text.0..before_text.0, written));
+        }
+    }
+    for (at, restore) in insertions {
+        if !restore.is_empty() {
+            let mut restore = restore;
+            restore.push(b' ');
+            edits.push((at..at, restore));
+        }
+    }
+    edits.sort_by_key(|(span, _)| (span.start, span.end));
+    let mut copied_unknown = 0_isize;
+    for (span, replacement) in &edits {
+        let written = unknown_controls(&source, replacement)?;
+        let removed = unknown_controls(&source, bytes.get(span.clone()).unwrap_or_default())?;
+        copied_unknown += written.cast_signed() - removed.cast_signed();
+    }
+    let mut output = Vec::with_capacity(bytes.len().saturating_add(16));
+    let mut copied = 0usize;
+    for (span, replacement) in edits {
+        output.extend_from_slice(bytes.get(copied..span.start).unwrap_or_default());
+        output.extend_from_slice(&replacement);
+        copied = span.end.max(copied);
     }
     output.extend_from_slice(bytes.get(copied..).unwrap_or_default());
     let snapshot =
         Package::from_bytes_with_options(&output, source.options()).map_err(|_error| {
-            Error::unsupported_source("the realigned paragraph segment does not parse as RTF")
+            Error::unsupported_source("the spliced paragraph properties do not parse as RTF")
         })?;
     let order: Vec<Slot<'_>> = (0..source.paragraph_count())
         .map(|index| {
             if index == position {
-                Slot::Realigned(index, alignment)
+                Slot::Reformatted(index, &expected)
             } else {
                 Slot::Source(index)
             }
         })
         .collect();
-    verify(&source, &snapshot, &order, None)?;
+    verify_with_copies(&source, &snapshot, &order, None, copied_unknown)?;
     Ok(snapshot)
+}
+
+/// Publishes one paragraph's alignment; see [`commit_properties`].
+pub(super) fn commit_alignment(
+    source: Package,
+    position: usize,
+    alignment: crate::Alignment,
+) -> Result<Package, Error> {
+    let (changes, expected) = alignment_change(&source, position, alignment)?;
+    commit_properties(source, position, &changes, expected)
+}
+
+/// Publishes one paragraph's layout change; see [`commit_properties`].
+pub(super) fn commit_layout(
+    source: Package,
+    position: usize,
+    before: super::ParagraphLayout,
+    after: super::ParagraphLayout,
+) -> Result<Package, Error> {
+    let (changes, expected) = layout_changes(&source, position, before, after)?;
+    commit_properties(source, position, &changes, expected)
+}
+
+/// Check that `candidate` reads back as `source` with each listed paragraph
+/// format replaced and every other paragraph unchanged.
+pub(super) fn verify_reformatted(
+    source: &Package,
+    candidate: &Package,
+    expected: &[(usize, crate::types::Paragraph)],
+) -> Result<(), Error> {
+    let order: Vec<Slot<'_>> = (0..source.paragraph_count())
+        .map(|index| {
+            match expected
+                .iter()
+                .rev()
+                .find(|(position, _)| *position == index)
+            {
+                Some((_, format)) => Slot::Reformatted(index, format),
+                None => Slot::Source(index),
+            }
+        })
+        .collect();
+    verify(source, candidate, &order, None)
+}
+
+/// How many control words the reader does not model `snippet` holds.
+fn unknown_controls(source: &Package, snippet: &[u8]) -> Result<usize, Error> {
+    let Ok(text) = std::str::from_utf8(snippet) else {
+        return Err(Error::unsupported_source(
+            "a spliced control word is not ASCII",
+        ));
+    };
+    let arena = Bump::new();
+    let mut lexer = Lexer::new_with_limits(text, &arena, source.limits())
+        .for_document(source.options().leniency_value());
+    let (tokens, _spans) = lexer.tokenize_with_spans()?;
+    Ok(tokens
+        .iter()
+        .filter(|token| matches!(token, Token::Control(ControlWord::Unknown(..))))
+        .count())
 }
 
 /// Where a control written after the control word at `span` goes: before
@@ -776,13 +1479,27 @@ fn control_end(bytes: &[u8], span: &Range<usize>) -> usize {
     }
 }
 
-/// Whether the control word at `raw` sets paragraph alignment (`\ql`, `\qc`,
-/// `\qr`, `\qj`, `\qd`, `\qt`, `\qkN`).
-fn is_alignment_control(raw: &[u8]) -> bool {
-    matches!(
-        control_name(raw),
-        b"ql" | b"qc" | b"qr" | b"qj" | b"qd" | b"qt" | b"qk"
-    )
+/// Whether a control word written right before `at` needs a delimiter
+/// space: the byte there would otherwise extend its name or parameter.
+fn needs_delimiter(bytes: &[u8], at: usize) -> bool {
+    bytes
+        .get(at)
+        .is_some_and(|byte| byte.is_ascii_alphanumeric() || *byte == b'-')
+}
+
+/// What replaces removed control words at `span`: a space where the
+/// control word right before them (`after_word`) would otherwise run into
+/// what follows.
+fn removal(bytes: &[u8], span: &Range<usize>, after_word: bool) -> Vec<u8> {
+    let ends_with_space = span
+        .end
+        .checked_sub(1)
+        .is_some_and(|last| span.start <= last && bytes.get(last) == Some(&b' '));
+    if after_word && (ends_with_space || needs_delimiter(bytes, span.end)) {
+        b" ".to_vec()
+    } else {
+        Vec::new()
+    }
 }
 
 /// Whether the control word at `raw` sets a right-to-left paragraph,
@@ -791,9 +1508,9 @@ fn is_right_to_left(raw: &[u8]) -> bool {
     matches!(control_name(raw), b"rtlpar" | b"rtlsect" | b"rtldoc")
 }
 
-/// Whether body paragraph `index` of `source` takes an alignment other than
-/// left, or a writing direction, from its paragraph style.
-fn inherits_style_alignment(source: &Package, index: usize) -> bool {
+/// Whether body paragraph `index` of `source` takes `property` from its
+/// paragraph style.
+fn inherits_style_property(source: &Package, index: usize, property: Property) -> bool {
     let Some(paragraph) = source.body().paragraphs().nth(index) else {
         return true;
     };
@@ -806,8 +1523,10 @@ fn inherits_style_alignment(source: &Package, index: usize) -> bool {
         let Some(style) = next else {
             return false;
         };
-        if let Some(format) = &style.paragraph
-            && (format.alignment != crate::Alignment::Left || format.direction.is_some())
+        if style
+            .paragraph
+            .as_ref()
+            .is_some_and(|format| property.set_by(format))
         {
             return true;
         }
@@ -1946,6 +2665,18 @@ fn verify(
     order: &[Slot<'_>],
     removed: Option<&[u8]>,
 ) -> Result<(), Error> {
+    verify_with_copies(source, candidate, order, removed, 0)
+}
+
+/// [`verify`], where the splice wrote `copied_unknown` more control words
+/// the reader does not model than it removed (each is one opaque node).
+fn verify_with_copies(
+    source: &Package,
+    candidate: &Package,
+    order: &[Slot<'_>],
+    removed: Option<&[u8]>,
+    copied_unknown: isize,
+) -> Result<(), Error> {
     let expected: Vec<_> = source.body().paragraphs().collect();
     let observed: Vec<_> = candidate.body().paragraphs().collect();
     if observed.len() != order.len() {
@@ -1963,7 +2694,7 @@ fn verify(
                 }
                 continue;
             },
-            Slot::Source(index) | Slot::Realigned(index, _) => index,
+            Slot::Source(index) | Slot::Reformatted(index, _) => index,
         };
         let expected = expected.get(*index).ok_or(Error::unsupported_source(
             "paragraph order is outside the source",
@@ -1973,10 +2704,10 @@ fn verify(
                 "a spliced paragraph does not read back with its text",
             ));
         }
-        let mut expected_format = *expected.format().raw();
-        if let Slot::Realigned(_, alignment) = slot {
-            expected_format.alignment = *alignment;
-        }
+        let expected_format = match slot {
+            Slot::Reformatted(_, format) => **format,
+            _ => *expected.format().raw(),
+        };
         if *observed.format().raw() != expected_format {
             return Err(Error::unsupported_source(
                 "a paragraph inherits paragraph properties from its neighbours and would change",
@@ -2060,7 +2791,8 @@ fn verify(
         && kept(source.notes().len(), candidate.notes().len())
         // Content the reader does not model is never dropped with a
         // paragraph.
-        && source.opaque().len() == candidate.opaque().len()
+        && source.opaque().len().checked_add_signed(copied_unknown)
+            == Some(candidate.opaque().len())
         && kept(
             model.bookmarks().bookmarks().len(),
             candidate_model.bookmarks().bookmarks().len(),

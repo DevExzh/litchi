@@ -1384,7 +1384,6 @@ impl Capabilities {
     }
 }
 
-/// The coverage of `format` in this build.
 /// The coverage of `file`: its format's, except that a `PowerPoint` 95
 /// presentation refuses the node reads its format otherwise answers.
 fn file_coverage(file: &File, format: Option<FileFormat>) -> Coverage {
@@ -1404,6 +1403,7 @@ fn file_coverage(file: &File, format: Option<FileFormat>) -> Coverage {
     coverage(format)
 }
 
+/// The coverage of `format` in this build.
 fn coverage(format: Option<FileFormat>) -> Coverage {
     let Some(format) = format else {
         return Coverage::Refused(UNKNOWN);
@@ -1484,6 +1484,7 @@ fn retains_source(file: &File) -> Option<bool> {
 /// The refusal of the edits of an opened document of an editable format
 /// that is read-only, with the conversion its format offers.
 fn read_only(file: &File) -> Option<Refusal> {
+    #[cfg(any(feature = "doc", feature = "xls"))]
     let refusal = |follow_up, reason| Refusal {
         code: Code::UnsupportedCapability,
         follow_up,
