@@ -402,7 +402,8 @@ impl<R: Read + Seek> Reader<R> {
                         .finish(bound_sheets.len(), tolerance.report_mut())?;
                     self.function_groups = function_group_collector.finish()?;
                     let extended_count=self.function_groups.as_ref().map_or(0,|groups|groups.extended_categories().len());for slot in defined_name_slots.iter(){slot.validate_extended_category(extended_count)?;}
-                    self.external_links = external_link_collector.finish(bound_sheets.len())?;
+                    self.external_links = external_link_collector
+                        .finish_reporting(bound_sheets.len(), tolerance.report_mut())?;
                     break;
                 },
                 _ => {

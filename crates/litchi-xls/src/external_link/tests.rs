@@ -523,3 +523,38 @@ fn an_external_sheet_name_longer_than_31_characters_is_read_as_stored() {
         1
     );
 }
+
+#[test]
+fn a_dde_link_scoped_to_no_sheet_reads_as_workbook_scoped() {
+    let mut supbook = vec![0, 0];
+    counted_unicode(&mut supbook, "dde-server");
+    let mut extern_sheet = 1u16.to_le_bytes().to_vec();
+    for value in [0i16, -1, -1] {
+        extern_sheet.extend_from_slice(&value.to_le_bytes());
+    }
+    let mut collector = ExternalLinkCollector::new();
+    collector
+        .feed_record(SUP_BOOK_RECORD_TYPE, &supbook)
+        .unwrap();
+    collector
+        .feed_record(EXTERN_SHEET_RECORD_TYPE, &extern_sheet)
+        .unwrap();
+    let mut report = crate::leniency::ToleranceReport::default();
+    let links = collector.finish_reporting(1, &mut report).unwrap();
+    assert_eq!(links.sheet_references()[0].first_sheet_index(), -2);
+    assert_eq!(
+        report.count(crate::leniency::WorkbookDefect::UnscopedLinkSheetScope),
+        1
+    );
+
+    // Any other scope is still refused.
+    extern_sheet[4..6].copy_from_slice(&0i16.to_le_bytes());
+    let mut collector = ExternalLinkCollector::new();
+    collector
+        .feed_record(SUP_BOOK_RECORD_TYPE, &supbook)
+        .unwrap();
+    collector
+        .feed_record(EXTERN_SHEET_RECORD_TYPE, &extern_sheet)
+        .unwrap();
+    assert!(collector.finish(1).is_err());
+}

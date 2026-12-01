@@ -596,6 +596,18 @@ impl ExternalLinkCollector {
     }
 
     pub(crate) fn finish(self, internal_sheet_count: usize) -> Result<Links> {
+        self.finish_reporting(
+            internal_sheet_count,
+            &mut crate::leniency::ToleranceReport::default(),
+        )
+    }
+
+    /// Finish the collection, recording the repairs it needs.
+    pub(crate) fn finish_reporting(
+        mut self,
+        internal_sheet_count: usize,
+        tolerance: &mut crate::leniency::ToleranceReport,
+    ) -> Result<Links> {
         if self
             .pending
             .as_ref()
@@ -612,7 +624,31 @@ impl ExternalLinkCollector {
                 "workbook ended before all DDE/OLE matrix values were read",
             );
         }
-        for reference in &self.references {
+        for (index, reference) in self.references.iter_mut().enumerate() {
+            // An add-in, same-sheet or DDE/OLE link names no sheets; producers
+            // write -1/-1 (no sheet) where MS-XLS 2.4.271 asks for -2/-2
+            // (workbook scope). LibreOffice ignores the scope of such links.
+            if (reference.first_sheet_index, reference.last_sheet_index) == (-1, -1)
+                && self
+                    .books
+                    .get(usize::from(reference.supporting_book_index))
+                    .is_some_and(|book| {
+                        matches!(
+                            book,
+                            SupportingBook::AddIn
+                                | SupportingBook::SameSheet
+                                | SupportingBook::DdeOrOle { .. }
+                        )
+                    })
+            {
+                reference.first_sheet_index = -2;
+                reference.last_sheet_index = -2;
+                tolerance.record(
+                    WorkbookDefect::UnscopedLinkSheetScope,
+                    u32::try_from(index).unwrap_or(u32::MAX),
+                    u32::from(reference.supporting_book_index),
+                );
+            }
             validate_reference(reference, &self.books, internal_sheet_count)?;
         }
         for book in &self.books {

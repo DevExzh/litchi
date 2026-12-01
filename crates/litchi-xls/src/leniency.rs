@@ -1305,6 +1305,13 @@ pub enum WorkbookDefect {
     /// as LibreOffice reads it. The ordinal is the record's byte offset in
     /// the Workbook stream; the observed value is the longest name's length.
     ExternalSheetName,
+    /// An `ExternSheet` XTI (MS-XLS 2.5.172) gave an add-in, same-sheet or
+    /// DDE/OLE link the sheet scope -1/-1, where such a link takes -2/-2.
+    ///
+    /// The link names no sheets, so the scope reads as -2/-2; LibreOffice
+    /// ignores it. The ordinal is the XTI's index; the observed value is its
+    /// supporting-book index.
+    UnscopedLinkSheetScope,
 }
 
 impl WorkbookDefect {
@@ -1328,6 +1335,7 @@ impl WorkbookDefect {
             WorkbookDefect::DefinedNameText => Some(0x0018),
             WorkbookDefect::BookExtUnreadable => Some(0x0863),
             WorkbookDefect::ExternalSheetName => Some(0x01AE),
+            WorkbookDefect::UnscopedLinkSheetScope => Some(0x0017),
         }
     }
 
@@ -1362,6 +1370,9 @@ impl WorkbookDefect {
             WorkbookDefect::BookExtUnreadable => "BookExt does not frame as a BookExt record",
             WorkbookDefect::ExternalSheetName => {
                 "SupBook names an external sheet longer than 31 characters"
+            },
+            WorkbookDefect::UnscopedLinkSheetScope => {
+                "XTI gives a link without sheets a -1/-1 sheet scope"
             },
         }
     }
