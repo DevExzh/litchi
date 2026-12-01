@@ -342,6 +342,8 @@ pub(crate) struct ViewCollector {
     defects: Vec<ViewDefect>,
     /// Byte offset of the current view's WINDOW2 record.
     window_offset: u32,
+    /// Byte offset of the current view's PANE record.
+    pane_offset: u32,
 }
 
 impl ViewCollector {
@@ -352,6 +354,7 @@ impl ViewCollector {
             phase: ViewPhase::Start,
             defects: Vec::new(),
             window_offset: 0,
+            pane_offset: 0,
         }
     }
 
@@ -376,7 +379,7 @@ impl ViewCollector {
                 // A Pane that splits neither axis describes no pane; it is
                 // ignored, as LibreOffice ignores it.
                 view.pane = None;
-                found.push((WorksheetDefect::PaneSplit, 0));
+                self.push_defects(self.pane_offset, vec![(WorksheetDefect::PaneSplit, 0)]);
             }
             self.push_defects(self.window_offset, found);
             if let Some(pane) = view.pane.as_ref() {
@@ -451,6 +454,7 @@ impl ViewCollector {
                     &mut found,
                 )?);
                 self.phase = ViewPhase::Pane;
+                self.pane_offset = offset;
                 self.push_defects(offset, found);
             },
             SELECTION_RECORD_TYPE => {
@@ -474,10 +478,7 @@ impl ViewCollector {
             // is read where it stands, as Excel and LibreOffice read it.
             SCL_RECORD_TYPE if view.zoom_fraction.is_none() => {
                 view.zoom_fraction = Some(parse_scl(data)?);
-                self.push_defects(
-                    offset,
-                    vec![(WorksheetDefect::ViewRecordOrder, u32::from(record_type))],
-                );
+                self.push_defects(offset, vec![(WorksheetDefect::ZoomOrder, 0)]);
             },
             PANE_RECORD_TYPE if view.pane.is_none() => {
                 let mut found = Vec::new();
@@ -486,14 +487,12 @@ impl ViewCollector {
                     view.has_frozen_panes(),
                     &mut found,
                 )?);
-                found.push((WorksheetDefect::ViewRecordOrder, u32::from(record_type)));
+                self.pane_offset = offset;
+                found.push((WorksheetDefect::PaneOrder, 0));
                 self.push_defects(offset, found);
             },
             PLV_RECORD_TYPE => {
-                self.push_defects(
-                    offset,
-                    vec![(WorksheetDefect::ViewRecordOrder, u32::from(record_type))],
-                );
+                self.push_defects(offset, vec![(WorksheetDefect::PageLayoutViewOrder, 0)]);
             },
             SCL_RECORD_TYPE | PANE_RECORD_TYPE => {
                 return Err(invalid(
