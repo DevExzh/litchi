@@ -217,3 +217,27 @@ fn macintosh_text_without_a_stored_size_is_twelve_points() {
     assert!(!sizes.is_empty());
     assert!(sizes.iter().all(|size| *size == Some(24)));
 }
+
+#[test]
+fn macintosh_style_names_decode_from_mac_roman() {
+    // Byte 0x8E is "é" in Mac Roman and "Ž" in Windows-1252: rename the
+    // fixture's "Playscript" style to "Pl\x8Eyscript".
+    let mut bytes = fixture("033248.doc");
+    let at = bytes
+        .windows(11)
+        .position(|window| window == b"\x0aPlayscript")
+        .unwrap();
+    bytes[at + 3] = 0x8E;
+    let package = Package::from_bytes(&bytes).unwrap();
+    let document = package.document();
+    let names: Vec<&str> = document
+        .stylesheet()
+        .unwrap()
+        .styles()
+        .iter()
+        .flatten()
+        .map(|style| style.name.as_str())
+        .collect();
+    assert!(names.contains(&"Pl\u{e9}yscript"), "{names:?}");
+    assert!(!names.contains(&"Pl\u{17d}yscript"), "{names:?}");
+}

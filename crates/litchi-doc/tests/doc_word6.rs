@@ -27,6 +27,11 @@ struct Word6 {
     lid: u16,
     flags: u16,
     chse: u16,
+    /// `chseTables`, the character set of style names and other table
+    /// strings.
+    chse_tables: u16,
+    /// The stored name of user style 11.
+    quote_name: &'static [u8],
     paragraphs: Vec<Para>,
     /// Character runs as (start, end, Word 6 SPRMs) in text offsets.
     runs: Vec<(usize, usize, Vec<u8>)>,
@@ -70,6 +75,8 @@ impl Word6 {
             lid: 0x0409,
             flags: 0,
             chse: 0,
+            chse_tables: 0,
+            quote_name: b"Quote",
             paragraphs: Vec::new(),
             runs: Vec::new(),
             fonts: vec![(0, "Times New Roman"), (2, "Symbol")],
@@ -121,15 +128,15 @@ impl Word6 {
 
     /// The Word 6 `STSH`: Normal, Default Paragraph Font and a user
     /// paragraph style "Quote" (index 11) based on Normal that sets italic.
-    fn stylesheet(style_cycle: bool) -> Vec<u8> {
-        let std = |sti: u16, kind: u16, base: u16, next: u16, name: &str, upx: &[&[u8]]| {
+    fn stylesheet(style_cycle: bool, quote_name: &[u8]) -> Vec<u8> {
+        let std = |sti: u16, kind: u16, base: u16, next: u16, name: &[u8], upx: &[&[u8]]| {
             let mut std = Vec::new();
             std.extend_from_slice(&sti.to_le_bytes());
             std.extend_from_slice(&(kind | (base << 4)).to_le_bytes());
             std.extend_from_slice(&(u16::try_from(upx.len()).unwrap() | (next << 4)).to_le_bytes());
             std.extend_from_slice(&0u16.to_le_bytes());
             std.push(u8::try_from(name.len()).unwrap());
-            std.extend_from_slice(name.as_bytes());
+            std.extend_from_slice(name);
             std.push(0);
             for group in upx {
                 if std.len() % 2 == 1 {
@@ -142,13 +149,13 @@ impl Word6 {
         };
         let mut styles: Vec<Option<Vec<u8>>> = vec![None; if style_cycle { 14 } else { 12 }];
         // Built-in styles may be stored unnamed; Normal is.
-        styles[0] = Some(std(0, 1, 0x0FFF, 0, "", &[&[0, 0], &[]]));
-        styles[10] = Some(std(65, 2, 0x0FFF, 10, "Default Paragraph Font", &[&[]]));
-        styles[11] = Some(std(0x0FFE, 1, 0, 11, "Quote", &[&[11, 0], &[86, 1]]));
+        styles[0] = Some(std(0, 1, 0x0FFF, 0, b"", &[&[0, 0], &[]]));
+        styles[10] = Some(std(65, 2, 0x0FFF, 10, b"Default Paragraph Font", &[&[]]));
+        styles[11] = Some(std(0x0FFE, 1, 0, 11, quote_name, &[&[11, 0], &[86, 1]]));
         if style_cycle {
-            styles[12] = Some(std(0x0FFE, 1, 13, 12, "Left", &[&[12, 0], &[]]));
+            styles[12] = Some(std(0x0FFE, 1, 13, 12, b"Left", &[&[12, 0], &[]]));
             // Also a second "Quote".
-            styles[13] = Some(std(0x0FFE, 1, 12, 13, "Quote", &[&[13, 0], &[]]));
+            styles[13] = Some(std(0x0FFE, 1, 12, 13, b"Quote", &[&[13, 0], &[]]));
         }
         let count = u16::try_from(styles.len()).unwrap();
         let mut stsh = Vec::new();
@@ -333,7 +340,7 @@ impl Word6 {
             );
             stream.extend_from_slice(bytes);
         };
-        put(&mut stream, 1, &Self::stylesheet(self.style_cycle));
+        put(&mut stream, 1, &Self::stylesheet(self.style_cycle, self.quote_name));
         if let Some(associated) = &self.associated {
             put(&mut stream, 32, associated);
         }
@@ -436,6 +443,7 @@ impl Word6 {
             self.flags | if self.fast_saved.is_some() { 0x0004 } else { 0 },
         );
         set16(&mut stream, 0x14, self.chse);
+        set16(&mut stream, 0x16, self.chse_tables);
         set32(&mut stream, 0x18, u32::try_from(TEXT_START).unwrap());
         set32(&mut stream, 0x1C, u32::try_from(text_end).unwrap());
         let length = u32::try_from(stream.len()).unwrap();
@@ -1398,4 +1406,27 @@ fn a_macintosh_word95_file_keeps_its_associated_strings_as_metadata() {
     assert_eq!(metadata.title.as_deref(), Some("HST AO Addendum"));
     assert_eq!(metadata.author.as_deref(), Some("Code S"));
     assert_eq!(metadata.last_modified_by.as_deref(), Some("Code S"));
+}
+
+#[test]
+fn style_names_decode_from_the_table_character_set() {
+    let quote_name = |word6: Word6| {
+        let package = word6.paragraph(b"Body\r", 0, &[]).open();
+        let document = package.document();
+        let stylesheet = document.stylesheet().unwrap();
+        stylesheet.get(15).unwrap().name.clone()
+    };
+    // chseTables 0x0100 is Mac Roman, where 0x8E is "\u{e9}".
+    let mut word6 = Word6::new();
+    word6.chse_tables = 0x0100;
+    word6.quote_name = b"Caf\x8E";
+    assert_eq!(quote_name(word6), "Caf\u{e9}");
+    // chseTables 0 is the code page of the document language: Russian.
+    let mut word6 = Word6::new();
+    word6.lid = 0x0419;
+    word6.quote_name = b"\xD6\xE8\xF2\xE0\xF2\xE0";
+    assert_eq!(
+        quote_name(word6),
+        "\u{426}\u{438}\u{442}\u{430}\u{442}\u{430}"
+    );
 }

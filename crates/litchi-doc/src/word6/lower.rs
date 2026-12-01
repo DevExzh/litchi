@@ -688,9 +688,10 @@ impl<'s> Lowering<'s> {
         self.budget.check()?;
         self.lower_headers(&header_flags);
         let stylesheet = {
+            let charset = self.table_charset();
             let (mut mapping, report, decoder) = self.mapping();
             let styles = mapping.styles;
-            styles.lower(&mut mapping, decoder, report)
+            styles.lower(&mut mapping, charset, decoder, report)
         };
         self.put(pointer::STSHF, &stylesheet);
         for index in [
@@ -772,6 +773,20 @@ impl<'s> Lowering<'s> {
 
     fn language_charset(&self) -> Charset {
         Charset::Page(text::language_code_page(self.fib.language_id()))
+    }
+
+    /// The character set of the internal strings (`chseTables`): style
+    /// names, bookmark names, associated strings, comment authors and
+    /// revision authors. As in LibreOffice's Word 6 reader, 0x0100 is the
+    /// Macintosh character set (Mac Roman, which a Word for Macintosh 4/5
+    /// file always uses) and 0 the Windows code page of the document
+    /// language.
+    fn table_charset(&self) -> Charset {
+        if self.fib.table_character_set() == 0x0100 {
+            Charset::Page(10000)
+        } else {
+            self.language_charset()
+        }
     }
 
     /// The document text character set (`chse`).
@@ -1242,7 +1257,7 @@ impl<'s> Lowering<'s> {
             self.report.record(Defect::Table, location);
             return;
         };
-        let charset = self.language_charset();
+        let charset = self.table_charset();
         let decoded: Vec<(Vec<u16>, Vec<u8>)> = strings
             .iter()
             .map(|(name, _)| {
@@ -1290,12 +1305,7 @@ impl<'s> Lowering<'s> {
             self.report.record(Defect::Table, location);
             return;
         };
-        // The table strings are in the document's table character set.
-        let charset = if self.fib.table_character_set() == 0x0100 {
-            Charset::Page(10000)
-        } else {
-            self.language_charset()
-        };
+        let charset = self.table_charset();
         let mut decoded: Vec<(Vec<u16>, Vec<u8>)> = strings
             .iter()
             .map(|(text, _)| {
@@ -1362,7 +1372,7 @@ impl<'s> Lowering<'s> {
             return;
         }
         let count = (references.len() - 4) / record;
-        let charset = self.language_charset();
+        let charset = self.table_charset();
         let mut lowered = references[..(count + 1) * 4].to_vec();
         for index in 0..count {
             let at = (count + 1) * 4 + index * strings::WORD6_ATRD;
@@ -1411,7 +1421,7 @@ impl<'s> Lowering<'s> {
             self.report.record(Defect::Table, location);
             return;
         };
-        let charset = self.language_charset();
+        let charset = self.table_charset();
         let decoded: Vec<(Vec<u16>, Vec<u8>)> = strings
             .iter()
             .map(|(name, _)| {
