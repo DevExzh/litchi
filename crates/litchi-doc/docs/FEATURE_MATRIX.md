@@ -32,7 +32,8 @@
 | Word 97+ FIB and versioned FibRgFcLcb tables | ✅ | ✅ | ✅ |
 | Versioned document properties (DopBase through Dop2013) | ✅ | ✅ | ✅ |
 | Word 6.0 and Word 95 documents | 🟡 | 🟡 | ❌ |
-| Word for Windows 1.x/2.x binary profiles | ❌ | ❌ | ❌ |
+| Word for Windows 2.0 documents | 🟡 | 🟡 | ❌ |
+| Word for Windows 1.x binary profiles | ❌ | ❌ | ❌ |
 | Word for DOS documents | 🟡 | 🟡 | ❌ |
 | Windows Write documents | ❌ | ❌ | ❌ |
 | WordDocument, table, Data, and story ranges | ✅ | ✅ | ✅ |

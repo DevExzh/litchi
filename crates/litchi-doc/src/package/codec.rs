@@ -444,6 +444,11 @@ impl Reader<Cursor<Vec<u8>>> {
         source_limits: SourceLimits,
     ) -> Result<Reader<Cursor<Vec<u8>>>> {
         Self::validate_source_len(bytes.len(), source_limits)?;
+        // The raw reader reads compound files; a flat Word-family file has
+        // none and is read through `Package`.
+        if let Some(kind) = crate::flat::recognise(&bytes) {
+            return Err(crate::flat::compound_file_refusal(kind, &bytes));
+        }
         let ole = OleFile::open(Cursor::new(bytes), cfb_limits(source_limits)?)?;
         Reader::from_ole_file_with_options(ole, OpenOptions::default().source_limits(source_limits))
     }
@@ -779,10 +784,13 @@ impl Package {
         let mut ole = crate::flat::image(&bytes, source_limits)?;
         let document = Document::from_flat_image(&mut ole, kind, options)?;
         let mut package = Self::from_validated_ole(ole, document, source_limits, leniency, false)?;
-        // The image has no property-set streams; a flat format that stores
-        // document properties of its own supplies them.
+        // A flat file has no property-set streams. A format that stores
+        // document properties of its own supplies them; otherwise its title,
+        // subject, keywords and authors are its associated strings.
         if let Some(metadata) = package.document.lowered_metadata() {
             package.metadata = Arc::clone(metadata);
+        } else if let Some(strings) = package.document.associated_strings() {
+            package.metadata = Arc::new(associated_metadata(strings));
         }
         let bytes = Arc::new(OwnedSource::new(bytes));
         let version = bytes.version()?;
@@ -855,6 +863,29 @@ impl Package {
             }));
         }
         Ok(())
+    }
+}
+
+/// The document metadata a flat file's associated strings give.
+fn associated_metadata(
+    strings: &crate::parts::associated_strings::DocumentAssociatedStrings,
+) -> litchi_core::Metadata {
+    use crate::parts::associated_strings::AssociatedStringSlot as Slot;
+    let text = |slot: Slot| {
+        Some(strings.get(slot))
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    litchi_core::Metadata {
+        title: text(Slot::Title),
+        subject: text(Slot::Subject),
+        author: text(Slot::Author),
+        keywords: text(Slot::Keywords)
+            .map(|keywords| litchi_core::metadata::keywords::split(&keywords))
+            .unwrap_or_default(),
+        template: text(Slot::TemplatePath),
+        last_modified_by: text(Slot::LastRevisedBy),
+        ..litchi_core::Metadata::default()
     }
 }
 

@@ -485,18 +485,33 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
         Ok(())
     }
 
-    /// Record what reading a Word 6.0/95 source omitted or repaired: an
-    /// omitted feature is a dropped construct, a repaired property an
-    /// approximated one. Each class is recorded once.
+    /// Record what reading a Word 6.0/95 or Word for Windows 2.0 source
+    /// omitted or repaired: an omitted feature is a dropped construct, a
+    /// repaired property an approximated one. Each class is recorded once.
     fn report_word6(&mut self) -> Result<()> {
         use litchi_doc::word6::{Defect, Omission};
         if self.document.word_version().is_none() {
             return Ok(());
         }
         let mut seen = Vec::new();
+        let mut seen_word2 = Vec::new();
         for tolerated in self.document.tolerance_report().defects() {
-            let litchi_doc::Defect::Word6(defect) = tolerated.defect else {
-                continue;
+            let defect = match tolerated.defect {
+                litchi_doc::Defect::Word6(defect) => defect,
+                // A Word for Windows 2.0 property the translation skipped
+                // approximates the run or paragraph that carried it.
+                litchi_doc::Defect::Word2(defect) => {
+                    if !seen_word2.contains(&defect) {
+                        seen_word2.push(defect);
+                        self.recorder.degraded(
+                            Category::CharacterFormatting,
+                            Location::Document,
+                            Reason::Approximated,
+                        )?;
+                    }
+                    continue;
+                },
+                _ => continue,
             };
             if seen.contains(&defect) {
                 continue;

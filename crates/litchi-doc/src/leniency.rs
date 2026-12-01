@@ -998,6 +998,9 @@ pub enum Defect {
     /// feature the document model does not carry; see
     /// [`crate::word6::Defect`].
     Word6(crate::word6::Defect),
+    /// A Word for Windows 2.0 deviation the reader repaired while
+    /// translating the document; see [`crate::word6::Word2Defect`].
+    Word2(crate::word6::Word2Defect),
     /// A Word for MS-DOS deviation the reader repaired, or Word for MS-DOS
     /// formatting the document model does not carry; see
     /// [`crate::write::Defect`].
@@ -1026,6 +1029,7 @@ impl Defect {
             Self::PropertySet(defect) => defect.repair(),
             Self::Equation(defect) => defect.repair(),
             Self::Word6(defect) => defect.repair(),
+            Self::Word2(defect) => defect.repair(),
             Self::Write(defect) => defect.repair(),
         }
     }
@@ -1040,6 +1044,12 @@ impl From<crate::write::Defect> for Defect {
 impl From<crate::word6::Defect> for Defect {
     fn from(defect: crate::word6::Defect) -> Self {
         Self::Word6(defect)
+    }
+}
+
+impl From<crate::word6::Word2Defect> for Defect {
+    fn from(defect: crate::word6::Word2Defect) -> Self {
+        Self::Word2(defect)
     }
 }
 
@@ -1166,9 +1176,10 @@ pub struct ToleratedDefect {
     /// stored field value, or section index — see
     /// [`litchi_ole_common::leniency::ToleratedDefect::context`]) for a
     /// [`Defect::PropertySet`], the `ObjectPool` storage id for a
-    /// [`Defect::Equation`], and the original `WordDocument` offset or
+    /// [`Defect::Equation`], the original `WordDocument` offset or
     /// Word 6 SPRM opcode for a [`Defect::Word6`] (see
-    /// [`crate::word6::Defect`]).
+    /// [`crate::word6::Defect`]), and the file offset or Word 2.0 SPRM
+    /// opcode for a [`Defect::Word2`] (see [`crate::word6::Word2Defect`]).
     ///
     /// The field is 32 bits wide so container, property-set and equation
     /// contexts are carried exactly; every other DOC-level context fits in
@@ -1230,6 +1241,16 @@ impl ToleranceReport {
             });
         } else {
             self.unrecorded = self.unrecorded.saturating_add(1);
+        }
+    }
+
+    /// Replace the context of every [`Defect::Word6`] entry with
+    /// `map(context)`.
+    pub(crate) fn map_word6_contexts(&mut self, map: impl Fn(u32) -> u32) {
+        for tolerated in &mut self.defects {
+            if matches!(tolerated.defect, Defect::Word6(_)) {
+                tolerated.context = map(tolerated.context);
+            }
         }
     }
 

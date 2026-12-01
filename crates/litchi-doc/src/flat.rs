@@ -36,17 +36,36 @@ pub(crate) enum Kind {
 /// lowering.
 #[derive(Debug)]
 pub(crate) enum Lowered {
+    /// A Word for Windows 2.0 file, lowered through the Word 6.0/95
+    /// lowering.
+    Word2(crate::word6::Lowered),
     /// A Word for MS-DOS file.
     Write(crate::write::Lowered),
 }
+
+/// The file bytes [`Kind::version`] reads: a Word for MS-DOS header through
+/// the word at 0x60 that tells Windows Write apart.
+pub(crate) const VERSION_LEN: usize = crate::write::VERSION_LEN;
+
+impl Kind {
+    /// The release that writes this format, from the first
+    /// [`VERSION_LEN`] bytes of the file, `prefix`.
+    pub(crate) fn version(self, prefix: &[u8]) -> crate::LegacyVersion {
+        match self {
+            Self::Word2 => crate::word6::Version::Word2.into(),
+            Self::Write => crate::write::Header::version_of_prefix(prefix).into(),
+        }
+    }
+}
+
+/// The smallest Word for Windows 2.0 FIB: the text cannot start before it,
+/// as LibreOffice requires.
+const WORD2_FIB_LEN: u32 = 0x146;
 
 /// The flat format whose FIB `header` begins, if any. Only the first
 /// [`HEADER_LEN`] bytes are read.
 pub(crate) fn recognise(header: &[u8]) -> Option<Kind> {
     let header = header.get(..HEADER_LEN)?;
-    if crate::write::Header::recognise(header) {
-        return Some(Kind::Write);
-    }
     let word = |at: usize| u16::from_le_bytes([header[at], header[at + 1]]);
     let long = |at: usize| {
         u32::from_le_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
@@ -54,8 +73,24 @@ pub(crate) fn recognise(header: &[u8]) -> Option<Kind> {
     // `fcMin` and `fcMac` bound the text, which follows the FIB.
     let text = long(0x18)..=long(0x1C);
     match (word(0), word(2)) {
-        (0xA5DB, 0x002D) if *text.start() >= 0x20 && !text.is_empty() => Some(Kind::Word2),
+        (0xA5DB, 0x002D) if *text.start() >= WORD2_FIB_LEN && !text.is_empty() => Some(Kind::Word2),
+        (0xBE31 | 0xBE32, _) if crate::write::Header::recognise(header) => Some(Kind::Write),
         _ => None,
+    }
+}
+
+/// The typed refusal of a flat file, whose first bytes are `prefix`, by a
+/// reader of compound files.
+pub(crate) fn compound_file_refusal(kind: Kind, prefix: &[u8]) -> Error {
+    match kind.version(prefix) {
+        crate::LegacyVersion::Write(crate::write::Version::WordForDos) => {
+            Error::ReadOnly(crate::write::Version::WordForDos.into())
+        },
+        crate::LegacyVersion::Write(version) => Error::UnsupportedWriteVersion(version),
+        _ => Error::UnsupportedLegacyDocument {
+            nfib: 0x002D,
+            kind: "Word for Windows 2.0 files, which have no compound file, read as compound files",
+        },
     }
 }
 
@@ -105,21 +140,21 @@ pub(crate) fn image(bytes: &[u8], limits: SourceLimits) -> Result<OleFile<Cursor
 ///
 /// # Errors
 ///
-/// Returns [`Error::UnsupportedVersion`] for a release this reader does not
-/// read yet, and the errors of [`crate::write`]'s lowering for a Word for
-/// MS-DOS file.
+/// Returns the errors of the format's reader. For a Word for Windows 2.0
+/// file: [`Error::Corrupted`] for a FIB or piece table that cannot be read,
+/// [`Error::PasswordRequired`] or [`Error::UnsupportedEncryption`] for an
+/// encrypted document, and [`Error::Limit`] or [`Error::Allocation`] beyond
+/// `limits`. For a Word for MS-DOS file, those of [`crate::write`]'s
+/// lowering, which refuses Windows Write with
+/// [`Error::UnsupportedWriteVersion`].
 pub(crate) fn lower(
     kind: Kind,
     bytes: &[u8],
     has_password: bool,
     limits: SourceLimits,
 ) -> Result<Lowered> {
-    let _ = has_password;
     match kind {
-        Kind::Word2 => Err(Error::UnsupportedVersion {
-            nfib: 0x002D,
-            name: "Word 2.0",
-        }),
+        Kind::Word2 => crate::word6::lower_word2(bytes, has_password, limits).map(Lowered::Word2),
         Kind::Write => crate::write::lower(bytes, limits).map(Lowered::Write),
     }
 }
@@ -155,6 +190,8 @@ mod tests {
             recognise(&header(0xA5DB, 0x2D, 0x180, 0x200)),
             Some(Kind::Word2)
         );
+        // Text inside the smallest FIB is a broken offset.
+        assert_eq!(recognise(&header(0xA5DB, 0x2D, 0x145, 0x200)), None);
         // Another release, a text range that ends before it starts, and a
         // short header are not.
         assert_eq!(recognise(&header(0xA5DC, 0x65, 0x300, 0x400)), None);

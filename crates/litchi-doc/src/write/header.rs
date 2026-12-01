@@ -40,6 +40,10 @@ fn word(bytes: &[u8], at: usize) -> u16 {
     u16::from_le_bytes([bytes[at], bytes[at + 1]])
 }
 
+/// The header bytes [`Header::version_of_prefix`] reads: through the word
+/// at 0x60.
+pub(crate) const VERSION_LEN: usize = 0x62;
+
 /// The header bytes [`Header::recognise`] reads: through the last page
 /// number.
 pub(crate) const RECOGNISED_LEN: usize = 0x1E;
@@ -94,6 +98,19 @@ impl Header {
         frame(prefix).is_some()
     }
 
+    /// The program family of a recognised header from its first
+    /// [`VERSION_LEN`] bytes, `prefix`: Windows Write when its first word is
+    /// `0xBE32` or the word at 0x60 is nonzero, Word for MS-DOS otherwise. A
+    /// shorter `prefix` reads the missing bytes as zero.
+    pub(crate) fn version_of_prefix(prefix: &[u8]) -> Version {
+        let at = |index: usize| prefix.get(index).copied().unwrap_or(0);
+        if u16::from_le_bytes([at(0), at(1)]) == IDENT && at(0x60) == 0 && at(0x61) == 0 {
+            Version::WordForDos
+        } else {
+            Version::WindowsWrite
+        }
+    }
+
     /// Parse the header of the whole file `bytes`, or `None` when they are
     /// not a Word for MS-DOS or Windows Write file ([`Self::recognise`]) or
     /// a table page lies past the end of the file.
@@ -112,13 +129,7 @@ impl Header {
         if u64::from(pages[5]) > file_pages {
             return None;
         }
-        let ident = word(header, 0);
-        let write_pages = word(header, 0x60);
-        let version = if ident == IDENT && write_pages == 0 {
-            Version::WordForDos
-        } else {
-            Version::WindowsWrite
-        };
+        let version = Self::version_of_prefix(header);
         let (code_page, default_tab, style_sheet) = match version {
             Version::WordForDos => {
                 let path = &header[0x1E..0x60];

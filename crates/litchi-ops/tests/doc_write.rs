@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use litchi_core::FileFormat;
 use litchi_ops::capabilities::{Support, Verb};
 use litchi_ops::detect::{SourceLimits, detect_file_format_from_bytes, detect_format_from_reader};
+use litchi_ops::view::Mode;
 use litchi_ops::{Code, ToleranceReport, open, open_bytes, props};
 
 const FIXTURES: [(&str, &str); 4] = [
@@ -67,20 +68,39 @@ fn word_for_dos_documents_open_as_doc_and_read() {
         assert!(file.text().unwrap().contains(phrase), "{name}");
         let document = file.document().unwrap();
         assert!(document.paragraph_count().unwrap() > 0, "{name}");
+        // Every view the report offers renders; every other one is refused.
+        let capabilities = file.capabilities();
+        let mut rendered = 0;
         for mode in [
-            litchi_ops::view::Mode::Outline,
-            litchi_ops::view::Mode::Stats,
-            litchi_ops::view::Mode::Annotated,
-            litchi_ops::view::Mode::Issues,
+            Mode::Text,
+            Mode::Annotated,
+            Mode::Outline,
+            Mode::Stats,
+            Mode::Issues,
+            Mode::Forms,
+            Mode::Html,
+            Mode::Svg,
+            Mode::Screenshot,
+            Mode::Pdf,
         ] {
-            if let Err(error) = file.view(mode) {
-                assert_ne!(
-                    error.code(),
-                    Code::InternalError,
-                    "{name} {mode:?}: {error}"
-                );
+            match capabilities.view(mode) {
+                Support::Supported => {
+                    file.view(mode)
+                        .unwrap_or_else(|error| panic!("{name} {mode:?}: {error}"));
+                    rendered += 1;
+                },
+                _ => assert!(
+                    file.view(mode).is_err(),
+                    "{name} {mode:?} renders but is refused"
+                ),
             }
         }
+        assert!(rendered >= 4, "{name}");
+        // The issues view is built on validation, which a flat file refuses.
+        assert!(!matches!(
+            capabilities.view(Mode::Issues),
+            Support::Supported
+        ));
         let ToleranceReport::Doc(report) = file.tolerance_report().unwrap() else {
             panic!("{name}: a DOC report");
         };
@@ -91,7 +111,6 @@ fn word_for_dos_documents_open_as_doc_and_read() {
                 .any(|defect| matches!(defect.defect, litchi_doc::Defect::Write(_))),
             "{name}: the Word for DOS findings reach the unified report"
         );
-        let capabilities = file.capabilities();
         for verb in [Verb::Set, Verb::Add, Verb::Remove] {
             assert!(
                 !matches!(capabilities.verb(verb), Support::Supported),

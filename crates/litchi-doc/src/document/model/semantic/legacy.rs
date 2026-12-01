@@ -4,8 +4,8 @@ use super::prelude::*;
 use crate::LegacyVersion;
 
 impl Document {
-    /// The release that wrote a document older than Word 97 (Word 6.0,
-    /// Word 95 or Word for MS-DOS), or `None` for a Word 97 or later
+    /// The release that wrote a document older than Word 97 (Word for
+    /// Windows 2.0, Word 6.0, Word 95 or Word for MS-DOS), or `None` for a Word 97 or later
     /// document. Such a document is read-only.
     #[must_use]
     pub fn legacy_version(&self) -> Option<LegacyVersion> {

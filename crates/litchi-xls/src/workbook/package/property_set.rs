@@ -543,6 +543,7 @@ impl Package {
     /// compound-file error is returned by the first property-set verb or
     /// commit, after the deferred source is materialized.
     pub fn edit_property_sets(&self) -> Result<Edit> {
+        self.refuse_read_only("edit the property sets")?;
         Edit::new(self)
     }
 
@@ -552,6 +553,7 @@ impl Package {
     ///
     /// Returns a patch conflict when this package is not the patch's source.
     pub fn apply_property_sets(&self, patch: &Patch) -> Result<Commit> {
+        self.refuse_read_only("apply a property-set patch")?;
         if self.to_bytes()?.as_slice() != patch.before() {
             return Err(Error::Reader(crate::Error::PatchConflict {
                 operation: "edit property sets",

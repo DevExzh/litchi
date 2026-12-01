@@ -1153,6 +1153,14 @@ pub enum Defect {
     /// property-set repairs and their substitutions. Applied under every
     /// [`Leniency`] variant.
     PropertySet(litchi_ole_common::leniency::Defect),
+    /// Excel 5.0/95 content the [`crate::biff5`] reader did not carry into
+    /// the workbook model; see [`crate::biff5::Defect`]. Applied under every
+    /// [`Leniency`] variant.
+    Biff5(crate::biff5::Defect),
+    /// Excel 4.0 content the [`crate::biff4`] reader did not carry into the
+    /// workbook model; see [`crate::biff4::Defect`]. Applied under every
+    /// [`Leniency`] variant.
+    Biff4(crate::biff4::Defect),
 }
 
 impl Defect {
@@ -1161,7 +1169,9 @@ impl Defect {
     /// `None` for [`CellFormatDefect::XfReference`], whose carrying record
     /// varies per occurrence: any cell record, `ROW` (0x0208), or `COLINFO`
     /// (0x007D), and for [`Defect::Container`] and [`Defect::PropertySet`],
-    /// which no BIFF record carries.
+    /// which no BIFF record carries. A [`Defect::Biff5`] or [`Defect::Biff4`]
+    /// entry names a record of the older grammar, or `None` (see
+    /// [`crate::biff5::Defect::record_type`]).
     #[must_use]
     pub fn record_type(self) -> Option<u16> {
         match self {
@@ -1174,6 +1184,8 @@ impl Defect {
             Defect::SheetName(defect) => Some(defect.record_type()),
             Defect::Worksheet(defect) => Some(defect.record_type()),
             Defect::Workbook(defect) => defect.record_type(),
+            Defect::Biff5(defect) => defect.record_type(),
+            Defect::Biff4(defect) => defect.record_type(),
             Defect::Container(_) | Defect::PropertySet(_) => None,
         }
     }
@@ -1193,6 +1205,8 @@ impl Defect {
             Defect::Workbook(defect) => defect.description(),
             Defect::Container(defect) => defect.repair(),
             Defect::PropertySet(defect) => defect.repair(),
+            Defect::Biff5(defect) => defect.description(),
+            Defect::Biff4(defect) => defect.description(),
         }
     }
 }

@@ -222,3 +222,37 @@ fn a_header_whose_tables_lie_past_the_file_end_is_refused_typed() {
         other => panic!("expected a typed corruption error, got {other:?}"),
     }
 }
+
+#[test]
+fn compound_file_readers_refuse_a_word_for_dos_file_by_version() {
+    let source = bytes("085505.doc");
+    match litchi_doc::raw::Reader::from_bytes(&source) {
+        Err(Error::ReadOnly(LegacyVersion::Write(Version::WordForDos))) => {},
+        other => panic!("expected the typed read-only refusal, got {other:?}"),
+    }
+    match litchi_doc::source_backed::Package::from_bytes(source.clone()) {
+        Err(litchi_doc::source_backed::Error::Refused(refusal)) => {
+            assert_eq!(
+                refusal,
+                litchi_doc::source_backed::Refusal::ReadOnly(LegacyVersion::Write(
+                    Version::WordForDos
+                ))
+            );
+            assert!(refusal.to_string().contains("Word for DOS"), "{refusal}");
+        },
+        other => panic!("expected a typed refusal, got {other:?}"),
+    }
+    // A Windows Write file is not read at all.
+    let mut write = source;
+    write[0x60] = u8::try_from(write.len() / 128).unwrap();
+    match litchi_doc::raw::Reader::from_bytes(&write) {
+        Err(Error::UnsupportedWriteVersion(Version::WindowsWrite)) => {},
+        other => panic!("expected the Windows Write refusal, got {other:?}"),
+    }
+    match litchi_doc::source_backed::Package::from_bytes(write) {
+        Err(litchi_doc::source_backed::Error::Refused(
+            litchi_doc::source_backed::Refusal::UnsupportedSource,
+        )) => {},
+        other => panic!("expected a typed refusal, got {other:?}"),
+    }
+}

@@ -473,8 +473,9 @@ pub enum Error {
         /// Human-readable name of the originating Word release.
         name: &'static str,
     },
-    /// A document older than Word 97 (Word 6.0, Word 95 or Word for MS-DOS)
-    /// was asked to change. These formats are read-only: such a document
+    /// A document older than Word 97 (Word for Windows 2.0, Word 6.0,
+    /// Word 95 or Word for MS-DOS) was asked to change, or a compound-file
+    /// reader was given a Word for MS-DOS file. These formats are read-only: such a document
     /// can be read and converted, but not edited.
     ReadOnly(crate::LegacyVersion),
     /// A Word 6.0/95 document of a kind this reader does not read, such as a

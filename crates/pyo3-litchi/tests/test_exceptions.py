@@ -254,6 +254,23 @@ class RaisedErrorTests(unittest.TestCase):
         # The untouched source still saves byte for byte.
         self.assertEqual(file.to_bytes(), read_fixture("ole/doc/word6-no-table-stream.doc"))
 
+    def test_word2_documents_read_and_edits_are_read_only(self) -> None:
+        # A Word for Windows 2.0 file is not a compound file; it still opens
+        # as a document.
+        file = L.open(fixture("govdocs1/doc/883207.doc"))
+        self.assertIn("ELECTRICAL SPECIFICATION", file.text())
+        try:
+            file.set("/body/p[3]", {"text": "changed"})
+        except LitchiError as error:
+            self.assertIs(type(error), L.UnsupportedError)
+            self.assertIs(error.code, ErrorCode.UnsupportedCapability)
+            self.assertIn("Word for Windows 2.0", error.message)
+            self.assertIn("read-only", error.message)
+            self.assertIn("DOCX", error.suggestion or "")
+        else:
+            raise AssertionError("editing a Word 2.0 document did not raise")
+        self.assertEqual(file.to_bytes(), read_fixture("govdocs1/doc/883207.doc"))
+
     def test_encrypted_document(self) -> None:
         error = raised(L.Document, fixture("ole/doc/PasswordProtected.doc"))
         self.assertIs(type(error), L.ProtectedError)

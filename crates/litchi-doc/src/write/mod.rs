@@ -31,6 +31,7 @@ mod tables;
 mod tests;
 
 pub use header::Header;
+pub(crate) use header::VERSION_LEN;
 pub(crate) use lower::{Lowered, lower};
 
 /// The program family that wrote a flat Word for MS-DOS or Windows Write

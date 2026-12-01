@@ -426,7 +426,7 @@ fn notes_add_set_remove() {
             .iter()
             .find(|note| (note.row, note.column) == (20, 3))
             .unwrap();
-        assert_eq!(note.author, "Ann");
+        assert_eq!(note.author.as_deref(), Some("Ann"));
         assert_eq!(note.text, "Check this");
         let eager = added
             .reader_ref()
@@ -444,7 +444,10 @@ fn notes_add_set_remove() {
             .iter()
             .find(|note| (note.row, note.column) == (21, 4))
             .unwrap();
-        assert_eq!((note.author.as_str(), note.text.as_str()), ("Bob", "Done"));
+        assert_eq!(
+            (note.author.as_deref(), note.text.as_str()),
+            (Some("Bob"), "Done")
+        );
         let mut edit = set.edit_sheet_features().unwrap();
         edit.remove_note(0, 21, 4).unwrap();
         let removed = reopen(&edit.commit().unwrap().into_package());

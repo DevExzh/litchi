@@ -41,6 +41,7 @@ impl Xls {
             }
             .into());
         }
+        self.refuse_read_only("setting document properties")?;
         self.preflight_snapshot_bytes(
             limits.max_snapshot_bytes(),
             size_of::<litchi_xls::package::metadata::Edit>(),

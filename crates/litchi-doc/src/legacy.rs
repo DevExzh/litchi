@@ -5,7 +5,7 @@
 /// read-only.
 ///
 /// Its [`std::fmt::Display`] form is the release's user-facing name, such
-/// as "Word 95" or "Word for DOS".
+/// as "Word for Windows 2.0", "Word 95" or "Word for DOS".
 ///
 /// ```no_run
 /// use litchi_doc::{LegacyVersion, Package};
@@ -19,7 +19,8 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum LegacyVersion {
-    /// A Word 6.0 or Word 95 compound file; see [`crate::word6`].
+    /// A Word for Windows 2.0 flat file or a Word 6.0 or Word 95 compound
+    /// file; see [`crate::word6`].
     Word6(crate::word6::Version),
     /// A Word for MS-DOS flat file; see [`crate::write`].
     Write(crate::write::Version),

@@ -946,6 +946,7 @@ impl crate::Package {
     /// Returns the same errors as [`Self::edit_charts`], or a limit error
     /// when the package exceeds `options`.
     pub fn edit_charts_with_options(&self, options: EditOptions) -> Result<Edit> {
+        self.refuse_read_only("edit charts")?;
         Edit::lazy(Some(self.clone()), self.clone(), options.limits_value())
     }
 
@@ -956,6 +957,7 @@ impl crate::Package {
     /// Returns [`Error::PatchConflict`] when this package is not the patch's
     /// source, or [`Error::Signed`] for a changed signed workbook.
     pub fn apply_charts(&self, patch: &Patch) -> Result<Commit> {
+        self.refuse_read_only("apply a chart patch")?;
         crate::scoped::replay_source(self, patch.before(), "edit chart")?;
         let package = crate::scoped::publish(Some(self.clone()), patch.before(), patch.after())?;
         Ok(Commit::new(

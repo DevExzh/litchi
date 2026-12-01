@@ -122,6 +122,13 @@ pub(super) fn open<T: ZipTail>(
             &bytes, options,
         )?));
     }
+    // An Excel 2.x-4.0 file is a bare BIFF record stream.
+    #[cfg(feature = "xls")]
+    if litchi_xls::biff4::is_bare_stream(&bytes) {
+        return Ok(File::Xls(crate::format::xls::Xls::from_bare_bytes(
+            bytes, options,
+        )?));
+    }
     Err(Error::unsupported_format(None))
 }
 

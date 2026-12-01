@@ -112,10 +112,13 @@ impl Document {
         let mut write_lowered = None;
         let lowered: Option<crate::word6::Lowered> = match flat {
             Some(kind) => {
-                let crate::flat::Lowered::Write(lowered) =
-                    crate::flat::lower(kind, &word_document, has_password, source_limits)?;
-                write_lowered = Some(lowered);
-                None
+                match crate::flat::lower(kind, &word_document, has_password, source_limits)? {
+                    crate::flat::Lowered::Word2(lowered) => Some(lowered),
+                    crate::flat::Lowered::Write(lowered) => {
+                        write_lowered = Some(lowered);
+                        None
+                    },
+                }
             },
             None => {
                 let fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
