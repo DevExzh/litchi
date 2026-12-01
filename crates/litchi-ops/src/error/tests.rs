@@ -985,6 +985,12 @@ fn row_resource_limits_are_limit_exceeded() {
             limit: 10,
         }
         .into();
+        let builder: Error = litchi_xls::package::Error::BuilderOutput {
+            input: "comment",
+            repair: litchi_xls::Defect::Worksheet(litchi_xls::WorksheetDefect::CommentGuid),
+        }
+        .into();
+        assert_eq!(builder.code(), Code::InvalidArgument, "{builder:?}");
         assert_eq!(reader_limit.code(), Code::LimitExceeded, "{reader_limit:?}");
         assert_eq!(
             reader_limit.suggestion(),

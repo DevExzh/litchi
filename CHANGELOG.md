@@ -20,6 +20,10 @@ The format is based on [Keep a Changelog], and this project adheres to
   `WorkbookDefect::DefaultPassword`; another password keeps it locked.
 - `litchi_xls::Layout::is_dialog_sheet` reports a dialog sheet's
   `WsBool.fDialog` flag; such sheets read as worksheets.
+- `litchi_xls::package::Error::BuilderOutput`: `Builder::build` refuses a
+  workbook that would reopen only through a reader repair, naming the
+  builder input concerned (for example `"PivotTable"` or `"comment"`) and the
+  repair; `litchi::open` classifies it as `invalid_argument`.
 - `litchi_convert::Reason::UnreadableStream` names the property-set stream a
   conversion could not read and the `litchi_convert::PropertyGroup` (core,
   extended or custom) it dropped (in Python, `ReasonKind.UnreadableStream`

@@ -89,6 +89,15 @@ pub enum Error {
     InvalidData(&'static str),
     /// A semantic text projection exceeded its caller-selected resource limit.
     TextOutput(TextOutputLimit),
+    /// [`crate::Builder::build`] refused a workbook that would reopen only
+    /// through a reader repair: the builder input `input` breaks a BIFF8
+    /// rule the reader repairs as `repair`.
+    BuilderOutput {
+        /// The builder input the repair concerns, such as `"comment"`.
+        input: &'static str,
+        /// The repair the built bytes would need.
+        repair: crate::Defect,
+    },
 }
 
 /// Result type for canonical XLS package operations.
@@ -142,6 +151,7 @@ impl fmt::Debug for Error {
             Self::EncryptionPolicy => "EncryptionPolicy",
             Self::InvalidData(_) => "InvalidData",
             Self::TextOutput(_) => "TextOutput",
+            Self::BuilderOutput { .. } => "BuilderOutput",
         };
         formatter.debug_tuple(kind).finish()
     }
@@ -170,6 +180,11 @@ impl fmt::Display for Error {
                 limit.observed(),
                 limit.limit()
             ),
+            Self::BuilderOutput { input, repair } => write!(
+                formatter,
+                "the built workbook would reopen only through a repair of its {input}: {}",
+                repair.description()
+            ),
         }
     }
 }
@@ -184,7 +199,10 @@ impl std::error::Error for Error {
             Self::Object(error) => Some(error),
             Self::Io(error) => Some(error),
             Self::Allocation { source, .. } => Some(source),
-            Self::EncryptionPolicy | Self::InvalidData(_) | Self::TextOutput(_) => None,
+            Self::EncryptionPolicy
+            | Self::InvalidData(_)
+            | Self::TextOutput(_)
+            | Self::BuilderOutput { .. } => None,
         }
     }
 }

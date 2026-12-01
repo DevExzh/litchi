@@ -185,7 +185,7 @@ impl Builder {
     // ✅ Formula parsing and tokenization for the supported writer subset
 }
 
-/// Refuse an authored workbook that reads only through a repair: the reader
+/// Refuse a built workbook that reads only through a repair: the reader
 /// leaves out or reinterprets what breaks the BIFF8 rules, but newly
 /// authored bytes must satisfy them.
 fn refuse_repaired_output(package: &crate::Package) -> crate::package::Result<()> {
@@ -197,21 +197,37 @@ fn refuse_repaired_output(package: &crate::Package) -> crate::package::Result<()
     }) else {
         return Ok(());
     };
-    // A PivotTable view repair names the record it could not read.
-    let record_type = match entry.defect() {
-        crate::Defect::Worksheet(crate::WorksheetDefect::PivotTableUnreadable)
-        | crate::Defect::Workbook(crate::WorkbookDefect::PivotCacheUnreadable)
-            if entry.observed() != 0 =>
-        {
-            u16::try_from(entry.observed()).unwrap_or(0)
+    Err(crate::package::Error::BuilderOutput {
+        input: builder_input(entry.defect()),
+        repair: entry.defect(),
+    })
+}
+
+/// The builder input a reader repair concerns.
+fn builder_input(defect: crate::Defect) -> &'static str {
+    use crate::{Defect, WorkbookDefect as B, WorksheetDefect as S};
+    match defect {
+        Defect::Worksheet(S::ObjectIdentifier | S::CommentGuid | S::NoteAuthor) => "comment",
+        Defect::Worksheet(S::PivotTableUnreadable) | Defect::Workbook(B::PivotCacheUnreadable) => {
+            "PivotTable"
         },
-        defect => defect.record_type().unwrap_or(0),
-    };
-    Err(crate::package::Error::Reader(Error::InvalidRecord {
-        record_type,
-        message: format!(
-            "the authored workbook reads only through a repair: {}",
-            entry.defect().description()
-        ),
-    }))
+        Defect::Worksheet(S::HyperlinkTarget | S::HyperlinkStringTerminator) => "hyperlink",
+        Defect::Worksheet(S::ValidationSecondFormula | S::ValidationAnyValueFormula) => {
+            "data validation"
+        },
+        Defect::Worksheet(S::TableStyle) => "table",
+        Defect::Worksheet(
+            S::PaneSplit | S::PaneOrder | S::ZoomOrder | S::PageLayoutViewOrder | S::ZoomLevel,
+        )
+        | Defect::Workbook(B::SheetSelection) => "sheet view",
+        Defect::Worksheet(S::ColumnInfoCount | S::ColumnInfoOrder) => "column format",
+        Defect::Worksheet(S::RowHeightFlag | S::RowColumnSpan) => "row format",
+        Defect::Worksheet(
+            S::HeaderEmptyString | S::FooterEmptyString | S::HeaderFooterTruncated | S::PaperSize,
+        ) => "page setup",
+        Defect::Worksheet(S::FormulaAttribute) => "formula",
+        Defect::Workbook(B::DefinedNameText | B::DefinedNameShortcut) => "defined name",
+        Defect::Formatting(_) | Defect::CellFormat(_) => "cell format",
+        _ => "workbook content",
+    }
 }

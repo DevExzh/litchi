@@ -2168,6 +2168,11 @@ impl Classify for litchi_xls::package::Error {
             Self::InvalidData(_) => Class::of(Code::CorruptFile),
             // The workbook's text exceeds a text-output limit.
             Self::TextOutput(_) => Class::of(Code::LimitExceeded),
+            // The builder was given content the BIFF8 rules forbid.
+            Self::BuilderOutput { .. } => Class::suggest(
+                Code::InvalidArgument,
+                "correct the builder input the message names so it satisfies the BIFF8 rules",
+            ),
             _ => Class::of(Code::InternalError),
         }
     }
