@@ -399,6 +399,25 @@ fn macintosh_word6_summary_information_is_read_and_recorded() {
     assert_eq!(metadata.title.as_deref(), Some("HST AO Addendum"));
     assert_eq!(metadata.author.as_deref(), Some("Code S"));
     assert_eq!(metadata.last_modified_by.as_deref(), Some("Code S"));
+    // The values come from the property set itself, not from the Word 6
+    // associated strings.
+    let mut ole = OleFile::open(
+        Cursor::new(bytes.as_slice()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    let stream = ole.property_set(Binding::SummaryInformation).unwrap();
+    let section = stream
+        .section(litchi_ole_common::property_set::SUMMARY_INFORMATION_FMTID)
+        .unwrap();
+    assert_eq!(
+        section.property(2),
+        Some(&Value::Lpstr("HST AO Addendum".to_owned()))
+    );
+    assert_eq!(
+        section.property(4),
+        Some(&Value::Lpstr("Code S".to_owned()))
+    );
 
     let repairs: Vec<Defect> = package
         .document()
