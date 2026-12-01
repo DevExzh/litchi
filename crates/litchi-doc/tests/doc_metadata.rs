@@ -385,11 +385,11 @@ fn an_unreadable_property_set_fails_the_metadata_accessor_not_the_open() {
 
 /// Macintosh Word 6.0.1 stores the `SummaryInformation` FMTID byte-swapped
 /// and packs its values at offsets that are not multiples of 4. The
-/// properties are read, both repairs are recorded in the document report,
-/// and a save keeps the source bytes.
+/// properties are read, the FMTID repair is recorded in the document
+/// report, and a save keeps the source bytes.
 #[test]
 fn macintosh_word6_summary_information_is_read_and_recorded() {
-    use litchi_ole_common::leniency::{Defect, PropertyDefect, StreamDefect};
+    use litchi_ole_common::leniency::{Defect, StreamDefect};
 
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data/govdocs1/doc/532241.doc");
@@ -410,8 +410,10 @@ fn macintosh_word6_summary_information_is_read_and_recorded() {
             _ => None,
         })
         .collect();
-    assert!(repairs.contains(&Defect::Stream(StreamDefect::ByteSwappedFormatIdentifier)));
-    assert!(repairs.contains(&Defect::Property(PropertyDefect::UnalignedOffset)));
+    assert_eq!(
+        repairs,
+        [Defect::Stream(StreamDefect::ByteSwappedFormatIdentifier)]
+    );
 
     assert_eq!(package.to_bytes().unwrap(), bytes);
 }

@@ -701,13 +701,12 @@ fn parse_section(
         if offset < table_end || offset >= data.len() {
             return Err(invalid(format!("Invalid property offset {offset}")));
         }
-        // [MS-OLEPS] 2.20 asks for a multiple of 4, but Macintosh Word 6 and
-        // other older producers store well-formed values at other offsets.
-        // Bounds and uniqueness remain mandatory; the value is read where the
-        // offset points and the deviation recorded.
-        if offset % 4 != 0 {
-            tolerance.record(PropertyDefect::UnalignedOffset, identifier);
-        }
+        // [MS-OLEPS] 2.19 asks for offsets that are multiples of 4, but
+        // Office itself places the property after a [MS-OSHARED] 2.3.3.1.10
+        // VtVecUnalignedLpstr at the unpadded end of that vector, and
+        // Macintosh Word 6 packs every value. The offset table locates each
+        // value, so it is read where it points with nothing substituted and
+        // nothing to record; bounds and uniqueness remain mandatory.
         if !identifiers.insert(identifier) {
             return Err(invalid(format!(
                 "Duplicate property identifier {identifier}"

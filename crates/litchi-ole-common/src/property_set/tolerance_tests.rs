@@ -1553,19 +1553,18 @@ fn save_unchanged(file: Vec<u8>) -> Vec<u8> {
     editor.finish().unwrap()
 }
 
+/// [MS-OLEPS] 2.19 asks for offsets that are multiples of 4; Office and
+/// Macintosh Word 6 write others. The offset table locates every value, so
+/// it is read where it points with nothing substituted or recorded.
 #[test]
-fn values_at_unaligned_offsets_are_read_and_recorded() {
+fn values_at_unaligned_offsets_are_read_where_they_point() {
     let written = written_summary_stream();
     let source = Stream::parse(&written).unwrap();
     let unaligned = without_padding_after(&written, PID_TITLE);
     assert_eq!(unaligned.len(), written.len() - 1);
 
     let stream = Stream::parse(&unaligned).unwrap();
-    assert_eq!(
-        recorded(stream.tolerance_report()),
-        vec![(Defect::Property(PropertyDefect::UnalignedOffset), 4)]
-    );
-    assert!(stream.tolerance_report().preserves_content());
+    assert!(stream.tolerance_report().is_clean());
     assert_eq!(section_of(&stream), section_of(&source));
     // A rewrite places every value at a multiple of 4 again.
     assert_eq!(stream.to_bytes().unwrap(), written);
@@ -1575,7 +1574,7 @@ fn values_at_unaligned_offsets_are_read_and_recorded() {
     let (metadata, report) = ole.metadata_with_report().unwrap();
     assert_eq!(metadata.title.as_deref(), Some("Title page"));
     assert_eq!(metadata.author.as_deref(), Some("J. T. Anderson"));
-    assert!(report.contains(PropertyDefect::UnalignedOffset));
+    assert!(report.is_clean());
 }
 
 #[test]
@@ -1590,10 +1589,7 @@ fn a_malformed_value_at_an_unaligned_offset_is_still_dropped() {
     let stream = Stream::parse(&malformed).unwrap();
     assert_eq!(
         recorded(stream.tolerance_report()),
-        vec![
-            (Defect::Property(PropertyDefect::UnalignedOffset), 4),
-            (Defect::Property(PropertyDefect::MalformedValue), 4),
-        ]
+        vec![(Defect::Property(PropertyDefect::MalformedValue), 4)]
     );
     assert_eq!(
         section_of(&stream).property(PID_TITLE),
@@ -1678,10 +1674,7 @@ fn a_byte_swapped_summary_format_identifier_is_read_as_the_standard_one() {
     assert_eq!(metadata.author.as_deref(), Some("J. T. Anderson"));
     assert_eq!(
         recorded(&report),
-        vec![
-            (Defect::Stream(StreamDefect::ByteSwappedFormatIdentifier), 0),
-            (Defect::Property(PropertyDefect::UnalignedOffset), 4),
-        ]
+        vec![(Defect::Stream(StreamDefect::ByteSwappedFormatIdentifier), 0)]
     );
 
     assert_eq!(save_unchanged(file.clone()), file);

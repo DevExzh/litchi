@@ -162,16 +162,6 @@ pub enum PropertyDefect {
     /// The dictionary-count safety limit stays a hard error. The context is
     /// 0, the property identifier.
     OpaqueDictionary,
-    /// A property's offset in the section's property table ([MS-OLEPS]
-    /// 2.20) was not a multiple of 4.
-    ///
-    /// Macintosh Word 6 and other older producers pack values without the
-    /// padding the specification asks for. The value is read where the
-    /// offset points, as olefile reads it; the offset still has to
-    /// lie inside the section past the property table, and a value that
-    /// does not parse there is [`Self::MalformedValue`]. Nothing is lost,
-    /// and a rewrite places every value at a multiple of 4.
-    UnalignedOffset,
 }
 
 impl PropertyDefect {
@@ -184,7 +174,6 @@ impl PropertyDefect {
                 "dropped the malformed property; the rest of the section was kept"
             },
             Self::OpaqueDictionary => "kept the unreadable PID 0 bytes opaque and unchanged",
-            Self::UnalignedOffset => "read the value at its unaligned offset",
         }
     }
 }
@@ -329,11 +318,7 @@ impl Defect {
     pub const fn preserves_content(self) -> bool {
         match self {
             Self::String(StringDefect::MissingTerminator)
-            | Self::Property(
-                PropertyDefect::NonZeroPadding
-                | PropertyDefect::OpaqueDictionary
-                | PropertyDefect::UnalignedOffset,
-            )
+            | Self::Property(PropertyDefect::NonZeroPadding | PropertyDefect::OpaqueDictionary)
             | Self::Stream(
                 StreamDefect::SectionSizeMismatch
                 | StreamDefect::SectionSizeShort
@@ -573,7 +558,6 @@ mod tests {
             Defect::from(PropertyDefect::NonZeroPadding),
             Defect::from(PropertyDefect::MalformedValue),
             Defect::from(PropertyDefect::OpaqueDictionary),
-            Defect::from(PropertyDefect::UnalignedOffset),
             Defect::from(StreamDefect::UnsupportedVersion),
             Defect::from(StreamDefect::SectionCount),
             Defect::from(StreamDefect::SectionSizeMismatch),
