@@ -684,7 +684,7 @@ fn property_box(properties: &ShapeProperties) -> (i32, i32, i32, i32) {
 
 /// One axis of a native anchor box (master units in the shape's anchor
 /// coordinates) as a length in slide coordinates.
-fn placed(
+pub(crate) fn placed(
     space: GroupSpace,
     (x, y, width, height): (i32, i32, i32, i32),
     axis: usize,
@@ -697,6 +697,30 @@ fn placed(
     let mapped = space.map_box(raw.map(i64::from))[axis];
     // One master unit (1/576 inch) is 3175/2 EMUs.
     Value::Length(Length::from_emu(group_space::round(mapped * 1587.5)))
+}
+
+/// The map from the anchor coordinates of the shape whose `spid` is `id`
+/// to the slide's; the identity when no shape of `source` has that id.
+pub(crate) fn shape_id_space(source: &[ShapeEnum<'static>], id: u32) -> GroupSpace {
+    // Depth-first over the shape tree, keeping the index trail of each
+    // pending shape; the reader bounds the tree's depth.
+    let mut pending: Vec<Vec<usize>> = (0..source.len()).rev().map(|index| vec![index]).collect();
+    while let Some(path) = pending.pop() {
+        let Some(shape) = resolve_shape(source, &path) else {
+            continue;
+        };
+        if shape.id() == id {
+            return enclosing_space(source, &path);
+        }
+        if let Some(group) = shape.as_group() {
+            for index in (0..group.children().len()).rev() {
+                let mut child = path.clone();
+                child.push(index);
+                pending.push(child);
+            }
+        }
+    }
+    GroupSpace::IDENTITY
 }
 
 /// The map from the anchor coordinates of the shape at `path` to the

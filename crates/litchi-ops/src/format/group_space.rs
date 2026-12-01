@@ -90,6 +90,23 @@ impl GroupSpace {
         ]
     }
 
+    /// The local value on `axis` (`0` x, `1` y, `2` width, `3` height)
+    /// that maps to `value`, rounded to a whole unit; `None` when the axis
+    /// scale is zero, so no local value maps there.
+    pub(crate) fn unmap(self, axis: usize, value: i64) -> Option<i64> {
+        let (scale, offset) = match axis {
+            0 => (self.scale_x, self.offset_x),
+            1 => (self.scale_y, self.offset_y),
+            2 => (self.scale_x, 0.0),
+            _ => (self.scale_y, 0.0),
+        };
+        if scale == 0.0 || !scale.is_finite() {
+            return None;
+        }
+        let local = (value as f64 - offset) / scale;
+        local.is_finite().then(|| round(local))
+    }
+
     /// The length of the segment from `(x1, y1)` to `(x2, y2)` once mapped
     /// into the outer space.
     pub(crate) fn map_length(self, x1: i64, y1: i64, x2: i64, y2: i64) -> f64 {
