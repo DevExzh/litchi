@@ -105,6 +105,8 @@ pub(crate) struct Report {
     seen: [[bool; 256]; 4],
     /// The Word for Windows 2.0 classes recorded once per document.
     word2_seen: Vec<super::Word2Defect>,
+    /// The Macintosh font numbers recorded as unknown, one bit each.
+    unknown_fonts: Option<Box<[u64; 1024]>>,
     omissions: Vec<Omission>,
 }
 
@@ -114,6 +116,7 @@ impl Default for Report {
             tolerance: ToleranceReport::default(),
             seen: [[false; 256]; 4],
             word2_seen: Vec::new(),
+            unknown_fonts: None,
             omissions: Vec::new(),
         }
     }
@@ -160,6 +163,19 @@ impl Report {
         if !self.word2_seen.contains(&defect) {
             self.word2_seen.push(defect);
             self.record_word2(defect, context);
+        }
+    }
+
+    /// Record a Macintosh font number the font table does not name, the
+    /// first time the document uses it.
+    pub(super) fn record_word2_unknown_font(&mut self, id: u16) {
+        let seen = self
+            .unknown_fonts
+            .get_or_insert_with(|| Box::new([0; 1024]));
+        let (slot, bit) = (usize::from(id >> 6), 1u64 << (id & 63));
+        if seen[slot] & bit == 0 {
+            seen[slot] |= bit;
+            self.record_word2(super::Word2Defect::UnknownFont, u32::from(id));
         }
     }
 
@@ -693,7 +709,7 @@ impl<'s> Lowering<'s> {
             self.copy(index);
         }
         self.lower_bookmarks();
-        if self.fib.version() == Version::Word2 {
+        if matches!(self.fib.version(), Version::Word2 | Version::MacWord) {
             self.lower_associated_strings();
         }
         self.lower_comments(&pieces);
@@ -1251,7 +1267,8 @@ impl<'s> Lowering<'s> {
         self.copy(pointer::PLCFBKL);
     }
 
-    /// The 8-bit associated strings of a Word for Windows 2.0 document —
+    /// The 8-bit associated strings of a Word for Windows 2.0 document (or a
+    /// Word for Macintosh 4/5 one, translated into the same form) —
     /// template, title, subject, keywords, author and last author, in the
     /// Word 97 slot order — as the extended `SttbfAssoc` of eighteen
     /// strings. A table that does not parse, or holds more strings or longer
@@ -1274,7 +1291,12 @@ impl<'s> Lowering<'s> {
             self.report.record(Defect::Table, location);
             return;
         };
-        let charset = self.language_charset();
+        // The table strings are in the document's table character set.
+        let charset = if self.fib.table_character_set() == 0x0100 {
+            Charset::Page(10000)
+        } else {
+            self.language_charset()
+        };
         let mut decoded: Vec<(Vec<u16>, Vec<u8>)> = strings
             .iter()
             .map(|(text, _)| {

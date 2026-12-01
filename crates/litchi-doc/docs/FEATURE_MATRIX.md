@@ -33,6 +33,7 @@
 | Versioned document properties (DopBase through Dop2013) | ✅ | ✅ | ✅ |
 | Word 6.0 and Word 95 documents | 🟡 | 🟡 | ❌ |
 | Word for Windows 2.0 documents | 🟡 | 🟡 | ❌ |
+| Word for Macintosh 4/5 documents | 🟡 | 🟡 | ❌ |
 | Word for Windows 1.x binary profiles | ❌ | ❌ | ❌ |
 | Word for DOS documents | 🟡 | 🟡 | ❌ |
 | Windows Write documents | ❌ | ❌ | ❌ |

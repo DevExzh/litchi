@@ -1106,3 +1106,15 @@ fn parses_table_markers_and_frame_positioning_strictly() {
     );
     assert!(ParagraphProperties::from_sprm(&[0x1B, 0x26, 0x01]).is_err());
 }
+
+#[test]
+fn a_zero_line_height_without_the_multiple_flag_is_at_least_zero() {
+    // [MS-DOC] 2.9.146: dyaLine 0 with fMultLinespace 0 is a minimum of 0,
+    // single spacing, not an exact height of 0.
+    let mut grpprl = 0x6412u16.to_le_bytes().to_vec();
+    grpprl.extend_from_slice(&0i16.to_le_bytes());
+    grpprl.extend_from_slice(&0u16.to_le_bytes());
+    let properties = ParagraphProperties::from_sprm(&grpprl).unwrap();
+    assert_eq!(properties.line_spacing, Some(0));
+    assert_eq!(properties.line_spacing_type, LineSpacingType::AtLeast);
+}
