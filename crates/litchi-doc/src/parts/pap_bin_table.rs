@@ -48,6 +48,9 @@ pub struct ParagraphRun {
     pub(crate) initial_style_index: Option<u16>,
     /// Version-specific paragraph-height metadata from `BxPap`.
     pub paragraph_height: Option<ParagraphHeight>,
+    /// Whether the PAPX could not be read, so the run carries default
+    /// properties in its place (recorded as [`PapxDefect::Run`]).
+    pub(crate) unread: bool,
 }
 
 /// Parsed `PlcfBtePapx` and all reachable PAPX FKP runs.
@@ -195,6 +198,7 @@ impl PapBinTable {
                     // Repairs made inside a run count only when the run is
                     // kept; a run that still fails reports the run defect.
                     let mut run_repairs = ToleranceReport::default();
+                    let mut unread = false;
                     let (properties, direct_grpprl, initial_style_index) =
                         match Self::parse_properties_with_direct_cached(
                             grpprl,
@@ -211,6 +215,7 @@ impl PapBinTable {
                             },
                             Err(_) => {
                                 tolerance.record(PapxDefect::Run, context);
+                                unread = true;
                                 (ParagraphProperties::default(), Vec::new(), None)
                             },
                         };
@@ -221,6 +226,7 @@ impl PapBinTable {
                         direct_grpprl,
                         initial_style_index,
                         paragraph_height: entry.paragraph_height,
+                        unread,
                     });
                 }
             }
@@ -467,6 +473,19 @@ impl PapBinTable {
     #[must_use]
     pub fn properties_at(&self, cp: u32) -> Option<&ParagraphProperties> {
         self.run_at(cp).map(|run| &run.properties)
+    }
+
+    /// The run whose properties the paragraph `start..end` takes: that of
+    /// its last character, the paragraph mark ([MS-DOC] 2.4.6.1), since a
+    /// fast-saved file can hold the paragraph's text and its mark in pieces
+    /// with different runs. When the mark's PAPX could not be read, the
+    /// paragraph keeps the run of its first character.
+    pub(crate) fn paragraph_run(&self, start: u32, end: u32) -> Option<&ParagraphRun> {
+        let mark = self.run_at(end.saturating_sub(1).max(start));
+        match mark {
+            Some(run) if !run.unread => Some(run),
+            _ => self.run_at(start).or(mark),
+        }
     }
 
     /// Property run covering a logical character position.

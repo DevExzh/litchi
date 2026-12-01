@@ -215,3 +215,45 @@ fn every_view_a_word2_file_reports_as_supported_renders() {
         Support::Supported
     ));
 }
+
+#[test]
+fn a_macintosh_word_file_reads_refuses_edits_and_converts() {
+    for name in ["033248.doc", "223358.doc"] {
+        let original = std::fs::read(fixture(name)).unwrap();
+        let file = litchi_ops::open(fixture(name)).unwrap();
+        assert_eq!(file.format(), Some(FileFormat::Doc), "{name}");
+        assert!(file.document().unwrap().paragraph_count().unwrap() > 10);
+        assert_eq!(file.to_bytes().unwrap(), original);
+        let error = file
+            .set(
+                "/body/p[2]",
+                litchi_ops::props! { litchi_ops::Key::wire("text") => "changed" },
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), litchi_ops::Code::UnsupportedCapability);
+        assert!(
+            error.message().contains("Word for Macintosh 4/5"),
+            "{error}"
+        );
+        assert!(file.parts().is_err() && file.dump().is_err() && file.validate().is_err());
+        let capabilities = file.capabilities();
+        for mode in [
+            litchi_ops::view::Mode::Text,
+            litchi_ops::view::Mode::Annotated,
+            litchi_ops::view::Mode::Outline,
+            litchi_ops::view::Mode::Stats,
+            litchi_ops::view::Mode::Issues,
+        ] {
+            if matches!(capabilities.view(mode), Support::Supported) {
+                file.view(mode)
+                    .unwrap_or_else(|error| panic!("{name} {mode:?}: {error}"));
+            }
+        }
+        #[cfg(feature = "conversion")]
+        {
+            let converted = file.convert_to(FileFormat::Docx).unwrap();
+            let docx = litchi_ops::open_bytes(converted.output).unwrap();
+            assert!(docx.document().unwrap().paragraph_count().unwrap() > 10);
+        }
+    }
+}

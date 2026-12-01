@@ -1,12 +1,22 @@
-/// Proper paragraph extraction from binary structures.
-///
-/// Based on Apache POI's HWPF paragraph parsing logic, this module
-/// extracts paragraphs using reconstructed paragraph and character FKP runs.
+//! Proper paragraph extraction from binary structures.
+//!
+//! Based on Apache POI's HWPF paragraph parsing logic, this module
+//! extracts paragraphs using reconstructed paragraph and character FKP runs.
+//!
+//! Paragraphs end at paragraph marks and cell marks. Each takes the
+//! properties of its paragraph mark ([MS-DOC] 2.4.6.1), which in a
+//! fast-saved file can lie in a piece apart from the paragraph's text.
+//! A section mark (0x0C) that ends its PAP run also ends a paragraph in
+//! the file, but the reader joins that paragraph with the next one. The
+//! joined paragraph takes the properties of its first part when text
+//! precedes the section mark; a section mark alone at its start leaves the
+//! properties of the following part.
+
 use super::super::package::Result;
 use super::chp::CharacterProperties;
 use super::chp_bin_table::ChpBinTable;
 use super::pap::ParagraphProperties;
-use super::pap_bin_table::PapBinTable;
+use super::pap_bin_table::{PapBinTable, ParagraphRun};
 use super::styles::StyleSheet;
 use super::tap::{StyleRows, TableStyleCondition, matching_table_style_conditions};
 use crate::cp_range::CpRange;
@@ -470,13 +480,12 @@ impl<'a> ParagraphExtractor<'a> {
             para_text.pop();
         }
 
-        // Find matching PAP properties for this paragraph
-        let mut para_props = self
-            .pap_bin_table
-            .and_then(|table| table.properties_at(para_start))
-            .cloned()
+        let paragraph_run = self.paragraph_run(para_start, para_end);
+        let mut para_props = paragraph_run
+            .map(|run| run.properties.clone())
             .unwrap_or_default();
-        let table_context = self.table_text_context(para_start, &para_props);
+        let at = paragraph_run.map_or(para_start, |run| run.start_cp.max(para_start));
+        let table_context = self.table_text_context(at, &para_props);
         let (table_papx, table_chpx) =
             if let (Some(stylesheet), Some(context)) = (self.stylesheet, table_context.as_ref()) {
                 let (_, paragraph, character) = stylesheet
@@ -488,11 +497,8 @@ impl<'a> ParagraphExtractor<'a> {
             } else {
                 (Vec::new(), Vec::new())
             };
-        if let (Some(stylesheet), Some(paragraph_run)) = (
-            self.stylesheet,
-            self.pap_bin_table
-                .and_then(|table| table.run_at(para_start)),
-        ) && !table_papx.is_empty()
+        if let (Some(stylesheet), Some(paragraph_run)) = (self.stylesheet, paragraph_run)
+            && !table_papx.is_empty()
         {
             let mut styled = ParagraphProperties::cascade_table_style(
                 &table_papx,
@@ -525,6 +531,51 @@ impl<'a> ParagraphExtractor<'a> {
             range: CpRange::new(para_start, para_end),
             marked,
         })
+    }
+
+    /// The PAP run whose properties the paragraph `para_start..para_end`
+    /// takes: that of its paragraph mark ([`PapBinTable::paragraph_run`]).
+    ///
+    /// A section mark (0x0C) whose PAP run ends with it also ends a paragraph
+    /// ([MS-DOC] 2.4.2), but paragraphs are split at paragraph and cell marks
+    /// only, so such a paragraph is read with the next. When text precedes
+    /// that section mark, the joined paragraph keeps the properties of this
+    /// first part, whose text it starts with; a section mark alone at its
+    /// start leaves the properties to the following part.
+    pub(crate) fn paragraph_run(&self, para_start: u32, para_end: u32) -> Option<&'a ParagraphRun> {
+        let table = self.pap_bin_table?;
+        let text = self.text_slice(para_start, para_end);
+        let mut part_start = para_start;
+        if text.contains('\u{c}') {
+            let mut part_has_text = false;
+            let mut cp = para_start;
+            for character in text.chars() {
+                let next = cp.saturating_add(character.len_utf16() as u32);
+                if character == '\u{c}' && next < para_end {
+                    let ends_run = table.run_at(cp).is_some_and(|run| run.end_cp == next);
+                    if ends_run && part_has_text {
+                        return table.paragraph_run(part_start, next);
+                    }
+                    if ends_run {
+                        part_start = next;
+                    }
+                } else {
+                    part_has_text |= !character.is_control();
+                }
+                cp = next;
+            }
+        }
+        table.paragraph_run(part_start, para_end)
+    }
+
+    /// The text of a character position range, empty when the range is not
+    /// one of whole characters of the text.
+    fn text_slice(&self, cp_start: u32, cp_end: u32) -> &str {
+        let offset = |cp: u32| self.text_ranges.get(usize::try_from(cp).ok()?).copied();
+        match (offset(cp_start), offset(cp_end)) {
+            (Some(start), Some(end)) => self.text.get(start..end).unwrap_or_default(),
+            _ => "",
+        }
     }
 
     /// Extract text for a character position range.
@@ -994,7 +1045,7 @@ fn preserve_character_style_state(
 
 #[cfg(test)]
 mod tests {
-    use super::super::pap_bin_table::ParagraphRun;
+    use super::super::pap::Justification;
     use super::super::tap::{TableLook, TableLookFlags, TableProperties, TableStyleDefaults};
     use super::*;
     use crate::sprm_operations::{SPRM_C_F_BOLD, SPRM_C_F_ITALIC};
@@ -1238,6 +1289,7 @@ mod tests {
                 direct_grpprl: Vec::new(),
                 initial_style_index: None,
                 paragraph_height: None,
+                unread: false,
             }
         }
 
@@ -1346,6 +1398,7 @@ mod tests {
                 direct_grpprl: Vec::new(),
                 initial_style_index: None,
                 paragraph_height: None,
+                unread: false,
             }
         }
 
@@ -1422,5 +1475,85 @@ mod tests {
                 "cell {cell}"
             );
         }
+    }
+
+    fn aligned(
+        start_cp: u32,
+        end_cp: u32,
+        justification: Justification,
+        unread: bool,
+    ) -> ParagraphRun {
+        ParagraphRun {
+            start_cp,
+            end_cp,
+            properties: ParagraphProperties {
+                justification,
+                ..ParagraphProperties::default()
+            },
+            direct_grpprl: Vec::new(),
+            initial_style_index: None,
+            paragraph_height: None,
+            unread,
+        }
+    }
+
+    fn justification_of(
+        text: &str,
+        runs: Vec<ParagraphRun>,
+        start: u32,
+        end: u32,
+    ) -> Justification {
+        let table = PapBinTable::from_runs_for_test(runs);
+        let extractor =
+            ParagraphExtractor::new(Arc::new(text.to_string()), Some(&table), None).unwrap();
+        extractor
+            .extract_span(start, end)
+            .unwrap()
+            .properties
+            .justification
+    }
+
+    #[test]
+    fn a_paragraph_takes_the_properties_of_its_mark() {
+        // Fast-saved: the text "ab" and its mark lie in runs of their own.
+        let runs = vec![
+            aligned(0, 2, Justification::Left, false),
+            aligned(2, 3, Justification::Center, false),
+        ];
+        assert_eq!(justification_of("ab\r", runs, 0, 3), Justification::Center);
+        // A mark whose PAPX could not be read leaves the first character's.
+        let runs = vec![
+            aligned(0, 2, Justification::Right, false),
+            aligned(2, 3, Justification::Left, true),
+        ];
+        assert_eq!(justification_of("ab\r", runs, 0, 3), Justification::Right);
+    }
+
+    #[test]
+    fn a_paragraph_joined_across_a_section_mark_takes_its_first_parts_properties() {
+        // "a" ends at a section mark that ends its run, then "b" and its mark.
+        let runs = vec![
+            aligned(0, 2, Justification::Center, false),
+            aligned(2, 4, Justification::Right, false),
+        ];
+        assert_eq!(
+            justification_of("a\u{c}b\r", runs, 0, 4),
+            Justification::Center
+        );
+        // A section mark alone at the start leaves the following part's.
+        let runs = vec![
+            aligned(0, 1, Justification::Center, false),
+            aligned(1, 3, Justification::Right, false),
+        ];
+        assert_eq!(
+            justification_of("\u{c}b\r", runs, 0, 3),
+            Justification::Right
+        );
+        // A page break inside a run does not end a part.
+        let runs = vec![aligned(0, 4, Justification::Right, false)];
+        assert_eq!(
+            justification_of("a\u{c}b\r", runs, 0, 4),
+            Justification::Right
+        );
     }
 }

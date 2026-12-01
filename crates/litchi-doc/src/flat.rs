@@ -27,6 +27,8 @@ pub(crate) const HEADER_LEN: usize = 0x20;
 pub(crate) enum Kind {
     /// Word for Windows 2.0: `wIdent` 0xA5DB, `nFib` 0x2D.
     Word2,
+    /// Word for Macintosh 4/5: big-endian `wIdent` 0xFE37, `nFib` 0x23.
+    MacWord,
     /// Word for MS-DOS, and the Windows Write files that share its layout:
     /// a header that [`crate::write::Header::recognise`] accepts.
     Write,
@@ -36,8 +38,8 @@ pub(crate) enum Kind {
 /// lowering.
 #[derive(Debug)]
 pub(crate) enum Lowered {
-    /// A Word for Windows 2.0 file, lowered through the Word 6.0/95
-    /// lowering.
+    /// A Word for Windows 2.0 or Word for Macintosh 4/5 file, lowered
+    /// through the Word 6.0/95 lowering.
     Word2(crate::word6::Lowered),
     /// A Word for MS-DOS file, boxed for its document properties.
     Write(Box<crate::write::Lowered>),
@@ -53,6 +55,7 @@ impl Kind {
     pub(crate) fn version(self, prefix: &[u8]) -> crate::LegacyVersion {
         match self {
             Self::Word2 => crate::word6::Version::Word2.into(),
+            Self::MacWord => crate::word6::Version::MacWord.into(),
             Self::Write => crate::write::Header::version_of_prefix(prefix).into(),
         }
     }
@@ -70,10 +73,22 @@ pub(crate) fn recognise(header: &[u8]) -> Option<Kind> {
     let long = |at: usize| {
         u32::from_le_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
     };
-    // `fcMin` and `fcMac` bound the text, which follows the FIB.
+    let big = |at: usize| {
+        u32::from_be_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
+    };
+    // `fcMin` and `fcMac` bound the text, which follows the FIB, and
+    // `cbMac`, the meaningful length, ends after it.
     let text = long(0x18)..=long(0x1C);
+    let mac_text = big(0x14)..=big(0x18);
     match (word(0), word(2)) {
         (0xA5DB, 0x002D) if *text.start() >= WORD2_FIB_LEN && !text.is_empty() => Some(Kind::Word2),
+        (0x37FE, 0x2300)
+            if *mac_text.start() >= 0x100
+                && !mac_text.is_empty()
+                && big(0x1C) >= *mac_text.end() =>
+        {
+            Some(Kind::MacWord)
+        },
         (0xBE31 | 0xBE32, _) if crate::write::Header::recognise(header) => Some(Kind::Write),
         _ => None,
     }
@@ -87,6 +102,13 @@ pub(crate) fn compound_file_refusal(kind: Kind, prefix: &[u8]) -> Error {
             Error::ReadOnly(crate::write::Version::WordForDos.into())
         },
         crate::LegacyVersion::Write(version) => Error::UnsupportedWriteVersion(version),
+        crate::LegacyVersion::Word6(crate::word6::Version::MacWord) => {
+            Error::UnsupportedLegacyDocument {
+                nfib: 0x0023,
+                kind: "Word for Macintosh 4/5 files, which have no compound file, read as \
+                       compound files",
+            }
+        },
         _ => Error::UnsupportedLegacyDocument {
             nfib: 0x002D,
             kind: "Word for Windows 2.0 files, which have no compound file, read as compound files",
@@ -155,6 +177,9 @@ pub(crate) fn lower(
 ) -> Result<Lowered> {
     match kind {
         Kind::Word2 => crate::word6::lower_word2(bytes, has_password, limits).map(Lowered::Word2),
+        Kind::MacWord => {
+            crate::word6::lower_mac_word(bytes, has_password, limits).map(Lowered::Word2)
+        },
         Kind::Write => {
             crate::write::lower(bytes, limits).map(|lowered| Lowered::Write(Box::new(lowered)))
         },
@@ -162,8 +187,8 @@ pub(crate) fn lower(
 }
 
 /// Whether `header` begins with the FIB of a Word-family file stored without
-/// a compound file, such as a Word for Windows 2.0 document, or with the
-/// header of a Word for MS-DOS file.
+/// a compound file, such as a Word for Windows 2.0 or Word for Macintosh 4/5
+/// document, or with the header of a Word for MS-DOS file.
 ///
 /// Only the first 32 bytes are read; a shorter `header` is not recognised.
 /// [`crate::Package`] reads such a file read-only; see
