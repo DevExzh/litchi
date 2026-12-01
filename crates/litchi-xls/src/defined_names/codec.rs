@@ -116,7 +116,13 @@ impl DefinedNameSlot {
             )
         } else {
             if decoded_name.is_empty() || decoded_name.contains('\0') {
-                return invalid("user-defined Lbl name must be nonempty and contain no NUL");
+                // Formulas refer to a name by its index, so the name keeps
+                // its place and reads as stored, as a font name with a NUL
+                // does; only an edit that writes it anew refuses it.
+                repairs.record(
+                    crate::leniency::WorkbookDefect::DefinedNameText,
+                    u32::try_from(decoded_name.chars().count()).unwrap_or(u32::MAX),
+                );
             }
             (decoded_name, DefinedNameKind::User)
         };

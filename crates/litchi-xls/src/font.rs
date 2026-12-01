@@ -365,14 +365,29 @@ impl Font {
             .checked_add(2)
             .and_then(|value| value.checked_add(character_bytes))
             .ok_or_else(|| invalid("Font record length overflows"))?;
-        if data.len() != expected_length {
+        if data.len() < expected_length {
             return Err(invalid(format!(
                 "Font record has {} bytes; expected {expected_length}",
                 data.len()
             )));
         }
+        if data.len() > expected_length {
+            // Bytes after the name `cch` declares are not part of the font;
+            // LibreOffice and POI read the name by `cch` and ignore them.
+            tolerance.tolerate(
+                FormattingDefect::FontTrailingBytes,
+                u32::from(index),
+                u32::try_from(data.len() - expected_length).unwrap_or(u32::MAX),
+                || {
+                    invalid(format!(
+                        "Font record has {} bytes; expected {expected_length}",
+                        data.len()
+                    ))
+                },
+            )?;
+        }
 
-        let name_bytes = &data[16..];
+        let name_bytes = &data[16..expected_length];
         let name = if wide {
             let units = name_bytes
                 .as_chunks::<2>()

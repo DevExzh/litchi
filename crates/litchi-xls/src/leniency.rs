@@ -201,6 +201,13 @@ pub enum FormattingDefect {
     /// Repaired by indexing the font table as read; references to an absent
     /// font resolve to no font.
     FontCount,
+    /// A `Font` record (MS-XLS 2.4.122) held bytes after the name its `cch`
+    /// declares.
+    ///
+    /// Repaired by reading the name by `cch` and ignoring the rest, as
+    /// LibreOffice and POI read it. The observed value is the number of
+    /// trailing bytes.
+    FontTrailingBytes,
 }
 
 impl FormattingDefect {
@@ -235,7 +242,8 @@ impl FormattingDefect {
             | FormattingDefect::FontCharset
             | FormattingDefect::FontNameLength
             | FormattingDefect::FontNameNul
-            | FormattingDefect::FontCount => super::font::FONT_RECORD_TYPE,
+            | FormattingDefect::FontCount
+            | FormattingDefect::FontTrailingBytes => super::font::FONT_RECORD_TYPE,
             FormattingDefect::AlignmentJustifyLastLine => super::number_format::XF_RECORD,
             FormattingDefect::ExtendedFormatCountMismatch => super::number_format::XFCRC_RECORD,
             FormattingDefect::FormatStringOverrun => super::number_format::FORMAT_RECORD,
@@ -266,6 +274,7 @@ impl FormattingDefect {
             FormattingDefect::FontNameLength => "Font name is longer than 31 characters",
             FormattingDefect::FontNameNul => "Font name contains a NUL character",
             FormattingDefect::FontCount => "Workbook has fewer than four Font records",
+            FormattingDefect::FontTrailingBytes => "Font record holds bytes after its name",
         }
     }
 }
@@ -424,6 +433,14 @@ pub enum CellFormatDefect {
     /// The extension formats no cell and is dropped from the formatting
     /// model; its record bytes are kept.
     XfExtReference,
+    /// A `Format` record's code (MS-XLS 2.4.126) held a UTF-16 surrogate
+    /// without its pair.
+    ///
+    /// Each unpaired surrogate reads as U+FFFD, the one substitute a Unicode
+    /// string allows; the rest of the code is kept. The ordinal is the
+    /// record's ordinal among the `Format` records; the observed value is
+    /// the first unpaired unit.
+    FormatStringUnicode,
 }
 
 impl CellFormatDefect {
@@ -449,7 +466,9 @@ impl CellFormatDefect {
             CellFormatDefect::DxfNumberFormatReference => {
                 Some(super::differential_format::DXF_RECORD_TYPE)
             },
-            CellFormatDefect::FormatIdentifier => Some(super::number_format::FORMAT_RECORD),
+            CellFormatDefect::FormatIdentifier | CellFormatDefect::FormatStringUnicode => {
+                Some(super::number_format::FORMAT_RECORD)
+            },
             CellFormatDefect::XfcrcReserved | CellFormatDefect::XfcrcCount => {
                 Some(super::number_format::XFCRC_RECORD)
             },
@@ -492,6 +511,9 @@ impl CellFormatDefect {
             CellFormatDefect::XfcrcCount => "XFCRC count is outside 16..=4050",
             CellFormatDefect::ParentStyle => "Cell XF parent is not a style XF",
             CellFormatDefect::XfExtReference => "XFExt extends an XF past the XF table",
+            CellFormatDefect::FormatStringUnicode => {
+                "Format code holds an unpaired UTF-16 surrogate"
+            },
         }
     }
 }
@@ -1181,6 +1203,14 @@ pub enum WorkbookDefect {
     /// is zero; the observed value is the record type the failure names, or
     /// zero.
     PivotCacheUnreadable,
+    /// A user-defined `Lbl` record (MS-XLS 2.4.150) had an empty name or a
+    /// name containing NUL.
+    ///
+    /// Formulas refer to a name by its index, so the name keeps its place
+    /// and reads as stored; an edit that writes it anew refuses it. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is the name's length in characters.
+    DefinedNameText,
 }
 
 impl WorkbookDefect {
@@ -1201,6 +1231,7 @@ impl WorkbookDefect {
             WorkbookDefect::DefinedNameShortcut => Some(0x0018),
             WorkbookDefect::SheetSelection => Some(WINDOW1_RECORD),
             WorkbookDefect::PivotCacheUnreadable => None,
+            WorkbookDefect::DefinedNameText => Some(0x0018),
         }
     }
 
@@ -1231,6 +1262,7 @@ impl WorkbookDefect {
             WorkbookDefect::PivotCacheUnreadable => {
                 "a PivotCache cannot be read or a PivotTable does not match it"
             },
+            WorkbookDefect::DefinedNameText => "user-defined Lbl name is empty or contains NUL",
         }
     }
 }
