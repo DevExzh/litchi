@@ -204,10 +204,12 @@ fn word6_documents_convert_to_docx() {
 }
 
 #[test]
-fn word6_metadata_comes_from_the_associated_strings_where_the_property_set_is_silent() {
-    // The Macintosh Word 95 file's property set is stored with properties
-    // at offsets that are not multiples of 4; its associated strings hold
-    // the same title and authors.
+fn a_macintosh_word95_file_keeps_its_title_and_authors() {
+    // A Macintosh Word 95 file. Its property set stores properties at
+    // offsets that are not multiples of 4: litchi's property-set reader, like
+    // LibreOffice, reads no title or author from it, while olefile reads the
+    // same title and authors that the associated strings hold. The values
+    // are asserted, not their source, so the test holds either way.
     let file = open(fixture("532241.doc")).unwrap();
     let metadata = file.metadata().unwrap().unwrap();
     assert_eq!(metadata.title.as_deref(), Some("HST AO Addendum"));

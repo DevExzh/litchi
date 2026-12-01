@@ -602,11 +602,15 @@ impl Package {
     }
 
     /// The properties of the summary-information streams the container can
-    /// read: [`Self::metadata`]'s when both are readable, and otherwise only
+    /// read: [`Self::metadata`]'s when both are readable, and otherwise
     /// those of the stream that is not [`Self::unreadable_property_set`]
     /// (the `\u{5}SummaryInformation` summary properties or the
-    /// `\u{5}DocumentSummaryInformation` document-summary ones). A
-    /// conversion uses this to carry what it can read.
+    /// `\u{5}DocumentSummaryInformation` document-summary ones). For a Word
+    /// 6.0/95 document, a field these leave absent or empty (every
+    /// summary field, when `\u{5}SummaryInformation` is the unreadable
+    /// stream) is filled from the associated strings, as in
+    /// [`Self::metadata`]. A conversion uses this to carry what it can
+    /// read.
     #[must_use]
     pub fn readable_metadata(&self) -> &litchi_core::Metadata {
         match self.metadata.as_ref() {

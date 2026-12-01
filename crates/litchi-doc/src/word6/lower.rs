@@ -688,7 +688,7 @@ impl<'s> Lowering<'s> {
         self.budget.check()?;
         self.lower_headers(&header_flags);
         let stylesheet = {
-            let charset = self.table_charset();
+            let charset = self.ansi_charset();
             let (mut mapping, report, decoder) = self.mapping();
             let styles = mapping.styles;
             styles.lower(&mut mapping, charset, decoder, report)
@@ -775,17 +775,47 @@ impl<'s> Lowering<'s> {
         Charset::Page(text::language_code_page(self.fib.language_id()))
     }
 
-    /// The character set of the internal strings (`chseTables`): style
-    /// names, bookmark names, associated strings, comment authors and
-    /// revision authors. As in LibreOffice's Word 6 reader, 0x0100 is the
-    /// Macintosh character set (Mac Roman, which a Word for Macintosh 4/5
-    /// file always uses) and 0 the Windows code page of the document
-    /// language.
+    /// The table character set (`chseTables`), as LibreOffice's Word
+    /// 6/95 reader maps it: 0x0100 is the Macintosh character set (Mac
+    /// Roman, which a Word for Macintosh 4/5 file always uses); 0 is the
+    /// Windows code page of the document language, or Windows-1252 when
+    /// `lid` is below 999 (an old locale number rather than a language
+    /// identifier); any other value names a Windows character set by its
+    /// low byte. A double-byte, OEM or unknown character set falls back to
+    /// the language code page.
+    ///
+    /// Bookmark names, revision authors and associated strings decode in
+    /// it in every release. Style names and comment authors and initials
+    /// do too in Word for Windows 2.0 and Word for Macintosh 4/5 files,
+    /// but not in Word 6.0/95 ones; see [`Self::ansi_charset`].
     fn table_charset(&self) -> Charset {
-        if self.fib.table_character_set() == 0x0100 {
-            Charset::Page(10000)
-        } else {
-            self.language_charset()
+        let chse = self.fib.table_character_set();
+        if chse == 0x0100 {
+            return Charset::Page(10000);
+        }
+        if chse == 0 && self.fib.language_id() >= 999 {
+            return self.language_charset();
+        }
+        let language = self.language_charset();
+        match chse.to_le_bytes()[0] {
+            0 => Charset::Page(1252),
+            77 => Charset::Page(10000),
+            chs => match text::font_charset(chs, language, 0, &mut Report::default()) {
+                Some(page @ Charset::Page(_)) => page,
+                Some(Charset::Symbol) | None => language,
+            },
+        }
+    }
+
+    /// The character set of the Word 6.0/95 style names and comment
+    /// authors and initials: Windows-1252 whatever the table character set
+    /// says, as LibreOffice's Word 6/95 reader decodes them. Word for
+    /// Windows 2.0 and Word for Macintosh 4/5 files keep these strings in
+    /// the table character set.
+    fn ansi_charset(&self) -> Charset {
+        match self.fib.version() {
+            Version::Word6 | Version::Word95 => Charset::Page(1252),
+            Version::Word2 | Version::MacWord => self.table_charset(),
         }
     }
 
@@ -1372,7 +1402,7 @@ impl<'s> Lowering<'s> {
             return;
         }
         let count = (references.len() - 4) / record;
-        let charset = self.table_charset();
+        let charset = self.ansi_charset();
         let mut lowered = references[..(count + 1) * 4].to_vec();
         for index in 0..count {
             let at = (count + 1) * 4 + index * strings::WORD6_ATRD;

@@ -215,8 +215,11 @@ fn a_doc_page_number_character_becomes_a_page_field() {
 
 #[test]
 fn word95_associated_strings_become_docx_core_properties() {
-    // A Macintosh Word 95 file: its associated strings hold the title and
-    // authors that its property set's unaligned properties do not give.
+    // A Macintosh Word 95 file. Its property set stores properties at
+    // offsets that are not multiples of 4: litchi's property-set reader, like
+    // LibreOffice, reads no title or author from it, while olefile reads the
+    // same title and authors that the associated strings hold. The values
+    // are asserted, not their source, so the test holds either way.
     let path = common::corpus_root().join("../govdocs1/doc/532241.doc");
     let converted = convert(&common::read(&path), FileFormat::Docx, &Options::new()).unwrap();
     let package = litchi_docx::Package::from_bytes(&converted.output).unwrap();

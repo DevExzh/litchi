@@ -1394,8 +1394,11 @@ fn an_unreadable_word6_associated_string_table_is_recorded() {
 
 #[test]
 fn a_macintosh_word95_file_keeps_its_associated_strings_as_metadata() {
-    // The file's property set stores its properties at offsets that are not
-    // multiples of 4; whichever source supplies the values, they agree.
+    // A Macintosh Word 95 file. Its property set stores properties at
+    // offsets that are not multiples of 4: litchi's property-set reader, like
+    // LibreOffice, reads no title or author from it, while olefile reads the
+    // same title and authors that the associated strings hold. The values
+    // are asserted, not their source, so the test holds either way.
     let package = fixture("532241.doc");
     let strings = package.document().associated_strings().cloned().unwrap();
     assert_eq!(
@@ -1413,24 +1416,46 @@ fn a_macintosh_word95_file_keeps_its_associated_strings_as_metadata() {
 }
 
 #[test]
-fn style_names_decode_from_the_table_character_set() {
+fn word6_style_names_are_windows_1252_whatever_the_table_character_set() {
     let quote_name = |word6: Word6| {
         let package = word6.paragraph(b"Body\r", 0, &[]).open();
         let document = package.document();
         let stylesheet = document.stylesheet().unwrap();
         stylesheet.get(15).unwrap().name.clone()
     };
-    // chseTables 0x0100 is Mac Roman, where 0x8E is "\u{e9}".
+    // Byte 0x8E is "\u{17d}" in Windows-1252 ("\u{e9}" in Mac Roman), and
+    // 0xD6 is "\u{d6}" (Cyrillic "\u{426}" in Windows-1251).
     let mut word6 = Word6::new();
     word6.chse_tables = 0x0100;
     word6.quote_name = b"Caf\x8E";
-    assert_eq!(quote_name(word6), "Caf\u{e9}");
-    // chseTables 0 is the code page of the document language: Russian.
+    assert_eq!(quote_name(word6), "Caf\u{17d}");
     let mut word6 = Word6::new();
     word6.lid = 0x0419;
-    word6.quote_name = b"\xD6\xE8\xF2\xE0\xF2\xE0";
-    assert_eq!(
-        quote_name(word6),
-        "\u{426}\u{438}\u{442}\u{430}\u{442}\u{430}"
-    );
+    word6.quote_name = b"\xD6ena";
+    assert_eq!(quote_name(word6), "\u{d6}ena");
+}
+
+#[test]
+fn word6_associated_strings_decode_from_the_table_character_set() {
+    let title = |chse_tables: u16, lid: u16| {
+        let mut word6 = Word6::new().paragraph(b"Body\r", 0, &[]);
+        word6.chse_tables = chse_tables;
+        word6.lid = lid;
+        word6.associated = Some(word6_sttbf(&[b"", b"", b"\x8E\xD6"]));
+        let package = word6.open();
+        let document = package.document();
+        let strings = document.associated_strings().unwrap();
+        strings
+            .get(litchi_doc::AssociatedStringSlot::Title)
+            .to_owned()
+    };
+    // 0x0100 is Mac Roman.
+    assert_eq!(title(0x0100, 0x0409), "\u{e9}\u{f7}");
+    // 0 is the code page of the document language: Russian.
+    assert_eq!(title(0, 0x0419), "\u{40b}\u{426}");
+    // 0 with a language stamp below 999 (an old locale number) is
+    // Windows-1252.
+    assert_eq!(title(0, 1), "\u{17d}\u{d6}");
+    // Any other value is a Windows character set: 204 is Russian.
+    assert_eq!(title(204, 0x0409), "\u{40b}\u{426}");
 }
