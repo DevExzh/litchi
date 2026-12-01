@@ -340,7 +340,11 @@ impl Word6 {
             );
             stream.extend_from_slice(bytes);
         };
-        put(&mut stream, 1, &Self::stylesheet(self.style_cycle, self.quote_name));
+        put(
+            &mut stream,
+            1,
+            &Self::stylesheet(self.style_cycle, self.quote_name),
+        );
         if let Some(associated) = &self.associated {
             put(&mut stream, 32, associated);
         }
