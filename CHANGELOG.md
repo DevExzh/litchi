@@ -282,8 +282,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOCX element views and Markdown read past body-level `bookmarkStart` and
   `bookmarkEnd` markers.
 - DOC to DOCX conversion carries text boxes into the DOCX body as flattened
-  text instead of dropping them, and writes custom properties whose values
-  hold line breaks.
+  text, showing field results without field instructions, instead of
+  dropping them, and writes custom properties whose values hold line breaks.
+- DOCX writing turns tabs and line ends in run text into `w:tab` and `w:br`
+  instead of literal characters that readers show as spaces.
 - DOC: a paragraph takes its properties from its paragraph mark, so a
   fast-saved document whose paragraph text and mark lie in different pieces
   reads the mark's alignment, indents, style and table membership; a
