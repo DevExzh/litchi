@@ -75,7 +75,7 @@ impl HyperlinkCollector {
 
 /// The `HLink` flags (MS-XLS 2.4.140, [MS-OSHARED] 2.3.7.1) of a version-2
 /// link that sets neither `hlstmfHasMoniker` nor `hlstmfHasLocation`.
-fn target_less_flags(data: &[u8]) -> Option<u32> {
+pub(crate) fn target_less_flags(data: &[u8]) -> Option<u32> {
     let version = u32::from_le_bytes(data.get(24..28)?.try_into().ok()?);
     let flags = u32::from_le_bytes(data.get(28..32)?.try_into().ok()?);
     (version == 2 && flags & !0x03FF == 0 && flags & 0x0009 == 0).then_some(flags)
