@@ -1381,7 +1381,9 @@ impl Presentation {
         Ok(values)
     }
 
-    /// Extract all text from the presentation.
+    /// Extract all text from the presentation, the text of each slide
+    /// that has any separated by a blank line. A presentation without
+    /// slide text gives an empty string.
     ///
     /// # Performance
     ///
@@ -1416,11 +1418,7 @@ impl Presentation {
             text.push_str(slide_text);
         }
 
-        Ok(if text.is_empty() {
-            String::from("No text content found in presentation")
-        } else {
-            text
-        })
+        Ok(text)
     }
 
     /// Fast text extraction that skips shape parsing.

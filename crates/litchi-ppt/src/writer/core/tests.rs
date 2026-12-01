@@ -317,6 +317,16 @@ fn native_group_children_round_trip_with_distinct_ids() {
 }
 
 #[test]
+fn a_presentation_without_slide_text_has_empty_text() {
+    let mut writer = Builder::new();
+    writer.add_slide().unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let package = crate::Package::from_bytes(&bytes.into_inner()).unwrap();
+    assert_eq!(package.presentation().unwrap().text().unwrap(), "");
+}
+
+#[test]
 fn native_group_bounds_round_trip_in_place() {
     let mut writer = Builder::new();
     let slide = writer.add_slide().unwrap();

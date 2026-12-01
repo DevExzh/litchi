@@ -206,7 +206,7 @@ impl RecordParser {
 
         // For now, treat all text as a single slide
         // Note: Full slide association would require parsing SlideListWithText structure
-        if all_text.is_empty() || all_text == "No text content found" {
+        if all_text.is_empty() {
             return Vec::new();
         }
         vec![all_text.into_bytes()]
@@ -310,7 +310,8 @@ impl RecordParser {
             .filter(move |record| record.record_type == record_type)
     }
 
-    /// Extract all text content from the document.
+    /// Extract all text content from the document, one trimmed line per
+    /// text line; a document without text gives an empty string.
     ///
     /// # Errors
     ///
@@ -331,11 +332,7 @@ impl RecordParser {
             }
         }
 
-        if text_parts.is_empty() {
-            Ok("No text content found".to_string())
-        } else {
-            Ok(text_parts.join("\n"))
-        }
+        Ok(text_parts.join("\n"))
     }
 
     /// Extract text content from slide data.
