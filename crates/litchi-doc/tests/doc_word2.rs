@@ -178,7 +178,7 @@ fn every_editor_refuses_a_read_only_word2_package() {
     assert!(matches!(
         package.edit(),
         Err(litchi_doc::package::edit::Error::Package(Error::ReadOnly(
-            Version::Word2
+            litchi_doc::LegacyVersion::Word6(Version::Word2)
         )))
     ));
 }
@@ -305,7 +305,9 @@ fn compound_file_readers_refuse_a_flat_file_by_version() {
         Err(litchi_doc::source_backed::Error::Refused(refusal)) => {
             assert_eq!(
                 refusal,
-                litchi_doc::source_backed::Refusal::ReadOnly(Version::Word2)
+                litchi_doc::source_backed::Refusal::ReadOnly(litchi_doc::LegacyVersion::Word6(
+                    Version::Word2
+                ))
             );
             assert!(refusal.to_string().contains("Word for Windows 2.0"));
         },

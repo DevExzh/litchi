@@ -41,6 +41,15 @@ The format is based on [Keep a Changelog], and this project adheres to
   `Package::is_flat_file` and `Package::source_len` describe the package.
   Raw part access, dump and validation refuse them with
   `unsupported_capability`.
+- Word for DOS `.doc` files (not compound files) are detected by their header
+  structure and open through `litchi_doc::Package` and `litchi::open`: text in
+  the file's MS-DOS code page, character and paragraph formatting, divisions
+  with their page layout, running heads as headers and footers, footnotes and
+  the summary sheet as metadata, with `litchi_doc::write` (`Header`, `Version`,
+  `Defect`, `Omission`) and `Defect::Write` report entries. They are read-only
+  like Word 6.0/95 documents and convert to DOCX only; `Document::legacy_version`
+  returns the new `LegacyVersion`, which `Error::ReadOnly` now carries, and
+  Windows Write files are refused with the new `Error::UnsupportedWriteVersion`.
 - `litchi_ppt::powerpoint95::Presentation` reads PowerPoint 95 presentations:
   the version, the slides in order with their title, body and text-box text
   and their notes, and the document properties. `File` opens them read-only

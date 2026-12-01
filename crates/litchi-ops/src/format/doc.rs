@@ -195,6 +195,27 @@ impl Doc {
     /// allowed; every change and every rewrite is refused.
     pub(crate) fn refuse_word6(&self, action: &str) -> Result<()> {
         let Some(version) = self.word_version() else {
+            return self.refuse_write(action);
+        };
+        Err(crate::Error::new(
+            crate::Code::UnsupportedCapability,
+            format!("{version} documents are read-only: {action} is not supported"),
+        )
+        .with_format(FileFormat::Doc)
+        .with_suggestion(
+            "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",
+        ))
+    }
+
+    /// The release that wrote a document older than Word 97, or `None`.
+    pub(crate) fn legacy_version(&self) -> Option<litchi_doc::LegacyVersion> {
+        self.0.reader.legacy_version()
+    }
+
+    /// Refuse `action` on a Word for MS-DOS document, which is read-only
+    /// like a Word 6.0/95 one ([`Self::refuse_word6`] refuses both).
+    pub(crate) fn refuse_write(&self, action: &str) -> Result<()> {
+        let Some(version @ litchi_doc::LegacyVersion::Write(_)) = self.legacy_version() else {
             return Ok(());
         };
         Err(crate::Error::new(
@@ -218,8 +239,8 @@ impl Doc {
     /// of it is not the file, so no container structure is exposed.
     pub(crate) fn flat_file_refusal(&self, operation: &str) -> crate::Error {
         let version = self
-            .word_version()
-            .map_or("legacy Word", litchi_doc::word6::Version::name);
+            .legacy_version()
+            .map_or("legacy Word", litchi_doc::LegacyVersion::name);
         crate::Error::new(
             crate::Code::UnsupportedCapability,
             format!("{operation} a {version} document is not supported; it is read-only"),
