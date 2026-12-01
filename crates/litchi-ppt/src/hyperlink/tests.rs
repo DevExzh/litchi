@@ -387,6 +387,35 @@ mod hyperlink_tests {
     }
 
     #[test]
+    fn an_extension_naming_an_undefined_hyperlink_is_passed_over_when_recorded() {
+        let root = root(
+            Some(external_object_list(3, &[hyperlink(3)])),
+            &[hyperlink9(4, None, 0), hyperlink9(3, Some("Tip"), 0)],
+        );
+        assert!(Hyperlinks::parse(&root, &source_limits()).is_err());
+        let mut report = crate::leniency::ToleranceReport::default();
+        let hyperlinks = Hyperlinks::parse_with(
+            &root,
+            &source_limits(),
+            &mut crate::leniency::Skips::Record(&mut report),
+        )
+        .unwrap();
+        assert_eq!(hyperlinks.hyperlinks.len(), 1);
+        let extension = hyperlinks.get(3).unwrap().extension.as_ref().unwrap();
+        assert_eq!(extension.screen_tip.as_deref(), Some("Tip"));
+        let [defect] = report.defects() else {
+            panic!("one repair: {report:?}");
+        };
+        assert_eq!(
+            defect.defect,
+            crate::leniency::Defect::ExternalObject(
+                crate::leniency::ExternalObjectDefect::UnknownHyperlinkExtension
+            )
+        );
+        assert_eq!(defect.context, 4);
+    }
+
+    #[test]
     fn rejects_invalid_hyperlink_ids_and_extensions() {
         assert!(
             Hyperlinks::parse(

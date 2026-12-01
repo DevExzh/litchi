@@ -597,3 +597,90 @@ fn bounded_snapshot_rejects_truncated_roots_and_overlarge_sources() {
     };
     assert!(Snapshot::parse_with_limits(&source_bytes, limits).is_err());
 }
+
+/// A Macintosh file alias record, as older Macintosh `PowerPoint` versions
+/// write in a video or linked audio container; its type is undefined by
+/// [MS-PPT].
+fn macintosh_alias(record_type: u16) -> Vec<u8> {
+    record_bytes(0, 0, record_type, b"\0\0\0\0Macintosh HD").unwrap()
+}
+
+#[test]
+fn a_video_with_a_macintosh_alias_is_read_without_the_alias() {
+    let Object::Movie(movie) = movie_object(23, Some(r"C:\movies\clip.avi")) else {
+        unreachable!();
+    };
+    let mut payload = movie.video.media.to_record_bytes().unwrap().to_vec();
+    payload.extend(
+        record_bytes(
+            0,
+            0,
+            RecordType::CString.as_u16(),
+            &r"C:\movies\clip.avi"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect::<Vec<_>>(),
+        )
+        .unwrap(),
+    );
+    payload.extend(macintosh_alias(0x178B));
+    let video = record_bytes(0x0f, 0, RecordType::ExternalVideo.as_u16(), &payload).unwrap();
+    let record = Record::parse(&video, 0, &crate::SourceLimits::default())
+        .unwrap()
+        .0;
+    assert!(Video::parse(&record, &Limits::default()).is_err());
+
+    let mut report = crate::leniency::ToleranceReport::default();
+    let read = Video::parse_with(
+        &record,
+        &Limits::default(),
+        &mut crate::leniency::Skips::Record(&mut report),
+    )
+    .unwrap();
+    assert_eq!(read, movie.video);
+    let [defect] = report.defects() else {
+        panic!("one repair: {report:?}");
+    };
+    assert_eq!(
+        defect.defect,
+        crate::leniency::Defect::ExternalObject(
+            crate::leniency::ExternalObjectDefect::UnknownMediaChild
+        )
+    );
+    assert_eq!(defect.context, (23 << 16) | 0x178B);
+}
+
+#[test]
+fn a_linked_audio_with_an_alias_in_place_of_its_path_is_read_without_a_path() {
+    let media = Media {
+        narration: false,
+        ..cd_audio().media
+    };
+    let mut payload = media.to_record_bytes().unwrap().to_vec();
+    payload.extend(macintosh_alias(0x1016));
+    let audio = record_bytes(0x0f, 0, RecordType::ExternalMidiAudio.as_u16(), &payload).unwrap();
+    let list = external_object_list_bytes(17, &[audio]);
+    let root = Record::parse(&document_bytes(&list), 0, &crate::SourceLimits::default())
+        .unwrap()
+        .0;
+    assert!(Collection::parse(&root, &Limits::default()).is_err());
+
+    let mut report = crate::leniency::ToleranceReport::default();
+    let collection = Collection::parse_with(
+        &root,
+        &Limits::default(),
+        &mut crate::leniency::Skips::Record(&mut report),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        collection.objects,
+        vec![Object::LinkedAudio(LinkedAudio {
+            kind: LinkedAudioKind::Midi,
+            media,
+            path: None,
+        })]
+    );
+    assert_eq!(report.defects().len(), 1);
+    assert_eq!(report.defects()[0].context, (17 << 16) | 0x1016);
+}

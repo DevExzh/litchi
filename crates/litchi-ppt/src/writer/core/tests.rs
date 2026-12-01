@@ -444,6 +444,59 @@ fn inert_ole_frame_and_payload_round_trip() {
 }
 
 #[test]
+fn an_ole_object_without_storage_is_listed_and_recorded() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .add_ole_object(
+            slide,
+            50,
+            50,
+            160,
+            100,
+            b"opaque OLE payload".to_vec(),
+            crate::embedded::object::ObjectSubtype::Default,
+            "Package",
+            "application/octet-stream",
+        )
+        .unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let mut bytes = bytes.into_inner();
+    // Point the ExOleObjAtom's persistIdRef at a persist ID the persist
+    // directory does not hold.
+    let header = [0x01, 0x00, 0xC3, 0x0F, 0x18, 0x00, 0x00, 0x00];
+    let at = bytes
+        .windows(header.len())
+        .position(|window| window == header)
+        .expect("ExOleObjAtom")
+        + header.len();
+    bytes[at + 16..at + 20].copy_from_slice(&0x7FFFu32.to_le_bytes());
+
+    let package = crate::Package::from_bytes(&bytes).unwrap();
+    let presentation = package.presentation().unwrap();
+    let objects = presentation
+        .ole_objects()
+        .unwrap()
+        .expect("OLE object list");
+    assert_eq!(objects.objects.len(), 1);
+    assert_eq!(objects.objects[0].persist_id(), 0x7FFF);
+    assert!(presentation.ole_storage(0x7FFF).unwrap().is_none());
+    let report = presentation.collect_tolerance_report().unwrap();
+    let [defect] = report.defects() else {
+        panic!("one repair: {report:?}");
+    };
+    assert_eq!(
+        defect.defect,
+        crate::leniency::Defect::ExternalObject(
+            crate::leniency::ExternalObjectDefect::MissingObjectStorage
+        )
+    );
+    assert_eq!(defect.context, objects.objects[0].id());
+    assert_eq!(defect.location.persist_id, Some(0x7FFF));
+}
+
+#[test]
 fn invalid_master_picture_leaves_picture_store_unchanged() {
     let mut writer = Builder::new();
     let before = writer.picture_count();
