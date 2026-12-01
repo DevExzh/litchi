@@ -289,8 +289,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   their directory metadata; font and picture-bullet edits still refuse them.
   Every presentation editor refuses a dual-format file with a
   `PP97_DUALSTORAGE` copy (`litchi_ppt::Error::DualFormat`,
-  `slide_order::Refusal::DualFormatSource`); metadata edits write only the
-  root property-set streams.
+  `slide_order::Refusal::DualFormatSource`), document-property edits
+  included.
 - `litchi_doc::Document::saved_selection` and `table_character_cache` return
   `Ok(None)` for an invalid record instead of an error, and the open records an
   `AuxiliaryTableDefect`. DOC body edits no longer refuse with
@@ -494,7 +494,12 @@ The format is based on [Keep a Changelog], and this project adheres to
   fast-saved document whose paragraph text and mark lie in different pieces
   reads the mark's alignment, indents, style and table membership; a
   paragraph the reader joins across a section mark keeps the properties of
-  its first part.
+  its first part. DOC Markdown now sees list properties carried by the
+  paragraph mark, so a document with numbered lists litchi cannot number is
+  refused (`unsupported_element`) instead of losing the numbers.
+- DOC to Markdown no longer refuses a paragraph whose list format override is
+  0, which marks a paragraph outside any list; it converts as a plain
+  paragraph.
 - DOC: a line height of 0 without the multiple-line flag reads as at least
   0 (single spacing) instead of exactly 0.
 - DOC to DOCX conversion gives each style a unique name: a repeated style
