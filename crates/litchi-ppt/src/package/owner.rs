@@ -409,6 +409,26 @@ impl Package {
         Ok(metadata)
     }
 
+    /// The properties of the summary-information streams the container can
+    /// read: [`Self::metadata`]'s when both are readable, and otherwise only
+    /// those of the stream that is not [`Self::unreadable_property_set`]
+    /// (the `\u{5}SummaryInformation` summary properties or the
+    /// `\u{5}DocumentSummaryInformation` document-summary ones). A
+    /// conversion uses this to carry what it can read.
+    ///
+    /// # Errors
+    ///
+    /// Returns a property-set read error or a source-change error.
+    pub fn readable_metadata(&self) -> Result<Metadata> {
+        let expected = self.inner.shared.source_version()?;
+        let metadata = <SharedOleFile as SharedPropertySetReader>::readable_metadata(
+            self.inner.shared.as_ref(),
+        )
+        .map(Metadata::from)?;
+        ensure_source_version(&self.inner.shared, expected)?;
+        Ok(metadata)
+    }
+
     /// The summary-information stream the container left unreadable (its
     /// own sector chain is broken), which makes [`Self::metadata`] fail
     /// naming it: `"\u{5}SummaryInformation"` or

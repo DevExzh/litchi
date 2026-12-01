@@ -375,4 +375,10 @@ fn an_unreadable_property_set_fails_the_metadata_accessor_not_the_open() {
         Some("\u{5}DocumentSummaryInformation")
     );
     assert_eq!(pristine.unreadable_property_set(), None);
+    // The summary properties stay readable for a conversion.
+    let source = pristine.metadata().unwrap();
+    assert_eq!(pristine.readable_metadata(), source);
+    assert!(source.author.is_some());
+    assert_eq!(package.readable_metadata().author, source.author);
+    assert_eq!(package.readable_metadata().company, None);
 }

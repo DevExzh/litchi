@@ -856,6 +856,8 @@ pub(super) enum PackageMetadata {
     Unreadable {
         stream: &'static str,
         message: String,
+        /// The other stream's properties; see [`Package::readable_metadata`].
+        readable: Box<litchi_core::Metadata>,
     },
 }
 

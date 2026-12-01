@@ -243,6 +243,11 @@ fn an_unreadable_property_set_fails_the_metadata_accessor_not_the_open() {
         package.unreadable_property_set(),
         Some("\u{5}DocumentSummaryInformation")
     );
+    // The summary properties stay readable for a conversion.
+    let readable = package.readable_metadata().unwrap();
+    assert_eq!(readable.title, pristine.metadata().unwrap().title);
+    assert_eq!(readable.company, None);
+    assert!(pristine.metadata().unwrap().company.is_some());
     let write = || -> Result<(), Error> {
         let mut edit = package.edit_metadata()?;
         edit.merge_metadata(&metadata())?;

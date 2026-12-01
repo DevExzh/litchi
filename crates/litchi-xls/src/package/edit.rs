@@ -1273,7 +1273,10 @@ fn package_from_snapshot(source: &Package, snapshot: cell_values::Snapshot) -> R
     // owner: a handoff that removed the source's signature is unsigned.
     let signed = super::has_signature(&ole);
     let metadata = super::eager_metadata(&mut ole);
-    let unreadable = super::unreadable_property_set(|path| ole.check_stream_readable(path));
+    let unreadable = super::unreadable_property_set(
+        super::unreadable_stream(|path| ole.check_stream_readable(path)),
+        || litchi_ole_common::property_set::PropertySetReader::readable_metadata(&mut ole),
+    )?;
     let options = OpenOptions::default()
         .leniency(source.leniency())
         .compatibility_profile(source.compatibility_profile().unwrap_or_default());

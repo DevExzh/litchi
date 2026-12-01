@@ -388,7 +388,10 @@ impl Package {
         }
         let signed = has_signature(&ole_file);
         let metadata = eager_metadata(&mut ole_file);
-        let unreadable = unreadable_property_set(|path| ole_file.check_stream_readable(path));
+        let unreadable = unreadable_property_set(
+            unreadable_stream(|path| ole_file.check_stream_readable(path)),
+            || ole_file.readable_metadata(),
+        )?;
         let reader = match RawReader::from_ole_file_or_password_required(ole_file, options) {
             Ok(Ok(reader)) => reader,
             Ok(Err(ole_file)) => return Ok(Err(ole_file)),
@@ -410,7 +413,10 @@ impl Package {
         }
         let signed = has_signature(&ole_file);
         let metadata = eager_metadata(&mut ole_file);
-        let unreadable = unreadable_property_set(|path| ole_file.check_stream_readable(path));
+        let unreadable = unreadable_property_set(
+            unreadable_stream(|path| ole_file.check_stream_readable(path)),
+            || ole_file.readable_metadata(),
+        )?;
         let reader = RawReader::from_ole_file_with_options(ole_file, options)?;
         Self::from_reader_parts(reader, options, metadata, unreadable, signed)
     }
@@ -427,7 +433,10 @@ impl Package {
         let signed = has_shared_signature(&cfb);
         let source_limits = workbook.retained_limits();
         let leniency = workbook.retained_leniency();
-        let unreadable = unreadable_property_set(|path| cfb.check_stream_readable(path));
+        let unreadable = unreadable_property_set(
+            unreadable_stream(|path| cfb.check_stream_readable(path)),
+            || cfb.readable_metadata(),
+        )?;
         Ok(Self {
             inner: Arc::new(PackageInner {
                 state: PackageState::Source {
@@ -472,7 +481,10 @@ impl Package {
         }
         let signed = has_signature(&ole_file);
         let metadata = eager_metadata(&mut ole_file);
-        let unreadable = unreadable_property_set(|path| ole_file.check_stream_readable(path));
+        let unreadable = unreadable_property_set(
+            unreadable_stream(|path| ole_file.check_stream_readable(path)),
+            || ole_file.readable_metadata(),
+        )?;
         let reader = RawReader::from_ole_file_with_options(ole_file, options)?;
         Self::from_reader_parts(reader, options, metadata, unreadable, signed)
     }
@@ -485,7 +497,10 @@ impl Package {
     ) -> Result<Self> {
         let signed = has_signature(&ole_file);
         let metadata = eager_metadata(&mut ole_file);
-        let unreadable = unreadable_property_set(|path| ole_file.check_stream_readable(path));
+        let unreadable = unreadable_property_set(
+            unreadable_stream(|path| ole_file.check_stream_readable(path)),
+            || ole_file.readable_metadata(),
+        )?;
         let has_vba = ole_file.exists(&["_VBA_PROJECT_CUR"]);
         let mut lowered = crate::legacy::lower_biff5(
             &stream,
@@ -810,6 +825,23 @@ impl Package {
             .unreadable_property_set
             .as_ref()
             .map(|unreadable| unreadable.stream)
+    }
+
+    /// The properties of the summary-information streams the container can
+    /// read: [`Self::metadata`]'s when both are readable, and otherwise only
+    /// those of the stream that is not [`Self::unreadable_property_set`]
+    /// (the `\u{5}SummaryInformation` summary properties or the
+    /// `\u{5}DocumentSummaryInformation` document-summary ones). A
+    /// conversion uses this to carry what it can read.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::metadata`] when both streams are readable.
+    pub fn readable_metadata(&self) -> Result<Metadata> {
+        match &self.inner.unreadable_property_set {
+            Some(unreadable) => Ok(unreadable.readable.clone()),
+            None => self.metadata(),
+        }
     }
 
     /// Whether this package uses the positional source-backed owner.
@@ -1880,20 +1912,49 @@ struct UnreadablePropertySet {
     stream: &'static str,
     /// The container error's message, which names the stream.
     message: String,
+    /// The other stream's properties; see [`Package::readable_metadata`].
+    readable: Metadata,
 }
 
-fn unreadable_property_set(
+/// The first summary-information stream `check` refuses, with the message
+/// of the container error.
+fn unreadable_stream(
     check: impl Fn(&[&str]) -> std::result::Result<(), OleError>,
-) -> Option<UnreadablePropertySet> {
+) -> Option<(&'static str, String)> {
     PROPERTY_SET_STREAMS.into_iter().find_map(|stream| {
-        check(&[stream]).err().map(|error| UnreadablePropertySet {
-            stream,
-            message: match error {
+        check(&[stream]).err().map(|error| {
+            let message = match error {
                 OleError::CorruptedFile(message) => message,
                 error => error.to_string(),
-            },
+            };
+            (stream, message)
         })
     })
+}
+
+/// Completes an unreadable stream with the properties `readable` projects
+/// from the other one. A property set that is not readable as one projects
+/// no properties, as for [`Package::metadata`].
+fn unreadable_property_set(
+    unreadable: Option<(&'static str, String)>,
+    readable: impl FnOnce() -> std::result::Result<
+        litchi_ole_common::property_set::Metadata,
+        litchi_ole_common::Error,
+    >,
+) -> Result<Option<UnreadablePropertySet>> {
+    let Some((stream, message)) = unreadable else {
+        return Ok(None);
+    };
+    let readable = match readable() {
+        Ok(metadata) => Metadata::from(metadata),
+        Err(error) if metadata_error_is_soft(&error) => Metadata::default(),
+        Err(error) => return Err(Error::Object(error)),
+    };
+    Ok(Some(UnreadablePropertySet {
+        stream,
+        message,
+        readable,
+    }))
 }
 
 fn eager_metadata(ole_file: &mut OleFile<Cursor<Vec<u8>>>) -> Metadata {

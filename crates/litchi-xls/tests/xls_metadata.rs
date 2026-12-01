@@ -299,6 +299,7 @@ fn an_unreadable_property_set_fails_the_metadata_accessor_not_the_open() {
     .unwrap();
     let pristine = Package::from_bytes(&bytes).unwrap();
     assert!(pristine.metadata().unwrap().author.is_some());
+    assert!(pristine.metadata().unwrap().company.is_some());
     assert_eq!(pristine.unreadable_property_set(), None);
     // The stream starts at sector 353; its first FAT link (in FAT sector
     // 252) is turned back to itself.
@@ -344,6 +345,10 @@ fn an_unreadable_property_set_fails_the_metadata_accessor_not_the_open() {
             package.unreadable_property_set(),
             Some("\u{5}DocumentSummaryInformation")
         );
+        // The summary properties stay readable for a conversion.
+        let readable = package.readable_metadata().unwrap();
+        assert_eq!(readable.author, pristine.metadata().unwrap().author);
+        assert_eq!(readable.company, None);
         let write = || -> Result<(), Error> {
             let mut edit = package.edit_metadata()?;
             edit.merge_metadata(&metadata())?;

@@ -589,6 +589,22 @@ impl Package {
         }
     }
 
+    /// The properties of the summary-information streams the container can
+    /// read: [`Self::metadata`]'s when both are readable, and otherwise only
+    /// those of the stream that is not [`Self::unreadable_property_set`]
+    /// (the `\u{5}SummaryInformation` summary properties or the
+    /// `\u{5}DocumentSummaryInformation` document-summary ones). A
+    /// conversion uses this to carry what it can read.
+    #[must_use]
+    pub fn readable_metadata(&self) -> &litchi_core::Metadata {
+        match self.metadata.as_ref() {
+            PackageMetadata::Read(metadata)
+            | PackageMetadata::Unreadable {
+                readable: metadata, ..
+            } => metadata,
+        }
+    }
+
     /// The summary-information stream the container left unreadable, when
     /// [`Self::metadata`] fails because of it: `"\u{5}SummaryInformation"`
     /// or `"\u{5}DocumentSummaryInformation"`.
@@ -779,8 +795,15 @@ impl Package {
                     .map(|error| (name, error))
             });
         let metadata = match unreadable {
-            Some((stream, OleError::CorruptedFile(message))) => {
-                PackageMetadata::Unreadable { stream, message }
+            Some((stream, OleError::CorruptedFile(message))) => PackageMetadata::Unreadable {
+                stream,
+                message,
+                readable: Box::new(
+                    shared
+                        .readable_metadata()
+                        .map(litchi_core::Metadata::from)
+                        .map_err(Error::from)?,
+                ),
             },
             Some((_, error)) => return Err(Error::Ole(error)),
             None => PackageMetadata::Read(Box::new(
