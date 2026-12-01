@@ -602,11 +602,15 @@ impl Package {
     }
 
     /// The properties of the summary-information streams the container can
-    /// read: [`Self::metadata`]'s when both are readable, and otherwise only
+    /// read: [`Self::metadata`]'s when both are readable, and otherwise
     /// those of the stream that is not [`Self::unreadable_property_set`]
     /// (the `\u{5}SummaryInformation` summary properties or the
-    /// `\u{5}DocumentSummaryInformation` document-summary ones). A
-    /// conversion uses this to carry what it can read.
+    /// `\u{5}DocumentSummaryInformation` document-summary ones). For a Word
+    /// 6.0/95 document, a field these leave absent or empty (every
+    /// summary field, when `\u{5}SummaryInformation` is the unreadable
+    /// stream) is filled from the associated strings, as in
+    /// [`Self::metadata`]. A conversion uses this to carry what it can
+    /// read.
     #[must_use]
     pub fn readable_metadata(&self) -> &litchi_core::Metadata {
         match self.metadata.as_ref() {
@@ -833,6 +837,7 @@ impl Package {
                     .map_err(Error::from)?,
             )),
         };
+        let metadata = legacy_metadata(metadata, &document);
         Ok(Self {
             shared,
             document,
@@ -943,7 +948,59 @@ impl Package {
     }
 }
 
-/// The document metadata a flat file's associated strings give.
+/// The property-set metadata of a Word 6.0/95 compound file, completed
+/// from its associated strings.
+///
+/// Word 6.0/95 store the summary properties twice: in the
+/// `\u{5}SummaryInformation` property set and as 8-bit associated strings
+/// in `WordDocument`. The property set is authoritative, as in LibreOffice's
+/// Word import, which takes the summary properties from it alone; each
+/// field it leaves absent or empty (or every field, when the file has no
+/// property set) takes the associated string instead, so a value stored
+/// only in the associated strings is not lost. A Word 97 or later document
+/// keeps its property-set metadata unchanged.
+fn legacy_metadata(metadata: PackageMetadata, document: &Document) -> PackageMetadata {
+    let Some(strings) = document
+        .associated_strings()
+        .filter(|_| document.word_version().is_some())
+    else {
+        return metadata;
+    };
+    let fallback = associated_metadata(strings);
+    let complete = |mut metadata: Box<litchi_core::Metadata>| {
+        let fill = |field: &mut Option<String>, value: &Option<String>| {
+            if field.as_deref().is_none_or(str::is_empty) && value.is_some() {
+                field.clone_from(value);
+            }
+        };
+        fill(&mut metadata.title, &fallback.title);
+        fill(&mut metadata.subject, &fallback.subject);
+        fill(&mut metadata.author, &fallback.author);
+        fill(&mut metadata.description, &fallback.description);
+        fill(&mut metadata.template, &fallback.template);
+        fill(&mut metadata.last_modified_by, &fallback.last_modified_by);
+        if metadata.keywords.is_empty() {
+            metadata.keywords.clone_from(&fallback.keywords);
+        }
+        metadata
+    };
+    match metadata {
+        PackageMetadata::Read(metadata) => PackageMetadata::Read(complete(metadata)),
+        PackageMetadata::Unreadable {
+            stream,
+            message,
+            readable,
+        } => PackageMetadata::Unreadable {
+            stream,
+            message,
+            readable: complete(readable),
+        },
+    }
+}
+
+/// The document metadata a flat file's associated strings give. The
+/// comments slot, which Word 97 no longer fills, holds the comments of the
+/// Summary Info dialog in the releases before it.
 fn associated_metadata(
     strings: &crate::parts::associated_strings::DocumentAssociatedStrings,
 ) -> litchi_core::Metadata {
@@ -960,6 +1017,7 @@ fn associated_metadata(
         keywords: text(Slot::Keywords)
             .map(|keywords| litchi_core::metadata::keywords::split(&keywords))
             .unwrap_or_default(),
+        description: text(Slot::Unused5),
         template: text(Slot::TemplatePath),
         last_modified_by: text(Slot::LastRevisedBy),
         ..litchi_core::Metadata::default()

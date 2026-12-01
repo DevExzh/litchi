@@ -371,6 +371,27 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC: Word 6.0/95 associated strings (title, subject, keywords, comments,
+  author, last author and template) are read instead of dropped, and an
+  unreadable table is recorded as `word6::Defect::Table`. The
+  `SummaryInformation` property set takes precedence; a field it leaves
+  absent or empty, or every field when the file has none, comes from the
+  associated strings in `Package::metadata`, views and DOCX conversion.
+  When the property-set stream is present but unreadable,
+  `Package::metadata` still fails, and `Package::readable_metadata` and
+  conversion take the summary fields from the associated strings. The
+  comments of a Word 6.0/95 or Word for Windows 2.0 file's associated
+  strings become the metadata description.
+- DOC: legacy Word table strings decode in the table character set
+  (`chseTables`) as LibreOffice maps it: 0x0100 is Mac Roman; 0 is the code
+  page of the document language, or Windows-1252 for a language stamp below
+  999; another value names a Windows character set. This covers bookmark
+  names, revision authors and associated strings in Word 6.0/95, Word for
+  Windows 2.0 and Word for Macintosh 4/5 files, and style names and comment
+  authors in Word for Windows 2.0 and Word for Macintosh 4/5 files, where
+  style names were read as Windows-1252 and bookmark names, comment and
+  revision authors in the language code page. Word 6.0/95 style
+  names and comment authors stay Windows-1252, as LibreOffice reads them.
 - The XLS workbook writer records `Finding::PropertiesNotWritten` when the
   document properties convert but their property-set streams cannot be
   written, instead of leaving them out silently.
