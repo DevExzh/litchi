@@ -184,15 +184,15 @@ impl Context {
             sheet_names: sheet_names.to_vec(),
             sup_books: Vec::new(),
             xti: Vec::new(),
-            names: reader
-                .defined_name_records()
-                .iter()
-                .map(|name| {
+            names: converted_names(reader.defined_name_records())
+                .into_iter()
+                .zip(reader.defined_name_records())
+                .map(|(text, name)| {
                     let scope = match name.scope {
                         litchi_xls::NameScope::Workbook => None,
                         litchi_xls::NameScope::Worksheet(index) => Some(index),
                     };
-                    (display_name(name), scope)
+                    (text, scope)
                 })
                 .collect(),
             extern_names: Vec::new(),
@@ -267,6 +267,37 @@ impl Context {
 }
 
 /// The name of a defined name as the model keeps it.
+/// The name each defined name converts under: its display name, or for a
+/// user name stored empty, which no target holds, the first free
+/// `_EmptyName{n}` (unique case-insensitively among all the names), so the
+/// formulas that refer to it keep a name to refer to.
+fn converted_names(names: &[litchi_xls::DefinedName]) -> Vec<String> {
+    let mut taken: std::collections::HashSet<String> = names
+        .iter()
+        .map(|name| display_name(name).to_lowercase())
+        .collect();
+    let mut next = 1_usize;
+    names
+        .iter()
+        .map(|name| {
+            if !is_empty_user_name(name) {
+                return display_name(name);
+            }
+            loop {
+                let candidate = format!("_EmptyName{next}");
+                next += 1;
+                if taken.insert(candidate.to_lowercase()) {
+                    return candidate;
+                }
+            }
+        })
+        .collect()
+}
+
+fn is_empty_user_name(name: &litchi_xls::DefinedName) -> bool {
+    matches!(name.kind, litchi_xls::DefinedNameKind::User) && name.name.is_empty()
+}
+
 fn display_name(name: &litchi_xls::DefinedName) -> String {
     match name.kind {
         litchi_xls::DefinedNameKind::BuiltIn(builtin) => {
@@ -1098,7 +1129,10 @@ fn read_names(
             litchi_xls::DefinedNameKind::BuiltIn(builtin) => Some(builtin_from_leaf(builtin)),
             litchi_xls::DefinedNameKind::User => None,
         };
-        let display = display_name(name);
+        let display = context
+            .names
+            .get(index)
+            .map_or_else(|| display_name(name), |(text, _)| text.clone());
         // Future-function names are an encoding detail of BIFF8 formulas.
         if display.starts_with("_xlfn.") || display.starts_with("_xlpm.") {
             continue;
@@ -1122,6 +1156,13 @@ fn read_names(
                 Reason::UnreadableSource,
             )?;
             continue;
+        }
+        if is_empty_user_name(name) {
+            recorder.degraded(
+                Category::DefinedNames,
+                Location::DefinedName { index },
+                Reason::Approximated,
+            )?;
         }
         workbook.names.push(DefinedName {
             name: display,

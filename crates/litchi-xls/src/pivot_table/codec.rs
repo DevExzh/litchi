@@ -232,7 +232,10 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
         let (kind, body) = records
             .get(position)
             .ok_or_else(|| cache_invalid(0x01BB, "missing SXFDBTYPE"))?;
-        if *kind != 0x01BB || body != &[0, 0] {
+        // [MS-XLS] 2.4.287: `wTypeSql` is the field's SQL data type, which
+        // an ODBC source sets; any value reads, as Excel and LibreOffice read
+        // it.
+        if *kind != 0x01BB || body.len() != 2 {
             return Err(cache_invalid(*kind, "invalid SXFDBTYPE"));
         }
         position += 1;
@@ -362,9 +365,9 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
             items.push(parse_cache_item(*kind, body)?);
             position += 1;
         }
-        if (flags & 1 != 0) == (items.is_empty() && group_items.is_empty()) {
-            return Err(cache_invalid(0x00C7, "SXFDB item flag/count mismatch"));
-        }
+        // `fAllAtoms` (flag bit 0) disagreeing with the stored item count
+        // is read as stored: the items are those the records hold, as
+        // LibreOffice reads them.
         fields.push(PivotCacheField {
             name,
             flags,
@@ -461,6 +464,8 @@ pub const SXIVD_TYPE: u16 = 0x00B4;
 pub const SXLI_TYPE: u16 = 0x00B5;
 pub const SXEX_TYPE: u16 = 0x00F1;
 pub const SXVDEX_TYPE: u16 = 0x0100;
+/// The length of an `SXVDEx` as Excel 97 wrote it.
+const SXVDEX_EXCEL97_LEN: usize = 10;
 pub const QSI_SX_TAG_TYPE: u16 = 0x0802;
 pub const SXVIEWEX9_TYPE: u16 = 0x0810;
 pub const SXADDL_TYPE: u16 = 0x0864;
@@ -534,9 +539,8 @@ pub fn parse_sxview(data: &[u8]) -> Result<PivotViewDef> {
     let first_data_row = binary::read_u16_le_at(data, 10)?;
     let first_data_col = binary::read_u16_le_at(data, 12)?;
     let cache_index = binary::read_u16_le_at(data, 14)?;
-    if binary::read_u16_le_at(data, 16)? != 0 {
-        return Err(cache_invalid(SXVIEW_TYPE, "nonzero SXVIEW reserved field"));
-    }
+    // [MS-XLS] 2.4.304 has `reserved` written as zero and ignored on read,
+    // as Excel and LibreOffice ignore it.
     let data_axis = PivotAxis::from_u16(binary::read_u16_le_at(data, 18)?)?;
     let data_position = binary::read_u16_le_at(data, 20)?;
     let field_count = binary::read_u16_le_at(data, 22)?;
@@ -820,6 +824,24 @@ pub fn parse_sxivd(data: &[u8]) -> Result<Vec<PivotAxisField>> {
 ///
 /// Panics only if an internal BIFF invariant has been violated.
 pub fn parse_sxvdex(data: &[u8]) -> Result<PivotViewFieldExtension> {
+    // Excel 97 wrote the 10-byte form, without the subtotal name and the
+    // reserved bytes Excel 2000 added; LibreOffice reads it with no name.
+    if data.len() == SXVDEX_EXCEL97_LEN {
+        return Ok(PivotViewFieldExtension {
+            flags: binary::read_u32_le_at(data, 0)?,
+            auto_sort_data_index: match binary::read_u16_le_at(data, 4)? {
+                u16::MAX => None,
+                value => Some(value),
+            },
+            auto_show_data_index: match binary::read_u16_le_at(data, 6)? {
+                u16::MAX => None,
+                value => Some(value),
+            },
+            number_format_index: binary::read_u16_le_at(data, 8)?,
+            subtotal_name: None,
+            reserved: [0; 8],
+        });
+    }
     if data.len() < 20 {
         return Err(Error::InvalidLength {
             expected: 20,

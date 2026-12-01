@@ -88,7 +88,7 @@ fn rejects_malformed_and_out_of_order_view_records() {
     assert_eq!(
         collector
             .take_defects()
-            .filter(|found| found.defect == WorksheetDefect::ViewRecordOrder)
+            .filter(|found| found.defect == WorksheetDefect::ZoomOrder)
             .count(),
         1
     );
@@ -339,4 +339,27 @@ fn a_ten_byte_worksheet_window2_reads_with_the_default_zoom() {
     assert_eq!(view.normal_zoom_percent(), None);
     assert_eq!(view.page_break_zoom_percent(), None);
     assert_eq!(view.gridline_color_index(), 64);
+}
+
+/// Each view repair names the record its ordinal points at.
+#[test]
+fn view_repairs_are_recorded_at_the_record_they_name() {
+    let mut collector = ViewCollector::new();
+    collector
+        .feed_record_at(WINDOW2_RECORD_TYPE, &window2(0x0026), 100)
+        .unwrap();
+    // A Pane that splits neither axis, then a misplaced Scl.
+    collector
+        .feed_record_at(PANE_RECORD_TYPE, &[0, 0, 0, 0, 0, 0, 0, 0, 3, 0], 200)
+        .unwrap();
+    collector
+        .feed_record_at(SCL_RECORD_TYPE, &[1, 0, 1, 0], 300)
+        .unwrap();
+    let (_, defects) = collector.finish_reporting().unwrap();
+    let recorded: Vec<_> = defects
+        .iter()
+        .map(|found| (found.defect, found.offset, found.defect.record_type()))
+        .collect();
+    assert!(recorded.contains(&(WorksheetDefect::ZoomOrder, 300, SCL_RECORD_TYPE)));
+    assert!(recorded.contains(&(WorksheetDefect::PaneSplit, 200, PANE_RECORD_TYPE)));
 }

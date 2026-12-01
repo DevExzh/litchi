@@ -884,10 +884,14 @@ impl Snapshot {
         let cfb_limits = package.cfb_limits_value();
         // Allocate only the selected path: BIFF8 packages name the stream
         // `Workbook`, and only a BIFF5-style package falls back to `Book`.
+        // Compound-file names compare case-insensitively, so a stream stored
+        // as `WORKBOOK` is found under its stored spelling, as reads find it.
         let workbook_path = ["Workbook", "Book"]
             .into_iter()
             .map(|name| vec![name.to_string()])
             .find(|path| package.stream(path).is_some())
+            .or_else(|| stored_workbook_path(&package.source_shared(), cfb_limits))
+            .filter(|path| package.stream(path).is_some())
             .ok_or_else(|| {
                 Error::InvalidData("XLS package has no Workbook or Book stream".into())
             })?;
@@ -10870,3 +10874,19 @@ mod layout_tests;
 
 #[cfg(test)]
 mod format_tests;
+
+/// The root `Workbook` (or, failing that, `Book`) stream of `source` under
+/// its stored spelling, which may differ in case from the canonical one.
+fn stored_workbook_path(source: &[u8], limits: OleFileLimits) -> Option<Vec<String>> {
+    let ole = litchi_cfb::OleFile::open(Cursor::new(source), limits).ok()?;
+    let entries = ole.list_directory_entries(&[]).ok()?;
+    ["Workbook", "Book"].into_iter().find_map(|canonical| {
+        entries
+            .iter()
+            .find(|entry| {
+                entry.entry_type == litchi_cfb::consts::STGTY_STREAM
+                    && entry.name.eq_ignore_ascii_case(canonical)
+            })
+            .map(|entry| vec![entry.name.clone()])
+    })
+}
