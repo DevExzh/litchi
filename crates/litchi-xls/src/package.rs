@@ -508,6 +508,12 @@ impl Package {
             has_vba,
         )?;
         drop(stream);
+        // Container repairs come first, as for a BIFF8 workbook: the
+        // compound-file reader applied them before any record was read.
+        let mut report = ToleranceReport::default();
+        report.append_container(ole_file.tolerance_report());
+        report.absorb(std::mem::take(&mut lowered.report));
+        lowered.report = report;
         lowered
             .report
             .append_property_sets(|path| ole_file.property_set_stream(path));
