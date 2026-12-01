@@ -129,7 +129,7 @@ pub(crate) enum Class {
     FormulaText,
     MissingStringResult,
     NonFiniteNumber,
-    SubnormalNumber,
+    SubnormalOrNegativeZero,
     DefinedNames,
     EmbeddedChart,
     DrawingObjects,
@@ -169,7 +169,7 @@ impl Class {
             Self::FormulaText => Defect::FormulaText,
             Self::MissingStringResult => Defect::MissingStringResult,
             Self::NonFiniteNumber => Defect::NonFiniteNumber,
-            Self::SubnormalNumber => Defect::SubnormalNumber,
+            Self::SubnormalOrNegativeZero => Defect::SubnormalOrNegativeZero,
             Self::DefinedNames => Defect::DefinedNames,
             Self::EmbeddedChart => Defect::EmbeddedChart,
             Self::DrawingObjects => Defect::DrawingObjects,
@@ -209,7 +209,7 @@ impl Class {
             Self::FormulaText => Defect::FormulaText,
             Self::MissingStringResult => Defect::MissingStringResult,
             Self::NonFiniteNumber => Defect::NonFiniteNumber,
-            Self::SubnormalNumber => Defect::SubnormalNumber,
+            Self::SubnormalOrNegativeZero => Defect::SubnormalOrNegativeZero,
             Self::DefinedNames => Defect::DefinedNames,
             Self::EmbeddedChart => Defect::EmbeddedChart,
             Self::DrawingObjects => Defect::DrawingObjects,
@@ -466,10 +466,17 @@ pub(crate) fn next_record<'a>(
     records: &mut Records<'a>,
     context: &'static str,
 ) -> Result<RecordRef<'a>> {
-    records
-        .next()
-        .ok_or(Error::Eof(context))?
-        .map_err(Error::from)
+    match records.next() {
+        None => Err(Error::Eof(context)),
+        Some(Ok(record)) => Ok(record),
+        // A record cut short by the end of the stream (or of a worksheet's
+        // window) means the substream does not end there either.
+        Some(Err(
+            litchi_biff::Error::TruncatedHeader { .. }
+            | litchi_biff::Error::TruncatedPayload { .. },
+        )) => Err(Error::Eof(context)),
+        Some(Err(error)) => Err(Error::from(error)),
+    }
 }
 
 /// The refusal of a `FILEPASS` record.

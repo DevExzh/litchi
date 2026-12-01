@@ -389,7 +389,7 @@ fn malformed_records_and_trailing_bytes_are_recorded() {
     let mut body = record(0x0203, &[0, 0]);
     body.extend(record(0x1234, &[1, 2, 3]));
     let mut bytes = biff4_stream(&body);
-    bytes.extend_from_slice(&[0, 0, 0]);
+    bytes.extend_from_slice(&[1, 2, 3]);
     let package = open(&bytes);
     assert_eq!(count(&package, biff4::Defect::MalformedRecord), 1);
     assert_eq!(count(&package, biff4::Defect::OtherRecord), 1);
@@ -684,13 +684,17 @@ fn unlisted_substreams_and_trailing_bytes_are_recorded() {
         )],
     );
     stream.extend(biff5_worksheet(0x0020, &[]));
-    stream.extend_from_slice(&[0; 7]);
+    let padded = [stream.clone(), vec![0; 7]].concat();
+    stream.extend_from_slice(&[0, 0, 1, 0, 0, 0, 0]);
     let package = open(&compound_file(stream, false));
     assert_eq!(count(&package, biff5::Defect::UnlistedSubstream), 1);
     let report = package.workbook().tolerance_report().unwrap();
     assert!(report.defects().iter().any(|entry| entry.defect()
         == Defect::Biff5(biff5::Defect::TrailingData)
         && entry.observed() == 7));
+    // Zero padding is not recorded.
+    let package = open(&compound_file(padded, false));
+    assert_eq!(count(&package, biff5::Defect::TrailingData), 0);
 }
 
 #[test]
@@ -731,12 +735,27 @@ fn the_displayed_sheet_flag_is_not_page_break_preview() {
 }
 
 #[test]
-fn non_finite_numbers_read_as_blank() {
+fn non_finite_numbers_read_as_the_num_error() {
     let mut body = number(0, 0, 15, f64::INFINITY);
     body.extend(number(1, 0, 15, f64::NAN));
     let package = open(&biff4_stream(&body));
-    assert_eq!(value(&package, 0, 0, 0), Some(CellValue::Empty));
+    assert_eq!(
+        value(&package, 0, 0, 0),
+        Some(CellValue::Error("#NUM!".into()))
+    );
+    assert_eq!(
+        value(&package, 0, 1, 0),
+        Some(CellValue::Error("#NUM!".into()))
+    );
     assert_eq!(count(&package, biff4::Defect::NonFiniteNumber), 2);
+    let report = package.workbook().tolerance_report().unwrap();
+    let infinity = report
+        .defects()
+        .iter()
+        .find(|entry| entry.defect() == Defect::Biff4(biff4::Defect::NonFiniteNumber))
+        .unwrap();
+    // The high 32 bits of +infinity.
+    assert_eq!(infinity.observed(), 0x7FF0_0000);
     // The cell-values view reads the workbook and keeps the original bytes.
     let snapshot = package.cell_values().unwrap();
     assert_eq!(snapshot.bytes(), package.source_bytes().unwrap());
@@ -882,12 +901,23 @@ fn excel4_used_attribute_flags_are_recorded() {
     for _ in 0..15 {
         stream.extend(biff4_xf(0, true));
     }
-    // A cell XF whose used-attribute flags (byte 5) are all clear.
+    stream.extend(biff4_format(b"General"));
+    stream.extend(biff4_format(b"0.0\\ \"kg\""));
+    // Two cell XFs whose used-attribute flags (byte 5) are all clear: one
+    // equal to its parent style, one with another number format.
     stream.extend(biff4_xf(0, false));
+    stream.extend(biff4_xf(1, false));
     stream.extend(number(0, 0, 15, 1.0));
     stream.extend(record(0x000A, &[]));
     let package = open(&stream);
-    assert_eq!(count(&package, biff4::Defect::UsedAttributeFlags), 1);
+    let report = package.workbook().tolerance_report().unwrap();
+    let entries: Vec<_> = report
+        .defects()
+        .iter()
+        .filter(|entry| entry.defect() == Defect::Biff4(biff4::Defect::UsedAttributeFlags))
+        .collect();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].observed(), 1, "only the differing XF counts");
 }
 
 #[test]
@@ -896,6 +926,152 @@ fn subnormal_numbers_and_negative_zero_read_as_zero() {
     body.extend(number(1, 0, 15, -0.0));
     let package = open(&biff4_stream(&body));
     assert_eq!(value(&package, 0, 0, 0), Some(CellValue::Float(0.0)));
-    assert_eq!(count(&package, biff4::Defect::SubnormalNumber), 2);
+    assert_eq!(count(&package, biff4::Defect::SubnormalOrNegativeZero), 2);
     assert!(package.cell_values().is_ok());
+}
+
+/// Patch the position of the `BOUNDSHEET` entry named `name`.
+fn set_position(stream: &mut [u8], name: &[u8], position: usize) {
+    let mut entry = vec![0x85, 0x00];
+    entry.extend_from_slice(&u16::try_from(7 + name.len()).unwrap().to_le_bytes());
+    let at = stream
+        .windows(entry.len() + 7 + name.len())
+        .position(|window| window.starts_with(&entry) && window.ends_with(name))
+        .unwrap();
+    stream[at + 4..at + 8].copy_from_slice(&u32::try_from(position).unwrap().to_le_bytes());
+}
+
+#[test]
+fn a_position_inside_a_worksheet_does_not_cut_it_short() {
+    let first_body = [number(0, 0, 15, 1.0), number(1, 0, 15, 2.0)].concat();
+    let first = biff5_worksheet(0x0010, &first_body);
+    let first_len = first.len();
+    let stream = biff5_stream(
+        &[],
+        &[
+            (0, b"One", first),
+            (0, b"Two", biff5_worksheet(0x0010, &number(0, 0, 15, 3.0))),
+        ],
+    );
+    let one_at = stream.len() - first_len - biff5_worksheet(0x0010, &number(0, 0, 15, 3.0)).len();
+    // Inside the first NUMBER record of "One", and on its record boundary.
+    for inside in [one_at + 12 + 6, one_at + 12 + 18] {
+        let mut stream = stream.clone();
+        set_position(&mut stream, b"Two", inside);
+        let package = open(&compound_file(stream, false));
+        assert_eq!(
+            package.workbook().worksheet_names().unwrap(),
+            ["One"],
+            "{inside}"
+        );
+        assert_eq!(value(&package, 0, 1, 0), Some(CellValue::Float(2.0)));
+        let report = package.workbook().tolerance_report().unwrap();
+        assert!(report.defects().iter().any(|entry| entry.defect()
+            == Defect::Biff5(biff5::Defect::SheetPosition)
+            && entry.observed() == 0));
+    }
+}
+
+#[test]
+fn a_dropped_active_sheet_falls_back_to_the_first_visible_one() {
+    // The active tab 0, "Gone", points past the stream, and the next tab is
+    // hidden: the first visible worksheet becomes active.
+    let mut stream = biff5_stream(
+        &[],
+        &[
+            (0, b"Gone", biff5_worksheet(0x0010, &[])),
+            (0, b"Hidden", biff5_worksheet(0x0010, &[])),
+            (0, b"Shown", biff5_worksheet(0x0010, &number(0, 0, 15, 1.0))),
+        ],
+    );
+    set_position(&mut stream, b"Gone", 1 << 30);
+    let mut entry = vec![0x85, 0x00, 13, 0x00];
+    entry.extend_from_slice(&[0; 4]);
+    let hidden = stream
+        .windows(17)
+        .position(|window| window[..4] == entry[..4] && window.ends_with(b"Hidden"))
+        .unwrap();
+    stream[hidden + 8] = 1;
+    let package = open(&compound_file(stream, false));
+    let workbook = package.workbook();
+    assert_eq!(workbook.worksheet_names().unwrap(), ["Hidden", "Shown"]);
+    let reader = workbook.reader_ref().unwrap();
+    let window = reader.workbook_view().primary_window().unwrap();
+    assert_eq!(window.active_sheet_index(), 1);
+}
+
+#[test]
+fn excel5_record_types_name_the_original_records() {
+    assert_eq!(biff5::Defect::FontFamily.record_type(), Some(0x0031));
+    assert_eq!(biff4::Defect::FontFamily.record_type(), Some(0x0231));
+    assert_eq!(biff4::Defect::FontReference.record_type(), Some(0x0443));
+    assert_eq!(biff5::Defect::PageSetupFields.record_type(), Some(0x00A1));
+    assert_eq!(biff5::Defect::ActiveCell.record_type(), Some(0x001D));
+    assert_eq!(biff5::Defect::SheetName.record_type(), Some(0x0085));
+    assert_eq!(biff5::Defect::OtherRecord.record_type(), None);
+    assert_eq!(
+        Defect::Biff5(biff5::Defect::PaperSize).record_type(),
+        Some(0x00A1)
+    );
+}
+
+#[test]
+fn an_out_of_range_font_family_reads_from_its_low_nibble() {
+    let mut font = vec![
+        0xC8, 0, 0, 0, 0xFF, 0x7F, 0x90, 0x01, 0, 0, 0, 0x22, 0, 0, 5,
+    ];
+    font.extend_from_slice(b"Arial");
+    let bytes = compound_file(
+        biff5_stream(
+            &record(0x0031, &font),
+            &[(
+                0,
+                b"Sheet1",
+                biff5_worksheet(0x0010, &number(0, 0, 15, 1.0)),
+            )],
+        ),
+        false,
+    );
+    let package = open(&bytes);
+    assert_eq!(count(&package, biff5::Defect::FontFamily), 1);
+    let workbook = package.workbook();
+    let fonts = workbook.reader_ref().unwrap().fonts();
+    assert!(
+        fonts
+            .iter()
+            .any(|font| font.family() == crate::FontFamily::Swiss),
+        "0x22 reads as Swiss"
+    );
+}
+
+#[test]
+fn page_setup_fields_say_which_fields_are_not_read() {
+    // Page order and draft printing, 300 dpi and two copies.
+    let mut setup = vec![1, 0, 100, 0, 1, 0, 1, 0, 1, 0];
+    setup.extend_from_slice(&0x0011_u16.to_le_bytes());
+    setup.extend_from_slice(&[0x2C, 0x01, 0x2C, 0x01]);
+    setup.extend_from_slice(&0.5_f64.to_le_bytes());
+    setup.extend_from_slice(&0.5_f64.to_le_bytes());
+    setup.extend_from_slice(&2_u16.to_le_bytes());
+    // WINDOW2 with the 0x0800 bit set.
+    let mut window = 0x08B6_u16.to_le_bytes().to_vec();
+    window.extend_from_slice(&[0; 8]);
+    let body = [record(0x00A1, &setup), record(0x023E, &window)].concat();
+    let package = open(&compound_file(
+        biff5_stream(&[], &[(0, b"Sheet1", biff5_worksheet(0x0010, &body))]),
+        false,
+    ));
+    let report = package.workbook().tolerance_report().unwrap();
+    let observed = |defect| {
+        report
+            .defects()
+            .iter()
+            .find(|entry| entry.defect() == Defect::Biff5(defect))
+            .map(|entry| entry.observed())
+    };
+    assert_eq!(
+        observed(biff5::Defect::PageSetupFields),
+        Some(0x01 | 0x04 | 0x20 | 0x40)
+    );
+    assert_eq!(observed(biff5::Defect::ViewFlags), Some(0x08B6));
 }

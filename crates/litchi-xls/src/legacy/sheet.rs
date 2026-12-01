@@ -142,7 +142,7 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
     lowered_index
         .try_reserve_exact(catalog.len())
         .map_err(|_error| Error::Allocation("reading the sheet catalog"))?;
-    let mut substreams = Substreams::new(reading, &catalog, globals_end, stream.len())?;
+    let mut substreams = Substreams::new(reading, &catalog, globals_end, stream)?;
     for entry in catalog {
         let sheet = match entry.sheet_type {
             0 => match substreams.claim(entry.position) {
@@ -165,7 +165,20 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
         }
     }
     unlisted_substreams(reading, stream, globals_end, &substreams);
-    let tab = |index: usize| lowered_index.get(index).copied().flatten().unwrap_or(0);
+    // A tab that is not read falls back to the first visible worksheet, as
+    // the active and first visible tab must be visible.
+    let first_visible = book
+        .sheets
+        .iter()
+        .position(|sheet| sheet.visibility == Visibility::Visible)
+        .unwrap_or(0);
+    let tab = |index: usize| {
+        lowered_index
+            .get(index)
+            .copied()
+            .flatten()
+            .unwrap_or(first_visible)
+    };
     book.active_sheet = tab(globals.active_tab);
     book.first_visible_sheet = tab(globals.first_tab);
     finish_book(reading, book, tables, &globals)
@@ -178,13 +191,27 @@ const POSITION_IN_GLOBALS: u32 = 1;
 const POSITION_REPEATED: u32 = 2;
 const POSITION_UNTERMINATED: u32 = 3;
 
+/// Whether a substream `BOF` record starts at `position`: a BIFF5 `BOF`
+/// whose payload of 4 to 16 bytes fits in the stream. Only such positions
+/// bound the window of the worksheet before them, so a catalog entry
+/// pointing into a worksheet does not cut it short.
+fn starts_substream(stream: &[u8], position: usize) -> bool {
+    stream.get(position..position + 4).is_some_and(|header| {
+        let length = usize::from(u16::from_le_bytes([header[2], header[3]]));
+        u16::from_le_bytes([header[0], header[1]]) == BOF_BIFF5
+            && (4..=16).contains(&length)
+            && position + 4 + length <= stream.len()
+    })
+}
+
 /// The worksheet positions of the sheet catalog, each read at most once.
 ///
 /// A worksheet starting at a position is read up to the next listed
 /// position (or the end of the stream), so the substreams read never
 /// overlap and the whole stream is read at most once.
 struct Substreams {
-    /// The distinct listed positions past the globals, ascending.
+    /// The distinct listed positions past the globals where a `BOF` starts,
+    /// ascending.
     starts: Vec<usize>,
     /// Whether the substream at each start was read.
     read: Vec<bool>,
@@ -197,8 +224,9 @@ impl Substreams {
         reading: &mut Reading,
         catalog: &[Boundsheet],
         globals_end: usize,
-        stream_len: usize,
+        stream: &[u8],
     ) -> Result<Self> {
+        let stream_len = stream.len();
         reading
             .budget
             .charge(catalog.len().saturating_mul(size_of::<usize>() + 1))?;
@@ -210,7 +238,10 @@ impl Substreams {
             catalog
                 .iter()
                 .map(|entry| entry.position)
-                .filter(|position| (globals_end..stream_len).contains(position)),
+                .filter(|position| {
+                    (globals_end..stream_len).contains(position)
+                        && starts_substream(stream, *position)
+                }),
         );
         starts.sort_unstable();
         starts.dedup();
@@ -292,11 +323,20 @@ fn unlisted_substreams(
             _ => {},
         }
     }
-    if end < stream.len() {
+    record_trailing(reading, stream, end);
+}
+
+/// Record the bytes after `end` as [`Class::TrailingData`], unless they are
+/// zero padding.
+fn record_trailing(reading: &mut Reading, stream: &[u8], end: usize) {
+    let Some(rest) = stream.get(end..) else {
+        return;
+    };
+    if rest.iter().any(|byte| *byte != 0) {
         reading.record(
             Class::TrailingData,
             end,
-            u32::try_from(stream.len() - end).unwrap_or(u32::MAX),
+            u32::try_from(rest.len()).unwrap_or(u32::MAX),
         );
     }
 }
@@ -489,13 +529,7 @@ pub(super) fn read_single_worksheet(reading: &mut Reading, stream: &[u8]) -> Res
         &mut globals,
         0,
     )?;
-    if read.end < stream.len() {
-        reading.record(
-            Class::TrailingData,
-            read.end,
-            u32::try_from(stream.len() - read.end).unwrap_or(u32::MAX),
-        );
-    }
+    record_trailing(reading, stream, read.end);
     let mut book = Book::default();
     book.sheets.push(sheet);
     finish_book(reading, book, tables, &globals)
@@ -774,8 +808,11 @@ fn read_worksheet(
                     // Outline symbols (0x0080) shown, the default gridline
                     // colour (0x0020) and a frozen pane without a split
                     // (0x0100) are what the model writes.
+                    // Bit 0x0800, page-break preview in later versions, is
+                    // not one these formats define.
                     if flags & 0x0080 == 0
                         || flags & 0x0020 == 0
+                        || flags & 0x0800 != 0
                         || (flags & 0x0008 != 0 && flags & 0x0100 == 0)
                     {
                         reading.record(Class::ViewFlags, offset, u32::from(flags));
@@ -1168,16 +1205,33 @@ fn setup(
         // A printer driver's own paper identifier, kept as stored.
         reading.record(Class::PaperSize, offset, u32::from(paper));
     }
-    // Page order (0x0001), black-and-white (0x0008), draft (0x0010) and
-    // notes (0x0020) printing and a first page number (0x0080) are not in
-    // the model, nor are the resolution and copies the printer settings
-    // carry.
-    let printer_fields = !no_printer_settings
-        && (read_u16(data, 12).is_some_and(|resolution| resolution != 600)
-            || read_u16(data, 14).is_some_and(|resolution| resolution != 600)
-            || read_u16(data, 32).is_some_and(|copies| copies > 1));
-    if flags & 0x00B9 != 0 || printer_fields {
-        reading.record(Class::PageSetupFields, offset, u32::from(flags));
+    // The fields the model does not hold, as the bits of
+    // `PAGE_SETUP_*`; the resolution and copies only count with the printer
+    // settings.
+    let mut dropped = 0_u32;
+    for (set, bit) in [
+        (flags & 0x0001 != 0, PAGE_SETUP_ORDER),
+        (flags & 0x0008 != 0, PAGE_SETUP_BLACK_AND_WHITE),
+        (flags & 0x0010 != 0, PAGE_SETUP_DRAFT),
+        (flags & 0x0020 != 0, PAGE_SETUP_NOTES),
+        (flags & 0x0080 != 0, PAGE_SETUP_FIRST_PAGE),
+        (
+            !no_printer_settings
+                && (read_u16(data, 12).is_some_and(|resolution| resolution != 600)
+                    || read_u16(data, 14).is_some_and(|resolution| resolution != 600)),
+            PAGE_SETUP_RESOLUTION,
+        ),
+        (
+            !no_printer_settings && read_u16(data, 32).is_some_and(|copies| copies > 1),
+            PAGE_SETUP_COPIES,
+        ),
+    ] {
+        if set {
+            dropped |= bit;
+        }
+    }
+    if dropped != 0 {
+        reading.record(Class::PageSetupFields, offset, dropped);
     }
     let setup = &mut sheet.page_setup;
     setup.fit_width = Some(fit_width);
@@ -1199,6 +1253,16 @@ fn setup(
         page.header_footer_margins = Some((header, footer));
     }
 }
+
+/// The observed bits of a [`Class::PageSetupFields`] entry: the `SETUP`
+/// fields that are not read.
+const PAGE_SETUP_ORDER: u32 = 0x01;
+const PAGE_SETUP_BLACK_AND_WHITE: u32 = 0x02;
+const PAGE_SETUP_DRAFT: u32 = 0x04;
+const PAGE_SETUP_NOTES: u32 = 0x08;
+const PAGE_SETUP_FIRST_PAGE: u32 = 0x10;
+const PAGE_SETUP_RESOLUTION: u32 = 0x20;
+const PAGE_SETUP_COPIES: u32 = 0x40;
 
 /// `VERTICALPAGEBREAKS` (0x001A) or `HORIZONTALPAGEBREAKS` (0x001B): a
 /// count and one column or row per break.

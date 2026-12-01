@@ -287,3 +287,30 @@ fn a_protected_sheet_without_object_protection_reopens() {
     assert!(protection.is_protected());
     assert!(!protection.objects_protected());
 }
+
+/// [MS-XLS] 2.4.248: `irefAct` is the zero-based index of the selected
+/// range that holds the active cell.
+#[test]
+fn selection_names_the_range_holding_the_active_cell() {
+    let mut sheet = Sheet::new("Selected");
+    sheet.cells = vec![cell(0, 0, Value::Number(1.0))];
+    sheet.view.active_cell = Some((5, 4));
+    sheet.view.selection = vec![Range::new(0, 0, 1, 1), Range::new(4, 4, 6, 6)];
+    let book = Book {
+        sheets: vec![sheet],
+        ..Book::default()
+    };
+    let written = write(&book).unwrap();
+    let stream = written.package.workbook_stream().unwrap();
+    let records = litchi_biff::Records::new(&stream, litchi_biff::Limits::default()).unwrap();
+    let selection = records
+        .map(Result::unwrap)
+        .find(|record| record.kind().get() == 0x001D)
+        .expect("a SELECTION record");
+    let payload = selection.payload();
+    assert_eq!(u16::from_le_bytes([payload[1], payload[2]]), 5);
+    assert_eq!(u16::from_le_bytes([payload[3], payload[4]]), 4);
+    assert_eq!(u16::from_le_bytes([payload[5], payload[6]]), 1, "irefAct");
+    let report = written.package.workbook().tolerance_report().unwrap();
+    assert!(report.is_clean(), "{report:?}");
+}

@@ -1168,9 +1168,10 @@ impl Defect {
     ///
     /// `None` for [`CellFormatDefect::XfReference`], whose carrying record
     /// varies per occurrence: any cell record, `ROW` (0x0208), or `COLINFO`
-    /// (0x007D), for [`Defect::Container`] and [`Defect::PropertySet`],
-    /// which no BIFF record carries, and for [`Defect::Biff5`] and
-    /// [`Defect::Biff4`], whose records are those of an older grammar.
+    /// (0x007D), and for [`Defect::Container`] and [`Defect::PropertySet`],
+    /// which no BIFF record carries. A [`Defect::Biff5`] or [`Defect::Biff4`]
+    /// entry names a record of the older grammar, or `None` (see
+    /// [`crate::biff5::Defect::record_type`]).
     #[must_use]
     pub fn record_type(self) -> Option<u16> {
         match self {
@@ -1183,9 +1184,9 @@ impl Defect {
             Defect::SheetName(defect) => Some(defect.record_type()),
             Defect::Worksheet(defect) => Some(defect.record_type()),
             Defect::Workbook(defect) => defect.record_type(),
-            Defect::Container(_) | Defect::PropertySet(_) | Defect::Biff5(_) | Defect::Biff4(_) => {
-                None
-            },
+            Defect::Biff5(defect) => defect.record_type(),
+            Defect::Biff4(defect) => defect.record_type(),
+            Defect::Container(_) | Defect::PropertySet(_) => None,
         }
     }
 

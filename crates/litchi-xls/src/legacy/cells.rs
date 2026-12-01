@@ -38,8 +38,9 @@ impl CellList {
     }
 
     /// Store a cell whose room [`CellList::reserve`] charged. A value that is
-    /// not a finite number reads as blank ([`Class::NonFiniteNumber`]), a
-    /// subnormal one or negative zero as zero ([`Class::SubnormalNumber`]), and an
+    /// not a finite number reads as the `#NUM!` error
+    /// ([`Class::NonFiniteNumber`]), a subnormal one or negative zero as zero
+    /// ([`Class::SubnormalOrNegativeZero`]), and an
     /// XF index past the table as the default cell format
     /// ([`Class::XfReference`]).
     pub(super) fn push(
@@ -52,11 +53,15 @@ impl CellList {
         offset: usize,
     ) {
         if let Value::Number(number) = value {
+            // The high 32 bits hold the sign, the exponent and the top of
+            // the fraction: the stored bits of an RK value without its
+            // flags.
+            let high = u32::try_from(number.to_bits() >> 32).unwrap_or(u32::MAX);
             if !number.is_finite() {
-                reading.record(Class::NonFiniteNumber, offset, u32::from(row));
-                value = Value::Blank;
+                reading.record(Class::NonFiniteNumber, offset, high);
+                value = Value::Error(ErrorValue::Num);
             } else if !number.is_normal() && (number != 0.0 || number.is_sign_negative()) {
-                reading.record(Class::SubnormalNumber, offset, u32::from(row));
+                reading.record(Class::SubnormalOrNegativeZero, offset, u32::from(row));
                 value = Value::Number(0.0);
             }
         }

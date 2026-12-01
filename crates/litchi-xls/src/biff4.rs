@@ -64,13 +64,18 @@ pub enum Defect {
     /// follow; the cell reads as empty text.
     MissingStringResult,
     /// A `NUMBER`, `RK`, `MULRK` or `FORMULA` value is not a finite number
-    /// (an infinity or a NaN); the cell reads as blank and keeps its format,
-    /// as LibreOffice reads it. The observed value is the cell's row.
+    /// (an infinity or a NaN). Excel 97 and later cells, and XLSX cells,
+    /// cannot hold one, so the cell reads as the `#NUM!` error, Excel's error
+    /// for a number it cannot represent, and keeps its format. (LibreOffice
+    /// keeps the infinity and writes it to XLSX as `INF`.) The observed value
+    /// is the high 32 bits of the stored IEEE 754 double: the sign, the
+    /// exponent and the top of the fraction, which for an `RK` value are its
+    /// stored bits without the two flag bits.
     NonFiniteNumber,
     /// A `NUMBER`, `RK`, `MULRK` or `FORMULA` value is a subnormal number or
-    /// negative zero, which later Excel versions do not store; it reads as
+    /// negative zero, which Excel 97 and later do not store; it reads as
     /// zero. The observed value is the cell's row.
-    SubnormalNumber,
+    SubnormalOrNegativeZero,
     /// Defined names (`NAME` records) are not read. Recorded once per
     /// substream, at the first `NAME`, with their number.
     DefinedNames,
@@ -99,20 +104,23 @@ pub enum Defect {
     /// high 16 bits.
     ActiveCell,
     /// `WINDOW2` or `WSBOOL` flags the workbook model does not hold (outline
-    /// symbols, a custom gridline colour, frozen panes without a split, automatic
-    /// page breaks, applied outline styles) are not read. The observed value is
+    /// symbols, a custom gridline colour, frozen panes without a split, the
+    /// `WINDOW2` bit 0x0800 these formats do not define, automatic page
+    /// breaks, applied outline styles) are not read. The observed value is
     /// the record's flags.
     ViewFlags,
-    /// `SETUP` fields the workbook model does not hold (page order, copies,
-    /// draft and black-and-white printing, printed notes, the first page number
-    /// and the print resolution) are not read. The observed value is the record's
-    /// flags.
+    /// `SETUP` fields the workbook model does not hold are not read. The
+    /// observed value has a bit for each one present: 0x01 page order, 0x02
+    /// black-and-white printing, 0x04 draft printing, 0x08 printed notes, 0x10
+    /// a first page number, 0x20 a print resolution other than 600 dpi and
+    /// 0x40 more than one copy.
     PageSetupFields,
     /// A `SETUP` paper size is a printer-driver identifier (118..=255); it is
     /// kept as stored. The observed value is the paper size.
     PaperSize,
-    /// A `FONT` family is outside 0..=5; the font reads with no family. The
-    /// observed value is the stored family.
+    /// A `FONT` family is outside 0..=5; it reads from its low nibble (no
+    /// family when that is outside 1..=5 too), as the Excel 97-2003 reader
+    /// and LibreOffice read it. The observed value is the stored family.
     FontFamily,
     /// A `FONT` record has an empty name; a renderer substitutes its default
     /// face.
@@ -126,9 +134,10 @@ pub enum Defect {
     /// A cell, `ROW` or `COLINFO` record names an `XF` past the XF table; it
     /// uses the default cell format. The observed value is the XF index.
     XfReference,
-    /// The used-attribute flags of a cell `XF`, which say which attributes
-    /// come from its parent style, are not read: the cell XF's own attributes
-    /// apply. Recorded once, at the first cell XF with a flag clear.
+    /// A cell `XF`'s used-attribute flags say an attribute comes from its
+    /// parent style, and that attribute differs from the parent's: the cell
+    /// XF's own attribute is read instead. Recorded once, at the first such
+    /// XF, with their number.
     UsedAttributeFlags,
     /// A record this reader does not interpret is not read. Recorded once per
     /// substream and record type, at the first one; the observed value is
@@ -140,8 +149,8 @@ pub enum Defect {
     /// A record this reader interprets was malformed and is skipped. The
     /// observed value is the record type.
     MalformedRecord,
-    /// Bytes follow the worksheet's `EOF` record; they are not read.
-    /// The observed value is their number.
+    /// Bytes other than zero padding follow the worksheet's `EOF` record;
+    /// they are not read. The observed value is their number.
     TrailingData,
     /// Content beyond a limit of the workbook model (fonts, cell formats,
     /// number formats, text length) was shortened or left out, once per
@@ -151,6 +160,23 @@ pub enum Defect {
 }
 
 impl Defect {
+    /// The record type that carries the entry, in the Excel 4.0 record
+    /// grammar, for a class tied to one record; `None` for a class an entry
+    /// of several record types can carry (named by its observed value for
+    /// [`Defect::MalformedRecord`] and [`Defect::OtherRecord`]).
+    #[must_use]
+    pub const fn record_type(self) -> Option<u16> {
+        match self {
+            Self::FontFamily | Self::FontName => Some(0x0231),
+            Self::FontReference | Self::NumberFormatReference => Some(0x0443),
+            Self::PaperSize | Self::PageSetupFields => Some(0x00A1),
+            Self::ActiveCell => Some(0x001D),
+            Self::CodePage => Some(0x0042),
+            Self::MissingStringResult => Some(0x0406),
+            _ => None,
+        }
+    }
+
     /// A short, stable description of what was repaired or not read.
     #[must_use]
     pub const fn description(self) -> &'static str {
@@ -159,8 +185,10 @@ impl Defect {
                 "formula text is not read; formula cells keep their cached results"
             },
             Self::MissingStringResult => "a formula's STRING result record is missing",
-            Self::NonFiniteNumber => "a cell value is not a finite number and reads as blank",
-            Self::SubnormalNumber => "a subnormal or negative-zero cell value reads as zero",
+            Self::NonFiniteNumber => "a cell value is not a finite number and reads as #NUM!",
+            Self::SubnormalOrNegativeZero => {
+                "a subnormal or negative-zero cell value reads as zero"
+            },
             Self::DefinedNames => "defined names are not read",
             Self::EmbeddedChart => "embedded charts are not read",
             Self::DrawingObjects => "drawing objects are not read",

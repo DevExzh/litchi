@@ -99,6 +99,28 @@ struct RawXf {
     alignment: Alignment,
     fill: Fill,
     border: Border,
+    /// For an Excel 4.0 cell XF, the attributes whose used-attribute flag
+    /// is clear, in the flag order: number format, font, alignment, border,
+    /// fill, protection.
+    inherited: u8,
+}
+
+impl RawXf {
+    /// Whether an attribute this XF takes from `parent` (its used-attribute
+    /// flag is clear) differs from the parent's.
+    fn differs_in_inherited(&self, parent: &Self) -> bool {
+        [
+            self.number_format != parent.number_format,
+            self.font != parent.font,
+            self.alignment != parent.alignment,
+            self.border != parent.border,
+            self.fill != parent.fill,
+            (self.locked, self.hidden) != (parent.locked, parent.hidden),
+        ]
+        .iter()
+        .enumerate()
+        .any(|(bit, differs)| *differs && self.inherited & (1 << bit) != 0)
+    }
 }
 
 /// The style tables collected from a stream, in record order.
@@ -194,11 +216,16 @@ impl StyleTables {
                 0x22 => Underline::DoubleAccounting,
                 _ => Underline::None,
             };
+            // An out-of-range family reads from its low nibble, as the
+            // Excel 97-2003 reader and LibreOffice read it.
             font.family = if family <= 5 {
                 family
             } else {
                 reading.record(Class::FontFamily, offset, u32::from(family));
-                0
+                match family & 0x0F {
+                    nibble @ 1..=5 => nibble,
+                    _ => 0,
+                }
             };
             font.charset = charset;
             14
@@ -279,11 +306,6 @@ impl StyleTables {
     /// bytes).
     fn xf(&mut self, reading: &mut Reading, data: &[u8], offset: usize) -> Result<()> {
         let xf = if reading.version == BiffVersion::Biff4 {
-            // A clear used-attribute bit (bits 2-7 of byte 5) on a cell XF
-            // takes that attribute from the parent style, which is not read.
-            if data.len() == 12 && data[2] & 0x04 == 0 && data[5] >> 2 != 0x3F {
-                reading.note(Class::UsedAttributeFlags, offset)?;
-            }
             biff4_xf(data, &self.excel4_format_ids, offset)
         } else {
             biff5_xf(data, offset)
@@ -413,6 +435,24 @@ impl StyleTables {
             .cell_xfs
             .try_reserve_exact(self.xfs.len())
             .map_err(|_error| Error::Allocation("translating legacy XF records"))?;
+        // An Excel 4.0 cell XF whose clear used-attribute flag names an
+        // attribute that differs from its parent style's would show the
+        // parent's; the cell XF's own attributes are read instead.
+        let mut differing = self.xfs.iter().filter(|xf| {
+            xf.inherited != 0
+                && self
+                    .xfs
+                    .get(usize::from(xf.parent))
+                    .is_some_and(|parent| xf.differs_in_inherited(parent))
+        });
+        if let Some(first) = differing.next() {
+            let count = 1 + differing.count();
+            reading.record(
+                Class::UsedAttributeFlags,
+                first.offset,
+                u32::try_from(count).unwrap_or(u32::MAX),
+            );
+        }
         for (index, raw) in self.xfs.into_iter().enumerate() {
             let font = match raw.font {
                 font @ 0..=3 => usize::from(font),
@@ -652,6 +692,7 @@ fn biff5_xf(data: &[u8], offset: usize) -> Option<RawXf> {
     let sides = u32::from_le_bytes([data[12], data[13], data[14], data[15]]);
     Some(RawXf {
         offset,
+        inherited: 0,
         font,
         number_format,
         style,
@@ -695,6 +736,7 @@ fn biff4_xf(data: &[u8], format_ids: &[u16], offset: usize) -> Option<RawXf> {
     let side = |byte: u8| line(u32::from(byte & 0x07), biff4_color(u32::from(byte >> 3)));
     Some(RawXf {
         offset,
+        inherited: if style { 0 } else { !(data[5] >> 2) & 0x3F },
         font: u16::from(data[0]),
         number_format,
         style,
