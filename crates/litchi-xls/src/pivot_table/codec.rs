@@ -232,7 +232,10 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
         let (kind, body) = records
             .get(position)
             .ok_or_else(|| cache_invalid(0x01BB, "missing SXFDBTYPE"))?;
-        if *kind != 0x01BB || body != &[0, 0] {
+        // [MS-XLS] 2.4.287: `wTypeSql` is the field's SQL data type, which
+        // an ODBC source sets; any value reads, as Excel and LibreOffice read
+        // it.
+        if *kind != 0x01BB || body.len() != 2 {
             return Err(cache_invalid(*kind, "invalid SXFDBTYPE"));
         }
         position += 1;
@@ -362,9 +365,9 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
             items.push(parse_cache_item(*kind, body)?);
             position += 1;
         }
-        if (flags & 1 != 0) == (items.is_empty() && group_items.is_empty()) {
-            return Err(cache_invalid(0x00C7, "SXFDB item flag/count mismatch"));
-        }
+        // `fAllAtoms` (flag bit 0) disagreeing with the stored item count
+        // is read as stored: the items are those the records hold, as
+        // LibreOffice reads them.
         fields.push(PivotCacheField {
             name,
             flags,

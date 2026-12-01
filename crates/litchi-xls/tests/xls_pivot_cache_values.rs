@@ -228,3 +228,28 @@ fn malformed_typed_records_are_rejected_and_invalid_add_is_atomic() {
     let workbook = Reader::new(Cursor::new(output.into_inner())).unwrap();
     assert!(workbook.pivot_caches().is_empty());
 }
+
+/// An ODBC cache's SQL type and an `fAllAtoms` flag that disagrees with the
+/// stored items read as stored, as Excel and LibreOffice read them.
+#[test]
+fn a_cache_field_reads_its_sql_type_and_its_stored_items() {
+    let bytes = write_typed_workbook(1);
+    let original = cache_stream(&bytes, 1);
+
+    let mut sql_typed = original.clone();
+    let at = sql_typed
+        .windows(6)
+        .position(|window| window == [0xBB, 0x01, 0x02, 0x00, 0x00, 0x00])
+        .unwrap();
+    sql_typed[at + 4] = 4;
+    assert!(litchi_xls::pivot_table::parse_pivot_cache_stream(&sql_typed).is_ok());
+
+    let mut flagless = original;
+    let field = flagless
+        .windows(4)
+        .position(|window| window == [0xC7, 0x00, window[2], window[3]])
+        .unwrap();
+    flagless[field + 4] &= !1;
+    let cache = litchi_xls::pivot_table::parse_pivot_cache_stream(&flagless).unwrap();
+    assert_eq!(cache.fields()[0].items().len(), 5);
+}
