@@ -618,7 +618,7 @@ pub(super) fn clx(
                 // A fast-save group: its property framing is not the
                 // stylesheet's and is not known, so the whole group is
                 // skipped, recorded at its file offset.
-                let index = usize::try_from(prm & 0x7FFF).unwrap_or(usize::MAX);
+                let index = prm & 0x7FFF;
                 match group_offsets.get_mut(index) {
                     Some(Some(group)) => {
                         let at = u32::try_from(*group).unwrap_or(u32::MAX);
