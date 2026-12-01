@@ -893,7 +893,7 @@ fn row_resource_limits_are_limit_exceeded() {
     check(ExecutionError::ResourceLimit(resource_limit()).into());
     check_with(
         litchi_core::Error::ResourceLimit(ResourceLimit {
-            scope: Arc::from(crate::open::UNIFIED_INPUT_SCOPE),
+            scope: Arc::from(super::UNIFIED_INPUT_SCOPE),
             ..resource_limit()
         })
         .into(),

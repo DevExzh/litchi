@@ -1005,6 +1005,9 @@ impl std::error::Error for Error {
 /// or writer, or one another options type of the failing call selects.
 const LIMIT_SUGGESTION: &str =
     "no open option raises the bound the error names; reduce what exceeds it";
+/// The scope of the input-size refusal `OpenOptions::max_input_bytes`
+/// selects.
+pub(crate) const UNIFIED_INPUT_SCOPE: &str = "unified open input";
 /// The unified input ceiling and the leaf input bounds it selects.
 const MAX_INPUT_SUGGESTION: &str = "raise `OpenOptions::max_input_bytes` if the input is trusted";
 /// The compound-file input bound, which `max_input_bytes` selects and the
@@ -1298,7 +1301,7 @@ impl Classify for litchi_core::Error {
             // The unified input ceiling is `OpenOptions::max_input_bytes`.
             Self::ResourceLimit(limit)
                 if limit.resource == litchi_core::Resource::InputBytes
-                    && *limit.scope == *crate::open::UNIFIED_INPUT_SCOPE =>
+                    && *limit.scope == *UNIFIED_INPUT_SCOPE =>
             {
                 Class::suggest(Code::LimitExceeded, MAX_INPUT_SUGGESTION)
             },

@@ -16,6 +16,7 @@ use std::sync::Arc;
 use litchi_core::FileFormat;
 
 use crate::detect::tail::{NoZipTail, ZipTail};
+use crate::error::UNIFIED_INPUT_SCOPE;
 use crate::error::{Error, Result};
 use crate::{File, OpenOptions};
 
@@ -32,10 +33,6 @@ mod path;
 /// The input ceiling every route applies when [`OpenOptions::max_input_bytes`]
 /// is unset: the facade's `UNIFIED_*_FALLBACK_MAX_INPUT_BYTES`.
 const NEUTRAL_MAX_INPUT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
-
-/// The scope of the input-size refusal [`OpenOptions::max_input_bytes`]
-/// selects.
-pub(crate) const UNIFIED_INPUT_SCOPE: &str = "unified open input";
 
 /// Open the file at `path`, detecting its format from the content.
 ///
