@@ -253,6 +253,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF: a paragraph-layout set (spacing, indents, keep settings, frames)
+  splices the paragraph's own controls and restores what later paragraphs
+  inherited, instead of rewriting the body; the rewrite now runs only on
+  plain-text or single-paragraph bodies and must read back unchanged.
+  Alignment and layout restores copy a `\defpap`, style or right-to-left
+  default with a `\pard` replay, treat Cocoa `\qnatural` as an alignment,
+  place the control after a section break or the paragraph's own nested
+  `\pard`, and also before the paragraph's text when it would follow it.
 - PPT: removing the signature of a PowerPoint 95 presentation is refused
   as a read-only edit instead of saving the signed bytes unchanged;
   `ExOleLinkAtom` update modes are read as the `ObjectUpdateEnum` values

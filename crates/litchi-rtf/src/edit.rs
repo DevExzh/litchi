@@ -725,6 +725,19 @@ pub struct ParagraphLayout {
 }
 
 impl ParagraphLayout {
+    /// Set these layout facets on a raw paragraph format.
+    pub(crate) fn apply_to(self, paragraph: &mut crate::types::Paragraph) {
+        paragraph.spacing.before = self.space_before;
+        paragraph.spacing.after = self.space_after;
+        paragraph.indentation.left = self.left_indent;
+        paragraph.indentation.right = self.right_indent;
+        paragraph.indentation.first_line = self.first_line_indent;
+        paragraph.keep_together = self.keep_together;
+        paragraph.keep_next = self.keep_with_next;
+        paragraph.page_break_before = self.page_break_before;
+        paragraph.frame = self.frame;
+    }
+
     pub(crate) fn from_raw(paragraph: &crate::types::Paragraph) -> Self {
         Self {
             space_before: paragraph.spacing.before,
@@ -4631,6 +4644,7 @@ impl Edit {
                 let before = ParagraphLayout::from_raw(paragraph.format().raw());
                 let mut after = before;
                 update.patch.apply(&mut after);
+                producer_paragraphs::check_layout_change(paragraph.format().raw(), before, after)?;
                 let incoming = self.operations.len().saturating_add(staged.len());
                 if let Some(existing) = first_layout_conflict(&existing_layouts, position, fields) {
                     return Err(Error::Conflict { existing, incoming });
@@ -5166,8 +5180,32 @@ impl Edit {
         // refuses; an alignment-only batch does not, because the layout
         // rewrite re-encodes every paragraph.
         if let Some(texts) = self.paragraph_splice_batch() {
-            if texts.is_empty() {
+            let has_layout = self
+                .operations
+                .iter()
+                .any(|operation| matches!(operation, Operation::ParagraphLayout { .. }));
+            if texts.is_empty() && !has_layout {
                 return self.commit_paragraph_splices(&texts);
+            }
+            if texts.is_empty() {
+                return match self.commit_paragraph_splices(&texts) {
+                    Err(Error::Refused(splice))
+                        if matches!(
+                            splice.kind(),
+                            RefusalKind::UnsupportedContent | RefusalKind::UnsupportedOperation
+                        ) =>
+                    {
+                        match self.commit_layout_rewrite() {
+                            Err(Error::Refused(plain))
+                                if plain.kind() == RefusalKind::UnsupportedContent =>
+                            {
+                                Err(Error::Refused(splice))
+                            },
+                            result => result,
+                        }
+                    },
+                    result => result,
+                };
             }
             return match self.commit_paragraph_splices(&texts) {
                 Err(Error::Refused(splice))
@@ -5256,7 +5294,7 @@ impl Edit {
     /// that changes nothing.
     fn paragraph_splice_batch(&self) -> Option<Vec<usize>> {
         let mut texts = Vec::new();
-        let mut alignments = 0usize;
+        let mut properties = 0usize;
         let mut changes = false;
         for (index, operation) in self.operations.iter().enumerate() {
             match operation {
@@ -5271,14 +5309,18 @@ impl Edit {
                 },
                 Operation::Alignment { before, after, .. } => {
                     changes |= before != after;
-                    alignments += 1;
+                    properties += 1;
+                },
+                Operation::ParagraphLayout { before, after, .. } => {
+                    changes |= before != after;
+                    properties += 1;
                 },
                 _ => return None,
             }
         }
         let one_text_batch = texts.is_empty() || self.paragraph_batch_len == Some(texts.len());
-        let alignment_only = texts.is_empty() && alignments > 0;
-        ((changes || alignment_only) && one_text_batch && (texts.len() > 1 || alignments > 0))
+        let properties_only = texts.is_empty() && properties > 0;
+        ((changes || properties_only) && one_text_batch && (texts.len() > 1 || properties > 0))
             .then_some(texts)
     }
 
@@ -5320,14 +5362,24 @@ impl Edit {
             current = producer_paragraphs::commit_text(current, &operation)?.into_package();
         }
         for operation in &self.operations {
-            if let Operation::Alignment {
-                position,
-                before,
-                after,
-            } = operation
-                && before != after
-            {
-                current = producer_paragraphs::commit_alignment(current, *position, *after)?;
+            match operation {
+                Operation::Alignment {
+                    position,
+                    before,
+                    after,
+                } if before != after => {
+                    current = producer_paragraphs::commit_alignment(current, *position, *after)?;
+                },
+                Operation::ParagraphLayout {
+                    position,
+                    before,
+                    after,
+                    ..
+                } if before != after => {
+                    current =
+                        producer_paragraphs::commit_layout(current, *position, *before, *after)?;
+                },
+                _ => {},
             }
         }
         let delta = semantic_changes_with_replacement(&self.operations, &projected, current.text());
@@ -5337,6 +5389,62 @@ impl Edit {
             self.operations.len(),
             delta,
         ))
+    }
+
+    /// Publish a paragraph-layout batch the per-paragraph splices refused
+    /// by rewriting the body, which re-encodes every paragraph: only a body
+    /// of plain text or of one paragraph is rewritten, and the result must
+    /// read back with every untouched paragraph unchanged and the changed
+    /// ones with exactly their new format.
+    fn commit_layout_rewrite(self) -> Result<Commit, Error> {
+        let source = self.source.clone();
+        let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
+            "snapshot has no exact RTF source",
+        ))?;
+        // A body of one paragraph has no untouched paragraph to change.
+        if source.paragraph_count() > 1 {
+            let span = retained_or_located_body_source_span(&source, source_bytes)?;
+            ensure_body_span_is_plain_text(&source, source_bytes, &span)?;
+        }
+        let mut expected: Vec<(usize, crate::types::Paragraph)> = Vec::new();
+        for operation in &self.operations {
+            let (position, update): (usize, &dyn Fn(&mut crate::types::Paragraph)) = match operation
+            {
+                Operation::Alignment {
+                    position, after, ..
+                } => (*position, &|format| format.alignment = *after),
+                Operation::ParagraphLayout {
+                    position, after, ..
+                } => (*position, &|format| after.apply_to(format)),
+                _ => continue,
+            };
+            let index = match expected
+                .iter()
+                .position(|(existing, _)| *existing == position)
+            {
+                Some(index) => index,
+                None => {
+                    let format = *source
+                        .body()
+                        .paragraphs()
+                        .nth(position)
+                        .ok_or(Error::ParagraphOutOfRange {
+                            position,
+                            count: source.paragraph_count(),
+                        })?
+                        .format()
+                        .raw();
+                    expected.push((position, format));
+                    expected.len() - 1
+                },
+            };
+            if let Some((_, format)) = expected.get_mut(index) {
+                update(format);
+            }
+        }
+        let commit = self.commit_staged()?;
+        producer_paragraphs::verify_reformatted(&source, commit.package(), &expected)?;
+        Ok(commit)
     }
 
     fn commit_staged(self) -> Result<Commit, Error> {
