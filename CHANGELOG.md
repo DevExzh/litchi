@@ -44,6 +44,34 @@ The format is based on [Keep a Changelog], and this project adheres to
   unchanged, and `File::export` converts them to DOCX; a `litchi_doc` edit
   returns the new `Error::ReadOnly`. Far East and 16-bit-character Word 6.0/95
   documents are refused with the new `Error::UnsupportedLegacyDocument`.
+- Word for Windows 2.0 `.doc` files, which are not compound files, open the
+  same way and are read-only on the same terms; `Document::word_version`
+  returns `word6::Version::Word2`, and what is particular to Word 2.0 is
+  reported as `Defect::Word2` entries with a `word6::Word2Defect` class.
+  `litchi_doc::is_flat_word_file` recognises such a file, and
+  `Package::is_flat_file` and `Package::source_len` describe the package.
+  Raw part access, dump and validation refuse them with
+  `unsupported_capability`.
+- Word for Macintosh 4/5 `.doc` files, also flat files, open the same way and
+  are read-only on the same terms; `Document::word_version` returns
+  `word6::Version::MacWord`. Their font names come from the file's font
+  table, their page size and margins from the document properties, and
+  their title, subject, keywords and authors from the summary strings, and
+  text without a stored size is 12 points, the format's default;
+  properties whose Macintosh layout is not established (borders, shading,
+  frame positions, and the whole property group of a fast-saved piece) and
+  tables the reader does not interpret are recorded as
+  the new `Word2Defect::UnverifiedProperty` and `Word2Defect::UnreadTable`,
+  and a font number the file does not name as `Word2Defect::UnknownFont`.
+- Word for DOS `.doc` files (not compound files) are detected by their header
+  structure and open through `litchi_doc::Package` and `litchi::open`: text in
+  the file's MS-DOS code page, character and paragraph formatting, divisions
+  with their page layout, running heads as headers and footers, footnotes and
+  the summary sheet as metadata, with `litchi_doc::write` (`Header`, `Version`,
+  `Defect`, `Omission`) and `Defect::Write` report entries. They are read-only
+  like Word 6.0/95 documents and convert to DOCX only; `Document::legacy_version`
+  returns the new `LegacyVersion`, which `Error::ReadOnly` now carries, and
+  Windows Write files are refused with the new `Error::UnsupportedWriteVersion`.
 - `litchi_ppt::powerpoint95::Presentation` reads PowerPoint 95 presentations:
   the version, the slides in order with their title, body and text-box text
   and their notes, and the document properties. `File` opens them read-only
@@ -283,6 +311,30 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC: a paragraph takes its properties from its paragraph mark, so a
+  fast-saved document whose paragraph text and mark lie in different pieces
+  reads the mark's alignment, indents, style and table membership; a
+  paragraph the reader joins across a section mark keeps the properties of
+  its first part.
+- DOC: a line height of 0 without the multiple-line flag reads as at least
+  0 (single spacing) instead of exactly 0.
+- DOC to DOCX conversion gives each style a unique name: a repeated style
+  name is numbered, and the conversion report records it.
+- RTF: a paragraph-layout set (spacing, indents, keep settings, frames)
+  splices the paragraph's own controls and restores what later paragraphs
+  inherited, instead of rewriting the body; the rewrite now runs only on
+  plain-text or single-paragraph bodies and must read back unchanged.
+  Alignment and layout restores copy a `\defpap`, style or right-to-left
+  default with a `\pard` replay, treat Cocoa `\qnatural` as an alignment,
+  place the control after a section break or the paragraph's own nested
+  `\pard`, and also before the paragraph's text when it would follow it.
+- PPT: removing the signature of a PowerPoint 95 presentation is refused
+  as a read-only edit instead of saving the signed bytes unchanged;
+  `ExOleLinkAtom` update modes are read as the `ObjectUpdateEnum` values
+  PowerPoint writes (1 always, 3 on call) and every `ExOleObjAtom` subtype
+  MS-PPT lists is read, so their embedded objects no longer fail; bytes a
+  container's child records skip and children read cut short are reported as
+  `RecordFramingDefect`, as at the top level.
 - RTF: an alignment set on a paragraph whose alignment later paragraphs
   inherit copies the alignment in effect to the next paragraph instead of
   rewriting the body, so untouched paragraphs keep their properties;

@@ -65,6 +65,24 @@ impl Document {
         ole: &mut OleFile<R>,
         options: OpenOptions,
     ) -> Result<Self> {
+        Self::open(ole, options, None)
+    }
+
+    /// Create a new Document from the in-memory compound-file image of a
+    /// flat Word-family file of `kind` (see [`crate::flat`]).
+    pub(crate) fn from_flat_image<R: Read + Seek>(
+        ole: &mut OleFile<R>,
+        kind: crate::flat::Kind,
+        options: OpenOptions,
+    ) -> Result<Self> {
+        Self::open(ole, options, Some(kind))
+    }
+
+    fn open<R: Read + Seek>(
+        ole: &mut OleFile<R>,
+        options: OpenOptions,
+        flat: Option<crate::flat::Kind>,
+    ) -> Result<Self> {
         let source_limits = options.source_limits_value();
         // Charge every declared CFB stream before any DOC-owned payload is
         // materialized. This covers metadata, Equation Native, embedded
@@ -86,31 +104,66 @@ impl Document {
         // same bytes.
         let mut word_document = Arc::new(ole.open_stream(&["WordDocument"])?);
 
-        // Parse the File Information Block (FIB) from the start of WordDocument
-        let mut fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
-
         // Word 6.0/95 keep every table inside WordDocument and use the older
-        // FIB, SPRM and text encodings; they are lowered into the Word 97
-        // representation the rest of this reader consumes. The package keeps
-        // the original bytes.
-        let word6 = crate::word6::Version::from_nfib(fib.version());
+        // FIB, SPRM and text encodings, and a flat Word-family file differs
+        // further; both are lowered into the Word 97 representation the rest
+        // of this reader consumes. The package keeps the original bytes.
+        let has_password = options.credential().is_some();
+        let mut write_lowered = None;
+        let lowered: Option<crate::word6::Lowered> = match flat {
+            Some(kind) => {
+                match crate::flat::lower(kind, &word_document, has_password, source_limits)? {
+                    crate::flat::Lowered::Word2(lowered) => Some(lowered),
+                    crate::flat::Lowered::Write(lowered) => {
+                        write_lowered = Some(lowered);
+                        None
+                    },
+                }
+            },
+            None => {
+                let fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
+                match crate::word6::Version::from_nfib(fib.version()) {
+                    Some(_) => Some(crate::word6::lower(
+                        &word_document,
+                        has_password,
+                        source_limits,
+                    )?),
+                    None => None,
+                }
+            },
+        };
+        let word6 = lowered.as_ref().map(|lowered| lowered.version);
+        let write_version = write_lowered.as_ref().map(|lowered| lowered.version);
         let mut word6_tolerance = None;
         let mut word6_styles = None;
         let mut word6_omissions = Vec::new();
-        let (table_stream, data_stream) = if word6.is_some() {
-            let lowered = crate::word6::lower(
-                &word_document,
-                options.credential().is_some(),
-                source_limits,
-            )?;
-            word_document = Arc::new(lowered.word_document);
-            fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
-            word6_tolerance = Some(lowered.tolerance);
-            word6_styles = Some(lowered.style_indexes);
-            word6_omissions = lowered.omissions;
-            (lowered.table, lowered.data)
-        } else {
-            Self::open_word97_streams(ole, &mut fib, &mut word_document, &options)?
+        let mut lowered_metadata = None;
+        let (fib, table_stream, data_stream) = match (lowered, write_lowered) {
+            (Some(lowered), _) => {
+                word_document = Arc::new(lowered.word_document);
+                let fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
+                word6_tolerance = Some(lowered.tolerance);
+                word6_styles = Some(lowered.style_indexes);
+                word6_omissions = lowered.omissions;
+                (fib, lowered.table, lowered.data)
+            },
+            // A Word for MS-DOS file is lowered the same way; it has no
+            // stylesheet of its own and no Data stream.
+            (None, Some(lowered)) => {
+                word_document = Arc::new(lowered.word_document);
+                let fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
+                word6_tolerance = Some(lowered.tolerance);
+                lowered_metadata = Some(Arc::new(lowered.metadata));
+                (fib, lowered.table, None)
+            },
+            (None, None) => {
+                // Parse the File Information Block (FIB) from the start of
+                // WordDocument.
+                let mut fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
+                let (table, data) =
+                    Self::open_word97_streams(ole, &mut fib, &mut word_document, &options)?;
+                (fib, table, data)
+            },
         };
 
         // Create text extractor
@@ -126,7 +179,10 @@ impl Document {
         let mut tolerance = ToleranceReport::default();
         // Container repairs come first: the compound-file reader applied
         // them while the OLE file was opened, before any DOC stream was read.
-        tolerance.append_container(ole.tolerance_report());
+        // A flat file has no container: its image was built by this reader.
+        if flat.is_none() {
+            tolerance.append_container(ole.tolerance_report());
+        }
         // Then what lowering a Word 6.0/95 document repaired or omitted.
         if let Some(lowered) = &word6_tolerance {
             tolerance.append(lowered);
@@ -545,6 +601,8 @@ impl Document {
             story_indexes: super::model::StoryIndexCache::new(),
             word_version: word6,
             word6_omissions: word6_omissions.into_boxed_slice(),
+            write_version,
+            lowered_metadata,
         }))
     }
 

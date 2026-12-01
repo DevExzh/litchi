@@ -99,10 +99,12 @@ mod cp_range;
 pub mod builder;
 mod document;
 mod encryption;
+mod flat;
 pub mod footnote;
 pub mod header_footer;
 pub mod hyperlink;
 pub mod image;
+mod legacy;
 pub mod leniency;
 pub mod package;
 pub mod source_backed;
@@ -151,6 +153,8 @@ pub mod equation;
 pub use parts::annotation_bookmarks;
 /// Word 6.0 and Word 95 documents, read through the same document model.
 pub mod word6;
+/// Word for MS-DOS documents, read through the same document model.
+pub mod write;
 /// DOC file writing
 pub mod writer;
 
@@ -167,10 +171,12 @@ pub use encryption::EncryptionProfile;
 pub use equation::{
     EQUATION_3_CLSID, EquationContent, EquationKind, MATH_TYPE_CLSID, MtefEquationObject,
 };
+pub use flat::is_flat_word_file;
 pub use footnote::{Endnote, Footnote};
 pub use header_footer::HeaderFooter;
 pub use hyperlink::Hyperlink;
 pub use image::{Image, ImageError};
+pub use legacy::LegacyVersion;
 pub use leniency::{
     AuxiliaryTableDefect, BookmarkDefect, ChpDefect, CommentDefect, Defect, EquationDefect,
     Leniency, PapxDefect, PieceDefect, RsidDefect, SectionDefect, SprmDefect, StshifDefect,

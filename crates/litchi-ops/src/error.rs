@@ -1840,9 +1840,9 @@ impl Classify for litchi_doc::Error {
                 Class::suggest(Code::InvalidArgument, WRONG_PASSWORD_SUGGESTION)
             },
             Self::UnsupportedEncryption(_) => Class::of(Code::UnsupportedCapability),
-            Self::UnsupportedVersion { .. } | Self::UnsupportedLegacyDocument { .. } => {
-                Class::of(Code::UnsupportedFormat)
-            },
+            Self::UnsupportedVersion { .. }
+            | Self::UnsupportedLegacyDocument { .. }
+            | Self::UnsupportedWriteVersion(_) => Class::of(Code::UnsupportedFormat),
             Self::ReadOnly(_) => Class::suggest(
                 Code::UnsupportedCapability,
                 "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",

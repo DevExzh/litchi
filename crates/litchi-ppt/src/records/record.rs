@@ -379,10 +379,33 @@ impl Record {
     ) -> Result<Vec<Record>> {
         let mut children = Vec::new();
         let mut offset = start;
+        let bytes = store.bytes();
+        // The header at the first offset of the current skip, if any.
+        let mut skip: Option<FramingHeader> = None;
 
         while offset + 8 <= end {
-            match Self::parse_impl(store, offset, end, false, parent_depth + 1, budget) {
-                Ok((child, consumed)) => {
+            let header = FramingHeader::at(bytes, offset);
+            // Inside a skip, only a header whose declared length fits the
+            // rest of the container ends it, as at the top level.
+            let result = match (&skip, &header) {
+                (Some(_), Some(header)) if !header.fits(end) => None,
+                _ => Some(Self::parse_impl(
+                    store,
+                    offset,
+                    end,
+                    false,
+                    parent_depth + 1,
+                    budget,
+                )),
+            };
+            match result {
+                Some(Ok((child, consumed))) => {
+                    if let Some(start) = skip.take() {
+                        budget.record_framing(start.unframed(offset), start.offset);
+                    }
+                    if let Some(header) = header.filter(|header| !header.fits(end)) {
+                        budget.record_framing(header.truncated(end), header.offset);
+                    }
                     children
                         .try_reserve(1)
                         .map_err(|_err| Error::AllocationFailed("PPT child-record table"))?;
@@ -393,21 +416,38 @@ impl Record {
                         break;
                     }
                 },
-                Err(
+                Some(Err(
                     error @ (Error::Limit { .. }
                     | Error::InvalidLimit { .. }
                     | Error::ResourceLimit(_)
                     | Error::AllocationFailed(_)),
-                ) => {
+                )) => {
                     return Err(error);
                 },
-                Err(_) => {
+                Some(Err(_)) | None => {
+                    if skip.is_none() {
+                        skip = header;
+                    }
                     offset += 1;
                     if offset + 8 > end {
                         break;
                     }
                 },
             }
+        }
+        // A skip that runs to the end of the container, including the tail
+        // of fewer than eight bytes no header fits in.
+        match skip {
+            Some(start) => budget.record_framing(start.unframed(end), start.offset),
+            None if offset < end => {
+                let tail = FramingHeader {
+                    offset,
+                    record_type: 0,
+                    declared_length: 0,
+                };
+                budget.record_framing(tail.unframed(end), offset);
+            },
+            None => {},
         }
 
         Ok(children)
@@ -835,10 +875,59 @@ impl Record {
     }
 }
 
+/// The fields of one record header, for framing repairs.
+pub(crate) struct FramingHeader {
+    pub(crate) offset: usize,
+    pub(crate) record_type: u16,
+    pub(crate) declared_length: u32,
+}
+
+impl FramingHeader {
+    pub(crate) fn at(data: &[u8], offset: usize) -> Option<Self> {
+        let header = data.get(offset..offset.checked_add(8)?)?;
+        Some(Self {
+            offset,
+            record_type: u16::from_le_bytes([header[2], header[3]]),
+            declared_length: u32::from_le_bytes([header[4], header[5], header[6], header[7]]),
+        })
+    }
+
+    /// Whether the declared payload ends by `end`.
+    pub(crate) fn fits(&self, end: usize) -> bool {
+        usize::try_from(self.declared_length).is_ok_and(|declared| {
+            self.offset
+                .checked_add(8)
+                .and_then(|body| body.checked_add(declared))
+                .is_some_and(|payload_end| payload_end <= end)
+        })
+    }
+
+    /// The skip from this header to `end`.
+    pub(crate) fn unframed(&self, end: usize) -> crate::leniency::RecordFramingDefect {
+        crate::leniency::RecordFramingDefect::UnframedBytes {
+            record_type: self.record_type,
+            declared_length: self.declared_length,
+            skipped_bytes: u32::try_from(end - self.offset).unwrap_or(u32::MAX),
+        }
+    }
+
+    /// This record read cut short at `end`.
+    pub(crate) fn truncated(&self, end: usize) -> crate::leniency::RecordFramingDefect {
+        crate::leniency::RecordFramingDefect::TruncatedRecord {
+            record_type: self.record_type,
+            declared_length: self.declared_length,
+            read_bytes: u32::try_from(end.saturating_sub(self.offset + 8)).unwrap_or(u32::MAX),
+        }
+    }
+}
+
 pub(crate) struct ParseBudget {
     limits: SourceLimits,
     records: usize,
     copied_payload_bytes: usize,
+    /// Where the lenient child-record loop records the bytes it skips and
+    /// the children it reads cut short, when the caller collects them.
+    framing: Option<crate::leniency::ToleranceReport>,
 }
 
 /// Shared budget for semantic record sequences embedded in already-parsed records.
@@ -964,7 +1053,28 @@ impl ParseBudget {
             limits,
             records: 0,
             copied_payload_bytes: 0,
+            framing: None,
         })
+    }
+
+    /// Collect the framing repairs of the child-record loop.
+    pub(crate) fn collect_framing(&mut self) {
+        self.framing = Some(crate::leniency::ToleranceReport::default());
+    }
+
+    /// The framing repairs collected since [`Self::collect_framing`].
+    pub(crate) fn take_framing(&mut self) -> Option<crate::leniency::ToleranceReport> {
+        self.framing.take()
+    }
+
+    pub(crate) fn record_framing(
+        &mut self,
+        defect: crate::leniency::RecordFramingDefect,
+        offset: usize,
+    ) {
+        if let Some(report) = &mut self.framing {
+            report.record(defect, u32::try_from(offset).unwrap_or(u32::MAX));
+        }
     }
 
     fn charge_record(&mut self, depth: usize, payload_bytes: usize) -> Result<()> {

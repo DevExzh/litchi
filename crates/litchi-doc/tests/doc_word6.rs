@@ -881,6 +881,30 @@ fn pieces_that_share_bytes_are_charged_by_character() {
 }
 
 #[test]
+fn section_properties_are_charged_before_they_are_collected() {
+    // 30,000 zero-operand SPRMs in one section group: each stored byte is
+    // one collected SPRM.
+    let small = Word6::new().paragraph(b"Section\r", 0, &[]);
+    let large = Word6 {
+        section: vec![0; 30_000],
+        ..Word6::new()
+    }
+    .paragraph(b"Section\r", 0, &[]);
+    let stream = large.word_document().len();
+    // Room for the text image and the tables, not for the collected group.
+    let limit = 2 * stream + 1024 * 1024;
+    assert!(Package::from_bytes_with_options(&small.build(), aggregate_limit(limit)).is_ok());
+    match Package::from_bytes_with_options(&large.build(), aggregate_limit(limit)) {
+        Err(Error::Limit {
+            kind: litchi_doc::SourceLimitKind::AggregateBytes,
+            maximum,
+            ..
+        }) => assert_eq!(maximum, limit as u64),
+        other => panic!("expected the aggregate limit, got {other:?}"),
+    }
+}
+
+#[test]
 fn repeated_picture_references_share_one_lowered_copy() {
     // Twenty picture runs name the same 8 KB metafile.
     let mut picture = vec![68, 4];
@@ -1190,7 +1214,7 @@ fn every_editor_refuses_a_read_only_word6_package() {
     assert!(matches!(
         package.edit(),
         Err(litchi_doc::package::edit::Error::Package(Error::ReadOnly(
-            Version::Word6
+            litchi_doc::LegacyVersion::Word6(Version::Word6)
         )))
     ));
 }

@@ -18,11 +18,24 @@
 //! with the [`Defect`] class and the original `WordDocument` location, and
 //! [`crate::Document::word6_omissions`] lists the omitted feature kinds.
 //!
-//! Word for Windows 1.x/2.x and Word for DOS files are not compound files and
-//! are not read. Far East (double-byte) Word 6.0/95 documents and those that
-//! store 16-bit characters are refused with
-//! [`crate::Error::UnsupportedLegacyDocument`]. An edit of any Word 6.0/95
-//! package returns [`crate::Error::ReadOnly`].
+//! Word for Windows 2.0 wrote the same kind of document as one flat file,
+//! without a compound file, with a smaller FIB, character properties stored
+//! as a fixed structure rather than SPRMs, and other opcodes. The reader
+//! translates such a file into the Word 6.0/95 structures and reads it the
+//! same way: [`crate::Document::word_version`] returns
+//! [`crate::word6::Version::Word2`], its omissions are listed the same way,
+//! and what is particular to Word 2.0 is recorded as a
+//! [`crate::Defect::Word2`] entry with a [`crate::word6::Word2Defect`]
+//! class. Word for Macintosh 4/5 wrote the Word 2.0 structures big-endian,
+//! with its own FIB layout, a font table that names Macintosh font numbers
+//! and its own character property layout; it is read through the same
+//! translation and reported as [`crate::word6::Version::MacWord`]. Word for
+//! Windows 1.x files are not read; Word for DOS files are read through
+//! [`crate::write`].
+//!
+//! Far East (double-byte) Word 6.0/95 documents and those that store 16-bit
+//! characters are refused with [`crate::Error::UnsupportedLegacyDocument`].
+//! An edit of any of these packages returns [`crate::Error::ReadOnly`].
 
 mod fib;
 mod fkp;
@@ -31,32 +44,43 @@ mod sprm;
 mod strings;
 mod styles;
 mod text;
+mod word2;
 
 pub use fib::Fib;
-pub(crate) use lower::lower;
+pub(crate) use lower::{Lowered, lower};
+pub(crate) use word2::{lower as lower_word2, lower_mac as lower_mac_word};
 
 impl crate::Package {
-    /// The Word 6.0/95 release that wrote this package's document, or
-    /// `None` for a Word 97 or later document; see
+    /// The Word for Windows 2.0 or Word 6.0/95 release that wrote this
+    /// package's document, or `None` for a Word 97 or later document; see
     /// [`crate::Document::word_version`].
     #[must_use]
     pub fn word_version(&self) -> Option<Version> {
         self.document().word_version()
     }
 
-    /// Refuse a change to a Word 6.0/95 package, which is read-only.
+    /// Refuse a change to a package older than Word 97 (Word for Windows
+    /// 2.0, Word 6.0/95 or Word for MS-DOS), which is read-only.
     pub(crate) fn refuse_read_only(&self) -> crate::Result<()> {
-        match self.word_version() {
+        match self.document().legacy_version() {
             Some(version) => Err(crate::Error::ReadOnly(version)),
             None => Ok(()),
         }
     }
 }
 
-/// The Word release that wrote a Word 6.0/95 document.
+/// The Word release that wrote a Word 6.0/95 or Word for Windows 2.0
+/// document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Version {
+    /// Word for Windows 2.0 (`wIdent` 0xA5DB, `nFib` 0x002D), a file
+    /// stored without a compound file.
+    Word2,
+    /// Word for Macintosh 4.0 or 5.x (`wIdent` 0xFE37, `nFib` 0x0023,
+    /// big-endian), a file stored without a compound file. The files do not
+    /// say which of the two releases wrote them.
+    MacWord,
     /// Word 6.0 for Windows or the Macintosh (`nFib` 0x0065 through 0x0067).
     Word6,
     /// Word 95, also called Word 7.0 (`nFib` 0x0068 and 0x0069).
@@ -64,7 +88,9 @@ pub enum Version {
 }
 
 impl Version {
-    /// The release for an `nFib` value, or `None` outside 0x0065..=0x0069.
+    /// The Word 6.0/95 release for an `nFib` value, or `None` outside
+    /// 0x0065..=0x0069. A Word for Windows 2.0 file is recognised by its
+    /// `wIdent`, not by `nFib`.
     #[must_use]
     pub const fn from_nfib(nfib: u16) -> Option<Self> {
         match nfib {
@@ -78,6 +104,8 @@ impl Version {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Word2 => "Word for Windows 2.0",
+            Self::MacWord => "Word for Macintosh 4/5",
             Self::Word6 => "Word 6.0",
             Self::Word95 => "Word 95",
         }
@@ -146,8 +174,9 @@ impl Omission {
 /// under every [`crate::Leniency`] variant and recorded as a
 /// [`crate::Defect::Word6`] entry. The recorded
 /// [`crate::ToleratedDefect::context`] is the byte offset in the original
-/// `WordDocument` stream of the structure concerned, or the one-byte Word 6
-/// SPRM opcode for the SPRM classes.
+/// `WordDocument` stream (for a Word for Windows 2.0 document, in the file)
+/// of the structure concerned, or the one-byte Word 6 SPRM opcode for the
+/// SPRM classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Defect {
@@ -254,6 +283,80 @@ impl Defect {
             },
             Self::HeaderStory => "reconciled the header stories with the section flags",
             Self::Table => "read an inconsistent table as absent",
+        }
+    }
+}
+
+/// The class of a Word for Windows 2.0 or Word for Macintosh 4/5 deviation
+/// the reader repaired while translating the document into the Word 6.0/95
+/// structures.
+///
+/// Everything else the reading of such a document repairs or omits is
+/// recorded as for Word 6.0/95, as a [`crate::Defect::Word6`] entry; then a
+/// SPRM opcode in the context is the Word 6 opcode of the translated
+/// property. This enumeration is closed by design. Every variant is applied
+/// under every [`crate::Leniency`] variant and recorded as a
+/// [`crate::Defect::Word2`] entry whose context each variant names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Word2Defect {
+    /// A SPRM opcode Word for Windows 2.0 does not define. As in
+    /// LibreOffice, it is read as a variable-length SPRM with a length byte
+    /// and skipped; in a Word for Macintosh group, whose undefined opcodes
+    /// have other framings, it ends the group. The context is the opcode.
+    /// Recorded once per opcode.
+    UnknownSprm,
+    /// A Word 2.0 property with no counterpart in the document model, such
+    /// as a right-to-left property or the facing-columns flag. It is
+    /// skipped; the run, paragraph or section keeps every other property.
+    /// The context is the Word 2.0 SPRM opcode, for a character property the
+    /// opcode LibreOffice gives it. Recorded once per opcode.
+    UnmappedSprm,
+    /// A character flag the document model does not carry: a Word 2.0
+    /// system-vanish or numbered-run flag, or a Word for Macintosh flag or
+    /// colour value whose meaning is not known. The context is the file
+    /// offset of the character property group. Recorded once per document.
+    CharacterFlag,
+    /// Revision-marked (deleted or inserted) text. Word 2.0 records no
+    /// revision author, so the marks are not carried: the text reads as
+    /// ordinary text, as LibreOffice shows it. The context is the file
+    /// offset of the property group. Recorded once per document.
+    RevisionMark,
+    /// A Word for Macintosh table whose content the reader does not
+    /// interpret, such as a page or paragraph-height cache, the stylesheet
+    /// as first saved, or the document properties after the gutter (the
+    /// default tab width among them). It is not read; the context is its
+    /// file offset.
+    UnreadTable,
+    /// A Word for Macintosh character names a font number that the file's
+    /// font table does not name. Macintosh font numbers differ between
+    /// systems (the corpus reassigns even the standard ones), so the number
+    /// is not resolved; the character keeps its style's font. The context is
+    /// the font number. Recorded once per number.
+    UnknownFont,
+    /// A Word for Macintosh property whose stored layout this reader does
+    /// not know for certain: borders, shading, frame positions and the
+    /// table and character properties other than those read. It is skipped;
+    /// the context is its Word 2.0 SPRM opcode, recorded once per opcode.
+    /// A fast-saved piece's property group is skipped whole; the context is
+    /// the group's file offset, recorded once per group.
+    UnverifiedProperty,
+}
+
+impl Word2Defect {
+    /// A short, stable description of what the repair did.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::UnknownSprm => "skipped an undefined Word 2.0 SPRM as a variable-length SPRM",
+            Self::UnmappedSprm => "skipped a Word 2.0 property that has no Word 97 counterpart",
+            Self::CharacterFlag => "dropped a character flag the document model does not carry",
+            Self::RevisionMark => "read Word 2.0 revision-marked text as ordinary text",
+            Self::UnreadTable => "did not read a Word for Macintosh table it does not interpret",
+            Self::UnknownFont => "kept the style's font for a font number the file does not name",
+            Self::UnverifiedProperty => {
+                "skipped a Word for Macintosh property whose layout is not known"
+            },
         }
     }
 }

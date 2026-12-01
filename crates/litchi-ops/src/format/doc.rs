@@ -54,6 +54,9 @@ pub struct Doc(Arc<Opened<DocState>>);
 
 struct DocState {
     reader: litchi_doc::Document,
+    /// Whether the file is a Word-family file stored without a compound
+    /// file ([`litchi_doc::Package::is_flat_file`]).
+    flat_file: bool,
     metadata: Metadata,
     source: DocSource,
     /// The DOCX-style identifier of each style slot, derived on first use.
@@ -71,6 +74,39 @@ const _: () = {
     assert_handle::<Doc>();
     assert!(size_of::<Doc>() == size_of::<usize>());
 };
+
+/// The typed refusal of `operation` when `file`, or the file a signature
+/// wraps, is a Word-family file stored without a compound file.
+pub(crate) fn flat_file_refusal(file: &crate::File, operation: &str) -> Option<crate::Error> {
+    let file = match file {
+        crate::File::Signed(signed) => signed.file(),
+        file => file,
+    };
+    match file {
+        crate::File::Doc(handle) if handle.is_flat_file() => {
+            Some(handle.flat_file_refusal(operation))
+        },
+        _ => None,
+    }
+}
+
+/// The DOC leaf's open options under the unified `options`, with
+/// `password` when [`crate::Locked::unlock`] supplies one.
+fn leaf_options(options: &OpenOptions, password: Option<&str>) -> litchi_doc::OpenOptions {
+    let mut leaf_options = litchi_doc::OpenOptions::default().source_limits(
+        options
+            .doc
+            .and_then(|doc| doc.source_limits)
+            .unwrap_or_default(),
+    );
+    if let Some(doc) = options.doc {
+        leaf_options = leaf_options.leniency(doc.leniency);
+    }
+    if let Some(password) = password {
+        leaf_options = leaf_options.password(litchi_doc::Password::new(password.to_owned()));
+    }
+    leaf_options
+}
 
 impl Doc {
     /// Create a canonical blank DOC through the leaf writer.  The empty body
@@ -102,6 +138,7 @@ impl Doc {
     fn from_package(package: litchi_doc::Package, retain_source: bool) -> Self {
         Self(Opened::new(DocState {
             reader: package.document(),
+            flat_file: package.is_flat_file(),
             metadata: package.metadata().clone(),
             style_ids: std::sync::OnceLock::new(),
             source: if retain_source {
@@ -158,6 +195,27 @@ impl Doc {
     /// allowed; every change and every rewrite is refused.
     pub(crate) fn refuse_word6(&self, action: &str) -> Result<()> {
         let Some(version) = self.word_version() else {
+            return self.refuse_write(action);
+        };
+        Err(crate::Error::new(
+            crate::Code::UnsupportedCapability,
+            format!("{version} documents are read-only: {action} is not supported"),
+        )
+        .with_format(FileFormat::Doc)
+        .with_suggestion(
+            "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",
+        ))
+    }
+
+    /// The release that wrote a document older than Word 97, or `None`.
+    pub(crate) fn legacy_version(&self) -> Option<litchi_doc::LegacyVersion> {
+        self.0.reader.legacy_version()
+    }
+
+    /// Refuse `action` on a Word for MS-DOS document, which is read-only
+    /// like a Word 6.0/95 one ([`Self::refuse_word6`] refuses both).
+    pub(crate) fn refuse_write(&self, action: &str) -> Result<()> {
+        let Some(version @ litchi_doc::LegacyVersion::Write(_)) = self.legacy_version() else {
             return Ok(());
         };
         Err(crate::Error::new(
@@ -168,6 +226,29 @@ impl Doc {
         .with_suggestion(
             "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",
         ))
+    }
+
+    /// Whether the file is a Word-family file stored without a compound
+    /// file, such as a Word for Windows 2.0 document.
+    pub(crate) fn is_flat_file(&self) -> bool {
+        self.0.flat_file
+    }
+
+    /// The typed refusal of `operation` on a file stored without a compound
+    /// file: it is read-only, and the compound-file image the reader builds
+    /// of it is not the file, so no container structure is exposed.
+    pub(crate) fn flat_file_refusal(&self, operation: &str) -> crate::Error {
+        let version = self
+            .legacy_version()
+            .map_or("legacy Word", litchi_doc::LegacyVersion::name);
+        crate::Error::new(
+            crate::Code::UnsupportedCapability,
+            format!("{operation} a {version} document is not supported; it is read-only"),
+        )
+        .with_format(FileFormat::Doc)
+        .with_suggestion(
+            "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",
+        )
     }
 
     /// Whether two handles point at the same retained source snapshot.  Byte
@@ -202,19 +283,7 @@ impl Doc {
         options: &OpenOptions,
         password: Option<&str>,
     ) -> Result<LegacyOpen<Self>> {
-        let mut leaf_options = litchi_doc::OpenOptions::default().source_limits(
-            options
-                .doc
-                .and_then(|doc| doc.source_limits)
-                .unwrap_or_default(),
-        );
-        if let Some(doc) = options.doc {
-            leaf_options = leaf_options.leniency(doc.leniency);
-        }
-        if let Some(password) = password {
-            leaf_options = leaf_options.password(litchi_doc::Password::new(password.to_owned()));
-        }
-        match litchi_doc::raw::open_package(ole, leaf_options)? {
+        match litchi_doc::raw::open_package(ole, leaf_options(options, password))? {
             litchi_doc::raw::OpenOutcome::Opened(package) => Ok(LegacyOpen::Opened(
                 Self::from_package(package, options.retain_source),
             )),
@@ -222,6 +291,14 @@ impl Doc {
                 Ok(LegacyOpen::PasswordRequired(ole))
             },
         }
+    }
+
+    /// Opens a Word-family file stored without a compound file, such as a
+    /// Word for Windows 2.0 document ([`litchi_doc::is_flat_word_file`]).
+    pub(crate) fn from_flat_bytes(bytes: &[u8], options: &OpenOptions) -> Result<Self> {
+        let package =
+            litchi_doc::Package::from_bytes_with_options(bytes, leaf_options(options, None))?;
+        Ok(Self::from_package(package, options.retain_source))
     }
 
     /// The same document, marked signed by the opener.
@@ -506,7 +583,7 @@ impl Doc {
             return Ok(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         }
         package.write_to(sink)?;
-        Ok(package.shared_source().file_size())
+        Ok(package.source_len())
     }
 
     /// [`Self::write_to`] into an owned buffer: the leaf's single sized
@@ -539,7 +616,7 @@ impl Doc {
     /// patch after staging.
     pub(crate) fn retained_source_len(&self) -> Option<u64> {
         match &self.0.source {
-            DocSource::Retained(package) => Some(package.shared_source().file_size()),
+            DocSource::Retained(package) => Some(package.source_len()),
             DocSource::Released => None,
         }
     }
