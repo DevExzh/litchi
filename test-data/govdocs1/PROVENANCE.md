@@ -77,3 +77,15 @@
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
 - Upstream path: `by_type/doc.zip`, members `883/883207.doc`, `530/530491.doc` and `065/065707.doc`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`doc/033248.doc`, `doc/223358.doc` and `doc/490180.doc` are Word for Macintosh 4/5 documents copied byte-for-byte from the GovDocs1 corpus for flat legacy Word read coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/doc.zip`, members `033/033248.doc`, `223/223358.doc` and `490/490180.doc`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`doc/522584.doc` (Word 97) and `doc/621978.doc` (Word 6.0) are fast-saved documents copied byte-for-byte from the GovDocs1 corpus for coverage of paragraph properties read from the paragraph mark.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/doc.zip`, members `522/522584.doc` and `621/621978.doc`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.

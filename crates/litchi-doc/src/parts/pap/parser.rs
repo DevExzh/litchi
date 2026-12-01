@@ -669,7 +669,10 @@ impl ParagraphProperties {
                         480 => LineSpacingType::Double,
                         _ => LineSpacingType::Multiple,
                     }
-                } else if dya_line > 0 {
+                } else if dya_line >= 0 {
+                    // [MS-DOC] 2.9.146: without the multiple flag a
+                    // non-negative height is a minimum, so 0 is single
+                    // spacing; a negative one is exact.
                     LineSpacingType::AtLeast
                 } else {
                     LineSpacingType::Exactly

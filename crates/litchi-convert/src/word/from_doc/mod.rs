@@ -71,7 +71,7 @@ pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -
         }
     }
     reader.read_numbering();
-    reader.read_styles();
+    reader.read_styles()?;
     reader.read_notes_and_comments()?;
     reader.read_body()?;
     reader.read_sections()?;
