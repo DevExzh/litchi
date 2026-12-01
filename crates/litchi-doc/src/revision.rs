@@ -47,7 +47,9 @@ pub struct RevisionMark {
     pub kind: RevisionKind,
     /// Index into the document revision-author table.
     pub author_index: u16,
-    /// Resolved revision author name.
+    /// Resolved revision author name; empty when `SttbfRMark` holds no
+    /// author at `author_index`, a repair the document's tolerance report
+    /// lists as [`crate::AuxiliaryTableDefect::RevisionMarkAuthorResolution`].
     pub author: String,
     /// Revision date and time, when the DTTM is not an ignored zero date.
     pub timestamp: Option<DateTime>,
@@ -69,7 +71,9 @@ pub struct NumberingRevisionMark {
     pub was_numbered: bool,
     /// Index into the document revision-author table.
     pub author_index: u16,
-    /// Resolved revision author name.
+    /// Resolved revision author name; empty when `SttbfRMark` holds no
+    /// author at `author_index`, a repair the document's tolerance report
+    /// lists as [`crate::AuxiliaryTableDefect::RevisionMarkAuthorResolution`].
     pub author: String,
     /// Revision date and time, when the packed DTTM is not an ignored zero date.
     pub timestamp: Option<DateTime>,
@@ -88,7 +92,9 @@ pub struct NumberingRevisionMark {
 pub struct DisplayFieldRevisionMark {
     /// Index into the document revision-author table.
     pub author_index: u16,
-    /// Resolved revision author name.
+    /// Resolved revision author name; empty when `SttbfRMark` holds no
+    /// author at `author_index`, a repair the document's tolerance report
+    /// lists as [`crate::AuxiliaryTableDefect::RevisionMarkAuthorResolution`].
     pub author: String,
     /// Revision date and time, when the packed DTTM is not an ignored zero date.
     pub timestamp: Option<DateTime>,

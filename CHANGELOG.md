@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_doc::Document::text_boxes_at` returns the text boxes a floating
+  anchor shows, including those inside an anchored group.
 - `litchi_xls::Error::ReaderLimit` reports a workbook that holds more of
   something than a fixed reader bound (external sheets and cached cells,
   scenario, table-feature and defined-name continuation bytes, PivotTable
@@ -342,6 +344,17 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Capabilities: Save is reported unsupported on the unsigned handle of a
   read-only legacy compound file (PowerPoint 95, Excel 5.0/95 or Word
   6.0/95), whose signature removal would rewrite it.
+- DOC paragraphs, tables and conversion read revision marks whose author
+  index `SttbfRMark` does not hold (with an empty author), character styles
+  that carry paragraph SPRMs, and comment stories that begin with a `PAGE`
+  field; each repair is recorded in the tolerance report.
+- DOCX element views and Markdown read past body-level `bookmarkStart` and
+  `bookmarkEnd` markers.
+- DOC to DOCX conversion carries text boxes into the DOCX body as flattened
+  text, showing field results without field instructions, instead of
+  dropping them, and writes custom properties whose values hold line breaks.
+- DOCX writing turns tabs and line ends in run text into `w:tab` and `w:br`
+  instead of literal characters that readers show as spaces.
 - RTF: in a body without `\pard`, a paragraph-property splice that restores
   later paragraphs with a `\pard` replay repeats the controls before the
   first text, on both sides of any header table, bookmark, field or other

@@ -29,6 +29,8 @@
 # (`{\nofpages1}`) and starred text members (`{\*\company ...}`) are read, so the
 # metadata+html front matter of 39 RTF fixtures gains those properties;
 # tdf167569-2.rtf, whose revision root is missing from its rsidtbl, now opens.
+# Reviewed behaviour change: tdf108545_embeddedDocxIcon.docx converts; the body-level
+# bookmarkStart/bookmarkEnd that made it refused only marks a position between blocks.
 govdocs1/doc/381233.doc	3227:05e667f7f5230afc	=	3154:0872198d7704e0d5	=	3618:7ac6f3287e109ca5	=
 govdocs1/doc/387660.doc	11023:297a4f7002a08ba0	=	10806:94ee02c3f48dc64f	=	14149:406ca62dc8f425f1	=
 govdocs1/doc/532241.doc	932:121fafc9c5e5c3dd	=	921:6dcbeb7b571f8820	=	932:121fafc9c5e5c3dd	=
@@ -74,7 +76,7 @@ libreoffice-core/sw/qa/extras/ooxmlexport/data/tdf141173_missingFrames.rtf	862:c
 libreoffice-core/sw/qa/extras/ooxmlexport/data/tdf154703_framePr2.rtf	31:6ef9d3a404f0aeff	=	=	=	366:af074f597e961b3d	=
 libreoffice-core/sw/qa/extras/ooxmlexport/data/testGlossary.docx	!Unsupported	=	=	=	=	=
 libreoffice-core/sw/qa/extras/ooxmlimport/data/numbering-circle.docx	10:e0a78c61808d0344	=	=	=	184:1394443e14f06518	=
-libreoffice-core/sw/qa/extras/ooxmlimport/data/tdf108545_embeddedDocxIcon.docx	!Unsupported	=	=	=	=	=
+libreoffice-core/sw/qa/extras/ooxmlimport/data/tdf108545_embeddedDocxIcon.docx	7076:f00c219273806f17	=	=	=	7234:9046486b7403e83f	=
 libreoffice-core/sw/qa/extras/ooxmlimport/data/tdf119039_bad_embedded_compound.docx	255:1a94bffc7865a8de	=	=	=	446:76f1ee28b985af8f	=
 libreoffice-core/sw/qa/extras/rtfexport/data/4010_min.rtf	241:c3be8ddbaa030956	=	237:aa13ba5b56572036	=	360:c59e9a79f27f10b4	=
 libreoffice-core/sw/qa/extras/rtfexport/data/FORMDROPDOWN.rtf	21:78e0ba7093078c22	=	=	=	228:0902709c653962c9	=

@@ -276,11 +276,16 @@ fn reserve<T>(capacity: usize, resource: &'static str, format: FileFormat) -> Re
     Ok(projected)
 }
 
-/// Section properties affect pagination, not the linear body stream: they
-/// appear as an opaque body child in DOCX's ordered-block view and must not
-/// make an otherwise textual document unreadable.
+/// Whether an opaque DOCX body child carries no body content.
+///
+/// Section properties affect pagination, not the linear body stream, and a
+/// body-level `bookmarkStart` or `bookmarkEnd` (ECMA-376 Part 1, 17.13.6.2
+/// and 17.13.6.1) only marks a position between blocks; the document's
+/// bookmarks still report it. Both appear as opaque body children in DOCX's
+/// ordered-block view and must not make an otherwise textual document
+/// unreadable.
 #[cfg(feature = "docx")]
-pub(crate) fn docx_unknown_is_section_properties(block: &litchi_docx::OpaqueBlock) -> bool {
+pub(crate) fn docx_unknown_carries_no_content(block: &litchi_docx::OpaqueBlock) -> bool {
     let bytes = block.xml_bytes();
     let Some(open) = bytes.iter().position(|byte| *byte == b'<') else {
         return false;
@@ -294,7 +299,8 @@ pub(crate) fn docx_unknown_is_section_properties(block: &litchi_docx::OpaqueBloc
         return false;
     };
     let name = &bytes[name_start..name_end];
-    name == b"sectPr" || name.strip_prefix(b"w:") == Some(b"sectPr")
+    let local = name.strip_prefix(b"w:").unwrap_or(name);
+    matches!(local, b"sectPr" | b"bookmarkStart" | b"bookmarkEnd")
 }
 
 /// Project DOCX ordered elements; an active unmodeled body block is refused
@@ -317,7 +323,7 @@ fn docx_elements(raw: Vec<litchi_docx::Element>) -> Result<Vec<DocumentElement>>
                 elements.push(DocumentElement::Table(Box::new(Table::Docx(table))));
             },
             litchi_docx::Element::Unknown(block) => {
-                if !docx_unknown_is_section_properties(&block) {
+                if !docx_unknown_carries_no_content(&block) {
                     return Err(Error::new(
                         Code::UnsupportedElement,
                         "the document view cannot represent an active unmodeled DOCX body block",

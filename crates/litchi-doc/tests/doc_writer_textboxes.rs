@@ -143,6 +143,22 @@ fn text_boxes_round_trip_text_and_shapes() {
         vec![1026, RECTANGLE_SPID, FIRST_BOX_SPID, SECOND_BOX_SPID]
     );
 
+    // Each text box anchor shows its own text box; other anchors show none.
+    for anchor in positions {
+        let shown = document
+            .text_boxes_at(anchor.cp)
+            .unwrap()
+            .into_iter()
+            .map(|textbox| textbox.shape_id)
+            .collect::<Vec<_>>();
+        let expected = [FIRST_BOX_SPID, SECOND_BOX_SPID]
+            .into_iter()
+            .filter(|id| *id == anchor.spa.shape_id)
+            .collect::<Vec<_>>();
+        assert_eq!(shown, expected, "anchor at CP {}", anchor.cp);
+    }
+    assert!(document.text_boxes_at(0).unwrap().is_empty());
+
     // The first text box keeps its geometry, origins, wrap, and colors.
     let box_spa = &positions[2].spa;
     assert_eq!((box_spa.left, box_spa.top), (2500, 1200));
