@@ -224,6 +224,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF: a paragraph-layout set (spacing, indents, keep settings, frames)
+  splices the paragraph's own controls and restores what later paragraphs
+  inherited, instead of rewriting the body; the rewrite now runs only on
+  plain-text or single-paragraph bodies and must read back unchanged.
+  Alignment and layout restores copy a `\defpap`, style or right-to-left
+  default with a `\pard` replay, treat Cocoa `\qnatural` as an alignment,
+  place the control after a section break or the paragraph's own nested
+  `\pard`, and also before the paragraph's text when it would follow it.
 - RTF: an alignment set on a paragraph whose alignment later paragraphs
   inherit copies the alignment in effect to the next paragraph instead of
   rewriting the body, so untouched paragraphs keep their properties;
