@@ -449,6 +449,11 @@ impl Reader<Cursor<Vec<u8>>> {
         source_limits: SourceLimits,
     ) -> Result<Reader<Cursor<Vec<u8>>>> {
         Self::validate_source_len(bytes.len(), source_limits)?;
+        // The raw reader reads compound files; a flat Word-family file has
+        // none and is read through `Package`.
+        if let Some(kind) = crate::flat::recognise(&bytes) {
+            return Err(crate::flat::compound_file_refusal(kind));
+        }
         let ole = OleFile::open(Cursor::new(bytes), cfb_limits(source_limits)?)?;
         Reader::from_ole_file_with_options(ole, OpenOptions::default().source_limits(source_limits))
     }
@@ -554,12 +559,19 @@ impl Package {
     }
 
     /// Return the retained immutable CFB source used by this package.
+    ///
+    /// For a flat file ([`Self::is_flat_file`]) this is the reader's
+    /// in-memory compound-file image of the file, whose only stream,
+    /// `WordDocument`, holds the file's bytes; it is not the file, which
+    /// [`Self::to_bytes`] returns.
     #[must_use]
     pub fn shared_source(&self) -> Arc<SharedOleFile> {
         Arc::clone(&self.shared)
     }
 
-    /// Consume this package and return its retained immutable CFB source.
+    /// Consume this package and return its retained immutable CFB source;
+    /// for a flat file, the reader's image of it (see
+    /// [`Self::shared_source`]).
     #[must_use]
     pub fn into_shared_source(self) -> Arc<SharedOleFile> {
         self.shared
@@ -630,12 +642,19 @@ impl Package {
 
     /// Check and return the current source identity.
     pub fn source_version(&self) -> Result<SourceVersion> {
-        Ok(self.shared.source_version()?)
+        let version = self.shared.source_version()?;
+        match &self.flat {
+            Some(_) => {
+                self.check_source_current()?;
+                Ok(self.published().1)
+            },
+            None => Ok(version),
+        }
     }
 
     /// Copy the exact retained package bytes.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        let length = self.shared.file_size();
+        let length = self.source_len();
         let capacity = usize::try_from(length)
             .map_err(|_| Error::InvalidFormat("DOC package size does not fit in memory".into()))?;
         let mut bytes = Vec::new();
@@ -652,8 +671,7 @@ impl Package {
 
     /// Stream the exact retained package bytes to a sequential sink.
     pub fn write_to(&self, mut writer: impl Write) -> Result<()> {
-        let source = self.shared.source_arc();
-        let expected = self.shared.captured_source_version();
+        let (source, expected) = self.published();
         let before = source.version()?;
         if before != expected {
             return Err(Error::Ole(OleError::SourceChanged {
@@ -683,8 +701,7 @@ impl Package {
         path: impl AsRef<Path>,
         durability: litchi_core::Durability,
     ) -> Result<()> {
-        let source = self.shared.source_arc();
-        let expected = self.shared.captured_source_version();
+        let (source, expected) = self.published();
         litchi_cfb::atomic::save(
             path,
             durability,
@@ -716,6 +733,9 @@ impl Package {
     pub(crate) fn from_owned_bytes(bytes: Vec<u8>, options: OpenOptions) -> Result<Self> {
         let source_limits = options.source_limits_value();
         Reader::<Cursor<Vec<u8>>>::validate_source_len(bytes.len(), source_limits)?;
+        if let Some(kind) = crate::flat::recognise(&bytes) {
+            return Self::from_flat_bytes(bytes, kind, options);
+        }
         let ole = OleFile::open(Cursor::new(bytes), cfb_limits(source_limits)?)?;
         let raw = Reader::from_ole_file_with_options(
             ole,
@@ -822,14 +842,76 @@ impl Package {
             edit_profile: None,
             body_source: Arc::default(),
             strict_document,
+            flat: None,
         })
+    }
+
+    /// Open a Word-family file stored without a compound file through its
+    /// in-memory compound-file image, retaining `bytes` for publication.
+    fn from_flat_bytes(
+        bytes: Vec<u8>,
+        kind: crate::flat::Kind,
+        options: OpenOptions,
+    ) -> Result<Self> {
+        let source_limits = options.source_limits_value();
+        let leniency = options.leniency_value();
+        let mut ole = crate::flat::image(&bytes, source_limits)?;
+        let document = Document::from_flat_image(&mut ole, kind, options)?;
+        let mut package = Self::from_validated_ole(ole, document, source_limits, leniency, false)?;
+        // A flat file has no property-set streams; its title, subject,
+        // keywords and authors are its associated strings.
+        if let Some(strings) = package.document.associated_strings() {
+            package.metadata = Arc::new(PackageMetadata::Read(Box::new(associated_metadata(
+                strings,
+            ))));
+        }
+        let bytes = Arc::new(OwnedSource::new(bytes));
+        let version = bytes.version()?;
+        package.flat = Some(Arc::new(super::model::FlatSource { bytes, version }));
+        Ok(package)
+    }
+
+    /// Whether this package's file is a Word-family file stored without a
+    /// compound file, such as a Word for Windows 2.0 document.
+    ///
+    /// Such a package publishes the file's original bytes, and
+    /// [`Self::shared_source`] is the reader's in-memory compound-file image
+    /// of them, not the file.
+    #[must_use]
+    pub fn is_flat_file(&self) -> bool {
+        self.flat.is_some()
+    }
+
+    /// The length of the exact bytes [`Self::to_bytes`], [`Self::write_to`]
+    /// and [`Self::save`] publish.
+    #[must_use]
+    pub fn source_len(&self) -> u64 {
+        match &self.flat {
+            Some(flat) => flat.bytes.len().unwrap_or(u64::MAX),
+            None => self.shared.file_size(),
+        }
+    }
+
+    /// The source this package publishes, with its captured version: the
+    /// retained compound file, or a flat file's original bytes.
+    fn published(&self) -> (Arc<dyn ReadAt>, SourceVersion) {
+        match &self.flat {
+            Some(flat) => {
+                let source: Arc<dyn ReadAt> = flat.bytes.clone();
+                (source, flat.version)
+            },
+            None => (
+                self.shared.source_arc(),
+                self.shared.captured_source_version(),
+            ),
+        }
     }
 
     /// Refuse when the retained source no longer has its captured version,
     /// with the error a read of it reports.
     pub(super) fn check_source_current(&self) -> Result<()> {
-        let expected = self.shared.captured_source_version();
-        let observed = self.shared.source_arc().version()?;
+        let (source, expected) = self.published();
+        let observed = source.version()?;
         if observed != expected {
             return Err(Error::Ole(OleError::SourceChanged { expected, observed }));
         }
@@ -837,8 +919,7 @@ impl Package {
     }
 
     fn read_source_into(&self, output: &mut [u8]) -> Result<()> {
-        let source = self.shared.source_arc();
-        let expected = self.shared.captured_source_version();
+        let (source, expected) = self.published();
         let before = source.version()?;
         if before != expected {
             return Err(Error::Ole(OleError::SourceChanged {
@@ -855,6 +936,29 @@ impl Package {
             }));
         }
         Ok(())
+    }
+}
+
+/// The document metadata a flat file's associated strings give.
+fn associated_metadata(
+    strings: &crate::parts::associated_strings::DocumentAssociatedStrings,
+) -> litchi_core::Metadata {
+    use crate::parts::associated_strings::AssociatedStringSlot as Slot;
+    let text = |slot: Slot| {
+        Some(strings.get(slot))
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned)
+    };
+    litchi_core::Metadata {
+        title: text(Slot::Title),
+        subject: text(Slot::Subject),
+        author: text(Slot::Author),
+        keywords: text(Slot::Keywords)
+            .map(|keywords| litchi_core::metadata::keywords::split(&keywords))
+            .unwrap_or_default(),
+        template: text(Slot::TemplatePath),
+        last_modified_by: text(Slot::LastRevisedBy),
+        ..litchi_core::Metadata::default()
     }
 }
 

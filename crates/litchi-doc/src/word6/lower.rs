@@ -18,7 +18,7 @@ use super::fkp::{self, Kind, Run};
 use super::sprm::{self, CharacterHints, PictureLocation, Targets};
 use super::styles::Stylesheet;
 use super::text::{self, Charset, Decoder, PieceTable};
-use super::{Defect, Omission, strings};
+use super::{Defect, Omission, Version, strings};
 use crate::leniency::ToleranceReport;
 use crate::package::{EncryptionKind, Error, Result, SourceLimitKind, SourceLimits};
 
@@ -37,9 +37,16 @@ const PIECE_DESCRIPTOR: usize = 12;
 /// bytes: the run and the growth of the page group that holds it.
 const RUN_OVERHEAD: usize = 2 * size_of::<fkp::Lowered>();
 
-/// The budget charge of a section property group per stored byte: the
-/// collected SPRMs, each an owned operand, and their lowered copy.
-const SECTION_GROUP_FACTOR: usize = 16;
+/// The budget charge of a section property group per stored byte. A
+/// zero-operand SPRM is one byte, so a byte can make one collected
+/// [`sprm::Owned`], twice over for the growth of the vector that holds it;
+/// its operand copies hold at most that byte, and the lowered group takes
+/// four bytes per SPRM.
+const SECTION_GROUP_FACTOR: usize = 2 * size_of::<sprm::Owned>() + 8;
+/// The budget charge of one section's entry in the map of lowered property
+/// groups: the entry and its control byte, three times over for the map's
+/// spare buckets.
+const SECTION_GROUP_ENTRY: usize = 3 * (size_of::<(u32, (u32, u8))>() + 1);
 
 /// The distinct lowered piece modifiers (`Prc` groups) and their `Prm`s.
 #[derive(Debug, Default)]
@@ -49,48 +56,55 @@ struct PieceGroups {
 }
 
 /// Pointer indexes shared by the Word 6 and Word 97 `FibRgFcLcb` arrays.
-mod pointer {
-    pub(super) const STSHF: usize = 1;
-    pub(super) const PLCFFND_REF: usize = 2;
-    pub(super) const PLCFFND_TXT: usize = 3;
-    pub(super) const PLCFAND_REF: usize = 4;
-    pub(super) const PLCFAND_TXT: usize = 5;
-    pub(super) const PLCFSED: usize = 6;
-    pub(super) const STTBF_GLSY: usize = 9;
-    pub(super) const PLCFHDD: usize = 11;
-    pub(super) const PLCFBTE_CHPX: usize = 12;
-    pub(super) const PLCFBTE_PAPX: usize = 13;
-    pub(super) const STTBF_FFN: usize = 15;
-    pub(super) const PLCFFLD_MOM: usize = 16;
-    pub(super) const PLCFFLD_MCR: usize = 20;
-    pub(super) const STTBF_BKMK: usize = 21;
-    pub(super) const PLCFBKF: usize = 22;
-    pub(super) const PLCFBKL: usize = 23;
-    pub(super) const CMDS: usize = 24;
-    pub(super) const PLCMCR: usize = 25;
-    pub(super) const DOP: usize = 31;
-    pub(super) const CLX: usize = 33;
-    pub(super) const GRP_ATN_OWNERS: usize = 36;
-    pub(super) const STTBF_ATN_BKMK: usize = 37;
-    pub(super) const PLCFDOA_MOM: usize = 38;
-    pub(super) const PLCFDOA_HDR: usize = 39;
-    pub(super) const PLCFATN_BKF: usize = 42;
-    pub(super) const PLCFEND_REF: usize = 46;
-    pub(super) const PLCFEND_TXT: usize = 47;
-    pub(super) const PLCFFLD_EDN: usize = 48;
-    pub(super) const STTBF_RMARK: usize = 51;
-    pub(super) const PLCFTXBX_TXT: usize = 56;
-    pub(super) const PLCFFLD_TXBX: usize = 57;
-    pub(super) const PLCFHDRTXBX_TXT: usize = 58;
-    pub(super) const PLCFFLD_HDR_TXBX: usize = 59;
+pub(super) mod pointer {
+    pub(in crate::word6) const STSHF: usize = 1;
+    pub(in crate::word6) const PLCFFND_REF: usize = 2;
+    pub(in crate::word6) const PLCFFND_TXT: usize = 3;
+    pub(in crate::word6) const PLCFAND_REF: usize = 4;
+    pub(in crate::word6) const PLCFAND_TXT: usize = 5;
+    pub(in crate::word6) const PLCFSED: usize = 6;
+    pub(in crate::word6) const STTBF_GLSY: usize = 9;
+    pub(in crate::word6) const PLCFHDD: usize = 11;
+    pub(in crate::word6) const PLCFBTE_CHPX: usize = 12;
+    pub(in crate::word6) const PLCFBTE_PAPX: usize = 13;
+    pub(in crate::word6) const STTBF_FFN: usize = 15;
+    pub(in crate::word6) const PLCFFLD_MOM: usize = 16;
+    pub(in crate::word6) const PLCFFLD_HDR: usize = 17;
+    pub(in crate::word6) const PLCFFLD_FTN: usize = 18;
+    pub(in crate::word6) const PLCFFLD_ATN: usize = 19;
+    pub(in crate::word6) const PLCFFLD_MCR: usize = 20;
+    pub(in crate::word6) const STTBF_BKMK: usize = 21;
+    pub(in crate::word6) const PLCFBKF: usize = 22;
+    pub(in crate::word6) const PLCFBKL: usize = 23;
+    pub(in crate::word6) const CMDS: usize = 24;
+    pub(in crate::word6) const PLCMCR: usize = 25;
+    pub(in crate::word6) const DOP: usize = 31;
+    pub(in crate::word6) const STTBF_ASSOC: usize = 32;
+    pub(in crate::word6) const CLX: usize = 33;
+    pub(in crate::word6) const GRP_ATN_OWNERS: usize = 36;
+    pub(in crate::word6) const STTBF_ATN_BKMK: usize = 37;
+    pub(in crate::word6) const PLCFDOA_MOM: usize = 38;
+    pub(in crate::word6) const PLCFDOA_HDR: usize = 39;
+    pub(in crate::word6) const PLCFATN_BKF: usize = 42;
+    pub(in crate::word6) const PLCFEND_REF: usize = 46;
+    pub(in crate::word6) const PLCFEND_TXT: usize = 47;
+    pub(in crate::word6) const PLCFFLD_EDN: usize = 48;
+    pub(in crate::word6) const STTBF_RMARK: usize = 51;
+    pub(in crate::word6) const PLCFTXBX_TXT: usize = 56;
+    pub(in crate::word6) const PLCFFLD_TXBX: usize = 57;
+    pub(in crate::word6) const PLCFHDRTXBX_TXT: usize = 58;
+    pub(in crate::word6) const PLCFFLD_HDR_TXBX: usize = 59;
 }
 
 /// The repairs and omissions found while lowering.
 #[derive(Debug)]
 pub(crate) struct Report {
     tolerance: ToleranceReport,
-    /// Opcodes already recorded as unknown and as unmapped.
-    seen: [[bool; 256]; 2],
+    /// Opcodes already recorded as unknown and as unmapped, as Word 6
+    /// opcodes and as Word for Windows 2.0 opcodes.
+    seen: [[bool; 256]; 4],
+    /// The Word for Windows 2.0 classes recorded once per document.
+    word2_seen: Vec<super::Word2Defect>,
     omissions: Vec<Omission>,
 }
 
@@ -98,7 +112,8 @@ impl Default for Report {
     fn default() -> Self {
         Self {
             tolerance: ToleranceReport::default(),
-            seen: [[false; 256]; 2],
+            seen: [[false; 256]; 4],
+            word2_seen: Vec::new(),
             omissions: Vec::new(),
         }
     }
@@ -116,6 +131,35 @@ impl Report {
         let set = usize::from(defect != Defect::UnknownSprm);
         if !std::mem::replace(&mut self.seen[set][usize::from(opcode)], true) {
             self.record(defect, u32::from(opcode));
+        }
+    }
+
+    /// The recorded repairs and the omitted feature kinds.
+    pub(super) fn into_parts(self) -> (ToleranceReport, Vec<Omission>) {
+        (self.tolerance, self.omissions)
+    }
+
+    /// Record one Word for Windows 2.0 repair at `context`.
+    pub(super) fn record_word2(&mut self, defect: super::Word2Defect, context: u32) {
+        self.tolerance
+            .record_wide(crate::leniency::Defect::Word2(defect), context);
+    }
+
+    /// Record a Word for Windows 2.0 opcode-level repair the first time
+    /// `opcode` causes it.
+    pub(super) fn record_word2_once(&mut self, defect: super::Word2Defect, opcode: u8) {
+        let set = 2 + usize::from(defect != super::Word2Defect::UnknownSprm);
+        if !std::mem::replace(&mut self.seen[set][usize::from(opcode)], true) {
+            self.record_word2(defect, u32::from(opcode));
+        }
+    }
+
+    /// Record a Word for Windows 2.0 repair at `context` the first time the
+    /// document causes it.
+    pub(super) fn record_word2_first(&mut self, defect: super::Word2Defect, context: u32) {
+        if !self.word2_seen.contains(&defect) {
+            self.word2_seen.push(defect);
+            self.record_word2(defect, context);
         }
     }
 
@@ -139,6 +183,8 @@ impl Report {
 /// A Word 6.0/95 document lowered to the Word 97 representation.
 #[derive(Debug)]
 pub(crate) struct Lowered {
+    /// The release that wrote the document.
+    pub(crate) version: Version,
     /// The Word 6 style index of each lowered style slot.
     pub(crate) style_indexes: Vec<Option<u16>>,
     pub(crate) word_document: Vec<u8>,
@@ -179,7 +225,34 @@ pub(crate) fn lower(source: &[u8], has_password: bool, limits: SourceLimits) -> 
             kind: "Word 6.0/95 documents with 16-bit (extended) characters",
         });
     }
-    Lowering::new(source, fib, Budget::new(limits)).run()
+    Lowering::new(source, fib, Budget::new(limits), Report::default(), None).run()
+}
+
+/// The formatting runs of a document whose formatted disk pages are not in
+/// the Word 6 layout, already read into Word 6 property groups.
+#[derive(Debug, Default)]
+pub(super) struct FormattingRuns {
+    /// The character runs, one list per page.
+    pub(super) character: Vec<Vec<Run>>,
+    /// The paragraph runs, one list per page.
+    pub(super) paragraph: Vec<Vec<Run>>,
+}
+
+/// Lower a document already translated into the Word 6 layout: `source` is
+/// its `WordDocument` image and `fib` the FIB of that image, `budget` carries
+/// what the translation charged, and `runs` are its formatting runs, read
+/// from pages that are not Word 6 pages.
+///
+/// # Errors
+///
+/// As [`lower`], except for the FIB checks, which the caller makes.
+pub(super) fn lower_translated(
+    source: &[u8],
+    fib: Fib,
+    budget: Budget,
+    runs: FormattingRuns,
+) -> Result<Lowered> {
+    Lowering::new(source, fib, budget, Report::default(), Some(runs)).run()
 }
 
 /// The bytes the lowering may allocate: the aggregate source limit, charged
@@ -223,7 +296,7 @@ impl Budget {
     }
 
     /// Charge and reserve `additional` more bytes in `buffer`.
-    fn reserve(&mut self, buffer: &mut Vec<u8>, additional: usize) -> bool {
+    pub(super) fn reserve(&mut self, buffer: &mut Vec<u8>, additional: usize) -> bool {
         if !self.charge(additional) {
             return false;
         }
@@ -238,7 +311,7 @@ impl Budget {
     }
 
     /// Append `bytes` to `buffer` once they are charged and reserved.
-    fn extend(&mut self, buffer: &mut Vec<u8>, bytes: &[u8]) -> bool {
+    pub(super) fn extend(&mut self, buffer: &mut Vec<u8>, bytes: &[u8]) -> bool {
         if !self.reserve(buffer, bytes.len()) {
             return false;
         }
@@ -284,6 +357,8 @@ struct Lowering<'s> {
     /// The Word 97 pointer pairs of the lowered table stream.
     pointers: [(u32, u32); WORD97_PAIRS],
     table: Vec<u8>,
+    /// The formatting runs, when they were read from another layout.
+    runs: Option<FormattingRuns>,
 }
 
 /// The pictures lowered so far, by Word 6 location and by source range.
@@ -446,11 +521,17 @@ impl Picture {
 }
 
 impl<'s> Lowering<'s> {
-    fn new(source: &'s [u8], fib: Fib, budget: Budget) -> Self {
+    fn new(
+        source: &'s [u8],
+        fib: Fib,
+        budget: Budget,
+        report: Report,
+        runs: Option<FormattingRuns>,
+    ) -> Self {
         Self {
             source,
             fib,
-            report: Report::default(),
+            report,
             styles: Stylesheet::default(),
             decoder: Decoder::default(),
             data: None,
@@ -458,6 +539,7 @@ impl<'s> Lowering<'s> {
             budget,
             pointers: [(0, 0); WORD97_PAIRS],
             table: Vec::new(),
+            runs,
         }
     }
 
@@ -501,18 +583,9 @@ impl<'s> Lowering<'s> {
         }
     }
 
-    fn run(mut self) -> Result<Lowered> {
-        let pieces = PieceTable::parse(&self.fib, self.source)?;
-        // The document reader decodes every lowered character into UTF-16
-        // and UTF-8 text; fast-saved pieces may repeat bytes, so this is
-        // charged by character count, not by stream length.
-        let characters = usize::try_from(pieces.character_count()).unwrap_or(usize::MAX);
-        self.budget.charge(characters.saturating_mul(4));
-        self.budget.check()?;
-        let location = self.location(pointer::STSHF);
-        self.styles =
-            Stylesheet::parse(self.word6_table(pointer::STSHF), location, &mut self.report);
-
+    /// Read the character and paragraph runs of the Word 6 formatted disk
+    /// pages the bin tables list.
+    fn read_runs(&mut self) -> (Vec<Vec<Run>>, Vec<Vec<Run>>) {
         let (chp_first, chp_count) = self.fib.character_pages();
         let (pap_first, pap_count) = self.fib.paragraph_pages();
         let chp_location = self.location(pointer::PLCFBTE_CHPX);
@@ -547,6 +620,26 @@ impl<'s> Lowering<'s> {
             &mut self.report,
             &mut self.budget,
         );
+
+        (chp_runs, pap_runs)
+    }
+
+    fn run(mut self) -> Result<Lowered> {
+        let pieces = PieceTable::parse(&self.fib, self.source)?;
+        // The document reader decodes every lowered character into UTF-16
+        // and UTF-8 text; fast-saved pieces may repeat bytes, so this is
+        // charged by character count, not by stream length.
+        let characters = usize::try_from(pieces.character_count()).unwrap_or(usize::MAX);
+        self.budget.charge(characters.saturating_mul(4));
+        self.budget.check()?;
+        let location = self.location(pointer::STSHF);
+        self.styles =
+            Stylesheet::parse(self.word6_table(pointer::STSHF), location, &mut self.report);
+
+        let (chp_runs, pap_runs) = match self.runs.take() {
+            Some(runs) => (runs.character, runs.paragraph),
+            None => self.read_runs(),
+        };
         self.budget.check()?;
 
         let fonts = self.lower_fonts();
@@ -600,6 +693,9 @@ impl<'s> Lowering<'s> {
             self.copy(index);
         }
         self.lower_bookmarks();
+        if self.fib.version() == Version::Word2 {
+            self.lower_associated_strings();
+        }
         self.lower_comments(&pieces);
         self.lower_revision_authors();
         self.note_omissions();
@@ -607,6 +703,7 @@ impl<'s> Lowering<'s> {
         self.budget.check()?;
         self.write_fib(&mut word_document);
         Ok(Lowered {
+            version: self.fib.version(),
             style_indexes: self.styles.word6_indexes(),
             word_document,
             table: self.table,
@@ -1000,13 +1097,16 @@ impl<'s> Lowering<'s> {
             return Vec::new();
         }
         let count = (plc.len() - 4) / 16;
-        if !self.budget.charge(plc.len() + count) {
+        if !self
+            .budget
+            .charge(plc.len() + count.saturating_mul(1 + SECTION_GROUP_ENTRY))
+        {
             return Vec::new();
         }
         let mut lowered = plc.to_vec();
         let mut flags = Vec::with_capacity(count);
         // Sections may share one property group; each group lowers once.
-        let mut lowered_groups: HashMap<u32, (u32, u8)> = HashMap::new();
+        let mut lowered_groups: HashMap<u32, (u32, u8)> = HashMap::with_capacity(count);
         for index in 0..count {
             let sed = (count + 1) * 4 + index * 12;
             let fc_sepx =
@@ -1149,6 +1249,43 @@ impl<'s> Lowering<'s> {
         self.put(pointer::STTBF_BKMK, &strings::sttb(&decoded, 0));
         self.copy(pointer::PLCFBKF);
         self.copy(pointer::PLCFBKL);
+    }
+
+    /// The 8-bit associated strings of a Word for Windows 2.0 document —
+    /// template, title, subject, keywords, author and last author, in the
+    /// Word 97 slot order — as the extended `SttbfAssoc` of eighteen
+    /// strings. A table that does not parse, or holds more strings or longer
+    /// ones than Word 97 allows, is recorded as [`Defect::Table`] and read
+    /// as absent.
+    fn lower_associated_strings(&mut self) {
+        const SLOTS: usize = 18;
+        /// The longest string Word 97 allows in a slot.
+        const LONGEST: usize = 255;
+        let location = self.location(pointer::STTBF_ASSOC);
+        let Some(table) = self.word6_table(pointer::STTBF_ASSOC) else {
+            return;
+        };
+        let strings = strings::sttbf(table, 0)
+            .filter(|strings| strings.len() <= SLOTS)
+            .filter(|strings| strings.iter().all(|(text, _)| text.len() <= LONGEST))
+            // The write-reservation password slot holds at most 15.
+            .filter(|strings| strings.get(17).is_none_or(|(text, _)| text.len() <= 15));
+        let Some(strings) = strings else {
+            self.report.record(Defect::Table, location);
+            return;
+        };
+        let charset = self.language_charset();
+        let mut decoded: Vec<(Vec<u16>, Vec<u8>)> = strings
+            .iter()
+            .map(|(text, _)| {
+                (
+                    strings::decode(text, charset, &mut self.decoder),
+                    Vec::new(),
+                )
+            })
+            .collect();
+        decoded.resize(SLOTS, (Vec::new(), Vec::new()));
+        self.put(pointer::STTBF_ASSOC, &strings::sttb(&decoded, 0));
     }
 
     /// Word 6 starts a comment story with a field that prints the page

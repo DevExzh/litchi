@@ -41,6 +41,14 @@ The format is based on [Keep a Changelog], and this project adheres to
   unchanged, and `File::export` converts them to DOCX; a `litchi_doc` edit
   returns the new `Error::ReadOnly`. Far East and 16-bit-character Word 6.0/95
   documents are refused with the new `Error::UnsupportedLegacyDocument`.
+- Word for Windows 2.0 `.doc` files, which are not compound files, open the
+  same way and are read-only on the same terms; `Document::word_version`
+  returns `word6::Version::Word2`, and what is particular to Word 2.0 is
+  reported as `Defect::Word2` entries with a `word6::Word2Defect` class.
+  `litchi_doc::is_flat_word_file` recognises such a file, and
+  `Package::is_flat_file` and `Package::source_len` describe the package.
+  Raw part access, dump and validation refuse them with
+  `unsupported_capability`.
 - `litchi_ppt::powerpoint95::Presentation` reads PowerPoint 95 presentations:
   the version, the slides in order with their title, body and text-box text
   and their notes, and the document properties. `File` opens them read-only

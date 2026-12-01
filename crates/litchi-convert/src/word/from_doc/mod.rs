@@ -86,6 +86,10 @@ pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -
 /// Extract the inert `Macros` CFB subtree as a standalone `vbaProject.bin`
 /// payload. The stream bytes are copied without interpreting or executing VBA.
 fn vba_payload(package: &litchi_doc::Package) -> Result<Option<Vec<u8>>> {
+    // A file stored without a compound file has no `Macros` storage.
+    if package.is_flat_file() {
+        return Ok(None);
+    }
     let bytes = package.to_bytes().map_err(read_error)?;
     let reader = litchi_doc::raw::Reader::from_bytes(&bytes).map_err(read_error)?;
     let Some(storage) = reader.vba_project_storage() else {
@@ -450,18 +454,33 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
         self.report_word6()
     }
 
-    /// Record what reading a Word 6.0/95 source omitted or repaired: an
-    /// omitted feature is a dropped construct, a repaired property an
-    /// approximated one. Each class is recorded once.
+    /// Record what reading a Word 6.0/95 or Word for Windows 2.0 source
+    /// omitted or repaired: an omitted feature is a dropped construct, a
+    /// repaired property an approximated one. Each class is recorded once.
     fn report_word6(&mut self) -> Result<()> {
         use litchi_doc::word6::{Defect, Omission};
         if self.document.word_version().is_none() {
             return Ok(());
         }
         let mut seen = Vec::new();
+        let mut seen_word2 = Vec::new();
         for tolerated in self.document.tolerance_report().defects() {
-            let litchi_doc::Defect::Word6(defect) = tolerated.defect else {
-                continue;
+            let defect = match tolerated.defect {
+                litchi_doc::Defect::Word6(defect) => defect,
+                // A Word for Windows 2.0 property the translation skipped
+                // approximates the run or paragraph that carried it.
+                litchi_doc::Defect::Word2(defect) => {
+                    if !seen_word2.contains(&defect) {
+                        seen_word2.push(defect);
+                        self.recorder.degraded(
+                            Category::CharacterFormatting,
+                            Location::Document,
+                            Reason::Approximated,
+                        )?;
+                    }
+                    continue;
+                },
+                _ => continue,
             };
             if seen.contains(&defect) {
                 continue;

@@ -54,6 +54,9 @@ pub struct Doc(Arc<Opened<DocState>>);
 
 struct DocState {
     reader: litchi_doc::Document,
+    /// Whether the file is a Word-family file stored without a compound
+    /// file ([`litchi_doc::Package::is_flat_file`]).
+    flat_file: bool,
     /// The property-set metadata read at open, or the native error's text
     /// when a property-set stream cannot be read; see [`Doc::metadata`].
     metadata: std::result::Result<Metadata, String>,
@@ -73,6 +76,39 @@ const _: () = {
     assert_handle::<Doc>();
     assert!(size_of::<Doc>() == size_of::<usize>());
 };
+
+/// The typed refusal of `operation` when `file`, or the file a signature
+/// wraps, is a Word-family file stored without a compound file.
+pub(crate) fn flat_file_refusal(file: &crate::File, operation: &str) -> Option<crate::Error> {
+    let file = match file {
+        crate::File::Signed(signed) => signed.file(),
+        file => file,
+    };
+    match file {
+        crate::File::Doc(handle) if handle.is_flat_file() => {
+            Some(handle.flat_file_refusal(operation))
+        },
+        _ => None,
+    }
+}
+
+/// The DOC leaf's open options under the unified `options`, with
+/// `password` when [`crate::Locked::unlock`] supplies one.
+fn leaf_options(options: &OpenOptions, password: Option<&str>) -> litchi_doc::OpenOptions {
+    let mut leaf_options = litchi_doc::OpenOptions::default().source_limits(
+        options
+            .doc
+            .and_then(|doc| doc.source_limits)
+            .unwrap_or_default(),
+    );
+    if let Some(doc) = options.doc {
+        leaf_options = leaf_options.leniency(doc.leniency);
+    }
+    if let Some(password) = password {
+        leaf_options = leaf_options.password(litchi_doc::Password::new(password.to_owned()));
+    }
+    leaf_options
+}
 
 impl Doc {
     /// Create a canonical blank DOC through the leaf writer.  The empty body
@@ -104,6 +140,7 @@ impl Doc {
     fn from_package(package: litchi_doc::Package, retain_source: bool) -> Self {
         Self(Opened::new(DocState {
             reader: package.document(),
+            flat_file: package.is_flat_file(),
             metadata: package.metadata().cloned().map_err(|error| match error {
                 litchi_doc::Error::Ole(litchi_cfb::OleError::CorruptedFile(message)) => message,
                 other => other.to_string(),
@@ -175,6 +212,29 @@ impl Doc {
         ))
     }
 
+    /// Whether the file is a Word-family file stored without a compound
+    /// file, such as a Word for Windows 2.0 document.
+    pub(crate) fn is_flat_file(&self) -> bool {
+        self.0.flat_file
+    }
+
+    /// The typed refusal of `operation` on a file stored without a compound
+    /// file: it is read-only, and the compound-file image the reader builds
+    /// of it is not the file, so no container structure is exposed.
+    pub(crate) fn flat_file_refusal(&self, operation: &str) -> crate::Error {
+        let version = self
+            .word_version()
+            .map_or("legacy Word", litchi_doc::word6::Version::name);
+        crate::Error::new(
+            crate::Code::UnsupportedCapability,
+            format!("{operation} a {version} document is not supported; it is read-only"),
+        )
+        .with_format(FileFormat::Doc)
+        .with_suggestion(
+            "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",
+        )
+    }
+
     /// Whether two handles point at the same retained source snapshot.  Byte
     /// equality is intentionally insufficient for transaction history: a
     /// separately opened document with identical bytes is still foreign.
@@ -207,19 +267,7 @@ impl Doc {
         options: &OpenOptions,
         password: Option<&str>,
     ) -> Result<LegacyOpen<Self>> {
-        let mut leaf_options = litchi_doc::OpenOptions::default().source_limits(
-            options
-                .doc
-                .and_then(|doc| doc.source_limits)
-                .unwrap_or_default(),
-        );
-        if let Some(doc) = options.doc {
-            leaf_options = leaf_options.leniency(doc.leniency);
-        }
-        if let Some(password) = password {
-            leaf_options = leaf_options.password(litchi_doc::Password::new(password.to_owned()));
-        }
-        match litchi_doc::raw::open_package(ole, leaf_options)? {
+        match litchi_doc::raw::open_package(ole, leaf_options(options, password))? {
             litchi_doc::raw::OpenOutcome::Opened(package) => Ok(LegacyOpen::Opened(
                 Self::from_package(package, options.retain_source),
             )),
@@ -227,6 +275,14 @@ impl Doc {
                 Ok(LegacyOpen::PasswordRequired(ole))
             },
         }
+    }
+
+    /// Opens a Word-family file stored without a compound file, such as a
+    /// Word for Windows 2.0 document ([`litchi_doc::is_flat_word_file`]).
+    pub(crate) fn from_flat_bytes(bytes: &[u8], options: &OpenOptions) -> Result<Self> {
+        let package =
+            litchi_doc::Package::from_bytes_with_options(bytes, leaf_options(options, None))?;
+        Ok(Self::from_package(package, options.retain_source))
     }
 
     /// The same document, marked signed by the opener.
@@ -519,7 +575,7 @@ impl Doc {
             return Ok(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         }
         package.write_to(sink)?;
-        Ok(package.shared_source().file_size())
+        Ok(package.source_len())
     }
 
     /// [`Self::write_to`] into an owned buffer: the leaf's single sized
@@ -552,7 +608,7 @@ impl Doc {
     /// patch after staging.
     pub(crate) fn retained_source_len(&self) -> Option<u64> {
         match &self.0.source {
-            DocSource::Retained(package) => Some(package.shared_source().file_size()),
+            DocSource::Retained(package) => Some(package.source_len()),
             DocSource::Released => None,
         }
     }
