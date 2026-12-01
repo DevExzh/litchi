@@ -563,7 +563,7 @@ struct InfoLayout {
 /// Header destinations RTF 1.9.1 (`<File>`, `<header>`) places before the
 /// information group, and the default-formatting destinations Word writes
 /// among them.
-const HEADER_TABLES: [&[u8]; 18] = [
+pub(super) const HEADER_TABLES: [&[u8]; 18] = [
     b"fonttbl",
     b"filetbl",
     b"colortbl",
@@ -590,7 +590,7 @@ const BODY_RESETS: [&[u8]; 3] = [b"pard", b"plain", b"sectd"];
 
 /// Root control words of the RTF 1.9.1 `<header>`: the character set, the
 /// default fonts and languages, and the Unicode fallback count.
-const HEADER_CONTROLS: [&[u8]; 16] = [
+pub(super) const HEADER_CONTROLS: [&[u8]; 16] = [
     b"ansi",
     b"mac",
     b"pc",
