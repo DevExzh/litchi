@@ -284,10 +284,10 @@ impl ScenarioCollector {
                 Error::InvalidData("scenario continuation size overflow".to_string())
             })?;
             if new_len > MAX_SCENARIO_BYTES {
-                return invalid(
-                    SCENARIO_RECORD_TYPE,
-                    "scenario continuation exceeds resource bound",
-                );
+                return Err(Error::ReaderLimit {
+                    collection: "scenario bytes",
+                    limit: MAX_SCENARIO_BYTES,
+                });
             }
             pending.extend_from_slice(data);
             return Ok(());
@@ -313,7 +313,10 @@ impl ScenarioCollector {
                     );
                 }
                 if data.len() > MAX_SCENARIO_BYTES {
-                    return invalid(record_type, "scenario exceeds resource bound");
+                    return Err(Error::ReaderLimit {
+                        collection: "scenario bytes",
+                        limit: MAX_SCENARIO_BYTES,
+                    });
                 }
                 self.pending_scenario = Some(data.to_vec());
             },
@@ -680,5 +683,25 @@ mod tests {
             .feed(SCEN_MAN_RECORD_TYPE, &[1, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0])
             .unwrap();
         assert!(collector.feed(DIMENSIONS_RECORD_TYPE, &[0; 14]).is_err());
+    }
+
+    #[test]
+    fn a_scenario_past_the_reader_bound_is_a_typed_limit() {
+        let mut collector = ScenarioCollector::new();
+        collector
+            .feed(SCEN_MAN_RECORD_TYPE, &[1, 0, 0xFF, 0xFF, 0xFF, 0xFF, 0, 0])
+            .unwrap();
+        collector.feed(SCENARIO_RECORD_TYPE, &[0; 8]).unwrap();
+        let chunk = vec![0; 8_224];
+        let outcome = (0..=MAX_SCENARIO_BYTES / chunk.len())
+            .map(|_| collector.feed(CONTINUE_RECORD_TYPE, &chunk))
+            .find(Result::is_err);
+        assert!(matches!(
+            outcome,
+            Some(Err(Error::ReaderLimit {
+                limit: MAX_SCENARIO_BYTES,
+                ..
+            }))
+        ));
     }
 }

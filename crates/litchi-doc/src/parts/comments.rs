@@ -112,6 +112,35 @@ pub struct CommentReference {
     pub extended_metadata: Option<ExtendedMetadata>,
 }
 
+/// The offset, in UTF-16 code units as CPs count, of the annotation mark
+/// (U+0005) in `story` when
+/// everything before it is one or more complete fields without a result
+/// (U+0013 ... U+0015 with no U+0014), and the story does not already begin
+/// with the mark.
+fn mark_after_resultless_fields(story: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut fields = 0usize;
+    let mut offset = 0usize;
+    for character in story.chars() {
+        let at = offset;
+        offset += character.len_utf16();
+        match character {
+            '\u{13}' => depth += 1,
+            '\u{14}' if depth > 0 => return None,
+            '\u{15}' if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    fields += 1;
+                }
+            },
+            '\u{5}' if depth == 0 => return (fields > 0).then_some(at),
+            _ if depth == 0 => return None,
+            _ => {},
+        }
+    }
+    None
+}
+
 /// Parsed Word comment tables.
 #[derive(Debug, Clone, Default)]
 pub struct CommentsTable {
@@ -119,6 +148,34 @@ pub struct CommentsTable {
 }
 
 impl CommentsTable {
+    /// Move each comment's story mark past leading fields that have no
+    /// result, as Word writes a `PAGE` field ahead of the annotation mark of
+    /// a comment story, and record [`CommentDefect::LeadingField`] for each
+    /// moved story. `story_text` returns the story text of `start..end`.
+    pub(crate) fn skip_leading_story_fields<'a>(
+        &mut self,
+        story_text: impl Fn(u32, u32) -> &'a str,
+        tolerance: &mut ToleranceReport,
+    ) {
+        for (index, reference) in self.references.iter_mut().enumerate() {
+            let story = story_text(reference.marker_cp, reference.text_end_cp);
+            let Some(offset) = mark_after_resultless_fields(story) else {
+                continue;
+            };
+            let Some(mark) = u32::try_from(offset)
+                .ok()
+                .and_then(|offset| reference.marker_cp.checked_add(offset))
+            else {
+                continue;
+            };
+            reference.marker_cp = mark;
+            tolerance.record(
+                CommentDefect::LeadingField,
+                u16::try_from(index).unwrap_or(u16::MAX),
+            );
+        }
+    }
+
     /// Parse all Word 97+ comment references and text ranges.
     ///
     /// Word-compatible per-comment repairs are applied but their record is
@@ -669,6 +726,79 @@ fn decode_utf16(data: &[u8], field: &str) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_story_mark_after_resultless_fields_is_found() {
+        assert_eq!(
+            mark_after_resultless_fields("\u{13}PAGE \\# \"'Page: '#'\u{b}'\"  \u{15}\u{5}\r"),
+            Some(26)
+        );
+        assert_eq!(
+            mark_after_resultless_fields("\u{13}A\u{15}\u{13}B\u{13}C\u{15}\u{15}\u{5}x\r"),
+            Some(9)
+        );
+        // A character outside the BMP is two UTF-16 code units, as CPs count.
+        assert_eq!(
+            mark_after_resultless_fields("\u{13}SYMBOL \u{1F600}\u{15}\u{5}\r"),
+            Some(11)
+        );
+        // A story that begins with its mark, a field with a result, text
+        // before the mark, an open field and a story without a mark stay as
+        // they are.
+        for story in [
+            "\u{5}text\r",
+            "\u{13}PAGE\u{14}1\u{15}\u{5}\r",
+            "x\u{13}PAGE\u{15}\u{5}\r",
+            "\u{13}PAGE\u{5}\r",
+            "\u{13}PAGE\u{15}\r",
+        ] {
+            assert_eq!(mark_after_resultless_fields(story), None, "{story:?}");
+        }
+    }
+
+    #[test]
+    fn leading_story_fields_move_the_mark_and_are_recorded() {
+        let reference = |marker_cp| CommentReference {
+            reference_cp: 3,
+            marker_cp,
+            text_end_cp: marker_cp + 9,
+            author: String::new(),
+            descriptor: CommentDescriptor {
+                initials: String::new(),
+                author_index: 0,
+                bookmark_tag: None,
+            },
+            range_start_cp: None,
+            range_end_cp: None,
+            extended_metadata: None,
+        };
+        let mut table = CommentsTable {
+            references: vec![reference(100), reference(110)],
+        };
+        let stories = |start: u32, _end: u32| {
+            if start == 100 {
+                "\u{13}PAGE\u{15}\u{5}x\r"
+            } else {
+                "\u{5}plain\r"
+            }
+        };
+        let mut tolerance = ToleranceReport::default();
+        table.skip_leading_story_fields(stories, &mut tolerance);
+        assert_eq!(table.references[0].marker_cp, 106);
+        assert_eq!(table.references[1].marker_cp, 110);
+        let recorded = tolerance
+            .defects()
+            .iter()
+            .map(|defect| (defect.defect, defect.context))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            recorded,
+            [(
+                crate::leniency::Defect::Comment(CommentDefect::LeadingField),
+                0
+            )]
+        );
+    }
 
     fn set_fib_pointer(fib: &mut [u8], index: usize, offset: u32, length: u32) {
         let declared = u16::from_le_bytes([fib[152], fib[153]]);

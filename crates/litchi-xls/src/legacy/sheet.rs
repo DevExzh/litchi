@@ -33,6 +33,8 @@ struct Globals {
     password: Option<u16>,
     active_tab: usize,
     first_tab: usize,
+    /// The offset of the `WINDOW1` record.
+    window_offset: usize,
 }
 
 impl Globals {
@@ -48,6 +50,7 @@ impl Globals {
                 if let (Some(active), Some(first)) = (read_u16(data, 10), read_u16(data, 12)) {
                     self.active_tab = usize::from(active);
                     self.first_tab = usize::from(first);
+                    self.window_offset = offset;
                 }
             },
             _ => return false,
@@ -183,12 +186,19 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
             0
         },
     };
-    let tab = |index: usize| {
-        lowered_index
-            .get(index)
-            .copied()
-            .flatten()
-            .unwrap_or(first_visible)
+    // A tab naming a hidden worksheet moves to the first visible one, as
+    // LibreOffice moves it ([Class::HiddenTab]).
+    let mut tab = |index: usize| match lowered_index.get(index).copied().flatten() {
+        Some(lowered) if book.sheets[lowered].visibility == Visibility::Visible => lowered,
+        Some(_) => {
+            reading.record(
+                Class::HiddenTab,
+                globals.window_offset,
+                u32::try_from(index).unwrap_or(u32::MAX),
+            );
+            first_visible
+        },
+        None => first_visible,
     };
     book.active_sheet = tab(globals.active_tab);
     book.first_visible_sheet = tab(globals.first_tab);

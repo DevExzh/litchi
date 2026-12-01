@@ -226,7 +226,8 @@ impl StshifDefect {
 /// [`ToleratedDefect::context`] is the table's FIB `rgFcLcb` pointer index
 /// (for multi-table groups, the index of the group's primary table), except
 /// for [`Self::RevisionAuthorResolution`], whose context is the index of the
-/// style whose author could not be resolved.
+/// style whose author could not be resolved, and
+/// [`Self::RevisionMarkAuthorResolution`], whose context is the author index.
 ///
 /// Tables whose bytes feed structural framing — the FIB itself, the piece
 /// table/CLX, encryption material, and stylesheet framing — are not here:
@@ -308,6 +309,14 @@ pub enum AuxiliaryTableDefect {
     /// The style keeps its numeric author index and its author name is left
     /// unresolved.
     RevisionAuthorResolution,
+    /// A text, paragraph, numbering, table-row or display-field revision mark
+    /// named an author index outside `SttbfRMark`. The mark keeps its numeric
+    /// author index and its author name is left empty; no author is invented.
+    ///
+    /// LibreOffice reads such a mark as made by its default author
+    /// (`SwWW8ImplReader::Read_CRevisionMark` maps an index it did not load to
+    /// author 0). The recorded context is the author index.
+    RevisionMarkAuthorResolution,
     /// The saved selection (`Selsf`, FIB index 30) is not a valid selection
     /// of the main story: its fields break MS-DOC 2.9.244, a CP lies past the
     /// main story, or the record cannot be located (`lcbWss` is shorter than
@@ -400,6 +409,9 @@ impl AuxiliaryTableDefect {
             Self::RevisionAuthorResolution => {
                 "left the revision author unresolved; the style keeps its numeric author index"
             },
+            Self::RevisionMarkAuthorResolution => {
+                "left the revision author empty; the mark keeps its numeric author index"
+            },
             Self::SavedSelection => {
                 "ignored the invalid saved selection; an edit that moves text resets it to the document start"
             },
@@ -433,7 +445,9 @@ impl AuxiliaryTableDefect {
             Self::OleControls => 85,
             Self::MailMerge => 44,
             Self::Subdocuments => 54,
-            Self::RevisionAuthors | Self::RevisionAuthorResolution => 51,
+            Self::RevisionAuthors
+            | Self::RevisionAuthorResolution
+            | Self::RevisionMarkAuthorResolution => 51,
             Self::AssociatedStrings => 32,
             Self::ListNames => 91,
             Self::ListTemplates => 96,
@@ -512,6 +526,13 @@ pub enum StyleDefect {
     /// style; LibreOffice moves to the end of the record whatever the sets
     /// consumed (`WW8RStyle::Import1Style`).
     TrailingPropertyBytes,
+    /// A style's character formatting set held a well-formed SPRM of another
+    /// type, such as a paragraph SPRM. The decoded set drops it.
+    ///
+    /// MS-DOC 2.9.336 lets a character UPX hold only character SPRMs. Word
+    /// and LibreOffice apply none of the others to text, so the SPRM changes
+    /// nothing; the stored bytes stay in the raw `STD`.
+    ForeignSprm,
     /// `StdfBase.grfstd` set a reserved bit (`0x0080` or `0xE000`).
     ///
     /// MS-DOC 2.9.112: the reserved bits "MUST be 0 and MUST be ignored".
@@ -547,6 +568,9 @@ impl StyleDefect {
             },
             Self::PropertySetPadding => {
                 "ignored the non-zero alignment byte after the formatting set"
+            },
+            Self::ForeignSprm => {
+                "dropped the SPRMs of another type from the style's character formatting set"
             },
             Self::TrailingPropertyBytes => {
                 "ignored the bytes after the last formatting set in the style record"
@@ -591,6 +615,15 @@ pub enum CommentDefect {
     /// Such a tag cannot name an annotation bookmark, so the comment is read
     /// as a point comment with no commented range, as if the tag were -1.
     BookmarkTag,
+    /// The comment story began with one or more fields that have no result
+    /// (a `PAGE` field Word writes) ahead of its annotation mark. The story
+    /// is read from that mark, so the fields, which show no text, are not
+    /// part of the comment.
+    ///
+    /// MS-DOC 2.8.8 (`PlcfandTxt`) requires a comment story to begin with
+    /// its annotation mark, a writer constraint; LibreOffice reads the
+    /// comment of such a story.
+    LeadingField,
 }
 
 impl CommentDefect {
@@ -604,6 +637,9 @@ impl CommentDefect {
             },
             Self::BookmarkTag => {
                 "read the comment as a point comment; the tag below -1 names no bookmark"
+            },
+            Self::LeadingField => {
+                "read the comment story from its annotation mark, after leading fields without a result"
             },
         }
     }
@@ -1160,7 +1196,9 @@ pub struct ToleratedDefect {
     /// [`Defect::Sprm`], the offending 16-bit Stshif word for a
     /// [`Defect::Stshif`], and the FIB
     /// `rgFcLcb` pointer index for a [`Defect::AuxiliaryTable`] (the style
-    /// index for [`AuxiliaryTableDefect::RevisionAuthorResolution`]), and
+    /// index for [`AuxiliaryTableDefect::RevisionAuthorResolution`] and the
+    /// author index for [`AuxiliaryTableDefect::RevisionMarkAuthorResolution`]),
+    /// and
     /// the style index (`istd`) for a [`Defect::Style`], and the comment
     /// index in `PlcfandRef` for a [`Defect::Comment`], and the bookmark
     /// index in `PlcfBkf` for a [`Defect::Bookmark`], and the cell (or

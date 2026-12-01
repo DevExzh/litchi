@@ -16,4 +16,4 @@ pub use model::{
     FileMoniker, Hyperlink, HyperlinkMoniker, HyperlinkRange, HyperlinkTargetKind, ItemMoniker,
     RECORD_TYPE, TOOLTIP_RECORD_TYPE, UrlMoniker,
 };
-pub(crate) use package::HyperlinkCollector;
+pub(crate) use package::{HyperlinkCollector, target_less_flags};

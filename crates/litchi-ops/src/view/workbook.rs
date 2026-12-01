@@ -215,6 +215,17 @@ impl<'a> WorkbookView<'a> {
         let worksheets = self.worksheets_iter();
         for worksheet in worksheets {
             let worksheet = worksheet.map_err(|error| writer.document_error(error))?;
+            // Charge the whole dense rectangle before its first row is read.
+            let rectangle = u64::try_from(litchi_core::sheet::Worksheet::row_count(&worksheet))
+                .unwrap_or(u64::MAX)
+                .saturating_mul(
+                    u64::try_from(litchi_core::sheet::Worksheet::column_count(&worksheet))
+                        .unwrap_or(u64::MAX),
+                );
+            writer.check_cells::<crate::Error>(
+                cells_seen.saturating_add(rectangle),
+                options.max_cells(),
+            )?;
             for row in litchi_core::sheet::Worksheet::rows(&worksheet) {
                 let row = row.map_err(|error| writer.document_error(error))?;
                 let row_cells = u64::try_from(row.len()).unwrap_or(u64::MAX);

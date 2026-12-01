@@ -94,6 +94,24 @@ impl DrawingSource {
             .map_err(|e| ImageError::InvalidDrawing(e.clone()))?;
         Ok(lookup.get(&cp).copied())
     }
+    /// The shape a floating anchor at story-relative `cp` names, followed by
+    /// the shapes inside it when it is a group, in drawing order. Empty when
+    /// `cp` is not an anchor.
+    pub(crate) fn shapes_at_anchor(
+        &self,
+        header: bool,
+        cp: u32,
+        anchors: &[crate::parts::spa::ShapeAnchor],
+    ) -> Result<Vec<u32>, ImageError> {
+        let Some(id) = self.anchored_shape(header, cp, anchors)? else {
+            return Ok(Vec::new());
+        };
+        let mut shapes = vec![id];
+        if let Some(members) = self.index()?.groups.get(&(header, id)) {
+            shapes.extend_from_slice(members);
+        }
+        Ok(shapes)
+    }
     /// Every picture an anchored shape shows: the shape itself when it is a
     /// picture, or each picture inside it when it is a group, in drawing
     /// order.

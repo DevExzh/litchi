@@ -17,6 +17,7 @@ use super::{
     MAX_CACHED_CELLS, MAX_EXTERNAL_NAME_BYTES, MAX_EXTERNAL_NAMES, MAX_EXTERNAL_REFERENCES,
     MAX_SUPPORTING_BOOKS, SUP_BOOK_RECORD_TYPE, XCT_RECORD_TYPE,
 };
+use crate::leniency::{RecordRepairs, WorkbookDefect};
 use crate::{Error, Result};
 
 struct PendingCache {
@@ -72,6 +73,8 @@ pub(crate) struct ExternalLinkCollector {
     block: SupBookBlockState,
     cached_cells: usize,
     external_name_bytes: usize,
+    /// The longest overlong sheet name of the last SupBook fed, if any.
+    overlong_sheet_name: Option<u16>,
 }
 
 /// A validated workbook-global BIFF8 stream with contextual external-link
@@ -298,6 +301,20 @@ impl ExternalLinkCollector {
         Self::default()
     }
 
+    /// Feed one globals record, recording the repairs it needs.
+    pub(crate) fn feed_record_with(
+        &mut self,
+        record_type: u16,
+        data: &[u8],
+        repairs: &mut RecordRepairs<'_>,
+    ) -> Result<()> {
+        self.feed_record(record_type, data)?;
+        if let Some(length) = self.overlong_sheet_name.take() {
+            repairs.record(WorkbookDefect::ExternalSheetName, u32::from(length));
+        }
+        Ok(())
+    }
+
     pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
         if self
             .pending
@@ -333,10 +350,10 @@ impl ExternalLinkCollector {
                         message: "ExternName continuation size overflows".to_string(),
                     })?;
                 if self.external_name_bytes > MAX_EXTERNAL_NAME_BYTES {
-                    return invalid(
-                        CONTINUE_RECORD_TYPE,
-                        "ExternName matrix data exceeds resource bound",
-                    );
+                    return Err(Error::ReaderLimit {
+                        collection: "external name bytes",
+                        limit: MAX_EXTERNAL_NAME_BYTES,
+                    });
                 }
                 let NameBody::DdeOrOle {
                     matrix: Some(matrix),
@@ -397,9 +414,14 @@ impl ExternalLinkCollector {
                     return invalid(record_type, "SupBook must precede ExternSheet");
                 }
                 if self.books.len() >= MAX_SUPPORTING_BOOKS {
-                    return invalid(record_type, "supporting-book count exceeds resource bound");
+                    return Err(Error::ReaderLimit {
+                        collection: "supporting books",
+                        limit: MAX_SUPPORTING_BOOKS,
+                    });
                 }
-                self.books.push(parse_sup_book(data)?);
+                let (book, overlong_sheet_name) = parse_sup_book(data)?;
+                self.overlong_sheet_name = overlong_sheet_name;
+                self.books.push(book);
                 self.block = SupBookBlockState::Open;
                 self.names_allowed = true;
             },
@@ -411,7 +433,10 @@ impl ExternalLinkCollector {
                     );
                 }
                 if self.external_names.len() >= MAX_EXTERNAL_NAMES {
-                    return invalid(record_type, "external name count exceeds resource bound");
+                    return Err(Error::ReaderLimit {
+                        collection: "external names",
+                        limit: MAX_EXTERNAL_NAMES,
+                    });
                 }
                 let book_index =
                     self.books
@@ -430,7 +455,10 @@ impl ExternalLinkCollector {
                         message: "external name size overflows".to_string(),
                     })?;
                 if self.external_name_bytes > MAX_EXTERNAL_NAME_BYTES {
-                    return invalid(record_type, "external name data exceeds resource bound");
+                    return Err(Error::ReaderLimit {
+                        collection: "external name bytes",
+                        limit: MAX_EXTERNAL_NAME_BYTES,
+                    });
                 }
                 self.external_names.push(name);
                 if let NameBody::DdeOrOle {
@@ -555,10 +583,10 @@ impl ExternalLinkCollector {
                 message: "cached cell count overflows".to_string(),
             })?;
         if self.cached_cells > MAX_CACHED_CELLS {
-            return invalid(
-                CRN_RECORD_TYPE,
-                "external cached cell count exceeds resource bound",
-            );
+            return Err(Error::ReaderLimit {
+                collection: "external cached cells",
+                limit: MAX_CACHED_CELLS,
+            });
         }
         if let SupportingBook::ExternalWorkbook(book) = &mut self.books[pending.book] {
             book.sheets[pending.sheet].cache_rows.push(row);
@@ -568,6 +596,18 @@ impl ExternalLinkCollector {
     }
 
     pub(crate) fn finish(self, internal_sheet_count: usize) -> Result<Links> {
+        self.finish_reporting(
+            internal_sheet_count,
+            &mut crate::leniency::ToleranceReport::default(),
+        )
+    }
+
+    /// Finish the collection, recording the repairs it needs.
+    pub(crate) fn finish_reporting(
+        mut self,
+        internal_sheet_count: usize,
+        tolerance: &mut crate::leniency::ToleranceReport,
+    ) -> Result<Links> {
         if self
             .pending
             .as_ref()
@@ -584,7 +624,31 @@ impl ExternalLinkCollector {
                 "workbook ended before all DDE/OLE matrix values were read",
             );
         }
-        for reference in &self.references {
+        for (index, reference) in self.references.iter_mut().enumerate() {
+            // An add-in, same-sheet or DDE/OLE link names no sheets; producers
+            // write -1/-1 (no sheet) where MS-XLS 2.4.271 asks for -2/-2
+            // (workbook scope). LibreOffice ignores the scope of such links.
+            if (reference.first_sheet_index, reference.last_sheet_index) == (-1, -1)
+                && self
+                    .books
+                    .get(usize::from(reference.supporting_book_index))
+                    .is_some_and(|book| {
+                        matches!(
+                            book,
+                            SupportingBook::AddIn
+                                | SupportingBook::SameSheet
+                                | SupportingBook::DdeOrOle { .. }
+                        )
+                    })
+            {
+                reference.first_sheet_index = -2;
+                reference.last_sheet_index = -2;
+                tolerance.record(
+                    WorkbookDefect::UnscopedLinkSheetScope,
+                    u32::try_from(index).unwrap_or(u32::MAX),
+                    u32::from(reference.supporting_book_index),
+                );
+            }
             validate_reference(reference, &self.books, internal_sheet_count)?;
         }
         for book in &self.books {

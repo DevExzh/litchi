@@ -411,3 +411,29 @@ fn a_non_nul_hyperlink_string_terminator_is_read_as_the_terminator() {
     data[32 + 4..32 + 6].copy_from_slice(&0u16.to_le_bytes());
     assert!(parse_hlink_record(&data, &limits()).is_err());
 }
+
+#[test]
+fn a_hyperlink_without_a_target_is_left_out_with_its_tooltip() {
+    let mut display_only = base(0x14);
+    string(&mut display_only, "Example");
+    let mut collector = HyperlinkCollector::new(limits());
+    let mut report = crate::leniency::ToleranceReport::default();
+    let mut repairs = crate::leniency::RecordRepairs::new(&mut report, 0);
+    for (record_type, data) in [
+        (RECORD_TYPE, base(0)),
+        (RECORD_TYPE, display_only.clone()),
+        (TOOLTIP_RECORD_TYPE, tooltip(4, 0, "Nowhere")),
+        (RECORD_TYPE, url_link()),
+    ] {
+        collector
+            .feed_record(record_type, &data, &mut repairs)
+            .unwrap();
+    }
+    assert_eq!(collector.finish().len(), 1);
+    assert_eq!(
+        report.count(crate::leniency::WorksheetDefect::HyperlinkTarget),
+        2
+    );
+    // The codec itself still refuses one.
+    assert!(parse_hlink_record(&display_only, &limits()).is_err());
+}

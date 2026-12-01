@@ -5189,6 +5189,10 @@ fn certify_hyperlink_target(
     in_target: bool,
     target_name: &str,
 ) -> Result<()> {
+    // A hyperlink without a target is left out on read and names no cell.
+    if crate::hyperlinks::target_less_flags(payload).is_some() {
+        return Ok(());
+    }
     let hyperlink = crate::hyperlinks::parse_hlink_record(payload, limits)?;
     let Some(location) = hyperlink.location() else {
         return Ok(());
@@ -6783,6 +6787,17 @@ mod tests {
         assert!(!location_reaches("SalesTotal", true, "Data"));
         assert!(location_reaches("A:A", true, "Data"));
         assert!(location_reaches("Sheet1:Sheet3!A1", false, "Data"));
+    }
+
+    #[test]
+    fn a_hyperlink_without_a_target_does_not_hold_a_shift_back() {
+        let mut payload = vec![0; 8];
+        payload.extend_from_slice(&[0; 16]);
+        payload.extend_from_slice(&2u32.to_le_bytes());
+        payload.extend_from_slice(&0x14u32.to_le_bytes());
+        let limits = SourceLimits::default();
+        assert!(certify_hyperlink_target(&payload, &limits, true, "Data").is_ok());
+        assert!(crate::hyperlinks::parse_hlink_record(&payload, &limits).is_err());
     }
 }
 

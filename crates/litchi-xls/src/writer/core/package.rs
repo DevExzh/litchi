@@ -53,10 +53,12 @@ impl Builder {
             .encryption
             .as_ref()
             .map(|encryption| encryption.password.as_str());
-        crate::Package::from_owned_bytes(
+        let package = crate::Package::from_owned_bytes(
             output.into_inner(),
             crate::OpenOptions::new().password(password),
-        )
+        )?;
+        refuse_repaired_output(&package)?;
+        Ok(package)
     }
 
     fn populate_compound_document(
@@ -181,4 +183,35 @@ impl Builder {
     // ❌ Merged cells - Future enhancement
     // ✅ Named ranges (simple A1-style, workbook and sheet scoped) - IMPLEMENTED
     // ✅ Formula parsing and tokenization for the supported writer subset
+}
+
+/// Refuse an authored workbook that reads only through a repair: the reader
+/// leaves out or reinterprets what breaks the BIFF8 rules, but newly
+/// authored bytes must satisfy them.
+fn refuse_repaired_output(package: &crate::Package) -> crate::package::Result<()> {
+    let report = package.workbook().tolerance_report()?;
+    // Encryption with Excel's default password is the password the caller
+    // chose, not a repair.
+    let Some(entry) = report.defects().iter().find(|entry| {
+        entry.defect() != crate::Defect::Workbook(crate::WorkbookDefect::DefaultPassword)
+    }) else {
+        return Ok(());
+    };
+    // A PivotTable view repair names the record it could not read.
+    let record_type = match entry.defect() {
+        crate::Defect::Worksheet(crate::WorksheetDefect::PivotTableUnreadable)
+        | crate::Defect::Workbook(crate::WorkbookDefect::PivotCacheUnreadable)
+            if entry.observed() != 0 =>
+        {
+            u16::try_from(entry.observed()).unwrap_or(0)
+        },
+        defect => defect.record_type().unwrap_or(0),
+    };
+    Err(crate::package::Error::Reader(Error::InvalidRecord {
+        record_type,
+        message: format!(
+            "the authored workbook reads only through a repair: {}",
+            entry.defect().description()
+        ),
+    }))
 }

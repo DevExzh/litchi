@@ -659,9 +659,16 @@ pub(crate) fn encode_preflighted(props: &Props, encoded: usize) -> Result<Vec<u8
     for (name, property) in ordered {
         let pid = property.pid.to_string();
         let mut element = BytesStart::new("property");
-        element.push_attribute(("fmtid", property.format_id.as_str()));
-        element.push_attribute(("pid", pid.as_str()));
-        element.push_attribute(("name", name.as_str()));
+        for (key, value) in [
+            ("fmtid", property.format_id.as_str()),
+            ("pid", pid.as_str()),
+            ("name", name.as_str()),
+        ] {
+            element.push_attribute(quick_xml::events::attributes::Attribute {
+                key: quick_xml::name::QName(key.as_bytes()),
+                value: Cow::Owned(escape_attribute(value).into_bytes()),
+            });
+        }
         writer.write_event(Event::Start(element))?;
 
         let value_name = property.wire.qualified_name();
@@ -670,7 +677,7 @@ pub(crate) fn encode_preflighted(props: &Props, encoded: usize) -> Result<Vec<u8
         } else {
             writer.write_event(Event::Start(BytesStart::new(value_name)))?;
             let value = value_lexical(&property.value)?;
-            writer.write_event(Event::Text(BytesText::new(&value)))?;
+            writer.write_event(Event::Text(BytesText::from_escaped(escape_text(&value))))?;
             writer.write_event(Event::End(BytesEnd::new(value_name)))?;
         }
         writer.write_event(Event::End(BytesEnd::new("property")))?;
@@ -751,6 +758,46 @@ fn checked_size_add(total: &mut usize, added: usize) -> Result<()> {
         )
     })?;
     Ok(())
+}
+
+/// Escape element text as [`escaped_text_len`] counts it. A carriage return
+/// is written as a character reference, since XML end-of-line handling
+/// would read a literal one back as a line feed.
+fn escape_text(value: &str) -> String {
+    let mut escaped = String::with_capacity(escaped_text_len(value));
+    for character in value.chars() {
+        match character {
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '&' => escaped.push_str("&amp;"),
+            '\'' => escaped.push_str("&apos;"),
+            '"' => escaped.push_str("&quot;"),
+            '\r' => escaped.push_str("&#13;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+/// Escape an attribute value as [`escaped_attribute_len`] counts it. Line
+/// breaks and tabs are written as character references, since attribute
+/// value normalization would read literal ones back as spaces.
+fn escape_attribute(value: &str) -> String {
+    let mut escaped = String::with_capacity(escaped_attribute_len(value));
+    for character in value.chars() {
+        match character {
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '&' => escaped.push_str("&amp;"),
+            '\'' => escaped.push_str("&apos;"),
+            '"' => escaped.push_str("&quot;"),
+            '\r' => escaped.push_str("&#13;"),
+            '\n' => escaped.push_str("&#10;"),
+            '\t' => escaped.push_str("&#9;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }
 
 fn escaped_text_len(value: &str) -> usize {

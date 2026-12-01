@@ -365,14 +365,21 @@ impl ViewCollector {
     }
 
     fn finish_current(&mut self) -> Result<()> {
-        if let Some(view) = self.current.take() {
+        if let Some(mut view) = self.current.take() {
             let mut found = Vec::new();
             view.validate_selection_groups(&mut found)?;
+            if view
+                .pane
+                .as_ref()
+                .is_some_and(|pane| pane.horizontal_split == 0 && pane.vertical_split == 0)
+            {
+                // A Pane that splits neither axis describes no pane; it is
+                // ignored, as LibreOffice ignores it.
+                view.pane = None;
+                found.push((WorksheetDefect::PaneSplit, 0));
+            }
             self.push_defects(self.window_offset, found);
             if let Some(pane) = view.pane.as_ref() {
-                if pane.horizontal_split == 0 && pane.vertical_split == 0 {
-                    return Err(invalid(PANE_RECORD_TYPE, "PANE does not split either axis"));
-                }
                 if !super::model::pane_exists(
                     pane.horizontal_split,
                     pane.vertical_split,
@@ -462,10 +469,36 @@ impl ViewCollector {
                 view.selections.push(selection);
                 self.phase = ViewPhase::Selections;
             },
-            PLV_RECORD_TYPE | SCL_RECORD_TYPE | PANE_RECORD_TYPE => {
+            // [MS-XLS] 2.1.7.20.4 orders PLV, Scl, Pane and Selection; a
+            // later one in the wrong place still describes this window and
+            // is read where it stands, as Excel and LibreOffice read it.
+            SCL_RECORD_TYPE if view.zoom_fraction.is_none() => {
+                view.zoom_fraction = Some(parse_scl(data)?);
+                self.push_defects(
+                    offset,
+                    vec![(WorksheetDefect::ViewRecordOrder, u32::from(record_type))],
+                );
+            },
+            PANE_RECORD_TYPE if view.pane.is_none() => {
+                let mut found = Vec::new();
+                view.pane = Some(parse_pane_reporting(
+                    data,
+                    view.has_frozen_panes(),
+                    &mut found,
+                )?);
+                found.push((WorksheetDefect::ViewRecordOrder, u32::from(record_type)));
+                self.push_defects(offset, found);
+            },
+            PLV_RECORD_TYPE => {
+                self.push_defects(
+                    offset,
+                    vec![(WorksheetDefect::ViewRecordOrder, u32::from(record_type))],
+                );
+            },
+            SCL_RECORD_TYPE | PANE_RECORD_TYPE => {
                 return Err(invalid(
                     record_type,
-                    "record is out of order in the WINDOW production",
+                    "record is repeated in the WINDOW production",
                 ));
             },
             _ => self.finish_current()?,

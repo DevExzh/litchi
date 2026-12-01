@@ -80,6 +80,42 @@ impl Document {
             .map_err(|error| crate::Error::InvalidFormat(error.to_string()))
     }
 
+    /// The text boxes a floating-shape anchor at document CP `cp` shows: the
+    /// anchored shape's own when it is a text box, and those of the shapes
+    /// inside an anchored group, in drawing order. A CP that is not a
+    /// floating-shape anchor shows no text box.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the document's drawing data is malformed or the
+    /// anchor names a shape the drawing does not contain.
+    pub fn text_boxes_at(&self, cp: u32) -> Result<Vec<crate::parts::textbox::TextBox>> {
+        let Some((header, relative, anchors)) = self.floating_anchor_story(cp) else {
+            return Ok(Vec::new());
+        };
+        let shapes = self
+            .0
+            .drawing_images
+            .shapes_at_anchor(header, relative, anchors)
+            .map_err(|error| crate::Error::InvalidFormat(error.to_string()))?;
+        if shapes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut boxes = if header {
+            self.header_text_boxes()
+        } else {
+            self.text_boxes()
+        };
+        boxes.retain(|textbox| shapes.contains(&textbox.shape_id));
+        boxes.sort_by_key(|textbox| {
+            shapes
+                .iter()
+                .position(|shape| *shape == textbox.shape_id)
+                .unwrap_or(usize::MAX)
+        });
+        Ok(boxes)
+    }
+
     /// The story (header or main), story-relative CP, and anchors for `cp`.
     fn floating_anchor_story(
         &self,

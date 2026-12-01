@@ -163,7 +163,7 @@ fn validate_docx_blocks(blocks: Vec<litchi_docx::Block>) -> Result<()> {
                 ));
             },
             litchi_docx::Block::Unknown(block)
-                if !crate::view::document::docx_unknown_is_section_properties(&block) =>
+                if !crate::view::document::docx_unknown_carries_no_content(&block) =>
             {
                 return Err(unrepresentable(
                     "Markdown export cannot preserve unmodeled DOCX body blocks",
@@ -401,7 +401,7 @@ fn resolve_docx_lists(document: &litchi_docx::Document) -> Result<Vec<Option<Lis
         .map_err(|source| allocation("Markdown DOCX list metadata", source))?;
     for (element, item) in elements {
         if let litchi_docx::Element::Unknown(block) = element {
-            if crate::view::document::docx_unknown_is_section_properties(&block) {
+            if crate::view::document::docx_unknown_carries_no_content(&block) {
                 continue;
             }
             return Err(unrepresentable(

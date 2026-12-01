@@ -148,6 +148,9 @@ impl StyleSheet {
         }
 
         validate_styles(&mut styles, &mut tolerance)?;
+        for style in styles.iter_mut().flatten() {
+            drop_foreign_character_sprms(style, &mut tolerance);
+        }
         // Record the Word-compatible CHP operand repairs each style's
         // character UPX needs, so they reach the report at open even though
         // the UPXs themselves are resolved lazily. A UPX that cannot be
@@ -172,6 +175,39 @@ impl StyleSheet {
             stshi_tail: stshi[STSHIF_SIZE..].to_vec(),
         })
     }
+}
+
+/// Drop the well-formed SPRMs of another type from a style's character
+/// formatting set: a character UPX holds only character SPRMs (MS-DOC
+/// 2.9.336), and Word and LibreOffice apply none of the others to text.
+/// The decoded set loses them, `raw_std` keeps them, and the style records
+/// [`StyleDefect::ForeignSprm`]. A set that does not parse is left as it is.
+fn drop_foreign_character_sprms(style: &mut StyleDefinition, tolerance: &mut ToleranceReport) {
+    let index = match style.kind {
+        StyleKind::Paragraph => 1,
+        StyleKind::Character => 0,
+        StyleKind::Table => 2,
+        StyleKind::Numbering => return,
+    };
+    let Some(set) = style.property_sets.get_mut(index) else {
+        return;
+    };
+    let Ok(sprms) = crate::sprm::parse_sprms(set) else {
+        return;
+    };
+    let consumed = sprms.last().map_or(0, |sprm| sprm.offset + sprm.size);
+    let character =
+        |sprm: &crate::sprm::Sprm| crate::sprm_operations::get_sprm_type(sprm.opcode) == 2;
+    if consumed != set.len() || sprms.iter().all(character) {
+        return;
+    }
+    let kept = sprms
+        .iter()
+        .filter(|sprm| character(sprm))
+        .flat_map(|sprm| set[sprm.offset..sprm.offset + sprm.size].iter().copied())
+        .collect();
+    *set = kept;
+    tolerance.record(StyleDefect::ForeignSprm, style.index);
 }
 
 fn parse_style(

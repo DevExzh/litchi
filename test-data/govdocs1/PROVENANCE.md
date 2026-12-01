@@ -72,6 +72,36 @@
 - Upstream path: `by_type/ppt-part3.zip`, member `666/666436.ppt`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
 
+`xls/192300.xls` is copied byte-for-byte from the GovDocs1 corpus: an Excel 97-2003 workbook whose BookExt record does not frame, for real-world read coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/xls.zip`, member `192/192300.xls`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`xls/613690.xls` is copied byte-for-byte from the GovDocs1 corpus: an Excel 97-2003 workbook with PivotTable view records the reader cannot read, for real-world read coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/xls.zip`, member `613/613690.xls`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`xls/631641.xls` is copied byte-for-byte from the GovDocs1 corpus: an Excel 97-2003 workbook with notes that have an empty author, for real-world read coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/xls.zip`, member `631/631641.xls`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`xls/790521.xls` is copied byte-for-byte from the GovDocs1 corpus: an Excel 97-2003 workbook with an ODBC PivotCache, for real-world read coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/xls.zip`, member `790/790521.xls`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`xls/980710.xls` is copied byte-for-byte from the GovDocs1 corpus: an Excel 97-2003 workbook with a dialog sheet, for real-world read coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/xls.zip`, member `980/980710.xls`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
 `doc/883207.doc`, `doc/530491.doc` and `doc/065707.doc` are Word for Windows 2.0 documents copied byte-for-byte from the GovDocs1 corpus for flat legacy Word read coverage.
 
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).

@@ -49,6 +49,26 @@ pub(crate) fn parse_dval(data: &[u8]) -> Result<Settings> {
 }
 
 pub(crate) fn parse_dv(data: &[u8], formula_context: Option<&FormulaContext>) -> Result<Rule> {
+    parse_dv_reporting(data, formula_context).map(|(rule, _)| rule)
+}
+
+/// Formulas a `DV` record stored that its validation type and operator do
+/// not use, and which the reader leaves out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UnusedFormulas {
+    /// A second formula for a one-operand comparison, a list or a custom
+    /// rule; Excel and LibreOffice compare against the first alone.
+    pub(crate) second: bool,
+    /// Formulas of an any-value rule, which checks nothing.
+    pub(crate) any_value: bool,
+}
+
+/// Parse a `DV` payload, also returning the stored formulas its validation
+/// type and operator do not use.
+pub(crate) fn parse_dv_reporting(
+    data: &[u8],
+    formula_context: Option<&FormulaContext>,
+) -> Result<(Rule, UnusedFormulas)> {
     let mut cursor = Cursor::new(data);
     let options = cursor.u32()?;
     if options & 0xFF00_0000 != 0 {
@@ -110,10 +130,21 @@ pub(crate) fn parse_dv(data: &[u8], formula_context: Option<&FormulaContext>) ->
     let mut formula2 = cursor.formula()?;
     let needs_two = !matches!(kind, Kind::Any | Kind::List | Kind::Custom)
         && matches!(operator, Operator::Between | Operator::NotBetween);
+    let unused = UnusedFormulas {
+        second: !matches!(kind, Kind::Any)
+            && !needs_two
+            && formula1.is_some()
+            && formula2.is_some(),
+        any_value: matches!(kind, Kind::Any) && (formula1.is_some() || formula2.is_some()),
+    };
+    if unused.second {
+        formula2 = None;
+    }
+    if unused.any_value {
+        formula1 = None;
+        formula2 = None;
+    }
     match kind {
-        Kind::Any if formula1.is_some() || formula2.is_some() => {
-            return invalid("DV type Any must not contain formulas".to_string());
-        },
         Kind::Any => {},
         _ if needs_two && (formula1.is_none() || formula2.is_none()) => {
             return invalid("DV Between/NotBetween rule requires two formulas".to_string());
@@ -172,7 +203,7 @@ pub(crate) fn parse_dv(data: &[u8], formula_context: Option<&FormulaContext>) ->
             anchor.first_column,
         );
     }
-    Ok(Rule {
+    let rule = Rule {
         kind,
         error_style,
         explicit_list: options & 0x80 != 0,
@@ -189,7 +220,8 @@ pub(crate) fn parse_dv(data: &[u8], formula_context: Option<&FormulaContext>) ->
         formula1,
         formula2,
         ranges,
-    })
+    };
+    Ok((rule, unused))
 }
 
 fn invalid<T>(message: String) -> Result<T> {
