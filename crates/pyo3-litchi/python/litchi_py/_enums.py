@@ -31,6 +31,7 @@ __all__ = [
     "OnLoss",
     "PageNumbers",
     "PartType",
+    "PropertyGroup",
     "RawAction",
     "RefreshStatus",
     "ReasonKind",
@@ -204,6 +205,15 @@ class LocationKind(enum.Enum):
     Unknown = "unknown"
 
 
+class PropertyGroup(enum.Enum):
+    """A group of document properties named by a conversion finding."""
+
+    Core = "core"
+    Extended = "extended"
+    Custom = "custom"
+    Unknown = "unknown"
+
+
 class ImageKind(enum.Enum):
     """An image encoding named by a conversion finding."""
 
@@ -268,6 +278,7 @@ class ReasonKind(enum.Enum):
     CachedValueOnly = "cached_value_only"
     FontSubstituted = "font_substituted"
     UnreadableSource = "unreadable_source"
+    UnreadableStream = "unreadable_stream"
     Invalidated = "invalidated"
     ReplacedByPicture = "replaced_by_picture"
     FlattenedToText = "flattened_to_text"
@@ -619,6 +630,7 @@ ENUMS: Tuple[Type[enum.Enum], ...] = (
     OnLoss,
     PageNumbers,
     PartType,
+    PropertyGroup,
     RawAction,
     RefreshStatus,
     ReasonKind,

@@ -1273,6 +1273,10 @@ fn package_from_snapshot(source: &Package, snapshot: cell_values::Snapshot) -> R
     // owner: a handoff that removed the source's signature is unsigned.
     let signed = super::has_signature(&ole);
     let metadata = super::eager_metadata(&mut ole);
+    let unreadable = super::unreadable_property_set(
+        super::unreadable_stream(|path| ole.check_stream_readable(path)),
+        || litchi_ole_common::property_set::PropertySetReader::readable_metadata(&mut ole),
+    )?;
     let options = OpenOptions::default()
         .leniency(source.leniency())
         .compatibility_profile(source.compatibility_profile().unwrap_or_default());
@@ -1287,6 +1291,7 @@ fn package_from_snapshot(source: &Package, snapshot: cell_values::Snapshot) -> R
             policy: source.inner.policy,
             signed,
             metadata: OnceLock::from(metadata),
+            unreadable_property_set: unreadable,
             catalog: OnceLock::new(),
             edit_snapshot: Some(snapshot),
             workbook_stream: OnceLock::new(),
@@ -1406,6 +1411,7 @@ mod tests {
                 policy: super::super::RetainedPolicy::Source { limits, leniency },
                 signed: false,
                 metadata: OnceLock::new(),
+                unreadable_property_set: None,
                 catalog: OnceLock::new(),
                 edit_snapshot: None,
                 workbook_stream: OnceLock::new(),
