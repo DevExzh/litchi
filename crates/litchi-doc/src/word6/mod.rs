@@ -16,7 +16,19 @@
 //! the file's own: Normal, the nine headings and Default Paragraph Font keep
 //! the fixed indexes Word 97 gives them, and the other styles take the
 //! indexes from 15 on in their stored order, without the stored
-//! stylesheet's empty slots. Every style keeps its name.
+//! stylesheet's empty slots. Every style keeps its name. Style names and
+//! the other table strings decode in the table character set
+//! (`chseTables`): Mac Roman for a Macintosh file, otherwise the Windows
+//! code page of the document language.
+//!
+//! The associated strings (`SttbfAssoc`) read as
+//! [`crate::Document::associated_strings`]. A Word 6.0/95 file usually also
+//! stores its summary properties in a `\u{5}SummaryInformation` property
+//! set, which takes precedence in [`crate::Package::metadata`]: a field the
+//! property set leaves absent or empty, or every field when the file has no
+//! readable property set, comes from the associated strings (template,
+//! title, subject, keywords, comments as the description, author and last
+//! author).
 //!
 //! The format is read-only. Everything the reader cannot carry into the
 //! document model is listed, never dropped silently: each entry appears in
