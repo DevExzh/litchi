@@ -45,15 +45,16 @@ pub(crate) use lower::{Lowered, lower};
 pub(crate) use word2::lower as lower_word2;
 
 impl crate::Package {
-    /// The Word 6.0/95 release that wrote this package's document, or
-    /// `None` for a Word 97 or later document; see
+    /// The Word for Windows 2.0 or Word 6.0/95 release that wrote this
+    /// package's document, or `None` for a Word 97 or later document; see
     /// [`crate::Document::word_version`].
     #[must_use]
     pub fn word_version(&self) -> Option<Version> {
         self.document().word_version()
     }
 
-    /// Refuse a change to a Word 6.0/95 package, which is read-only.
+    /// Refuse a change to a Word for Windows 2.0 or Word 6.0/95 package,
+    /// which is read-only.
     pub(crate) fn refuse_read_only(&self) -> crate::Result<()> {
         match self.word_version() {
             Some(version) => Err(crate::Error::ReadOnly(version)),
@@ -162,8 +163,9 @@ impl Omission {
 /// under every [`crate::Leniency`] variant and recorded as a
 /// [`crate::Defect::Word6`] entry. The recorded
 /// [`crate::ToleratedDefect::context`] is the byte offset in the original
-/// `WordDocument` stream of the structure concerned, or the one-byte Word 6
-/// SPRM opcode for the SPRM classes.
+/// `WordDocument` stream (for a Word for Windows 2.0 document, in the file)
+/// of the structure concerned, or the one-byte Word 6 SPRM opcode for the
+/// SPRM classes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Defect {
