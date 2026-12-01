@@ -899,6 +899,10 @@ pub(super) fn commit_properties(
     // paragraph ends: its properties are the ones in effect there.
     let mut nested: Vec<NestedReset> = Vec::new();
     let mut chosen: Option<NestedReset> = None;
+    // Per open group, whether it or a group around it is a destination
+    // (header, shape text, field instruction, ...), whose paragraphs belong
+    // to another story.
+    let mut destinations: Vec<bool> = vec![false];
     // Whether the target's own paragraph break, or its first text, has been
     // read.
     let mut ended = false;
@@ -929,9 +933,11 @@ pub(super) fn commit_properties(
             if let Token::OpenBrace = token {
                 in_effect.push(Vec::new());
                 replay_state.push(Vec::new());
+                destinations.push(true);
             } else if let Token::CloseBrace = token {
                 in_effect.pop();
                 replay_state.pop();
+                destinations.pop();
             }
             continue;
         }
@@ -947,6 +953,8 @@ pub(super) fn commit_properties(
             }
         }
         let at_segment_depth = in_target && segment_depth == Some(depth);
+        let in_destination = destinations.last().copied().unwrap_or(false);
+        let in_story = in_target && !in_destination;
         let section_reset = matches!(control_name(raw), b"sect" | b"sectd");
         if let Some(reset) = nested.last_mut()
             && reset.in_run
@@ -982,11 +990,15 @@ pub(super) fn commit_properties(
                 in_effect.push(current);
                 let current = replay_state.last().cloned().unwrap_or_default();
                 replay_state.push(current);
+                destinations.push(
+                    in_destination || opens_destination(bytes.get(span.end..).unwrap_or_default()),
+                );
             },
             Token::CloseBrace => {
                 if in_effect.len() > 1 {
                     in_effect.pop();
                     replay_state.pop();
+                    destinations.pop();
                 }
                 preamble.clear();
                 // A paragraph that starts inside a group continues after the
@@ -1000,7 +1012,7 @@ pub(super) fn commit_properties(
                     in_pard_run = false;
                 }
             },
-            Token::Text(text) if in_target && !text.trim().is_empty() => seen_text = true,
+            Token::Text(text) if in_story && !text.trim().is_empty() => seen_text = true,
             Token::Control(ControlWord::Pard) => {
                 if let Some(level) = in_effect.last_mut() {
                     level.clear();
@@ -1014,9 +1026,7 @@ pub(super) fn commit_properties(
                     own_controls.clear();
                     insert_at = (control_end(bytes, span), false);
                     in_pard_run = true;
-                } else if in_target
-                    && !ended
-                    && segment_depth.is_some_and(|segment| depth > segment)
+                } else if in_story && !ended && segment_depth.is_some_and(|segment| depth > segment)
                 {
                     nested.retain(|reset| reset.depth < depth);
                     nested.push(NestedReset {
@@ -1035,14 +1045,14 @@ pub(super) fn commit_properties(
                 in_pard_run = true;
             },
             Token::Control(ControlWord::Par | ControlWord::TableCell | ControlWord::TableRow)
-                if in_target =>
+                if in_story =>
             {
                 if !ended {
                     chosen = nested.pop();
                 }
                 ended = true;
             },
-            Token::Control(_) if in_target && control_name(raw) == b"sect" => {
+            Token::Control(_) if in_story && control_name(raw) == b"sect" => {
                 if !ended {
                     chosen = nested.pop();
                 }
@@ -1069,6 +1079,7 @@ pub(super) fn commit_properties(
                 if at_segment_depth {
                     own_controls.push((span.clone(), after_word));
                 } else if !ended
+                    && !in_destination
                     && let Some(reset) = nested.last_mut()
                     && reset.depth == depth
                 {
