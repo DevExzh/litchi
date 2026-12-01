@@ -202,12 +202,14 @@ The format is based on [Keep a Changelog], and this project adheres to
   `ooxml_encryption_limits`, `rtf_options`, `odf_options`,
   `pages_options`, `ppt_source_limits`, `DocOptions::source_limits`), or
   `batch::SourceLimits` and `calc::Options` for their bounds; a bound no
-  open option raises, such as the OLE property-set bounds, no longer
-  suggests raising one.
+  open option raises, such as the OLE property-set bounds or an OOXML
+  encryption bound already at its ceiling (the password-length bound by
+  default), no longer suggests raising one.
 - An XLS PivotCache field that stores cache items without `fAllAtoms`
   ([MS-XLS] 2.4.283 requires `catm` to be zero then) is unreadable again
   (the PivotCache is left out and reported); a field with `fAllAtoms` and
-  no items, as Excel writes calculated fields, still reads.
+  no items, as Excel writes calculated fields, and a grouping field that
+  stores only group items still read.
 - XLS workbooks that Excel and LibreOffice open despite deviations now read
   with typed tolerance-report entries instead of being refused: repeated
   comment GUIDs and object ids, a 256th `COLINFO`, a late `DXF`, a stray
