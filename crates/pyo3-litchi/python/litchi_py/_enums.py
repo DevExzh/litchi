@@ -31,6 +31,7 @@ __all__ = [
     "OnLoss",
     "PageNumbers",
     "PartType",
+    "PropertyGroup",
     "RawAction",
     "RefreshStatus",
     "ReasonKind",
@@ -201,6 +202,15 @@ class LocationKind(enum.Enum):
     NotesPage = "notes_page"
     Shape = "shape"
     Image = "image"
+    Unknown = "unknown"
+
+
+class PropertyGroup(enum.Enum):
+    """A group of document properties named by a conversion finding."""
+
+    Core = "core"
+    Extended = "extended"
+    Custom = "custom"
     Unknown = "unknown"
 
 
@@ -620,6 +630,7 @@ ENUMS: Tuple[Type[enum.Enum], ...] = (
     OnLoss,
     PageNumbers,
     PartType,
+    PropertyGroup,
     RawAction,
     RefreshStatus,
     ReasonKind,

@@ -40,6 +40,7 @@ from ._enums import (
     OnLoss,
     PageNumbers,
     PartType,
+    PropertyGroup,
     RawAction,
     RefreshStatus,
     ReasonKind,
@@ -745,6 +746,7 @@ class ConversionReason:
     maximum: Optional[int]
     field: Optional[str]
     stream: Optional[str]
+    dropped: Optional[PropertyGroup]
     source_image: Optional[ImageKind]
     target_image: Optional[ImageKind]
     detail: Optional[str]

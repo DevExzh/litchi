@@ -6,7 +6,7 @@ use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
 use crate::enums::{
-    Category, FileFormat, ImageKind, LocationKind, OnLoss, ReasonKind, Severity,
+    Category, FileFormat, ImageKind, LocationKind, OnLoss, PropertyGroup, ReasonKind, Severity,
     ShapeContainerKind, Story, TargetLimit,
 };
 
@@ -248,8 +248,10 @@ pub struct ConversionReason {
     maximum: Option<u64>,
     /// The producer field whose optional value was ignored.
     field: Option<String>,
-    /// The unreadable compound-file stream of an `UnreadableStream` finding.
+    /// The unreadable property-set stream of an `UnreadableStream` finding.
     stream: Option<String>,
+    /// The property group an `UnreadableStream` finding dropped.
+    dropped: Option<PropertyGroup>,
     /// The source image encoding, when applicable.
     source_image: Option<ImageKind>,
     /// The target image encoding, when applicable.
@@ -269,6 +271,7 @@ impl ConversionReason {
             maximum: None,
             field: None,
             stream: None,
+            dropped: None,
             source_image: None,
             target_image: None,
             detail: None,
@@ -290,8 +293,12 @@ impl ConversionReason {
                 result.field = Some((*field).to_owned());
                 result.value = Some(u64::from(*value));
             },
-            Core::UnreadableStream { stream } => {
+            Core::UnreadableStream { stream, dropped } => {
                 result.stream = Some((*stream).to_owned());
+                result.dropped = Some(PropertyGroup::from_core(*dropped));
+                if result.dropped == Some(PropertyGroup::Unknown) {
+                    result.detail = Some(format!("dropped={dropped:?}"));
+                }
             },
             Core::Transcoded { from, to } => {
                 result.source_image = Some(ImageKind::from_core(*from));

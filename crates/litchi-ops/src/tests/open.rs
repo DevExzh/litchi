@@ -1472,28 +1472,112 @@ mod damaged_containers {
         bytes[link..link + 4].copy_from_slice(&entry.start_sector.to_le_bytes());
     }
 
+    /// The `docProps/` parts of an OOXML package, each with its XML text.
+    fn doc_props(bytes: &[u8]) -> std::collections::BTreeMap<String, String> {
+        use std::io::Read as _;
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut parts = std::collections::BTreeMap::new();
+        for index in 0..archive.len() {
+            let mut part = archive.by_index(index).unwrap();
+            let full = part.name().unwrap().into_owned();
+            if let Some(name) = full.strip_prefix("docProps/") {
+                let name = name.to_owned();
+                let mut text = String::new();
+                part.read_to_string(&mut text).unwrap();
+                parts.insert(name, text);
+            }
+        }
+        parts
+    }
+
+    /// Whether `part` holds the element `tag` with the text `value`.
+    fn has(
+        parts: &std::collections::BTreeMap<String, String>,
+        part: &str,
+        tag: &str,
+        value: &str,
+    ) -> bool {
+        parts
+            .get(part)
+            .is_some_and(|xml| xml.contains(&format!("<{tag}>{value}</{tag}>")))
+    }
+
+    /// The `UnreadableStream` findings of a conversion report.
+    fn unreadable_stream_findings(
+        report: &litchi_convert::Report,
+    ) -> Vec<(&'static str, litchi_convert::PropertyGroup)> {
+        report
+            .findings()
+            .iter()
+            .filter_map(|finding| match finding.reason {
+                litchi_convert::Reason::UnreadableStream { stream, dropped } => {
+                    assert_eq!(finding.category, litchi_convert::Category::Metadata);
+                    assert_eq!(finding.severity, litchi_convert::Severity::Dropped);
+                    Some((stream, dropped))
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
     /// A DOC, XLS or PPT file whose only damage is one property-set stream
     /// opens: its text reads, the container defect is reported, a metadata
-    /// query fails typed naming the stream instead of returning empty
-    /// metadata, a conversion succeeds with a finding naming the stream and
-    /// carries no document properties, a metadata write is refused, and a
-    /// no-op save keeps the bytes.
+    /// query fails typed naming the stream instead of returning partial or
+    /// empty metadata, a metadata write is refused, and a no-op save keeps
+    /// the bytes. A conversion succeeds: it carries every property of the
+    /// readable stream, drops only the unreadable stream's, and records a
+    /// finding naming the stream and each property group dropped.
     #[test]
-    fn an_unreadable_property_set_fails_the_metadata_query_and_converts_with_a_finding() {
-        for (fixture, format, target) in [
-            ("ole/doc/Lists.doc", FileFormat::Doc, FileFormat::Docx),
-            ("govdocs1/xls/216485.xls", FileFormat::Xls, FileFormat::Xlsx),
-            ("govdocs1/ppt/123307.ppt", FileFormat::Ppt, FileFormat::Pptx),
+    fn an_unreadable_property_set_fails_the_metadata_query_and_converts_the_other_stream() {
+        use litchi_convert::PropertyGroup;
+        const SUMMARY: &str = "\u{5}SummaryInformation";
+        const DOCUMENT_SUMMARY: &str = "\u{5}DocumentSummaryInformation";
+        // Each fixture, with whether its conversion carries the custom
+        // properties and the extended `app.xml` ones: PPTX output keeps only
+        // the core properties.
+        for (fixture, format, target, custom, extended) in [
+            (
+                "microsoft-office/word/word-review-controls.doc",
+                FileFormat::Doc,
+                FileFormat::Docx,
+                true,
+                true,
+            ),
+            (
+                "govdocs1/xls/216485.xls",
+                FileFormat::Xls,
+                FileFormat::Xlsx,
+                false,
+                true,
+            ),
+            (
+                "govdocs1/ppt/123307.ppt",
+                FileFormat::Ppt,
+                FileFormat::Pptx,
+                false,
+                false,
+            ),
         ] {
             let pristine = std::fs::read(super::super::test_data(fixture)).unwrap();
             let original = crate::open_bytes(pristine.clone()).unwrap();
             let expected = original.text().unwrap();
-            let author = original.metadata().unwrap().unwrap().author;
-            assert!(author.is_some(), "{fixture}");
-            let converted = original.convert_to(target).unwrap().output;
-            let carried = crate::open_bytes(converted).unwrap().metadata().unwrap();
-            assert_eq!(carried.unwrap().author, author, "{fixture}");
-            for name in ["\u{5}SummaryInformation", "\u{5}DocumentSummaryInformation"] {
+            let source = original.metadata().unwrap().unwrap();
+            assert!(source.author.is_some(), "{fixture}");
+            assert!(source.company.is_some(), "{fixture}");
+            let converted = original.convert_to(target).unwrap();
+            assert!(unreadable_stream_findings(&converted.report).is_empty());
+            let parts = doc_props(&converted.output);
+            let author = source.author.as_deref().unwrap();
+            let company = source.company.as_deref().unwrap();
+            assert!(has(&parts, "core.xml", "dc:creator", author), "{fixture}");
+            assert_eq!(
+                has(&parts, "app.xml", "Company", company),
+                extended,
+                "{fixture}"
+            );
+            assert_eq!(parts.contains_key("custom.xml"), custom, "{fixture}");
+
+            for name in [SUMMARY, DOCUMENT_SUMMARY] {
                 let mut bytes = pristine.clone();
                 break_regular_stream(&mut bytes, name);
                 let file = crate::open_bytes(bytes.clone()).expect("the file opens");
@@ -1522,23 +1606,101 @@ mod damaged_containers {
                 );
 
                 let converted = file.convert_to(target).expect("the conversion succeeds");
-                assert!(
-                    converted.report.findings().iter().any(|finding| {
-                        finding.category == litchi_convert::Category::Metadata
-                            && finding.severity == litchi_convert::Severity::Dropped
-                            && finding.reason
-                                == litchi_convert::Reason::UnreadableStream { stream: name }
-                    }),
-                    "{fixture} {name}: {:?}",
-                    converted.report.findings()
+                let dropped = if name == SUMMARY {
+                    vec![(name, PropertyGroup::Core)]
+                } else if custom {
+                    vec![
+                        (name, PropertyGroup::Extended),
+                        (name, PropertyGroup::Custom),
+                    ]
+                } else {
+                    vec![(name, PropertyGroup::Extended)]
+                };
+                assert_eq!(
+                    unreadable_stream_findings(&converted.report),
+                    dropped,
+                    "{fixture} {name}"
                 );
-                let carried = crate::open_bytes(converted.output)
-                    .unwrap()
-                    .metadata()
-                    .unwrap()
-                    .unwrap_or_default();
-                assert_eq!(carried.author, None, "{fixture} {name}");
-                assert_eq!(carried.title, None, "{fixture} {name}");
+                let parts = doc_props(&converted.output);
+                // DOC keeps `core.xml` for the category; XLSX always writes
+                // both parts; PPTX writes only `core.xml`, and has nothing to
+                // put in it without the summary properties.
+                let expected_parts: &[&str] = match (format, name == SUMMARY) {
+                    (FileFormat::Doc, true) => &["app.xml", "core.xml", "custom.xml"],
+                    (FileFormat::Ppt, true) => &[],
+                    (FileFormat::Ppt, false) => &["core.xml"],
+                    _ => &["app.xml", "core.xml"],
+                };
+                assert_eq!(
+                    parts.keys().map(String::as_str).collect::<Vec<_>>(),
+                    expected_parts,
+                    "{fixture} {name}"
+                );
+                let core = parts.get("core.xml").map_or("", String::as_str);
+                let app = parts.get("app.xml").map_or("", String::as_str);
+                if name == SUMMARY {
+                    // The summary properties are gone; the document-summary
+                    // ones, and DOC's custom properties, are carried.
+                    for tag in [
+                        "dc:title",
+                        "dc:creator",
+                        "cp:lastModifiedBy",
+                        "cp:revision",
+                        "dcterms:created",
+                        "dcterms:modified",
+                        "Template",
+                        "Pages",
+                        "Words",
+                    ] {
+                        assert!(
+                            !core.contains(&format!("<{tag}")),
+                            "{fixture} {name}: {core}"
+                        );
+                        assert!(
+                            !app.contains(&format!("<{tag}>")),
+                            "{fixture} {name}: {app}"
+                        );
+                    }
+                    assert_eq!(
+                        has(&parts, "app.xml", "Company", company),
+                        extended,
+                        "{fixture} {name}"
+                    );
+                    if let Some(manager) = &source.manager {
+                        assert!(
+                            has(&parts, "app.xml", "Manager", manager),
+                            "{fixture} {name}"
+                        );
+                    }
+                    if let Some(category) = &source.category {
+                        assert!(
+                            has(&parts, "core.xml", "cp:category", category),
+                            "{fixture} {name}"
+                        );
+                    }
+                    assert_eq!(parts.contains_key("custom.xml"), custom, "{fixture} {name}");
+                } else {
+                    // The document-summary and custom properties are gone;
+                    // the summary ones are carried.
+                    assert!(
+                        has(&parts, "core.xml", "dc:creator", author),
+                        "{fixture} {name}"
+                    );
+                    if let Some(title) = &source.title {
+                        assert!(
+                            has(&parts, "core.xml", "dc:title", title),
+                            "{fixture} {name}"
+                        );
+                    }
+                    for tag in ["Company", "Manager"] {
+                        assert!(
+                            !app.contains(&format!("<{tag}>")),
+                            "{fixture} {name}: {app}"
+                        );
+                    }
+                    assert!(!core.contains("<cp:category"), "{fixture} {name}: {core}");
+                    assert!(!parts.contains_key("custom.xml"), "{fixture} {name}");
+                }
 
                 let error = file
                     .set(
