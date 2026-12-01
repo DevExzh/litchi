@@ -151,8 +151,8 @@ pub enum Defect {
     /// A `BOUNDSHEET` position does not lead to a worksheet, which is not
     /// read. The ordinal is the `BOUNDSHEET` record; the observed value says
     /// why: 0 no `BOF` there, 1 inside the workbook globals, 2 a position an
-    /// earlier entry already names, 3 a substream that does not end before the
-    /// next listed one.
+    /// earlier entry already names, 3 a substream that does not end (or is cut
+    /// short) before the next listed one or the end of the stream.
     SheetPosition,
     /// A substream after the workbook globals that no `BOUNDSHEET` entry
     /// leads to is not read. The ordinal is its `BOF`; the observed value is its
@@ -167,6 +167,10 @@ pub enum Defect {
     /// apostrophe, zero for an empty name, or the name's length in UTF-16 code
     /// units for a repeated one.
     SheetName,
+    /// Every worksheet that is read is hidden, because the visible ones are
+    /// not read; a workbook shows at least one sheet, so the first is shown.
+    /// The ordinal is zero.
+    NoVisibleSheet,
     /// The Visual Basic project stored beside the workbook is not read. The
     /// ordinal is zero.
     VbaProject,
@@ -235,6 +239,7 @@ impl Defect {
             Self::SheetPosition => "a BOUNDSHEET position does not lead to a worksheet",
             Self::UnlistedSubstream => "a substream no BOUNDSHEET entry leads to is not read",
             Self::SheetName => "a sheet name later Excel versions do not accept was repaired",
+            Self::NoVisibleSheet => "no worksheet read is visible; the first is shown",
             Self::VbaProject => "the Visual Basic project is not read",
         }
     }

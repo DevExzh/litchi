@@ -167,11 +167,22 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
     unlisted_substreams(reading, stream, globals_end, &substreams);
     // A tab that is not read falls back to the first visible worksheet, as
     // the active and first visible tab must be visible.
-    let first_visible = book
+    let first_visible = match book
         .sheets
         .iter()
         .position(|sheet| sheet.visibility == Visibility::Visible)
-        .unwrap_or(0);
+    {
+        Some(index) => index,
+        None => {
+            // Every worksheet read is hidden (the visible ones were not
+            // read); a workbook shows at least one, so the first is shown.
+            if let Some(first) = book.sheets.first_mut() {
+                first.visibility = Visibility::Visible;
+                reading.record(Class::NoVisibleSheet, 0, 0);
+            }
+            0
+        },
+    };
     let tab = |index: usize| {
         lowered_index
             .get(index)

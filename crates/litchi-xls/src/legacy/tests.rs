@@ -1075,3 +1075,28 @@ fn page_setup_fields_say_which_fields_are_not_read() {
     );
     assert_eq!(observed(biff5::Defect::ViewFlags), Some(0x08B6));
 }
+
+#[test]
+fn a_workbook_whose_read_sheets_are_all_hidden_shows_the_first() {
+    let mut stream = biff5_stream(
+        &[],
+        &[
+            (0, b"Gone", biff5_worksheet(0x0010, &[])),
+            (
+                0,
+                b"Hidden",
+                biff5_worksheet(0x0010, &number(0, 0, 15, 1.0)),
+            ),
+        ],
+    );
+    set_position(&mut stream, b"Gone", 1 << 30);
+    let hidden = stream
+        .windows(17)
+        .position(|window| window[..4] == [0x85, 0x00, 13, 0x00] && window.ends_with(b"Hidden"))
+        .unwrap();
+    stream[hidden + 8] = 1;
+    let package = open(&compound_file(stream, false));
+    assert_eq!(package.workbook().worksheet_names().unwrap(), ["Hidden"]);
+    assert_eq!(count(&package, biff5::Defect::NoVisibleSheet), 1);
+    assert_eq!(value(&package, 0, 0, 0), Some(CellValue::Float(1.0)));
+}
