@@ -33,5 +33,12 @@ fn the_text_output_limit_is_a_typed_limit_on_every_route() {
     for file in [open_bytes(bytes).unwrap(), open(&path).unwrap()] {
         let error = file.text().unwrap_err();
         assert_eq!(error.code(), Code::LimitExceeded, "{error}");
+        // The error names the used range and points at the stored cells;
+        // the text limit is no open option to raise.
+        assert!(error.message().contains("A1:IV65536"), "{error}");
+        assert!(error.message().contains("\"Grid\""), "{error}");
+        let suggestion = error.suggestion().unwrap_or_default();
+        assert!(suggestion.contains("Worksheet::cells"), "{error}");
+        assert!(!suggestion.contains("open options"), "{error}");
     }
 }

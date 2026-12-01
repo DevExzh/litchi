@@ -1784,7 +1784,7 @@ impl Classify for litchi_xlsb::package::PackageError {
             Self::Common(error) if common_limit(error) => Class::of(Code::LimitExceeded),
             Self::Wire(error) => error.classify(),
             Self::Execution(error) => error.classify(),
-            Self::ExternalLinkLimitExceeded { .. } | Self::Limit { .. } => {
+            Self::ExternalLinkLimitExceeded { .. } | Self::Limit { .. } | Self::TextOutput(_) => {
                 Class::of(Code::LimitExceeded)
             },
             Self::UnsupportedOpenPolicy { .. } => Class::of(Code::InvalidArgument),

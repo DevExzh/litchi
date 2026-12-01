@@ -567,7 +567,28 @@ impl Xls {
     /// # Errors
     /// Returns the native source or semantic read error.
     pub fn text(&self) -> Result<String> {
-        Ok(self.owner().workbook().text()?)
+        self.owner().workbook().text().map_err(|error| {
+            let maximum = match &error {
+                litchi_xls::package::Error::TextOutput(limit)
+                    if limit.kind() == litchi_core::text_output::TextOutputLimitKind::Cells =>
+                {
+                    Some(limit.limit())
+                },
+                litchi_xls::package::Error::Source(
+                    litchi_xls::SourceBackedError::ResourceLimit {
+                        resource: "text cells",
+                        maximum,
+                        ..
+                    },
+                ) => Some(*maximum),
+                _ => None,
+            };
+            maximum
+                .and_then(|maximum| {
+                    super::cell_text::locate_dense_text_limit(FileFormat::Xls, self, maximum)
+                })
+                .unwrap_or_else(|| error.into())
+        })
     }
 
     /// Stream XLS text through the native source-backed sink when available.
