@@ -438,6 +438,21 @@ fn resolve_docx_lists(document: &litchi_docx::Document) -> Result<Vec<Option<Lis
     Ok(resolved)
 }
 
+/// Whether DOC paragraph properties place the paragraph in a list.
+///
+/// An `iLfo` of zero means the paragraph is not part of a list ([MS-DOC]
+/// 2.4.6.3, `sprmPIlfo`), and an `iLvl` of 12 means the list skips the
+/// paragraph (`sprmPIlvl`); either leaves it a plain paragraph.
+#[cfg(feature = "doc")]
+pub(super) fn doc_paragraph_in_list(
+    properties: &litchi_doc::parts::pap::ParagraphProperties,
+) -> bool {
+    properties.list_level != Some(12)
+        && properties
+            .list_format_override
+            .is_some_and(|value| value != 0)
+}
+
 #[cfg(feature = "doc")]
 fn resolve_doc_lists(document: &litchi_doc::Document) -> Result<Vec<Option<ListItemInfo>>> {
     use litchi_doc::Element;
@@ -458,11 +473,7 @@ fn resolve_doc_lists(document: &litchi_doc::Document) -> Result<Vec<Option<ListI
                 "Markdown export cannot preserve legacy DOC autonumber counters and restarts",
             ));
         }
-        if properties.list_level == Some(12)
-            || properties
-                .list_format_override
-                .is_none_or(|value| value == 0)
-        {
+        if !doc_paragraph_in_list(properties) {
             resolved.push(None);
             continue;
         }
