@@ -137,9 +137,3 @@
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
 - Upstream path: `by_type/ppt-part2.zip`, member `498/498968.ppt`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
-
-`doc/532241.doc` is copied byte-for-byte from the GovDocs1 corpus: a Macintosh Word 6.0.1 document whose summary properties use a byte-swapped FMTID and unaligned value offsets.
-
-- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
-- Upstream path: `by_type/doc.zip`, member `532/532241.doc`.
-- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
