@@ -275,10 +275,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - RTF: in a body without `\pard`, a paragraph-property splice that restores
   later paragraphs with a `\pard` replay repeats the controls before the
-  first text, on both sides of any bookmark, field or other non-header group
-  there (and refuses one the reader does not model), a replay leaves
-  document-level controls out, and the whole-body layout rewrite refuses a
-  body whose first text follows paragraph controls it would reset.
+  first text, on both sides of any header table, bookmark, field or other
+  group there (and refuses one the reader does not model), a replay never
+  repeats document, section or header controls, and the whole-body layout
+  rewrite refuses a body whose first text follows paragraph controls it
+  would reset.
 - DOC: a paragraph takes its properties from its paragraph mark, so a
   fast-saved document whose paragraph text and mark lie in different pieces
   reads the mark's alignment, indents, style and table membership; a
