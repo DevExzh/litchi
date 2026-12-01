@@ -332,6 +332,28 @@ impl std::error::Error for LeafError {
 }
 
 impl LeafError {
+    /// Whether this is the Pages input-byte bound, the one iWork source
+    /// limit whose default `OpenOptions::pages_options` can raise.
+    #[cfg(feature = "pages")]
+    pub(crate) fn is_selectable_pages_input_limit(&self) -> bool {
+        use litchi_pages::{LimitKind, PackageError, SourceLimitKind};
+
+        let ceiling = litchi_iwa_archive::Limits::MAX_INPUT_BYTES;
+        match self {
+            Self::Pages(PackageError::Limit {
+                kind: LimitKind::Source(SourceLimitKind::InputBytes),
+                maximum,
+                ..
+            }) => *maximum < ceiling,
+            Self::Pages(PackageError::Archive(litchi_iwa_archive::Error::Limit {
+                kind: litchi_iwa_archive::LimitKind::InputBytes,
+                maximum,
+                ..
+            })) => *maximum < ceiling,
+            _ => false,
+        }
+    }
+
     /// The unified code of the leaf error.
     ///
     /// Read failures of a package detection accepted are corrupt files,

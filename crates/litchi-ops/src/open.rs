@@ -33,6 +33,10 @@ mod path;
 /// is unset: the facade's `UNIFIED_*_FALLBACK_MAX_INPUT_BYTES`.
 const NEUTRAL_MAX_INPUT_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
+/// The scope of the input-size refusal [`OpenOptions::max_input_bytes`]
+/// selects.
+pub(crate) const UNIFIED_INPUT_SCOPE: &str = "unified open input";
+
 /// Open the file at `path`, detecting its format from the content.
 ///
 /// One detection pass classifies the file and builds the owner the format's
@@ -326,7 +330,7 @@ pub(crate) fn check_input_len(observed: u64, limit: u64) -> Result<()> {
                 resource: litchi_core::Resource::InputBytes,
                 observed,
                 limit,
-                scope: Arc::from("unified open input"),
+                scope: Arc::from(UNIFIED_INPUT_SCOPE),
             })
             .into(),
         );

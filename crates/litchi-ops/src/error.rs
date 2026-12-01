@@ -1001,8 +1001,43 @@ impl std::error::Error for Error {
     }
 }
 
+/// The default for a bound no open option raises: one fixed in the reader
+/// or writer, or one another options type of the failing call selects.
 const LIMIT_SUGGESTION: &str =
-    "raise the matching limit in the open options if the input is trusted";
+    "no open option raises the bound the error names; reduce what exceeds it";
+/// The unified input ceiling and the leaf input bounds it selects.
+const MAX_INPUT_SUGGESTION: &str = "raise `OpenOptions::max_input_bytes` if the input is trusted";
+/// The compound-file input bound, which `max_input_bytes` selects and the
+/// DOC and PPT source limits also cap.
+#[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
+const CFB_INPUT_SUGGESTION: &str = "raise `OpenOptions::max_input_bytes` if the input is trusted, and for DOC or PPT also the input-byte limit of `DocOptions::source_limits` or `OpenOptions::ppt_source_limits`";
+#[cfg(feature = "doc")]
+const DOC_SOURCE_LIMIT_SUGGESTION: &str = "raise the input-byte limit of `DocOptions::source_limits`, passed with `OpenOptions::doc`, if the input is trusted";
+#[cfg(feature = "ppt")]
+const PPT_SOURCE_LIMIT_SUGGESTION: &str =
+    "raise the matching limit in `OpenOptions::ppt_source_limits` if the input is trusted";
+#[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
+const OOXML_LIMIT_SUGGESTION: &str =
+    "raise the matching limit in `OpenOptions::ooxml_limits` if the input is trusted";
+#[cfg(feature = "encryption")]
+const OOXML_ENCRYPTION_LIMIT_SUGGESTION: &str =
+    "raise the matching limit in `OpenOptions::ooxml_encryption_limits` if the input is trusted";
+#[cfg(feature = "rtf")]
+const RTF_SOURCE_LIMIT_SUGGESTION: &str =
+    "raise the matching source limit in `OpenOptions::rtf_options` if the input is trusted";
+#[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]
+const ODF_LIMIT_SUGGESTION: &str =
+    "raise the matching limit in `OpenOptions::odf_options` if the input is trusted";
+#[cfg(feature = "pages")]
+const PAGES_INPUT_SUGGESTION: &str = "raise the input-byte limit of the source limits in `OpenOptions::pages_options` if the input is trusted";
+const BATCH_LIMIT_SUGGESTION: &str =
+    "raise the matching bound in the `batch::SourceLimits` passed to `batch::from_bytes`";
+#[cfg(all(
+    feature = "eval",
+    any(feature = "xlsx", feature = "xlsb", feature = "xls")
+))]
+const CALC_LIMIT_SUGGESTION: &str =
+    "raise `calc::Options::max_cells` or `calc::Options::max_depth`";
 #[cfg(feature = "xls")]
 const READER_LIMIT_SUGGESTION: &str = "the reader's bound is fixed and no open option raises it; save a copy of the workbook with fewer of them, for example in Excel or LibreOffice";
 #[cfg(feature = "doc")]
@@ -1080,12 +1115,12 @@ impl Classify for crate::transaction::Error {
 
 impl Classify for crate::batch::Error {
     fn classify(&self) -> Class {
-        Class::of(match self {
-            Self::InvalidLimit { .. } => Code::InvalidArgument,
-            Self::Limit { .. } => Code::LimitExceeded,
-            Self::Malformed { .. } => Code::CorruptBatch,
-            Self::Allocation { .. } => Code::InternalError,
-        })
+        match self {
+            Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
+            Self::Limit { .. } => Class::suggest(Code::LimitExceeded, BATCH_LIMIT_SUGGESTION),
+            Self::Malformed { .. } => Class::of(Code::CorruptBatch),
+            Self::Allocation { .. } => Class::of(Code::InternalError),
+        }
     }
 }
 
@@ -1122,12 +1157,12 @@ impl Classify for crate::import::Error {
 ))]
 impl Classify for crate::calc::Error {
     fn classify(&self) -> Class {
-        Class::of(match self {
-            Self::NotACell => Code::InvalidArgument,
-            Self::Unsupported | Self::Volatile => Code::UnsupportedCapability,
-            Self::Limit { .. } => Code::LimitExceeded,
-            Self::Suspended => Code::InternalError,
-        })
+        match self {
+            Self::NotACell => Class::of(Code::InvalidArgument),
+            Self::Unsupported | Self::Volatile => Class::of(Code::UnsupportedCapability),
+            Self::Limit { .. } => Class::suggest(Code::LimitExceeded, CALC_LIMIT_SUGGESTION),
+            Self::Suspended => Class::of(Code::InternalError),
+        }
     }
 }
 
@@ -1260,6 +1295,13 @@ impl Classify for litchi_core::Error {
             | Self::XmlCompactness { .. }
             | Self::InvalidContentType { .. }
             | Self::ZipError(_) => Class::of(Code::CorruptFile),
+            // The unified input ceiling is `OpenOptions::max_input_bytes`.
+            Self::ResourceLimit(limit)
+                if limit.resource == litchi_core::Resource::InputBytes
+                    && *limit.scope == *crate::open::UNIFIED_INPUT_SCOPE =>
+            {
+                Class::suggest(Code::LimitExceeded, MAX_INPUT_SUGGESTION)
+            },
             Self::ResourceLimit(_) => Class::of(Code::LimitExceeded),
             Self::Unsupported(_) => Class::of(Code::UnsupportedCapability),
             Self::Refused(refusal) => refusal.classify(),
@@ -1357,6 +1399,12 @@ impl Classify for litchi_opc::OpcError {
             // The proof is caller-owned input, while a source that changes
             // during the operation remains an I/O freshness failure above.
             Self::SourceArtifactMismatch { .. } => Class::of(Code::InvalidInput),
+            // Every package source limit is a field of
+            // `OpenOptions::ooxml_limits`; an overflow reports no finite
+            // bound to raise.
+            Self::Limit { maximum, .. } if *maximum != u64::MAX => {
+                Class::suggest(Code::LimitExceeded, OOXML_LIMIT_SUGGESTION)
+            },
             Self::Limit { .. }
             | Self::SourcePartSpliceLimit { .. }
             | Self::CentralDirectorySpoolLimitExceeded { .. } => Class::of(Code::LimitExceeded),
@@ -1399,6 +1447,16 @@ impl Classify for litchi_cfb::OleError {
             Self::Io(error) => error.classify(),
             Self::SourceChanged { .. } => Class::of(Code::IoError),
             Self::NotOleFile => Class::of(Code::UnsupportedFormat),
+            // The compound-file input bound is selected by the open options;
+            // every other compound-file and property-set bound is fixed.
+            #[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
+            Self::LimitExceeded {
+                resource: "input bytes",
+                maximum,
+                ..
+            } if *maximum < litchi_cfb::OleFileLimits::MAX_INPUT_BYTES => {
+                Class::suggest(Code::LimitExceeded, CFB_INPUT_SUGGESTION)
+            },
             Self::LimitExceeded { .. } => Class::of(Code::LimitExceeded),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::InvalidFormat(_)
@@ -1831,6 +1889,15 @@ impl Classify for litchi_doc::Error {
             Self::Signature(error) => error.classify(),
             Self::Crypto(error) => error.classify(),
             Self::PatchConflict => Class::of(Code::InvalidInput),
+            // Only the input bytes of `DocOptions::source_limits` can be
+            // raised; the entry and aggregate defaults are their ceilings.
+            Self::Limit {
+                kind: litchi_doc::SourceLimitKind::InputBytes,
+                maximum,
+                ..
+            } if *maximum < litchi_doc::SourceLimits::MAX_INPUT_BYTES as u64 => {
+                Class::suggest(Code::LimitExceeded, DOC_SOURCE_LIMIT_SUGGESTION)
+            },
             Self::Limit { .. } => Class::of(Code::LimitExceeded),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::PasswordRequired => Class::suggest(Code::DocumentProtected, PASSWORD_SUGGESTION),
@@ -2072,6 +2139,15 @@ impl Classify for litchi_xls::Error {
             Self::EncryptedMetadata => {
                 Class::suggest(Code::UnsupportedCapability, ENCRYPTED_METADATA_SUGGESTION)
             },
+            // The input bound is `OpenOptions::max_input_bytes`, up to the
+            // reader's ceiling; the other workbook bounds are fixed.
+            Self::Limit {
+                kind: litchi_xls::LimitKind::InputBytes,
+                maximum,
+                ..
+            } if *maximum < litchi_xls::SourceLimits::MAX_INPUT_BYTES as u64 => {
+                Class::suggest(Code::LimitExceeded, MAX_INPUT_SUGGESTION)
+            },
             Self::Limit { .. } => Class::of(Code::LimitExceeded),
             Self::Io(error) => error.classify(),
             Self::Cfb(error) => error.classify(),
@@ -2209,6 +2285,15 @@ impl Classify for litchi_xls::SourceBackedError {
             Self::Parse(error) => error.classify(),
             Self::Execution(error) => error.classify(),
             Self::SourceChanged { .. } => Class::of(Code::IoError),
+            // The source-backed input bound is `OpenOptions::max_input_bytes`;
+            // the scan and materialization bounds are fixed.
+            Self::ResourceLimit {
+                resource: "input bytes" | "raw source input bytes",
+                maximum,
+                ..
+            } if *maximum < litchi_xls::SourceLimits::MAX_INPUT_BYTES as u64 => {
+                Class::suggest(Code::LimitExceeded, MAX_INPUT_SUGGESTION)
+            },
             Self::ResourceLimit { .. } => Class::of(Code::LimitExceeded),
             Self::EncryptedUnsupported => {
                 Class::suggest(Code::DocumentProtected, PASSWORD_SUGGESTION)
@@ -2324,6 +2409,23 @@ impl Classify for litchi_ppt::Error {
             #[cfg(feature = "sign")]
             Self::Signature(error) => error.classify(),
             Self::Graph(error) => error.classify(),
+            // Only the input and aggregate payload bytes of
+            // `OpenOptions::ppt_source_limits` default below their
+            // ceilings; the other source limits default to theirs.
+            Self::Limit {
+                kind: litchi_ppt::SourceLimitKind::InputBytes,
+                maximum,
+                ..
+            } if *maximum < litchi_ppt::SourceLimits::MAX_INPUT_BYTES => {
+                Class::suggest(Code::LimitExceeded, PPT_SOURCE_LIMIT_SUGGESTION)
+            },
+            Self::Limit {
+                kind: litchi_ppt::SourceLimitKind::AggregatePayloadBytes,
+                maximum,
+                ..
+            } if *maximum < litchi_ppt::SourceLimits::MAX_AGGREGATE_PAYLOAD_BYTES => {
+                Class::suggest(Code::LimitExceeded, PPT_SOURCE_LIMIT_SUGGESTION)
+            },
             Self::Limit { .. } | Self::ResourceLimit(_) => Class::of(Code::LimitExceeded),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::AllocationFailed(_) => Class::of(Code::InternalError),
@@ -2365,6 +2467,9 @@ fn classify_ppt_officeart(error: &litchi_ppt::odraw::Error) -> Class {
 impl Classify for litchi_odf_common::Error {
     fn classify(&self) -> Class {
         match self {
+            Self::Limit { kind, .. } if odf_limit_is_selectable(*kind) => {
+                Class::suggest(Code::LimitExceeded, ODF_LIMIT_SUGGESTION)
+            },
             Self::Limit { .. } => Class::of(Code::LimitExceeded),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::Refused(refusal) => refusal.classify(),
@@ -2376,6 +2481,28 @@ impl Classify for litchi_odf_common::Error {
             _ => Class::of(Code::InternalError),
         }
     }
+}
+
+/// Whether `OpenOptions::odf_options` can raise the ODF bound `kind` above
+/// its default: the input bytes and the semantic chart, resource, history
+/// and scalar bounds. The other bounds default to their ceilings.
+#[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]
+fn odf_limit_is_selectable(kind: litchi_odf_common::LimitKind) -> bool {
+    use litchi_odf_common::{LimitKind, RawXmlLimitKind, SemanticLimitKind, SourceLimitKind};
+
+    matches!(
+        kind,
+        LimitKind::Source(SourceLimitKind::InputBytes)
+            | LimitKind::RawXml(RawXmlLimitKind::InputBytes)
+            | LimitKind::Semantic(
+                SemanticLimitKind::Axes
+                    | SemanticLimitKind::Series
+                    | SemanticLimitKind::RangeItems
+                    | SemanticLimitKind::Resources
+                    | SemanticLimitKind::History
+                    | SemanticLimitKind::ScalarBytes
+            )
+    )
 }
 
 #[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]
@@ -2605,7 +2732,12 @@ impl Classify for litchi_rtf::Error {
             {
                 Class::suggest(Code::LimitExceeded, RTF_FIXED_LIMIT_SUGGESTION)
             },
-            Self::Limit { .. } | Self::LimitExceeded { .. } => Class::of(Code::LimitExceeded),
+            // Every source limit is a field of `OpenOptions::rtf_options`.
+            Self::Limit { .. } => Class::suggest(Code::LimitExceeded, RTF_SOURCE_LIMIT_SUGGESTION),
+            // The compression bound is fixed for a caller of the unified API.
+            Self::LimitExceeded { .. } => {
+                Class::suggest(Code::LimitExceeded, RTF_FIXED_LIMIT_SUGGESTION)
+            },
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::AllocationFailed { .. } => Class::of(Code::InternalError),
             Self::UnsupportedCodePage(_) | Self::UnsupportedContent(_) => {
@@ -2621,6 +2753,10 @@ impl Classify for litchi_rtf::edit::Error {
     fn classify(&self) -> Class {
         match self {
             Self::Refused(refusal) => refusal.kind().classify(),
+            // The input bound is the source limit of `OpenOptions::rtf_options`.
+            Self::InputTooLarge { limit, .. } if *limit != usize::MAX => {
+                Class::suggest(Code::LimitExceeded, RTF_SOURCE_LIMIT_SUGGESTION)
+            },
             Self::Limit { .. } | Self::InputTooLarge { .. } => Class::of(Code::LimitExceeded),
             // A fixed reader bound: the text must be shorter.
             Self::InfoTextTooLarge { .. } => {
@@ -2678,6 +2814,10 @@ impl Classify for litchi_crypto::ooxml::Error {
         match self {
             Self::Io(error) => error.classify(),
             Self::Password => Class::suggest(Code::InvalidArgument, WRONG_PASSWORD_SUGGESTION),
+            // The `DataSpaces` bounds are capped below the selectable ones.
+            Self::Limit { resource, .. } if !resource.starts_with("DataSpaces") => {
+                Class::suggest(Code::LimitExceeded, OOXML_ENCRYPTION_LIMIT_SUGGESTION)
+            },
             Self::Limit { .. } => Class::of(Code::LimitExceeded),
             Self::InvalidLimit(_) | Self::PasswordRequired => Class::of(Code::InvalidArgument),
             Self::Unsupported(_) => Class::of(Code::UnsupportedCapability),
@@ -3065,6 +3205,10 @@ from_leaf!(#[cfg(iwork_adapter)] crate::format::iwork::LeafError => Iwork, None)
 #[cfg(iwork_adapter)]
 impl Classify for crate::format::iwork::LeafError {
     fn classify(&self) -> Class {
+        #[cfg(feature = "pages")]
+        if self.is_selectable_pages_input_limit() {
+            return Class::suggest(Code::LimitExceeded, PAGES_INPUT_SUGGESTION);
+        }
         Class::of(self.code())
     }
 }

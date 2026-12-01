@@ -244,7 +244,7 @@ pub(super) fn open<T: ZipTail>(path: &Path, options: &OpenOptions, tail: &T) -> 
                 resource: litchi_core::Resource::InputBytes,
                 observed: length,
                 limit: u64::try_from(usize::MAX).unwrap_or(u64::MAX),
-                scope: std::sync::Arc::from("unified open input"),
+                scope: std::sync::Arc::from(super::UNIFIED_INPUT_SCOPE),
             },
         ))
     })?;
