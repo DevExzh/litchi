@@ -426,6 +426,12 @@ pub enum ShapeDefect {
     /// Producers write small negative margins, which LibreOffice still
     /// renders as written. The context is the property identifier.
     OutOfRangeTextMargin,
+    /// A group member's shape atom left its `fChild` flag unset
+    /// ([MS-ODRAW] 2.2.40 `OfficeArtFSP`), as `PowerPoint` writes for a group
+    /// nested in a group. The container nesting decides membership, as
+    /// LibreOffice and POI decide it, so the shape is read as the member it
+    /// is. The context is the shape's raw flags.
+    MemberWithoutChildFlag,
 }
 
 impl ShapeDefect {
@@ -450,6 +456,9 @@ impl ShapeDefect {
             },
             Self::OutOfRangeTextMargin => {
                 "treated a text margin outside the MS-ODRAW range as absent so its default applies"
+            },
+            Self::MemberWithoutChildFlag => {
+                "read a group member whose shape atom does not set the child flag as a member"
             },
         }
     }
