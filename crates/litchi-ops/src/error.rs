@@ -2160,6 +2160,8 @@ impl Classify for litchi_xls::package::Error {
                 "export the original encrypted source explicitly",
             ),
             Self::InvalidData(_) => Class::of(Code::CorruptFile),
+            // The workbook's text exceeds a text-output limit.
+            Self::TextOutput(_) => Class::of(Code::LimitExceeded),
             _ => Class::of(Code::InternalError),
         }
     }

@@ -33,6 +33,10 @@ pub enum LimitKind {
     Operations,
     /// A dimension of the embedded OLE-object capture/publication policy.
     OleObject(crate::ole_object::LimitKind),
+    /// BIFF records traversed in one record stream.
+    Records,
+    /// Bytes of one BIFF record stream.
+    StreamBytes,
 }
 
 impl LimitKind {
@@ -43,6 +47,8 @@ impl LimitKind {
             Self::AggregateBytes => "aggregate bytes",
             Self::Operations => "staged changes",
             Self::OleObject(kind) => kind.description(),
+            Self::Records => "BIFF records",
+            Self::StreamBytes => "BIFF stream bytes",
         }
     }
 }
@@ -658,6 +664,26 @@ impl From<litchi_biff::Error> for Error {
                     "truncated BIFF payload: declared {declared} bytes, only {available} available"
                 ),
             },
+            // A stream with more records, or more bytes, than the reader's
+            // fixed bounds is a resource limit, not corruption.
+            litchi_biff::Error::LimitExceeded {
+                resource: litchi_biff::Resource::RecordCount,
+                observed,
+                maximum,
+            } => Error::Limit {
+                kind: LimitKind::Records,
+                observed,
+                maximum,
+            },
+            litchi_biff::Error::LimitExceeded {
+                resource: litchi_biff::Resource::InputBytes | litchi_biff::Resource::OutputBytes,
+                observed,
+                maximum,
+            } => Error::Limit {
+                kind: LimitKind::StreamBytes,
+                observed,
+                maximum,
+            },
             other => Error::InvalidData(other.to_string()),
         }
     }
@@ -1018,5 +1044,34 @@ mod tests {
             assert!(!error.to_string().contains(payload));
             assert!(!format!("{error:?}").contains(payload));
         }
+    }
+
+    #[test]
+    fn biff_resource_limits_are_typed_limits() {
+        let error = Error::from(litchi_biff::Error::LimitExceeded {
+            resource: litchi_biff::Resource::RecordCount,
+            observed: 1_000_001,
+            maximum: 1_000_000,
+        });
+        assert!(matches!(
+            error,
+            Error::Limit {
+                kind: LimitKind::Records,
+                observed: 1_000_001,
+                maximum: 1_000_000,
+            }
+        ));
+        let error = Error::from(litchi_biff::Error::LimitExceeded {
+            resource: litchi_biff::Resource::InputBytes,
+            observed: 2,
+            maximum: 1,
+        });
+        assert!(matches!(
+            error,
+            Error::Limit {
+                kind: LimitKind::StreamBytes,
+                ..
+            }
+        ));
     }
 }
