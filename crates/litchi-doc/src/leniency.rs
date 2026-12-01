@@ -526,6 +526,13 @@ pub enum StyleDefect {
     /// style; LibreOffice moves to the end of the record whatever the sets
     /// consumed (`WW8RStyle::Import1Style`).
     TrailingPropertyBytes,
+    /// A style's character formatting set held a well-formed SPRM of another
+    /// type, such as a paragraph SPRM. The decoded set drops it.
+    ///
+    /// MS-DOC 2.9.336 lets a character UPX hold only character SPRMs. Word
+    /// and LibreOffice apply none of the others to text, so the SPRM changes
+    /// nothing; the stored bytes stay in the raw `STD`.
+    ForeignSprm,
     /// `StdfBase.grfstd` set a reserved bit (`0x0080` or `0xE000`).
     ///
     /// MS-DOC 2.9.112: the reserved bits "MUST be 0 and MUST be ignored".
@@ -561,6 +568,9 @@ impl StyleDefect {
             },
             Self::PropertySetPadding => {
                 "ignored the non-zero alignment byte after the formatting set"
+            },
+            Self::ForeignSprm => {
+                "dropped the SPRMs of another type from the style's character formatting set"
             },
             Self::TrailingPropertyBytes => {
                 "ignored the bytes after the last formatting set in the style record"
