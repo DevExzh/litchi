@@ -182,11 +182,12 @@ fn layout_the_splice_cannot_prove_is_refused() {
         RefusalKind::UnsupportedContent
     );
     // The state the next paragraph inherits was set before the first text
-    // of a body without `\pard`, which a `\pard` replay would lose; the body
-    // is not plain text, so it is not rewritten either.
+    // of a body without `\pard` by a control the reader does not model, so
+    // a `\pard` replay is not provable; the body is not plain text, so it is
+    // not rewritten either.
     assert_eq!(
         refusal(try_relayout(
-            br"{\rtf1\keepn A\par {\b B}\par}",
+            br"{\rtf1\future42\keepn A\par {\b B}\par}",
             0,
             ParagraphLayoutPatch::new().with_keep_together(true)
         )),
@@ -204,5 +205,54 @@ fn a_paragraph_whose_text_starts_inside_a_closing_group_gets_the_control_before_
     assert_eq!(
         relayout(source, 1, ParagraphLayoutPatch::new().with_space_before(240)),
         b"{\\rtf1\\pard\\plain \\qc \\li0 {\\b A\r\n\\par \\sb240 B one}\\sb240 {\\b two\r\n\\par \\sb0 C\r\n\\par }}"
+    );
+}
+
+#[test]
+fn bodies_without_pard_replay_the_controls_before_their_first_text() {
+    // Without a `\pard` the root-level controls between the header and the
+    // first text are every paragraph's state; the `\pard` replay that
+    // restores keep-with-next on the next paragraph writes them again.
+    let header = r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}";
+    let keep_next = ParagraphLayoutPatch::new().with_keep_with_next(true);
+    for (body, expected) in [
+        (
+            r"\nowidctlpar\hyphpar0 A\par B\par C\par}",
+            r"\nowidctlpar\hyphpar0 \keepn A\par \pard\nowidctlpar\hyphpar0 B\par C\par}",
+        ),
+        (
+            r"\li720\nowidctlpar A\par B\par C\par}",
+            r"\li720\nowidctlpar \keepn A\par \pard\li720\nowidctlpar B\par C\par}",
+        ),
+        (
+            r"\rtlpar\nowidctlpar A\par B\par C\par}",
+            r"\rtlpar\nowidctlpar \keepn A\par \pard\rtlpar\nowidctlpar B\par C\par}",
+        ),
+    ] {
+        let source = format!("{header}{body}");
+        assert_eq!(
+            String::from_utf8(relayout(source.as_bytes(), 0, keep_next)).unwrap(),
+            format!("{header}{expected}")
+        );
+    }
+    // Document-level controls stay out of the replay.
+    assert_eq!(
+        relayout(br"{\rtf1\ansi One\par Two}", 0, keep_next),
+        br"{\rtf1\ansi \keepn One\par \pard Two}"
+    );
+    // Keep-with-next that the second paragraph inherits from the body's
+    // first controls has no control of its own to remove; the whole-body
+    // rewrite would reset the controls before the first text: refused.
+    let inherited = format!(
+        "{header}{}",
+        r"\nowidctlpar\hyphpar0\keepn A\par B\par C\par}"
+    );
+    assert_eq!(
+        refusal(try_relayout(
+            inherited.as_bytes(),
+            1,
+            ParagraphLayoutPatch::new().with_keep_with_next(false)
+        )),
+        RefusalKind::UnsupportedContent
     );
 }

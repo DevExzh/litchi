@@ -560,7 +560,23 @@ fn frame_layout_batch_validation_and_unknown_source_spans_are_atomic() {
     assert_eq!(batch.operation_count(), 0);
     assert_eq!(source.to_bytes().unwrap(), before);
 
-    let unknown = Package::parse(r"{\rtf1\ansi\future42 One{\*\vendor retained}\par Two}").unwrap();
+    // Without a `\pard` the next paragraph would need a replay that repeats
+    // the unknown control: refused, and the source is unchanged.
+    let inheriting =
+        Package::parse(r"{\rtf1\ansi\future42 One{\*\vendor retained}\par Two}").unwrap();
+    let inheriting_before = inheriting.to_bytes().unwrap();
+    let mut inheriting_edit = inheriting.edit();
+    inheriting_edit
+        .patch_paragraph_layout(
+            Position::new(0),
+            ParagraphLayoutPatch::new().with_frame(ParagraphFrame::default()),
+        )
+        .unwrap();
+    assert!(matches!(inheriting_edit.commit(), Err(Error::Refused(_))));
+    assert_eq!(inheriting.to_bytes().unwrap(), inheriting_before);
+
+    let unknown =
+        Package::parse(r"{\rtf1\ansi\future42 One{\*\vendor retained}\par \pard Two}").unwrap();
     let unknown_before = unknown.to_bytes().unwrap();
     let mut unknown_edit = unknown.edit();
     unknown_edit

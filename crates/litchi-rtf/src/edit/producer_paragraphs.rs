@@ -882,6 +882,10 @@ pub(super) fn commit_properties(
     let mut replay_state: Vec<Vec<Range<usize>>> = vec![Vec::new()];
     let body_start = cut.ranges.first().map_or(range.start, |first| first.start);
     let mut pard_in_body = false;
+    // Where the root-level controls before the body start: after the last
+    // header group (or `\rtf1`). In a body without `\pard` the ones from
+    // there to the first text are paragraph state too.
+    let mut lead_start = 0usize;
     // Each own control, and whether a control word ends right before it.
     let mut own_controls: Vec<(Range<usize>, bool)> = Vec::new();
     let mut word_end: Option<usize> = None;
@@ -928,6 +932,12 @@ pub(super) fn commit_properties(
             && !raw.ends_with(b" "))
         .then_some(span.end);
         let depth = in_effect.len().saturating_sub(1);
+        if span.start < body_start
+            && ((matches!(token, Token::CloseBrace) && depth == 2)
+                || (depth == 1 && control_name(raw) == b"rtf"))
+        {
+            lead_start = span.end;
+        }
         if defpap_depth.is_some_and(|open| depth < open) {
             defpap_depth = None;
         }
@@ -1300,13 +1310,31 @@ pub(super) fn commit_properties(
                     "the paragraph state later paragraphs inherit includes a section reset",
                 ));
             }
-            // Without a `\pard` in the body the state is what the body set
-            // since its start.
-            let mut restore = br"\pard".to_vec();
-            for span in replay
+            // Without a `\pard` in the body the state is what the root
+            // set after its header. A control the reader does not model
+            // there may not be state, and replaying it is not provable.
+            let replayed: Vec<&Range<usize>> = replay
                 .iter()
-                .filter(|span| pard_in_body || span.start >= body_start)
-            {
+                .filter(|span| {
+                    pard_in_body
+                        || span.start >= body_start
+                        || (span.start >= lead_start
+                            && !is_document_level(bytes.get((*span).clone()).unwrap_or_default()))
+                })
+                .collect();
+            for span in &replayed {
+                if !pard_in_body
+                    && span.start < body_start
+                    && unknown_controls(&source, bytes.get((*span).clone()).unwrap_or_default())?
+                        != 0
+                {
+                    return Err(Error::unsupported_source(
+                        "the body has no \\pard and its first paragraph's controls include one the reader does not model",
+                    ));
+                }
+            }
+            let mut restore = br"\pard".to_vec();
+            for span in replayed {
                 let raw = bytes.get(span.clone()).unwrap_or_default();
                 restore.extend_from_slice(raw.strip_suffix(b" ").unwrap_or(raw));
             }
@@ -1446,6 +1474,92 @@ pub(super) fn verify_reformatted(
         })
         .collect();
     verify(source, candidate, &order, None)
+}
+
+/// Refuse a body whose root-level controls between the header and its
+/// first text (after any `\pard` there) set state a whole-body rewrite
+/// would reset: only document-level controls, which a `\pard` and a
+/// `\plain` leave alone, may sit there.
+pub(super) fn ensure_body_lead_is_document_level(
+    source: &Package,
+    source_bytes: &[u8],
+    body_start: usize,
+) -> Result<(), Error> {
+    let view: String = source_bytes
+        .get(..body_start)
+        .unwrap_or_default()
+        .iter()
+        .map(|byte| {
+            if byte.is_ascii() {
+                char::from(*byte)
+            } else {
+                '?'
+            }
+        })
+        .collect();
+    let arena = Bump::new();
+    let mut lexer = Lexer::new_with_limits(&view, &arena, source.limits())
+        .for_document(source.options().leniency_value());
+    let (tokens, spans) = lexer.tokenize_with_spans()?;
+    let mut depth = 0usize;
+    let mut lead: Vec<Range<usize>> = Vec::new();
+    for (token, span) in tokens.iter().zip(&spans) {
+        let raw = view.as_bytes().get(span.clone()).unwrap_or_default();
+        match token {
+            Token::OpenBrace => depth += 1,
+            Token::CloseBrace => {
+                depth = depth.saturating_sub(1);
+                if depth == 1 {
+                    lead.clear();
+                }
+            },
+            Token::Control(ControlWord::Pard) if depth == 1 => lead.clear(),
+            Token::Control(_) if depth == 1 && control_name(raw) == b"rtf" => lead.clear(),
+            Token::Control(_) if depth == 1 && sets_state(raw) => lead.push(span.clone()),
+            _ => {},
+        }
+    }
+    if lead
+        .iter()
+        .all(|span| is_document_level(view.as_bytes().get(span.clone()).unwrap_or_default()))
+    {
+        Ok(())
+    } else {
+        Err(Error::unsupported_source(
+            "the body's first text follows root-level controls a whole-body rewrite would reset",
+        ))
+    }
+}
+
+/// Whether the control word at `raw` sets document-level state (encoding,
+/// default font and language, page and view settings) that neither a
+/// `\pard` nor a `\plain` resets.
+fn is_document_level(raw: &[u8]) -> bool {
+    matches!(
+        control_name(raw),
+        b"ansi"
+            | b"mac"
+            | b"pc"
+            | b"pca"
+            | b"ansicpg"
+            | b"deff"
+            | b"adeff"
+            | b"deflang"
+            | b"deflangfe"
+            | b"adeflang"
+            | b"uc"
+            | b"viewkind"
+            | b"viewscale"
+            | b"paperw"
+            | b"paperh"
+            | b"margl"
+            | b"margr"
+            | b"margt"
+            | b"margb"
+            | b"gutter"
+            | b"deftab"
+            | b"widowctrl"
+    )
 }
 
 /// How many control words the reader does not model `snippet` holds.
