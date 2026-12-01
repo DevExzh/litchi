@@ -238,9 +238,10 @@ impl MasterPPDrawingBuilder {
             self.data.extend_from_slice(&right.to_le_bytes());
             self.data.extend_from_slice(&bottom.to_le_bytes());
         } else {
+            // The 16-byte form is left first, as `PowerPoint` writes it.
             self.write_escher_header(0x00, 0, escher_rt::CLIENT_ANCHOR, 16);
-            self.data.extend_from_slice(&top.to_le_bytes());
             self.data.extend_from_slice(&left.to_le_bytes());
+            self.data.extend_from_slice(&top.to_le_bytes());
             self.data.extend_from_slice(&right.to_le_bytes());
             self.data.extend_from_slice(&bottom.to_le_bytes());
         }

@@ -127,7 +127,28 @@ fn legacy_animations(
     recorder: &mut Recorder<'_>,
 ) -> Result<Option<Sequence>> {
     let mut sequence = Sequence::new();
-    for animation in slide.animations().map_err(read_error)? {
+    // The animations are read only for the conversion. A slide whose
+    // animation records do not decode keeps every other content, and its
+    // animations are a finding, as an unreadable shape is.
+    let animations = match slide.animations() {
+        Ok(animations) => animations,
+        Err(
+            error @ (litchi_ppt::Error::Limit { .. }
+            | litchi_ppt::Error::ResourceLimit(_)
+            | litchi_ppt::Error::AllocationFailed(_)
+            | litchi_ppt::Error::Io(_)
+            | litchi_ppt::Error::Ole(_)),
+        ) => return Err(read_error(error)),
+        Err(_) => {
+            recorder.dropped(
+                Category::Animations,
+                Location::Slide { slide: index },
+                Reason::UnreadableSource,
+            )?;
+            return Ok(None);
+        },
+    };
+    for animation in animations {
         let Some(atom) = animation.animation.legacy_atom.as_ref() else {
             recorder.dropped(
                 Category::Animations,

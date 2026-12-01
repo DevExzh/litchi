@@ -276,6 +276,10 @@ fn a_signed_legacy_workbook_refuses_signature_removal() {
     };
     assert_eq!(handle.file().to_bytes().unwrap(), signed);
     let unsigned = handle.unsign();
+    assert_eq!(
+        unsigned.capabilities().verb(Verb::Save).code(),
+        Some(Code::UnsupportedCapability)
+    );
     let error = unsigned.to_bytes().unwrap_err();
     assert_read_only(&error, "Excel 5.0/95");
     assert!(error.message().contains("signature"), "{error}");

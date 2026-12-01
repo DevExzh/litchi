@@ -1185,6 +1185,12 @@ impl Builder {
 
     /// Begin a native nested OfficeArt group. Shapes added until
     /// [`Self::end_group`] become its direct children.
+    ///
+    /// `x`, `y`, `width` and `height` place the group in points, on the
+    /// slide or, for a group opened inside another, in the parent group's
+    /// child coordinate space. `child_x`, `child_y`, `child_width` and
+    /// `child_height` give the group's own child coordinate space in EMU,
+    /// the unit the point positions of its members are stored in.
     pub fn begin_group(
         &mut self,
         slide: usize,
@@ -1215,10 +1221,10 @@ impl Builder {
             .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
         let group = WritableGroup {
             anchor: ChildAnchor {
-                left: x,
-                top: y,
-                right: x.saturating_add(width),
-                bottom: y.saturating_add(height),
+                left: pt_to_emu_i32(x),
+                top: pt_to_emu_i32(y),
+                right: pt_to_emu_i32(x.saturating_add(width)),
+                bottom: pt_to_emu_i32(y.saturating_add(height)),
             },
             coordinate_space: EscherSpgrData {
                 left: child_x,

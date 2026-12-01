@@ -6,6 +6,7 @@ use super::model::{
 };
 use crate::consts::RecordType;
 use crate::hyperlink::Hyperlinks;
+use crate::leniency::{DefectLocation, ExternalObjectDefect, Skips, ToleranceReport};
 use crate::package::{Error, Result};
 use crate::records::Record;
 use crate::sound_collection::Collection as SoundCollection;
@@ -94,6 +95,14 @@ impl Video {
     /// is malformed, or the container does not hold one media atom and at most
     /// one path atom.
     pub fn parse(record: &Record, limits: &Limits) -> Result<Self> {
+        Self::parse_with(record, limits, &mut Skips::Refuse)
+    }
+
+    pub(crate) fn parse_with(
+        record: &Record,
+        limits: &Limits,
+        skips: &mut Skips<'_>,
+    ) -> Result<Self> {
         if record.version != 0x0f
             || record.instance != 0
             || record.record_type_raw != RecordType::ExternalVideo.as_u16()
@@ -106,14 +115,14 @@ impl Video {
             "ExVideoContainer",
             record_limits,
         )?;
-        if !(1..=2).contains(&children.len()) {
-            return corrupted("ExVideoContainer must contain media and optional path atoms");
-        }
-        let media = Media::parse(&children[0])?;
+        let (media, path) = media_and_path(
+            &children,
+            "ExVideoContainer must contain media and optional path atoms",
+            skips,
+        )?;
         if media.narration {
             return corrupted("video ExMediaAtom cannot have the narration flag set");
         }
-        let path = children.get(1).map(parse_path).transpose()?;
         Ok(Self { media, path })
     }
 
@@ -176,6 +185,14 @@ impl Movie {
     /// Returns an error if the container header or record type is invalid, or
     /// the container does not hold exactly one `ExVideoContainer`.
     pub fn parse(record: &Record, limits: &Limits) -> Result<Self> {
+        Self::parse_with(record, limits, &mut Skips::Refuse)
+    }
+
+    pub(crate) fn parse_with(
+        record: &Record,
+        limits: &Limits,
+        skips: &mut Skips<'_>,
+    ) -> Result<Self> {
         if record.version != 0x0f || record.instance != 0 {
             return corrupted("external movie container has an invalid header");
         }
@@ -191,7 +208,7 @@ impl Movie {
         }
         Ok(Self {
             kind,
-            video: Video::parse(&children[0], limits)?,
+            video: Video::parse_with(&children[0], limits, skips)?,
         })
     }
 
@@ -246,6 +263,14 @@ impl LinkedAudio {
     /// Returns an error if the container header or record type is invalid, or
     /// the container does not hold one media atom and at most one path atom.
     pub fn parse(record: &Record, limits: &Limits) -> Result<Self> {
+        Self::parse_with(record, limits, &mut Skips::Refuse)
+    }
+
+    pub(crate) fn parse_with(
+        record: &Record,
+        limits: &Limits,
+        skips: &mut Skips<'_>,
+    ) -> Result<Self> {
         if record.version != 0x0f || record.instance != 0 {
             return corrupted("linked audio container has an invalid header");
         }
@@ -256,14 +281,12 @@ impl LinkedAudio {
             "linked audio container",
             record_limits,
         )?;
-        if !(1..=2).contains(&children.len()) {
-            return corrupted("linked audio container must contain media and optional path atoms");
-        }
-        Ok(Self {
-            kind,
-            media: Media::parse(&children[0])?,
-            path: children.get(1).map(parse_path).transpose()?,
-        })
+        let (media, path) = media_and_path(
+            &children,
+            "linked audio container must contain media and optional path atoms",
+            skips,
+        )?;
+        Ok(Self { kind, media, path })
     }
 
     /// Serialize this container and reparse it as a generic [`Record`].
@@ -431,9 +454,26 @@ impl Collection {
     ///
     /// Returns an error if the input cannot be read or is malformed.
     pub fn parse(root: &Record, limits: &Limits) -> Result<Option<Self>> {
+        Self::parse_with(root, limits, &mut Skips::Refuse)
+    }
+
+    /// [`Self::parse`], passing over, under [`Skips::Record`], the records
+    /// of a video or linked audio container that are neither its media nor
+    /// its path atom.
+    pub(crate) fn parse_with(
+        root: &Record,
+        limits: &Limits,
+        skips: &mut Skips<'_>,
+    ) -> Result<Option<Self>> {
         super::validation::validate_record_tree(root, *limits)?;
-        let result = Self::parse_media_only(root, *limits)?;
-        let hyperlinks = Hyperlinks::parse(root, &super::validation::record_limits(*limits)?)?;
+        let result = Self::parse_media_with(root, *limits, skips)?;
+        // Only the hyperlink IDs are compared, which a PowerPoint 9
+        // extension does not change.
+        let hyperlinks = Hyperlinks::parse_with(
+            root,
+            &super::validation::record_limits(*limits)?,
+            &mut Skips::Record(&mut ToleranceReport::default()),
+        )?;
         if let Some(collection) = &result
             && hyperlinks
                 .hyperlinks
@@ -447,6 +487,14 @@ impl Collection {
 
     /// Discover media without re-parsing the hyperlink relationship graph.
     pub(crate) fn parse_media_only(root: &Record, limits: Limits) -> Result<Option<Self>> {
+        Self::parse_media_with(root, limits, &mut Skips::Refuse)
+    }
+
+    fn parse_media_with(
+        root: &Record,
+        limits: Limits,
+        skips: &mut Skips<'_>,
+    ) -> Result<Option<Self>> {
         let mut lists = Vec::new();
         collect_external_object_lists(root, &mut lists);
         if lists.len() > 1 {
@@ -455,10 +503,10 @@ impl Collection {
         let Some(record) = lists.first() else {
             return Ok(None);
         };
-        Ok(Some(Self::parse_list(record, limits)?))
+        Ok(Some(Self::parse_list(record, limits, skips)?))
     }
 
-    fn parse_list(record: &Record, limits: Limits) -> Result<Self> {
+    fn parse_list(record: &Record, limits: Limits, skips: &mut Skips<'_>) -> Result<Self> {
         if record.version != 0x0f
             || record.instance != 0
             || record.record_type_raw != RecordType::ExObjList.as_u16()
@@ -494,11 +542,11 @@ impl Collection {
         for child in &children[1..] {
             let parsed_object = match child.record_type {
                 RecordType::ExternalAviMovie | RecordType::ExternalMciMovie => {
-                    Some(Object::Movie(Movie::parse(child, &limits)?))
+                    Some(Object::Movie(Movie::parse_with(child, &limits, skips)?))
                 },
-                RecordType::ExternalMidiAudio | RecordType::ExternalWavAudioLink => {
-                    Some(Object::LinkedAudio(LinkedAudio::parse(child, &limits)?))
-                },
+                RecordType::ExternalMidiAudio | RecordType::ExternalWavAudioLink => Some(
+                    Object::LinkedAudio(LinkedAudio::parse_with(child, &limits, skips)?),
+                ),
                 RecordType::ExternalCdAudio => {
                     Some(Object::CdAudio(CdAudio::parse(child, &limits)?))
                 },
@@ -775,6 +823,37 @@ fn collect_external_object_lists<'a>(record: &'a Record, lists: &mut Vec<&'a Rec
     for child in &record.children {
         collect_external_object_lists(child, lists);
     }
+}
+
+/// The media atom and optional path atom of a video or linked audio
+/// container. Under [`Skips::Refuse`] the container holds exactly these;
+/// otherwise a later record that is not a path atom is passed over.
+fn media_and_path(
+    children: &[Record],
+    refusal: &'static str,
+    skips: &mut Skips<'_>,
+) -> Result<(Media, Option<String>)> {
+    let Some((first, rest)) = children.split_first() else {
+        return corrupted(refusal);
+    };
+    let media = Media::parse(first)?;
+    let mut path = None;
+    for child in rest {
+        if path.is_none()
+            && (matches!(skips, Skips::Refuse) || child.record_type == RecordType::CString)
+        {
+            path = Some(parse_path(child)?);
+            continue;
+        }
+        let context = (media.id << 16) | u32::from(child.record_type_raw);
+        skips.skip(
+            ExternalObjectDefect::UnknownMediaChild,
+            context,
+            DefectLocation::default(),
+            || Error::Corrupted(refusal.to_string()),
+        )?;
+    }
+    Ok((media, path))
 }
 
 fn parse_path(record: &Record) -> Result<String> {

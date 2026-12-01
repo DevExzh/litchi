@@ -2314,3 +2314,71 @@ fn corpus_shapes_report_their_names_and_positions() {
         Some("Another Subtitle")
     );
 }
+
+/// A slide drawing with one group whose member leaves its `fChild` flag
+/// unset.
+fn create_group_with_unflagged_member_drawing() -> Vec<u8> {
+    use crate::officeart_wire::{
+        ShapeBuilder, record_type, write_child_anchor, write_container, write_spgr,
+    };
+
+    let container = |kind: u16, children: &[u8]| {
+        let mut out = Vec::new();
+        write_container(&mut out, 0, kind, children, Default::default()).unwrap();
+        out
+    };
+    let mut patriarch = Vec::new();
+    write_spgr(&mut patriarch, 0, 0, 0, 0, Default::default()).unwrap();
+    ShapeBuilder::new(0, 1)
+        .with_flags(0x0005)
+        .write(&mut patriarch, Default::default())
+        .unwrap();
+    let mut header = Vec::new();
+    write_spgr(&mut header, 0, 0, 200, 100, Default::default()).unwrap();
+    ShapeBuilder::new(0, 10)
+        .with_flags(0x0201)
+        .write(&mut header, Default::default())
+        .unwrap();
+    write_client_anchor(&mut header, 20, 30, 220, 130).unwrap();
+    let mut member = Vec::new();
+    ShapeBuilder::new(1, 11)
+        .with_flags(ROOT_SHAPE_FLAGS)
+        .write(&mut member, Default::default())
+        .unwrap();
+    write_child_anchor(&mut member, 0, 0, 100, 50, Default::default()).unwrap();
+
+    let mut group = container(record_type::SP_CONTAINER, &header);
+    group.extend_from_slice(&container(record_type::SP_CONTAINER, &member));
+    let mut root = container(record_type::SP_CONTAINER, &patriarch);
+    root.extend_from_slice(&container(record_type::SPGR_CONTAINER, &group));
+    drawing(&container(record_type::SPGR_CONTAINER, &root))
+}
+
+#[test]
+fn a_group_member_without_the_child_flag_is_read_and_recorded() {
+    let mut report = crate::leniency::ToleranceReport::default();
+    let shapes = Slide::parse_shape_enums(
+        &create_group_with_unflagged_member_drawing(),
+        &[],
+        crate::SourceLimits::default(),
+        &mut report,
+    )
+    .unwrap();
+    let ShapeEnum::Group(group) = &shapes[0] else {
+        panic!("a group: {shapes:?}");
+    };
+    assert_eq!(group.children().len(), 1);
+    let defects: Vec<_> = report
+        .defects()
+        .iter()
+        .map(|entry| (entry.defect, entry.context, entry.location.shape_id))
+        .collect();
+    assert_eq!(
+        defects,
+        [(
+            crate::Defect::Shape(crate::leniency::ShapeDefect::MemberWithoutChildFlag),
+            ROOT_SHAPE_FLAGS,
+            Some(11),
+        )]
+    );
+}
