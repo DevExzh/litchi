@@ -898,6 +898,11 @@ pub(super) fn commit_properties(
     // `\pard` of their own, and the deepest one still open where the
     // paragraph ends: its properties are the ones in effect there.
     let mut nested: Vec<NestedReset> = Vec::new();
+    // Where the paragraph's first text starts, and where new controls would
+    // go just before it: LibreOffice applies paragraph controls only before
+    // the text, so new controls placed after it are also written there.
+    let mut first_text: Option<usize> = None;
+    let mut before_text = insert_at;
     let mut chosen: Option<NestedReset> = None;
     // Per open group, whether it or a group around it is a destination
     // (header, shape text, field instruction, ...), whose paragraphs belong
@@ -1012,7 +1017,13 @@ pub(super) fn commit_properties(
                     in_pard_run = false;
                 }
             },
-            Token::Text(text) if in_story && !text.trim().is_empty() => seen_text = true,
+            Token::Text(text) if in_story && !text.trim().is_empty() => {
+                if first_text.is_none() {
+                    first_text = Some(span.start);
+                    before_text = insert_at;
+                }
+                seen_text = true;
+            },
             Token::Control(ControlWord::Pard) => {
                 if let Some(level) = in_effect.last_mut() {
                     level.clear();
@@ -1023,9 +1034,12 @@ pub(super) fn commit_properties(
                 pard_in_body |= depth == 1 && span.start >= body_start;
                 preamble.clear();
                 if at_segment_depth {
+                    // Text before the paragraph's own `\pard` (a list
+                    // marker) does not hold its properties.
                     own_controls.clear();
                     insert_at = (control_end(bytes, span), false);
                     in_pard_run = true;
+                    first_text = None;
                 } else if in_story && !ended && segment_depth.is_some_and(|segment| depth > segment)
                 {
                     nested.retain(|reset| reset.depth < depth);
@@ -1116,6 +1130,7 @@ pub(super) fn commit_properties(
     // point gets the controls in effect there in the source: the target's
     // end, and each group close that returns from there towards the changed
     // group. The inheriting paragraphs start before the span ends.
+    let chosen_depth = chosen.as_ref().map(|reset| reset.depth);
     let change_depth = match chosen {
         Some(reset) => {
             own_controls = reset.own;
@@ -1335,6 +1350,21 @@ pub(super) fn commit_properties(
     }
     for (span, after_word) in removals {
         edits.push((span.clone(), removal(bytes, span, *after_word)));
+    }
+    let placed = own_controls
+        .first()
+        .map_or(insert_at.0, |(first, _)| first.start);
+    if chosen_depth.is_none() && first_text.is_some_and(|text| placed > text) {
+        let mut written: Vec<u8> = Vec::new();
+        for change in changes {
+            written.extend_from_slice(&change.control);
+        }
+        if !written.is_empty() {
+            if before_text.1 || needs_delimiter(bytes, before_text.0) {
+                written.push(b' ');
+            }
+            edits.push((before_text.0..before_text.0, written));
+        }
     }
     for (at, restore) in insertions {
         if !restore.is_empty() {

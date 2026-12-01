@@ -193,3 +193,16 @@ fn layout_the_splice_cannot_prove_is_refused() {
         RefusalKind::UnsupportedContent
     );
 }
+
+#[test]
+fn a_paragraph_whose_text_starts_inside_a_closing_group_gets_the_control_before_its_text() {
+    // LibreOffice applies paragraph controls only before the paragraph's
+    // text; Word and the reader take the state at the paragraph's `\par`,
+    // which here follows the group's close. Both get the new control.
+    let source =
+        b"{\\rtf1\\pard\\plain \\qc \\li0 {\\b A\r\n\\par B one}{\\b two\r\n\\par C\r\n\\par }}";
+    assert_eq!(
+        relayout(source, 1, ParagraphLayoutPatch::new().with_space_before(240)),
+        b"{\\rtf1\\pard\\plain \\qc \\li0 {\\b A\r\n\\par \\sb240 B one}\\sb240 {\\b two\r\n\\par \\sb0 C\r\n\\par }}"
+    );
+}
