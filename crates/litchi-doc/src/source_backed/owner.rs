@@ -3255,8 +3255,9 @@ mod tests {
         // The native Office corpus adds 17 DOC files to the original 58, the
         // equation corpus adds one, the GovDocs1 Word 6.0/95 set four, the
         // GovDocs1 edit fixture one, the GovDocs1 Word for Windows 2.0 set
-        // three and the GovDocs1 Word for Macintosh 4/5 set three.
-        assert_eq!(files.len(), 87);
+        // three, the GovDocs1 Word for Macintosh 4/5 set three and the
+        // GovDocs1 fast-saved paragraph-mark set two.
+        assert_eq!(files.len(), 89);
         let mut compared = 0;
         for path in &files {
             let bytes = std::fs::read(path).expect("DOC fixture");
@@ -3274,10 +3275,11 @@ mod tests {
                 (shared, Err(error)) => panic!("{name}: shared {shared:?}, source: {error}"),
             }
         }
-        // Sixteen native documents, the equation corpus and the GovDocs1
-        // fixture are plaintext; the password specimen is refused before
-        // protection metadata is read, as the older ones are.
-        assert_eq!(compared, 68);
+        // Sixteen native documents, the equation corpus, the GovDocs1 edit
+        // fixture and the GovDocs1 fast-saved Word 97 fixture are
+        // plaintext; the password specimen is refused before protection
+        // metadata is read, as the older ones are.
+        assert_eq!(compared, 69);
     }
 
     /// Crafted DOP mutations: every `DopBase` lock, the password hash, their

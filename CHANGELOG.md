@@ -45,7 +45,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   are read-only on the same terms; `Document::word_version` returns
   `word6::Version::MacWord`. Their font names come from the file's font
   table, their page size and margins from the document properties, and
-  their title, subject, keywords and authors from the summary strings;
+  their title, subject, keywords and authors from the summary strings, and
+  text without a stored size is 12 points, the format's default;
   properties whose Macintosh layout is not established (borders, shading,
   frame positions, and the whole property group of a fast-saved piece) and
   tables the reader does not interpret are recorded as
@@ -263,6 +264,15 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC: a paragraph takes its properties from its paragraph mark, so a
+  fast-saved document whose paragraph text and mark lie in different pieces
+  reads the mark's alignment, indents, style and table membership; a
+  paragraph the reader joins across a section mark keeps the properties of
+  its first part.
+- DOC: a line height of 0 without the multiple-line flag reads as at least
+  0 (single spacing) instead of exactly 0.
+- DOC to DOCX conversion gives each style a unique name: a repeated style
+  name is numbered, and the conversion report records it.
 - RTF: an alignment set on a paragraph whose alignment later paragraphs
   inherit copies the alignment in effect to the next paragraph instead of
   rewriting the body, so untouched paragraphs keep their properties;

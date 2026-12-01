@@ -177,11 +177,8 @@ impl Reader<'_, '_, '_> {
             self.recorder.converted(Category::Styles, 1);
         }
         if renamed {
-            self.recorder.degraded(
-                Category::Styles,
-                Location::Document,
-                Reason::Approximated,
-            )?;
+            self.recorder
+                .degraded(Category::Styles, Location::Document, Reason::Approximated)?;
         }
         Ok(())
     }
@@ -378,4 +375,3 @@ mod unique_name_tests {
         assert_eq!(unique_name("Quote", &mut names), "Quote");
     }
 }
-

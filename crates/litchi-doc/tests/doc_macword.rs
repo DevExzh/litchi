@@ -48,9 +48,22 @@ fn a_fast_saved_macintosh_statement_of_work_with_a_table() {
     );
     let text = document.text().unwrap();
     assert!(text.contains("STATEMENT OF WORK"));
+    // The record of changes: a header row and sixteen revision rows, each
+    // of four cells. The file is fast-saved, so the rows' text and their
+    // marks lie in different pieces; each paragraph takes its mark's
+    // properties, which put every row in the table.
     let tables = document.tables().unwrap();
-    assert!(!tables.is_empty());
-    assert!(!tables[0].rows().unwrap()[0].cells().unwrap().is_empty());
+    assert_eq!(tables.len(), 1);
+    let rows = tables[0].rows().unwrap();
+    assert_eq!(rows.len(), 17);
+    for row in &rows {
+        assert_eq!(row.cells().unwrap().len(), 4);
+    }
+    let first_cells: Vec<String> = rows
+        .iter()
+        .map(|row| row.cells().unwrap()[0].text().unwrap().trim().to_owned())
+        .collect();
+    assert_eq!(first_cells[..4], ["Revision", "1", "2", ""]);
     // The page size and margins come from the document properties.
     let section = &document.sections()[0];
     assert_eq!(section.page.width_twips, 12240);
@@ -204,4 +217,3 @@ fn macintosh_text_without_a_stored_size_is_twelve_points() {
     assert!(!sizes.is_empty());
     assert!(sizes.iter().all(|size| *size == Some(24)));
 }
-
