@@ -314,3 +314,75 @@ fn selection_names_the_range_holding_the_active_cell() {
     let report = written.package.workbook().tolerance_report().unwrap();
     assert!(report.is_clean(), "{report:?}");
 }
+
+/// Document properties read from a `SummaryInformation` stream whose subject
+/// holds an unpaired surrogate ([MS-OLEPS] 2.21, 2.23): the read repairs it
+/// with a content-changing lossy decode.
+fn lossy_properties() -> litchi_ole_common::property_set::SummaryProperties {
+    fn u16le(value: u16) -> [u8; 2] {
+        value.to_le_bytes()
+    }
+    fn u32le(value: usize) -> [u8; 4] {
+        u32::try_from(value).unwrap().to_le_bytes()
+    }
+    // CodePage (PID 1, VT_I2 1252) and Subject (PID 3, VT_LPWSTR "\u{d800}").
+    let codepage = [2, 0, 0, 0, 0xe4, 0x04, 0, 0];
+    let mut subject = vec![0x1f, 0, 0, 0];
+    subject.extend_from_slice(&u32le(2));
+    subject.extend_from_slice(&u16le(0xd800));
+    subject.extend_from_slice(&u16le(0));
+    let table_end = 8 + 2 * 8;
+    let mut section = u32le(table_end + codepage.len() + subject.len()).to_vec();
+    section.extend_from_slice(&u32le(2));
+    section.extend_from_slice(&u32le(1));
+    section.extend_from_slice(&u32le(table_end));
+    section.extend_from_slice(&u32le(3));
+    section.extend_from_slice(&u32le(table_end + codepage.len()));
+    section.extend_from_slice(&codepage);
+    section.extend_from_slice(&subject);
+    let mut stream = vec![0xfe, 0xff, 0, 0, 0, 0, 0, 0];
+    stream.extend_from_slice(&[0; 16]);
+    stream.extend_from_slice(&u32le(1));
+    stream.extend_from_slice(litchi_ole_common::property_set::SUMMARY_INFORMATION_FMTID.as_bytes());
+    stream.extend_from_slice(&u32le(48));
+    stream.extend_from_slice(&section);
+
+    let mut writer = litchi_cfb::writer::OleWriter::new();
+    let name = litchi_ole_common::property_set::Binding::SummaryInformation.name();
+    writer.create_stream(&[name.as_str()], &stream).unwrap();
+    let mut file = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut file).unwrap();
+    let editor = litchi_ole_common::property_set::Edit::new(
+        file.into_inner(),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    let properties =
+        litchi_ole_common::property_set::SummaryProperties::from_editor(&editor).unwrap();
+    assert!(!properties.tolerance_report().preserves_content());
+    properties
+}
+
+/// Properties whose streams would not be written as read are left out and
+/// recorded, not dropped silently; writable properties produce streams.
+#[test]
+fn unwritable_properties_are_recorded() {
+    let mut findings = Vec::new();
+    assert!(property_streams(Some(&lossy_properties()), &mut findings).is_none());
+    assert_eq!(findings, [Finding::PropertiesNotWritten]);
+
+    let mut findings = Vec::new();
+    assert!(property_streams(None, &mut findings).is_none());
+    assert_eq!(findings, [Finding::PropertiesNotWritten]);
+
+    let mut findings = Vec::new();
+    let mut properties = litchi_ole_common::property_set::SummaryProperties::new();
+    properties.set("Title", "Budget").unwrap();
+    assert!(property_streams(Some(&properties), &mut findings).is_some());
+    assert!(findings.is_empty());
+
+    let mut findings = Vec::new();
+    let empty = litchi_ole_common::property_set::SummaryProperties::new();
+    assert!(property_streams(Some(&empty), &mut findings).is_none());
+    assert!(findings.is_empty());
+}
