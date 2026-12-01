@@ -9,8 +9,8 @@ mod tests;
 mod validation;
 mod wire;
 
+use super::super::model::Stream;
 use super::super::model::Value;
-use super::super::model::{Stream, invalid};
 use litchi_cfb::OleError;
 
 pub(crate) use semantic::{filetime_to_date, filetime_to_duration};
@@ -53,26 +53,46 @@ impl Stream {
     /// Property sets litchi writes must stay readable by litchi; kept opaque
     /// bytes (an unreadable PID 0) are padded on the wire and could
     /// otherwise read back as something else.
-    pub(crate) fn to_bytes_read_back(&self) -> Result<Vec<u8>, OleError> {
-        let bytes = self.to_bytes()?;
-        let refused = |reason: &str| {
-            invalid(format!(
-                "the serialized property set would not read back as written ({reason}); refusing to write it"
-            ))
-        };
+    ///
+    /// # Errors
+    ///
+    /// A serialization error, or an
+    /// [`UnsupportedContent`](litchi_core::edit::RefusalKind::UnsupportedContent)
+    /// refusal when the bytes would not read back as written.
+    pub(crate) fn to_bytes_read_back(&self) -> Result<Vec<u8>, crate::Error> {
+        self.to_bytes_read_back_with(Self::to_bytes)
+    }
+
+    /// [`Self::to_bytes_read_back`] with `serialize` producing the bytes,
+    /// such as a size-limited serialization.
+    pub(crate) fn to_bytes_read_back_with(
+        &self,
+        serialize: impl Fn(&Self) -> Result<Vec<u8>, OleError>,
+    ) -> Result<Vec<u8>, crate::Error> {
+        let bytes = serialize(self)?;
         let reread = match Self::parse(&bytes) {
             Ok(reread) => reread,
-            Err(error @ OleError::Allocation { .. }) => return Err(error),
-            Err(error) => return Err(refused(&error.to_string())),
+            Err(error @ OleError::Allocation { .. }) => return Err(error.into()),
+            Err(_) => {
+                return Err(crate::Error::property_set_not_read_back(
+                    "the serialized property set would not read back as written (it does not parse); refusing to write it",
+                ));
+            },
         };
         if !reread.tolerance_report().preserves_content() {
-            return Err(refused("it needs a content-changing repair"));
+            return Err(crate::Error::property_set_not_read_back(
+                "the serialized property set would not read back as written (it needs a content-changing repair); refusing to write it",
+            ));
         }
         if !same_structure(self, &reread) {
-            return Err(refused("its sections differ"));
+            return Err(crate::Error::property_set_not_read_back(
+                "the serialized property set would not read back as written (its sections differ); refusing to write it",
+            ));
         }
-        if reread.to_bytes()? != bytes {
-            return Err(refused("it does not serialize to the same bytes"));
+        if serialize(&reread)? != bytes {
+            return Err(crate::Error::property_set_not_read_back(
+                "the serialized property set would not read back as written (it does not serialize to the same bytes); refusing to write it",
+            ));
         }
         Ok(bytes)
     }

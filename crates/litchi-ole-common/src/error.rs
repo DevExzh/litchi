@@ -255,6 +255,30 @@ impl Error {
         Self::Refused(Refusal::new(kind, operation, reason))
     }
 
+    /// A property set litchi was about to write that would not read back as
+    /// written: the file is only non-conforming, so the edit is refused
+    /// rather than reported as corruption.
+    #[must_use]
+    pub(crate) const fn property_set_not_read_back(reason: &'static str) -> Self {
+        Self::refused(
+            RefusalKind::UnsupportedContent,
+            "write_property_set",
+            reason,
+        )
+    }
+
+    /// A property-set stream read with a content-changing repair (a lossy
+    /// decode, a dropped property), which a rewrite would carry as if it were
+    /// the source.
+    #[must_use]
+    pub(crate) const fn lossy_property_set(reason: &'static str) -> Self {
+        Self::refused(
+            RefusalKind::UnsupportedContent,
+            "rewrite_property_set",
+            reason,
+        )
+    }
+
     /// The selected object target is absent from the admitted catalog.
     #[must_use]
     pub(crate) const fn target_not_found() -> Self {
