@@ -76,7 +76,12 @@ impl Builder {
         }) {
             return Err(WriteError::EncryptedMetadata);
         }
-        Ok(self.properties.to_streams()?)
+        // A container failure stays an OLE error; a stream that would not
+        // read back as written is refused as data this writer cannot store.
+        self.properties.to_streams().map_err(|error| match error {
+            litchi_ole_common::Error::Cfb(error) => WriteError::Ole(error),
+            error => WriteError::InvalidData(error.to_string()),
+        })
     }
 
     fn encryption_table_header_len(&self) -> Result<usize, WriteError> {
