@@ -878,6 +878,16 @@ impl Ppt {
         .with_suggestion("convert the presentation to PPTX (`File::convert_to`) and edit that")
     }
 
+    /// Removing the signature of a `PowerPoint` 95 presentation would
+    /// rewrite it, so a removal-authorized handle refuses publication; a
+    /// signed handle still publishes its exact bytes.
+    fn refuse_powerpoint95_signature_removal(&self) -> Result<()> {
+        if self.signature() == Signature::RemovalAuthorized {
+            return self.refuse_powerpoint95("removing the signature of");
+        }
+        Ok(())
+    }
+
     /// Refuse `operation` on a `PowerPoint` 95 presentation.
     pub(crate) fn refuse_powerpoint95(&self, operation: &str) -> Result<()> {
         match self.powerpoint95() {
@@ -1010,6 +1020,7 @@ impl Ppt {
     /// copy of the retained compound file.
     pub(crate) fn to_bytes(&self) -> Result<Vec<u8>> {
         if let Some(presentation) = self.powerpoint95() {
+            self.refuse_powerpoint95_signature_removal()?;
             return Ok(presentation.to_bytes()?);
         }
         let package = match &self.0.owner {
@@ -1043,6 +1054,7 @@ impl Ppt {
 
     pub(crate) fn write_to<W: Write>(&self, sink: &mut W) -> Result<()> {
         if let Some(presentation) = self.powerpoint95() {
+            self.refuse_powerpoint95_signature_removal()?;
             return Ok(presentation.write_to(sink)?);
         }
         let package = match &self.0.owner {

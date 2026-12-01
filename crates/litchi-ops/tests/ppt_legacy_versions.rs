@@ -233,3 +233,52 @@ fn a_powerpoint_4_presentation_is_named_whatever_streams_accompany_it() {
         }
     }
 }
+
+/// Removing the signature of a signed PowerPoint 95 presentation would
+/// rewrite it, so its publication is refused as read-only on both open
+/// routes; the signed file itself still saves its exact bytes.
+#[test]
+fn a_signed_powerpoint_95_presentation_refuses_signature_removal() {
+    let source = std::fs::read(fixture_path(FIXTURE)).unwrap();
+    let mut ole = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(source),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    let mut writer = litchi_cfb::OleWriter::new();
+    for path in ole.list_streams() {
+        let names: Vec<&str> = path.iter().map(String::as_str).collect();
+        let data = ole.open_stream(&names).unwrap();
+        writer.create_stream(&names, &data).unwrap();
+    }
+    writer.create_stream(&["_xmlsignatures"], &[0; 16]).unwrap();
+    let mut signed = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut signed).unwrap();
+    let signed = signed.into_inner();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("signed.ppt");
+    std::fs::write(&path, &signed).unwrap();
+    let routes = [
+        litchi_ops::open_bytes_with(
+            signed.clone(),
+            &OpenOptions::new().source_mode(SourceMode::Eager),
+        )
+        .unwrap(),
+        litchi_ops::open_with(&path, &OpenOptions::new().source_mode(SourceMode::Auto)).unwrap(),
+    ];
+    for file in routes {
+        let File::Signed(handle) = file else {
+            panic!("a signed presentation");
+        };
+        assert_eq!(handle.file().to_bytes().unwrap(), signed);
+        let unsigned = handle.unsign();
+        let error = unsigned.to_bytes().unwrap_err();
+        assert_refusal(&error);
+        assert!(error.message().contains("signature"), "{error}");
+        assert_refusal(&unsigned.write_to(&mut Vec::new()).unwrap_err());
+        let target = directory.path().join("unsigned.ppt");
+        assert_refusal(&unsigned.save_as(&target).unwrap_err());
+        assert!(!target.exists());
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), signed);
+}

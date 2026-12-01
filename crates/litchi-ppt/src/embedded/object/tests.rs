@@ -70,7 +70,28 @@ fn link_info_roundtrips_nullable_slide_and_rejects_update_domain() {
         LinkInfo::parse(&expected.to_record().unwrap()).unwrap(),
         expected
     );
+    // [MS-OSHARED] 2.2.1.1: OU_Always is 1 and OU_OnCall is 3, the values
+    // PowerPoint writes; 0 and 2 are outside the enumeration.
     let mut bytes = expected.to_record_bytes().unwrap();
+    assert_eq!(bytes[12..16], 3u32.to_le_bytes());
+    for (value, mode) in [(1u32, UpdateMode::Always), (3, UpdateMode::OnCall)] {
+        bytes[12..16].copy_from_slice(&value.to_le_bytes());
+        let record = Record::parse(&bytes, 0, &crate::SourceLimits::default())
+            .unwrap()
+            .0;
+        assert_eq!(LinkInfo::parse(&record).unwrap().update_mode, mode);
+    }
+    for value in [0u32, 2] {
+        bytes[12..16].copy_from_slice(&value.to_le_bytes());
+        assert!(
+            LinkInfo::parse(
+                &Record::parse(&bytes, 0, &crate::SourceLimits::default())
+                    .unwrap()
+                    .0
+            )
+            .is_err()
+        );
+    }
     bytes[12..16].copy_from_slice(&2u32.to_le_bytes());
     assert!(
         LinkInfo::parse(
@@ -365,4 +386,15 @@ fn collection_uses_selected_limits_for_nested_parse_and_output() {
         .unwrap();
     assert!(Collection::parse(&root, &selected).is_err());
     assert!(value.to_record_bytes(&selected).is_err());
+}
+
+#[test]
+fn every_subtype_the_specification_lists_is_read() {
+    // [MS-PPT] 2.13.11 ExOleObjSubTypeEnum up to ExOleSub_PPTODF.
+    for value in (0u32..=20).filter(|value| !(9..=11).contains(value)) {
+        let subtype = ObjectSubtype::parse(value).unwrap();
+        assert_eq!(subtype as u32, value);
+    }
+    assert_eq!(ObjectSubtype::parse(17).unwrap(), ObjectSubtype::Visio);
+    assert!(ObjectSubtype::parse(21).is_err());
 }

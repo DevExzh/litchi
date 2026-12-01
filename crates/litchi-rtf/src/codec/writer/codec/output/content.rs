@@ -915,7 +915,7 @@ impl<W: Write> Writer<W> {
         Ok(())
     }
 
-    pub(super) fn write_paragraph_frame(
+    pub(crate) fn write_paragraph_frame(
         &mut self,
         frame: ParagraphFrame,
         drop_cap: Option<ParagraphDropCap>,

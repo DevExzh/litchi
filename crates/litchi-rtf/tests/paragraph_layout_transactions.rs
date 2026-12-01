@@ -978,7 +978,8 @@ fn layout_preserves_header_newlines_resources_and_trailer_destinations() {
     .unwrap();
     let commit = edit.commit().unwrap();
     let output = commit.package().to_bytes().unwrap();
-    let first = input.find(r"{\b One\par}").unwrap();
+    // The frame controls go after the first paragraph's `\pard`.
+    let first = input.find(r"\pard\f0").unwrap() + r"\pard".len();
     let trailer = input.find(r"{\*\datastore}").unwrap();
     assert!(output.starts_with(&input.as_bytes()[..first]));
     assert!(output.ends_with(&input.as_bytes()[trailer..]));
@@ -1050,7 +1051,7 @@ fn layout_reemits_only_bookmark_events_inside_the_replaced_source_extent() {
 }
 
 #[test]
-fn interleaved_nonbody_metadata_is_refused_without_dropping_it() {
+fn interleaved_nonbody_metadata_is_kept_in_place() {
     let source = Package::parse(r"{\rtf1\ansi One{\colortbl;\red12\green34\blue56;}Two}").unwrap();
     let original = source.to_bytes().unwrap();
     let mut edit = source.edit();
@@ -1059,8 +1060,24 @@ fn interleaved_nonbody_metadata_is_refused_without_dropping_it() {
         ParagraphLayoutPatch::new().with_frame(ParagraphFrame::default()),
     )
     .unwrap();
-    assert!(
-        matches!(edit.commit(),Err(Error::Refused(r)) if r.reason()=="paragraph-layout source contains interleaved non-body destinations")
+    let commit = edit.commit().unwrap();
+    let output = commit.package().to_bytes().unwrap();
+    let table = br"One{\colortbl;\red12\green34\blue56;}Two";
+    assert!(output.windows(table.len()).any(|window| window == table));
+    assert_eq!(commit.package().text(), source.text());
+    assert_eq!(
+        commit.package().raw().color_table().colors(),
+        source.raw().color_table().colors()
+    );
+    assert_eq!(
+        commit
+            .package()
+            .apply(&commit.patch().inverse())
+            .unwrap()
+            .into_package()
+            .to_bytes()
+            .unwrap(),
+        original
     );
     assert_eq!(source.to_bytes().unwrap(), original);
 }

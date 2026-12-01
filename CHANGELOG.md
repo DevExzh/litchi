@@ -274,6 +274,21 @@ The format is based on [Keep a Changelog], and this project adheres to
   group dropped. An over-long or
   out-of-range MiniFAT chain that no stream uses and a classic Mac root entry
   name are repaired and recorded; a cyclic MiniFAT is reported as a cycle.
+- RTF: a paragraph-layout set (spacing, indents, keep settings, frames)
+  splices the paragraph's own controls and restores what later paragraphs
+  inherited, instead of rewriting the body; the rewrite now runs only on
+  plain-text or single-paragraph bodies and must read back unchanged.
+  Alignment and layout restores copy a `\defpap`, style or right-to-left
+  default with a `\pard` replay, treat Cocoa `\qnatural` as an alignment,
+  place the control after a section break or the paragraph's own nested
+  `\pard`, and also before the paragraph's text when it would follow it.
+- PPT: removing the signature of a PowerPoint 95 presentation is refused
+  as a read-only edit instead of saving the signed bytes unchanged;
+  `ExOleLinkAtom` update modes are read as the `ObjectUpdateEnum` values
+  PowerPoint writes (1 always, 3 on call) and every `ExOleObjAtom` subtype
+  MS-PPT lists is read, so their embedded objects no longer fail; bytes a
+  container's child records skip and children read cut short are reported as
+  `RecordFramingDefect`, as at the top level.
 - RTF: an alignment set on a paragraph whose alignment later paragraphs
   inherit copies the alignment in effect to the next paragraph instead of
   rewriting the body, so untouched paragraphs keep their properties;
