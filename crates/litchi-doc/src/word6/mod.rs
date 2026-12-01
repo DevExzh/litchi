@@ -22,9 +22,10 @@
 //! without a compound file, with a smaller FIB, character properties stored
 //! as a fixed structure rather than SPRMs, and other opcodes. The reader
 //! translates such a file into the Word 6.0/95 structures and reads it the
-//! same way: [`crate::Document::word_version`] returns [`Version::Word2`],
-//! its omissions are listed the same way, and what is particular to Word 2.0
-//! is recorded as a [`crate::Defect::Word2`] entry with a [`Word2Defect`]
+//! same way: [`crate::Document::word_version`] returns
+//! [`crate::word6::Version::Word2`], its omissions are listed the same way,
+//! and what is particular to Word 2.0 is recorded as a
+//! [`crate::Defect::Word2`] entry with a [`crate::word6::Word2Defect`]
 //! class. Word for Windows 1.x and Word for DOS files are not read.
 //!
 //! Far East (double-byte) Word 6.0/95 documents and those that store 16-bit
