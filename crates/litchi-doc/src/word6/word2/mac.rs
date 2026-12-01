@@ -681,7 +681,7 @@ mod tests {
         }
         let mut report = Report::default();
         let mut budget = Budget::new(crate::package::SourceLimits::default());
-        let (table, fonts) = super::fonts(Some(&data), 0, &mut report, &mut budget);
+        let (table, fonts) = fonts(Some(&data), 0, &mut report, &mut budget);
         assert_eq!(fonts.index(20), Some(0));
         assert_eq!(fonts.index(23), Some(1));
         assert_eq!(fonts.index(4), None);

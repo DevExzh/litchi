@@ -812,6 +812,13 @@ pub(super) fn pages(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The section context of a Word 2.0 file with no style codes.
+    const WORD2_SECTIONS: SectionContext<'static> = SectionContext {
+        styles: &[0; 256],
+        dialect: &Dialect::Word2,
+        page: &[],
+    };
     use crate::package::SourceLimits;
 
     fn word2_stsh() -> Vec<u8> {
@@ -859,7 +866,13 @@ mod tests {
     fn every_translated_table_is_charged_before_it_is_built() {
         let mut report = Report::default();
         let mut tiny = budget(16);
-        let styles = stylesheet(Some(&word2_stsh()), 0, &mut report, &mut tiny);
+        let styles = stylesheet(
+            Some(&word2_stsh()),
+            0,
+            &Dialect::Word2,
+            &mut report,
+            &mut tiny,
+        );
         assert!(styles.stsh.is_empty());
         assert_refused(&mut tiny);
 
@@ -873,7 +886,18 @@ mod tests {
             appended: Vec::new(),
         };
         let mut tiny = budget(16);
-        assert!(sections(&plc, &[], 0, &[0; 256], &mut image, &mut report, &mut tiny).is_empty());
+        assert!(
+            sections(
+                &plc,
+                &[],
+                0,
+                &WORD2_SECTIONS,
+                &mut image,
+                &mut report,
+                &mut tiny
+            )
+            .is_empty()
+        );
         assert_refused(&mut tiny);
 
         let mut tiny = budget(8);
@@ -883,7 +907,7 @@ mod tests {
         let mut tiny = budget(8);
         let clx = [2, 16, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
         assert!(
-            super::clx(&clx, &[0; 256], 0, &mut report, &mut tiny)
+            super::clx(&clx, &[0; 256], &Dialect::Word2, 0, &mut report, &mut tiny)
                 .unwrap()
                 .is_empty()
         );
@@ -902,6 +926,7 @@ mod tests {
             Kind::Character,
             &page,
             &[0; 256],
+            &Dialect::Word2,
             &mut report,
             &mut tiny,
         );
@@ -913,6 +938,7 @@ mod tests {
             Kind::Character,
             &page,
             &[0; 256],
+            &Dialect::Word2,
             &mut report,
             &mut ample,
         );
@@ -941,7 +967,7 @@ mod tests {
         clx.extend_from_slice(&plc);
         let mut report = Report::default();
         let mut ample = budget(1 << 20);
-        let out = super::clx(&clx, &[0; 256], 0, &mut report, &mut ample).unwrap();
+        let out = super::clx(&clx, &[0; 256], &Dialect::Word2, 0, &mut report, &mut ample).unwrap();
         // The group, then the piece table with a four-byte length.
         assert_eq!(&out[..6], [1, 3, 0, 99, 24, 0]);
         assert_eq!(out[6], 2);
@@ -955,7 +981,13 @@ mod tests {
     fn a_word2_stylesheet_becomes_a_word6_stylesheet() {
         let mut report = Report::default();
         let mut budget = Budget::new(SourceLimits::default());
-        let styles = stylesheet(Some(&word2_stsh()), 0, &mut report, &mut budget);
+        let styles = stylesheet(
+            Some(&word2_stsh()),
+            0,
+            &Dialect::Word2,
+            &mut report,
+            &mut budget,
+        );
         assert_eq!(styles.indexes[0], 0);
         assert_eq!(styles.indexes[1], 11);
         assert_eq!(styles.codes[11], Some(1));
@@ -971,7 +1003,13 @@ mod tests {
         let mut report = Report::default();
         let mut budget = Budget::new(SourceLimits::default());
         let stsh = word2_stsh();
-        let styles = stylesheet(Some(&stsh[..9]), 7, &mut report, &mut budget);
+        let styles = stylesheet(
+            Some(&stsh[..9]),
+            7,
+            &Dialect::Word2,
+            &mut report,
+            &mut budget,
+        );
         assert_eq!(styles.indexes, [0; 256]);
         let (tolerance, _) = report.into_parts();
         assert_eq!(tolerance.defects().len(), 1);
@@ -1015,7 +1053,7 @@ mod tests {
             &plc,
             &file,
             0,
-            &[0; 256],
+            &WORD2_SECTIONS,
             &mut image,
             &mut report,
             &mut budget,
