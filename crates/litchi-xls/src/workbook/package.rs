@@ -209,6 +209,13 @@ impl<R: Read + Seek> Reader<R> {
         tolerance
             .report_mut()
             .append_container(self.ole_file.tolerance_report());
+        if self.encryption.is_some()
+            && options.password_value() == Some(crate::EXCEL_DEFAULT_PASSWORD)
+        {
+            tolerance
+                .report_mut()
+                .record(WorkbookDefect::DefaultPassword, 0, 0);
+        }
 
         let mut records = Records::new(&workbook_data, litchi_biff::Limits::default())?;
         let mut encoding = Encoding::from_codepage(1252)?; // Default codepage

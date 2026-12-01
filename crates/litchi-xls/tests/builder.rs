@@ -150,3 +150,27 @@ fn build_refuses_pivot_page_entries_without_declared_fields() {
         ))
     ));
 }
+
+#[test]
+fn a_workbook_encrypted_with_excels_default_password_records_it() {
+    let mut builder = Builder::new();
+    let sheet = builder.add_worksheet("Data").unwrap();
+    builder.write_string(sheet, 0, 0, "protected").unwrap();
+    for (password, expected) in [(litchi_xls::EXCEL_DEFAULT_PASSWORD, 1), ("secret", 0)] {
+        builder
+            .set_password(password, EncryptionProfile::OfficeBinaryRc4)
+            .unwrap();
+        builder.set_encryption_entropy(litchi_xls::EncryptionEntropy::generate().unwrap());
+        let encrypted = builder.build().unwrap().to_encrypted_bytes().unwrap();
+        let reopened = Package::from_bytes_with_options(
+            &encrypted,
+            litchi_xls::OpenOptions::new().password(Some(password)),
+        )
+        .unwrap();
+        let report = reopened.workbook().tolerance_report().unwrap();
+        assert_eq!(
+            report.count(litchi_xls::WorkbookDefect::DefaultPassword),
+            expected
+        );
+    }
+}

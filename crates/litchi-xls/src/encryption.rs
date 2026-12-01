@@ -826,6 +826,12 @@ fn is_never_encrypted_record(sid: u16) -> bool {
     )
 }
 
+/// The password Excel encrypts a workbook with when it is protected without
+/// a password to open (for example by a password to modify or a protected
+/// workbook structure). Excel and LibreOffice try it before they ask for a
+/// password.
+pub const EXCEL_DEFAULT_PASSWORD: &str = "VelvetSweatshop";
+
 fn password_bytes(password: &str) -> Vec<u8> {
     password
         .encode_utf16()

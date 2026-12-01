@@ -10,6 +10,17 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_xls::Error::ReaderLimit` reports a workbook that holds more of
+  something than a fixed reader bound (external sheets and cached cells,
+  scenario, table-feature and defined-name continuation bytes, PivotTable
+  fields, items and views); `litchi::open` classifies it as `limit_exceeded`.
+- `litchi_xls::EXCEL_DEFAULT_PASSWORD`: with the `encryption` feature,
+  `litchi::open` opens an XLS workbook encrypted with Excel's default password
+  without one, as Excel and LibreOffice do, recording
+  `WorkbookDefect::DefaultPassword`; another password keeps it locked.
+- `litchi_xls::Layout::is_dialog_sheet` reports a dialog sheet's
+  `WsBool.fDialog` flag; such sheets read as worksheets.
+
 - Excel 5.0/95 (`.xls` with a `Book` stream) workbooks and Excel 4.0 (bare
   BIFF4) worksheets open through `litchi_xls::Package` and `litchi::open` and
   read like any XLS (sheets, cell values with formula cached results, number
@@ -131,6 +142,33 @@ The format is based on [Keep a Changelog], and this project adheres to
   fuzz targets and a licensed test corpus.
 
 ### Changed
+
+- XLS workbooks that Excel and LibreOffice open despite deviations now read
+  with typed tolerance-report entries instead of being refused: repeated
+  comment GUIDs and object ids, a 256th `COLINFO`, a late `DXF`, a stray
+  defined-name shortcut key or an empty or NUL-holding name, unknown or
+  misplaced formula attributes, a Guts outline level of 1, an inconsistent
+  sheet selection, unreadable PivotTables and PivotCaches (left out),
+  misplaced or splitless view records, a table without its style, unpaired
+  surrogates in a number format, bytes after a font name, a count-only empty
+  header or footer, a `BookExt` that does not frame, an empty note author, a
+  long worksheet `Protect`, a hyperlink without a target (left out), a row
+  height with the Excel 95 default-height bit, a data validation formula the
+  rule does not use (left out), an external sheet name over 31 characters
+  and an unscoped link given the scope -1/-1. Excel 5.0/95 workbooks move an
+  active tab naming a hidden sheet to the first visible one.
+- Worksheet text (`File::text` and `WorkbookView::write_text_to`) charges the
+  dense grid of each used range before reading or allocating it, for XLS,
+  XLSX and XLSB alike, and refuses a range past the `TextOutputOptions` cell
+  limit with `limit_exceeded` naming the sheet and range; ODS text over its
+  projection ceiling is `limit_exceeded` instead of `corrupt_file`. Text
+  within the limits is unchanged.
+- XLSX authoring and the converter audit generated XML at the auditor's
+  ceilings, and `litchi::ConversionLimits::max_xml_attributes` defaults to
+  1,000,000, so a converted sheet the reader accepts is written.
+- XLS → XLSX/XLSB conversion keeps the first of two overlapping merged ranges
+  and reports the later one as a dropped `Merges` finding, as Excel and
+  LibreOffice merge them.
 
 - `litchi_xls::sheet_features::Note::author` is an `Option<String>`: `None`
   for an Excel 4.0 or Excel 5.0/95 note, whose records have no author. Such a

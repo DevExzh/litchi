@@ -1324,6 +1324,13 @@ pub enum WorkbookDefect {
     /// ignores it. The ordinal is the XTI's index; the observed value is its
     /// supporting-book index.
     UnscopedLinkSheetScope,
+    /// The workbook is encrypted (MS-XLS 2.4.117 `FilePass`) with Excel's
+    /// default password, [`crate::EXCEL_DEFAULT_PASSWORD`], which Excel
+    /// applies to a workbook protected without a password to open.
+    ///
+    /// It was decrypted with that password. The ordinal and the observed
+    /// value are zero.
+    DefaultPassword,
 }
 
 impl WorkbookDefect {
@@ -1348,6 +1355,7 @@ impl WorkbookDefect {
             WorkbookDefect::BookExtUnreadable => Some(0x0863),
             WorkbookDefect::ExternalSheetName => Some(0x01AE),
             WorkbookDefect::UnscopedLinkSheetScope => Some(0x0017),
+            WorkbookDefect::DefaultPassword => Some(0x002F),
         }
     }
 
@@ -1385,6 +1393,9 @@ impl WorkbookDefect {
             },
             WorkbookDefect::UnscopedLinkSheetScope => {
                 "XTI gives a link without sheets a -1/-1 sheet scope"
+            },
+            WorkbookDefect::DefaultPassword => {
+                "workbook is encrypted with Excel's default password"
             },
         }
     }

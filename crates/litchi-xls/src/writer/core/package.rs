@@ -190,7 +190,11 @@ impl Builder {
 /// authored bytes must satisfy them.
 fn refuse_repaired_output(package: &crate::Package) -> crate::package::Result<()> {
     let report = package.workbook().tolerance_report()?;
-    let Some(entry) = report.defects().first() else {
+    // Encryption with Excel's default password is the password the caller
+    // chose, not a repair.
+    let Some(entry) = report.defects().iter().find(|entry| {
+        entry.defect() != crate::Defect::Workbook(crate::WorkbookDefect::DefaultPassword)
+    }) else {
         return Ok(());
     };
     // A PivotTable view repair names the record it could not read.

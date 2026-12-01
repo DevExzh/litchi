@@ -13,7 +13,9 @@ use litchi_core::sheet::{Cell as CoreCell, CellValue, Worksheet as CoreWorksheet
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 use litchi_core::text_output::TextOutputOptions;
 
-use crate::error::{Code, Error, Result};
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+use crate::error::Result;
+use crate::error::{Code, Error};
 
 /// What reading worksheet text cell by cell instead takes.
 const STORED_CELLS_SUGGESTION: &str = "read the stored cells through File::workbook and Worksheet::cells, or File::query, instead of the dense text";
@@ -64,6 +66,7 @@ impl DenseTextBudget {
 /// The error for a workbook whose dense text projection would lay out
 /// `observed` cells, more than `maximum`, once worksheet `sheet` and its
 /// `rows` by `columns` used range are reached.
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 pub(crate) fn dense_text_limit(
     format: FileFormat,
     sheet: &str,
@@ -146,6 +149,7 @@ pub(crate) fn sheet_text_limit(
 }
 
 /// `A`, `B`, ..., `AA` for a zero-based column.
+#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
 fn column_letters(mut column: u32) -> String {
     let mut letters = Vec::new();
     loop {

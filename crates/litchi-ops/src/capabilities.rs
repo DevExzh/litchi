@@ -1457,6 +1457,7 @@ fn retains_source(file: &File) -> Option<bool> {
 /// The refusal of the edits of an opened document of an editable format
 /// that is read-only, with the conversion its format offers.
 fn read_only(file: &File) -> Option<Refusal> {
+    #[cfg(any(feature = "doc", feature = "xls"))]
     let refusal = |follow_up, reason| Refusal {
         code: Code::UnsupportedCapability,
         follow_up,
