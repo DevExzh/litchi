@@ -290,3 +290,37 @@ fn hyperlink_fields_become_hyperlink_elements() {
             .is_empty()
     );
 }
+
+#[test]
+fn tabs_and_line_ends_in_run_text_become_tab_and_break_elements() {
+    let mut document = Document::default();
+    document.body.push(paragraph(vec![
+        text(" a\tb\r\nc  d\re"),
+        Inline::TextBox {
+            text: "box\tcell\rnext".to_owned(),
+            floating: None,
+            props: RunProps::default(),
+        },
+    ]));
+    let written = write(&document).unwrap();
+    let bytes = written.package.to_bytes().unwrap();
+    let package = crate::Package::from_bytes(&bytes).unwrap();
+    let (read_back, _) = read(&package).unwrap();
+    let Block::Paragraph(paragraph) = &read_back.body[0] else {
+        panic!("{:?}", read_back.body[0]);
+    };
+    let shown = paragraph
+        .inlines
+        .iter()
+        .map(|inline| match inline {
+            Inline::Text { text, .. } => text.clone(),
+            Inline::Tab(_) => "<tab>".to_owned(),
+            Inline::Break {
+                kind: BreakKind::Line,
+                ..
+            } => "<br>".to_owned(),
+            other => format!("{other:?}"),
+        })
+        .collect::<String>();
+    assert_eq!(shown, " a<tab>b<br>c  d<br>ebox<tab>cell<br>next");
+}
