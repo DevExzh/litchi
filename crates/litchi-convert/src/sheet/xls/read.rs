@@ -836,7 +836,7 @@ fn read_sheet(
     }
     sheet.normalize();
 
-    sheet.merges = worksheet
+    let merges = worksheet
         .merged_cells()
         .iter()
         .map(|merge| {
@@ -848,6 +848,7 @@ fn read_sheet(
             )
         })
         .collect();
+    sheet.merges = resolve_overlapping_merges(merges, sheet_index, recorder)?;
     let layout = worksheet.layout();
     sheet.default_row_height = Some(layout.default_row_height_twips());
     sheet.default_column_width = Some(f64::from(layout.default_column_width_chars()));
@@ -1295,4 +1296,95 @@ fn read_features(
         .map(|brk| u32::from(brk.index))
         .collect();
     Ok(())
+}
+
+/// The most range comparisons [`resolve_overlapping_merges`] makes once it
+/// finds an overlap, which keeps a sheet of many overlapping merges from
+/// costing time quadratic in their number.
+const MAX_MERGE_OVERLAP_COMPARISONS: u64 = 1 << 26;
+
+/// Keep the merged ranges that overlap no earlier one, in record order, and
+/// record each later one that does as dropped.
+///
+/// Excel and LibreOffice merge cells one range at a time, so a range that
+/// overlaps cells an earlier range already merged is not merged; XLSX cannot
+/// hold overlapping merges at all.
+fn resolve_overlapping_merges(
+    merges: Vec<Range>,
+    sheet: usize,
+    recorder: &mut Recorder<'_>,
+) -> Result<Vec<Range>> {
+    if !any_overlap(&merges) {
+        return Ok(merges);
+    }
+    let mut kept: Vec<Range> = Vec::new();
+    let mut comparisons = 0_u64;
+    for range in merges {
+        comparisons = comparisons.saturating_add(u64::try_from(kept.len()).unwrap_or(u64::MAX));
+        if comparisons > MAX_MERGE_OVERLAP_COMPARISONS {
+            return Err(Error::Budget(litchi_core::ResourceLimit {
+                resource: litchi_core::Resource::Work,
+                observed: comparisons,
+                limit: MAX_MERGE_OVERLAP_COMPARISONS,
+                scope: std::sync::Arc::from("overlapping merged-range resolution"),
+            }));
+        }
+        if kept.iter().any(|earlier| overlaps(earlier, &range)) {
+            recorder.dropped(
+                Category::Merges,
+                Location::Range {
+                    sheet,
+                    first_row: range.first_row,
+                    first_column: range.first_column,
+                    last_row: range.last_row,
+                    last_column: range.last_column,
+                },
+                Reason::NotRepresentable,
+            )?;
+        } else {
+            kept.push(range);
+        }
+    }
+    Ok(kept)
+}
+
+fn overlaps(left: &Range, right: &Range) -> bool {
+    left.first_row <= right.last_row
+        && right.first_row <= left.last_row
+        && left.first_column <= right.last_column
+        && right.first_column <= left.last_column
+}
+
+/// Whether any two of `merges` overlap, by a sweep down the rows that keeps
+/// the ranges covering the current row keyed by their first column.
+fn any_overlap(merges: &[Range]) -> bool {
+    use std::cmp::Reverse;
+    use std::collections::{BTreeMap, BinaryHeap};
+
+    let mut order: Vec<&Range> = merges.iter().collect();
+    order.sort_unstable_by_key(|range| (range.first_row, range.first_column));
+    // First column -> (last column, last row) of a range covering the row.
+    let mut active = BTreeMap::<u32, (u32, u32)>::new();
+    let mut expiry = BinaryHeap::<Reverse<(u32, u32)>>::new();
+    for range in order {
+        while let Some(&Reverse((last_row, first_column))) = expiry.peek() {
+            if last_row >= range.first_row {
+                break;
+            }
+            expiry.pop();
+            active.remove(&first_column);
+        }
+        // The active ranges are disjoint, so only the one starting nearest
+        // to the left of this range's last column can reach into it.
+        if active
+            .range(..=range.last_column)
+            .next_back()
+            .is_some_and(|(_, (last_column, _))| *last_column >= range.first_column)
+        {
+            return true;
+        }
+        active.insert(range.first_column, (range.last_column, range.last_row));
+        expiry.push(Reverse((range.last_row, range.first_column)));
+    }
+    false
 }
