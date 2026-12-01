@@ -1,10 +1,11 @@
 //! Section and stream structure validation and serialization.
 
 use super::super::super::model::{
-    CodePage, DEFAULT_CODEPAGE, Guid, OpaqueDictionary, PID_CODEPAGE, PID_DICTIONARY, Section,
-    Stream, UNICODE_CODEPAGE, Value, align4_len, checked_add, checked_mul, checked_u32, invalid,
-    try_clone_vec, try_hash_map_with_capacity, try_hash_set_with_capacity, try_vec_with_capacity,
-    valid_named_property_identifier, valid_property_identifier,
+    CodePage, DEFAULT_CODEPAGE, DOCUMENT_SUMMARY_INFORMATION_FMTID, Guid, OpaqueDictionary,
+    PID_CODEPAGE, PID_DICTIONARY, SUMMARY_INFORMATION_FMTID, Section, Stream, UNICODE_CODEPAGE,
+    USER_DEFINED_PROPERTIES_FMTID, Value, align4_len, checked_add, checked_mul, checked_u32,
+    invalid, try_clone_vec, try_hash_map_with_capacity, try_hash_set_with_capacity,
+    try_vec_with_capacity, valid_named_property_identifier, valid_property_identifier,
 };
 use super::super::semantic::{MAX_PROPERTY_COUNT, validate_section};
 use super::super::support::allocation;
@@ -113,13 +114,15 @@ fn parse_stream_with_mode(data: &[u8], allow_indirect: bool) -> Result<Stream, O
         descriptors.push((format_identifier, offset, end));
     }
 
+    let mut tolerance = ToleranceReport::default();
+    repair_byte_swapped_format_identifiers(&mut descriptors, &mut tolerance);
+
     // The descriptor offsets, not the size fields, locate the sections: a
     // section's implied range ends at the next section's offset or at the
     // stream end. POI and LibreOffice read sections by offset; a size field
     // that overruns that range (padding-aware writers round it up) is
     // clamped to it and recorded. Offsets themselves
     // stay strictly validated above.
-    let mut tolerance = ToleranceReport::default();
     let mut starts = try_vec_with_capacity(descriptors.len(), "property-set section ranges")?;
     starts.extend(descriptors.iter().map(|(_, start, _)| *start));
     starts.sort_unstable();
@@ -159,6 +162,56 @@ fn parse_stream_with_mode(data: &[u8], allow_indirect: bool) -> Result<Stream, O
         sections,
         tolerance,
     })
+}
+
+/// The standard FMTIDs a byte-swapped section identifier is read as.
+const SWAPPABLE_FORMAT_IDENTIFIERS: [Guid; 3] = [
+    SUMMARY_INFORMATION_FMTID,
+    DOCUMENT_SUMMARY_INFORMATION_FMTID,
+    USER_DEFINED_PROPERTIES_FMTID,
+];
+
+/// `guid` with its `Data1`, `Data2` and `Data3` fields byte-reversed: the
+/// [MS-DTYP] 2.3.4.2 packet form read as if those fields were big-endian.
+fn byte_swapped(guid: Guid) -> Guid {
+    let bytes = guid.as_bytes();
+    let mut swapped = *bytes;
+    swapped[..4].reverse();
+    swapped[4..6].reverse();
+    swapped[6..8].reverse();
+    Guid::from_bytes(swapped)
+}
+
+/// Reads a section whose FMTID is a standard metadata FMTID stored with
+/// big-endian `Data1`..`Data3` fields as that standard FMTID, recorded as
+/// [`StreamDefect::ByteSwappedFormatIdentifier`].
+///
+/// [MS-OLEPS] 2.21 stores FMTIDs in the [MS-DTYP] 2.3.4.2 little-endian
+/// packet form; Macintosh Word 6 wrote the `SummaryInformation` FMTID in
+/// its native byte order. The swapped value is no registered FMTID, so the
+/// substitute is unambiguous. A stream that already holds the standard
+/// FMTID keeps both sections as stored.
+fn repair_byte_swapped_format_identifiers(
+    descriptors: &mut [(Guid, usize, usize)],
+    tolerance: &mut ToleranceReport,
+) {
+    for index in 0..descriptors.len() {
+        let stored = descriptors[index].0;
+        let Some(standard) = SWAPPABLE_FORMAT_IDENTIFIERS
+            .into_iter()
+            .find(|standard| byte_swapped(*standard) == stored)
+        else {
+            continue;
+        };
+        if descriptors.iter().any(|(other, _, _)| *other == standard) {
+            continue;
+        }
+        descriptors[index].0 = standard;
+        tolerance.record(
+            StreamDefect::ByteSwappedFormatIdentifier,
+            u32::try_from(index).unwrap_or(u32::MAX),
+        );
+    }
 }
 
 /// A parsed stream that holds no section, recorded as
@@ -645,11 +698,15 @@ fn parse_section(
         let offset_field = checked_add(descriptor, 4, "property descriptor")?;
         let offset = usize::try_from(read_u32(data, offset_field, "property offset")?)
             .map_err(|_conversion_error| invalid("Property offset is too large"))?;
-        // Older Office producers emit valid properties at non-DWORD offsets.
-        // Bounds and uniqueness remain mandatory, but alignment is advisory.
         if offset < table_end || offset >= data.len() {
             return Err(invalid(format!("Invalid property offset {offset}")));
         }
+        // [MS-OLEPS] 2.19 asks for offsets that are multiples of 4, but
+        // Office itself places the property after a [MS-OSHARED] 2.3.3.1.10
+        // VtVecUnalignedLpstr at the unpadded end of that vector, and
+        // Macintosh Word 6 packs every value. The offset table locates each
+        // value, so it is read where it points with nothing substituted and
+        // nothing to record; bounds and uniqueness remain mandatory.
         if !identifiers.insert(identifier) {
             return Err(invalid(format!(
                 "Duplicate property identifier {identifier}"

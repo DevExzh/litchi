@@ -383,6 +383,60 @@ fn an_unreadable_property_set_fails_the_metadata_accessor_not_the_open() {
     assert_eq!(package.readable_metadata().company, None);
 }
 
+/// Macintosh Word 6.0.1 stores the `SummaryInformation` FMTID byte-swapped
+/// and packs its values at offsets that are not multiples of 4. The
+/// properties are read, the FMTID repair is recorded in the document
+/// report, and a save keeps the source bytes.
+#[test]
+fn macintosh_word6_summary_information_is_read_and_recorded() {
+    use litchi_ole_common::leniency::{Defect, StreamDefect};
+
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/govdocs1/doc/532241.doc");
+    let bytes = std::fs::read(path).unwrap();
+    let package = Package::from_bytes(&bytes).unwrap();
+    let metadata = package.metadata().unwrap();
+    assert_eq!(metadata.title.as_deref(), Some("HST AO Addendum"));
+    assert_eq!(metadata.author.as_deref(), Some("Code S"));
+    assert_eq!(metadata.last_modified_by.as_deref(), Some("Code S"));
+    // The values come from the property set itself, not from the Word 6
+    // associated strings.
+    let mut ole = OleFile::open(
+        Cursor::new(bytes.as_slice()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    let stream = ole.property_set(Binding::SummaryInformation).unwrap();
+    let section = stream
+        .section(litchi_ole_common::property_set::SUMMARY_INFORMATION_FMTID)
+        .unwrap();
+    assert_eq!(
+        section.property(2),
+        Some(&Value::Lpstr("HST AO Addendum".to_owned()))
+    );
+    assert_eq!(
+        section.property(4),
+        Some(&Value::Lpstr("Code S".to_owned()))
+    );
+
+    let repairs: Vec<Defect> = package
+        .document()
+        .tolerance_report()
+        .defects()
+        .iter()
+        .filter_map(|tolerated| match tolerated.defect {
+            litchi_doc::Defect::PropertySet(defect) => Some(defect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        repairs,
+        [Defect::Stream(StreamDefect::ByteSwappedFormatIdentifier)]
+    );
+
+    assert_eq!(package.to_bytes().unwrap(), bytes);
+}
+
 /// Document properties read from a `SummaryInformation` stream whose subject
 /// holds an unpaired surrogate ([MS-OLEPS] 2.21, 2.23): the read repairs it
 /// with a content-changing lossy decode.

@@ -1479,6 +1479,265 @@ fn the_non_simple_editor_refuses_what_would_not_read_back_or_was_read_lossily() 
     );
 }
 
+// --- Values at unaligned offsets and byte-swapped FMTIDs ---
+
+/// The canonical `SummaryInformation` stream litchi writes for a code page,
+/// a title that needs one padding byte, and an author.
+fn written_summary_stream() -> Vec<u8> {
+    let mut section = Section::new(SUMMARY_INFORMATION_FMTID);
+    section.set_page(CodePage::WINDOWS_1252);
+    section
+        .add(PID_TITLE, Value::Lpstr("Title page".into()))
+        .unwrap();
+    section
+        .add(4, Value::Lpstr("J. T. Anderson".into()))
+        .unwrap();
+    Stream::new(section).to_bytes().unwrap()
+}
+
+/// `stream` with the padding byte after property `identifier` removed, and
+/// the property table and section size moved to match: every later value
+/// then starts at an offset that is not a multiple of 4.
+fn without_padding_after(stream: &[u8], identifier: u32) -> Vec<u8> {
+    let word = |at: usize| u32::from_le_bytes(stream[at..at + 4].try_into().unwrap());
+    let section = usize::try_from(word(44)).unwrap();
+    let count = usize::try_from(word(section + 4)).unwrap();
+    let descriptors = (0..count)
+        .map(|index| section + 8 + index * 8)
+        .collect::<Vec<_>>();
+    let start = descriptors
+        .iter()
+        .find(|descriptor| word(**descriptor) == identifier)
+        .map(|descriptor| word(descriptor + 4))
+        .unwrap();
+    let next = descriptors
+        .iter()
+        .map(|descriptor| word(descriptor + 4))
+        .filter(|offset| *offset > start)
+        .min()
+        .unwrap();
+    let padding = section + usize::try_from(next).unwrap() - 1;
+    assert_eq!(stream[padding], 0, "the removed byte must be padding");
+    let mut adjusted = stream.to_vec();
+    adjusted.remove(padding);
+    for descriptor in descriptors {
+        let offset = word(descriptor + 4);
+        if offset > start {
+            adjusted[descriptor + 4..descriptor + 8].copy_from_slice(&u32le(offset - 1));
+        }
+    }
+    adjusted[section..section + 4].copy_from_slice(&u32le(word(section) - 1));
+    adjusted
+}
+
+/// `stream` with its first section's FMTID stored with big-endian `Data1`,
+/// `Data2` and `Data3` fields, as Macintosh Word 6 writes it.
+fn with_byte_swapped_format_identifier(stream: &[u8]) -> Vec<u8> {
+    let mut swapped = stream.to_vec();
+    swapped[28..32].reverse();
+    swapped[32..34].reverse();
+    swapped[34..36].reverse();
+    swapped
+}
+
+/// Sets nothing through the metadata editor, as a no-op save does.
+fn save_unchanged(file: Vec<u8>) -> Vec<u8> {
+    let mut editor = Edit::new(file, OleFileLimits::default()).unwrap();
+    let initial = SummaryProperties::from_editor(&editor).unwrap();
+    assert!(
+        !initial
+            .clone()
+            .stage_changes(&initial, &mut editor)
+            .unwrap()
+    );
+    editor.finish().unwrap()
+}
+
+/// [MS-OLEPS] 2.19 asks for offsets that are multiples of 4; Office and
+/// Macintosh Word 6 write others. The offset table locates every value, so
+/// it is read where it points with nothing substituted or recorded.
+#[test]
+fn values_at_unaligned_offsets_are_read_where_they_point() {
+    let written = written_summary_stream();
+    let source = Stream::parse(&written).unwrap();
+    let unaligned = without_padding_after(&written, PID_TITLE);
+    assert_eq!(unaligned.len(), written.len() - 1);
+
+    let stream = Stream::parse(&unaligned).unwrap();
+    assert!(stream.tolerance_report().is_clean());
+    assert_eq!(section_of(&stream), section_of(&source));
+    // A rewrite places every value at a multiple of 4 again.
+    assert_eq!(stream.to_bytes().unwrap(), written);
+
+    let file = compound_file(&unaligned);
+    let mut ole = OleFile::open(Cursor::new(file.as_slice()), OleFileLimits::default()).unwrap();
+    let (metadata, report) = ole.metadata_with_report().unwrap();
+    assert_eq!(metadata.title.as_deref(), Some("Title page"));
+    assert_eq!(metadata.author.as_deref(), Some("J. T. Anderson"));
+    assert!(report.is_clean());
+}
+
+#[test]
+fn a_malformed_value_at_an_unaligned_offset_is_still_dropped() {
+    let unaligned = without_padding_after(&written_summary_stream(), PID_TITLE);
+    let section = 48;
+    let author = section + usize::try_from(stream_offset_of(&unaligned, 4)).unwrap();
+    let mut malformed = unaligned.clone();
+    // A string length that runs past the stream end.
+    malformed[author + 4..author + 8].copy_from_slice(&u32le(0x1000));
+
+    let stream = Stream::parse(&malformed).unwrap();
+    assert_eq!(
+        recorded(stream.tolerance_report()),
+        vec![(Defect::Property(PropertyDefect::MalformedValue), 4)]
+    );
+    assert_eq!(
+        section_of(&stream).property(PID_TITLE),
+        Some(&Value::Lpstr("Title page".into()))
+    );
+    assert_eq!(section_of(&stream).property(4), None);
+}
+
+/// The offset of property `identifier` in the first section's table.
+fn stream_offset_of(stream: &[u8], identifier: u32) -> u32 {
+    let word = |at: usize| u32::from_le_bytes(stream[at..at + 4].try_into().unwrap());
+    let count = usize::try_from(word(52)).unwrap();
+    (0..count)
+        .map(|index| 56 + index * 8)
+        .find(|descriptor| word(*descriptor) == identifier)
+        .map(|descriptor| word(descriptor + 4))
+        .unwrap()
+}
+
+/// The repair keeps every value, so an edit rewrites the stream aligned and
+/// a save without changes keeps the source bytes.
+#[test]
+fn a_stream_read_at_unaligned_offsets_is_rewritten_aligned() {
+    let unaligned = without_padding_after(&written_summary_stream(), PID_TITLE);
+    let file = compound_file_with(&[(Binding::SummaryInformation, &unaligned)]);
+    assert_eq!(save_unchanged(file.clone()), file);
+
+    let edited = set_title(file, "New title").unwrap();
+    let after = reread_summary(&edited);
+    assert_eq!(
+        after.property(PID_TITLE),
+        Some(&Value::Lpstr("New title".into()))
+    );
+    assert_eq!(
+        after.property(4),
+        Some(&Value::Lpstr("J. T. Anderson".into()))
+    );
+
+    // The non-simple editor rewrites such a `CONTENTS` stream as well.
+    let custom = Guid::from_bytes([0x11; 16]);
+    let mut contents = unaligned.clone();
+    contents[28..44].copy_from_slice(custom.as_bytes());
+    let snapshot = non_simple_snapshot(&contents);
+    let mut edit = snapshot.edit();
+    edit.set_property(custom, 5, Value::I4(2)).unwrap();
+    let committed = edit.commit().unwrap();
+    let section = committed.package().contents().unwrap();
+    let section = section.section(custom).unwrap();
+    assert_eq!(
+        section.property(4),
+        Some(&Value::Lpstr("J. T. Anderson".into()))
+    );
+    assert_eq!(section.property(5), Some(&Value::I4(2)));
+}
+
+#[test]
+fn a_byte_swapped_summary_format_identifier_is_read_as_the_standard_one() {
+    let written = written_summary_stream();
+    let swapped = with_byte_swapped_format_identifier(&written);
+    assert_ne!(swapped, written);
+
+    let stream = Stream::parse(&swapped).unwrap();
+    assert_eq!(
+        recorded(stream.tolerance_report()),
+        vec![(Defect::Stream(StreamDefect::ByteSwappedFormatIdentifier), 0)]
+    );
+    assert!(stream.tolerance_report().preserves_content());
+    assert_eq!(stream, {
+        let mut source = Stream::parse(&written).unwrap();
+        source.tolerance = stream.tolerance_report().clone();
+        source
+    });
+    // A rewrite stores the FMTID little-endian.
+    assert_eq!(stream.to_bytes().unwrap(), written);
+
+    // Macintosh Word 6 combines it with unaligned offsets.
+    let mac = with_byte_swapped_format_identifier(&without_padding_after(&written, PID_TITLE));
+    let file = compound_file(&mac);
+    let mut ole = OleFile::open(Cursor::new(file.as_slice()), OleFileLimits::default()).unwrap();
+    let (metadata, report) = ole.metadata_with_report().unwrap();
+    assert_eq!(metadata.title.as_deref(), Some("Title page"));
+    assert_eq!(metadata.author.as_deref(), Some("J. T. Anderson"));
+    assert_eq!(
+        recorded(&report),
+        vec![(Defect::Stream(StreamDefect::ByteSwappedFormatIdentifier), 0)]
+    );
+
+    assert_eq!(save_unchanged(file.clone()), file);
+    let edited = set_title(file, "New title").unwrap();
+    let rewritten = read_stream(&edited, Binding::SummaryInformation);
+    assert_eq!(&rewritten[28..44], SUMMARY_INFORMATION_FMTID.as_bytes());
+    let after = reread_summary(&edited);
+    assert_eq!(
+        after.property(PID_TITLE),
+        Some(&Value::Lpstr("New title".into()))
+    );
+    assert_eq!(
+        after.property(4),
+        Some(&Value::Lpstr("J. T. Anderson".into()))
+    );
+}
+
+/// The other metadata FMTIDs are read the same way; a byte-swapped FMTID
+/// next to the standard one, or a byte-swapped FMTID that is not a metadata
+/// FMTID, is read as stored.
+#[test]
+fn byte_swapped_format_identifiers_are_repaired_only_when_unambiguous() {
+    let body = section_body(&[codepage_property(1252), (2, lpstr(b"Category\0"))]);
+    let swap = |guid: Guid| {
+        let mut bytes = *guid.as_bytes();
+        bytes[..4].reverse();
+        bytes[4..6].reverse();
+        bytes[6..8].reverse();
+        Guid::from_bytes(bytes)
+    };
+    for standard in [
+        DOCUMENT_SUMMARY_INFORMATION_FMTID,
+        USER_DEFINED_PROPERTIES_FMTID,
+    ] {
+        let stream = Stream::parse(&sections_stream(&[(swap(standard), body.clone())])).unwrap();
+        assert!(stream.section(standard).is_some());
+        assert_eq!(
+            recorded(stream.tolerance_report()),
+            vec![(Defect::Stream(StreamDefect::ByteSwappedFormatIdentifier), 0)]
+        );
+    }
+
+    let both = sections_stream(&[
+        (DOCUMENT_SUMMARY_INFORMATION_FMTID, body.clone()),
+        (swap(DOCUMENT_SUMMARY_INFORMATION_FMTID), body.clone()),
+    ]);
+    let stream = Stream::parse(&both).unwrap();
+    assert!(stream.tolerance_report().is_clean());
+    assert!(
+        stream
+            .section(swap(DOCUMENT_SUMMARY_INFORMATION_FMTID))
+            .is_some()
+    );
+
+    let custom = Guid::from_bytes([
+        0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+        0x10,
+    ]);
+    let stream = Stream::parse(&sections_stream(&[(swap(custom), body)])).unwrap();
+    assert!(stream.tolerance_report().is_clean());
+    assert!(stream.section(swap(custom)).is_some());
+}
+
 /// An element-only edit (no `CONTENTS` change) re-serializes the source
 /// `CONTENTS`, so it is refused typed when that stream would not read back
 /// as written (an opaque PID 0) or was read with content-changing repairs,

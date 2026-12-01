@@ -375,6 +375,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- OLE property sets: a `SummaryInformation`, `DocumentSummaryInformation`
+  or user-defined section whose FMTID is stored byte-swapped, as Macintosh
+  Word 6 writes it, is read as the standard section instead of being
+  skipped, so the document's title, author, created and modified dates and
+  other summary properties come from the property set itself, recorded as
+  `StreamDefect::ByteSwappedFormatIdentifier` in the DOC, XLS and PPT
+  tolerance reports; a rewrite stores the FMTID little-endian.
 - Group member positions reported in slide coordinates: the unified query
   layer maps a PPT or PPTX group member's `x`, `y`, `width`, `height` (and a
   PPT connector's `length`) from the group's child coordinate space through
