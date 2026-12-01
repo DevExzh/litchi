@@ -1149,9 +1149,11 @@ pub(crate) fn write_text_to_sheets<'options, 'output, W: Write + ?Sized>(
     let mut budget = SinkTextBudget {
         bytes: 0,
         logical_rows: 0,
+        sheet: String::new(),
     };
 
     for sheet in sheets {
+        budget.sheet.clone_from(&sheet.name);
         if sheet.rows.is_empty() {
             charge_sink_object(
                 &mut budget,
@@ -1196,6 +1198,8 @@ pub(crate) fn write_text_to_sheets<'options, 'output, W: Write + ?Sized>(
 struct SinkTextBudget {
     bytes: usize,
     logical_rows: usize,
+    /// The worksheet being charged, which a limit error names.
+    sheet: String,
 }
 
 impl SinkTextBudget {
@@ -1205,9 +1209,7 @@ impl SinkTextBudget {
             .checked_add(additional)
             .ok_or_else(|| CoreError::InvalidFormat("ODS source text size overflow".to_string()))?;
         if self.bytes > crate::worksheet::validation::MAX_TEXT_BYTES {
-            return Err(CoreError::InvalidFormat(
-                "ODS source text projection exceeds the safety limit".to_string(),
-            ));
+            return Err(text_projection_limit(&self.sheet, self.bytes));
         }
         Ok(())
     }
@@ -1319,6 +1321,17 @@ impl<'a> Iterator for RowTextFragments<'a> {
     }
 }
 
+/// The typed limit for worksheet text that would take `observed` bytes once
+/// worksheet `sheet` is reached, more than the projection's safety ceiling.
+fn text_projection_limit(sheet: &str, observed: usize) -> CoreError {
+    CoreError::ResourceLimit(litchi_core::ResourceLimit {
+        resource: litchi_core::Resource::OutputBytes,
+        observed: u64::try_from(observed).unwrap_or(u64::MAX),
+        limit: u64::try_from(crate::worksheet::validation::MAX_TEXT_BYTES).unwrap_or(u64::MAX),
+        scope: Arc::from(format!("text of ODS worksheet \"{sheet}\"")),
+    })
+}
+
 fn text_capacity(sheets: &[Sheet]) -> CoreResult<usize> {
     let mut total = 0usize;
     for (sheet_index, sheet) in sheets.iter().enumerate() {
@@ -1327,9 +1340,7 @@ fn text_capacity(sheets: &[Sheet]) -> CoreResult<usize> {
                 CoreError::InvalidFormat("ODS source text size overflow".to_string())
             })?;
             if total > crate::worksheet::validation::MAX_TEXT_BYTES {
-                return Err(CoreError::InvalidFormat(
-                    "ODS source text projection exceeds the safety limit".to_string(),
-                ));
+                return Err(text_projection_limit(&sheet.name, total));
             }
         }
         for (row_index, row) in sheet.rows.iter().enumerate() {
@@ -1372,9 +1383,7 @@ fn text_capacity(sheets: &[Sheet]) -> CoreResult<usize> {
                 CoreError::InvalidFormat("ODS source text size overflow".to_string())
             })?;
             if total > crate::worksheet::validation::MAX_TEXT_BYTES {
-                return Err(CoreError::InvalidFormat(
-                    "ODS source text projection exceeds the safety limit".to_string(),
-                ));
+                return Err(text_projection_limit(&sheet.name, total));
             }
         }
     }
@@ -1507,8 +1516,9 @@ mod tests {
         sheet.rows.push(row);
         assert!(matches!(
             project_text(&[sheet]),
-            Err(litchi_core::Error::InvalidFormat(message))
-                if message.contains("exceeds the safety limit")
+            Err(litchi_core::Error::ResourceLimit(limit))
+                if limit.resource == litchi_core::Resource::OutputBytes
+                    && limit.scope.contains("\"Sheet1\"")
         ));
     }
 

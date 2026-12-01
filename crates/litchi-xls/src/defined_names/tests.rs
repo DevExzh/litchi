@@ -95,3 +95,22 @@ fn name_comment_requires_exact_header_and_matching_preceding_name() {
     comment[16] = 2;
     assert!(slot.attach_comment(&comment).is_err());
 }
+
+#[test]
+fn a_shortcut_key_on_a_name_that_is_not_a_command_macro_reads_as_none() {
+    let mut data = lbl(0, 0, "Rate", false, &[0x1e, 2, 0]);
+    data[2] = b'Q';
+    let mut report = crate::leniency::ToleranceReport::default();
+    let slot = DefinedNameSlot::parse_with_continuations(
+        &data,
+        1,
+        Vec::new(),
+        &mut crate::leniency::RecordRepairs::new(&mut report, 0),
+    )
+    .unwrap();
+    assert_eq!(slot.name, "Rate");
+    assert_eq!(
+        report.count(crate::leniency::WorkbookDefect::DefinedNameShortcut),
+        1
+    );
+}

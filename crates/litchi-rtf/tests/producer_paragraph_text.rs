@@ -358,10 +358,10 @@ fn text_and_alignment_splice_the_text_and_set_the_alignment() {
 fn text_and_alignment_keep_the_plain_text_guard() {
     // The splice cannot restore the second paragraph's default alignment:
     // an explicit `\ql` would make the right-to-left text physically left,
-    // and without a `\pard` before it a `\pard` replay would drop its
-    // `\rtlpar`. The whole-body rewrite would drop the third paragraph's
-    // `\pard\plain`: the set is refused.
-    let source = br"{\rtf1\rtlpar A\par B\par \pard\plain C\par}";
+    // and a `\pard` replay would repeat a control the reader does not model.
+    // The whole-body rewrite would drop the third paragraph's `\pard\plain`:
+    // the set is refused.
+    let source = br"{\rtf1\future42\rtlpar A\par B\par \pard\plain C\par}";
     let error = replace_batch(source, &[(0, "One")], &[(0, litchi_rtf::Alignment::Center)])
         .err()
         .unwrap();
@@ -576,10 +576,19 @@ fn inheritors_without_a_provable_default_get_a_pard_replay() {
 }
 
 #[test]
-fn inherited_state_set_before_a_body_without_pard_is_refused() {
-    // A `\pard` replay restores only what the body set; the `\rtlpar` before
-    // its first text would be lost.
-    let source = br"{\rtf1\rtlpar A\par B\par}";
+fn inherited_state_set_before_a_body_without_pard_is_replayed_or_refused() {
+    // Without a `\pard` the `\rtlpar` before the first text is every
+    // paragraph's state, and the replay writes it again.
+    assert_eq!(
+        realign(
+            br"{\rtf1\rtlpar A\par B\par}",
+            0,
+            litchi_rtf::Alignment::Center
+        ),
+        br"{\rtf1\rtlpar \qc A\par \pard\rtlpar B\par}"
+    );
+    // A control the reader does not model there is not provable state.
+    let source = br"{\rtf1\future42\rtlpar A\par B\par}";
     let error = replace_batch(source, &[], &[(0, litchi_rtf::Alignment::Center)])
         .err()
         .unwrap();
@@ -646,5 +655,16 @@ fn paragraph_resets_inside_destinations_are_not_the_paragraphs_own() {
     assert_eq!(
         realign(source, 0, litchi_rtf::Alignment::Center),
         br"{\rtf1\pard\qc\nowidctlpar\li720{\f0 {\header\pard\nowidctlpar\fs20 Head\par}A}\par \ql B\par}"
+    );
+}
+
+#[test]
+fn a_field_before_the_first_text_keeps_the_controls_before_it() {
+    // The field result is the paragraph's first text; the new control goes
+    // before the field, after the body's first controls.
+    let source = br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\nowidctlpar\hyphpar0{\field{\*\fldinst PAGE}{\fldrslt 1}} A\par B\par C\par}";
+    assert_eq!(
+        realign(source, 0, litchi_rtf::Alignment::Center),
+        br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\nowidctlpar\hyphpar0\qc{\field{\*\fldinst PAGE}{\fldrslt 1}} A\par \ql B\par C\par}"
     );
 }

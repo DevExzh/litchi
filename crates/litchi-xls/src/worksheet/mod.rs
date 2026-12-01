@@ -589,6 +589,11 @@ impl Worksheet {
         Ok(())
     }
 
+    /// Leave out the sheet's pivot tables, which could not be read.
+    pub(crate) fn clear_pivot_tables(&mut self) {
+        self.pivot_tables.clear();
+    }
+
     /// All pivot tables in this worksheet.
     #[must_use]
     pub fn pivot_tables(&self) -> &[PivotTable] {

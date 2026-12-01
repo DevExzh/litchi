@@ -182,11 +182,12 @@ fn layout_the_splice_cannot_prove_is_refused() {
         RefusalKind::UnsupportedContent
     );
     // The state the next paragraph inherits was set before the first text
-    // of a body without `\pard`, which a `\pard` replay would lose; the body
-    // is not plain text, so it is not rewritten either.
+    // of a body without `\pard` by a control the reader does not model, so
+    // a `\pard` replay is not provable; the body is not plain text, so it is
+    // not rewritten either.
     assert_eq!(
         refusal(try_relayout(
-            br"{\rtf1\keepn A\par {\b B}\par}",
+            br"{\rtf1\future42\keepn A\par {\b B}\par}",
             0,
             ParagraphLayoutPatch::new().with_keep_together(true)
         )),
@@ -204,5 +205,180 @@ fn a_paragraph_whose_text_starts_inside_a_closing_group_gets_the_control_before_
     assert_eq!(
         relayout(source, 1, ParagraphLayoutPatch::new().with_space_before(240)),
         b"{\\rtf1\\pard\\plain \\qc \\li0 {\\b A\r\n\\par \\sb240 B one}\\sb240 {\\b two\r\n\\par \\sb0 C\r\n\\par }}"
+    );
+}
+
+#[test]
+fn bodies_without_pard_replay_the_controls_before_their_first_text() {
+    // Without a `\pard` the root-level controls between the header and the
+    // first text are every paragraph's state; the `\pard` replay that
+    // restores keep-with-next on the next paragraph writes them again.
+    let header = r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}";
+    let keep_next = ParagraphLayoutPatch::new().with_keep_with_next(true);
+    for (body, expected) in [
+        (
+            r"\nowidctlpar\hyphpar0 A\par B\par C\par}",
+            r"\nowidctlpar\hyphpar0 \keepn A\par \pard\nowidctlpar\hyphpar0 B\par C\par}",
+        ),
+        (
+            r"\li720\nowidctlpar A\par B\par C\par}",
+            r"\li720\nowidctlpar \keepn A\par \pard\li720\nowidctlpar B\par C\par}",
+        ),
+        (
+            r"\rtlpar\nowidctlpar A\par B\par C\par}",
+            r"\rtlpar\nowidctlpar \keepn A\par \pard\rtlpar\nowidctlpar B\par C\par}",
+        ),
+    ] {
+        let source = format!("{header}{body}");
+        assert_eq!(
+            String::from_utf8(relayout(source.as_bytes(), 0, keep_next)).unwrap(),
+            format!("{header}{expected}")
+        );
+    }
+    // Document-level controls stay out of the replay.
+    assert_eq!(
+        relayout(br"{\rtf1\ansi One\par Two}", 0, keep_next),
+        br"{\rtf1\ansi \keepn One\par \pard Two}"
+    );
+    // Keep-with-next that the second paragraph inherits from the body's
+    // first controls has no control of its own to remove; the whole-body
+    // rewrite would reset the controls before the first text: refused.
+    let inherited = format!(
+        "{header}{}",
+        r"\nowidctlpar\hyphpar0\keepn A\par B\par C\par}"
+    );
+    assert_eq!(
+        refusal(try_relayout(
+            inherited.as_bytes(),
+            1,
+            ParagraphLayoutPatch::new().with_keep_with_next(false)
+        )),
+        RefusalKind::UnsupportedContent
+    );
+}
+
+#[test]
+fn a_pard_replay_leaves_document_level_controls_out() {
+    // `\deftab` is document state a `\pard` does not reset; replaying it in
+    // the body would not parse.
+    let source =
+        br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\uc1\pard\plain\deftab360 \f0\fs20 A\par B\par}";
+    assert_eq!(
+        relayout(
+            source,
+            0,
+            ParagraphLayoutPatch::new().with_keep_with_next(true)
+        ),
+        br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\uc1\pard\plain\keepn\deftab360 \f0\fs20 A\par \pard\plain\f0\fs20 B\par}"
+    );
+}
+
+#[test]
+fn a_root_group_before_the_first_text_keeps_the_controls_around_it() {
+    // A bookmark, an ignorable destination or a field between the body's
+    // first controls and its text is not a header table: the controls on
+    // both sides stay paragraph state, the replay repeats them, and the new
+    // control goes before the group, where LibreOffice still reads it.
+    let header = r"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}";
+    let keep_next = ParagraphLayoutPatch::new().with_keep_with_next(true);
+    for (body, expected) in [
+        (
+            r"\nowidctlpar\hyphpar0{\*\future42 y}A\par B\par C\par}",
+            r"\nowidctlpar\hyphpar0\keepn{\*\future42 y}A\par \pard\nowidctlpar\hyphpar0 B\par C\par}",
+        ),
+        (
+            r"\nowidctlpar\hyphpar0{\*\bkmkstart x}A{\*\bkmkend x}\par B\par C\par}",
+            r"\nowidctlpar\hyphpar0\keepn{\*\bkmkstart x}A{\*\bkmkend x}\par \pard\nowidctlpar\hyphpar0 B\par C\par}",
+        ),
+        (
+            r"\nowidctlpar{\*\bkmkstart x}\hyphpar0 A{\*\bkmkend x}\par B\par C\par}",
+            r"\nowidctlpar\keepn{\*\bkmkstart x}\hyphpar0 A{\*\bkmkend x}\par \pard\nowidctlpar\hyphpar0 B\par C\par}",
+        ),
+        // A bookmark-only lead.
+        (
+            r"{\*\bkmkstart x}A{\*\bkmkend x}\par B\par C\par}",
+            r"\keepn{\*\bkmkstart x}A{\*\bkmkend x}\par \pard B\par C\par}",
+        ),
+    ] {
+        let source = format!("{header}{body}");
+        assert_eq!(
+            String::from_utf8(relayout(source.as_bytes(), 0, keep_next)).unwrap(),
+            format!("{header}{expected}")
+        );
+    }
+    // The first paragraph's own control after a bookmark is its own: it
+    // goes, and the next paragraph, which inherited it, gets a copy.
+    let own = format!(
+        "{header}{}",
+        r"\nowidctlpar{\*\bkmkstart x}\keepn A{\*\bkmkend x}\par B\par C\par}"
+    );
+    assert_eq!(
+        String::from_utf8(relayout(
+            own.as_bytes(),
+            0,
+            ParagraphLayoutPatch::new().with_keep_with_next(false)
+        ))
+        .unwrap(),
+        format!(
+            "{header}{}",
+            r"\nowidctlpar{\*\bkmkstart x}A{\*\bkmkend x}\par \keepn B\par C\par}"
+        )
+    );
+}
+
+#[test]
+fn header_tables_after_the_first_controls_keep_them_in_the_replay() {
+    // RTF allows document properties among the header tables; in a body
+    // without `\pard` the paragraph controls before or between them are
+    // every paragraph's state, and the replay repeats them.
+    let keep_next = ParagraphLayoutPatch::new().with_keep_with_next(true);
+    let text = r"A\par B\par C\par}";
+    let fonts = r"{\fonttbl{\f0 Arial;}}";
+    for (lead, tables) in [
+        (r"\nowidctlpar\hyphpar0", r"{\info{\title x}}"),
+        (
+            r"\nowidctlpar\hyphpar0",
+            r"{\colortbl;\red255\green0\blue0;}",
+        ),
+        (r"\nowidctlpar\hyphpar0", r"{\stylesheet{\s0 Normal;}}"),
+        (r"\nowidctlpar\hyphpar0", r"{\*\defpap \ql}"),
+    ] {
+        let source = format!(r"{{\rtf1\ansi\deff0{fonts}{lead}{tables}{text}");
+        let expected = format!(
+            r"{{\rtf1\ansi\deff0{fonts}{lead}{tables}\keepn A\par \pard{lead} B\par C\par}}"
+        );
+        assert_eq!(
+            String::from_utf8(relayout(source.as_bytes(), 0, keep_next)).unwrap(),
+            expected
+        );
+    }
+    // Before the font table, after `\deff0`.
+    let source = format!(r"{{\rtf1\ansi\deff0\nowidctlpar\hyphpar0{fonts}{text}");
+    assert_eq!(
+        String::from_utf8(relayout(source.as_bytes(), 0, keep_next)).unwrap(),
+        format!(
+            r"{{\rtf1\ansi\deff0\nowidctlpar\hyphpar0{fonts}\keepn A\par \pard\nowidctlpar\hyphpar0 B\par C\par}}"
+        )
+    );
+    // Between two header tables.
+    let source = format!(
+        r"{{\rtf1\ansi\deff0{fonts}\nowidctlpar{{\colortbl;\red255\green0\blue0;}}\hyphpar0{{\stylesheet{{\s0 Normal;}}}}{text}"
+    );
+    assert_eq!(
+        String::from_utf8(relayout(source.as_bytes(), 0, keep_next)).unwrap(),
+        format!(
+            r"{{\rtf1\ansi\deff0{fonts}\nowidctlpar{{\colortbl;\red255\green0\blue0;}}\hyphpar0{{\stylesheet{{\s0 Normal;}}}}\keepn A\par \pard\nowidctlpar\hyphpar0 B\par C\par}}"
+        )
+    );
+    // Document and section formatting there is not paragraph state and is
+    // never replayed.
+    let source = format!(
+        r"{{\rtf1\ansi\deff0{fonts}\paperw12240\margl1440\ftnbj\viewkind4\nowidctlpar{{\*\generator x;}}\fet0\formshade {text}"
+    );
+    assert_eq!(
+        String::from_utf8(relayout(source.as_bytes(), 0, keep_next)).unwrap(),
+        format!(
+            r"{{\rtf1\ansi\deff0{fonts}\paperw12240\margl1440\ftnbj\viewkind4\nowidctlpar{{\*\generator x;}}\fet0\formshade \keepn A\par \pard\nowidctlpar B\par C\par}}"
+        )
     );
 }

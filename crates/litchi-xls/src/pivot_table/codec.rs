@@ -551,10 +551,10 @@ pub fn parse_sxview(data: &[u8]) -> Result<PivotViewDef> {
     let cch_name = usize::from(binary::read_u16_le_at(data, 40)?);
     let cch_data = usize::from(binary::read_u16_le_at(data, 42)?);
     if usize::from(field_count) > MAX_PIVOT_FIELDS {
-        return Err(cache_invalid(
-            SXVIEW_TYPE,
-            "PivotTable field count exceeds resource bound",
-        ));
+        return Err(Error::ReaderLimit {
+            collection: "PivotTable fields",
+            limit: MAX_PIVOT_FIELDS,
+        });
     }
     if first_row > last_row
         || first_col > last_col

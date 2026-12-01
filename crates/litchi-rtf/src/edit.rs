@@ -5405,6 +5405,11 @@ impl Edit {
         if source.paragraph_count() > 1 {
             let span = retained_or_located_body_source_span(&source, source_bytes)?;
             ensure_body_span_is_plain_text(&source, source_bytes, &span)?;
+            producer_paragraphs::ensure_body_lead_is_document_level(
+                &source,
+                source_bytes,
+                span.start,
+            )?;
         }
         let mut expected: Vec<(usize, crate::types::Paragraph)> = Vec::new();
         for operation in &self.operations {

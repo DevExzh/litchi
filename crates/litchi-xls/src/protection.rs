@@ -367,6 +367,8 @@ pub(crate) struct SheetProtectionCollector {
     password: bool,
     /// Byte offset of the first OBJPROTECT, SCENPROTECT or PASSWORD record.
     metadata_offset: Option<u32>,
+    /// Byte offset and length of a PROTECT record longer than its Boolean.
+    long_protect: Option<(u32, u32)>,
 }
 
 impl SheetProtectionCollector {
@@ -391,7 +393,16 @@ impl SheetProtectionCollector {
                 self.protect = true;
                 // MS-XLS 2.4.207 has a worksheet write PROTECT only when the
                 // sheet is protected; a stored 0 still means unprotected.
-                self.value.sheet_protected = parse_bool(record_type, data)?;
+                // Bytes after the Boolean are ignored, as LibreOffice
+                // ignores them.
+                let flag = if data.len() > 2 {
+                    self.long_protect =
+                        Some((offset, u32::try_from(data.len()).unwrap_or(u32::MAX)));
+                    &data[..2]
+                } else {
+                    data
+                };
+                self.value.sheet_protected = parse_bool(record_type, flag)?;
                 if !self.value.sheet_protected {
                     self.metadata_offset.get_or_insert(offset);
                 }
@@ -436,6 +447,9 @@ impl SheetProtectionCollector {
     }
 
     pub(crate) fn finish(&self, tolerance: &mut ToleranceReport) -> Result<SheetProtection> {
+        if let Some((offset, length)) = self.long_protect {
+            tolerance.record(WorksheetDefect::ProtectLength, offset, length);
+        }
         let disabled = self.protect && !self.value.sheet_protected;
         if disabled || (!self.protect && (self.object || self.scenario || self.password)) {
             // Without PROTECT the sheet is unprotected and the protection
@@ -518,6 +532,18 @@ mod tests {
         assert!(!value.revisions_protected());
         assert!(!value.write_protected());
         assert!(value.file_sharing().is_none());
+    }
+
+    #[test]
+    fn a_long_sheet_protect_reads_its_boolean() {
+        let mut value = SheetProtectionCollector::new();
+        value.feed_record(PROTECT_TYPE, &[1, 0, 0, 0], 12).unwrap();
+        let mut report = ToleranceReport::default();
+        assert!(value.finish(&mut report).unwrap().is_protected());
+        assert_eq!(report.count(WorksheetDefect::ProtectLength), 1);
+        let mut value = SheetProtectionCollector::new();
+        assert!(value.feed_record(PROTECT_TYPE, &[2, 0, 0, 0], 12).is_err());
+        assert!(value.feed_record(PROTECT_TYPE, &[1], 12).is_err());
     }
 
     #[test]

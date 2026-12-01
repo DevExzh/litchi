@@ -169,6 +169,11 @@ pub enum Error {
     /// A well-formed request this route refuses, classified by its
     /// [`litchi_core::edit::RefusalKind`].
     Refused(litchi_core::edit::Refusal),
+    /// Worksheet text output would exceed a [`litchi_core::text_output`]
+    /// limit: the dense projection of the used ranges lays out more cells,
+    /// or more bytes, than its [`TextOutputOptions`](litchi_core::text_output::TextOutputOptions)
+    /// allow.
+    TextOutput(litchi_core::text_output::TextOutputLimit),
     /// A configured budget was exceeded.
     Limit {
         /// The bounded dimension.
@@ -443,6 +448,13 @@ impl fmt::Display for Error {
                 f,
                 "XLSB {kind} limit exceeded: {observed} exceeds the maximum {maximum}"
             ),
+            Error::TextOutput(limit) => write!(
+                f,
+                "XLSB text output exceeded its {:?} limit: {} exceeds the maximum {}",
+                limit.kind(),
+                limit.observed(),
+                limit.limit()
+            ),
             Error::UnsupportedOpenPolicy { policy } => {
                 write!(f, "this XLSB open route does not support {policy}")
             },
@@ -502,6 +514,7 @@ impl std::error::Error for Error {
             | Error::Unrecognized { .. }
             | Error::PasswordProtected
             | Error::Limit { .. }
+            | Error::TextOutput(_)
             | Error::InvalidLimit { .. }
             | Error::Refused(_)
             | Error::UnsupportedOpenPolicy { .. } => None,
@@ -787,6 +800,7 @@ impl From<Error> for litchi_core::sheet::Error {
             ),
             Error::Refused(refusal) => Self::Refused(refusal),
             Error::Limit { .. }
+            | Error::TextOutput(_)
             | Error::InvalidLimit { .. }
             | Error::ExternalLinkLimitExceeded { .. }
             | Error::Allocation { .. }

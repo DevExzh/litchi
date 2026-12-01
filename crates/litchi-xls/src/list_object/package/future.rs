@@ -3,8 +3,8 @@
 use super::super::codec::validate_frt_any;
 use super::super::model::{ListObject, OpaqueListObjectFutureRecord};
 use super::super::{AUTO_FILTER12_RECORD_TYPE, MAX_FEATURE_BYTES, MAX_PAYLOAD, invalid};
-use crate::Result;
 use crate::autofilter12::parse_table_autofilter12;
+use crate::{Error, Result};
 
 pub(super) struct PendingFuture {
     payload: Vec<u8>,
@@ -36,10 +36,10 @@ impl PendingFuture {
             + self.continuations.iter().map(Vec::len).sum::<usize>()
             + data.len();
         if total > MAX_FEATURE_BYTES {
-            return Err(invalid(
-                rt,
-                "AutoFilter12 continuation chain exceeds resource bound",
-            ));
+            return Err(Error::ReaderLimit {
+                collection: "AutoFilter12 feature bytes",
+                limit: MAX_FEATURE_BYTES,
+            });
         }
         self.continuations.push(data.to_vec());
         Ok(())

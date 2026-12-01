@@ -383,7 +383,26 @@ impl Ods {
             OdsOwner::Source { spreadsheet, .. } => spreadsheet.text(),
             OdsOwner::Flat(flat) => flat.text(),
         }
-        .map_err(odf_error)
+        .map_err(|error| match &error {
+            litchi_odf_common::Error::Core(litchi_core::Error::ResourceLimit(limit))
+                if limit.resource == litchi_core::Resource::OutputBytes =>
+            {
+                match limit
+                    .scope
+                    .strip_prefix("text of ODS worksheet \"")
+                    .and_then(|rest| rest.strip_suffix('"'))
+                {
+                    Some(sheet) => super::cell_text::sheet_text_limit(
+                        FileFormat::Ods,
+                        sheet,
+                        limit.observed,
+                        limit.limit,
+                    ),
+                    None => odf_error(error),
+                }
+            },
+            _ => odf_error(error),
+        })
     }
 
     /// Document properties from `meta.xml`, borrowed from the owner.

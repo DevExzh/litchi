@@ -30,6 +30,29 @@ pub(crate) fn write_to(package: &OpcPackage, writer: impl Write) -> Result<()> {
     Ok(PackageWriter::write_to(writer, package)?)
 }
 
+/// The audit every authored XML part passes before publication: the
+/// audit's hard ceilings for part bytes, events, token and text bytes, and
+/// the default nesting depth, which lie within what the reader accepts (a
+/// part of up to 512 MiB nested 256 deep), so a workbook the reader takes can
+/// be written back; `max_attributes` bounds the aggregate attribute count.
+///
+/// # Errors
+///
+/// Returns the audit's configuration error when `max_attributes` exceeds
+/// [`crate::XML_ATTRIBUTE_CEILING`].
+pub(crate) fn authored_xml_limits(
+    max_attributes: usize,
+) -> std::result::Result<xml_minifier::audit::Limits, xml_minifier::audit::ConfigError> {
+    use xml_minifier::audit::{Limits, Resource};
+    Ok(Limits::builder()
+        .bytes(Limits::BYTE_CEILING)?
+        .events(Limits::EVENT_CEILING)?
+        .limit(Resource::TokenBytes, Limits::TOKEN_BYTE_CEILING)?
+        .limit(Resource::TextBytes, Limits::TEXT_BYTE_CEILING)?
+        .attributes(max_attributes)?
+        .build())
+}
+
 pub(crate) fn write_to_with_xml_limits(
     package: &OpcPackage,
     writer: impl Write,
