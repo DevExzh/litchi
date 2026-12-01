@@ -246,15 +246,14 @@ impl Substreams {
             .unwrap_or(self.stream_len))
     }
 
-    fn was_read(&self, position: usize) -> bool {
-        self.starts
-            .binary_search(&position)
-            .is_ok_and(|index| self.read[index])
+    /// Whether a `BOUNDSHEET` entry names `position`.
+    fn is_listed(&self, position: usize) -> bool {
+        self.starts.binary_search(&position).is_ok()
     }
 }
 
-/// Record the top-level substreams after the globals that no read
-/// `BOUNDSHEET` entry points at ([`Class::UnlistedSubstream`]), and the
+/// Record the top-level substreams after the globals that no `BOUNDSHEET`
+/// entry points at ([`Class::UnlistedSubstream`]), and the
 /// bytes after the last one ([`Class::TrailingData`]), in one linear pass.
 fn unlisted_substreams(
     reading: &mut Reading,
@@ -277,7 +276,7 @@ fn unlisted_substreams(
         let offset = globals_end + record.offset();
         match record.kind().get() {
             BOF_BIFF5 | BOF_BIFF4 | BOF_BIFF3 | BOF_BIFF2 => {
-                if depth == 0 && !substreams.was_read(offset) {
+                if depth == 0 && !substreams.is_listed(offset) {
                     let dt = read_u16(record.payload(), 2).unwrap_or(0);
                     reading.record(Class::UnlistedSubstream, offset, u32::from(dt));
                 }

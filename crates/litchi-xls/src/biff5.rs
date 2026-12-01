@@ -53,6 +53,10 @@ pub enum Defect {
     /// (an infinity or a NaN); the cell reads as blank and keeps its format,
     /// as LibreOffice reads it. The observed value is the cell's row.
     NonFiniteNumber,
+    /// A `NUMBER`, `RK`, `MULRK` or `FORMULA` value is a subnormal number or
+    /// negative zero, which later Excel versions do not store; it reads as
+    /// zero. The observed value is the cell's row.
+    SubnormalNumber,
     /// Defined names (`NAME` records) are not read. Recorded once per
     /// substream, at the first `NAME`, with their number.
     DefinedNames,
@@ -170,6 +174,7 @@ impl Defect {
             },
             Self::MissingStringResult => "a formula's STRING result record is missing",
             Self::NonFiniteNumber => "a cell value is not a finite number and reads as blank",
+            Self::SubnormalNumber => "a subnormal or negative-zero cell value reads as zero",
             Self::DefinedNames => "defined names are not read",
             Self::EmbeddedChart => "embedded charts are not read",
             Self::DrawingObjects => "drawing objects are not read",

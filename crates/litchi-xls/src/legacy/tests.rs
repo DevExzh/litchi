@@ -889,3 +889,13 @@ fn excel4_used_attribute_flags_are_recorded() {
     let package = open(&stream);
     assert_eq!(count(&package, biff4::Defect::UsedAttributeFlags), 1);
 }
+
+#[test]
+fn subnormal_numbers_and_negative_zero_read_as_zero() {
+    let mut body = number(0, 0, 15, 8.7e-309);
+    body.extend(number(1, 0, 15, -0.0));
+    let package = open(&biff4_stream(&body));
+    assert_eq!(value(&package, 0, 0, 0), Some(CellValue::Float(0.0)));
+    assert_eq!(count(&package, biff4::Defect::SubnormalNumber), 2);
+    assert!(package.cell_values().is_ok());
+}

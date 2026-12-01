@@ -38,7 +38,8 @@ impl CellList {
     }
 
     /// Store a cell whose room [`CellList::reserve`] charged. A value that is
-    /// not a finite number reads as blank ([`Class::NonFiniteNumber`]), and an
+    /// not a finite number reads as blank ([`Class::NonFiniteNumber`]), a
+    /// subnormal one or negative zero as zero ([`Class::SubnormalNumber`]), and an
     /// XF index past the table as the default cell format
     /// ([`Class::XfReference`]).
     pub(super) fn push(
@@ -50,11 +51,14 @@ impl CellList {
         mut value: Value,
         offset: usize,
     ) {
-        if let Value::Number(number) = value
-            && !number.is_finite()
-        {
-            reading.record(Class::NonFiniteNumber, offset, u32::from(row));
-            value = Value::Blank;
+        if let Value::Number(number) = value {
+            if !number.is_finite() {
+                reading.record(Class::NonFiniteNumber, offset, u32::from(row));
+                value = Value::Blank;
+            } else if !number.is_normal() && (number != 0.0 || number.is_sign_negative()) {
+                reading.record(Class::SubnormalNumber, offset, u32::from(row));
+                value = Value::Number(0.0);
+            }
         }
         let xf = checked_xf(reading, xf, self.xf_count, offset);
         let (row, column) = (u32::from(row), u32::from(column));

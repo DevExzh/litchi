@@ -2254,10 +2254,15 @@ impl<'a> Writer<'a> {
             } else {
                 view.selection.iter().take(1000).copied().collect()
             };
+            // irefAct names the range holding the active cell.
+            let active_range = ranges
+                .iter()
+                .position(|range| range.contains(row, column))
+                .unwrap_or(0);
             let mut payload = vec![active_pane];
             payload.extend_from_slice(&u16_of(row as usize).to_le_bytes());
             payload.extend_from_slice(&u16_of(column as usize).to_le_bytes());
-            payload.extend_from_slice(&0_u16.to_le_bytes());
+            payload.extend_from_slice(&u16_of(active_range).to_le_bytes());
             payload.extend_from_slice(&u16_of(ranges.len()).to_le_bytes());
             for range in ranges {
                 payload.extend_from_slice(

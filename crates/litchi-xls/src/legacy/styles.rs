@@ -109,8 +109,8 @@ pub(super) struct StyleTables {
     formats: Vec<(u16, String)>,
     /// For Excel 4.0, the identifier each format ordinal was given.
     excel4_format_ids: Vec<u16>,
-    /// For Excel 4.0, the custom identifiers given so far.
-    excel4_custom_formats: usize,
+    /// For Excel 4.0, the identifier given to each custom code.
+    excel4_codes: HashMap<String, u16>,
     /// The position of each identifier in `formats`.
     format_positions: HashMap<u16, usize>,
     xfs: Vec<RawXf>,
@@ -225,12 +225,13 @@ impl StyleTables {
         };
         let identifier = if reading.version == BiffVersion::Biff4 {
             // A code that is a built-in format keeps the built-in
-            // identifier; any other gets a custom one.
-            let identifier = match built_in_format(&code) {
+            // identifier, and a repeated custom code its first identifier;
+            // any other gets a new custom one.
+            let known = built_in_format(&code).or_else(|| self.excel4_codes.get(&code).copied());
+            let identifier = match known {
                 Some(identifier) => identifier,
                 None => {
-                    let ordinal = u16::try_from(self.excel4_custom_formats).unwrap_or(u16::MAX);
-                    self.excel4_custom_formats += 1;
+                    let ordinal = u16::try_from(self.excel4_codes.len()).unwrap_or(u16::MAX);
                     EXCEL4_FIRST_FORMAT_ID.saturating_add(ordinal)
                 },
             };
@@ -240,9 +241,11 @@ impl StyleTables {
                 "reading legacy number formats",
             )?;
             self.excel4_format_ids.push(identifier);
-            if identifier < EXCEL4_FIRST_FORMAT_ID {
+            if known.is_some() {
                 return Ok(());
             }
+            reading.budget.charge(code.len() + FORMAT_INDEX_CHARGE)?;
+            self.excel4_codes.insert(code.clone(), identifier);
             identifier
         } else {
             let Some(identifier) = read_u16(data, 0) else {
