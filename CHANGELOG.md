@@ -326,9 +326,13 @@ The format is based on [Keep a Changelog], and this project adheres to
   hyperlink and an OLE object without storage, recorded as the new
   `ExternalObjectDefect`, instead of failing `ole_objects`,
   `external_media` and `hyperlinks` as a whole; the text of a presentation
-  without slide text is empty instead of a placeholder sentence; native group
-  anchors are written in place, so groups converted from PPTX keep their
-  position and size.
+  without slide text is empty instead of a placeholder sentence, and a slide
+  whose text cannot be read fails the presentation's text instead of being
+  left out; native group anchors are written in place, so groups converted
+  from PPTX keep their position and size; 16-byte client anchors are read
+  and written left, top, right, bottom, as PowerPoint writes them and
+  LibreOffice reads them, so the shapes PowerPoint anchors that way keep
+  their position.
 - PPTX: notes of a slide with many attributes read instead of hitting the
   per-attribute limit; a slide holding a graphic frame of an unmodeled kind,
   an `mc:AlternateContent` shape or an unknown shape element reads its other
