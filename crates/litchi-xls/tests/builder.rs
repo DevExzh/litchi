@@ -133,15 +133,22 @@ fn build_refuses_pivot_page_entries_without_declared_fields() {
         .set_password("secret", EncryptionProfile::OfficeBinaryRc4)
         .unwrap();
     builder.set_encryption_entropy(litchi_xls::EncryptionEntropy::generate().unwrap());
-    assert!(matches!(
-        builder.build(),
-        Err(litchi_xls::package::Error::Reader(
-            litchi_xls::Error::InvalidRecord {
-                record_type: 0x00b6,
-                ..
+    // The page entry names a field the PivotTable does not declare, which
+    // the reader would leave out; the build is refused, naming the input.
+    let error = builder.build().unwrap_err();
+    assert!(
+        matches!(
+            error,
+            litchi_xls::package::Error::BuilderOutput {
+                input: "PivotTable",
+                repair: litchi_xls::Defect::Worksheet(
+                    litchi_xls::WorksheetDefect::PivotTableUnreadable
+                ),
             }
-        ))
-    ));
+        ),
+        "{error:?}"
+    );
+    assert!(error.to_string().contains("PivotTable"), "{error}");
     // Strict admission failed after encryption; the attempted build still consumed entropy.
     assert!(matches!(
         builder.build(),

@@ -378,3 +378,34 @@ fn a_large_xls_sheet_converts_to_xlsx_the_reader_accepts() {
     let output = book(&converted.output, FileFormat::Xlsx);
     assert_eq!(output.sheets[0].cells.len(), 210_000);
 }
+
+/// A user-defined name stored empty, which XLSX cannot hold, converts under
+/// a generated name the formulas that refer to it share, and is reported.
+#[test]
+fn an_empty_xls_defined_name_converts_under_a_generated_name() {
+    let xls = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/govdocs1/xls/627436.xls"
+    ))
+    .unwrap();
+    let converted = convert(&xls, FileFormat::Xlsx, &Options::new()).unwrap();
+    let renamed: Vec<_> = converted
+        .report
+        .findings()
+        .iter()
+        .filter(|finding| {
+            finding.category == Category::DefinedNames && finding.reason == Reason::Approximated
+        })
+        .collect();
+    assert_eq!(renamed.len(), 1, "{renamed:?}");
+    let output = book(&converted.output, FileFormat::Xlsx);
+    assert!(
+        output
+            .names
+            .iter()
+            .any(|(name, _, _)| name == "_EmptyName1"),
+        "{:?}",
+        output.names
+    );
+    assert!(output.names.iter().all(|(name, _, _)| !name.is_empty()));
+}

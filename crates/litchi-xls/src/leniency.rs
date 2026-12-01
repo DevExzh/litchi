@@ -946,19 +946,33 @@ pub enum WorksheetDefect {
     /// The sheet's PivotTables are left out; their output cells read as
     /// stored, as Excel keeps them when it removes an unreadable PivotTable.
     /// A PivotTable resource limit stays an error. The ordinal is the byte
-    /// offset in the Workbook stream of the record that could not be read
-    /// (of the worksheet's `BOF` when the last view is incomplete); the
-    /// observed value is its record type, or zero.
+    /// offset of the worksheet's `BOF` in the Workbook stream; the observed
+    /// value is the type of the record that could not be read, or zero when
+    /// the last view is incomplete.
     PivotTableUnreadable,
-    /// A `PLV`, `Scl` or `Pane` record stood after a record MS-XLS
+    /// A `PLV` record (MS-XLS 2.4.200) stood after a record MS-XLS
     /// 2.1.7.20.4 orders it before in a sheet's window.
     ///
-    /// It still describes that window and is read where it stands, as Excel
-    /// and LibreOffice read it; a `PLV` carries nothing this reader keeps. A
-    /// repeated `Scl` or `Pane` stays refused. The ordinal is the record's
-    /// byte offset in the Workbook stream; the observed value is its record
-    /// type.
-    ViewRecordOrder,
+    /// It carries nothing this reader keeps and is passed over where it
+    /// stands, as Excel and LibreOffice read it. The ordinal is the record's
+    /// byte offset in the Workbook stream; the observed value is zero.
+    PageLayoutViewOrder,
+    /// A `Scl` record (MS-XLS 2.4.247) stood after a record MS-XLS
+    /// 2.1.7.20.4 orders it before in a sheet's window.
+    ///
+    /// It still describes that window's zoom and is read where it stands, as
+    /// Excel and LibreOffice read it; a repeated `Scl` stays refused. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is zero.
+    ZoomOrder,
+    /// A `Pane` record (MS-XLS 2.4.189) stood after a record MS-XLS
+    /// 2.1.7.20.4 orders it before in a sheet's window.
+    ///
+    /// It still describes that window's panes and is read where it stands,
+    /// as Excel and LibreOffice read it; a repeated `Pane` stays refused. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is zero.
+    PaneOrder,
     /// A table (MS-XLS 2.4.110 `Feature11`) had no `List12` record naming
     /// its table style.
     ///
@@ -970,8 +984,8 @@ pub enum WorksheetDefect {
     /// A `Pane` record (MS-XLS 2.4.189) split neither axis.
     ///
     /// It describes no pane and is ignored, as LibreOffice ignores it. The
-    /// ordinal is the byte offset of the window's `Window2` in the Workbook
-    /// stream; the observed value is zero.
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is zero.
     PaneSplit,
     /// A `Note` record (MS-XLS 2.4.179) stored an empty author, where a
     /// note's author has 1 to 54 characters.
@@ -1061,10 +1075,10 @@ impl WorksheetDefect {
             WorksheetDefect::ColumnInfoCount => COLINFO_RECORD,
             WorksheetDefect::FormulaAttribute => 0x0221,
             WorksheetDefect::OutlineLevel => GUTS_RECORD,
-            WorksheetDefect::PivotTableUnreadable => 0x00B0,
-            WorksheetDefect::ViewRecordOrder => WINDOW2_RECORD,
-            WorksheetDefect::TableStyle => 0x0877,
-            WorksheetDefect::PaneSplit => PANE_RECORD,
+            WorksheetDefect::PivotTableUnreadable | WorksheetDefect::TableStyle => BOF_RECORD,
+            WorksheetDefect::PageLayoutViewOrder => 0x088B,
+            WorksheetDefect::ZoomOrder => 0x00A0,
+            WorksheetDefect::PaneOrder | WorksheetDefect::PaneSplit => PANE_RECORD,
             WorksheetDefect::NoteAuthor => 0x001C,
             WorksheetDefect::ProtectLength => PROTECT_RECORD,
             WorksheetDefect::HeaderEmptyString => 0x0014,
@@ -1135,9 +1149,9 @@ impl WorksheetDefect {
             WorksheetDefect::PivotTableUnreadable => {
                 "a worksheet's PivotTable views cannot be read"
             },
-            WorksheetDefect::ViewRecordOrder => {
-                "PLV, Scl or Pane is out of order in a sheet window"
-            },
+            WorksheetDefect::PageLayoutViewOrder => "PLV is out of order in a sheet window",
+            WorksheetDefect::ZoomOrder => "Scl is out of order in a sheet window",
+            WorksheetDefect::PaneOrder => "Pane is out of order in a sheet window",
             WorksheetDefect::TableStyle => "a table has no List12 table style",
             WorksheetDefect::PaneSplit => "Pane splits neither axis",
             WorksheetDefect::NoteAuthor => "Note stores an empty author",
@@ -1178,6 +1192,7 @@ const SCEN_MAN_RECORD: u16 = 0x00AE;
 const SETUP_RECORD: u16 = 0x00A1;
 /// `Pane` (MS-XLS 2.4.189).
 const PANE_RECORD: u16 = 0x0041;
+const BOF_RECORD: u16 = 0x0809;
 /// `Selection` (MS-XLS 2.4.248).
 const SELECTION_RECORD: u16 = 0x001D;
 /// `Guts` (MS-XLS 2.4.134), the first worksheet layout record.

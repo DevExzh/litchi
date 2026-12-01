@@ -276,11 +276,14 @@ fn check_ooxml_hint(ooxml_hint: Option<FileFormat>, host: Option<Host>) -> Resul
 
 /// The handle of an encrypted input, keeping its in-memory source.
 /// Open a password-encrypted workbook with Excel's default password, as
-/// Excel and LibreOffice try it before they ask for one; a workbook that
-/// password does not decrypt stays locked. The opened workbook's tolerance
-/// report records [`litchi_xls::WorkbookDefect::DefaultPassword`].
+/// Excel and LibreOffice try it before they ask for one. A workbook that
+/// does not open with that password stays locked, whatever the failure: XOR
+/// obfuscation's 16-bit verifier can accept the default for another
+/// password, and the content it then yields does not parse. The opened
+/// workbook's tolerance report records
+/// [`litchi_xls::WorkbookDefect::DefaultPassword`].
 #[cfg(feature = "xls")]
-fn with_excel_default_password(file: File) -> Result<File> {
+fn with_excel_default_password(file: File) -> File {
     #[cfg(feature = "encryption")]
     if let File::Locked(handle) = &file
         && matches!(
@@ -288,23 +291,13 @@ fn with_excel_default_password(file: File) -> Result<File> {
             EncryptionKind::BinaryRc4 | EncryptionKind::CryptoApi | EncryptionKind::XorObfuscation
         )
     {
-        use crate::error::Source;
-        match handle.clone().unlock(crate::Password::new(
+        if let Ok(opened) = handle.clone().unlock(crate::Password::new(
             litchi_xls::EXCEL_DEFAULT_PASSWORD.to_owned(),
         )) {
-            Ok(opened) => return Ok(opened),
-            Err(error)
-                if matches!(
-                    error.leaf(),
-                    Source::Xls(litchi_xls::Error::InvalidPassword)
-                        | Source::XlsPackage(litchi_xls::package::Error::Reader(
-                            litchi_xls::Error::InvalidPassword
-                        ))
-                ) => {},
-            Err(error) => return Err(error),
+            return opened;
         }
     }
-    Ok(file)
+    file
 }
 
 fn locked(
@@ -418,13 +411,13 @@ fn open_legacy(
                 ),
                 LegacyOpen::PasswordRequired(mut ole) => {
                     let kind = xls_kind(ole.as_mut());
-                    return with_excel_default_password(locked(
+                    with_excel_default_password(locked(
                         Container::Xls,
                         Some(FileFormat::Xls),
                         kind,
                         *ole,
                         options,
-                    ));
+                    ))
                 },
             },
         ),
@@ -641,7 +634,7 @@ fn xls_source(
             },
             Err(SourceBackedError::EncryptedUnsupported) => {
                 let kind = xls_kind(&mut &*shared);
-                with_excel_default_password(File::Locked(Locked::new(
+                Ok(with_excel_default_password(File::Locked(Locked::new(
                     Container::Xls,
                     Some(FileFormat::Xls),
                     kind,
@@ -650,7 +643,7 @@ fn xls_source(
                         version,
                     },
                     options,
-                )))
+                ))))
             },
             Err(
                 SourceBackedError::WorkbookStreamMissing
