@@ -269,6 +269,54 @@ mod tests {
     }
 
     #[test]
+    fn a_group_converts_to_ppt_in_place() {
+        use litchi_pptx::authoring::{Shape, ShapeKind, TextBody, Xfrm};
+        let mut member = Shape::new(8, ShapeKind::Shape { text_box: true });
+        member.xfrm = Some(Xfrm {
+            cx: 1_270_000,
+            cy: 635_000,
+            ..Xfrm::default()
+        });
+        member.text = Some(TextBody::plain("Member"));
+        let mut group = Shape::new(
+            7,
+            ShapeKind::Group {
+                children: vec![member],
+                child: (0, 0, 2_540_000, 1_270_000),
+            },
+        );
+        // 1in by 0.5in from the slide's top-left, 2in by 1in.
+        group.xfrm = Some(Xfrm {
+            x: 914_400,
+            y: 457_200,
+            cx: 1_828_800,
+            cy: 914_400,
+            ..Xfrm::default()
+        });
+        let mut deck = litchi_pptx::authoring::Deck {
+            width: 9_144_000,
+            height: 6_858_000,
+            ..litchi_pptx::authoring::Deck::default()
+        };
+        deck.slides
+            .push(litchi_pptx::authoring::Slide::new(vec![group]));
+        let source = litchi_pptx::authoring::write(&deck).unwrap();
+        let converted = pptx_to_ppt(&source, &Options::new()).unwrap();
+        let presentation = converted.output.presentation().unwrap();
+        let slides = presentation.slides().unwrap();
+        let shapes = slides[0].shapes().unwrap();
+        let litchi_ppt::shapes::ShapeEnum::Group(group) = &shapes[0] else {
+            panic!("expected a group");
+        };
+        // Master units, 576 per inch.
+        assert_eq!(
+            (group.left(), group.top(), group.width(), group.height()),
+            (576, 288, 1152, 576)
+        );
+        assert_eq!(group.children().len(), 1);
+    }
+
+    #[test]
     fn an_animation_record_that_does_not_decode_is_a_finding() {
         // Diamond with direction 0x02, which MS-PPT 2.8.2 does not allow and
         // the legacy reader refuses: the slide converts with its text, and

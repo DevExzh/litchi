@@ -317,6 +317,46 @@ fn native_group_children_round_trip_with_distinct_ids() {
 }
 
 #[test]
+fn native_group_bounds_round_trip_in_place() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    // A slide-level group at (100pt, 50pt), 400pt by 300pt, whose child
+    // space is its own size in EMU, holding a nested group at (20pt, 10pt).
+    writer
+        .begin_group(slide, 100, 50, 400, 300, 0, 0, 5_080_000, 3_810_000)
+        .unwrap();
+    writer
+        .begin_group(slide, 20, 10, 200, 150, 0, 0, 2_540_000, 1_905_000)
+        .unwrap();
+    writer.add_textbox(slide, 10, 20, 80, 40, "nested").unwrap();
+    writer.end_group(slide).unwrap();
+    writer.end_group(slide).unwrap();
+
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let package = crate::Package::from_bytes(&bytes.into_inner()).unwrap();
+    let presentation = package.presentation().unwrap();
+    let slides = presentation.slides().unwrap();
+    let shapes = slides[0].shapes().unwrap();
+    let crate::shapes::ShapeEnum::Group(group) = &shapes[0] else {
+        panic!("expected a native group");
+    };
+    // The slide-level anchor is in master units, eight per point.
+    assert_eq!(
+        (group.left(), group.top(), group.width(), group.height()),
+        (800, 400, 3200, 2400)
+    );
+    let crate::shapes::ShapeEnum::Group(nested) = &group.children()[0] else {
+        panic!("expected a nested group");
+    };
+    // The nested anchor is in the parent's child space, in EMU.
+    assert_eq!(
+        (nested.left(), nested.top(), nested.width(), nested.height()),
+        (254_000, 127_000, 2_540_000, 1_905_000)
+    );
+}
+
+#[test]
 fn independent_main_masters_are_persisted_and_reopened() {
     let mut writer = Builder::new();
     let second = writer.add_master().unwrap();

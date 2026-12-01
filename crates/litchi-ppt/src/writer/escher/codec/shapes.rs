@@ -49,6 +49,21 @@ pub(super) fn append_user_shape_container(
     append_shape_container(output, shape_id, shape, ShapeAnchor::Ppt)
 }
 
+/// The 16-byte `ClientAnchor` payload for `anchor`: a PPT `RectStruct`,
+/// which orders its fields top, left, right, bottom ([MS-PPT] 2.12.7),
+/// unlike the left, top, right, bottom of an `OfficeArtChildAnchor`.
+pub(super) fn client_anchor_rect(anchor: ChildAnchor) -> [u8; 16] {
+    let mut bytes = [0; 16];
+    for (slot, value) in
+        bytes
+            .chunks_exact_mut(4)
+            .zip([anchor.top, anchor.left, anchor.right, anchor.bottom])
+    {
+        slot.copy_from_slice(&value.to_le_bytes());
+    }
+    bytes
+}
+
 /// Creates a group-member shape container with a typed `ChildAnchor`.
 pub(crate) fn create_child_shape_container(
     shape_id: u32,
@@ -183,7 +198,7 @@ fn append_shape_container_children(
         ShapeAnchor::Host(anchor_data) => {
             let mut anchor =
                 EscherBuilder::new(header_version::SIMPLE, 0, record_type::CLIENT_ANCHOR);
-            anchor.add_data(anchor_data.as_bytes());
+            anchor.add_data(&client_anchor_rect(anchor_data));
             output.extend_from_slice(&anchor.build()?);
         },
         ShapeAnchor::Ppt => {
