@@ -664,7 +664,14 @@ impl Reader<'_, '_, '_> {
         // A text box carries its text from the textbox story; the model holds
         // it as a text box at the anchor, after the anchor's pictures.
         let header = matches!(context, Context::HeaderFooter { .. });
-        let text_boxes = self.document.text_boxes_at(cp).unwrap_or_default();
+        let text_boxes = match self.document.text_boxes_at(cp) {
+            Ok(text_boxes) => text_boxes,
+            Err(_) => {
+                self.recorder
+                    .dropped(Category::Shapes, location, Reason::UnreadableSource)?;
+                Vec::new()
+            },
+        };
         if pictures.is_empty() && text_boxes.is_empty() {
             if !anchors.is_empty() {
                 self.recorder
@@ -712,8 +719,28 @@ impl Reader<'_, '_, '_> {
                 .iter()
                 .find(|anchor| anchor.spa.shape_id == textbox.shape_id)
                 .or(anchors.first());
+            let flattened = flatten_text_box(&textbox.text);
+            if flattened.tables {
+                self.recorder
+                    .degraded(Category::Tables, location, Reason::FlattenedToText)?;
+            }
+            if flattened.pictures {
+                self.recorder
+                    .dropped(Category::Images, location, Reason::NotYetSupported)?;
+            }
+            if flattened.objects {
+                self.recorder.dropped(
+                    Category::EmbeddedObjects,
+                    location,
+                    Reason::NotYetSupported,
+                )?;
+            }
+            if flattened.fields {
+                self.recorder
+                    .degraded(Category::Fields, location, Reason::FlattenedToText)?;
+            }
             inlines.push(Inline::TextBox {
-                text: text_box_text(&textbox.text),
+                text: flattened.text,
                 floating: anchor.map(|anchor| floating(&anchor.spa)),
                 props: props.clone(),
             });
@@ -723,19 +750,96 @@ impl Reader<'_, '_, '_> {
     }
 }
 
-/// The text of a text box story as model text: a cell or row mark separates
-/// its cell from the next by a tab, and the other control characters a text
-/// run cannot hold are left out.
-fn text_box_text(story: &str) -> String {
-    story
-        .chars()
-        .filter_map(|character| match character {
-            '\u{7}' => Some('\t'),
-            '\t' | '\n' | '\r' => Some(character),
-            control if control < ' ' => None,
-            other => Some(other),
-        })
-        .collect()
+/// A text box story reduced to the text a flattened text box can show.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct FlattenedTextBox {
+    /// The visible text: field results without their instructions, a cell
+    /// or row mark as a tab, and no other control characters. It ends with
+    /// the paragraph mark that closes the story, so the text after the box,
+    /// another box included, starts on a line of its own.
+    text: String,
+    /// The story held table cells.
+    tables: bool,
+    /// The story held fields, of which only the results remain.
+    fields: bool,
+    /// The story held an inline picture or an `INCLUDEPICTURE` field.
+    pictures: bool,
+    /// The story held an embedded object (`EMBED`) or a drawing anchor.
+    objects: bool,
+}
+
+/// Flatten a text box story. A field's instruction, from its U+0013 to its
+/// U+0014 separator or, without one, its U+0015 end, is not shown text, so
+/// only the field results remain, nested fields included.
+fn flatten_text_box(story: &str) -> FlattenedTextBox {
+    let mut flattened = FlattenedTextBox::default();
+    // One entry per open field: whether its instruction is still running,
+    // and the instruction text read so far.
+    let mut fields: Vec<(bool, String)> = Vec::new();
+    for character in story.chars() {
+        match character {
+            '\u{13}' => {
+                flattened.fields = true;
+                fields.push((true, String::new()));
+                continue;
+            },
+            '\u{14}' => {
+                if let Some((instruction, code)) = fields.last_mut()
+                    && *instruction
+                {
+                    *instruction = false;
+                    classify_field_code(code, &mut flattened);
+                }
+                continue;
+            },
+            '\u{15}' => {
+                if let Some((instruction, code)) = fields.pop()
+                    && instruction
+                {
+                    classify_field_code(&code, &mut flattened);
+                }
+                continue;
+            },
+            _ => {},
+        }
+        if let Some((true, code)) = fields.last_mut() {
+            code.push(character);
+            continue;
+        }
+        if fields.iter().any(|(instruction, _)| *instruction) {
+            continue;
+        }
+        match character {
+            '\u{1}' => flattened.pictures = true,
+            '\u{8}' => flattened.objects = true,
+            '\u{7}' => {
+                flattened.tables = true;
+                flattened.text.push('\t');
+            },
+            '\t' | '\n' | '\r' => flattened.text.push(character),
+            control if control < ' ' => {},
+            other => flattened.text.push(other),
+        }
+    }
+    if !flattened.text.is_empty() && !flattened.text.ends_with('\r') {
+        flattened.text.push('\r');
+    }
+    flattened
+}
+
+/// Record what a dropped field instruction showed: an embedded object or a
+/// linked picture.
+fn classify_field_code(code: &str, flattened: &mut FlattenedTextBox) {
+    match code
+        .split_whitespace()
+        .next()
+        .map(str::to_ascii_uppercase)
+        .as_deref()
+    {
+        Some("EMBED") => flattened.objects = true,
+        Some("INCLUDEPICTURE") => flattened.pictures = true,
+        _ => {},
+    }
 }
 
 fn floating(spa: &litchi_doc::parts::spa::Spa) -> Floating {
@@ -867,4 +971,33 @@ fn merge_text(inlines: &mut Vec<Inline>) {
         merged.push(inline);
     }
     *inlines = merged;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FlattenedTextBox, flatten_text_box};
+
+    #[test]
+    fn text_box_fields_keep_only_their_results() {
+        let story = "Mail \u{13} HYPERLINK \"mailto:a@b.c\" \u{14}a@b.c\u{15} now\r\
+                     \u{13} EMBED Word.Picture.8 \u{14}\u{1}\u{15}\r\
+                     \u{13} SEQ CHAPTER \\h \\r 1\u{15}Cell\u{7}Next\u{7}\u{7}\r\
+                     \u{13}A \u{13}B\u{15} C\u{14}outer\u{15}\u{8}";
+        assert_eq!(
+            flatten_text_box(story),
+            FlattenedTextBox {
+                text: "Mail a@b.c now\r\rCell\tNext\t\t\router\r".to_string(),
+                tables: true,
+                fields: true,
+                pictures: true,
+                objects: true,
+            }
+        );
+        let plain = flatten_text_box("plain\rtext");
+        assert_eq!(plain.text, "plain\rtext\r");
+        assert!(!(plain.tables || plain.fields || plain.pictures || plain.objects));
+        let linked = flatten_text_box("\u{13} INCLUDEPICTURE \"x.png\" \u{14}\u{1}\u{15}");
+        assert!(linked.pictures && !linked.objects);
+        assert_eq!(linked.text, "");
+    }
 }

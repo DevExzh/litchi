@@ -584,6 +584,40 @@ fn header_picture_survives_docx_docx_round_trip() {
 /// A DOC text box carries its text into the DOCX body at its anchor, as a
 /// flattened text box, instead of being dropped.
 #[test]
+fn doc_text_box_fields_show_their_results_not_their_instructions() {
+    use litchi_doc::builder::Builder;
+    use litchi_doc::writer::{FloatingPosition, Kind as DrawingKind, Shape as DrawingShape};
+
+    let mut writer = Builder::new();
+    writer.add_paragraph("before the box").unwrap();
+    writer
+        .insert_floating_text_box(
+            DrawingShape::new(DrawingKind::Rectangle, 3600, 1800).unwrap(),
+            FloatingPosition::new(2500, 1200),
+            "Mail \u{13} HYPERLINK \"mailto:a@example.com\" \u{14}a@example.com\u{15}\n\
+             \u{13} EMBED Word.Picture.8 \u{14}\u{1}\u{15}Figure",
+        )
+        .unwrap();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut bytes).unwrap();
+
+    let converted = convert(&bytes.into_inner(), FileFormat::Docx, &Options::new()).unwrap();
+    let package = litchi_docx::Package::from_bytes(&converted.output).unwrap();
+    let text = package.document().unwrap().text().unwrap();
+    assert!(text.contains("Mail a@example.com"), "{text:?}");
+    assert!(text.contains("Figure"), "{text:?}");
+    assert!(!text.contains("HYPERLINK"), "{text:?}");
+    assert!(!text.contains("EMBED"), "{text:?}");
+    let findings = converted.report.findings();
+    for category in [Category::EmbeddedObjects, Category::Fields] {
+        assert!(
+            findings.iter().any(|finding| finding.category == category),
+            "{category:?}: {findings:?}"
+        );
+    }
+}
+
+#[test]
 fn doc_text_boxes_carry_their_text_into_docx() {
     use litchi_doc::builder::Builder;
     use litchi_doc::writer::{FloatingPosition, Kind as DrawingKind, Shape as DrawingShape};
