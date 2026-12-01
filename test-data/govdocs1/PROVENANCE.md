@@ -30,6 +30,24 @@
 - Upstream path: `by_type/doc.zip`, members `387/387660.doc`, `894/894533.doc`, `532/532241.doc` and `381/381233.doc`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
 
+`xls/107188.xls` is copied byte-for-byte from the GovDocs1 corpus: an Excel 4.0 worksheet, for legacy read coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/xls.zip`, member `107/107188.xls`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`xls/618148.xls` is copied byte-for-byte from the GovDocs1 corpus: an Excel 4.0 worksheet with formulas, for legacy read coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/xls.zip`, member `618/618148.xls`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`xls/600796.xls` is copied byte-for-byte from the GovDocs1 corpus: an Excel 5.0/95 workbook with chart sheets, for legacy read coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/xls.zip`, member `600/600796.xls`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
 `ppt/312138.ppt` is copied byte-for-byte from the GovDocs1 corpus: a PowerPoint 95 presentation for legacy-version read coverage of title and body placeholders.
 
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).

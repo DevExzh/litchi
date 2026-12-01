@@ -151,6 +151,14 @@ impl File {
                     )
                 }));
         }
+        // An Excel 4.0 or Excel 5.0/95 source does not convert to XLS: that
+        // would re-serialize the read-only workbook.
+        #[cfg(feature = "xls")]
+        if let Self::Xls(handle) = self
+            && target == FileFormat::Xls
+        {
+            handle.refuse_read_only("converting to Xls")?;
+        }
         // A Word 6.0/95 source converts to DOCX only: any other target would
         // re-serialize it as a DOC or another format the refusal does not
         // cover.

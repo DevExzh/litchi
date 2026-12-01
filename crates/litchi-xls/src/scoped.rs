@@ -52,6 +52,7 @@ pub(crate) type Base = Option<Package>;
 
 /// Capture `package` as the base of a family edit, with its exact bytes.
 pub(crate) fn capture(package: &Package) -> Result<(Base, Vec<u8>)> {
+    package.refuse_read_only("edit the workbook")?;
     if package.is_encrypted() {
         return Err(Error::refused(
             litchi_core::edit::RefusalKind::Protected,
@@ -88,6 +89,7 @@ pub(crate) fn replay_source(
     expected: &[u8],
     operation: &'static str,
 ) -> Result<Vec<u8>> {
+    package.refuse_read_only(operation)?;
     let bytes = package.to_bytes().map_err(package_error)?;
     if bytes != expected {
         return Err(Error::PatchConflict {

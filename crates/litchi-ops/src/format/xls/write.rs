@@ -122,6 +122,9 @@ pub(crate) fn set_with_limits<'p, 'v>(
     props: impl IntoProps<'v>,
     limits: &SemanticLimits,
 ) -> Result<WriteCommit> {
+    if crate::format::ole_metadata::is_target(&target) {
+        file.refuse_read_only("setting document properties")?;
+    }
     file.admit_edit_for_write()?;
     let props = Props::from_props(props)?;
 
