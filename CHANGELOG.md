@@ -245,6 +245,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPT: removing the signature of a PowerPoint 95 presentation is refused
+  as a read-only edit instead of saving the signed bytes unchanged;
+  `ExOleLinkAtom` update modes are read as the `ObjectUpdateEnum` values
+  PowerPoint writes (1 always, 3 on call) and every `ExOleObjAtom` subtype
+  MS-PPT lists is read, so their embedded objects no longer fail; bytes a
+  container's child records skip and children read cut short are reported as
+  `RecordFramingDefect`, as at the top level.
 - RTF: an alignment set on a paragraph whose alignment later paragraphs
   inherit copies the alignment in effect to the next paragraph instead of
   rewriting the body, so untouched paragraphs keep their properties;
