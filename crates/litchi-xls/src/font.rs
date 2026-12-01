@@ -760,4 +760,20 @@ mod tests {
         let font = parse_record(0, &compressed).unwrap();
         assert_eq!(font.name(), "Arial");
     }
+
+    #[test]
+    fn bytes_after_the_name_are_ignored_and_recorded() {
+        let mut data = font_record(400, false, 0x7fff, "Arial");
+        data.extend_from_slice(b"\x81TITUTION_ID");
+        let mut log = ToleranceLog::new(Leniency::Strict);
+        let font = Font::parse_record(0, &data, &mut log).unwrap();
+        assert_eq!(font.name(), "Arial");
+        assert_eq!(
+            log.into_report().count(FormattingDefect::FontTrailingBytes),
+            1
+        );
+        // A name its record cannot hold stays refused.
+        let short = font_record(400, false, 0x7fff, "Arial");
+        assert!(parse_record(0, &short[..short.len() - 1]).is_err());
+    }
 }
