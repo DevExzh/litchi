@@ -167,6 +167,9 @@ pub(super) fn normalise_marks(fib: &mut Fib, image: &mut Image, budget: &mut Bud
             continue;
         }
         let entries = (plc.len() - 4) / (4 + data);
+        if !budget.charge(plc.len()) {
+            return Ok(());
+        }
         let mut moved = plc.to_vec();
         let (old_base, new_base) = (bases[story], map(bases[story]));
         for at in (0..=entries).map(|entry| entry * 4) {

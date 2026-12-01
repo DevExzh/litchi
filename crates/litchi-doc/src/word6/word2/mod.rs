@@ -128,7 +128,12 @@ pub(crate) fn lower(file: &[u8], has_password: bool, limits: SourceLimits) -> Re
         &mut budget,
     );
     if let Some(data) = fib.table(file, pointer::STTBF_FFN) {
-        let fonts = tables::fonts(data, location(&fib, pointer::STTBF_FFN), &mut report);
+        let fonts = tables::fonts(
+            data,
+            location(&fib, pointer::STTBF_FFN),
+            &mut report,
+            &mut budget,
+        );
         replace(
             &mut fib,
             pointer::STTBF_FFN,

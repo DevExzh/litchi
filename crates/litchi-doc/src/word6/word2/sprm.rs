@@ -195,6 +195,9 @@ pub(super) fn translate(
 /// The bytes of a Word 2.0 `CHP`; a stored character property group is a
 /// prefix of it, the rest reading as zero.
 const CHP_LEN: usize = 18;
+/// The most bytes [`character`] writes: the seven toggles, the five flags,
+/// the seven values and the picture location.
+pub(super) const MAX_CHARACTER_GROUP: usize = 7 * 2 + 5 * 2 + 2 + 3 + 3 + 2 + 3 + 3 + 3 + 6;
 
 /// Translate the Word 2.0 character property group `chpx` at file offset
 /// `location` into Word 6 SPRMs.

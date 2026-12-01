@@ -141,7 +141,9 @@ pub(super) fn stylesheet(
             style.name.len() + style.character.len() + style.paragraph.as_ref().map_or(0, Vec::len)
         })
         .sum();
-    if !budget.charge(input.saturating_mul(2) + usize::from(next) * 64) {
+    if !budget
+        .charge(input.saturating_mul(2) + usize::from(next) * (sprm::MAX_CHARACTER_GROUP + 32))
+    {
         return Styles {
             indexes: [0; 256],
             codes,
@@ -303,7 +305,16 @@ fn std(
 /// character set and the name, into the Word 6 form with a normal weight
 /// and no alternate name. A font that does not fit is recorded as
 /// [`Defect::Table`] and left out with every later one.
-pub(super) fn fonts(data: &[u8], location: u32, report: &mut Report) -> Vec<u8> {
+pub(super) fn fonts(
+    data: &[u8],
+    location: u32,
+    report: &mut Report,
+    budget: &mut Budget,
+) -> Vec<u8> {
+    // Each font gains four bytes on its at least three.
+    if !budget.charge(data.len().saturating_mul(3) + 2) {
+        return Vec::new();
+    }
     let mut out = vec![0, 0];
     let total = word(data, 0).unwrap_or(0).min(data.len());
     let mut offset = 2;
@@ -517,11 +528,8 @@ pub(super) fn clx(
             0
         } else {
             let mut sprms = Vec::new();
-            #[expect(
-                clippy::cast_possible_truncation,
-                reason = "the masked opcode and the high byte fit a byte"
-            )]
-            let single = [((prm >> 1) & 0x7F) as u8, (prm >> 8) as u8];
+            let [low, high] = prm.to_le_bytes();
+            let single = [low >> 1, high];
             sprm::translate(&single, styles, location, report, &mut sprms);
             match sprms.as_slice() {
                 [] => 0,
@@ -566,7 +574,10 @@ pub(super) fn runs(
     report: &mut Report,
     budget: &mut Budget,
 ) -> Vec<Vec<Run>> {
-    let mut all = Vec::with_capacity(pages.len().min(file.len() / PAGE + 1));
+    if !budget.charge(pages.len() * size_of::<Vec<Run>>()) {
+        return Vec::new();
+    }
+    let mut all = Vec::with_capacity(pages.len());
     for &pn in pages {
         let start = usize::try_from(pn)
             .unwrap_or(usize::MAX)
@@ -610,7 +621,7 @@ fn page_runs(
             page[index * 4 + 3],
         ])
     };
-    let mut runs = Vec::with_capacity(count);
+    let mut runs = Vec::new();
     for index in 0..count {
         let (start, end) = (fc(index), fc(index + 1));
         if end < start {
@@ -637,9 +648,13 @@ fn page_runs(
                 },
             }
         };
-        // A translated group is at most twice its stored bytes and a
-        // picture location.
-        if !budget.charge(stored.len() * 2 + 8 + RUN_OVERHEAD) {
+        // A translated paragraph group is at most twice its stored bytes;
+        // a character group has a bound of its own.
+        let translated = match kind {
+            Kind::Character => sprm::MAX_CHARACTER_GROUP,
+            Kind::Paragraph => stored.len() * 2,
+        };
+        if !budget.charge(translated + RUN_OVERHEAD) {
             return None;
         }
         let mut grpprl = Vec::new();
@@ -885,7 +900,7 @@ mod tests {
         let total = u16::try_from(data.len()).unwrap();
         data[..2].copy_from_slice(&total.to_le_bytes());
         let mut report = Report::default();
-        let fonts = fonts(&data, 0, &mut report);
+        let fonts = fonts(&data, 0, &mut report, &mut budget(1 << 20));
         let mut expected = vec![0, 0, 13, 0x10, 0x90, 0x01, 0, 0];
         expected.extend_from_slice(b"Tms Rmn\0");
         let total = u16::try_from(expected.len()).unwrap();
