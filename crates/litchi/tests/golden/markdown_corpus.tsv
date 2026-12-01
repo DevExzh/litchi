@@ -33,9 +33,11 @@
 # tdf167569-2.rtf, whose revision root is missing from its rsidtbl, now opens.
 # Reviewed behaviour change: tdf108545_embeddedDocxIcon.docx converts; the body-level
 # bookmarkStart/bookmarkEnd that made it refused only marks a position between blocks.
+# Reviewed behaviour change: govdocs1/doc/532241.doc, whose property-set FMTIDs are
+# byte-swapped as Macintosh Word 6 writes them, gains metadata+html front matter.
 govdocs1/doc/381233.doc	3218:be9520b87b40da73	=	3145:4b7577f9b53dc63c	=	3609:77e660fffbd5b938	=
 govdocs1/doc/387660.doc	10984:19949a0c32799296	=	10767:a8c83ba135d1140b	=	14110:1e6c2a5e66596943	=
-govdocs1/doc/532241.doc	926:db7bd8625c7063a5	=	915:dbf9628a31ae109c	=	926:db7bd8625c7063a5	=
+govdocs1/doc/532241.doc	926:db7bd8625c7063a5	=	915:dbf9628a31ae109c	=	1304:eabfb3a95fad6c63	=
 govdocs1/doc/894533.doc	!Unsupported	=	=	=	=	=
 libreoffice-core/embeddedobj/qa/cppunit/data/insert-file-config.doc	7:8a7794b77af2325b	=	=	=	318:4e260bdec9bb7b2d	=
 libreoffice-core/oox/qa/unit/data/chart-data-label-char-color.docx	!Unsupported	=	=	=	=	=
