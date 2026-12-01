@@ -130,6 +130,29 @@ fn all_supported_values_round_trip_deterministically_in_pid_order() {
     );
 }
 
+/// Line breaks, tabs and quotes in values and names survive encoding: the
+/// writer escapes them exactly as the size planner counts them.
+#[test]
+fn control_whitespace_and_quotes_round_trip_through_character_references() {
+    let mut props = Props::new();
+    props
+        .insert("Message", "line one\r\nline two\ttab 'quoted' \"too\" <&>")
+        .expect("insert");
+    props.insert("Name 'with' \"quotes\"", "x").expect("insert");
+    let xml = encode(&props).expect("encode");
+    let output = String::from_utf8(xml.clone()).expect("UTF-8 XML");
+    assert!(output.contains("line one&#13;\nline two\ttab &apos;quoted&apos;"));
+    let decoded = decode(&xml).expect("decode");
+    assert_eq!(
+        decoded.get("Message"),
+        Some(&Value::from(
+            "line one\r\nline two\ttab 'quoted' \"too\" <&>"
+        ))
+    );
+    assert!(decoded.get("Name 'with' \"quotes\"").is_some());
+    assert_eq!(encode(&decoded).expect("encode"), xml);
+}
+
 #[test]
 fn filetime_is_rfc3339_not_a_numeric_windows_counter() {
     let valid = document(&property(
