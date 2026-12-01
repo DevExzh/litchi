@@ -40,6 +40,10 @@ The format is based on [Keep a Changelog], and this project adheres to
   unreadable summary-information stream, and `readable_metadata` projects the
   stream that stays readable; `readable_metadata` is also on the OLE
   property-set reader traits.
+- `litchi_ppt::shapes::shape_enum::GroupShape::child_bounds` returns a
+  group's child coordinate space and `LineShape::endpoints` a line's
+  endpoints, the native inputs of group member positions in slide
+  coordinates.
 - Excel 5.0/95 (`.xls` with a `Book` stream) workbooks and Excel 4.0 (bare
   BIFF4) worksheets open through `litchi_xls::Package` and `litchi::open` and
   read like any XLS (sheets, cell values with formula cached results, number
@@ -378,8 +382,27 @@ The format is based on [Keep a Changelog], and this project adheres to
   geometry `set` on a group member maps the slide values back into the
   group, and is refused when the group has a zero-size box on that axis.
   Group rotation and flips are not composed.
-  `litchi_ppt::shapes::shape_enum::GroupShape::child_bounds` and
-  `LineShape::endpoints` expose the native inputs.
+- DOC: Word 6.0/95 associated strings (title, subject, keywords, comments,
+  author, last author and template) are read instead of dropped, and an
+  unreadable table is recorded as `word6::Defect::Table`. The
+  `SummaryInformation` property set takes precedence; a field it leaves
+  absent or empty, or every field when the file has none, comes from the
+  associated strings in `Package::metadata`, views and DOCX conversion.
+  When the property-set stream is present but unreadable,
+  `Package::metadata` still fails, and `Package::readable_metadata` and
+  conversion take the summary fields from the associated strings. The
+  comments of a Word 6.0/95 or Word for Windows 2.0 file's associated
+  strings become the metadata description.
+- DOC: legacy Word table strings decode in the table character set
+  (`chseTables`) as LibreOffice maps it: 0x0100 is Mac Roman; 0 is the code
+  page of the document language, or Windows-1252 for a language stamp below
+  999; another value names a Windows character set. This covers bookmark
+  names, revision authors and associated strings in Word 6.0/95, Word for
+  Windows 2.0 and Word for Macintosh 4/5 files, and style names and comment
+  authors in Word for Windows 2.0 and Word for Macintosh 4/5 files, where
+  style names were read as Windows-1252 and bookmark names, comment and
+  revision authors in the language code page. Word 6.0/95 style
+  names and comment authors stay Windows-1252, as LibreOffice reads them.
 - The XLS workbook writer records `Finding::PropertiesNotWritten` when the
   document properties convert but their property-set streams cannot be
   written, instead of leaving them out silently.

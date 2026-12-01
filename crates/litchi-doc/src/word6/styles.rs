@@ -365,10 +365,12 @@ impl Stylesheet {
             .is_some_and(|style| style.kind == 2)
     }
 
-    /// The Word 97 `STSH`.
+    /// The Word 97 `STSH`, with the style names decoded from `charset`,
+    /// the document's table character set.
     pub(super) fn lower(
         &self,
         targets: &mut impl Targets,
+        charset: Charset,
         decoder: &mut Decoder,
         report: &mut Report,
     ) -> Vec<u8> {
@@ -381,7 +383,7 @@ impl Stylesheet {
             if lowered.len() <= slot {
                 lowered.resize(slot + 1, None);
             }
-            lowered[slot] = Some(self.lower_style(style, slot, targets, decoder, report));
+            lowered[slot] = Some(self.lower_style(style, slot, targets, charset, decoder, report));
         }
         let count = lowered.len().max(usize::from(FIRST_FREE_SLOT));
         lowered.resize(count, None);
@@ -414,6 +416,7 @@ impl Stylesheet {
         style: &Style,
         slot: usize,
         targets: &mut impl Targets,
+        charset: Charset,
         decoder: &mut Decoder,
         report: &mut Report,
     ) -> Vec<u8> {
@@ -424,7 +427,7 @@ impl Stylesheet {
             self.slot(style.base)
         };
         let next = self.slot(style.next);
-        let mut name = strings::decode(&style.name, Charset::Page(1252), decoder);
+        let mut name = strings::decode(&style.name, charset, decoder);
         if name.is_empty() {
             let builtin = if style.sti() == USER_STYLE {
                 None

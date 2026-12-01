@@ -18,6 +18,25 @@
 //! indexes from 15 on in their stored order, without the stored
 //! stylesheet's empty slots. Every style keeps its name.
 //!
+//! The 8-bit table strings decode in the table character set
+//! (`chseTables`: Mac Roman for a Macintosh file, otherwise normally the
+//! Windows code page of the document language), with one exception taken
+//! from LibreOffice's Word 6/95 reader: Word 6.0/95 style names and comment
+//! authors and initials are Windows-1252. Word for Windows 2.0 and Word for
+//! Macintosh 4/5 style names and comment authors use the table character
+//! set.
+//!
+//! The associated strings (`SttbfAssoc`) read as
+//! [`crate::Document::associated_strings`]. A Word 6.0/95 file usually also
+//! stores its summary properties in a `\u{5}SummaryInformation` property
+//! set, which takes precedence in [`crate::Package::metadata`]: a field the
+//! property set leaves absent or empty, or every field when the file has no
+//! property set, comes from the associated strings (template, title,
+//! subject, keywords, comments as the description, author and last author).
+//! When the property-set stream is in the container but unreadable,
+//! [`crate::Package::metadata`] still fails, and
+//! [`crate::Package::readable_metadata`] carries the associated strings.
+//!
 //! The format is read-only. Everything the reader cannot carry into the
 //! document model is listed, never dropped silently: each entry appears in
 //! [`crate::Document::tolerance_report`] as a [`crate::Defect::Word6`] entry
