@@ -175,3 +175,17 @@ fn validation_preview_keeps_biff_wraparound_and_unresolved_name_tokens() {
     assert_eq!(rule.formula1().unwrap().tokens(), unresolved_name);
     assert_eq!(rule.formula1().unwrap().rendered(), None);
 }
+
+#[test]
+fn a_second_formula_the_operator_does_not_use_is_left_out() {
+    let mut dv = valid_dv();
+    // Whole number, less than or equal: one operand.
+    dv[2] |= 7 << 4;
+    let (rule, unused) = super::codec::parse_dv_reporting(&dv, None).unwrap();
+    assert!(unused);
+    assert_eq!(rule.operator(), Operator::LessOrEqual);
+    assert!(rule.formula1().is_some() && rule.formula2().is_none());
+    // A Between rule uses both.
+    let (rule, unused) = super::codec::parse_dv_reporting(&valid_dv(), None).unwrap();
+    assert!(!unused && rule.formula2().is_some());
+}

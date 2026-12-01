@@ -620,10 +620,16 @@ impl<R: Read + Seek> Reader<R> {
                             message: "DV record exceeds the count declared by DVAL".to_string(),
                         });
                     }
-                    worksheet.add_data_validation(crate::data_validation::parse_dv(
-                        record.payload(),
-                        formula_context,
-                    )?);
+                    let (rule, unused_second_formula) =
+                        crate::data_validation::parse_dv_reporting(record.payload(), formula_context)?;
+                    if unused_second_formula {
+                        tolerance.record(
+                            WorksheetDefect::ValidationSecondFormula,
+                            u32::try_from(record_position).unwrap_or(u32::MAX),
+                            0,
+                        );
+                    }
+                    worksheet.add_data_validation(rule);
                     *remaining -= 1;
                 }
                 0x000A => { // EOF - End of worksheet

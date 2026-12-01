@@ -1014,6 +1014,14 @@ pub enum WorksheetDefect {
     /// The height is read without the bit, as LibreOffice reads it. The
     /// ordinal is the row index; the observed value is the stored `miyRw`.
     RowHeightFlag,
+    /// A `DV` record (MS-XLS 2.4.117) stored a second formula its validation
+    /// type and operator do not use.
+    ///
+    /// The second formula is left out, as Excel and LibreOffice compare
+    /// against the first alone; the record's bytes are kept. The ordinal is
+    /// the record's byte offset in the Workbook stream; the observed value is
+    /// zero.
+    ValidationSecondFormula,
 }
 
 impl WorksheetDefect {
@@ -1055,6 +1063,7 @@ impl WorksheetDefect {
             WorksheetDefect::FooterEmptyString => 0x0015,
             WorksheetDefect::HyperlinkTarget => HLINK_RECORD,
             WorksheetDefect::RowHeightFlag => ROW_RECORD,
+            WorksheetDefect::ValidationSecondFormula => 0x01BE,
         }
     }
 
@@ -1133,6 +1142,9 @@ impl WorksheetDefect {
             WorksheetDefect::HyperlinkTarget => "HLink names neither a moniker nor a location",
             WorksheetDefect::RowHeightFlag => {
                 "Row height sets the bit Excel 95 used for a default height"
+            },
+            WorksheetDefect::ValidationSecondFormula => {
+                "DV stores a second formula its operator does not use"
             },
         }
     }
