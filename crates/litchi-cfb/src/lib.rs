@@ -29,8 +29,8 @@ pub mod writer;
 pub use directory_name::{DirectoryNameKey, directory_names_equal, validate_directory_name};
 pub use file::{DirectoryEntry, OleError, OleFile, OleFileLimits, OpenFailure, is_ole_file};
 pub use leniency::{
-    AllocationDefect, Defect, DirectoryDefect, HeaderDefect, Leniency, ToleranceReport,
-    ToleratedDefect,
+    AllocationDefect, Defect, DirectoryDefect, HeaderDefect, Leniency, StreamChainFault,
+    ToleranceReport, ToleratedDefect,
 };
 pub use overlay::{
     ArtifactFingerprint, ComposedOverlaySource, OutputProgress, OverlayError, OverlayLimits,

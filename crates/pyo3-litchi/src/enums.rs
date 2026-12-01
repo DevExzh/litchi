@@ -392,6 +392,30 @@ impl ImageKind {
 }
 
 py_enum! {
+    /// `litchi_py.PropertyGroup`: a group of document properties named by a
+    /// finding.
+    pub(crate) enum PropertyGroup = "PropertyGroup" {
+        Core => "core",
+        Extended => "extended",
+        Custom => "custom",
+        Unknown => "unknown",
+    }
+}
+
+impl PropertyGroup {
+    /// Convert a core property group, retaining an explicit value for future
+    /// variants.
+    pub(crate) const fn from_core(group: litchi_convert::PropertyGroup) -> Self {
+        match group {
+            litchi_convert::PropertyGroup::Core => Self::Core,
+            litchi_convert::PropertyGroup::Extended => Self::Extended,
+            litchi_convert::PropertyGroup::Custom => Self::Custom,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+py_enum! {
     /// `litchi_py.TargetLimit`: a target-format ceiling named by a finding.
     pub(crate) enum TargetLimit = "TargetLimit" {
         Rows => "rows",
@@ -470,6 +494,7 @@ py_enum! {
         CachedValueOnly => "cached_value_only",
         FontSubstituted => "font_substituted",
         UnreadableSource => "unreadable_source",
+        UnreadableStream => "unreadable_stream",
         Invalidated => "invalidated",
         ReplacedByPicture => "replaced_by_picture",
         FlattenedToText => "flattened_to_text",
@@ -501,6 +526,7 @@ impl ReasonKind {
             litchi_convert::Reason::CachedValueOnly => Self::CachedValueOnly,
             litchi_convert::Reason::FontSubstituted => Self::FontSubstituted,
             litchi_convert::Reason::UnreadableSource => Self::UnreadableSource,
+            litchi_convert::Reason::UnreadableStream { .. } => Self::UnreadableStream,
             litchi_convert::Reason::Invalidated => Self::Invalidated,
             litchi_convert::Reason::ReplacedByPicture => Self::ReplacedByPicture,
             litchi_convert::Reason::FlattenedToText => Self::FlattenedToText,
@@ -878,6 +904,10 @@ pub(crate) fn _vocabularies(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     tables.set_item(
         "ImageKind",
         values(ImageKind::ALL.iter().map(|v| v.value())),
+    )?;
+    tables.set_item(
+        "PropertyGroup",
+        values(PropertyGroup::ALL.iter().map(|v| v.value())),
     )?;
     tables.set_item(
         "TargetLimit",

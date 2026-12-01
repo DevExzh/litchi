@@ -1895,7 +1895,7 @@ impl Builder {
     ///     ..litchi_core::Metadata::default()
     /// })?;
     /// let package = builder.build()?;
-    /// assert_eq!(package.metadata().title.as_deref(), Some("Quarterly report"));
+    /// assert_eq!(package.metadata()?.title.as_deref(), Some("Quarterly report"));
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///

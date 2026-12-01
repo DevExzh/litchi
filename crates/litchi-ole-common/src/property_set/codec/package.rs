@@ -38,6 +38,23 @@ pub trait PropertySetReader {
         Ok(self.metadata_with_report()?.0)
     }
 
+    /// [`Self::get_metadata`] over the standard streams the container can
+    /// read: a stream it left unreadable (its own sector chain is broken)
+    /// contributes no fields, so the other stream's properties are kept.
+    /// The `SummaryInformation` stream supplies the summary properties and
+    /// the `DocumentSummaryInformation` stream the document-summary and
+    /// user-defined ones, independently.
+    ///
+    /// An implementation that cannot tell such a stream returns
+    /// [`Self::get_metadata`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::get_metadata`], except for an unreadable stream.
+    fn readable_metadata(&mut self) -> Result<Metadata, Error> {
+        self.get_metadata()
+    }
+
     /// [`Self::get_metadata`] together with what the read repaired: every
     /// parsed stream's [`Stream::tolerance_report`], and, for a
     /// `SummaryInformation` ([MS-OLEPS] 2.25.1) or
@@ -108,6 +125,23 @@ pub trait SharedPropertySetReader {
         Ok(self.metadata_with_report()?.0)
     }
 
+    /// [`Self::get_metadata`] over the standard streams the container can
+    /// read: a stream it left unreadable (its own sector chain is broken)
+    /// contributes no fields, so the other stream's properties are kept.
+    /// The `SummaryInformation` stream supplies the summary properties and
+    /// the `DocumentSummaryInformation` stream the document-summary and
+    /// user-defined ones, independently.
+    ///
+    /// An implementation that cannot tell such a stream returns
+    /// [`Self::get_metadata`].
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::get_metadata`], except for an unreadable stream.
+    fn readable_metadata(&self) -> Result<Metadata, Error> {
+        self.get_metadata()
+    }
+
     /// [`Self::get_metadata`] together with what the read repaired, as
     /// [`PropertySetReader::metadata_with_report`] describes: the parsed
     /// streams' repairs, and an entry for a `SummaryInformation` or
@@ -146,6 +180,17 @@ pub trait SharedPropertySetReader {
 }
 
 impl<R: Read + Seek> PropertySetReader for OleFile<R> {
+    fn readable_metadata(&mut self) -> Result<Metadata, Error> {
+        project_metadata(|binding| {
+            let name = binding.name();
+            if self.check_stream_readable(&[name.as_str()]).is_err() {
+                return Ok(None);
+            }
+            Ok(present(self.open_stream(&[name.as_str()]))?.map(|data| Stream::parse(&data)))
+        })
+        .map(|(metadata, _)| metadata)
+    }
+
     fn metadata_with_report(&mut self) -> Result<(Metadata, ToleranceReport), Error> {
         project_metadata(|binding| {
             let name = binding.name();
@@ -163,6 +208,17 @@ impl<R: Read + Seek> PropertySetReader for OleFile<R> {
 }
 
 impl SharedPropertySetReader for SharedOleFile {
+    fn readable_metadata(&self) -> Result<Metadata, Error> {
+        project_metadata(|binding| {
+            let name = binding.name();
+            if self.check_stream_readable(&[name.as_str()]).is_err() {
+                return Ok(None);
+            }
+            Ok(present(self.open_stream(&[name.as_str()]))?.map(|data| Stream::parse(&data)))
+        })
+        .map(|(metadata, _)| metadata)
+    }
+
     fn metadata_with_report(&self) -> Result<(Metadata, ToleranceReport), Error> {
         project_metadata(|binding| {
             let name = binding.name();

@@ -123,6 +123,7 @@ impl<'file> SharedOleBulkRead<'file> {
             if entry.entry_type != crate::consts::STGTY_STREAM {
                 return Err(OleError::InvalidFormat("Not a stream".to_string()).into());
             }
+            self.file.ensure_stream_readable(entry.sid, path)?;
             let size = entry.size;
             if size > max_bytes {
                 return Err(Self::too_large(size, max_bytes));

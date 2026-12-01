@@ -1096,6 +1096,7 @@ impl SharedOleFile {
             if entry.entry_type != STGTY_STREAM {
                 return Err(OleError::InvalidFormat("Not a stream".to_string()));
             }
+            self.ensure_stream_readable(entry.sid, path)?;
             (entry.sid, entry.is_minifat, entry.start_sector, entry.size)
         };
         if offset > length {
@@ -1369,6 +1370,7 @@ impl SharedOleFile {
             if entry.entry_type != STGTY_STREAM {
                 return Err(OleError::InvalidFormat("Not a stream".to_string()));
             }
+            self.ensure_stream_readable(entry.sid, path)?;
             (entry.is_minifat, entry.sid, entry.start_sector, entry.size)
         };
 
@@ -1503,6 +1505,7 @@ impl SharedOleFile {
             if entry.entry_type != STGTY_STREAM {
                 return Err(OleError::InvalidFormat("Not a stream".to_string()));
             }
+            self.ensure_stream_readable(entry.sid, path)?;
             (entry.sid, entry.is_minifat, entry.start_sector, entry.size)
         };
         let end = offset
@@ -3131,6 +3134,35 @@ impl SharedOleFile {
         self.source
             .read_exact_at(position, &mut output[..present])?;
         Ok(())
+    }
+
+    /// Refuses `path` when the open left that stream unreadable; see
+    /// [`crate::AllocationDefect::UnreadableStream`]. An absent path, or a
+    /// storage, is not refused: this checks only the recorded fault.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`OleError::CorruptedFile`] naming the stream when its sector
+    /// chain is broken.
+    pub fn check_stream_readable(&self, path: &[&str]) -> Result<(), OleError> {
+        match self.find_entry(path) {
+            Ok(entry) => self.ensure_stream_readable(entry.sid, path),
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// Refuses a read of a stream the open left unreadable; see
+    /// [`crate::AllocationDefect::UnreadableStream`].
+    pub(crate) fn ensure_stream_readable(&self, sid: u32, path: &[&str]) -> Result<(), OleError> {
+        match self
+            .index
+            .unreadable_streams
+            .iter()
+            .find(|stream| stream.sid == sid)
+        {
+            Some(stream) => Err(crate::file::unreadable_stream_error(path, stream.fault)),
+            None => Ok(()),
+        }
     }
 
     pub(crate) fn find_entry(&self, path: &[&str]) -> Result<&DirectoryEntry, OleError> {

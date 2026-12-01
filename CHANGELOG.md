@@ -10,6 +10,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_convert::Reason::UnreadableStream` names the property-set stream a
+  conversion could not read and the `litchi_convert::PropertyGroup` (core,
+  extended or custom) it dropped (in Python, `ReasonKind.UnreadableStream`
+  with `ConversionReason.stream` and `ConversionReason.dropped`).
+  `unreadable_property_set` on the DOC, XLS and PPT packages names an
+  unreadable summary-information stream, and `readable_metadata` projects the
+  stream that stays readable; `readable_metadata` is also on the OLE
+  property-set reader traits.
 - Excel 5.0/95 (`.xls` with a `Book` stream) workbooks and Excel 4.0 (bare
   BIFF4) worksheets open through `litchi_xls::Package` and `litchi::open` and
   read like any XLS (sheets, cell values with formula cached results, number
@@ -160,6 +168,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** `litchi_doc::Package::metadata` returns a `Result`: it fails,
+  naming the stream, when a summary-information stream cannot be read.
 - `litchi_xls::sheet_features::Note::author` is an `Option<String>`: `None`
   for an Excel 4.0 or Excel 5.0/95 note, whose records have no author. Such a
   note reads without an author and converts to XLSX with an empty author.
@@ -273,6 +283,17 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Compound files LibreOffice opens no longer fail to open in litchi when one
+  stream's own sector chain cycles or points outside the file: the stream is
+  recorded as unreadable, reading it fails with a typed error naming it, and
+  rewrites that need it are refused. A DOC, XLS or PPT file whose
+  summary-information stream is unreadable opens; its metadata query fails,
+  typed, naming the stream, instead of returning empty metadata, metadata
+  writes are refused, and a conversion succeeds, carries the properties of
+  the other stream and records a finding naming the stream and the property
+  group dropped. An over-long or
+  out-of-range MiniFAT chain that no stream uses and a classic Mac root entry
+  name are repaired and recorded; a cyclic MiniFAT is reported as a cycle.
 - DOC: a paragraph takes its properties from its paragraph mark, so a
   fast-saved document whose paragraph text and mark lie in different pieces
   reads the mark's alignment, indents, style and table membership; a

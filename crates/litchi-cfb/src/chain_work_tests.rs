@@ -159,7 +159,9 @@ fn sector_chain_scratch_matches_fresh_maps_over_random_call_sequences() {
                 by_sector += usize::from(restores_by_sector(&table, scratch.sectors().len()));
             } else {
                 refused += 1;
-                assert!(scratch.sectors().is_empty());
+                if scratch.take_fault().is_none() {
+                    assert!(scratch.sectors().is_empty());
+                }
                 assert_eq!(scratch.visited.bit_len, 0);
             }
         }
@@ -315,12 +317,27 @@ fn fresh_map_allocation_validation(file: &mut OleFile<Cursor<Vec<u8>>>) -> Resul
         if is_minifat {
             let sector_count = usize::try_from(size.div_ceil(file.mini_sector_size as u64))
                 .map_err(|_err| OleError::CorruptedFile("Mini stream is too large".to_string()))?;
-            let (chain, end) = collect_sector_chain_bounded(
+            let (chain, end) = match collect_sector_chain_bounded(
                 &file.minifat,
                 start_sector,
                 sector_count,
                 "mini stream",
-            )?;
+            ) {
+                Ok(walk) => walk,
+                Err(error) => match own_chain_fault(&error) {
+                    Some(fault) => {
+                        let reached = chain_prefix(&file.minifat, start_sector, sector_count);
+                        claim_mini_sectors(
+                            &reached,
+                            mini_sector_capacity,
+                            &mut claimed_mini_sectors,
+                        )?;
+                        file.defer_unreadable_stream(sid, fault)?;
+                        continue;
+                    },
+                    None => return Err(error),
+                },
+            };
             if end == ChainEnd::Surplus {
                 OleFile::<Cursor<Vec<u8>>>::terminate_chain(&mut file.minifat, &chain);
                 file.tolerance
@@ -354,12 +371,30 @@ fn fresh_map_allocation_validation(file: &mut OleFile<Cursor<Vec<u8>>>) -> Resul
                 usize::try_from(size.div_ceil(file.sector_size as u64)).map_err(|_err| {
                     OleError::CorruptedFile("Regular stream is too large".to_string())
                 })?;
-            let (chain, end) = collect_sector_chain_bounded(
+            let (chain, end) = match collect_sector_chain_bounded(
                 &file.fat,
                 start_sector,
                 sector_count,
                 "regular stream",
-            )?;
+            ) {
+                Ok(walk) => walk,
+                Err(error) => match own_chain_fault(&error) {
+                    Some(fault) => {
+                        let reached = chain_prefix(&file.fat, start_sector, sector_count);
+                        file.claim_chain(&reached, PhysicalSectorRole::RegularStream)?;
+                        file.defer_unreadable_stream(sid, fault)?;
+                        continue;
+                    },
+                    None => return Err(error),
+                },
+            };
+            if let Some(outside) = chain.iter().position(|&sector| {
+                usize::try_from(sector).map_or(true, |index| index >= file.sector_roles.len())
+            }) {
+                file.claim_chain(&chain[..outside], PhysicalSectorRole::RegularStream)?;
+                file.defer_unreadable_stream(sid, StreamChainFault::OutOfRange)?;
+                continue;
+            }
             if end == ChainEnd::Surplus {
                 OleFile::<Cursor<Vec<u8>>>::terminate_chain(&mut file.fat, &chain);
                 file.tolerance
@@ -369,6 +404,42 @@ fn fresh_map_allocation_validation(file: &mut OleFile<Cursor<Vec<u8>>>) -> Resul
         }
     }
     Ok(())
+}
+
+/// The sectors a walk of at most `count` sectors reaches before it leaves
+/// `table` or revisits a sector.
+fn chain_prefix(table: &[u32], start: u32, count: usize) -> Vec<u32> {
+    let mut reached = Vec::new();
+    let mut sector = start;
+    while reached.len() < count {
+        let Some(index) = usize::try_from(sector)
+            .ok()
+            .filter(|&index| index < table.len())
+        else {
+            break;
+        };
+        if reached.contains(&sector) {
+            break;
+        }
+        reached.push(sector);
+        sector = table[index];
+    }
+    reached
+}
+
+/// The fault a chain walk error reports when it lies in the chain's own
+/// links, read from its message: the oracle is the walk without the typed
+/// fault the scratch walker records.
+fn own_chain_fault(error: &OleError) -> Option<StreamChainFault> {
+    match error {
+        OleError::CorruptedFile(message) if message.contains("Cycle detected") => {
+            Some(StreamChainFault::Cycle)
+        },
+        OleError::CorruptedFile(message) if message.starts_with("Invalid sector index") => {
+            Some(StreamChainFault::OutOfRange)
+        },
+        _ => None,
+    }
 }
 
 /// The streams of a parsed file: SID, whether mini, start sector and size.
@@ -567,6 +638,13 @@ fn stream_allocation_validation_matches_the_fresh_map_form_on_faulted_files() {
             if oracle.is_ok() && !fresh.tolerance.is_clean() {
                 *outcomes.entry("repaired".to_string()).or_default() += 1;
             }
+            assert_eq!(
+                reused.unreadable_streams, fresh.unreadable_streams,
+                "file {file_index} case {case}"
+            );
+            if oracle.is_ok() && !fresh.unreadable_streams.is_empty() {
+                *outcomes.entry("deferred".to_string()).or_default() += 1;
+            }
             // The message with its numbers masked, so cases group by check.
             let key = match &oracle {
                 Ok(()) => "accepted".to_string(),
@@ -586,12 +664,12 @@ fn stream_allocation_validation_matches_the_fresh_map_form_on_faulted_files() {
     }
     // The faults reach the cycle, overlap, truncation, marker, bounds and
     // ownership refusals, the recorded surplus-chain and stale empty-start
-    // repairs, and some leave the file valid.
+    // repairs, the streams left unreadable by a fault in their own chain,
+    // and some leave the file valid.
     let seen = |needle: &str| outcomes.keys().any(|key| key.contains(needle));
     for needle in [
         "accepted",
-        "Cycle detected in regular stream chain",
-        "Cycle detected in mini stream chain",
+        "deferred",
         "Cycle detected in root mini stream chain",
         "is claimed by both regular stream and regular stream",
         "Mini sector # is claimed by multiple streams",
@@ -627,6 +705,7 @@ fn fresh_reader(file: &OleFile<Cursor<Vec<u8>>>) -> OleFile<Cursor<Vec<u8>>> {
         stream_chain: EndChainScratch::default(),
         tolerance: file.tolerance.clone(),
         misordered_siblings: file.misordered_siblings,
+        unreadable_streams: file.unreadable_streams.clone(),
     }
 }
 

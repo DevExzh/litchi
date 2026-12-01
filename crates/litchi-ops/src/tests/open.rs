@@ -1290,6 +1290,31 @@ mod damaged_containers {
         let minifat_sector = u32::from_le_bytes(bytes[0x3C..0x40].try_into().unwrap()) as usize;
         let entry = (minifat_sector + 1) * 512;
         bytes[entry..entry + 4].copy_from_slice(&0u32.to_le_bytes());
+        // The container opens; only the host stream is unreadable.
+        let file = litchi_cfb::OleFile::open(
+            std::io::Cursor::new(bytes.clone()),
+            litchi_cfb::OleFileLimits::default(),
+        )
+        .unwrap();
+        assert!(
+            file.tolerance_report()
+                .contains(litchi_cfb::AllocationDefect::UnreadableStream(
+                    litchi_cfb::StreamChainFault::Cycle
+                ))
+        );
+        bytes
+    }
+
+    /// A compound file holding `host` whose container fails validation: the
+    /// header declares a MiniFAT longer than its chain.
+    fn short_minifat(host: &str) -> Vec<u8> {
+        let mut writer = litchi_cfb::OleWriter::new();
+        writer.create_stream(&[host], &[0x41; 100]).unwrap();
+        let mut output = std::io::Cursor::new(Vec::new());
+        writer.write_to(&mut output).unwrap();
+        let mut bytes = output.into_inner();
+        let count = u32::from_le_bytes(bytes[0x40..0x44].try_into().unwrap());
+        bytes[0x40..0x44].copy_from_slice(&(count + 1).to_le_bytes());
         assert!(
             litchi_cfb::OleFile::open(
                 std::io::Cursor::new(bytes.clone()),
@@ -1302,11 +1327,21 @@ mod damaged_containers {
 
     #[test]
     fn a_damaged_container_with_a_host_stream_is_a_corrupt_file_of_that_format() {
-        for (host, format) in [
-            ("WordDocument", FileFormat::Doc),
-            ("Workbook", FileFormat::Xls),
+        for (host, format, bytes) in [
+            (
+                "WordDocument",
+                FileFormat::Doc,
+                mini_chain_cycle("WordDocument"),
+            ),
+            ("Workbook", FileFormat::Xls, mini_chain_cycle("Workbook")),
+            (
+                "WordDocument",
+                FileFormat::Doc,
+                short_minifat("WordDocument"),
+            ),
+            ("Workbook", FileFormat::Xls, short_minifat("Workbook")),
         ] {
-            let bytes = mini_chain_cycle(host);
+            let _ = host;
             assert_eq!(
                 crate::detect::detect_file_format_from_bytes(
                     &bytes,
@@ -1329,10 +1364,425 @@ mod damaged_containers {
 
     #[test]
     fn a_damaged_container_without_a_host_stream_is_not_an_office_file() {
-        let bytes = mini_chain_cycle("Other");
+        let bytes = short_minifat("Other");
         let error = crate::open_bytes(bytes).expect_err("damaged container");
         assert_eq!(error.code(), Code::UnsupportedFormat);
         assert_eq!(error.detected(), None);
         assert_eq!(error.format(), None);
+    }
+
+    /// The error and every source it wraps, joined.
+    fn error_chain(error: &crate::Error) -> String {
+        let mut text = error.to_string();
+        let mut source = std::error::Error::source(error);
+        while let Some(cause) = source {
+            text.push_str(" <- ");
+            text.push_str(&cause.to_string());
+            source = cause.source();
+        }
+        text
+    }
+
+    /// A Word document whose `\u{1}CompObj` mini stream cycles, as in the
+    /// producers that leave an all-zero MiniFAT: the document opens with
+    /// the full text, the container defect is in its tolerance report, a
+    /// no-op save is byte-identical, and a rewrite that must re-serialize
+    /// the stream is refused, typed.
+    #[test]
+    fn a_doc_with_an_unreadable_compobj_opens_and_refuses_rewrites() {
+        let pristine = std::fs::read(super::super::test_data("ole/doc/Lists.doc")).unwrap();
+        let mut bytes = pristine.clone();
+        // `\u{1}CompObj` is the 114-byte mini stream at mini sector 0.
+        let minifat_sector = u32::from_le_bytes(bytes[0x3C..0x40].try_into().unwrap()) as usize;
+        let entry = (minifat_sector + 1) * 512;
+        assert_eq!(&bytes[entry..entry + 4], &1u32.to_le_bytes());
+        bytes[entry..entry + 4].copy_from_slice(&0u32.to_le_bytes());
+
+        let file = crate::open_bytes(bytes.clone()).expect("the document opens");
+        let expected = crate::open_bytes(pristine).unwrap().text().unwrap();
+        assert_eq!(file.text().unwrap(), expected);
+        let report = file.tolerance_report().unwrap();
+        assert!(
+            report
+                .repairs()
+                .iter()
+                .any(|repair| repair.contains("broken sector chain unreadable")),
+            "{:?}",
+            report.repairs()
+        );
+        assert_eq!(file.to_bytes().unwrap(), bytes);
+        let error = file
+            .set(
+                "/metadata",
+                crate::props! { crate::Key::wire("title") => "Edited" },
+            )
+            .expect_err("the rewrite needs the unreadable stream");
+        assert_eq!(error.code(), Code::CorruptFile, "{error:?}");
+        assert!(
+            error_chain(&error).contains("CompObj"),
+            "{}",
+            error_chain(&error)
+        );
+    }
+
+    /// A Word document whose `WordDocument` stream cycles cannot be read:
+    /// the open fails, typed, naming the stream.
+    #[test]
+    fn a_doc_with_an_unreadable_word_document_fails_typed() {
+        let mut bytes = std::fs::read(super::super::test_data("ole/doc/Lists.doc")).unwrap();
+        // `WordDocument` starts at sector 0 and needs eleven sectors; link
+        // its first sector to itself.
+        let fat_sector = u32::from_le_bytes(bytes[0x4C..0x50].try_into().unwrap()) as usize;
+        let entry = (fat_sector + 1) * 512;
+        assert_eq!(&bytes[entry..entry + 4], &1u32.to_le_bytes());
+        bytes[entry..entry + 4].copy_from_slice(&0u32.to_le_bytes());
+        let error = crate::open_bytes(bytes).expect_err("the host stream is unreadable");
+        assert_eq!(error.code(), Code::CorruptFile, "{error:?}");
+        assert_eq!(error.format(), Some(FileFormat::Doc));
+        assert!(
+            error_chain(&error).contains("WordDocument"),
+            "{}",
+            error_chain(&error)
+        );
+    }
+
+    /// Turns the first FAT link of the regular stream `name` back to its own
+    /// sector, so the stream's chain cycles and the container leaves it
+    /// unreadable.
+    fn break_regular_stream(bytes: &mut [u8], name: &str) {
+        let file = litchi_cfb::OleFile::open(
+            std::io::Cursor::new(bytes.to_vec()),
+            litchi_cfb::OleFileLimits::default(),
+        )
+        .unwrap();
+        let entry = file
+            .list_directory_entries(&[])
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.name == name)
+            .unwrap();
+        assert!(
+            !entry.is_minifat && entry.size > 512,
+            "{name} needs several sectors"
+        );
+        let start = usize::try_from(entry.start_sector).unwrap();
+        let difat = 0x4C + (start / 128) * 4;
+        let fat_sector = u32::from_le_bytes(bytes[difat..difat + 4].try_into().unwrap()) as usize;
+        let link = (fat_sector + 1) * 512 + (start % 128) * 4;
+        bytes[link..link + 4].copy_from_slice(&entry.start_sector.to_le_bytes());
+    }
+
+    /// The `docProps/` parts of an OOXML package, each with its XML text.
+    fn doc_props(bytes: &[u8]) -> std::collections::BTreeMap<String, String> {
+        use std::io::Read as _;
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut parts = std::collections::BTreeMap::new();
+        for index in 0..archive.len() {
+            let mut part = archive.by_index(index).unwrap();
+            let full = part.name().unwrap().into_owned();
+            if let Some(name) = full.strip_prefix("docProps/") {
+                let name = name.to_owned();
+                let mut text = String::new();
+                part.read_to_string(&mut text).unwrap();
+                parts.insert(name, text);
+            }
+        }
+        parts
+    }
+
+    /// Whether `part` holds the element `tag` with the text `value`.
+    fn has(
+        parts: &std::collections::BTreeMap<String, String>,
+        part: &str,
+        tag: &str,
+        value: &str,
+    ) -> bool {
+        parts
+            .get(part)
+            .is_some_and(|xml| xml.contains(&format!("<{tag}>{value}</{tag}>")))
+    }
+
+    /// The `UnreadableStream` findings of a conversion report.
+    fn unreadable_stream_findings(
+        report: &litchi_convert::Report,
+    ) -> Vec<(&'static str, litchi_convert::PropertyGroup)> {
+        report
+            .findings()
+            .iter()
+            .filter_map(|finding| match finding.reason {
+                litchi_convert::Reason::UnreadableStream { stream, dropped } => {
+                    assert_eq!(finding.category, litchi_convert::Category::Metadata);
+                    assert_eq!(finding.severity, litchi_convert::Severity::Dropped);
+                    Some((stream, dropped))
+                },
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A DOC, XLS or PPT file whose only damage is one property-set stream
+    /// opens: its text reads, the container defect is reported, a metadata
+    /// query fails typed naming the stream instead of returning partial or
+    /// empty metadata, a metadata write is refused, and a no-op save keeps
+    /// the bytes. A conversion succeeds: it carries every property of the
+    /// readable stream, drops only the unreadable stream's, and records a
+    /// finding naming the stream and each property group dropped.
+    #[test]
+    fn an_unreadable_property_set_fails_the_metadata_query_and_converts_the_other_stream() {
+        use litchi_convert::PropertyGroup;
+        const SUMMARY: &str = "\u{5}SummaryInformation";
+        const DOCUMENT_SUMMARY: &str = "\u{5}DocumentSummaryInformation";
+        // Each fixture, with whether its conversion carries the custom
+        // properties and the extended `app.xml` ones: PPTX output keeps only
+        // the core properties.
+        for (fixture, format, target, custom, extended) in [
+            (
+                "microsoft-office/word/word-review-controls.doc",
+                FileFormat::Doc,
+                FileFormat::Docx,
+                true,
+                true,
+            ),
+            (
+                "govdocs1/xls/216485.xls",
+                FileFormat::Xls,
+                FileFormat::Xlsx,
+                false,
+                true,
+            ),
+            (
+                "govdocs1/ppt/123307.ppt",
+                FileFormat::Ppt,
+                FileFormat::Pptx,
+                false,
+                false,
+            ),
+        ] {
+            let pristine = std::fs::read(super::super::test_data(fixture)).unwrap();
+            let original = crate::open_bytes(pristine.clone()).unwrap();
+            let expected = original.text().unwrap();
+            let source = original.metadata().unwrap().unwrap();
+            assert!(source.author.is_some(), "{fixture}");
+            assert!(source.company.is_some(), "{fixture}");
+            let converted = original.convert_to(target).unwrap();
+            assert!(unreadable_stream_findings(&converted.report).is_empty());
+            let parts = doc_props(&converted.output);
+            let author = source.author.as_deref().unwrap();
+            let company = source.company.as_deref().unwrap();
+            assert!(has(&parts, "core.xml", "dc:creator", author), "{fixture}");
+            assert_eq!(
+                has(&parts, "app.xml", "Company", company),
+                extended,
+                "{fixture}"
+            );
+            assert_eq!(parts.contains_key("custom.xml"), custom, "{fixture}");
+
+            for name in [SUMMARY, DOCUMENT_SUMMARY] {
+                let mut bytes = pristine.clone();
+                break_regular_stream(&mut bytes, name);
+                let file = crate::open_bytes(bytes.clone()).expect("the file opens");
+                assert_eq!(file.text().unwrap(), expected, "{fixture} {name}");
+                let report = file.tolerance_report().unwrap();
+                assert!(
+                    report
+                        .repairs()
+                        .iter()
+                        .any(|repair| repair.contains("broken sector chain unreadable")),
+                    "{fixture} {name}: {:?}",
+                    report.repairs()
+                );
+
+                let error = file.metadata().expect_err("the metadata cannot be read");
+                assert_eq!(
+                    error.code(),
+                    Code::CorruptFile,
+                    "{fixture} {name}: {error:?}"
+                );
+                assert_eq!(error.format(), Some(format), "{fixture} {name}");
+                assert!(
+                    error_chain(&error).contains(&format!("{name:?}")),
+                    "{fixture} {name}: {}",
+                    error_chain(&error)
+                );
+
+                let converted = file.convert_to(target).expect("the conversion succeeds");
+                let dropped = if name == SUMMARY {
+                    vec![(name, PropertyGroup::Core)]
+                } else if custom {
+                    vec![
+                        (name, PropertyGroup::Extended),
+                        (name, PropertyGroup::Custom),
+                    ]
+                } else {
+                    vec![(name, PropertyGroup::Extended)]
+                };
+                assert_eq!(
+                    unreadable_stream_findings(&converted.report),
+                    dropped,
+                    "{fixture} {name}"
+                );
+                let parts = doc_props(&converted.output);
+                // DOC keeps `core.xml` for the category; XLSX always writes
+                // both parts; PPTX writes only `core.xml`, and has nothing to
+                // put in it without the summary properties.
+                let expected_parts: &[&str] = match (format, name == SUMMARY) {
+                    (FileFormat::Doc, true) => &["app.xml", "core.xml", "custom.xml"],
+                    (FileFormat::Ppt, true) => &[],
+                    (FileFormat::Ppt, false) => &["core.xml"],
+                    _ => &["app.xml", "core.xml"],
+                };
+                assert_eq!(
+                    parts.keys().map(String::as_str).collect::<Vec<_>>(),
+                    expected_parts,
+                    "{fixture} {name}"
+                );
+                let core = parts.get("core.xml").map_or("", String::as_str);
+                let app = parts.get("app.xml").map_or("", String::as_str);
+                if name == SUMMARY {
+                    // The summary properties are gone; the document-summary
+                    // ones, and DOC's custom properties, are carried.
+                    for tag in [
+                        "dc:title",
+                        "dc:creator",
+                        "cp:lastModifiedBy",
+                        "cp:revision",
+                        "dcterms:created",
+                        "dcterms:modified",
+                        "Template",
+                        "Pages",
+                        "Words",
+                    ] {
+                        assert!(
+                            !core.contains(&format!("<{tag}")),
+                            "{fixture} {name}: {core}"
+                        );
+                        assert!(
+                            !app.contains(&format!("<{tag}>")),
+                            "{fixture} {name}: {app}"
+                        );
+                    }
+                    assert_eq!(
+                        has(&parts, "app.xml", "Company", company),
+                        extended,
+                        "{fixture} {name}"
+                    );
+                    if let Some(manager) = &source.manager {
+                        assert!(
+                            has(&parts, "app.xml", "Manager", manager),
+                            "{fixture} {name}"
+                        );
+                    }
+                    if let Some(category) = &source.category {
+                        assert!(
+                            has(&parts, "core.xml", "cp:category", category),
+                            "{fixture} {name}"
+                        );
+                    }
+                    assert_eq!(parts.contains_key("custom.xml"), custom, "{fixture} {name}");
+                } else {
+                    // The document-summary and custom properties are gone;
+                    // the summary ones are carried.
+                    assert!(
+                        has(&parts, "core.xml", "dc:creator", author),
+                        "{fixture} {name}"
+                    );
+                    if let Some(title) = &source.title {
+                        assert!(
+                            has(&parts, "core.xml", "dc:title", title),
+                            "{fixture} {name}"
+                        );
+                    }
+                    for tag in ["Company", "Manager"] {
+                        assert!(
+                            !app.contains(&format!("<{tag}>")),
+                            "{fixture} {name}: {app}"
+                        );
+                    }
+                    assert!(!core.contains("<cp:category"), "{fixture} {name}: {core}");
+                    assert!(!parts.contains_key("custom.xml"), "{fixture} {name}");
+                }
+
+                let error = file
+                    .set(
+                        "/metadata",
+                        crate::props! { crate::Key::wire("title") => "Edited" },
+                    )
+                    .expect_err("the metadata write needs the stream");
+                assert_eq!(
+                    error.code(),
+                    Code::CorruptFile,
+                    "{fixture} {name}: {error:?}"
+                );
+                assert_eq!(file.to_bytes().unwrap(), bytes, "{fixture} {name}");
+            }
+        }
+    }
+
+    /// A PowerPoint text edit over a file with an unreadable stream reports
+    /// the corruption naming the stream, not a capability refusal.
+    #[test]
+    fn a_ppt_text_edit_with_an_unreadable_stream_reports_the_stream() {
+        let mut bytes = std::fs::read(super::super::test_data(
+            "microsoft-office/powerpoint/powerpoint-text-table.ppt",
+        ))
+        .unwrap();
+        let name = "\u{5}DocumentSummaryInformation";
+        break_regular_stream(&mut bytes, name);
+        let file = crate::open_bytes(bytes).expect("the presentation opens");
+        assert!(file.text().is_ok());
+        let error = file
+            .set(
+                "/slide[1]/shape[1]",
+                crate::props! { crate::Key::wire("text") => "Edited" },
+            )
+            .expect_err("the rewrite needs the unreadable stream");
+        assert_eq!(error.code(), Code::CorruptFile, "{error:?}");
+        assert!(
+            error_chain(&error).contains(&format!("{name:?}")),
+            "{}",
+            error_chain(&error)
+        );
+    }
+
+    /// A Word 95 document (read-only) whose `\u{5}SummaryInformation` mini
+    /// stream cycles still opens with the container defect recorded; its
+    /// text reads, its metadata query fails typed naming the stream, and an
+    /// edit stays refused.
+    #[test]
+    fn a_word95_document_with_an_unreadable_property_set_opens_read_only() {
+        let pristine =
+            std::fs::read(super::super::test_data("poi/test-data/hpsf/TestMickey.doc")).unwrap();
+        let expected = crate::open_bytes(pristine.clone()).unwrap().text().unwrap();
+        let mut bytes = pristine;
+        // `\u{5}SummaryInformation` is the 488-byte mini stream at mini
+        // sector 2; link that sector to itself.
+        let minifat_sector = u32::from_le_bytes(bytes[0x3C..0x40].try_into().unwrap()) as usize;
+        let entry = (minifat_sector + 1) * 512 + 2 * 4;
+        assert_eq!(&bytes[entry..entry + 4], &3u32.to_le_bytes());
+        bytes[entry..entry + 4].copy_from_slice(&2u32.to_le_bytes());
+        let file = crate::open_bytes(bytes.clone()).expect("the document opens read-only");
+        assert_eq!(file.text().unwrap(), expected);
+        assert!(
+            file.tolerance_report()
+                .unwrap()
+                .repairs()
+                .iter()
+                .any(|repair| repair.contains("broken sector chain unreadable"))
+        );
+        let error = file.metadata().expect_err("the metadata cannot be read");
+        assert_eq!(error.code(), Code::CorruptFile, "{error:?}");
+        assert!(
+            error_chain(&error).contains(&format!("{:?}", "\u{5}SummaryInformation")),
+            "{}",
+            error_chain(&error)
+        );
+        assert!(
+            file.set(
+                "/metadata",
+                crate::props! { crate::Key::wire("title") => "Edited" }
+            )
+            .is_err()
+        );
+        assert_eq!(file.to_bytes().unwrap(), bytes);
     }
 }
