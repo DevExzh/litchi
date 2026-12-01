@@ -29,6 +29,7 @@ pub struct Layout {
     fit_to_page: bool,
     synchronize_horizontal_scrolling: bool,
     synchronize_vertical_scrolling: bool,
+    dialog_sheet: bool,
     alternate_expression_evaluation: bool,
     alternate_formula_entry: bool,
 }
@@ -53,6 +54,7 @@ impl Default for Layout {
             fit_to_page: false,
             synchronize_horizontal_scrolling: false,
             synchronize_vertical_scrolling: false,
+            dialog_sheet: false,
             alternate_expression_evaluation: false,
             alternate_formula_entry: false,
         }
@@ -127,6 +129,13 @@ impl Layout {
     #[must_use]
     pub fn synchronize_vertical_scrolling(&self) -> bool {
         self.synchronize_vertical_scrolling
+    }
+
+    /// Whether the sheet is a dialog sheet (`WsBool.fDialog`, [MS-XLS]
+    /// 2.4.351); its cells and objects read as a worksheet's.
+    #[must_use]
+    pub fn is_dialog_sheet(&self) -> bool {
+        self.dialog_sheet
     }
     #[must_use]
     pub fn alternate_expression_evaluation(&self) -> bool {
@@ -235,12 +244,9 @@ impl Collector {
         if flags & 0x020e != 0 {
             return invalid(WSBOOL_RECORD_TYPE, "reserved flags must be zero");
         }
-        if flags & 0x0010 != 0 {
-            return invalid(
-                WSBOOL_RECORD_TYPE,
-                "dialog-sheet flag is invalid in a worksheet substream",
-            );
-        }
+        // [MS-XLS] 2.4.28: a BoundSheet8 type of 0 names a worksheet or a
+        // dialog sheet; fDialog says which.
+        self.layout.dialog_sheet = flags & 0x0010 != 0;
         self.layout.show_automatic_page_breaks = flags & 0x0001 != 0;
         self.layout.apply_styles_to_outlines = flags & 0x0020 != 0;
         self.layout.summary_rows_below = flags & 0x0040 != 0;

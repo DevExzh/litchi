@@ -973,6 +973,13 @@ pub enum WorksheetDefect {
     /// ordinal is the byte offset of the window's `Window2` in the Workbook
     /// stream; the observed value is zero.
     PaneSplit,
+    /// A `Note` record (MS-XLS 2.4.179) stored an empty author, where a
+    /// note's author has 1 to 54 characters.
+    ///
+    /// The author reads as empty, as LibreOffice reads it; an edit that
+    /// writes the note anew refuses it. The ordinal is the record's byte
+    /// offset in the Workbook stream; the observed value is the note's row.
+    NoteAuthor,
 }
 
 impl WorksheetDefect {
@@ -1008,6 +1015,7 @@ impl WorksheetDefect {
             WorksheetDefect::ViewRecordOrder => WINDOW2_RECORD,
             WorksheetDefect::TableStyle => 0x0877,
             WorksheetDefect::PaneSplit => PANE_RECORD,
+            WorksheetDefect::NoteAuthor => 0x001C,
         }
     }
 
@@ -1075,6 +1083,7 @@ impl WorksheetDefect {
             },
             WorksheetDefect::TableStyle => "a table has no List12 table style",
             WorksheetDefect::PaneSplit => "Pane splits neither axis",
+            WorksheetDefect::NoteAuthor => "Note stores an empty author",
         }
     }
 }
@@ -1219,6 +1228,14 @@ pub enum WorkbookDefect {
     /// ordinal is the record's byte offset in the Workbook stream; the
     /// observed value is the name's length in characters.
     DefinedNameText,
+    /// A `BookExt` record (MS-XLS 2.4.23) did not frame as one (its
+    /// `FrtHeader` named another record, or its size was wrong).
+    ///
+    /// The record only carries workbook option flags; it is left out, as
+    /// LibreOffice ignores it, and its bytes are kept. The ordinal is the
+    /// record's byte offset in the Workbook stream; the observed value is
+    /// zero.
+    BookExtUnreadable,
 }
 
 impl WorkbookDefect {
@@ -1240,6 +1257,7 @@ impl WorkbookDefect {
             WorkbookDefect::SheetSelection => Some(WINDOW1_RECORD),
             WorkbookDefect::PivotCacheUnreadable => None,
             WorkbookDefect::DefinedNameText => Some(0x0018),
+            WorkbookDefect::BookExtUnreadable => Some(0x0863),
         }
     }
 
@@ -1271,6 +1289,7 @@ impl WorkbookDefect {
                 "a PivotCache cannot be read or a PivotTable does not match it"
             },
             WorkbookDefect::DefinedNameText => "user-defined Lbl name is empty or contains NUL",
+            WorkbookDefect::BookExtUnreadable => "BookExt does not frame as a BookExt record",
         }
     }
 }

@@ -217,7 +217,20 @@ impl<R: Read + Seek> Reader<R> {
                             message: "workbook contains more than one BookExt record".to_string(),
                         });
                     }
-                    self.book_ext = Some(crate::book_ext::BookExt::parse(record.payload())?);
+                    // BookExt only carries workbook option flags; one that
+                    // does not frame as a BookExt is left out, as
+                    // LibreOffice ignores the record.
+                    match crate::book_ext::BookExt::parse(record.payload()) {
+                        Ok(book_ext) => self.book_ext = Some(book_ext),
+                        Err(Error::InvalidRecord { .. } | Error::InvalidLength { .. }) => {
+                            tolerance.report_mut().record(
+                                crate::leniency::WorkbookDefect::BookExtUnreadable,
+                                record_offset(record),
+                                0,
+                            );
+                        },
+                        Err(error) => return Err(error),
+                    }
                 },
                 crate::picture_compression::RECORD_TYPE => {
                     if self.picture_compression.is_some() {

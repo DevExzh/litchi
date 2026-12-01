@@ -213,6 +213,12 @@ impl CommentCollector {
             },
             RECORD_TYPE => {
                 let mut note = parse_note_record(data)?;
+                if note.author.is_empty() {
+                    // [MS-XLS] 2.4.179 gives a note a 1- to 54-character
+                    // author; an empty one reads as empty, as LibreOffice
+                    // reads it.
+                    repairs.record(WorksheetDefect::NoteAuthor, u32::from(note.row));
+                }
                 self.note_cells
                     .try_reserve(1)
                     .map_err(|_error| Error::Allocation("retaining NOTE cell identities"))?;
@@ -431,7 +437,7 @@ impl CommentCollector {
 }
 
 pub(crate) fn parse_note_record(data: &[u8]) -> Result<NoteRecord> {
-    if data.len() < 13 {
+    if data.len() < 12 {
         return invalid(format!("NOTE payload is too short: {}", data.len()));
     }
     let row = u16_at(data, 0)?;
@@ -444,7 +450,8 @@ pub(crate) fn parse_note_record(data: &[u8]) -> Result<NoteRecord> {
     // whose repair the OBJ records.
     let object_id = u16_at(data, 6)?;
     let character_count = u16_at(data, 8)? as usize;
-    if !(1..=54).contains(&character_count) {
+    // An empty author is read as stored; the collector records it.
+    if character_count > 54 {
         return invalid(format!(
             "NOTE author length must be 1..=54, got {character_count}"
         ));

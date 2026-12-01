@@ -304,6 +304,11 @@ fn parse_header_footer(data: &[u8], record_type: u16) -> Result<String> {
     if data.is_empty() {
         return Ok(String::new());
     }
+    // An empty string stored as its two-byte count alone, without the
+    // XLUnicodeString option byte; LibreOffice reads it as empty.
+    if data == [0, 0] {
+        return Ok(String::new());
+    }
     if data.len() < 3 {
         return Err(invalid(
             record_type,
