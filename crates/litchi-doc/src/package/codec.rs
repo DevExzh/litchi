@@ -1,7 +1,12 @@
 use super::model::{
-    Error, OpenOptions, Package, Reader, Result, SourceLimitKind, SourceLimits,
+    Error, OpenOptions, Package, PackageMetadata, Reader, Result, SourceLimitKind, SourceLimits,
     preflight_declared_streams,
 };
+
+/// The property-set stream names [MS-OLEPS] 2.25 gives the summary
+/// information sets.
+const SUMMARY_INFORMATION: &str = "\u{5}SummaryInformation";
+const DOCUMENT_SUMMARY_INFORMATION: &str = "\u{5}DocumentSummaryInformation";
 use crate::document::Document;
 use crate::leniency::Leniency;
 use litchi_cfb::{OleError, OleFile, OleFileLimits, SharedOleFile, SharedOleFileLimits};
@@ -579,9 +584,48 @@ impl Package {
     }
 
     /// Return the typed package metadata projected at open.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Ole`] with [`OleError::CorruptedFile`] naming the
+    /// stream when `\u{5}SummaryInformation` or
+    /// `\u{5}DocumentSummaryInformation` is in the container but cannot be
+    /// read (its sector chain is broken). Empty metadata is never returned
+    /// for such a document.
+    pub fn metadata(&self) -> Result<&litchi_core::Metadata> {
+        match self.metadata.as_ref() {
+            PackageMetadata::Read(metadata) => Ok(metadata.as_ref()),
+            PackageMetadata::Unreadable { message, .. } => {
+                Err(Error::Ole(OleError::CorruptedFile(message.clone())))
+            },
+        }
+    }
+
+    /// The properties of the summary-information streams the container can
+    /// read: [`Self::metadata`]'s when both are readable, and otherwise only
+    /// those of the stream that is not [`Self::unreadable_property_set`]
+    /// (the `\u{5}SummaryInformation` summary properties or the
+    /// `\u{5}DocumentSummaryInformation` document-summary ones). A
+    /// conversion uses this to carry what it can read.
     #[must_use]
-    pub fn metadata(&self) -> &litchi_core::Metadata {
-        self.metadata.as_ref()
+    pub fn readable_metadata(&self) -> &litchi_core::Metadata {
+        match self.metadata.as_ref() {
+            PackageMetadata::Read(metadata)
+            | PackageMetadata::Unreadable {
+                readable: metadata, ..
+            } => metadata,
+        }
+    }
+
+    /// The summary-information stream the container left unreadable, when
+    /// [`Self::metadata`] fails because of it: `"\u{5}SummaryInformation"`
+    /// or `"\u{5}DocumentSummaryInformation"`.
+    #[must_use]
+    pub fn unreadable_property_set(&self) -> Option<&'static str> {
+        match self.metadata.as_ref() {
+            PackageMetadata::Unreadable { stream, .. } => Some(stream),
+            PackageMetadata::Read(_) => None,
+        }
     }
 
     /// Source limits retained by this immutable package.
@@ -758,7 +802,37 @@ impl Package {
                 u64::try_from(source_limits.max_input_bytes()).unwrap_or(u64::MAX),
             )?,
         )?);
-        let metadata = shared.get_metadata().map(Into::into).map_err(Error::from)?;
+        // A property-set stream left unreadable by its container (its own
+        // sector chain is broken) does not stop the open: LibreOffice opens
+        // such a document, and the body never needs the stream. The metadata
+        // accessor reports the stream instead of returning empty metadata.
+        let unreadable = [SUMMARY_INFORMATION, DOCUMENT_SUMMARY_INFORMATION]
+            .into_iter()
+            .find_map(|name| {
+                shared
+                    .check_stream_readable(&[name])
+                    .err()
+                    .map(|error| (name, error))
+            });
+        let metadata = match unreadable {
+            Some((stream, OleError::CorruptedFile(message))) => PackageMetadata::Unreadable {
+                stream,
+                message,
+                readable: Box::new(
+                    shared
+                        .readable_metadata()
+                        .map(litchi_core::Metadata::from)
+                        .map_err(Error::from)?,
+                ),
+            },
+            Some((_, error)) => return Err(Error::Ole(error)),
+            None => PackageMetadata::Read(Box::new(
+                shared
+                    .get_metadata()
+                    .map(litchi_core::Metadata::from)
+                    .map_err(Error::from)?,
+            )),
+        };
         Ok(Self {
             shared,
             document,
@@ -784,13 +858,16 @@ impl Package {
         let mut ole = crate::flat::image(&bytes, source_limits)?;
         let document = Document::from_flat_image(&mut ole, kind, options)?;
         let mut package = Self::from_validated_ole(ole, document, source_limits, leniency, false)?;
-        // A flat file has no property-set streams. A format that stores
-        // document properties of its own supplies them; otherwise its title,
-        // subject, keywords and authors are its associated strings.
+        // A flat file has no property-set streams, so its metadata is read
+        // here, never deferred. A format that stores document properties of
+        // its own supplies them; otherwise its title, subject, keywords and
+        // authors are its associated strings.
         if let Some(metadata) = package.document.lowered_metadata() {
-            package.metadata = Arc::clone(metadata);
+            package.metadata = Arc::new(PackageMetadata::Read(Box::new(metadata.as_ref().clone())));
         } else if let Some(strings) = package.document.associated_strings() {
-            package.metadata = Arc::new(associated_metadata(strings));
+            package.metadata = Arc::new(PackageMetadata::Read(Box::new(associated_metadata(
+                strings,
+            ))));
         }
         let bytes = Arc::new(OwnedSource::new(bytes));
         let version = bytes.version()?;

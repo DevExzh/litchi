@@ -263,6 +263,9 @@ struct PackageInner {
     policy: RetainedPolicy,
     signed: bool,
     metadata: OnceLock<Metadata>,
+    /// A summary-information stream the container left unreadable;
+    /// [`Package::metadata`] reports it instead of empty metadata.
+    unreadable_property_set: Option<UnreadablePropertySet>,
     /// The complete tab catalog, captured on first catalog read and shared
     /// by package projections and adapters without copying its names.
     catalog: OnceLock<Arc<[crate::SheetMetadata]>>,
@@ -385,13 +388,17 @@ impl Package {
         }
         let signed = has_signature(&ole_file);
         let metadata = eager_metadata(&mut ole_file);
+        let unreadable = unreadable_property_set(
+            unreadable_stream(|path| ole_file.check_stream_readable(path)),
+            || ole_file.readable_metadata(),
+        )?;
         let reader = match RawReader::from_ole_file_or_password_required(ole_file, options) {
             Ok(Ok(reader)) => reader,
             Ok(Err(ole_file)) => return Ok(Err(ole_file)),
             Err(error) => return Err(Error::Reader(error)),
         };
         Ok(Ok(Self::from_reader_parts(
-            reader, options, metadata, signed,
+            reader, options, metadata, unreadable, signed,
         )?))
     }
 
@@ -406,8 +413,12 @@ impl Package {
         }
         let signed = has_signature(&ole_file);
         let metadata = eager_metadata(&mut ole_file);
+        let unreadable = unreadable_property_set(
+            unreadable_stream(|path| ole_file.check_stream_readable(path)),
+            || ole_file.readable_metadata(),
+        )?;
         let reader = RawReader::from_ole_file_with_options(ole_file, options)?;
-        Self::from_reader_parts(reader, options, metadata, signed)
+        Self::from_reader_parts(reader, options, metadata, unreadable, signed)
     }
 
     /// Adopt a source-backed semantic reader and the exact CFB view it came
@@ -422,6 +433,10 @@ impl Package {
         let signed = has_shared_signature(&cfb);
         let source_limits = workbook.retained_limits();
         let leniency = workbook.retained_leniency();
+        let unreadable = unreadable_property_set(
+            unreadable_stream(|path| cfb.check_stream_readable(path)),
+            || cfb.readable_metadata(),
+        )?;
         Ok(Self {
             inner: Arc::new(PackageInner {
                 state: PackageState::Source {
@@ -436,6 +451,7 @@ impl Package {
                 },
                 signed,
                 metadata: OnceLock::new(),
+                unreadable_property_set: unreadable,
                 catalog: OnceLock::new(),
                 edit_snapshot: None,
                 workbook_stream: OnceLock::new(),
@@ -465,8 +481,12 @@ impl Package {
         }
         let signed = has_signature(&ole_file);
         let metadata = eager_metadata(&mut ole_file);
+        let unreadable = unreadable_property_set(
+            unreadable_stream(|path| ole_file.check_stream_readable(path)),
+            || ole_file.readable_metadata(),
+        )?;
         let reader = RawReader::from_ole_file_with_options(ole_file, options)?;
-        Self::from_reader_parts(reader, options, metadata, signed)
+        Self::from_reader_parts(reader, options, metadata, unreadable, signed)
     }
 
     /// Open an Excel 5.0/95 workbook whose `Book` stream is `stream`.
@@ -477,6 +497,10 @@ impl Package {
     ) -> Result<Self> {
         let signed = has_signature(&ole_file);
         let metadata = eager_metadata(&mut ole_file);
+        let unreadable = unreadable_property_set(
+            unreadable_stream(|path| ole_file.check_stream_readable(path)),
+            || ole_file.readable_metadata(),
+        )?;
         let has_vba = ole_file.exists(&["_VBA_PROJECT_CUR"]);
         let mut lowered = crate::legacy::lower_biff5(
             &stream,
@@ -484,6 +508,12 @@ impl Package {
             has_vba,
         )?;
         drop(stream);
+        // Container repairs come first, as for a BIFF8 workbook: the
+        // compound-file reader applied them before any record was read.
+        let mut report = ToleranceReport::default();
+        report.append_container(ole_file.tolerance_report());
+        report.absorb(std::mem::take(&mut lowered.report));
+        lowered.report = report;
         lowered
             .report
             .append_property_sets(|path| ole_file.property_set_stream(path));
@@ -493,6 +523,7 @@ impl Package {
             bytes,
             lowered,
             metadata,
+            unreadable,
             signed,
             options,
         )
@@ -509,6 +540,7 @@ impl Package {
             bytes,
             lowered,
             Metadata::default(),
+            None,
             false,
             options,
         )
@@ -521,6 +553,7 @@ impl Package {
         bytes: Vec<u8>,
         lowered: crate::legacy::Lowered,
         metadata: Metadata,
+        unreadable: Option<UnreadablePropertySet>,
         signed: bool,
         options: OpenOptions<'_>,
     ) -> Result<Self> {
@@ -581,6 +614,7 @@ impl Package {
                 },
                 signed,
                 metadata: metadata_cache,
+                unreadable_property_set: unreadable,
                 catalog: OnceLock::new(),
                 edit_snapshot: None,
                 workbook_stream: OnceLock::new(),
@@ -629,6 +663,7 @@ impl Package {
         reader: RawReader,
         options: OpenOptions<'_>,
         metadata: Metadata,
+        unreadable: Option<UnreadablePropertySet>,
         signed: bool,
     ) -> Result<Self> {
         let encryption = reader.encryption();
@@ -647,6 +682,7 @@ impl Package {
                 },
                 signed,
                 metadata: metadata_cache,
+                unreadable_property_set: unreadable,
                 catalog: OnceLock::new(),
                 edit_snapshot: None,
                 workbook_stream: OnceLock::new(),
@@ -734,7 +770,21 @@ impl Package {
     /// reader's property-set repair ordering. Source-backed metadata is read
     /// on first use and retained only after both source-version fences pass;
     /// absent or malformed property sets are an empty metadata projection.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Cfb`] with [`OleError::CorruptedFile`] naming the
+    /// stream when the container left `\u{5}SummaryInformation` or
+    /// `\u{5}DocumentSummaryInformation` unreadable (its own sector chain is
+    /// broken), instead of empty metadata; see
+    /// [`Self::unreadable_property_set`]. A source-backed package also
+    /// returns its source or source-change error.
     pub fn metadata(&self) -> Result<Metadata> {
+        if let Some(unreadable) = &self.inner.unreadable_property_set {
+            return Err(Error::Cfb(OleError::CorruptedFile(
+                unreadable.message.clone(),
+            )));
+        }
         match &self.inner.state {
             PackageState::Eager { .. } => {
                 Ok(self.inner.metadata.get().cloned().unwrap_or_default())
@@ -769,6 +819,34 @@ impl Package {
                 })();
                 finish_source_fence(&self.inner, result)
             },
+        }
+    }
+
+    /// The summary-information stream the container left unreadable, when
+    /// [`Self::metadata`] fails because of it: `"\u{5}SummaryInformation"`
+    /// or `"\u{5}DocumentSummaryInformation"`.
+    #[must_use]
+    pub fn unreadable_property_set(&self) -> Option<&'static str> {
+        self.inner
+            .unreadable_property_set
+            .as_ref()
+            .map(|unreadable| unreadable.stream)
+    }
+
+    /// The properties of the summary-information streams the container can
+    /// read: [`Self::metadata`]'s when both are readable, and otherwise only
+    /// those of the stream that is not [`Self::unreadable_property_set`]
+    /// (the `\u{5}SummaryInformation` summary properties or the
+    /// `\u{5}DocumentSummaryInformation` document-summary ones). A
+    /// conversion uses this to carry what it can read.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::metadata`] when both streams are readable.
+    pub fn readable_metadata(&self) -> Result<Metadata> {
+        match &self.inner.unreadable_property_set {
+            Some(unreadable) => Ok(unreadable.readable.clone()),
+            None => self.metadata(),
         }
     }
 
@@ -1825,6 +1903,64 @@ fn intersect_cfb_limits(
         .map_err(Error::Cfb)?
         .with_max_allocation_table_bytes(allocation)
         .map_err(Error::Cfb)
+}
+
+/// The property-set stream names [MS-OLEPS] 2.25 gives the summary
+/// information sets.
+const PROPERTY_SET_STREAMS: [&str; 2] =
+    ["\u{5}SummaryInformation", "\u{5}DocumentSummaryInformation"];
+
+/// A summary-information stream whose own sector chain the container found
+/// broken: the open goes on, as LibreOffice's does, because the workbook
+/// never needs the stream.
+#[derive(Clone, Debug)]
+struct UnreadablePropertySet {
+    stream: &'static str,
+    /// The container error's message, which names the stream.
+    message: String,
+    /// The other stream's properties; see [`Package::readable_metadata`].
+    readable: Metadata,
+}
+
+/// The first summary-information stream `check` refuses, with the message
+/// of the container error.
+fn unreadable_stream(
+    check: impl Fn(&[&str]) -> std::result::Result<(), OleError>,
+) -> Option<(&'static str, String)> {
+    PROPERTY_SET_STREAMS.into_iter().find_map(|stream| {
+        check(&[stream]).err().map(|error| {
+            let message = match error {
+                OleError::CorruptedFile(message) => message,
+                error => error.to_string(),
+            };
+            (stream, message)
+        })
+    })
+}
+
+/// Completes an unreadable stream with the properties `readable` projects
+/// from the other one. A property set that is not readable as one projects
+/// no properties, as for [`Package::metadata`].
+fn unreadable_property_set(
+    unreadable: Option<(&'static str, String)>,
+    readable: impl FnOnce() -> std::result::Result<
+        litchi_ole_common::property_set::Metadata,
+        litchi_ole_common::Error,
+    >,
+) -> Result<Option<UnreadablePropertySet>> {
+    let Some((stream, message)) = unreadable else {
+        return Ok(None);
+    };
+    let readable = match readable() {
+        Ok(metadata) => Metadata::from(metadata),
+        Err(error) if metadata_error_is_soft(&error) => Metadata::default(),
+        Err(error) => return Err(Error::Object(error)),
+    };
+    Ok(Some(UnreadablePropertySet {
+        stream,
+        message,
+        readable,
+    }))
 }
 
 fn eager_metadata(ole_file: &mut OleFile<Cursor<Vec<u8>>>) -> Metadata {

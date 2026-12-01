@@ -90,8 +90,8 @@ fn a_meeting_notice_with_running_heads_divisions_and_a_summary() {
             .any(|story| story.text().contains("ISO/IEC JTC1/SC18/WG8 N866"))
     );
     assert_eq!(document.sections().len(), 2);
-    assert_eq!(package.metadata().title.as_deref(), Some("622agd"));
-    assert_eq!(package.metadata().author.as_deref(), Some("JDM"));
+    assert_eq!(package.metadata().unwrap().title.as_deref(), Some("622agd"));
+    assert_eq!(package.metadata().unwrap().author.as_deref(), Some("JDM"));
     assert!(write_defects(&package).contains(&Defect::Omitted(Omission::StyleSheet)));
 }
 

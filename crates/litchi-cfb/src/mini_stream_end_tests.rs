@@ -996,9 +996,31 @@ fn every_stream_of_an_admitted_faulted_file_reads_through_every_reader() {
                 continue;
             };
             admitted += 1;
+            let unreadable: Vec<u32> = file
+                .unreadable_streams
+                .iter()
+                .map(|stream| stream.sid)
+                .collect();
+            let shared_file = shared(&bytes).unwrap();
             let mut contents = Vec::new();
             for path in file.list_streams() {
                 let refs: Vec<&str> = path.iter().map(String::as_str).collect();
+                let sid = file.find_entry(&refs).unwrap().sid;
+                if unreadable.contains(&sid) {
+                    // A stream whose own chain the open found broken is
+                    // recorded and refused, typed, by every reader.
+                    for result in [
+                        file.open_stream(&refs).map(drop),
+                        shared_file.open_stream(&refs).map(drop),
+                        shared_file.read_stream_range(&refs, 0, &mut []),
+                    ] {
+                        assert!(
+                            matches!(&result, Err(OleError::CorruptedFile(message)) if message.contains("cannot be read")),
+                            "{label}: {path:?}: {result:?}"
+                        );
+                    }
+                    continue;
+                }
                 let data = file.open_stream(&refs).unwrap_or_else(|error| {
                     panic!("{label}: {path:?} is admitted by the open but not read: {error}")
                 });

@@ -57,7 +57,9 @@ struct DocState {
     /// Whether the file is a Word-family file stored without a compound
     /// file ([`litchi_doc::Package::is_flat_file`]).
     flat_file: bool,
-    metadata: Metadata,
+    /// The property-set metadata read at open, or the native error's text
+    /// when a property-set stream cannot be read; see [`Doc::metadata`].
+    metadata: std::result::Result<Metadata, String>,
     source: DocSource,
     /// The DOCX-style identifier of each style slot, derived on first use.
     style_ids: std::sync::OnceLock<Box<[Box<str>]>>,
@@ -139,7 +141,10 @@ impl Doc {
         Self(Opened::new(DocState {
             reader: package.document(),
             flat_file: package.is_flat_file(),
-            metadata: package.metadata().clone(),
+            metadata: package.metadata().cloned().map_err(|error| match error {
+                litchi_doc::Error::Ole(litchi_cfb::OleError::CorruptedFile(message)) => message,
+                other => other.to_string(),
+            }),
             style_ids: std::sync::OnceLock::new(),
             source: if retain_source {
                 DocSource::Retained(package)
@@ -334,10 +339,18 @@ impl Doc {
     ///
     /// # Errors
     ///
-    /// Returns a source error if the retained input changed after opening.
+    /// Returns a source error if the retained input changed after opening,
+    /// and a [`Code::CorruptFile`](crate::Code::CorruptFile) error naming the
+    /// stream when a property-set stream is in the container but its sector
+    /// chain is broken; empty metadata is never returned for it.
     pub fn metadata(&self) -> Result<Option<Metadata>> {
         self.check_source()?;
-        let metadata = self.0.metadata.clone();
+        let metadata = self.0.metadata.clone().map_err(|message| {
+            crate::Error::from(litchi_doc::Error::Ole(litchi_cfb::OleError::CorruptedFile(
+                message,
+            )))
+            .with_format(FileFormat::Doc)
+        })?;
         self.check_source()?;
         Ok(Some(metadata))
     }

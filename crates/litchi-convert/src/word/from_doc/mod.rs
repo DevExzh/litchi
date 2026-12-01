@@ -24,8 +24,20 @@ use crate::word::model::{
 pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -> Result<Document> {
     let document = package.document();
     let mut reader = Reader::new(&document, recorder);
-    reader.model.metadata = package.metadata().clone();
-    if let Ok(snapshot) = package.property_sets()
+    // An unreadable property-set stream costs only the properties it
+    // supplies: the other stream's are carried.
+    let unreadable = package.unreadable_property_set();
+    if let Some(stream) = unreadable {
+        reader.recorder.unreadable_property_set(stream, true)?;
+        reader.model.metadata = package.readable_metadata().clone();
+    } else {
+        reader.model.metadata = package
+            .metadata()
+            .map_err(|error| Error::read(FileFormat::Doc, error))?
+            .clone();
+    }
+    if unreadable != Some("\u{5}DocumentSummaryInformation")
+        && let Ok(snapshot) = package.property_sets()
         && let Ok(Some(section)) = snapshot.user_defined_properties()
     {
         let mut custom = litchi_ooxml_common::custom::Props::new();

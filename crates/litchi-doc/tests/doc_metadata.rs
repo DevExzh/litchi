@@ -55,7 +55,7 @@ fn root_clsid(bytes: &[u8]) -> String {
 }
 
 fn assert_metadata(package: &Package) {
-    let read = package.metadata();
+    let read = package.metadata().unwrap();
     let expected = metadata();
     assert_eq!(read.title, expected.title);
     assert_eq!(read.author, expected.author);
@@ -190,7 +190,7 @@ fn cryptoapi_encryption_with_metadata_is_refused() {
     )
     .unwrap();
     assert_eq!(
-        reopened.metadata().title.as_deref(),
+        reopened.metadata().unwrap().title.as_deref(),
         Some("Quarterly report")
     );
 
@@ -206,7 +206,7 @@ fn cryptoapi_encryption_with_metadata_is_refused() {
 fn metadata_transaction_creates_missing_streams_and_keeps_the_clsid() {
     let package = fresh().build().unwrap();
     let source = package.to_bytes().unwrap();
-    assert!(package.metadata().title.is_none());
+    assert!(package.metadata().unwrap().title.is_none());
 
     // An exact no-op commits the same package.
     let commit = package.edit_metadata().unwrap().commit().unwrap();
@@ -272,8 +272,11 @@ fn metadata_transaction_creates_missing_streams_and_keeps_the_clsid() {
             .unwrap()
     );
     let removed = edit.commit().unwrap().into_package();
-    assert!(removed.metadata().title.is_none());
-    assert_eq!(removed.metadata().author.as_deref(), Some("Ada Lovelace"));
+    assert!(removed.metadata().unwrap().title.is_none());
+    assert_eq!(
+        removed.metadata().unwrap().author.as_deref(),
+        Some("Ada Lovelace")
+    );
 }
 
 #[test]
@@ -323,8 +326,14 @@ fn word_documents_keep_their_other_streams() {
     })
     .unwrap();
     let edited = edit.commit().unwrap().into_package();
-    assert_eq!(edited.metadata().title.as_deref(), Some("Retitled"));
-    assert_eq!(edited.metadata().author, package.metadata().author);
+    assert_eq!(
+        edited.metadata().unwrap().title.as_deref(),
+        Some("Retitled")
+    );
+    assert_eq!(
+        edited.metadata().unwrap().author,
+        package.metadata().unwrap().author
+    );
     assert_eq!(
         edited.document().text().unwrap(),
         package.document().text().unwrap()
@@ -332,4 +341,44 @@ fn word_documents_keep_their_other_streams() {
     let bytes = edited.to_bytes().unwrap();
     assert_eq!(stream_names(&bytes).len(), stream_names(&source).len());
     assert_eq!(root_clsid(&bytes), root_clsid(&source));
+}
+
+/// A document whose `\u{5}DocumentSummaryInformation` sector chain cycles
+/// opens and keeps its body, but its metadata fails typed, naming the
+/// stream, instead of reading as empty.
+#[test]
+fn an_unreadable_property_set_fails_the_metadata_accessor_not_the_open() {
+    let mut bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/ole/doc/Lists.doc"),
+    )
+    .unwrap();
+    let pristine = Package::from_bytes(&bytes).unwrap();
+    // The stream starts at sector 40 and needs eight sectors; its first FAT
+    // link (in the only FAT sector) is turned back to itself.
+    let fat_sector = u32::from_le_bytes(bytes[0x4C..0x50].try_into().unwrap()) as usize;
+    let link = (fat_sector + 1) * 512 + 40 * 4;
+    bytes[link..link + 4].copy_from_slice(&40u32.to_le_bytes());
+    let package = Package::from_bytes(&bytes).expect("the body is intact");
+    assert_eq!(
+        package.document().text().unwrap(),
+        pristine.document().text().unwrap()
+    );
+    let error = package
+        .metadata()
+        .expect_err("the property set is unreadable");
+    assert!(
+        error.to_string().contains("DocumentSummaryInformation"),
+        "{error}"
+    );
+    assert_eq!(
+        package.unreadable_property_set(),
+        Some("\u{5}DocumentSummaryInformation")
+    );
+    assert_eq!(pristine.unreadable_property_set(), None);
+    // The summary properties stay readable for a conversion.
+    let source = pristine.metadata().unwrap();
+    assert_eq!(pristine.readable_metadata(), source);
+    assert!(source.author.is_some());
+    assert_eq!(package.readable_metadata().author, source.author);
+    assert_eq!(package.readable_metadata().company, None);
 }

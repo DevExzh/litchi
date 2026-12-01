@@ -393,6 +393,13 @@ impl Package {
     }
 
     /// Return the standard OLE metadata projected into the core API.
+    ///
+    /// # Errors
+    ///
+    /// Returns the container error naming the stream when
+    /// `\u{5}SummaryInformation` or `\u{5}DocumentSummaryInformation` is
+    /// unreadable (see [`Self::unreadable_property_set`]), a property-set
+    /// read error, or a source-change error.
     pub fn metadata(&self) -> Result<Metadata> {
         let expected = self.inner.shared.source_version()?;
         let metadata =
@@ -400,6 +407,37 @@ impl Package {
                 .map(Metadata::from)?;
         ensure_source_version(&self.inner.shared, expected)?;
         Ok(metadata)
+    }
+
+    /// The properties of the summary-information streams the container can
+    /// read: [`Self::metadata`]'s when both are readable, and otherwise only
+    /// those of the stream that is not [`Self::unreadable_property_set`]
+    /// (the `\u{5}SummaryInformation` summary properties or the
+    /// `\u{5}DocumentSummaryInformation` document-summary ones). A
+    /// conversion uses this to carry what it can read.
+    ///
+    /// # Errors
+    ///
+    /// Returns a property-set read error or a source-change error.
+    pub fn readable_metadata(&self) -> Result<Metadata> {
+        let expected = self.inner.shared.source_version()?;
+        let metadata = <SharedOleFile as SharedPropertySetReader>::readable_metadata(
+            self.inner.shared.as_ref(),
+        )
+        .map(Metadata::from)?;
+        ensure_source_version(&self.inner.shared, expected)?;
+        Ok(metadata)
+    }
+
+    /// The summary-information stream the container left unreadable (its
+    /// own sector chain is broken), which makes [`Self::metadata`] fail
+    /// naming it: `"\u{5}SummaryInformation"` or
+    /// `"\u{5}DocumentSummaryInformation"`.
+    #[must_use]
+    pub fn unreadable_property_set(&self) -> Option<&'static str> {
+        crate::leniency::PROPERTY_SET_STREAMS
+            .into_iter()
+            .find(|stream| self.inner.shared.check_stream_readable(&[stream]).is_err())
     }
 
     /// Return the finite source policy retained by this package.
