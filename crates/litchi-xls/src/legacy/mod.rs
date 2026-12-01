@@ -158,6 +158,7 @@ pub(crate) enum Class {
     UnlistedSubstream,
     SheetName,
     NoVisibleSheet,
+    HiddenTab,
     VbaProject,
 }
 
@@ -198,6 +199,7 @@ impl Class {
             Self::UnlistedSubstream => Defect::UnlistedSubstream,
             Self::SheetName => Defect::SheetName,
             Self::NoVisibleSheet => Defect::NoVisibleSheet,
+            Self::HiddenTab => Defect::HiddenTab,
             Self::VbaProject => Defect::VbaProject,
             Self::UsedAttributeFlags => return None,
         })
@@ -240,6 +242,7 @@ impl Class {
             | Self::UnlistedSubstream
             | Self::SheetName
             | Self::NoVisibleSheet
+            | Self::HiddenTab
             | Self::VbaProject => return None,
         })
     }
