@@ -201,9 +201,13 @@ impl Document {
         // Parse footnotes and endnotes tables
         let footnotes_table = FootnotesTable::parse(&fib, &table_stream).ok();
         let endnotes_table = EndnotesTable::parse(&fib, &table_stream).ok();
-        let comments_table = auxiliary_recorded(
+        let mut comments_table = auxiliary_recorded(
             CommentsTable::parse_recording(&fib, &table_stream),
             AuxiliaryTableDefect::Comments,
+            &mut tolerance,
+        );
+        comments_table.skip_leading_story_fields(
+            |start, end| text_extractor.text_at_range(start, end),
             &mut tolerance,
         );
         let annotation_bookmarks_source = capture_optional_table_range(

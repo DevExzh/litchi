@@ -615,6 +615,15 @@ pub enum CommentDefect {
     /// Such a tag cannot name an annotation bookmark, so the comment is read
     /// as a point comment with no commented range, as if the tag were -1.
     BookmarkTag,
+    /// The comment story began with one or more fields that have no result
+    /// (a `PAGE` field Word writes) ahead of its annotation mark. The story
+    /// is read from that mark, so the fields, which show no text, are not
+    /// part of the comment.
+    ///
+    /// MS-DOC 2.8.8 (`PlcfandTxt`) requires a comment story to begin with
+    /// its annotation mark, a writer constraint; LibreOffice reads the
+    /// comment of such a story.
+    LeadingField,
 }
 
 impl CommentDefect {
@@ -628,6 +637,9 @@ impl CommentDefect {
             },
             Self::BookmarkTag => {
                 "read the comment as a point comment; the tag below -1 names no bookmark"
+            },
+            Self::LeadingField => {
+                "read the comment story from its annotation mark, after leading fields without a result"
             },
         }
     }
