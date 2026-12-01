@@ -764,7 +764,8 @@ impl Record {
     ///
     /// # Errors
     ///
-    /// Never fails: every text atom payload decodes (see [`Self::text`]).
+    /// Never fails: every `TextCharsAtom`, `TextBytesAtom` and `CString`
+    /// payload decodes, unpaired surrogates as U+FFFD.
     /// The `Result` return type is kept so future parse failures can surface
     /// without breaking the public API.
     pub fn extract_text(&self) -> Result<String> {
