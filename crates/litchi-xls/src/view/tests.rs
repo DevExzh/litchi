@@ -5,6 +5,7 @@ use super::{
     PANE_RECORD_TYPE, PaneType, SCL_RECORD_TYPE, SELECTION_RECORD_TYPE, WINDOW2_RECORD_TYPE,
 };
 use crate::error::Error;
+use crate::leniency::WorksheetDefect;
 
 fn window2(flags: u16) -> [u8; 18] {
     let mut data = [0u8; 18];
@@ -80,6 +81,17 @@ fn rejects_malformed_and_out_of_order_view_records() {
         .feed_record(WINDOW2_RECORD_TYPE, &window2(0x002e))
         .unwrap();
     collector.feed_record(PANE_RECORD_TYPE, &pane()).unwrap();
+    // A Scl after the Pane is read where it stands and recorded.
+    collector
+        .feed_record(SCL_RECORD_TYPE, &[1, 0, 1, 0])
+        .unwrap();
+    assert_eq!(
+        collector
+            .take_defects()
+            .filter(|found| found.defect == WorksheetDefect::ViewRecordOrder)
+            .count(),
+        1
+    );
     assert!(
         collector
             .feed_record(SCL_RECORD_TYPE, &[1, 0, 1, 0])
@@ -222,12 +234,11 @@ fn rejects_cross_record_view_inconsistencies() {
 fn window_production_order_accepts_and_rejects_the_same_sequences() {
     const PLV_RECORD_TYPE: u16 = 0x088b;
     const OTHER: u16 = 0x01aa;
-    const PLV_ORDER: &str =
-        "Invalid record 0x088B: record is out of order in the WINDOW production";
-    const SCL_ORDER: &str =
-        "Invalid record 0x00A0: record is out of order in the WINDOW production";
-    const PANE_ORDER: &str =
-        "Invalid record 0x0041: record is out of order in the WINDOW production";
+    // A misplaced PLV, Scl or Pane is read where it stands; a repeated Scl
+    // or Pane is refused.
+    const SCL_REPEATED: &str = "Invalid record 0x00A0: record is repeated in the WINDOW production";
+    const PANE_REPEATED: &str =
+        "Invalid record 0x0041: record is repeated in the WINDOW production";
     let payload = |record_type: u16| -> Vec<u8> {
         match record_type {
             WINDOW2_RECORD_TYPE => window2(0x07be).to_vec(),
@@ -250,22 +261,18 @@ fn window_production_order_accepts_and_rejects_the_same_sequences() {
         (&[W, L, Z, P, S], &["ok"; 5], 1),
         (&[W, L, P, S, S], &["ok"; 5], 1),
         (&[W, Z, S], &["ok"; 3], 1),
-        (&[W, L, L, L], &["ok", "ok", PLV_ORDER, PLV_ORDER], 1),
-        (&[W, Z, L], &["ok", "ok", PLV_ORDER], 1),
-        (&[W, P, L], &["ok", "ok", PLV_ORDER], 1),
-        (&[W, S, L], &["ok", "ok", PLV_ORDER], 1),
-        (&[W, Z, Z], &["ok", "ok", SCL_ORDER], 1),
-        (&[W, P, Z], &["ok", "ok", SCL_ORDER], 1),
-        (&[W, S, Z], &["ok", "ok", SCL_ORDER], 1),
-        (&[W, P, P], &["ok", "ok", PANE_ORDER], 1),
-        (&[W, S, P], &["ok", "ok", PANE_ORDER], 1),
+        (&[W, L, L, L], &["ok"; 4], 1),
+        (&[W, Z, L], &["ok"; 3], 1),
+        (&[W, P, L], &["ok"; 3], 1),
+        (&[W, S, L], &["ok"; 3], 1),
+        (&[W, Z, Z], &["ok", "ok", SCL_REPEATED], 1),
+        (&[W, P, Z], &["ok"; 3], 1),
+        (&[W, S, Z], &["ok"; 3], 1),
+        (&[W, P, P], &["ok", "ok", PANE_REPEATED], 1),
+        (&[W, S, P], &["ok"; 3], 1),
         (&[W, L, OTHER, L, Z, P], &["ok"; 6], 1),
         (&[W, L, W, L, Z, W, Z, P], &["ok"; 8], 3),
-        (
-            &[W, L, L, Z, P, S],
-            &["ok", "ok", PLV_ORDER, "ok", "ok", "ok"],
-            1,
-        ),
+        (&[W, L, L, Z, P, S], &["ok"; 6], 1),
     ];
     for (records, expected, views) in cases {
         let mut collector = ViewCollector::new();

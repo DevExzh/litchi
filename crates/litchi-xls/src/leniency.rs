@@ -928,6 +928,15 @@ pub enum WorksheetDefect {
     /// (of the worksheet's `BOF` when the last view is incomplete); the
     /// observed value is its record type, or zero.
     PivotTableUnreadable,
+    /// A `PLV`, `Scl` or `Pane` record stood after a record MS-XLS
+    /// 2.1.7.20.4 orders it before in a sheet's window.
+    ///
+    /// It still describes that window and is read where it stands, as Excel
+    /// and LibreOffice read it; a `PLV` carries nothing this reader keeps. A
+    /// repeated `Scl` or `Pane` stays refused. The ordinal is the record's
+    /// byte offset in the Workbook stream; the observed value is its record
+    /// type.
+    ViewRecordOrder,
 }
 
 impl WorksheetDefect {
@@ -960,6 +969,7 @@ impl WorksheetDefect {
             WorksheetDefect::FormulaAttribute => 0x0221,
             WorksheetDefect::OutlineLevel => GUTS_RECORD,
             WorksheetDefect::PivotTableUnreadable => 0x00B0,
+            WorksheetDefect::ViewRecordOrder => WINDOW2_RECORD,
         }
     }
 
@@ -1021,6 +1031,9 @@ impl WorksheetDefect {
             WorksheetDefect::OutlineLevel => "Guts stores an outline level of one",
             WorksheetDefect::PivotTableUnreadable => {
                 "a worksheet's PivotTable views cannot be read"
+            },
+            WorksheetDefect::ViewRecordOrder => {
+                "PLV, Scl or Pane is out of order in a sheet window"
             },
         }
     }
