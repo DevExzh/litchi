@@ -980,6 +980,34 @@ pub enum WorksheetDefect {
     /// writes the note anew refuses it. The ordinal is the record's byte
     /// offset in the Workbook stream; the observed value is the note's row.
     NoteAuthor,
+    /// A worksheet `Protect` record (MS-XLS 2.4.207) held bytes after its
+    /// two-byte Boolean.
+    ///
+    /// The Boolean is read and the rest ignored, as LibreOffice ignores
+    /// it. The ordinal is the record's byte offset in the Workbook stream;
+    /// the observed value is the payload length.
+    ProtectLength,
+    /// A `Header` record (MS-XLS 2.4.136) stored an empty string as its
+    /// two-byte count alone, without the `XLUnicodeString` option byte.
+    ///
+    /// The header reads as empty, as LibreOffice reads it. The ordinal is
+    /// the record's byte offset in the Workbook stream; the observed value is
+    /// zero.
+    HeaderEmptyString,
+    /// A `Footer` record (MS-XLS 2.4.124) stored an empty string as its
+    /// two-byte count alone, without the `XLUnicodeString` option byte.
+    ///
+    /// The footer reads as empty, as LibreOffice reads it. The ordinal is
+    /// the record's byte offset in the Workbook stream; the observed value is
+    /// zero.
+    FooterEmptyString,
+    /// An `HLink` record (MS-XLS 2.4.140) had neither a moniker nor a
+    /// location, so it names no target.
+    ///
+    /// The hyperlink, and an `HLinkTooltip` after it, are left out, as
+    /// LibreOffice inserts no link for it. The ordinal is the record's byte
+    /// offset in the Workbook stream; the observed value is its flags.
+    HyperlinkTarget,
 }
 
 impl WorksheetDefect {
@@ -1016,6 +1044,10 @@ impl WorksheetDefect {
             WorksheetDefect::TableStyle => 0x0877,
             WorksheetDefect::PaneSplit => PANE_RECORD,
             WorksheetDefect::NoteAuthor => 0x001C,
+            WorksheetDefect::ProtectLength => PROTECT_RECORD,
+            WorksheetDefect::HeaderEmptyString => 0x0014,
+            WorksheetDefect::FooterEmptyString => 0x0015,
+            WorksheetDefect::HyperlinkTarget => HLINK_RECORD,
         }
     }
 
@@ -1084,6 +1116,14 @@ impl WorksheetDefect {
             WorksheetDefect::TableStyle => "a table has no List12 table style",
             WorksheetDefect::PaneSplit => "Pane splits neither axis",
             WorksheetDefect::NoteAuthor => "Note stores an empty author",
+            WorksheetDefect::ProtectLength => "Protect record holds bytes after its Boolean",
+            WorksheetDefect::HeaderEmptyString => {
+                "Header stores an empty string as its count alone"
+            },
+            WorksheetDefect::FooterEmptyString => {
+                "Footer stores an empty string as its count alone"
+            },
+            WorksheetDefect::HyperlinkTarget => "HLink names neither a moniker nor a location",
         }
     }
 }

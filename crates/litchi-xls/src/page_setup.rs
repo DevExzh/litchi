@@ -300,13 +300,28 @@ impl PageSetup {
     }
 }
 
-fn parse_header_footer(data: &[u8], record_type: u16) -> Result<String> {
-    if data.is_empty() {
+/// Read a `Header` or `Footer` string, taking an empty string stored as its
+/// two-byte count alone, without the XLUnicodeString option byte, as empty,
+/// as LibreOffice reads it.
+fn header_footer_text(
+    data: &[u8],
+    record_type: u16,
+    repairs: &mut RecordRepairs<'_>,
+) -> Result<String> {
+    if data == [0, 0] {
+        let defect = if record_type == FOOTER_RECORD_TYPE {
+            WorksheetDefect::FooterEmptyString
+        } else {
+            WorksheetDefect::HeaderEmptyString
+        };
+        repairs.record(defect, 0);
         return Ok(String::new());
     }
-    // An empty string stored as its two-byte count alone, without the
-    // XLUnicodeString option byte; LibreOffice reads it as empty.
-    if data == [0, 0] {
+    parse_header_footer(data, record_type)
+}
+
+fn parse_header_footer(data: &[u8], record_type: u16) -> Result<String> {
+    if data.is_empty() {
         return Ok(String::new());
     }
     if data.len() < 3 {
@@ -998,13 +1013,13 @@ impl PageSetupCollector {
                 if self.page.header.is_some() {
                     return Err(Self::duplicate(record_type));
                 }
-                self.page.header = Some(parse_header_footer(data, record_type)?);
+                self.page.header = Some(header_footer_text(data, record_type, repairs)?);
             },
             FOOTER_RECORD_TYPE => {
                 if self.page.footer.is_some() {
                     return Err(Self::duplicate(record_type));
                 }
-                self.page.footer = Some(parse_header_footer(data, record_type)?);
+                self.page.footer = Some(header_footer_text(data, record_type, repairs)?);
             },
             HCENTER_RECORD_TYPE => {
                 if self.page.horizontally_centered.is_some() {
@@ -1199,6 +1214,7 @@ mod tests {
     #[test]
     fn rejects_malformed_and_duplicate_page_records() {
         assert!(parse_header_footer(&[1, 0], HEADER_RECORD_TYPE).is_err());
+        assert!(parse_header_footer(&[0, 0], HEADER_RECORD_TYPE).is_err());
         assert!(parse_bool(&[2, 0], HCENTER_RECORD_TYPE).is_err());
         assert!(parse_margin(&f64::NAN.to_le_bytes(), LEFT_MARGIN_RECORD_TYPE).is_err());
         assert!(
@@ -1291,6 +1307,25 @@ mod tests {
             (entry.defect(), entry.ordinal(), entry.observed()),
             (Defect::Worksheet(WorksheetDefect::PaperSize), 40, 200)
         );
+    }
+
+    #[test]
+    fn a_count_only_empty_header_or_footer_reads_as_empty() {
+        let mut collector = PageSetupCollector::new();
+        let mut report = ToleranceReport::default();
+        for record_type in [HEADER_RECORD_TYPE, FOOTER_RECORD_TYPE] {
+            collector
+                .feed_record(
+                    record_type,
+                    &[0, 0],
+                    &mut RecordRepairs::new(&mut report, 0),
+                )
+                .unwrap();
+        }
+        let page = collector.finish().unwrap().unwrap();
+        assert_eq!((page.header(), page.footer()), ("", ""));
+        assert_eq!(report.count(WorksheetDefect::HeaderEmptyString), 1);
+        assert_eq!(report.count(WorksheetDefect::FooterEmptyString), 1);
     }
 
     #[test]
