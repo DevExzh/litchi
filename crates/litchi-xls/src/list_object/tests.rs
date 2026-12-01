@@ -649,11 +649,11 @@ fn feat11_family_contiguity_accepts_and_rejects_the_same_sequences() {
         ),
         (
             "HFOL",
-            "3L: Invalid record 0x0877: noncontiguous list FEAT11 family; 3L: Invalid record 0x0877: noncontiguous list FEAT11 family; 3L: Invalid record 0x0877: noncontiguous list FEAT11 family; finish: Invalid record 0x0877: missing table style",
+            "3L: Invalid record 0x0877: noncontiguous list FEAT11 family; 3L: Invalid record 0x0877: noncontiguous list FEAT11 family; 3L: Invalid record 0x0877: noncontiguous list FEAT11 family; tables 1",
         ),
         (
             "HFfL",
-            "3L: Invalid record 0x0877: noncontiguous list FEAT11 family; 3L: Invalid record 0x0877: noncontiguous list FEAT11 family; 3L: Invalid record 0x0877: noncontiguous list FEAT11 family; finish: Invalid record 0x0877: missing table style",
+            "3L: Invalid record 0x0877: noncontiguous list FEAT11 family; 3L: Invalid record 0x0877: noncontiguous list FEAT11 family; 3L: Invalid record 0x0877: noncontiguous list FEAT11 family; tables 1",
         ),
         (
             "HFLOHFL",

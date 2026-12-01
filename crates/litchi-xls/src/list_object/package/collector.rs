@@ -64,6 +64,8 @@ pub(crate) struct ListObjectCollector {
     list12_count: usize,
     sort_continuations: usize,
     tables: Vec<ListObject>,
+    /// Tables read without a table style.
+    unstyled: u32,
 }
 
 impl ListObjectCollector {
@@ -77,6 +79,7 @@ impl ListObjectCollector {
             list12_count: 0,
             sort_continuations: 0,
             tables: Vec::new(),
+            unstyled: 0,
         }
     }
 
@@ -292,13 +295,25 @@ impl ListObjectCollector {
 
     fn flush(&mut self) -> Result<()> {
         if let Some(table) = self.current.take() {
-            table.validate()?;
+            // A table without its List12 style reads with none, as
+            // LibreOffice reads it.
+            table.validate_structure()?;
+            if table.style.is_none() {
+                self.unstyled = self.unstyled.saturating_add(1);
+            }
             self.tables.push(table);
         }
         Ok(())
     }
 
-    pub(crate) fn finish(mut self) -> Result<Vec<ListObject>> {
+    #[cfg(test)]
+    pub(crate) fn finish(self) -> Result<Vec<ListObject>> {
+        self.finish_counting().map(|(tables, _)| tables)
+    }
+
+    /// [`Self::finish`], with the number of tables read without a table
+    /// style (`List12` `TableStyleInfo`).
+    pub(crate) fn finish_counting(mut self) -> Result<(Vec<ListObject>, u32)> {
         if self.sort_continuations != 0 {
             return Err(invalid(
                 crate::sort_data::SORT_DATA_RECORD_TYPE,
@@ -309,6 +324,6 @@ impl ListObjectCollector {
         self.finish_future()?;
         self.flush()?;
         validate_tables(&self.tables)?;
-        Ok(self.tables)
+        Ok((self.tables, self.unstyled))
     }
 }

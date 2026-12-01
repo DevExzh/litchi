@@ -937,6 +937,14 @@ pub enum WorksheetDefect {
     /// byte offset in the Workbook stream; the observed value is its record
     /// type.
     ViewRecordOrder,
+    /// A table (MS-XLS 2.4.110 `Feature11`) had no `List12` record naming
+    /// its table style.
+    ///
+    /// The table reads with no style, as LibreOffice reads it; an edit that
+    /// writes the table anew is refused. The ordinal is the byte offset of
+    /// the worksheet's `BOF` in the Workbook stream; the observed value is
+    /// the number of such tables.
+    TableStyle,
 }
 
 impl WorksheetDefect {
@@ -970,6 +978,7 @@ impl WorksheetDefect {
             WorksheetDefect::OutlineLevel => GUTS_RECORD,
             WorksheetDefect::PivotTableUnreadable => 0x00B0,
             WorksheetDefect::ViewRecordOrder => WINDOW2_RECORD,
+            WorksheetDefect::TableStyle => 0x0877,
         }
     }
 
@@ -1035,6 +1044,7 @@ impl WorksheetDefect {
             WorksheetDefect::ViewRecordOrder => {
                 "PLV, Scl or Pane is out of order in a sheet window"
             },
+            WorksheetDefect::TableStyle => "a table has no List12 table style",
         }
     }
 }

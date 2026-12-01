@@ -1272,7 +1272,12 @@ impl<R: Read + Seek> Reader<R> {
         worksheet.set_consolidation(consolidation_collector.finish());
         worksheet.set_formula_error_features(formula_error_collector.finish()?);
         worksheet.set_formula_metadata_defects(formula_metadata_defects);
-        worksheet.set_list_objects(list_object_collector.finish()?);
+        let (tables, unstyled) = list_object_collector.finish_counting()?;
+        if unstyled > 0 {
+            RecordRepairs::new(tolerance, region.base_position)
+                .record(WorksheetDefect::TableStyle, unstyled);
+        }
+        worksheet.set_list_objects(tables);
         worksheet.set_row_block_index(row_block_index_collector.finish());
 
         worksheet.mark_source_bound();
