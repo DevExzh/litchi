@@ -3564,3 +3564,34 @@ fn column_edits_accept_eleven_byte_col_info_records() {
     assert_eq!(worksheet.column_layout(3).unwrap().width_256ths(), 3_000);
     assert!(worksheet.column_layout(1).is_some());
 }
+
+/// Compound-file names compare case-insensitively: a workbook whose stream
+/// is stored as `WORKBOOK` is edited as it is read.
+#[test]
+fn an_uppercase_workbook_stream_is_edited() {
+    let mut bytes = package();
+    let stored: Vec<u8> = "Workbook"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let upper: Vec<u8> = "WORKBOOK"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let at = bytes
+        .windows(stored.len())
+        .position(|window| window == stored.as_slice())
+        .expect("the Workbook directory entry");
+    bytes[at..at + upper.len()].copy_from_slice(&upper);
+    assert!(crate::Package::from_bytes(&bytes).is_ok());
+
+    let source = Snapshot::from_bytes(bytes, Limits::default()).unwrap();
+    let reference = Reference::new(3, 2).unwrap();
+    let mut edit = source.edit();
+    edit.set_number(0usize.into(), reference, 9.25).unwrap();
+    let commit = edit.commit().unwrap();
+    let reopened =
+        Snapshot::from_bytes(commit.package().bytes().to_vec(), Limits::default()).unwrap();
+    let worksheet = reopened.worksheet("Sheet1".into()).unwrap().unwrap();
+    assert_eq!(worksheet.number(reference).unwrap().unwrap().value(), 9.25);
+}
