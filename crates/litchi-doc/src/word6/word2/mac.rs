@@ -42,10 +42,11 @@ const FIRST_PAIR_MAP: [(usize, usize); 8] = [
 const DOP_PAIR: usize = 15;
 /// The second-list pair of the font table.
 const FONT_PAIR: usize = 1;
+/// The second-list pair of the summary strings.
+const SUMMARY_PAIR: usize = 4;
 /// First-list pairs whose content the reader does not interpret. Pair 13
-/// (the print record), 16 (the printer name) and the second list's pair 4
-/// (the document's associated strings) are not document content, as for
-/// Word 6.0/95, and are not listed.
+/// (the print record) and 16 (the printer name) are not document content,
+/// as for Word 6.0/95, and are not listed.
 const UNREAD_FIRST: [usize; 5] = [5, 12, 14, 17, 19];
 const UNREAD_SECOND: [usize; 9] = [0, 2, 3, 5, 6, 7, 8, 9, 10];
 /// The fast-saved flag of byte 0x0A.
@@ -74,6 +75,7 @@ fn pair(file: &[u8], at: usize) -> (u32, u32) {
 pub(super) struct Layout {
     pub(super) fonts: (u32, u32),
     pub(super) dop: (u32, u32),
+    pub(super) summary: (u32, u32),
 }
 
 /// The FIB of `file` in the Word 6 form, its pairs addressing the file,
@@ -122,6 +124,7 @@ pub(super) fn fib(file: &[u8]) -> Result<(Fib, Layout)> {
     let layout = Layout {
         fonts: pair(file, SECOND_PAIRS + FONT_PAIR * 6),
         dop: pair(file, FIRST_PAIRS + DOP_PAIR * 6),
+        summary: pair(file, SECOND_PAIRS + SUMMARY_PAIR * 6),
     };
     Ok((fib, layout))
 }
@@ -146,6 +149,36 @@ pub(super) fn table(file: &[u8], (fc, lcb): (u32, u32)) -> Option<&[u8]> {
     let start = usize::try_from(fc).ok()?;
     let end = start.checked_add(usize::try_from(lcb).ok()?)?;
     file.get(start..end)
+}
+
+/// The summary strings — a big-endian total length and 8-bit Pascal
+/// strings in the order of the Summary Info dialog: title, subject, author,
+/// version, keywords and last author — as a little-endian Word 2.0
+/// associated-strings table in the Word 97 slot order (title 2, subject 3,
+/// keywords 4, author 6, last author 7). The version note has no slot and
+/// is not carried. `None` when the table does not parse.
+pub(super) fn associated_strings(data: &[u8], budget: &mut Budget) -> Option<Vec<u8>> {
+    if !budget.charge(data.len() * 2 + 16) {
+        return None;
+    }
+    let total = usize::from(word(data, 0)?).min(data.len());
+    let mut strings: Vec<&[u8]> = Vec::new();
+    let mut at = 2;
+    while at < total {
+        let len = usize::from(data[at]);
+        strings.push(data.get(at + 1..at + 1 + len)?);
+        at += 1 + len;
+    }
+    let slot = |index: usize| strings.get(index).copied().unwrap_or(&[]);
+    let ordered = [&[][..], &[], slot(0), slot(1), slot(4), &[], slot(2), slot(5)];
+    let mut out = vec![0, 0];
+    for text in ordered {
+        out.push(u8::try_from(text.len()).ok()?);
+        out.extend_from_slice(text);
+    }
+    let total = u16::try_from(out.len()).ok()?;
+    out[..2].copy_from_slice(&total.to_le_bytes());
+    Some(out)
 }
 
 /// The Word 6 font index of each Macintosh font number the font table

@@ -261,6 +261,19 @@ pub(crate) fn lower_mac(file: &[u8], _has_password: bool, limits: SourceLimits) 
             },
         }
     }
+    if let Some(data) = mac::table(file, layout.summary) {
+        fib.pairs[pointer::STTBF_ASSOC] = (layout.summary.0, 0);
+        match mac::associated_strings(data, &mut budget) {
+            Some(strings) => replace(
+                &mut fib,
+                pointer::STTBF_ASSOC,
+                &strings,
+                &mut image,
+                &mut budget,
+            ),
+            None => report.record(super::Defect::Table, layout.summary.0),
+        }
+    }
     budget.check()?;
     let page = mac::page_properties(mac::table(file, layout.dop));
     translate(
