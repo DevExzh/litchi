@@ -980,12 +980,16 @@ fn row_resource_limits_are_limit_exceeded() {
             }
             .into(),
         );
-        check(
-            litchi_xls::Error::ReaderLimit {
-                collection: "external cached cells",
-                limit: 10,
-            }
-            .into(),
+        let reader_limit: Error = litchi_xls::Error::ReaderLimit {
+            collection: "external cached cells",
+            limit: 10,
+        }
+        .into();
+        assert_eq!(reader_limit.code(), Code::LimitExceeded, "{reader_limit:?}");
+        assert_eq!(
+            reader_limit.suggestion(),
+            Some(super::READER_LIMIT_SUGGESTION),
+            "{reader_limit:?}"
         );
         check(
             litchi_xls::SourceBackedError::ResourceLimit {

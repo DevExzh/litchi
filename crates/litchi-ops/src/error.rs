@@ -1003,6 +1003,8 @@ impl std::error::Error for Error {
 
 const LIMIT_SUGGESTION: &str =
     "raise the matching limit in the open options if the input is trusted";
+#[cfg(feature = "xls")]
+const READER_LIMIT_SUGGESTION: &str = "the reader's bound is fixed and no open option raises it; save a copy of the workbook with fewer of them, for example in Excel or LibreOffice";
 #[cfg(feature = "doc")]
 const DOC_PRC_DATA_SUGGESTION: &str =
     "reduce the authored paragraph formatting to fit the fixed DOC payload bound";
@@ -2094,10 +2096,13 @@ impl Classify for litchi_xls::Error {
                 Code::UnsupportedCapability,
                 "convert the workbook to XLSX with File::export or File::convert_to(FileFormat::Xlsx)",
             ),
-            Self::StringTooLong { .. }
-            | Self::TooMany { .. }
-            | Self::ReaderLimit { .. }
-            | Self::RecordTooLong { .. } => Class::of(Code::LimitExceeded),
+            Self::StringTooLong { .. } | Self::TooMany { .. } | Self::RecordTooLong { .. } => {
+                Class::of(Code::LimitExceeded)
+            },
+            // The bound is fixed: no open option raises it.
+            Self::ReaderLimit { .. } => {
+                Class::suggest(Code::LimitExceeded, READER_LIMIT_SUGGESTION)
+            },
             Self::WorksheetNotFound(_) => Class::of(Code::NotFound),
             Self::Allocation(_) => Class::of(Code::InternalError),
             Self::InvalidRecord { .. }
