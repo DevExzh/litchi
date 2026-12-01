@@ -166,7 +166,20 @@ impl Package {
     ) -> crate::package::Result<Features> {
         let stream = self.workbook_stream()?;
         let limits = self.raw_record_limits()?;
-        read::features(&stream, sheet, select, &limits).map_err(crate::package::Error::Reader)
+        let mut features = read::features(&stream, sheet, select, &limits)
+            .map_err(crate::package::Error::Reader)?;
+        if select.contains(FeatureSet::NOTES)
+            && let Some(notes) = self.legacy_notes(sheet)
+        {
+            features.notes.try_reserve(notes.len()).map_err(|source| {
+                crate::package::Error::Allocation {
+                    resource: "legacy notes",
+                    source,
+                }
+            })?;
+            features.notes.extend_from_slice(notes);
+        }
+        Ok(features)
     }
 
     /// The workbook palette (`Palette`, or the default one), the colors a
@@ -189,6 +202,7 @@ impl Package {
     /// stream errors are returned by the first feature verb or commit after
     /// deferred materialization.
     pub fn edit_sheet_features(&self) -> edit::Result<edit::Edit> {
+        self.refuse_read_only("edit sheet features")?;
         edit::Edit::new(self)
     }
 
@@ -200,6 +214,7 @@ impl Package {
     /// Returns [`edit::Error::PatchConflict`] when this package is not the
     /// patch's source.
     pub fn apply_sheet_features(&self, patch: &edit::Patch) -> edit::Result<edit::Commit> {
+        self.refuse_read_only("apply a sheet-feature patch")?;
         edit::apply(self, patch)
     }
 }

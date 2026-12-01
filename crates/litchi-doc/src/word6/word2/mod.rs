@@ -180,6 +180,11 @@ pub(crate) fn lower(file: &[u8], has_password: bool, limits: SourceLimits) -> Re
         });
     }
     let mut budget = Budget::new(limits);
+    // While the file is lowered, the package holds its bytes and the
+    // compound-file image of them, and the reader its `WordDocument` copy:
+    // the aggregate limit bounds them with the lowering's own buffers.
+    budget.charge(file.len().saturating_mul(3));
+    budget.check()?;
     let mut report = Report::default();
     let mut image = image(file, &mut budget)?;
     let mut fib = fib;

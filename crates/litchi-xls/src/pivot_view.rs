@@ -38,6 +38,7 @@ impl crate::Package {
     ///
     /// Returns an error for an encrypted workbook or malformed pivot records.
     pub fn edit_pivot_views(&self) -> Result<Edit> {
+        self.refuse_read_only("edit pivot views")?;
         Edit::lazy(Some(self.clone()), self.clone())
     }
 
@@ -48,6 +49,7 @@ impl crate::Package {
     /// Returns [`Error::PatchConflict`] when this package is not the patch's
     /// source, or [`Error::Signed`] for a changed signed workbook.
     pub fn apply_pivot_views(&self, patch: &Patch) -> Result<Commit> {
+        self.refuse_read_only("apply a pivot-view patch")?;
         replay(self, patch)
     }
 }

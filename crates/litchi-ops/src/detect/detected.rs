@@ -186,6 +186,13 @@ impl std::fmt::Debug for DetectedFormat {
 /// An Apple iWork package is not recognized: this detector runs no
 /// [`ZipTail`]. [`detect_format_smart_with_tail`] takes one.
 ///
+/// A Word-family file stored without a compound file, such as a Word for
+/// Windows 2.0 document, has no container to hand over and returns `None`
+/// here, although [`detect_file_format_from_bytes`] classifies it as
+/// [`FileFormat::Doc`](litchi_core::FileFormat::Doc); [`crate::open_bytes`] opens it.
+///
+/// [`detect_file_format_from_bytes`]: crate::detect::detect_file_format_from_bytes
+///
 /// # Arguments
 ///
 /// * `bytes` - The file data as bytes (ownership transferred)
@@ -193,7 +200,7 @@ impl std::fmt::Debug for DetectedFormat {
 /// # Returns
 ///
 /// * `Some(DetectedFormat)` - Format detected with a reusable owner or byte buffer
-/// * `None` - Format not recognized
+/// * `None` - Format not recognized, or a flat Word-family file
 pub fn detect_format_smart(bytes: Vec<u8>, limits: &SourceLimits) -> Option<DetectedFormat> {
     detect_format_smart_with_tail(bytes, limits, &NoZipTail)
 }

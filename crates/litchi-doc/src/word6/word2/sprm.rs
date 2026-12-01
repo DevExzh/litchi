@@ -35,6 +35,8 @@ enum Target {
     Widen { opcode: u8, signed: bool },
     /// Sequence numbering, which the document model does not carry.
     Numbering,
+    /// A revision mark, which Word 2.0 keeps no author for.
+    Revision,
     /// A property with no counterpart.
     Unmapped,
     /// Padding.
@@ -45,7 +47,7 @@ enum Target {
 /// Word 2.0 does not define it.
 const fn opcode(op: u8) -> Option<(Frame, Target)> {
     use Frame::{Fixed, Variable, Wide};
-    use Target::{LineSpacing, Numbering, Skip, Style, To, Unmapped, Widen};
+    use Target::{LineSpacing, Numbering, Revision, Skip, Style, To, Unmapped, Widen};
     Some(match op {
         0 => (Fixed(0), Skip),
         2 => (Fixed(1), Style),
@@ -58,8 +60,10 @@ const fn opcode(op: u8) -> Option<(Frame, Target)> {
         // sprmPFBiDi.
         50 => (Fixed(1), Unmapped),
         52 => (Fixed(0), To(52)),
-        // sprmCFStrikeRM, sprmCFRMark, sprmCFFieldVanish.
-        53..=55 => (Fixed(1), To(op + 12)),
+        // sprmCFStrikeRM and sprmCFRMark.
+        53 | 54 => (Fixed(1), Revision),
+        // sprmCFFieldVanish.
+        55 => (Fixed(1), To(67)),
         // sprmCDefault.
         57 => (Variable, Unmapped),
         58 => (Fixed(0), To(83)),
@@ -181,6 +185,7 @@ pub(super) fn translate(
                 out.extend_from_slice(&value.to_le_bytes());
             },
             Target::Numbering => report.omit(Omission::AutoNumbering, location),
+            Target::Revision => report.record_word2_first(Word2Defect::RevisionMark, location),
             Target::Unmapped => {
                 if opcode(op).is_some() {
                     report.record_word2_once(Word2Defect::UnmappedSprm, op);
@@ -205,7 +210,9 @@ pub(super) const MAX_CHARACTER_GROUP: usize = 7 * 2 + 5 * 2 + 2 + 3 + 3 + 2 + 3 
 /// Each set toggle (bold, italic, strike, outline, small capitals, capitals,
 /// hidden) becomes 129, the opposite of the style's value, as LibreOffice
 /// reads it; each value whose `fs` bit is set becomes its SPRM; a special
-/// character that stores a picture location gains `sprmCPicLocation`.
+/// character that stores a picture location gains `sprmCPicLocation`. The
+/// deleted and inserted revision bits are recorded as
+/// [`Word2Defect::RevisionMark`] and not carried.
 pub(super) fn character(chpx: &[u8], location: u32, report: &mut Report, out: &mut Vec<u8>) {
     let mut chp = [0u8; CHP_LEN];
     let stored = chpx.len().min(CHP_LEN);
@@ -221,7 +228,10 @@ pub(super) fn character(chpx: &[u8], location: u32, report: &mut Report, out: &m
     if chp[1] & 0x04 != 0 {
         out.extend_from_slice(&[87, 129]);
     }
-    for (byte, bit, opcode) in [(0, 2, 65), (0, 4, 67), (1, 0, 66), (1, 1, 117), (1, 3, 118)] {
+    if chp[0] & 0x04 != 0 || chp[1] & 0x01 != 0 {
+        report.record_word2_first(Word2Defect::RevisionMark, location);
+    }
+    for (byte, bit, opcode) in [(0, 4, 67), (1, 1, 117), (1, 3, 118)] {
         if chp[byte] & (1 << bit) != 0 {
             out.extend_from_slice(&[opcode, 1]);
         }
@@ -332,5 +342,20 @@ mod tests {
                 85, 129, 117, 1, 93, 4, 0, 99, 24, 0, 94, 1, 68, 4, 0x3A, 0x5F, 0, 0
             ]
         );
+    }
+
+    #[test]
+    fn revision_bits_are_recorded_and_not_carried() {
+        // Deleted text (byte 0 bit 2) and inserted text (byte 1 bit 0), and
+        // the same marks as SPRMs.
+        let mut report = Report::default();
+        let mut out = Vec::new();
+        character(&[0x04, 0x01], 7, &mut report, &mut out);
+        assert!(out.is_empty());
+        translate(&[53, 1, 54, 1], &[0; 256], 9, &mut report, &mut out);
+        assert!(out.is_empty());
+        let (tolerance, _) = report.into_parts();
+        assert_eq!(tolerance.defects().len(), 1);
+        assert_eq!(tolerance.defects()[0].context, 7);
     }
 }

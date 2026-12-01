@@ -73,6 +73,22 @@ fn a_word2_specification_reads_with_single_paragraph_marks() {
             .any(|footer| footer.text().contains("16850-")),
         "{footers:?}"
     );
+    // The author is in the associated strings, the only metadata the file
+    // has.
+    let metadata = package.metadata();
+    assert_eq!(
+        metadata.author.as_deref(),
+        Some("Walter A. McAlorum , P.E.")
+    );
+    assert_eq!(metadata.last_modified_by.as_deref(), Some("jcouto"));
+    assert_eq!(metadata.title, None);
+    assert_eq!(
+        document
+            .associated_strings()
+            .unwrap()
+            .get(litchi_doc::AssociatedStringSlot::Author),
+        "Walter A. McAlorum , P.E."
+    );
     // The image the reader builds adds no container findings, and the
     // translation needs no Word 97 repair.
     assert!(
@@ -229,4 +245,70 @@ fn an_encrypted_word2_file_needs_a_password_and_is_not_decrypted() {
         Package::from_bytes_with_options(&bytes, options),
         Err(Error::UnsupportedEncryption(_))
     ));
+}
+
+#[test]
+fn every_word2_fixture_reads_its_paragraphs_tables_sections_and_stories() {
+    for name in ["883207.doc", "530491.doc", "065707.doc"] {
+        let package = Package::from_bytes(&fixture(name)).unwrap();
+        let document = package.document();
+        let paragraphs = document.paragraphs().unwrap();
+        assert!(!paragraphs.is_empty(), "{name}");
+        for paragraph in &paragraphs {
+            paragraph.text().unwrap();
+            for run in paragraph.runs().unwrap() {
+                run.text().unwrap();
+            }
+        }
+        for table in document.tables().unwrap() {
+            for row in table.rows().unwrap() {
+                for cell in row.cells().unwrap() {
+                    cell.text().unwrap();
+                }
+            }
+        }
+        assert!(!document.sections().is_empty(), "{name}");
+        document.headers_footers().unwrap();
+        document.footnotes().unwrap();
+    }
+}
+
+#[test]
+fn word2_revision_marks_read_as_ordinary_text_and_are_recorded() {
+    // 065707 marks two characters deleted and one inserted; Word 2.0 keeps
+    // no revision author.
+    let package = Package::from_bytes(&fixture("065707.doc")).unwrap();
+    let document = package.document();
+    assert!(document.paragraphs().is_ok());
+    assert!(
+        document
+            .tolerance_report()
+            .defects()
+            .iter()
+            .any(|defect| defect.defect
+                == litchi_doc::Defect::Word2(litchi_doc::word6::Word2Defect::RevisionMark))
+    );
+    assert!(document.revision_authors().is_empty());
+}
+
+#[test]
+fn compound_file_readers_refuse_a_flat_file_by_version() {
+    let bytes = fixture("883207.doc");
+    match litchi_doc::raw::Reader::from_bytes(&bytes) {
+        Err(Error::UnsupportedLegacyDocument { nfib, kind }) => {
+            assert_eq!(nfib, 0x2D);
+            assert!(kind.contains("Word for Windows 2.0"), "{kind}");
+        },
+        other => panic!("expected a typed refusal, got {other:?}"),
+    }
+    match litchi_doc::source_backed::Package::from_bytes(bytes) {
+        Err(litchi_doc::source_backed::Error::Refused(refusal)) => {
+            assert_eq!(
+                refusal,
+                litchi_doc::source_backed::Refusal::ReadOnly(Version::Word2)
+            );
+            assert!(refusal.to_string().contains("Word for Windows 2.0"));
+        },
+        other => panic!("expected a typed refusal, got {other:?}"),
+    }
 }

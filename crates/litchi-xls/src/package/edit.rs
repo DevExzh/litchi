@@ -1102,16 +1102,19 @@ impl Package {
 
     /// Start the primary XLS transaction under the retained default profile.
     pub fn edit(&self) -> Result<Edit> {
+        self.refuse_read_only("edit the workbook")?;
         Edit::from_package_with_options(self.clone(), self.retained_edit_options()?)
     }
 
     /// Start the primary XLS transaction under an explicitly requested profile.
     pub fn edit_with_options(&self, options: EditOptions) -> Result<Edit> {
+        self.refuse_read_only("edit the workbook")?;
         Edit::from_package_with_options(self.clone(), options)
     }
 
     /// Apply a primary exact-source patch without mutating this package.
     pub fn apply(&self, patch: &Patch) -> Result<Commit> {
+        self.refuse_read_only("apply a patch")?;
         super::ensure_publication_allowed(&self.inner).map_err(Error::Package)?;
         let guard = capture_source_guard(self)?;
         let matches = if let Some(snapshot) = &self.inner.edit_snapshot {
@@ -1287,6 +1290,7 @@ fn package_from_snapshot(source: &Package, snapshot: cell_values::Snapshot) -> R
             catalog: OnceLock::new(),
             edit_snapshot: Some(snapshot),
             workbook_stream: OnceLock::new(),
+            legacy: None,
         }),
     })
 }
@@ -1405,6 +1409,7 @@ mod tests {
                 catalog: OnceLock::new(),
                 edit_snapshot: None,
                 workbook_stream: OnceLock::new(),
+                legacy: None,
             }),
         };
 

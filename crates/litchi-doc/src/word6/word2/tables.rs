@@ -195,7 +195,10 @@ pub(super) fn stylesheet(
         } else {
             sti(stc)
         };
-        let is_character = CHARACTER_STI.contains(&sti) && style.paragraph.is_none();
+        // A standard character style has no paragraph properties, as
+        // LibreOffice reads it.
+        let is_character =
+            CHARACTER_STI.contains(&sti) && style.paragraph.as_ref().is_none_or(Vec::is_empty);
         let istd16 = u16::try_from(istd).unwrap_or(MISSING);
         let base = if style.base == stc {
             NIL
@@ -248,8 +251,9 @@ fn parse_styles(data: &[u8], dialect: &Dialect) -> Option<Vec<Option<Style>>> {
     styles.resize_with(256, || None);
     for (position, name) in names.iter().enumerate() {
         let stc = (position + 256 - standard % 256) % 256;
-        // A name length of 0xFF marks an undefined style.
-        let Some(name) = name else {
+        // A name length of 0xFF marks an undefined style; style code 222 is
+        // the nil style every chain ends at, not a style.
+        let Some(name) = name.filter(|_| stc != usize::from(NULL_STYLE)) else {
             continue;
         };
         let (next, base) = if position < links {
@@ -528,12 +532,17 @@ pub(super) fn clx(
     budget: &mut Budget,
 ) -> Result<Vec<u8>> {
     let corrupted = |what: &str| Error::Corrupted(format!("Word 2.0 CLX {what}"));
-    if !budget.charge(clx.len().saturating_mul(3) + 16) {
+    // The translated groups and pieces are at most three times the stored
+    // bytes, and each group of at least three bytes has its vector.
+    let groups_bound = clx.len() / 3 + 1;
+    if !budget.charge(clx.len().saturating_mul(3) + 16 + groups_bound * size_of::<Vec<u8>>()) {
         return Ok(Vec::new());
     }
     let mut groups: Vec<Vec<u8>> = Vec::new();
     let mut offset = 0;
-    while clx.get(offset) == Some(&0x01) {
+    // Any entry type but the piece table is a property group, as
+    // LibreOffice reads the CLX.
+    while clx.get(offset).is_some_and(|&kind| kind != 0x02) {
         let size = dialect
             .word(clx, offset + 1)
             .ok_or_else(|| corrupted("property group is truncated"))?;
@@ -616,6 +625,15 @@ pub(super) fn clx(
     }
     let mut out = Vec::new();
     for group in &groups {
+        // A translated group longer than a group can hold keeps none of its
+        // properties.
+        let group = match u16::try_from(group.len()) {
+            Ok(_) => group.as_slice(),
+            Err(_) => {
+                report.record(Defect::Table, location);
+                &[]
+            },
+        };
         out.push(0x01);
         out.extend_from_slice(&u16::try_from(group.len()).unwrap_or(0).to_le_bytes());
         out.extend_from_slice(group);

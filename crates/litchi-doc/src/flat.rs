@@ -27,6 +27,20 @@ pub(crate) enum Kind {
     MacWord,
 }
 
+impl Kind {
+    /// The release that writes this format.
+    pub(crate) const fn version(self) -> crate::word6::Version {
+        match self {
+            Self::Word2 => crate::word6::Version::Word2,
+            Self::MacWord => crate::word6::Version::MacWord,
+        }
+    }
+}
+
+/// The smallest Word for Windows 2.0 FIB: the text cannot start before it,
+/// as LibreOffice requires.
+const WORD2_FIB_LEN: u32 = 0x146;
+
 /// The flat format whose FIB `header` begins, if any. Only the first
 /// [`HEADER_LEN`] bytes are read.
 pub(crate) fn recognise(header: &[u8]) -> Option<Kind> {
@@ -43,7 +57,7 @@ pub(crate) fn recognise(header: &[u8]) -> Option<Kind> {
     let text = long(0x18)..=long(0x1C);
     let mac_text = big(0x14)..=big(0x18);
     match (word(0), word(2)) {
-        (0xA5DB, 0x002D) if *text.start() >= 0x20 && !text.is_empty() => Some(Kind::Word2),
+        (0xA5DB, 0x002D) if *text.start() >= WORD2_FIB_LEN && !text.is_empty() => Some(Kind::Word2),
         (0x37FE, 0x2300)
             if *mac_text.start() >= 0x100
                 && !mac_text.is_empty()
@@ -52,6 +66,24 @@ pub(crate) fn recognise(header: &[u8]) -> Option<Kind> {
             Some(Kind::MacWord)
         },
         _ => None,
+    }
+}
+
+/// The typed refusal of a flat file by a reader of compound files.
+pub(crate) fn compound_file_refusal(kind: Kind) -> Error {
+    Error::UnsupportedLegacyDocument {
+        nfib: match kind {
+            Kind::Word2 => 0x002D,
+            Kind::MacWord => 0x0023,
+        },
+        kind: match kind {
+            Kind::Word2 => {
+                "Word for Windows 2.0 files, which have no compound file, read as compound files"
+            },
+            Kind::MacWord => {
+                "Word for Macintosh 4/5 files, which have no compound file, read as compound files"
+            },
+        },
     }
 }
 
@@ -148,6 +180,8 @@ mod tests {
             recognise(&header(0xA5DB, 0x2D, 0x180, 0x200)),
             Some(Kind::Word2)
         );
+        // Text inside the smallest FIB is a broken offset.
+        assert_eq!(recognise(&header(0xA5DB, 0x2D, 0x145, 0x200)), None);
         // Another release, a text range that ends before it starts, and a
         // short header are not.
         assert_eq!(recognise(&header(0xA5DC, 0x65, 0x300, 0x400)), None);

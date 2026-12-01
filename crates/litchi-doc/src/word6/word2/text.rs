@@ -131,8 +131,12 @@ pub(super) fn normalise_marks(fib: &mut Fib, image: &mut Image, budget: &mut Bud
     // The CLX: the property groups unchanged, then the new pieces.
     let mut clx = Vec::new();
     for group in &table.groups {
+        // Each group was read with a two-byte length.
+        let len = u16::try_from(group.len()).map_err(|_| {
+            crate::package::Error::Corrupted("Word 2.0 CLX property group is too long".into())
+        })?;
         clx.push(0x01);
-        clx.extend_from_slice(&u16::try_from(group.len()).unwrap_or(0).to_le_bytes());
+        clx.extend_from_slice(&len.to_le_bytes());
         clx.extend_from_slice(group);
     }
     clx.push(0x02);
