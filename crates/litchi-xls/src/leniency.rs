@@ -894,6 +894,14 @@ pub enum WorksheetDefect {
     /// ordinal is the `OBJ` record's byte offset in the Workbook stream; the
     /// observed value is the comment's object id.
     CommentGuid,
+    /// A worksheet carried 256 `COLINFO` records, one more than the COLUMNS
+    /// collection allows ([MS-XLS] 2.1.7.20.5 `*255ColInfo`).
+    ///
+    /// Read as stored: Excel writes one record per column, 256 for a sheet
+    /// whose every column has its own format, and LibreOffice reads them.
+    /// More than 256 records stay refused. The ordinal is the 256th
+    /// record's first column; the observed value is its last column.
+    ColumnInfoCount,
 }
 
 impl WorksheetDefect {
@@ -922,6 +930,7 @@ impl WorksheetDefect {
             WorksheetDefect::HyperlinkStringTerminator => HLINK_RECORD,
             WorksheetDefect::FormulaStringMismatch => STRING_RECORD,
             WorksheetDefect::ObjectIdentifier | WorksheetDefect::CommentGuid => OBJ_RECORD,
+            WorksheetDefect::ColumnInfoCount => COLINFO_RECORD,
         }
     }
 
@@ -974,6 +983,9 @@ impl WorksheetDefect {
             },
             WorksheetDefect::ObjectIdentifier => "OBJ object id is zero or repeated",
             WorksheetDefect::CommentGuid => "comment FtNts GUID repeats an earlier comment's",
+            WorksheetDefect::ColumnInfoCount => {
+                "worksheet has 256 COLINFO records, one more than allowed"
+            },
         }
     }
 }
@@ -1077,6 +1089,21 @@ pub enum WorkbookDefect {
     /// ordinal is the record's byte offset in the Workbook stream; the
     /// observed value is zero.
     WebPubStringPadding,
+    /// A `DXF` record (MS-XLS 2.4.78) followed the `STYLES` or `TABLESTYLES`
+    /// collection MS-XLS 2.1.7.20.3 orders it before.
+    ///
+    /// The format is still the next differential format by position, as
+    /// Excel and LibreOffice read it. The ordinal is the record's byte offset
+    /// in the Workbook stream; the observed value is its zero-based
+    /// differential-format index.
+    DifferentialFormatOrder,
+    /// A `Lbl` record (MS-XLS 2.4.150) that is not a command macro stored a
+    /// shortcut key (`chKey`).
+    ///
+    /// The key does nothing for such a name and reads as none, as Excel and
+    /// LibreOffice ignore it. The ordinal is the record's byte offset in the
+    /// Workbook stream; the observed value is the stored key.
+    DefinedNameShortcut,
 }
 
 impl WorkbookDefect {
@@ -1093,6 +1120,8 @@ impl WorkbookDefect {
             WorkbookDefect::WindowSize => Some(WINDOW1_RECORD),
             WorkbookDefect::EnvironmentOrder => None,
             WorkbookDefect::WebPubStringPadding => Some(WEB_PUB_RECORD),
+            WorkbookDefect::DifferentialFormatOrder => Some(0x088D),
+            WorkbookDefect::DefinedNameShortcut => Some(0x0018),
         }
     }
 
@@ -1111,6 +1140,12 @@ impl WorkbookDefect {
             WorkbookDefect::WindowSize => "Window1 width or height is not positive",
             WorkbookDefect::EnvironmentOrder => "Workbook environment record is out of BIFF8 order",
             WorkbookDefect::WebPubStringPadding => "WebPub strings lack their pad bytes",
+            WorkbookDefect::DifferentialFormatOrder => {
+                "DXF follows the STYLES or TABLESTYLES collection"
+            },
+            WorkbookDefect::DefinedNameShortcut => {
+                "Lbl that is not a command macro has a shortcut key"
+            },
         }
     }
 }

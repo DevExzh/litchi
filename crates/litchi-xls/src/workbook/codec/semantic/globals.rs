@@ -96,7 +96,11 @@ impl<R: Read + Seek> Reader<R> {
                 &mut RecordRepairs::new(tolerance.report_mut(), record.offset() as u64),
             )?;
             write_access_collector.feed_record(record.kind().get(), record.payload());
-            table_styles_collector.feed_record(record.kind().get(), record.payload())?;
+            table_styles_collector.feed_record_with(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance.report_mut(), record.offset() as u64),
+            )?;
             shared_string_index_collector.feed_record(record.kind().get(), record.payload());
             workbook_view_collector.feed_record(
                 record.kind().get(),
@@ -320,7 +324,10 @@ impl<R: Read + Seek> Reader<R> {
                         next += 1;
                     }
                     defined_name_slots.push(DefinedNameSlot::parse_with_continuations(
-                        &combined, record_index, continuation_chunks,
+                        &combined,
+                        record_index,
+                        continuation_chunks,
+                        &mut RecordRepairs::new(tolerance.report_mut(), record.offset() as u64),
                     )?);
                     name_optional_target=Some((defined_name_slots.len()-1,0));
                     i=next-1;
