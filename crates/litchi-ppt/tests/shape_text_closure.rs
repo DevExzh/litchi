@@ -191,9 +191,11 @@ fn outline_text_composes_with_staged_slide_structure() {
 }
 
 #[test]
-fn position_dependent_ranges_keep_the_same_length_contract() {
-    // datetime.ppt slide 1 shape 1 holds a date field (DateTimeMCAtom) at a
-    // character position, which a changed length would invalidate.
+fn a_replacement_that_would_remove_a_date_field_is_refused() {
+    // datetime.ppt holds a date field (DateTimeMCAtom) at a character
+    // position. A replacement is read as the minimal edit of the text: one
+    // whose changed span covers the field's character would remove the
+    // field and is refused, while one that keeps that character succeeds.
     let path = "poi/test-data/slideshow/datetime.ppt";
     let source = Package::from_bytes(&fixture(path)).unwrap();
     let before = texts(&source);
@@ -212,7 +214,8 @@ fn position_dependent_ranges_keep_the_same_length_contract() {
             )
         })
         .expect("datetime.ppt has a field-bearing text body");
-    // The refusal leaves the edit usable and the same-length edit still works.
+    // The refusal leaves the edit usable, and a replacement that changes only
+    // the letters around the field keeps it and succeeds.
     let original = &before[slide][shape];
     let same_length: String = original
         .chars()
