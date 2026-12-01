@@ -111,6 +111,38 @@ fn a_bulletin_with_a_footnote_and_hidden_text() {
     assert!(!text.contains("All references to the National Electrical Code"));
 }
 
+/// A footnote reference moved onto a paragraph end: the footnote has no
+/// reference left, so the table is dropped and the footnote text stays in
+/// the main text.
+#[test]
+fn a_footnote_without_its_reference_keeps_its_text() {
+    let mut source = bytes("191777.doc");
+    let table = usize::from(u16::from_le_bytes([source[20], source[21]])) * 128;
+    // Text position 7232 is a carriage return.
+    assert_eq!(source[128 + 7232], b'\r');
+    source[table + 4..table + 8].copy_from_slice(&7232u32.to_le_bytes());
+    let package = Package::from_bytes(&source).unwrap();
+    let document = package.document();
+    assert!(document.footnotes().unwrap().is_empty());
+    assert!(
+        body(&package).contains("All references to the National Electrical Code"),
+        "the footnote text stays in the main text"
+    );
+    assert!(
+        document
+            .text()
+            .unwrap()
+            .contains("All references to the National Electrical Code")
+    );
+    assert_eq!(
+        write_defects(&package)
+            .iter()
+            .filter(|defect| **defect == Defect::FootnoteTable)
+            .count(),
+        1
+    );
+}
+
 #[test]
 fn text_decodes_with_the_header_code_page() {
     // The header names code page 850.

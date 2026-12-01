@@ -78,11 +78,13 @@ pub enum Omission {
     /// Paragraph flag bits other than the alignment, and the paragraph
     /// border bytes, which are not read.
     ParagraphFlags,
-    /// Character flag bits other than underline, page-number and hidden
-    /// text, which are not read.
+    /// Character flag bits other than underline, hidden text and the
+    /// special-character flag, which are not read.
     CharacterFlags,
-    /// The division break and page-number format byte of a division, which
-    /// is not read; every division starts on a new page.
+    /// The division bytes other than the page size, margins, first page
+    /// number, header and footer positions and columns: bytes 0 and 1 (the
+    /// division break and page-number format), byte 16 and the bytes from
+    /// 24 on, which are not read. Every division starts on a new page.
     DivisionFormat,
 }
 
@@ -94,9 +96,15 @@ impl Omission {
             Self::StyleSheet => {
                 "formatting from the external style sheet is not stored in the file"
             },
-            Self::ParagraphFlags => "paragraph flags other than alignment and borders are not read",
-            Self::CharacterFlags => "character flags other than underline and hidden are not read",
-            Self::DivisionFormat => "division break kinds and page-number formats are not read",
+            Self::ParagraphFlags => {
+                "paragraph flags other than alignment, and paragraph borders, are not read"
+            },
+            Self::CharacterFlags => {
+                "character flags other than underline, hidden and special are not read"
+            },
+            Self::DivisionFormat => {
+                "division break kinds, page-number formats and other division bytes are not read"
+            },
         }
     }
 }
@@ -114,7 +122,8 @@ impl Omission {
 #[non_exhaustive]
 pub enum Defect {
     /// Formatting the document model does not carry; see [`Omission`].
-    /// Recorded once per class.
+    /// Recorded once per class, at the formatting page or division
+    /// properties where it is first met.
     Omitted(Omission),
     /// A formatting page whose run count or property offset does not fit
     /// the page. The runs it describes read with default formatting.
@@ -124,8 +133,10 @@ pub enum Defect {
     /// formatting of the earlier run.
     RunOrder,
     /// A footnote table whose entries are out of order or point outside the
-    /// text. The table reads as absent, so the footnote text stays in the
-    /// main text.
+    /// text, or with a reference the main text does not keep as one (it
+    /// lies on a paragraph end or in a running head). The table reads as
+    /// absent: there are no footnotes, and their text stays at the end of
+    /// the main text.
     FootnoteTable,
     /// A division table whose entries are out of order or do not fit their
     /// pages. The document reads as one division with default properties.
@@ -161,7 +172,9 @@ impl Defect {
             Self::Omitted(omission) => omission.description(),
             Self::FormattedDiskPage => "read an unreadable formatting page as unformatted text",
             Self::RunOrder => "read overlapping formatting runs once, keeping the earlier run",
-            Self::FootnoteTable => "read an inconsistent footnote table as absent",
+            Self::FootnoteTable => {
+                "read an inconsistent footnote table as absent, keeping the footnote text as main text"
+            },
             Self::DivisionTable => "read an inconsistent division table as one default division",
             Self::DivisionProperties => "read division properties outside the file as defaults",
             Self::PageGeometry => "read a text area larger than its page with zero margins",

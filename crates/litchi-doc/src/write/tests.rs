@@ -297,8 +297,113 @@ fn reads_divisions_and_their_page_layout() {
     let (document, lowered) = read(&file.build());
     let sections = document.sections();
     assert_eq!(sections.len(), 2);
-    assert_eq!(document.text().unwrap().matches('\x0c').count(), 1);
+    // The division marks end their sections; they are not paragraphs.
+    assert_eq!(body(&document), "One\nTwo\n");
     assert_eq!(omissions(&lowered), [Omission::DivisionFormat]);
+}
+
+/// A footnote reference that lands on a paragraph end is not kept as a
+/// reference, so its footnote would have none: the table is dropped and the
+/// footnote text stays at the end of the main text.
+#[test]
+fn a_footnote_whose_reference_is_on_a_paragraph_end_keeps_its_text() {
+    let main = b"See here\r\nMore\r\n";
+    let note = b"\x05 The note.\r\n";
+    let mut text = main.to_vec();
+    text.extend_from_slice(note);
+    let mut file = File::plain(&text);
+    let main_len = u32::try_from(main.len()).unwrap();
+    let total = u32::try_from(text.len()).unwrap();
+    // cp 8 is the carriage return ending "See here".
+    file.footnotes = vec![(8, main_len), (total, total)];
+    let (document, lowered) = read(&file.build());
+    assert!(document.footnotes().unwrap().is_empty());
+    let text = body(&document);
+    assert!(text.contains("See here\nMore\n"), "{text:?}");
+    assert!(text.contains("The note."), "{text:?}");
+    assert_eq!(defects(&lowered), [Defect::FootnoteTable]);
+}
+
+/// The same for a reference inside a running head, which moves to the
+/// header story.
+#[test]
+fn a_footnote_whose_reference_is_in_a_running_head_keeps_its_text() {
+    let main = b"Head\x05\r\nBody\r\n";
+    let note = b"\x05 Note text.\r\n";
+    let mut text = main.to_vec();
+    text.extend_from_slice(note);
+    let mut file = File::plain(&text);
+    let base = PAGE as u32;
+    let main_len = u32::try_from(main.len()).unwrap();
+    let total = u32::try_from(text.len()).unwrap();
+    let mut head = vec![0x3C, 0x00, 0x1E, 0x00];
+    head.extend([0; 12]);
+    head.push(0x06);
+    file.paragraphs = vec![(base + 7, Some(head)), (base + total, None)];
+    file.footnotes = vec![(4, main_len), (total, total)];
+    let (document, lowered) = read(&file.build());
+    assert!(document.footnotes().unwrap().is_empty());
+    let text = body(&document);
+    assert!(text.contains("Note text."), "{text:?}");
+    assert!(!text.contains("Head"), "{text:?}");
+    assert_eq!(defects(&lowered), [Defect::FootnoteTable]);
+}
+
+/// A division mark right after a paragraph end ends that paragraph: the
+/// paragraph keeps its own properties, and the next one is not given the
+/// mark's.
+#[test]
+fn a_division_mark_after_a_paragraph_end_ends_that_paragraph() {
+    use crate::parts::pap::Justification;
+    let text = b"Centred\r\n\x0cNext\r\n\x0c";
+    let mut file = File::plain(text);
+    let base = PAGE as u32;
+    file.paragraphs = vec![
+        (base + 9, Some(vec![0x3C, 0x01])),
+        (base + 10, Some(vec![0x3C, 0x03])),
+        (base + 17, None),
+    ];
+    file.divisions = vec![(10, None), (17, None), (18, None)];
+    let (document, _) = read(&file.build());
+    assert_eq!(document.sections().len(), 2);
+    let paragraphs: Vec<_> = document
+        .paragraphs()
+        .unwrap()
+        .into_iter()
+        .map(|paragraph| {
+            (
+                paragraph.text().unwrap().to_string(),
+                paragraph.properties().justification,
+            )
+        })
+        .collect();
+    assert_eq!(
+        paragraphs,
+        [
+            ("Centred".to_string(), Justification::Center),
+            ("Next".to_string(), Justification::Left)
+        ],
+        "{paragraphs:?}"
+    );
+}
+
+/// All-zero entries pad a tab table; they are not tab stops.
+#[test]
+fn zero_padded_tab_slots_are_not_tabs() {
+    let mut group = vec![0x3C, 0x00, 0x1E, 0x00];
+    group.extend([0; 18]);
+    group.extend(1440u16.to_le_bytes());
+    group.extend([0, 0]);
+    group.extend(2880u16.to_le_bytes());
+    group.extend([2, 0]);
+    group.extend([0; 16]);
+    let mut file = File::plain(b"A\tB\tC\r\n");
+    file.paragraphs = vec![(PAGE as u32 + 8, Some(group))];
+    let (document, lowered) = read(&file.build());
+    let paragraphs = document.paragraphs().unwrap();
+    let tabs = &paragraphs[0].properties().tab_stops;
+    assert_eq!(tabs.len(), 2, "{tabs:?}");
+    assert!(defects(&lowered).is_empty(), "{:?}", defects(&lowered));
 }
 
 #[test]
@@ -336,8 +441,15 @@ fn reads_the_summary_sheet_as_metadata() {
     assert_eq!(lowered.metadata.title.as_deref(), Some("622agd"));
     assert_eq!(lowered.metadata.author.as_deref(), Some("JDM"));
     assert_eq!(
-        lowered.metadata.created.map(|created| created.to_string()),
+        lowered
+            .metadata
+            .modified
+            .map(|modified| modified.to_string()),
         Some("1989-08-26T00:00:00".to_string())
+    );
+    assert_eq!(
+        lowered.metadata.created.map(|created| created.to_string()),
+        Some("1988-08-01T00:00:00".to_string())
     );
 }
 

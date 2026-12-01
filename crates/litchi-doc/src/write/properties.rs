@@ -9,16 +9,19 @@ use super::Omission;
 use crate::sprm_operations as sprm;
 
 /// The formatting kinds met while decoding property groups that the
-/// document model does not carry.
+/// document model does not carry, each with the file offset of the
+/// structure it was first met in.
 #[derive(Debug, Default)]
 pub(super) struct Unread {
-    pub(super) kinds: Vec<Omission>,
+    pub(super) kinds: Vec<(Omission, u32)>,
+    /// The file offset of the structure being decoded.
+    pub(super) location: u32,
 }
 
 impl Unread {
     fn note(&mut self, omission: Omission) {
-        if !self.kinds.contains(&omission) {
-            self.kinds.push(omission);
+        if !self.kinds.iter().any(|&(kind, _)| kind == omission) {
+            self.kinds.push((omission, self.location));
         }
     }
 }
@@ -155,7 +158,8 @@ pub(super) struct Tab {
 /// signed twips (a line spacing of zero or less is automatic); bytes 12 and
 /// 14 the space before and after in twips; byte 16 the running-head code;
 /// and from byte 22 on, four bytes per tab stop: its position in twips, then
-/// its alignment (bits 0 to 2) and leader (bits 3 to 5).
+/// its alignment (bits 0 to 2) and leader (bits 3 to 5), up to the first
+/// all-zero entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Paragraph {
     pub(super) alignment: u8,
@@ -212,11 +216,13 @@ impl Paragraph {
         {
             unread.note(Omission::ParagraphFlags);
         }
+        // A group may pad its tab table with all-zero entries; the table
+        // ends at the first one.
         let mut tabs: Vec<Tab> = bytes
             .get(22..)
             .unwrap_or_default()
             .chunks(4)
-            .filter(|chunk| chunk.len() >= 2)
+            .take_while(|chunk| chunk.len() >= 2 && chunk.iter().any(|&byte| byte != 0))
             .map(|chunk| {
                 let kind = chunk.get(2).copied().unwrap_or(0);
                 if kind & 0xC0 != 0 {
@@ -321,12 +327,13 @@ mod section_sprm {
 
 /// Division properties (`SEP`), as twips.
 ///
-/// Byte 0 holds the division break and page-number format; bytes 2 and 4
-/// the page height and width; byte 6 the first page number (0xFFFF to
-/// continue the numbering); bytes 8 and 10 the top margin and text height;
-/// bytes 12 and 14 the left margin and text width; byte 17 the column
-/// count; bytes 18 and 20 the header and footer positions from the top of
-/// the page; byte 22 the space between columns.
+/// Bytes 2 and 4 hold the page height and width; byte 6 the first page
+/// number (0xFFFF to continue the numbering); bytes 8 and 10 the top margin
+/// and text height; bytes 12 and 14 the left margin and text width; byte 17
+/// the column count; bytes 18 and 20 the header and footer positions from
+/// the top of the page; byte 22 the space between columns. Bytes 0 and 1
+/// (the division break and page-number format), byte 16 and the bytes from
+/// 24 on are not read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Division {
     pub(super) page_height: u16,
@@ -456,7 +463,7 @@ mod tests {
                 ..Division::default()
             }
         );
-        assert_eq!(unread.kinds, [Omission::DivisionFormat]);
+        assert_eq!(unread.kinds, [(Omission::DivisionFormat, 0)]);
     }
 
     #[test]
@@ -488,10 +495,15 @@ mod tests {
     fn styled_groups_and_unknown_flags_are_noted() {
         let mut unread = Unread::default();
         let _ = Character::parse(&[0x01, 0x00, 0x18, 0x10], &mut unread);
-        let _ = Paragraph::parse(&[0x65], &mut unread);
+        unread.location = 128;
+        let _ = Paragraph::parse(&[0x65, 0x04], &mut unread);
         assert_eq!(
             unread.kinds,
-            [Omission::StyleSheet, Omission::CharacterFlags]
+            [
+                (Omission::StyleSheet, 0),
+                (Omission::CharacterFlags, 0),
+                (Omission::ParagraphFlags, 128)
+            ]
         );
     }
 

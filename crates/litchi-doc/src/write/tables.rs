@@ -46,18 +46,20 @@ pub(super) fn footnotes(
         return (Vec::new(), text_len);
     }
     let count = usize::from(u16::from_le_bytes([table[0], table[1]]));
-    let entries: Option<Vec<(u32, u32)>> = (4 + count * 8 <= table.len()).then(|| {
-        (0..count)
-            .map(|index| (dword(table, 4 + index * 8), dword(table, 8 + index * 8)))
-            .collect()
-    });
-    let Some(entries) = entries else {
+    if 4 + count * 8 > table.len() {
         report.record(Defect::FootnoteTable, location(&pages));
         return (Vec::new(), text_len);
-    };
-    if entries.len() < 2 {
+    }
+    if count < 2 {
         return (Vec::new(), text_len);
     }
+    // The entries and the footnotes made of them.
+    if !budget.charge(count * (size_of::<(u32, u32)>() + size_of::<Footnote>())) {
+        return (Vec::new(), text_len);
+    }
+    let entries: Vec<(u32, u32)> = (0..count)
+        .map(|index| (dword(table, 4 + index * 8), dword(table, 8 + index * 8)))
+        .collect();
     let main_end = entries[0].1;
     let (notes, end) = entries.split_at(entries.len() - 1);
     let texts_ordered =
@@ -66,9 +68,6 @@ pub(super) fn footnotes(
         && notes.iter().all(|&(reference, _)| reference < main_end);
     if !texts_ordered || !references_ordered {
         report.record(Defect::FootnoteTable, location(&pages));
-        return (Vec::new(), text_len);
-    }
-    if !budget.charge(entries.len() * size_of::<Footnote>()) {
         return (Vec::new(), text_len);
     }
     let last = entries.len() - 2;
@@ -171,61 +170,95 @@ pub(super) struct Summary {
     pub(super) revised: Vec<u8>,
 }
 
-/// The number of string offsets that start a summary sheet.
-const SUMMARY_FIELDS: usize = 9;
+/// The longest summary string read; the summary sheet's own fields are
+/// shorter.
+const SUMMARY_STRING: usize = 255;
 
-/// Read the summary sheet (`SUMD`): nine offsets from its start, to the
-/// title, author, operator, keywords, comments and version strings (each
-/// ending in a zero byte), the creation and revision dates (eight bytes
-/// each) and the character count. The first string follows the offsets
-/// directly.
+/// Read the summary sheet (`SUMD`). It starts with the offsets, from its
+/// start, of its fields in this order: the title, author, operator,
+/// keywords, comments and version strings (each ending in a zero byte), two
+/// dates of eight characters, and the character count. Two layouts occur,
+/// told apart by the first offset, which is the size of the offset table:
+/// nine offsets, with the fields stored in that order right after them, and
+/// ten offsets (the last one zero), with the title in a fixed field right
+/// after them and the other fields in any order.
+///
+/// The first date is the revision date and the second the creation date: in
+/// every corpus file that has both, the first is the same as or later than
+/// the second. LibreOffice reads them the other way round, which dates every
+/// such document's revision before its creation.
+///
+/// A field whose offset points into the offset table or past the sheet, or
+/// a fixed title field holding other bytes after its text, is read as
+/// absent, and the sheet is recorded as [`Defect::Summary`]; so is a sheet
+/// whose first offset is neither table size.
 pub(super) fn summary(source: &[u8], header: &Header, report: &mut Report) -> Option<Summary> {
     let start = usize::from(header.summary_page()) * PAGE;
     let sheet = source.get(start..).filter(|sheet| !sheet.is_empty())?;
     let sheet = &sheet[..sheet.len().min(PAGE * 4)];
     let location = u32::try_from(start).unwrap_or(u32::MAX);
-    let offsets: Option<Vec<usize>> = (0..SUMMARY_FIELDS)
-        .map(|index| {
-            sheet
-                .get(index * 2..index * 2 + 2)
-                .map(|pair| usize::from(u16::from_le_bytes([pair[0], pair[1]])))
+    let offset = |index: usize| {
+        sheet
+            .get(index * 2..index * 2 + 2)
+            .map(|pair| usize::from(u16::from_le_bytes([pair[0], pair[1]])))
+    };
+    let table = match offset(0) {
+        Some(18) => 18,
+        Some(20) => 20,
+        _ => {
+            report.record(Defect::Summary, location);
+            return None;
+        },
+    };
+    let mut unreadable = false;
+    // The ten-offset layout keeps the title in a fixed 41-byte field right
+    // after the table, zero after its text; a field holding other bytes
+    // after the text is not a title.
+    let title_field = sheet.get(table..sheet.len().min(table + 41));
+    if table == 20
+        && title_field.is_none_or(|field| {
+            let end = field
+                .iter()
+                .position(|&byte| byte == 0)
+                .unwrap_or(field.len());
+            field[end..].iter().any(|&byte| byte != 0)
         })
-        .collect();
-    let valid = offsets.as_ref().is_some_and(|offsets| {
-        offsets[0] == SUMMARY_FIELDS * 2
-            && offsets.windows(2).all(|pair| pair[0] <= pair[1])
-            && offsets[SUMMARY_FIELDS - 1] + 4 <= sheet.len()
-    });
-    let Some(offsets) = offsets.filter(|_| valid) else {
+    {
+        unreadable = true;
+    }
+    let title_readable = !unreadable;
+    let mut field = |index: usize, cap: usize| {
+        let bytes = offset(index)
+            .filter(|&at| at >= table && at < sheet.len())
+            .map(|at| {
+                let field = &sheet[at..sheet.len().min(at + cap)];
+                let end = field
+                    .iter()
+                    .position(|&byte| byte == 0)
+                    .unwrap_or(field.len());
+                field[..end].trim_ascii_end().to_vec()
+            });
+        unreadable |= bytes.is_none();
+        bytes.unwrap_or_default()
+    };
+    let summary = Summary {
+        title: if title_readable {
+            field(0, SUMMARY_STRING)
+        } else {
+            Vec::new()
+        },
+        author: field(1, SUMMARY_STRING),
+        operator: field(2, SUMMARY_STRING),
+        keywords: field(3, SUMMARY_STRING),
+        comments: field(4, SUMMARY_STRING),
+        version: field(5, SUMMARY_STRING),
+        revised: field(6, 8),
+        created: field(7, 8),
+    };
+    if unreadable {
         report.record(Defect::Summary, location);
-        return None;
-    };
-    let string = |index: usize| {
-        let field = &sheet[offsets[index]..offsets[index + 1]];
-        let end = field
-            .iter()
-            .position(|&byte| byte == 0)
-            .unwrap_or(field.len());
-        field[..end].to_vec()
-    };
-    let date = |index: usize| {
-        let field = &sheet[offsets[index]..offsets[index + 1].min(offsets[index] + 8)];
-        let end = field
-            .iter()
-            .position(|&byte| byte == 0)
-            .unwrap_or(field.len());
-        field[..end].trim_ascii().to_vec()
-    };
-    Some(Summary {
-        title: string(0),
-        author: string(1),
-        operator: string(2),
-        keywords: string(3),
-        comments: string(4),
-        version: string(5),
-        created: date(6),
-        revised: date(7),
-    })
+    }
+    Some(summary)
 }
 
 #[cfg(test)]
@@ -250,7 +283,60 @@ mod tests {
         assert_eq!(summary.title, b"622agd");
         assert_eq!(summary.author, b"JDM");
         assert_eq!(summary.comments, b"Revised agenda");
-        assert_eq!(summary.created, b"08/26/89");
-        assert_eq!(summary.revised, b"08/01/88");
+        assert_eq!(summary.revised, b"08/26/89");
+        assert_eq!(summary.created, b"08/01/88");
+        assert!(report.tolerance.is_clean());
+    }
+
+    /// The ten-offset layout, as 921227.doc stores it: the title in a fixed
+    /// field after the table, the strings in any order.
+    #[test]
+    fn reads_the_ten_offset_summary_sheet_and_records_unreadable_fields() {
+        let mut sheet = vec![0u8; 0x80];
+        for (index, offset) in [0x14u16, 0x55, 0x5E, 0x3E, 0x3F, 0x40, 0x6F, 0x67, 0x77, 0]
+            .into_iter()
+            .enumerate()
+        {
+            sheet[index * 2..index * 2 + 2].copy_from_slice(&offset.to_le_bytes());
+        }
+        sheet[0x14..0x33].copy_from_slice(b"U.S. DEPARTMENT OF THE INTERIOR");
+        sheet[0x55..0x5E].copy_from_slice(b"MPDOUKAS\0");
+        sheet[0x5E..0x67].copy_from_slice(b"MPDOUKAS\0");
+        sheet[0x67..0x77].copy_from_slice(b"01/10/9502/17/95");
+        let mut source = super::super::header::word_for_dos(10);
+        let header = Header::parse(&source).unwrap();
+        source.truncate(usize::from(header.summary_page()) * PAGE);
+        source.extend_from_slice(&sheet);
+        let mut report = Report::default();
+        let read = summary(&source, &header, &mut report).expect("a summary");
+        assert_eq!(read.title, b"U.S. DEPARTMENT OF THE INTERIOR");
+        assert_eq!(
+            (read.author.as_slice(), read.operator.as_slice()),
+            (&b"MPDOUKAS"[..], &b"MPDOUKAS"[..])
+        );
+        assert_eq!(
+            (read.revised.as_slice(), read.created.as_slice()),
+            (&b"02/17/95"[..], &b"01/10/95"[..])
+        );
+        assert!(report.tolerance.is_clean());
+
+        // An offset into the table is a field that cannot be read.
+        source[usize::from(header.summary_page()) * PAGE + 6] = 0;
+        let mut report = Report::default();
+        let read = summary(&source, &header, &mut report).expect("a summary");
+        assert!(read.keywords.is_empty());
+        assert_eq!(read.title, b"U.S. DEPARTMENT OF THE INTERIOR");
+        assert_eq!(report.defects().collect::<Vec<_>>(), [Defect::Summary]);
+
+        // So is a title field holding other bytes after its text, as when
+        // a second offset table fills it.
+        let at = usize::from(header.summary_page()) * PAGE;
+        source[at + 6] = 0x3E;
+        source[at + 0x14..at + 0x1C].copy_from_slice(&[b'@', 0, 0, 0, b'A', 0, 0, 0]);
+        let mut report = Report::default();
+        let read = summary(&source, &header, &mut report).expect("a summary");
+        assert!(read.title.is_empty());
+        assert_eq!(read.author, b"MPDOUKAS");
+        assert_eq!(report.defects().collect::<Vec<_>>(), [Defect::Summary]);
     }
 }

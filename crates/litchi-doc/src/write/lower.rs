@@ -4,8 +4,11 @@
 //! The lowered `WordDocument` starts with a Word 97 FIB, followed by one
 //! Unicode piece of text: the main text, the footnote story and the header
 //! story, in that order. Word for MS-DOS ends a paragraph with CR LF, which
-//! becomes one paragraph mark; a division mark becomes a section mark; its
-//! running-head paragraphs move into the header story of their division;
+//! becomes one paragraph mark; a division mark ends its section, whose last
+//! paragraph ends with a paragraph mark, as the paragraph splitter of the
+//! document model and the litchi DOC writer expect (a section-mark
+//! character would join the paragraphs on both sides); its running-head
+//! paragraphs move into the header story of their division;
 //! and its footnote text, which follows the main text, becomes the footnote
 //! story. The lowered formatted disk pages and section properties follow
 //! the text, and every other table goes to the lowered table stream. These
@@ -64,7 +67,6 @@ mod character {
     pub(super) const TAB: u16 = 0x0009;
     pub(super) const LINE_BREAK: u16 = 0x000B;
     pub(super) const PAGE_BREAK: u16 = 0x000C;
-    pub(super) const SECTION_MARK: u16 = 0x000C;
     pub(super) const PARAGRAPH_MARK: u16 = 0x000D;
     pub(super) const FIELD_BEGIN: u8 = 0x13;
     pub(super) const FIELD_END: u8 = 0x15;
@@ -421,7 +423,10 @@ impl<'s> Lowering<'s> {
             text_end,
             &mut self.report,
             &mut self.budget,
-            |bytes, _, _| Character::parse(bytes, &mut unread),
+            |bytes, _, location| {
+                unread.location = location;
+                Character::parse(bytes, &mut unread)
+            },
         );
         let mut sorted_tabs = None;
         self.paragraph_runs = pages::runs(
@@ -433,6 +438,7 @@ impl<'s> Lowering<'s> {
             |bytes, budget, location| {
                 // Each stored tab stop is four bytes and decodes to one.
                 budget.charge(bytes.len().saturating_sub(22) / 4 * size_of::<Tab>());
+                unread.location = location;
                 let (paragraph, resorted) = Paragraph::parse(bytes, &mut unread);
                 if resorted {
                     sorted_tabs.get_or_insert(location);
@@ -446,7 +452,7 @@ impl<'s> Lowering<'s> {
             self.report.record(Defect::TabStops, location);
         }
 
-        let (footnotes, main_end) = tables::footnotes(
+        let (mut footnotes, main_end) = tables::footnotes(
             self.source,
             &self.header,
             &mut self.report,
@@ -462,15 +468,39 @@ impl<'s> Lowering<'s> {
         self.budget.check()?;
         let summary = tables::summary(self.source, &self.header, &mut self.report);
 
-        let (main, sections) = self.main_story(&divisions, &footnotes);
+        let checkpoint = (self.report.tolerance.clone(), self.budget.used);
+        let (mut main, mut sections) = self.main_story(&divisions, &footnotes);
         self.budget.check()?;
+        if main.references.len() != footnotes.len() {
+            // A reference on a paragraph end or in a running head leaves its
+            // footnote without a reference in the main text. The table is
+            // dropped and the main text read again to the end of the text,
+            // so the footnote text stays in it. What the first reading
+            // recorded and charged is discarded with it.
+            (self.report.tolerance, self.budget.used) = checkpoint;
+            let location = u32::from(self.header.footnote_pages().start) * PAGE as u32;
+            self.report.record(Defect::FootnoteTable, location);
+            footnotes.clear();
+            let divisions = tables::divisions(
+                self.source,
+                &self.header,
+                self.header.text_len(),
+                &mut Report::default(),
+                &mut self.budget,
+            );
+            self.character_cursor = 0;
+            self.paragraph_cursor = 0;
+            self.facing_pages = false;
+            (main, sections) = self.main_story(&divisions, &footnotes);
+            self.budget.check()?;
+        }
         let notes = self.footnote_story(&footnotes);
         self.budget.check()?;
         let headers = self.header_story(&sections);
         self.budget.check()?;
         self.note_omissions();
 
-        let lowered = self.assemble(&main, &notes, &headers, &footnotes, &sections)?;
+        let lowered = self.assemble(&main, &notes, &headers, &sections)?;
         let metadata = summary
             .map(|summary| self.metadata(&summary))
             .unwrap_or_default();
@@ -656,8 +686,7 @@ impl<'s> Lowering<'s> {
         }
         let mut references = footnotes.iter().map(|note| note.reference).peekable();
         let mut start = 0u32;
-        for (index, division) in divisions.iter().enumerate() {
-            let last = index + 1 == divisions.len();
+        for division in divisions {
             let end = division.end;
             let mut section = self.section(division);
             let mut cp = start;
@@ -676,6 +705,17 @@ impl<'s> Lowering<'s> {
                     dos::DIVISION if ends_division || self.ends_paragraph_run_at(cp) => Some(1),
                     _ => None,
                 };
+                // A division mark right after a paragraph end only ends the
+                // division: the section ends with that paragraph's mark, and
+                // the division mark is not a paragraph of its own, which
+                // would take the mark's properties and join the next one.
+                let follows_paragraph = !pending.has_open_paragraph()
+                    && main.text.last() == Some(&character::PARAGRAPH_MARK)
+                    && main.len() > sections.last().map_or(0, |s: &Section| s.end);
+                if byte == dos::DIVISION && ends_division && follows_paragraph {
+                    cp += 1;
+                    continue;
+                }
                 match paragraph_end {
                     Some(width) => {
                         let last_byte = cp + width - 1;
@@ -685,15 +725,7 @@ impl<'s> Lowering<'s> {
                             pending.push(character::PAGE_BREAK, format, &mut self.budget);
                         }
                         cp += width;
-                        let at_end = cp >= end;
-                        self.route(
-                            &mut main,
-                            &mut pending,
-                            &mut section,
-                            paragraph,
-                            format,
-                            at_end && !last,
-                        );
+                        self.route(&mut main, &mut pending, &mut section, paragraph, format);
                     },
                     None => {
                         self.put_byte(&mut pending, cp, is_reference);
@@ -703,28 +735,19 @@ impl<'s> Lowering<'s> {
             }
             if pending.has_open_paragraph() {
                 let (format, paragraph) = self.mark_formats(end.saturating_sub(1));
-                self.route(
-                    &mut main,
-                    &mut pending,
-                    &mut section,
-                    paragraph,
-                    format,
-                    !last,
-                );
+                self.route(&mut main, &mut pending, &mut section, paragraph, format);
             }
-            // A section ends with its own mark even when its last paragraph
-            // was a running head.
-            let mark = if last {
-                character::PARAGRAPH_MARK
-            } else {
-                character::SECTION_MARK
-            };
-            let closed = main.text.last() == Some(&mark)
-                && main.paragraphs.last().is_some_and(|p| p.1 == main.len())
-                && main.len() > sections.last().map_or(0, |s: &Section| s.end);
+            // A section ends with a paragraph of its own even when its last
+            // paragraph was a running head.
+            let closed = main.len() > sections.last().map_or(0, |s: &Section| s.end);
             if !closed {
                 let format = self.format((Character::default(), false));
-                main.end_paragraph(mark, format, u32::MAX, &mut self.budget);
+                main.end_paragraph(
+                    character::PARAGRAPH_MARK,
+                    format,
+                    u32::MAX,
+                    &mut self.budget,
+                );
             }
             section.end = main.len();
             sections.push(section);
@@ -762,7 +785,6 @@ impl<'s> Lowering<'s> {
         section: &mut Section,
         paragraph: Option<u32>,
         format: u32,
-        section_mark: bool,
     ) {
         let rhc = self
             .paragraph(paragraph)
@@ -782,12 +804,7 @@ impl<'s> Lowering<'s> {
                 }
             },
             None => {
-                let mark = if section_mark {
-                    character::SECTION_MARK
-                } else {
-                    character::PARAGRAPH_MARK
-                };
-                pending.end_paragraph(mark, format, index, &mut self.budget);
+                pending.end_paragraph(character::PARAGRAPH_MARK, format, index, &mut self.budget);
                 main.append(pending, &mut self.budget);
             },
         }
@@ -800,7 +817,10 @@ impl<'s> Lowering<'s> {
         let properties = match division.properties {
             None => Division::default(),
             Some(at) => match tables::division_group(self.source, at) {
-                Some(bytes) => Division::parse(bytes, &mut self.unread),
+                Some(bytes) => {
+                    self.unread.location = at;
+                    Division::parse(bytes, &mut self.unread)
+                },
                 None => {
                     self.report.record(Defect::DivisionProperties, at);
                     Division::default()
@@ -935,8 +955,8 @@ impl<'s> Lowering<'s> {
     fn note_omissions(&mut self) {
         let mut kinds = std::mem::take(&mut self.unread.kinds);
         kinds.sort_unstable();
-        for kind in kinds {
-            self.report.omit(kind, 0);
+        for (kind, location) in kinds {
+            self.report.omit(kind, location);
         }
     }
 
@@ -986,22 +1006,13 @@ impl<'s> Lowering<'s> {
         main: &Story,
         notes: &(Story, Vec<u32>),
         headers: &(Story, Vec<u32>),
-        footnotes: &[Footnote],
         sections: &[Section],
     ) -> Result<Vec<u8>> {
         let (notes, note_ends) = notes;
         let (headers, header_positions) = headers;
         let ccp_text = main.len();
-        let references: Vec<(u32, bool)> = main.references.clone();
-        let (notes, note_ends) = if references.len() == footnotes.len() {
-            (notes, note_ends.as_slice())
-        } else {
-            // A reference that is not in the main text (inside a running
-            // head, or on a paragraph mark) leaves the notes unpaired.
-            let location = u32::from(self.header.footnote_pages().start) * PAGE as u32;
-            self.report.record(Defect::FootnoteTable, location);
-            (&EMPTY_STORY, &[][..])
-        };
+        // The main text keeps one reference per footnote (see `run`).
+        let references = &main.references;
         let ccp_ftn = notes.len();
         let ccp_hdd = headers.len();
         let total = ccp_text
@@ -1129,11 +1140,11 @@ impl<'s> Lowering<'s> {
 
         if ccp_ftn > 0 {
             let mut plcf = Vec::with_capacity(references.len() * 6 + 4);
-            for &(at, _) in &references {
+            for &(at, _) in references {
                 plcf.extend_from_slice(&at.to_le_bytes());
             }
             plcf.extend_from_slice(&ccp_text.to_le_bytes());
-            for &(_, auto) in &references {
+            for &(_, auto) in references {
                 plcf.extend_from_slice(&u16::from(auto).to_le_bytes());
             }
             self.put(pointer::PLCFFND_REF, &plcf)?;
@@ -1265,15 +1276,6 @@ impl<'s> Lowering<'s> {
         }
     }
 }
-
-/// A story with no text, for unpaired footnotes.
-static EMPTY_STORY: Story = Story {
-    text: Vec::new(),
-    characters: Vec::new(),
-    paragraphs: Vec::new(),
-    fields: Vec::new(),
-    references: Vec::new(),
-};
 
 /// A summary-sheet date, `M/D/YY` with one- or two-digit fields, as a
 /// zone-less midnight of a year in the 1900s.
