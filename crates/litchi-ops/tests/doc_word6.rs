@@ -180,6 +180,14 @@ fn word6_documents_convert_to_docx() {
         let source: String = file.text().unwrap().split_whitespace().take(5).collect();
         let target: String = docx.text().unwrap().split_whitespace().take(5).collect();
         assert_eq!(source, target, "{name}");
+        // The title and authors carry over, whichever of the property set
+        // and the associated strings supplies them.
+        let source = file.metadata().unwrap().unwrap();
+        let target = docx.metadata().unwrap().unwrap();
+        assert!(source.title.is_some(), "{name}");
+        assert_eq!(source.title, target.title, "{name}");
+        assert_eq!(source.author, target.author, "{name}");
+        assert_eq!(source.last_modified_by, target.last_modified_by, "{name}");
         if name == "532241.doc" {
             // Auto-numbering is not carried; the converter says so.
             assert!(
@@ -193,6 +201,18 @@ fn word6_documents_convert_to_docx() {
             );
         }
     }
+}
+
+#[test]
+fn word6_metadata_comes_from_the_associated_strings_where_the_property_set_is_silent() {
+    // The Macintosh Word 95 file's property set is stored with properties
+    // at offsets that are not multiples of 4; its associated strings hold
+    // the same title and authors.
+    let file = open(fixture("532241.doc")).unwrap();
+    let metadata = file.metadata().unwrap().unwrap();
+    assert_eq!(metadata.title.as_deref(), Some("HST AO Addendum"));
+    assert_eq!(metadata.author.as_deref(), Some("Code S"));
+    assert_eq!(metadata.last_modified_by.as_deref(), Some("Code S"));
 }
 
 #[test]

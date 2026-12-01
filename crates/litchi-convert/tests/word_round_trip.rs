@@ -214,6 +214,19 @@ fn a_doc_page_number_character_becomes_a_page_field() {
 }
 
 #[test]
+fn word95_associated_strings_become_docx_core_properties() {
+    // A Macintosh Word 95 file: its associated strings hold the title and
+    // authors that its property set's unaligned properties do not give.
+    let path = common::corpus_root().join("../govdocs1/doc/532241.doc");
+    let converted = convert(&common::read(&path), FileFormat::Docx, &Options::new()).unwrap();
+    let package = litchi_docx::Package::from_bytes(&converted.output).unwrap();
+    let props = package.metadata().unwrap();
+    assert_eq!(props.title.as_deref(), Some("HST AO Addendum"));
+    assert_eq!(props.author.as_deref(), Some("Code S"));
+    assert_eq!(props.last_modified_by.as_deref(), Some("Code S"));
+}
+
+#[test]
 fn doc_macros_are_reported_for_docx() {
     let path = common::corpus_root().join("word/word-recorded-macro.doc");
     let converted = convert(&common::read(&path), FileFormat::Docx, &Options::new()).unwrap();
