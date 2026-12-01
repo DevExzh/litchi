@@ -327,7 +327,7 @@ fn text_and_alignment_splice_the_text_and_set_the_alignment() {
     // segment; the untouched paragraph keeps its bytes.
     assert_eq!(
         edited.to_bytes().unwrap(),
-        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\qc \plain One\par \pard\plain B\par}"
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain\qc One\par \pard\plain B\par}"
     );
 
     // An existing alignment control is replaced in place.
@@ -343,30 +343,24 @@ fn text_and_alignment_splice_the_text_and_set_the_alignment() {
         br"{\rtf1\pard\plain\qj One\par \pard\plain B\par}"
     );
 
-    // A paragraph whose alignment the next one inherits cannot be spliced
-    // alone; the plain body is rewritten instead and keeps the next
-    // paragraph's alignment.
+    // The next paragraph inherits the edited one's `\qr`; a copy of it at
+    // the next segment's start keeps it right aligned.
     let source = br"{\rtf1\pard\qr A\par B\par}";
     let edited =
         replace_batch(source, &[(0, "One")], &[(0, litchi_rtf::Alignment::Center)]).unwrap();
-    let formats: Vec<_> = edited
-        .body()
-        .paragraphs()
-        .map(|paragraph| paragraph.format().alignment())
-        .collect();
     assert_eq!(
-        formats,
-        [litchi_rtf::Alignment::Center, litchi_rtf::Alignment::Right]
+        edited.to_bytes().unwrap(),
+        br"{\rtf1\pard\qc One\par \qr B\par}"
     );
-    assert_eq!(paragraphs(&edited), ["One", "B"]);
 }
 
 #[test]
 fn text_and_alignment_keep_the_plain_text_guard() {
-    // The splice cannot realign the first paragraph alone (the second
-    // inherits its alignment), and the whole-body rewrite would drop the
-    // third paragraph's `\pard\plain`: the set is refused.
-    let source = br"{\rtf1\pard\plain\qr A\par B\par \pard\plain C\par}";
+    // The splice cannot restore the second paragraph's default alignment
+    // with an explicit `\ql` (it is right-to-left), and the whole-body
+    // rewrite would drop the third paragraph's `\pard\plain`: the set is
+    // refused.
+    let source = br"{\rtf1\pard\plain\rtlpar A\par B\par \pard\plain C\par}";
     let error = replace_batch(source, &[(0, "One")], &[(0, litchi_rtf::Alignment::Center)])
         .err()
         .unwrap();
@@ -388,12 +382,12 @@ fn alignment_only_sets_splice_each_paragraph() {
     let edited = replace_batch(source, &[], &[(1, center)]).unwrap();
     assert_eq!(
         edited.to_bytes().unwrap(),
-        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain A\par \pard\qc \plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain A\par \pard\plain\qc B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
     );
     let edited = replace_batch(source, &[], &[(0, center)]).unwrap();
     assert_eq!(
         edited.to_bytes().unwrap(),
-        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\qc \plain A\par \pard\plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain\qc A\par \pard\plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
     );
     let edited = replace_batch(
         source,
@@ -403,7 +397,7 @@ fn alignment_only_sets_splice_each_paragraph() {
     .unwrap();
     assert_eq!(
         edited.to_bytes().unwrap(),
-        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\qc \plain A\par \pard\plain B\par \pard\qr \plain\nowidctlpar\hyphpar0 C\par}"
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain\qc A\par \pard\plain B\par \pard\plain\qr\nowidctlpar\hyphpar0 C\par}"
     );
 }
 
@@ -414,25 +408,165 @@ fn text_and_alignment_on_different_paragraphs_splice_both() {
         replace_batch(source, &[(0, "One")], &[(1, litchi_rtf::Alignment::Center)]).unwrap();
     assert_eq!(
         edited.to_bytes().unwrap(),
-        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain One\par \pard\qc \plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain One\par \pard\plain\qc B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
+    );
+}
+
+fn alignments(package: &Package) -> Vec<litchi_rtf::Alignment> {
+    package
+        .body()
+        .paragraphs()
+        .map(|paragraph| paragraph.format().alignment())
+        .collect()
+}
+
+fn realign(source: &[u8], position: usize, alignment: litchi_rtf::Alignment) -> Vec<u8> {
+    let edited = replace_batch(source, &[], &[(position, alignment)])
+        .unwrap_or_else(|error| panic!("realign paragraph {position}: {error:?}"));
+    let original = Package::from_bytes(source).unwrap();
+    let mut expected = alignments(&original);
+    expected[position] = alignment;
+    assert_eq!(alignments(&edited), expected);
+    assert_eq!(paragraphs(&edited), paragraphs(&original));
+    edited.to_bytes().unwrap()
+}
+
+#[test]
+fn an_inherited_alignment_is_restored_on_the_next_paragraph() {
+    use litchi_rtf::Alignment::Center;
+
+    // One copy of the alignment in effect at the end of the edited
+    // paragraph, at the next segment's start, restores every paragraph
+    // that inherits it.
+    assert_eq!(
+        realign(br"{\rtf1\pard\qr A\par B\par C\par}", 0, Center),
+        br"{\rtf1\pard\qc A\par \qr B\par C\par}"
+    );
+
+    // Without an alignment control the inheriting paragraphs are left
+    // aligned by default; `\ql` keeps them so, and `\nowidctlpar` stays.
+    let inherit = br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard\nowidctlpar A\par B\par C\par}";
+    assert_eq!(
+        realign(inherit, 0, Center),
+        br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard\qc\nowidctlpar A\par \ql B\par C\par}"
+    );
+    assert_eq!(
+        realign(inherit, 1, Center),
+        br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard\nowidctlpar A\par \qc B\par \ql C\par}"
+    );
+    assert_eq!(
+        realign(inherit, 2, Center),
+        br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\pard\nowidctlpar A\par B\par \qc C\par}"
+    );
+
+    // Cocoa ends paragraphs with `\<newline>`.
+    let cocoa = b"{\\rtf1\\ansi\\ansicpg1252\\cocoartf2580\n{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica;}\n\\pard\\tx560\\pardirnatural\\partightenfactor0\n\n\\f0\\fs24 \\cf0 A\\\nB\\\nC}";
+    assert_eq!(
+        realign(cocoa, 1, Center),
+        b"{\\rtf1\\ansi\\ansicpg1252\\cocoartf2580\n{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica;}\n\\pard\\tx560\\pardirnatural\\partightenfactor0\n\n\\f0\\fs24 \\cf0 A\\\n\\qc B\\\n\\ql C}"
     );
 }
 
 #[test]
-fn an_inherited_alignment_falls_back_to_the_layout_rewrite() {
-    // The second paragraph inherits the first one's `\qr`, so the first
-    // cannot be realigned alone; the layout rewrite keeps the second right
-    // aligned.
-    let source = br"{\rtf1\pard\qr A\par B\par}";
-    let edited = replace_batch(source, &[], &[(0, litchi_rtf::Alignment::Center)]).unwrap();
-    let formats: Vec<_> = edited
-        .body()
-        .paragraphs()
-        .map(|paragraph| paragraph.format().alignment())
-        .collect();
+fn producer_bodies_with_inherited_alignment_restore_it() {
+    use litchi_rtf::Alignment::Center;
+
+    // WordPad: one `\pard` opens the body and every paragraph inherits it.
+    let wordpad = b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times;}{\\f1 Verdana;}}\\viewkind4\\uc1\\pard\\f0\\fs24\\par\r\n\\b\\f1\\fs36 Title \\par\r\n\\fs28\\par\r\n\\b0\\f0\\fs24 Body\\par\r\n}";
     assert_eq!(
-        formats,
-        [litchi_rtf::Alignment::Center, litchi_rtf::Alignment::Right]
+        realign(wordpad, 0, Center),
+        b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times;}{\\f1 Verdana;}}\\viewkind4\\uc1\\pard\\qc\\f0\\fs24\\par\r\n\\ql \\b\\f1\\fs36 Title \\par\r\n\\fs28\\par\r\n\\b0\\f0\\fs24 Body\\par\r\n}"
     );
-    assert_eq!(paragraphs(&edited), ["A", "B"]);
+    assert_eq!(
+        realign(wordpad, 1, Center),
+        b"{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0 Times;}{\\f1 Verdana;}}\\viewkind4\\uc1\\pard\\f0\\fs24\\par\r\n\\qc \\b\\f1\\fs36 Title \\par\r\n\\ql \\fs28\\par\r\n\\b0\\f0\\fs24 Body\\par\r\n}"
+    );
+
+    // Cocoa with an explicit `\ql\qnatural`: the copy is the source's `\ql`.
+    let cocoa = b"{\\rtf1\\ansi\\cocoartf949\n{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica;}\n\\pard\\tx560\\tx1120\\ql\\qnatural\\pardirnatural\n\n\\f0\\fs24 \\cf0 SIERRA CLUB\\\n\\\nFebruary 6, 2008\\\n}";
+    assert_eq!(
+        realign(cocoa, 0, Center),
+        b"{\\rtf1\\ansi\\cocoartf949\n{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica;}\n\\pard\\tx560\\tx1120\\qc\\qnatural\\pardirnatural\n\n\\f0\\fs24 \\cf0 SIERRA CLUB\\\n\\ql \\\nFebruary 6, 2008\\\n}"
+    );
+
+    // Word: paragraphs that end inside a run group; the copy goes where the
+    // next paragraph starts inside the group and again after the group
+    // closes back to the root.
+    let grouped = b"{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\pard\\plain \\qr \\li0\\widctlpar\\fs20 {\\fs18 FTS}{\\fs18 \r\n\\par Moderator: }{\\fs18 Mary}{\\fs18 \r\n\\par }{\\fs18 Page}\r\n\\par }";
+    assert_eq!(
+        realign(grouped, 0, Center),
+        b"{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\pard\\plain \\qc \\li0\\widctlpar\\fs20 {\\fs18 FTS}{\\fs18 \r\n\\par \\qr Moderator: }\\qr {\\fs18 Mary}{\\fs18 \r\n\\par }{\\fs18 Page}\r\n\\par }"
+    );
+
+    // Word 97: several paragraphs inside one run group; the new control and
+    // its restore are written inside that group, whose close ends both.
+    let inner = b"{\\rtf1\\ansi{\\fonttbl{\\f2 Arial;}}\\pard\\plain \\nowidctlpar\\f6\\fs20 {\\f2\\fs24 \r\nTitle\r\n\\par \r\n\\par \\tab (a) Body\r\n\\par }}";
+    assert_eq!(
+        realign(inner, 1, Center),
+        b"{\\rtf1\\ansi{\\fonttbl{\\f2 Arial;}}\\pard\\plain \\nowidctlpar\\f6\\fs20 {\\f2\\fs24 \r\nTitle\r\n\\par \r\n\\qc \\par \\ql \\tab (a) Body\r\n\\par }}"
+    );
+
+    // A body wrapped in a section group: the paragraph's own `\\pard` run
+    // sits at that group's depth.
+    let wrapped = b"{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\n{\\sectd\n\\pard\\plain\\fs80\\b\\tqc\\tx4680\n\\tab Unit\\par\n\\pard\\plain\\fs40\\b\n\\tab Lookup\\par\n\\pard\\plain\\fs24 Body\\par\n}}";
+    assert_eq!(
+        realign(wrapped, 1, Center),
+        b"{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\n{\\sectd\n\\pard\\plain\\fs80\\b\\tqc\\tx4680\n\\tab Unit\\par\n\\pard\\plain\\qc\\fs40\\b\n\\tab Lookup\\par\n\\pard\\plain\\fs24 Body\\par\n}}"
+    );
+
+    // Word 97: a paragraph whose segment starts inside the previous
+    // paragraph's run group; its own `\\pard` follows the group's close.
+    let after_group = b"{\\rtf1\\ansi{\\fonttbl{\\f3 Symbol;}}\\pard\\plain \\s1\\keepn {\\b Technology\r\n\\par {\\pntext\\pard\\plain\\f3 \\'b7\\tab}}\\pard\\plain \\fi-360\\li360 Item\\par }";
+    assert_eq!(
+        realign(after_group, 1, Center),
+        b"{\\rtf1\\ansi{\\fonttbl{\\f3 Symbol;}}\\pard\\plain \\s1\\keepn {\\b Technology\r\n\\par {\\pntext\\pard\\plain\\f3 \\'b7\\tab}}\\pard\\plain\\qc \\fi-360\\li360 Item\\par }"
+    );
+
+    // Word: paragraphs that end with their run group's close.
+    let closed = b"{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\pard\\plain \\ql \\li0\\nowidctlpar\\fs24 {\\f1\\fs50 Technical Guide\r\n\\par }{\\f1\\fs42 April 2002}{\\f1\\fs20 \r\n\\par }{\\b\\f1 Table\r\n\\par }}";
+    assert_eq!(
+        realign(closed, 1, Center),
+        b"{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}\\pard\\plain \\ql \\li0\\nowidctlpar\\fs24 {\\f1\\fs50 Technical Guide\r\n\\par }\\qc {\\f1\\fs42 April 2002}{\\f1\\fs20 \r\n\\par }\\ql {\\b\\f1 Table\r\n\\par }}"
+    );
+}
+
+#[test]
+fn right_to_left_inheritors_without_an_alignment_control_are_refused() {
+    use litchi_rtf::Alignment::Center;
+
+    // A right-to-left paragraph without an alignment control starts at the
+    // right; an explicit `\ql` would make it physically left.
+    let source = br"{\rtf1\pard\rtlpar A\par B\par}";
+    let result = replace_batch(source, &[], &[(0, Center)]);
+    let error = match result {
+        Ok(package) => panic!("{}", String::from_utf8_lossy(&package.to_bytes().unwrap())),
+        Err(error) => error,
+    };
+    let litchi_rtf::edit::Error::Refused(refusal) = error else {
+        panic!("expected a refusal, got {error:?}");
+    };
+    assert_eq!(
+        refusal.kind(),
+        litchi_rtf::edit::RefusalKind::UnsupportedContent
+    );
+
+    // With an alignment control in effect, its copy is exact.
+    assert_eq!(
+        realign(br"{\rtf1\pard\rtlpar\qr A\par B\par}", 0, Center),
+        br"{\rtf1\pard\rtlpar\qc A\par \qr B\par}"
+    );
+}
+
+#[test]
+fn inheritors_whose_style_sets_an_alignment_are_refused() {
+    // `\ql` would override the style's centring of the inheriting
+    // paragraph.
+    let source = br"{\rtf1{\stylesheet{\s0 Normal;}{\s1\qc Centered;}}\pard\s1 A\par B\par}";
+    let error = replace_batch(source, &[], &[(0, litchi_rtf::Alignment::Right)])
+        .err()
+        .unwrap();
+    assert!(
+        matches!(error, litchi_rtf::edit::Error::Refused(_)),
+        "{error:?}"
+    );
 }

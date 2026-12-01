@@ -5161,9 +5161,14 @@ impl Edit {
             return self.commit_marks();
         }
         // A batch of paragraph texts and alignments splices each paragraph's
-        // own segment so untouched paragraphs keep their bytes; the
-        // whole-body rewrite runs only when a splice refuses.
+        // own segment so untouched paragraphs keep their bytes. A batch with
+        // text falls back to the guarded whole-body rewrite when a splice
+        // refuses; an alignment-only batch does not, because the layout
+        // rewrite re-encodes every paragraph.
         if let Some(texts) = self.paragraph_splice_batch() {
+            if texts.is_empty() {
+                return self.commit_paragraph_splices(&texts);
+            }
             return match self.commit_paragraph_splices(&texts) {
                 Err(Error::Refused(splice))
                     if matches!(
@@ -5247,7 +5252,8 @@ impl Edit {
     /// The indices of the text operations of a staged batch that per-
     /// paragraph splices can publish: paragraph alignments, single-line
     /// paragraph texts from one batch, or both, and nothing else. A lone
-    /// text keeps its own splice-first path.
+    /// text keeps its own splice-first path, and so does a batch of texts
+    /// that changes nothing.
     fn paragraph_splice_batch(&self) -> Option<Vec<usize>> {
         let mut texts = Vec::new();
         let mut alignments = 0usize;
@@ -5271,7 +5277,9 @@ impl Edit {
             }
         }
         let one_text_batch = texts.is_empty() || self.paragraph_batch_len == Some(texts.len());
-        (changes && one_text_batch && (texts.len() > 1 || alignments > 0)).then_some(texts)
+        let alignment_only = texts.is_empty() && alignments > 0;
+        ((changes || alignment_only) && one_text_batch && (texts.len() > 1 || alignments > 0))
+            .then_some(texts)
     }
 
     /// Publish a paragraph text and alignment batch as one commit: each text
