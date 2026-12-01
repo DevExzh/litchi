@@ -343,9 +343,7 @@ fn lossy_properties() -> litchi_ole_common::property_set::SummaryProperties {
     let mut stream = vec![0xfe, 0xff, 0, 0, 0, 0, 0, 0];
     stream.extend_from_slice(&[0; 16]);
     stream.extend_from_slice(&u32le(1));
-    stream.extend_from_slice(
-        litchi_ole_common::property_set::SUMMARY_INFORMATION_FMTID.as_bytes(),
-    );
+    stream.extend_from_slice(litchi_ole_common::property_set::SUMMARY_INFORMATION_FMTID.as_bytes());
     stream.extend_from_slice(&u32le(48));
     stream.extend_from_slice(&section);
 
