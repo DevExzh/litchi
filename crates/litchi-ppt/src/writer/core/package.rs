@@ -827,7 +827,13 @@ impl Builder {
         let current_user = build_current_user_stream(user_edit_offset, encrypted);
         // A presentation without properties keeps the fixed blank streams
         // byte for byte; one with properties carries the serialized sections.
-        let (summary_info, doc_summary) = match self.properties.to_streams()? {
+        // A container failure stays an OLE error; a stream that would not
+        // read back as written is refused as data this writer cannot store.
+        let streams = self.properties.to_streams().map_err(|error| match error {
+            litchi_ole_common::Error::Cfb(error) => WriteError::Ole(error),
+            error => WriteError::InvalidData(error.to_string()),
+        })?;
+        let (summary_info, doc_summary) = match streams {
             Some(streams) => streams.into_parts(),
             None => (
                 build_summary_information_stream(),

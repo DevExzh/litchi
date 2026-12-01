@@ -1792,3 +1792,105 @@ mod damaged_containers {
         assert_eq!(file.to_bytes().unwrap(), bytes);
     }
 }
+
+/// Metadata writes over a property set litchi cannot write back faithfully
+/// are refused as content the edit cannot carry, not as a corrupt file.
+#[cfg(all(feature = "doc", feature = "xls", feature = "ppt"))]
+mod property_set_refusals {
+    use crate::Code;
+
+    fn u16le(value: u16) -> [u8; 2] {
+        value.to_le_bytes()
+    }
+
+    fn u32le(value: u32) -> [u8; 4] {
+        value.to_le_bytes()
+    }
+
+    /// A `SummaryInformation` stream whose PID 0 holds the two bytes
+    /// `00 00`: kept opaque on read, but padded on write it would read back
+    /// as an empty dictionary.
+    fn opaque_pid_0_summary() -> Vec<u8> {
+        let mut codepage = u16le(2).to_vec();
+        codepage.extend_from_slice(&[0, 0]);
+        codepage.extend_from_slice(&u16le(1252));
+        codepage.extend_from_slice(&[0, 0]);
+        let mut title = u16le(30).to_vec();
+        title.extend_from_slice(&[0, 0]);
+        title.extend_from_slice(&u32le(4));
+        title.extend_from_slice(b"Old\0");
+        let properties: [(u32, Vec<u8>); 3] = [(1, codepage), (0, vec![0, 0]), (2, title)];
+        let table_end = 8 + properties.len() * 8;
+        let mut descriptors = Vec::new();
+        let mut values = Vec::new();
+        for (identifier, value) in &properties {
+            descriptors.extend_from_slice(&u32le(*identifier));
+            descriptors.extend_from_slice(&u32le(u32::try_from(table_end + values.len()).unwrap()));
+            values.extend_from_slice(value);
+        }
+        let mut stream = u16le(0xFFFE).to_vec();
+        stream.extend_from_slice(&u16le(0));
+        stream.extend_from_slice(&u32le(0));
+        stream.extend_from_slice(&[0; 16]);
+        stream.extend_from_slice(&u32le(1));
+        stream.extend_from_slice(&[
+            0xE0, 0x85, 0x9F, 0xF2, 0xF9, 0x4F, 0x68, 0x10, 0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27,
+            0xB3, 0xD9,
+        ]);
+        stream.extend_from_slice(&u32le(48));
+        stream.extend_from_slice(&u32le(u32::try_from(table_end + values.len()).unwrap()));
+        stream.extend_from_slice(&u32le(u32::try_from(properties.len()).unwrap()));
+        stream.extend_from_slice(&descriptors);
+        stream.extend_from_slice(&values);
+        stream
+    }
+
+    /// Writes `data` over the start of the regular `\u{5}SummaryInformation`
+    /// stream of `bytes`, zeroing the rest of its first sector.
+    fn overwrite_summary(bytes: &mut [u8], data: &[u8]) {
+        let file = litchi_cfb::OleFile::open(
+            std::io::Cursor::new(bytes.to_vec()),
+            litchi_cfb::OleFileLimits::default(),
+        )
+        .unwrap();
+        let entry = file
+            .list_directory_entries(&[])
+            .unwrap()
+            .into_iter()
+            .find(|entry| entry.name == "\u{5}SummaryInformation")
+            .unwrap();
+        assert!(!entry.is_minifat && data.len() <= 512);
+        let offset = (usize::try_from(entry.start_sector).unwrap() + 1) * 512;
+        bytes[offset..offset + 512].fill(0);
+        bytes[offset..offset + data.len()].copy_from_slice(data);
+    }
+
+    #[test]
+    fn a_property_set_that_would_not_read_back_is_an_unsupported_capability() {
+        for fixture in [
+            "ole/doc/Lists.doc",
+            "govdocs1/xls/216485.xls",
+            "govdocs1/ppt/123307.ppt",
+        ] {
+            let mut bytes = std::fs::read(super::super::test_data(fixture)).unwrap();
+            overwrite_summary(&mut bytes, &opaque_pid_0_summary());
+            let file = crate::open_bytes(bytes.clone()).expect("the file opens");
+            let error = file
+                .set(
+                    "/metadata",
+                    crate::props! { crate::Key::wire("title") => "New" },
+                )
+                .expect_err("the property set cannot be written back");
+            assert_eq!(
+                error.code(),
+                Code::UnsupportedCapability,
+                "{fixture}: {error:?}"
+            );
+            assert!(
+                error.message().contains("read back"),
+                "{fixture}: {error:?}"
+            );
+            assert_eq!(file.to_bytes().unwrap(), bytes, "{fixture}");
+        }
+    }
+}

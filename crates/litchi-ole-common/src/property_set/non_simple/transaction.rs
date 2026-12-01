@@ -359,23 +359,27 @@ impl Edit {
         records: &[EntryRecord],
     ) -> Result<Snapshot, Error> {
         codec::validate_closure(&self.source.state, candidate, records)?;
-        let contents_bytes =
-            match candidate.to_bytes_with_limit(self.source.state.limits.max_contents_bytes) {
-                Err(OleError::LimitExceeded {
-                    observed, maximum, ..
-                }) => {
-                    return Err(OleError::LimitExceeded {
+        let maximum = self.source.state.limits.max_contents_bytes;
+        // The CONTENTS written must read back as written, as for the simple
+        // property sets.
+        let contents_bytes = candidate.to_bytes_read_back_with(|stream| {
+            stream
+                .to_bytes_with_limit(maximum)
+                .map_err(|error| match error {
+                    OleError::LimitExceeded {
+                        observed, maximum, ..
+                    } => OleError::LimitExceeded {
                         resource: "non-simple Property Set CONTENTS bytes",
                         observed,
                         maximum,
-                    }
-                    .into());
-                },
-                result => result?,
-            };
+                    },
+                    error => error,
+                })
+        })?;
         if self.is_exact_source(records, &contents_bytes)? {
             return Ok(self.source.clone());
         }
+        self.refuse_lossy_contents_rewrite(&contents_bytes)?;
 
         // All candidate-owned admission work is complete.  Only changed
         // publication needs a retained owned tree for the renderer.
@@ -388,6 +392,24 @@ impl Edit {
             &self.edits,
         )?;
         Snapshot::open_shared(bytes, self.source.state.limits)
+    }
+
+    /// Refuses to replace a source CONTENTS stream that was read with a
+    /// content-changing repair (a lossy decode, a dropped property): its
+    /// parse would be written back as if it were the source. A CONTENTS
+    /// stream that does not parse at all can still be replaced whole.
+    fn refuse_lossy_contents_rewrite(&self, contents_bytes: &[u8]) -> Result<(), Error> {
+        if codec::read_contents_bytes(&self.source.state)?.as_ref() == contents_bytes {
+            return Ok(());
+        }
+        match self.source.contents() {
+            Ok(source) if !source.tolerance_report().preserves_content() => {
+                Err(Error::lossy_property_set(
+                    "the CONTENTS stream was read with content-changing repairs; refusing to rewrite it",
+                ))
+            },
+            _ => Ok(()),
+        }
     }
 
     fn is_exact_source(
