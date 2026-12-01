@@ -10,7 +10,9 @@ pub(crate) const MAX_RECORD_BYTES: usize = 8_224;
 pub(crate) const MAX_RGCE_BYTES: usize = 1_800;
 const MAX_SEMANTIC_STACK: usize = 40;
 
-pub(crate) fn validate(owner: &Owner, limits: Limits, authored: bool) -> Result<()> {
+/// Validate an array formula; on a read (`authored` false) return how many
+/// `PtgAttr` tokens were read as no-ops.
+pub(crate) fn validate(owner: &Owner, limits: Limits, authored: bool) -> Result<u32> {
     let count = checked_cell_count(owner)?;
     if count > limits.max_cells() {
         return Err(invalid(
@@ -36,7 +38,7 @@ pub(crate) fn validate(owner: &Owner, limits: Limits, authored: bool) -> Result<
         return Err(invalid("Array payload exceeds the BIFF8 record limit"));
     }
 
-    let arrays = validate_tokens(owner.tokens(), authored, limits)?;
+    let (arrays, ignored) = validate_tokens(owner.tokens(), authored, limits)?;
     if arrays == 0 {
         if !owner.extra().is_empty() {
             return Err(invalid("ArrayParsedFormula has unowned RgbExtra bytes"));
@@ -44,7 +46,7 @@ pub(crate) fn validate(owner: &Owner, limits: Limits, authored: bool) -> Result<
     } else {
         validate_array_extra(owner.extra(), arrays)?;
     }
-    Ok(())
+    Ok(ignored)
 }
 
 fn checked_cell_count(owner: &Owner) -> Result<usize> {
@@ -56,7 +58,7 @@ fn checked_cell_count(owner: &Owner) -> Result<usize> {
         .ok_or_else(|| invalid("array-formula rectangle cardinality overflows"))
 }
 
-fn validate_tokens(tokens: &[u8], authored: bool, limits: Limits) -> Result<usize> {
+fn validate_tokens(tokens: &[u8], authored: bool, limits: Limits) -> Result<(usize, u32)> {
     let mut position = 0usize;
     let mut count = 0usize;
     let mut arrays = 0usize;
@@ -133,7 +135,7 @@ fn validate_tokens(tokens: &[u8], authored: bool, limits: Limits) -> Result<usiz
     controls.finish()?;
     memories.finish()?;
     stack.finish(limits)?;
-    Ok(arrays)
+    Ok((arrays, controls.ignored_attributes))
 }
 
 fn base_token(
@@ -465,8 +467,22 @@ fn validate_attribute(
             }
             Ok(4)
         },
+        // A space or carriage return only lays out the formula text; a read
+        // takes a misplaced one as a no-op, as LibreOffice ignores every
+        // space attribute.
+        0x40 if !authored && validate_space(tokens, position, data, stack, false).is_err() => {
+            controls.ignored_attributes = controls.ignored_attributes.saturating_add(1);
+            Ok(4)
+        },
         0x40 => {
             validate_space(tokens, position, data, stack, false)?;
+            Ok(4)
+        },
+        0x41 if !authored
+            && (validate_prefix_attribute(position, stack).is_err()
+                || validate_space(tokens, position, data, stack, true).is_err()) =>
+        {
+            controls.ignored_attributes = controls.ignored_attributes.saturating_add(1);
             Ok(4)
         },
         0x41 => {
@@ -477,6 +493,13 @@ fn validate_attribute(
                     "PtgAttrSpaceSemi is not available for inert authoring",
                 ));
             }
+            Ok(4)
+        },
+        // [MS-XLS] 2.5.198.29 defines no other form. A read takes one as a
+        // four-byte no-op, as LibreOffice skips an attribute it does not
+        // know.
+        _ if !authored => {
+            controls.ignored_attributes = controls.ignored_attributes.saturating_add(1);
             Ok(4)
         },
         _ => Err(invalid("PtgAttr contains an invalid attribute form")),
@@ -576,6 +599,8 @@ impl ControlFrame {
 struct ControlStack {
     frames: [ControlFrame; MAX_CONTROL_DEPTH],
     len: usize,
+    /// `PtgAttr` tokens a read takes as no-ops.
+    ignored_attributes: u32,
 }
 
 impl ControlStack {
@@ -586,6 +611,7 @@ impl ControlStack {
         Self {
             frames: [ControlFrame::EMPTY; MAX_CONTROL_DEPTH],
             len: 0,
+            ignored_attributes: 0,
         }
     }
 

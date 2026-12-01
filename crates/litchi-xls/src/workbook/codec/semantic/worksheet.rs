@@ -947,10 +947,15 @@ impl<R: Read + Seek> Reader<R> {
                         &mut companion_claims,
                         tracking_limit,
                     )?;
-                    let owner = Arc::new(array::parse_payload(
-                        record.payload(),
-                        array_limits,
-                    )?);
+                    let (owner, ignored_attributes) =
+                        array::parse_payload_counting(record.payload(), array_limits)?;
+                    if ignored_attributes > 0 {
+                        RecordRepairs::new(tolerance, record_position).record(
+                            WorksheetDefect::FormulaAttribute,
+                            ignored_attributes,
+                        );
+                    }
+                    let owner = Arc::new(owner);
                     let anchor = owner.anchor();
                     let anchor_position = (anchor.row(), u16::from(anchor.col()));
                     if (predecessor.row, predecessor.col) != anchor_position

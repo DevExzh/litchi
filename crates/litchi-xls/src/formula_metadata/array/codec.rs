@@ -8,6 +8,11 @@ use super::{Limits, Owner};
 
 /// Parse one complete BIFF8 `Array` record payload.
 pub(crate) fn parse_payload(data: &[u8], limits: Limits) -> Result<Owner> {
+    parse_payload_counting(data, limits).map(|(owner, _)| owner)
+}
+
+/// [`parse_payload`], with the number of `PtgAttr` tokens read as no-ops.
+pub(crate) fn parse_payload_counting(data: &[u8], limits: Limits) -> Result<(Owner, u32)> {
     if data.len() < FIXED_BYTES + 1 {
         return Err(Error::InvalidLength {
             expected: FIXED_BYTES + 1,
@@ -58,8 +63,8 @@ pub(crate) fn parse_payload(data: &[u8], limits: Limits) -> Result<Owner> {
         extra,
         limits.max_cells(),
     );
-    super::validation::validate(&owner, limits, false)?;
-    Ok(owner)
+    let ignored = super::validation::validate(&owner, limits, false)?;
+    Ok((owner, ignored))
 }
 
 pub(crate) fn write_payload(owner: &Owner) -> Result<Vec<u8>> {

@@ -902,6 +902,15 @@ pub enum WorksheetDefect {
     /// More than 256 records stay refused. The ordinal is the 256th
     /// record's first column; the observed value is its last column.
     ColumnInfoCount,
+    /// An `Array` record's formula (MS-XLS 2.4.4) held a `PtgAttr` token of
+    /// a form MS-XLS 2.5.198.29 does not define, or a space attribute where
+    /// it may not stand.
+    ///
+    /// The token reads as a four-byte no-op, as LibreOffice skips an
+    /// attribute it does not know and ignores spaces; the formula's tokens
+    /// are kept as stored. The ordinal is the record's byte offset in the
+    /// Workbook stream; the observed value is the number of such tokens.
+    FormulaAttribute,
 }
 
 impl WorksheetDefect {
@@ -931,6 +940,7 @@ impl WorksheetDefect {
             WorksheetDefect::FormulaStringMismatch => STRING_RECORD,
             WorksheetDefect::ObjectIdentifier | WorksheetDefect::CommentGuid => OBJ_RECORD,
             WorksheetDefect::ColumnInfoCount => COLINFO_RECORD,
+            WorksheetDefect::FormulaAttribute => 0x0221,
         }
     }
 
@@ -985,6 +995,9 @@ impl WorksheetDefect {
             WorksheetDefect::CommentGuid => "comment FtNts GUID repeats an earlier comment's",
             WorksheetDefect::ColumnInfoCount => {
                 "worksheet has 256 COLINFO records, one more than allowed"
+            },
+            WorksheetDefect::FormulaAttribute => {
+                "Array formula holds a PtgAttr form read as a no-op"
             },
         }
     }
