@@ -41,6 +41,15 @@ The format is based on [Keep a Changelog], and this project adheres to
   `Package::is_flat_file` and `Package::source_len` describe the package.
   Raw part access, dump and validation refuse them with
   `unsupported_capability`.
+- Word for Macintosh 4/5 `.doc` files, also flat files, open the same way and
+  are read-only on the same terms; `Document::word_version` returns
+  `word6::Version::MacWord`. Their font names come from the file's font
+  table, their page size and margins from the document properties, and
+  their title, subject, keywords and authors from the summary strings;
+  properties whose Macintosh layout is not established (borders, shading,
+  frame positions) and tables the reader does not interpret are recorded as
+  the new `Word2Defect::UnverifiedProperty` and `Word2Defect::UnreadTable`,
+  and a font number the file does not name as `Word2Defect::UnknownFont`.
 - `litchi_ppt::powerpoint95::Presentation` reads PowerPoint 95 presentations:
   the version, the slides in order with their title, body and text-box text
   and their notes, and the document properties. `File` opens them read-only
