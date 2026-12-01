@@ -6,7 +6,10 @@ use crate::parts::{
     fib::FileInformationBlock,
     protection::{EditProtection, ProtectionPolicy, classify_with},
 };
-use crate::{sprm::parse_sprms, sprm_operations as ops};
+use crate::{
+    sprm::{Sprm, parse_sprms},
+    sprm_operations as ops,
+};
 use litchi_cfb::{
     ArtifactFingerprint, OleError, OverlayError, PublishReport, SameLengthStreamSplice,
     SharedOleFile, SharedOleFileLimits, StreamSpliceLimits, ValidatedOverlayPlan,
@@ -80,7 +83,9 @@ pub enum Refusal {
     CompressedPiece,
     /// The paragraph crosses a text-piece boundary.
     CrossPiece,
-    /// A structural character is present in the selected paragraph.
+    /// A structural character is present in the selected paragraph, or text
+    /// formatted as a special character whose text is a placeholder, such as
+    /// a symbol or a custom note mark (`sprmCFSpec`, `sprmCSymbol`).
     StructuralContent,
     /// A field marker or field property is present.
     Field,
@@ -1113,7 +1118,7 @@ impl Package {
             position,
             self.inner.limits,
         )?;
-        reject_selected_property_revisions(
+        reject_selected_property_dependencies(
             &self.inner.shared,
             &self.inner.layout,
             &resolved,
@@ -2177,7 +2182,7 @@ fn resolve_paragraph(
     Err(Error::Refused(Refusal::ParagraphNotFound))
 }
 
-fn reject_selected_property_revisions(
+fn reject_selected_property_dependencies(
     shared: &SharedOleFile,
     layout: &Layout,
     paragraph: &ResolvedParagraph,
@@ -2223,8 +2228,25 @@ fn reject_selected_property_revisions(
             if page[511] as usize == 0 || page[511] as usize > MAX_FKP_RUNS {
                 return Err(Error::Refused(Refusal::AmbiguousTopology));
             }
-            if fkp_has_revision_sprm(&page, index == PLCFBTE_CHPX, selected_start, selected_end)? {
+            let chpx = index == PLCFBTE_CHPX;
+            if fkp_has_sprm(&page, chpx, selected_start, selected_end, |sprm| {
+                is_revision_opcode(sprm.opcode)
+            })? {
                 return Err(Error::Refused(Refusal::Revision));
+            }
+            // Text formatted as a special character is a placeholder (a symbol
+            // or a custom note mark): new text written over it would still
+            // display as the special character.
+            if chpx
+                && fkp_has_sprm(
+                    &page,
+                    chpx,
+                    selected_start,
+                    selected_end,
+                    Sprm::marks_special_character,
+                )?
+            {
+                return Err(Error::Refused(Refusal::StructuralContent));
             }
         }
     }
@@ -2239,11 +2261,14 @@ fn read_pointer_from_layout(layout: &Layout, index: usize) -> Result<Option<Poin
     }
 }
 
-fn fkp_has_revision_sprm(
+/// Whether a run of the FKP `page` that overlaps `selected_start..selected_end`
+/// carries a property modifier matching `matches`.
+fn fkp_has_sprm(
     page: &[u8],
     chpx: bool,
     selected_start: u64,
     selected_end: u64,
+    matches: impl Fn(&Sprm) -> bool,
 ) -> Result<bool> {
     let run_count = page
         .get(511)
@@ -2333,7 +2358,7 @@ fn fkp_has_revision_sprm(
         }
         let sprms =
             parse_sprms(grpprl).map_err(|_error| Error::Refused(Refusal::AmbiguousTopology))?;
-        if sprms.iter().any(|sprm| is_revision_opcode(sprm.opcode)) {
+        if sprms.iter().any(&matches) {
             return Ok(true);
         }
     }
@@ -3264,9 +3289,10 @@ mod tests {
         // equation corpus adds one, the GovDocs1 Word 6.0/95 set four, the
         // GovDocs1 edit fixture one, the GovDocs1 Word for Windows 2.0 set
         // three, the GovDocs1 Word for MS-DOS set four, the GovDocs1 Word for
-        // Macintosh 4/5 set three and the GovDocs1 fast-saved paragraph-mark
-        // set two.
-        assert_eq!(files.len(), 93);
+        // Macintosh 4/5 set three, the GovDocs1 fast-saved paragraph-mark
+        // set two and the GovDocs1 special-character and table-layout set
+        // two.
+        assert_eq!(files.len(), 95);
         let mut compared = 0;
         for path in &files {
             let bytes = std::fs::read(path).expect("DOC fixture");

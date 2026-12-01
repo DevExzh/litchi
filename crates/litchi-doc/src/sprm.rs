@@ -153,6 +153,19 @@ impl Sprm {
     pub fn operand_bytes(&self) -> &[u8] {
         &self.operand
     }
+
+    /// Whether this character property marks its run as a special
+    /// character (`sprmCFSpec` set to 1) or draws a symbol (`sprmCSymbol`),
+    /// [MS-DOC] 2.6.1. The text of such a run is a placeholder, as for a
+    /// symbol or a custom note mark, so text written over it would still
+    /// show as the special character.
+    #[must_use]
+    pub(crate) fn marks_special_character(&self) -> bool {
+        use crate::sprm_operations::{SPRM_C_F_SPEC, SPRM_C_SYMBOL};
+
+        self.opcode == SPRM_C_SYMBOL
+            || (self.opcode == SPRM_C_F_SPEC && self.operand_byte() == Some(1))
+    }
 }
 
 /// Parse SPRMs from a byte array (grpprl - group of SPRMs).

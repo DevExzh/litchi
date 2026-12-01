@@ -38,3 +38,19 @@ fn a_fast_saved_word6_paragraph_takes_the_hanging_indent_of_its_mark() {
     assert_eq!(properties.indent_first_line, Some(-1260));
     assert_eq!(properties.indent_right, Some(-144));
 }
+
+#[test]
+fn a_fast_saved_word95_table_layout_follows_the_paragraph_marks() {
+    // Pieces 47 and 53 of this fast-saved file both hold one paragraph's
+    // mark; the mark's in-table flag groups the rows into four tables of
+    // 14, 9, 9 and 8 rows, as Word and LibreOffice show them.
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/govdocs1/doc/072692.doc");
+    let package = Package::from_bytes(&std::fs::read(path).unwrap()).unwrap();
+    let tables = package.document().tables().unwrap();
+    let rows: Vec<usize> = tables
+        .iter()
+        .map(|table| table.rows().unwrap().len())
+        .collect();
+    assert_eq!(rows, [14, 9, 9, 8]);
+}

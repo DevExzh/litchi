@@ -1510,6 +1510,22 @@ impl RevisionEditor {
         Ok(groups.windows(2).all(|pair| pair[0] == pair[1]))
     }
 
+    /// Whether the direct character formatting of `start..end` marks a
+    /// special character (`sprmCFSpec`) or draws a symbol (`sprmCSymbol`):
+    /// such a character's text is a placeholder, as for a custom note mark,
+    /// so text written over it would show as the special character.
+    pub(crate) fn has_special_character_format(&self, start: u32, end: u32) -> Result<bool> {
+        for group in self.character_groups(start, end)? {
+            if strict_sprms(group)?
+                .iter()
+                .any(crate::sprm::Sprm::marks_special_character)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     #[must_use]
     pub(crate) fn is_unicode_range(&self, start: u32, end: u32) -> bool {
         start < end
@@ -2074,7 +2090,9 @@ impl RevisionEditor {
 
     /// A new paragraph holding `units` (its mark included) with the
     /// paragraph formatting of the paragraph marked at `template_mark` and
-    /// that mark's character formatting.
+    /// that mark's character formatting. A special-character mark
+    /// (`sprmCFSpec` set to 1, `sprmCSymbol`) is not copied: the new text is
+    /// ordinary text, which would otherwise display as the special character.
     pub(crate) fn template_paragraph(
         &self,
         template_mark: u32,
@@ -2091,8 +2109,15 @@ impl RevisionEditor {
         }
         let length = u32::try_from(units.len())
             .map_err(|_error| corrupted("new paragraph length exceeds u32"))?;
+        let template = self.character_grpprl_at(template_mark)?;
+        let mut grpprl = Vec::with_capacity(template.len());
+        for sprm in strict_sprms(&template)? {
+            if !sprm.marks_special_character() {
+                grpprl.extend_from_slice(&template[sprm.offset..sprm.offset + sprm.size]);
+            }
+        }
         Ok(ParagraphCopy {
-            runs: vec![(length, self.character_grpprl_at(template_mark)?)],
+            runs: vec![(length, grpprl)],
             units,
             papx: papx.grpprl.clone(),
             phe: papx.phe,

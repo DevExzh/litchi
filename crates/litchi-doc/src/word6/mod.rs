@@ -12,6 +12,12 @@
 //! tables, fields, notes, headers, sections and styles read the same way.
 //! [`crate::Document::word_version`] names the release that wrote the file.
 //!
+//! Style indexes are those of the Word 97 stylesheet the reader builds, not
+//! the file's own: Normal, the nine headings and Default Paragraph Font keep
+//! the fixed indexes Word 97 gives them, and the other styles take the
+//! indexes from 15 on in their stored order, without the stored
+//! stylesheet's empty slots. Every style keeps its name.
+//!
 //! The format is read-only. Everything the reader cannot carry into the
 //! document model is listed, never dropped silently: each entry appears in
 //! [`crate::Document::tolerance_report`] as a [`crate::Defect::Word6`] entry

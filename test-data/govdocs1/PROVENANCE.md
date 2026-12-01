@@ -120,6 +120,12 @@
 - Upstream path: `by_type/doc.zip`, members `522/522584.doc` and `621/621978.doc`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
 
+`doc/483117.doc` (Word 6.0, with page numbers in its footers) and `doc/072692.doc` (a fast-saved Word 95 document with tables) are copied byte-for-byte from the GovDocs1 corpus for coverage of special characters and of table layout read from the paragraph marks.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/doc.zip`, members `483/483117.doc` and `072/072692.doc`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
 `xls/627436.xls` is copied byte-for-byte from the GovDocs1 corpus: an Excel 97-2003 workbook with a user-defined name stored empty, for real-world conversion coverage.
 
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).

@@ -153,6 +153,27 @@ impl DrawingSource {
             .as_ref()
             .map(|_| Image::from_drawing(hint, header, shape_id)))
     }
+    /// The alternative text of floating picture `shape_id`, from its shape's
+    /// properties.
+    pub(crate) fn description(
+        &self,
+        header: bool,
+        shape_id: u32,
+    ) -> Result<Option<String>, ImageError> {
+        let bytes = self.bytes()?;
+        let index = self.index()?;
+        let range = index
+            .shapes
+            .get(&(header, shape_id))
+            .and_then(Option::as_ref)
+            .ok_or(ImageError::NoPicture)?;
+        let shape = Parser::new(&bytes[range.clone()], Default::default())
+            .root()
+            .map_err(ImageError::DecodeOfficeArtRecord)?
+            .ok_or(ImageError::NoPicture)?;
+        super::shape_description(&shape)
+    }
+
     pub(crate) fn data<'a>(
         &'a self,
         header: bool,
