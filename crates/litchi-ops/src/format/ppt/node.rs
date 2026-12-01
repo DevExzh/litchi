@@ -21,6 +21,7 @@ use super::elements::{Element, Values};
 use super::spec::Kind;
 use crate::Code;
 use crate::error::{Error, Result};
+use crate::format::group_space::{self, GroupSpace};
 use crate::node::{
     Children as ViewChildren, Format, NodePath, PathStep, Preview, Project, Source, Value,
     ViewOptions,
@@ -240,6 +241,10 @@ impl<'f> Node<'f> {
 
     /// Return the native complete anchor bounds for a shape that exposes
     /// them through the read projection.
+    ///
+    /// The bounds are the shape's own anchor: master units for a shape on
+    /// the slide, the enclosing group's child coordinates for a group
+    /// member. [`Self::placed_bound`] reports them on the slide.
     pub(crate) fn anchor_bounds(&self) -> Option<(i32, i32, i32, i32)> {
         match self.shape()? {
             ShapeEnum::TextBox(shape) => {
@@ -286,6 +291,17 @@ impl<'f> Node<'f> {
             },
             ShapeEnum::Line(_) => None,
         }
+    }
+
+    /// One axis (`0` x, `1` y, `2` width, `3` height) of the shape's anchor
+    /// bounds in slide coordinates: a group member's child anchor mapped
+    /// through every enclosing group (see [`GroupSpace`]).
+    pub(crate) fn placed_bound(&self, axis: usize) -> Option<Value<'static>> {
+        let bounds = self.anchor_bounds()?;
+        let space = self.shape_item().map_or(GroupSpace::IDENTITY, |shape| {
+            enclosing_space(&shape.source, &shape.path)
+        });
+        Some(placed(space, bounds, axis))
     }
 
     /// The native shape carried by a shape node.
@@ -524,6 +540,8 @@ enum PropKind<'a> {
     Shape {
         kind: Kind,
         shape: &'a ShapeEnum<'static>,
+        /// The map from the shape's anchor coordinates to the slide's.
+        space: GroupSpace,
     },
     /// An element's values, in its table's order.
     Element(Values<'a>),
@@ -551,6 +569,7 @@ impl<'a> Props<'a> {
             Item::Shape(shape) => PropKind::Shape {
                 kind: node.property_kind(),
                 shape: resolve_shape(&shape.source, &shape.path).ok_or_else(vanished)?,
+                space: enclosing_space(&shape.source, &shape.path),
             },
             Item::Notes(_) => PropKind::Text(node.text_member()?.ok_or_else(vanished)?),
             Item::Paragraph(_) => PropKind::Paragraph,
@@ -582,7 +601,7 @@ impl<'a> Props<'a> {
                 "hidden" => hidden.as_ref().map(|value| Value::Bool(*value)),
                 _ => None,
             },
-            PropKind::Shape { kind, shape } => shape_value(*kind, shape, index),
+            PropKind::Shape { kind, shape, space } => shape_value(*kind, shape, *space, index),
             PropKind::Text(text) => (index == 0).then(|| Value::Text(text.clone())),
             PropKind::Paragraph => None,
             PropKind::Element(values) => values.get(index),
@@ -619,20 +638,97 @@ fn vanished() -> Error {
         .with_format(FileFormat::Ppt)
 }
 
-fn shape_value<'a>(kind: Kind, shape: &'a ShapeEnum<'static>, index: usize) -> Option<Value<'a>> {
+/// A shape property; `space` maps the shape's anchor coordinates to the
+/// slide's.
+fn shape_value<'a>(
+    kind: Kind,
+    shape: &'a ShapeEnum<'static>,
+    space: GroupSpace,
+    index: usize,
+) -> Option<Value<'a>> {
     let key = kind.spec().props.get(index)?.name;
     if matches!(key, "name" | "alt" | "sourceIndex") {
         return identity_value(shape, key);
     }
     match kind {
-        Kind::Placeholder => placeholder_value(shape, key),
-        Kind::Picture => picture_value(shape, key),
-        Kind::Table => table_value(shape, key),
-        Kind::Group => group_value(shape, key),
-        Kind::Connector => connector_value(shape, key),
-        Kind::Shape => generic_shape_value(shape, key),
+        Kind::Placeholder => placeholder_value(shape, space, key),
+        Kind::Picture => picture_value(shape, space, key),
+        Kind::Table => table_value(shape, space, key),
+        Kind::Group => group_value(shape, space, key),
+        Kind::Connector => connector_value(shape, space, key),
+        Kind::Shape => generic_shape_value(shape, space, key),
         _ => None,
     }
+}
+
+/// The axis (`0` x, `1` y, `2` width, `3` height) a geometry key names.
+fn axis(key: &str) -> Option<usize> {
+    match key {
+        "x" => Some(0),
+        "y" => Some(1),
+        "width" => Some(2),
+        "height" => Some(3),
+        _ => None,
+    }
+}
+
+/// The anchor box of a shape's common properties.
+fn property_box(properties: &ShapeProperties) -> (i32, i32, i32, i32) {
+    (
+        properties.x,
+        properties.y,
+        properties.width,
+        properties.height,
+    )
+}
+
+/// One axis of a native anchor box (master units in the shape's anchor
+/// coordinates) as a length in slide coordinates.
+fn placed(
+    space: GroupSpace,
+    (x, y, width, height): (i32, i32, i32, i32),
+    axis: usize,
+) -> Value<'static> {
+    let raw = [x, y, width, height];
+    let axis = axis.min(3);
+    if space.is_identity() {
+        return length(raw[axis]);
+    }
+    let mapped = space.map_box(raw.map(i64::from))[axis];
+    // One master unit (1/576 inch) is 3175/2 EMUs.
+    Value::Length(Length::from_emu(group_space::round(mapped * 1587.5)))
+}
+
+/// The map from the anchor coordinates of the shape at `path` to the
+/// slide's: each enclosing group's child space ([MS-ODRAW] 2.2.38) mapped
+/// onto that group's anchor, composed from the innermost group out.
+fn enclosing_space(source: &[ShapeEnum<'static>], path: &[usize]) -> GroupSpace {
+    let Some((_, ancestors)) = path.split_last() else {
+        return GroupSpace::IDENTITY;
+    };
+    let mut space = GroupSpace::IDENTITY;
+    let mut level = source;
+    for &index in ancestors {
+        let Some(group) = level.get(index).and_then(ShapeEnum::as_group) else {
+            break;
+        };
+        // A group without a child rectangle keeps its members' anchors as
+        // they are, as before the space was known.
+        if let Some(child) = group.child_bounds() {
+            let inner = GroupSpace::of_group(
+                [group.left(), group.top(), group.width(), group.height()].map(i64::from),
+                [
+                    i64::from(child.left),
+                    i64::from(child.top),
+                    i64::from(child.right) - i64::from(child.left),
+                    i64::from(child.bottom) - i64::from(child.top),
+                ],
+            );
+            space = inner.then(space);
+        }
+        level = group.children();
+    }
+    space
 }
 
 /// The identity properties every shape kind shares: the `wzName` name, the
@@ -648,14 +744,17 @@ fn identity_value<'a>(shape: &'a ShapeEnum<'static>, key: &str) -> Option<Value<
     }
 }
 
-fn generic_shape_value<'a>(shape: &'a ShapeEnum<'static>, key: &str) -> Option<Value<'a>> {
+fn generic_shape_value<'a>(
+    shape: &'a ShapeEnum<'static>,
+    space: GroupSpace,
+    key: &str,
+) -> Option<Value<'a>> {
+    if let Some(axis) = axis(key) {
+        return common_properties(shape).map(|props| placed(space, property_box(props), axis));
+    }
     match key {
         "id" => shape_id(shape).map(|id| Value::Int(i64::from(id))),
         "shapeType" => Some(Value::Text(Cow::Owned(shape.shape_type().to_string()))),
-        "x" => common_properties(shape).map(|props| length(props.x)),
-        "y" => common_properties(shape).map(|props| length(props.y)),
-        "width" => common_properties(shape).map(|props| length(props.width)),
-        "height" => common_properties(shape).map(|props| length(props.height)),
         "rotation" => {
             common_properties(shape).map(|props| Value::Number(f64::from(props.rotation)))
         },
@@ -664,10 +763,17 @@ fn generic_shape_value<'a>(shape: &'a ShapeEnum<'static>, key: &str) -> Option<V
     }
 }
 
-fn placeholder_value<'a>(shape: &'a ShapeEnum<'static>, key: &str) -> Option<Value<'a>> {
+fn placeholder_value<'a>(
+    shape: &'a ShapeEnum<'static>,
+    space: GroupSpace,
+    key: &str,
+) -> Option<Value<'a>> {
     let ShapeEnum::Placeholder(placeholder) = shape else {
         return None;
     };
+    if let Some(axis) = axis(key) {
+        return Some(placed(space, property_box(placeholder.properties()), axis));
+    }
     match key {
         "id" => Some(Value::Int(i64::from(placeholder.properties().id))),
         "placeholderType" => Some(Value::Text(Cow::Owned(
@@ -676,20 +782,23 @@ fn placeholder_value<'a>(shape: &'a ShapeEnum<'static>, key: &str) -> Option<Val
         "placeholderIndex" => placeholder
             .index()
             .map(|index| Value::Int(i64::from(index))),
-        "x" => Some(length(placeholder.properties().x)),
-        "y" => Some(length(placeholder.properties().y)),
-        "width" => Some(length(placeholder.properties().width)),
-        "height" => Some(length(placeholder.properties().height)),
         "rotation" => Some(Value::Number(f64::from(placeholder.properties().rotation))),
         "hidden" => Some(Value::Bool(placeholder.properties().hidden)),
         _ => None,
     }
 }
 
-fn picture_value<'a>(shape: &'a ShapeEnum<'static>, key: &str) -> Option<Value<'a>> {
+fn picture_value<'a>(
+    shape: &'a ShapeEnum<'static>,
+    space: GroupSpace,
+    key: &str,
+) -> Option<Value<'a>> {
     let ShapeEnum::Picture(picture) = shape else {
         return None;
     };
+    if let Some(axis) = axis(key) {
+        return Some(placed(space, property_box(picture.properties()), axis));
+    }
     match key {
         "id" => Some(Value::Int(i64::from(picture.properties().id))),
         "frameKind" => Some(Value::Text(Cow::Borrowed(match picture.frame_kind() {
@@ -697,48 +806,65 @@ fn picture_value<'a>(shape: &'a ShapeEnum<'static>, key: &str) -> Option<Value<'
             PictureFrameKind::OleObject => "OleObject",
             PictureFrameKind::Media => "Media",
         }))),
-        "x" => Some(length(picture.properties().x)),
-        "y" => Some(length(picture.properties().y)),
-        "width" => Some(length(picture.properties().width)),
-        "height" => Some(length(picture.properties().height)),
         "rotation" => Some(Value::Number(f64::from(picture.properties().rotation))),
         "hidden" => Some(Value::Bool(picture.properties().hidden)),
         _ => None,
     }
 }
 
-fn table_value<'a>(shape: &'a ShapeEnum<'static>, key: &str) -> Option<Value<'a>> {
+fn table_value<'a>(
+    shape: &'a ShapeEnum<'static>,
+    space: GroupSpace,
+    key: &str,
+) -> Option<Value<'a>> {
     let table = shape.as_table()?;
+    if let Some(axis) = axis(key) {
+        let bounds = (table.left(), table.top(), table.width(), table.height());
+        return Some(placed(space, bounds, axis));
+    }
     match key {
         "id" => Some(Value::Int(i64::from(table.id()))),
         "rows" => Some(count(table.rows())),
         "columns" => Some(count(table.columns())),
-        "x" => Some(length(table.left())),
-        "y" => Some(length(table.top())),
-        "width" => Some(length(table.width())),
-        "height" => Some(length(table.height())),
         _ => None,
     }
 }
 
-fn group_value<'a>(shape: &'a ShapeEnum<'static>, key: &str) -> Option<Value<'a>> {
+fn group_value<'a>(
+    shape: &'a ShapeEnum<'static>,
+    space: GroupSpace,
+    key: &str,
+) -> Option<Value<'a>> {
     let group = shape.as_group()?;
+    if let Some(axis) = axis(key) {
+        let bounds = (group.left(), group.top(), group.width(), group.height());
+        return Some(placed(space, bounds, axis));
+    }
     match key {
         "id" => Some(Value::Int(i64::from(group.id()))),
-        "x" => Some(length(group.left())),
-        "y" => Some(length(group.top())),
-        "width" => Some(length(group.width())),
-        "height" => Some(length(group.height())),
         _ => None,
     }
 }
 
-fn connector_value<'a>(shape: &'a ShapeEnum<'static>, key: &str) -> Option<Value<'a>> {
+fn connector_value<'a>(
+    shape: &'a ShapeEnum<'static>,
+    space: GroupSpace,
+    key: &str,
+) -> Option<Value<'a>> {
     let line = shape.as_line()?;
     match key {
         "id" => Some(Value::Int(i64::from(line.id()))),
         "shapeType" => Some(Value::Text(Cow::Owned(line.shape_type().to_string()))),
-        "length" => Some(Value::Number(line.length())),
+        "length" if space.is_identity() => Some(Value::Number(line.length())),
+        "length" => {
+            let (x1, y1, x2, y2) = line.endpoints();
+            Some(Value::Number(space.map_length(
+                i64::from(x1),
+                i64::from(y1),
+                i64::from(x2),
+                i64::from(y2),
+            )))
+        },
         _ => None,
     }
 }

@@ -621,6 +621,8 @@ pub struct GroupShape<'a> {
     width: i32,
     /// Height
     height: i32,
+    /// The coordinate space of the children's anchors (`OfficeArtFSPGR`).
+    child_bounds: Option<crate::odraw::Bounds>,
     powerpoint12_shape_metadata: Option<ShapeMetadata>,
     identity: ShapeIdentity,
     source_bound: bool,
@@ -637,6 +639,7 @@ impl<'a> GroupShape<'a> {
             top: 0,
             width: 0,
             height: 0,
+            child_bounds: None,
             powerpoint12_shape_metadata: None,
             identity: ShapeIdentity::default(),
             source_bound: false,
@@ -727,6 +730,24 @@ impl<'a> GroupShape<'a> {
     #[must_use]
     pub fn height(&self) -> i32 {
         self.height
+    }
+
+    /// The coordinate space the children's anchors are expressed in: the
+    /// group's `OfficeArtFSPGR` rectangle ([MS-ODRAW] 2.2.38).
+    ///
+    /// A child's [`ShapeProperties`](crate::shapes::shape::ShapeProperties) bounds
+    /// are its `OfficeArtChildAnchor` ([MS-ODRAW] 2.2.39), in this space;
+    /// the space maps linearly onto the group's own bounds
+    /// ([`Self::left`], [`Self::top`], [`Self::width`], [`Self::height`]),
+    /// which are in the coordinates of the group's parent. `None` for a
+    /// group that was not read from a drawing.
+    #[must_use]
+    pub fn child_bounds(&self) -> Option<&crate::odraw::Bounds> {
+        self.child_bounds.as_ref()
+    }
+
+    pub(crate) fn set_decoded_child_bounds(&mut self, bounds: Option<crate::odraw::Bounds>) {
+        self.child_bounds = bounds;
     }
 
     pub(crate) fn set_powerpoint12_shape_metadata(&mut self, metadata: Option<ShapeMetadata>) {
@@ -878,6 +899,15 @@ impl LineShape {
     #[must_use]
     pub fn id(&self) -> u32 {
         self.id
+    }
+
+    /// The start and end points `(x1, y1, x2, y2)`, in the coordinates of
+    /// the line's anchor: master units on a slide, or the containing
+    /// group's child coordinate space for a group member (see
+    /// [`GroupShape::child_bounds`]).
+    #[must_use]
+    pub fn endpoints(&self) -> (i32, i32, i32, i32) {
+        (self.x1, self.y1, self.x2, self.y2)
     }
 
     /// Get line length.

@@ -469,7 +469,6 @@ impl Element {
                 program, linked, ..
             } => {
                 let picture = node.shape();
-                let bounds = node.anchor_bounds();
                 props
                     .iter()
                     .map(|prop| match prop.name {
@@ -481,10 +480,10 @@ impl Element {
                             .as_deref()
                             .map(|program| Value::Text(Cow::Borrowed(program))),
                         "linked" => program.as_ref().map(|_| Value::Bool(*linked)),
-                        "x" => bounds.map(|bounds| length(bounds.0)),
-                        "y" => bounds.map(|bounds| length(bounds.1)),
-                        "width" => bounds.map(|bounds| length(bounds.2)),
-                        "height" => bounds.map(|bounds| length(bounds.3)),
+                        "x" => node.placed_bound(0),
+                        "y" => node.placed_bound(1),
+                        "width" => node.placed_bound(2),
+                        "height" => node.placed_bound(3),
                         _ => None,
                     })
                     .collect()

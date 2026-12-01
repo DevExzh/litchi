@@ -468,6 +468,7 @@ impl Slide<'_> {
                 if let Some(a) = anchor {
                     group.set_decoded_bounds(a.left(), a.top(), a.width(), a.height());
                 }
+                group.set_decoded_child_bounds(escher_shape.group_bounds().copied());
                 group.set_powerpoint12_shape_metadata(powerpoint12_shape_metadata);
 
                 // Child shapes are converted by `convert_odraw_shape`.
