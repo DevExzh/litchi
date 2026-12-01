@@ -39,8 +39,8 @@ pub(crate) enum Lowered {
     /// A Word for Windows 2.0 file, lowered through the Word 6.0/95
     /// lowering.
     Word2(crate::word6::Lowered),
-    /// A Word for MS-DOS file.
-    Write(crate::write::Lowered),
+    /// A Word for MS-DOS file, boxed for its document properties.
+    Write(Box<crate::write::Lowered>),
 }
 
 /// The file bytes [`Kind::version`] reads: a Word for MS-DOS header through
@@ -155,7 +155,9 @@ pub(crate) fn lower(
 ) -> Result<Lowered> {
     match kind {
         Kind::Word2 => crate::word6::lower_word2(bytes, has_password, limits).map(Lowered::Word2),
-        Kind::Write => crate::write::lower(bytes, limits).map(Lowered::Write),
+        Kind::Write => {
+            crate::write::lower(bytes, limits).map(|lowered| Lowered::Write(Box::new(lowered)))
+        },
     }
 }
 
