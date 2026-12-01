@@ -51,6 +51,11 @@ impl ObjectSubtype {
             13 => Ok(Self::NoteIt),
             14 => Ok(Self::ExcelChart),
             15 => Ok(Self::MediaPlayer),
+            16 => Ok(Self::WordPad),
+            17 => Ok(Self::Visio),
+            18 => Ok(Self::WordOpenDocument),
+            19 => Ok(Self::ExcelOpenDocument),
+            20 => Ok(Self::PowerPointOpenDocument),
             _ => corrupted("ExOleObjAtom contains an invalid subtype"),
         }
     }
@@ -213,8 +218,9 @@ impl EmbedPreferences {
 impl UpdateMode {
     pub(crate) fn parse(value: u32) -> Result<Self> {
         match value {
-            0 => Ok(Self::Always),
-            1 => Ok(Self::OnCall),
+            // [MS-OSHARED] 2.2.1.1 `ObjectUpdateEnum`.
+            1 => Ok(Self::Always),
+            3 => Ok(Self::OnCall),
             _ => corrupted("ExOleLinkAtom contains an invalid update mode"),
         }
     }

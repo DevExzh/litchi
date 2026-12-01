@@ -113,15 +113,15 @@
 //!   `UserEditAtom` may carry any payload of at least 28 bytes, as the
 //!   mid-chain walk already allowed; `encryptSessionPersistIdRef` is
 //!   consulted only when 32 bytes are present.
-//! - [`RecordFramingDefect::UnframedBytes`] — bytes of the document
-//!   stream's top-level record sequence that do not frame as a record are
-//!   skipped, up to the next offset whose record header declares a length
-//!   that fits the rest of the stream and frames. Records that start inside
-//!   the skipped bytes are absent from the record tree; see the variant for
-//!   what that does and does not cost.
-//! - [`RecordFramingDefect::TruncatedRecord`] — a top-level record whose
-//!   declared length overruns the stream, within the record payload limit,
-//!   is read cut short at the end of the stream.
+//! - [`RecordFramingDefect::UnframedBytes`] — bytes of a record sequence
+//!   of the document stream (the top level, or a container's children)
+//!   that do not frame as a record are skipped, up to the next offset whose
+//!   record header declares a length that fits the rest of the sequence and
+//!   frames. Records that start inside the skipped bytes are absent from
+//!   the record tree; see the variant for what that does and does not cost.
+//! - [`RecordFramingDefect::TruncatedRecord`] — a record whose declared
+//!   length overruns its sequence, within the record payload limit, is read
+//!   cut short at the end of the sequence.
 //! - [`PowerPoint95Defect::MalformedText`] — `PowerPoint` 95 text its
 //!   code page cannot decode reads as U+FFFD.
 //! - Opt-in: [`UserEditChainDefect::Cycle`] — under
@@ -672,14 +672,18 @@ impl PersistDefect {
     }
 }
 
-/// A defect in the framing of the document stream's top-level record
-/// sequence ([MS-PPT] 2.3.1 `RecordHeader`).
+/// A defect in the framing of one of the document stream's record
+/// sequences: the top level, or the children of a container
+/// ([MS-PPT] 2.3.1 `RecordHeader`).
 ///
-/// The reader skips forward from the first offset that does not frame as a
-/// record to the next offset whose header declares a payload length that
-/// fits the rest of the stream and whose record frames, and records one
-/// entry for the skip. Applied under every [`Leniency`] variant; the context
-/// is the stream offset where the skip starts.
+/// The open reads every top-level record and every container's children,
+/// skips forward from the first offset that does not frame as a record to
+/// the next offset whose header declares a payload length that fits the
+/// rest of the sequence and whose record frames, and records one entry for
+/// the skip. Applied under every [`Leniency`] variant; the context is the
+/// stream offset where the skip, or the cut-short record, starts. A later
+/// read of a record the open already parsed skips the same bytes and does
+/// not record them again.
 ///
 /// What is recovered: the records after the skip, and everything the
 /// persist directory locates outside the skipped bytes (slides, notes and,
@@ -690,27 +694,30 @@ impl PersistDefect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum RecordFramingDefect {
-    /// Top-level bytes that do not frame as a record were skipped.
+    /// Bytes that do not frame as a record were skipped, including a tail
+    /// of fewer than eight bytes after the last record of a sequence.
     UnframedBytes {
-        /// The record type of the header at the first skipped offset.
+        /// The record type of the header at the first skipped offset; 0 for
+        /// a tail too short to hold a header.
         record_type: u16,
-        /// The payload length that header declares; it may overrun the
-        /// stream.
+        /// The payload length that header declares, which may overrun the
+        /// sequence; 0 for a tail too short to hold a header.
         declared_length: u32,
         /// The bytes skipped, from the first skipped offset to the next
-        /// record that frames, or to the end of the stream.
+        /// record that frames, or to the end of the sequence.
         skipped_bytes: u32,
     },
-    /// A top-level record whose declared payload length overruns the
-    /// stream, but stays within the record payload limit, was read cut short
-    /// at the end of the stream, as the last record of a truncated stream
-    /// is. Its payload and children are what the stream holds.
+    /// A record whose declared payload length overruns its sequence (the
+    /// stream, or its container), but stays within the record payload limit,
+    /// was read cut short at the end of the sequence, as the last record of
+    /// a truncated stream is. Its payload and children are what the sequence
+    /// holds.
     TruncatedRecord {
         /// The record type.
         record_type: u16,
         /// The payload length the header declares.
         declared_length: u32,
-        /// The payload bytes the stream holds and the reader read.
+        /// The payload bytes the sequence holds and the reader read.
         read_bytes: u32,
     },
 }
@@ -721,10 +728,10 @@ impl RecordFramingDefect {
     pub const fn repair(self) -> &'static str {
         match self {
             Self::UnframedBytes { .. } => {
-                "skipped top-level document-stream bytes that do not frame as a record"
+                "skipped document-stream bytes that do not frame as a record"
             },
             Self::TruncatedRecord { .. } => {
-                "read a top-level record whose declared length overruns the document stream cut short"
+                "read a record whose declared length overruns its record sequence cut short"
             },
         }
     }

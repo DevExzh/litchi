@@ -104,7 +104,12 @@ pub(super) fn classify(subtype: ObjectSubtype, program: Option<&str>) -> Option<
         | ObjectSubtype::Slide
         | ObjectSubtype::Project
         | ObjectSubtype::NoteIt
-        | ObjectSubtype::MediaPlayer => {},
+        | ObjectSubtype::MediaPlayer
+        | ObjectSubtype::WordPad
+        | ObjectSubtype::Visio
+        | ObjectSubtype::WordOpenDocument
+        | ObjectSubtype::ExcelOpenDocument
+        | ObjectSubtype::PowerPointOpenDocument => {},
     }
     let base = program_base(program?);
     if base.eq_ignore_ascii_case("MSGraph.Chart") || base.eq_ignore_ascii_case("MSGraph") {

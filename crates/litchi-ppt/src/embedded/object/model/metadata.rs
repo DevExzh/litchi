@@ -40,6 +40,16 @@ pub enum ObjectSubtype {
     NoteIt = 13,
     ExcelChart = 14,
     MediaPlayer = 15,
+    /// `WordPad.Document` ([MS-PPT] 2.13.11 `ExOleSub_WordPad`).
+    WordPad = 16,
+    /// `Visio.Drawing` (`ExOleSub_Visio`).
+    Visio = 17,
+    /// `Word.OpenDocumentText` (`ExOleSub_WordODF`).
+    WordOpenDocument = 18,
+    /// `Excel.OpenDocumentSpreadsheet` (`ExOleSub_ExcelODF`).
+    ExcelOpenDocument = 19,
+    /// `PowerPoint.OpenDocumentPresentation` (`ExOleSub_PPTODF`).
+    PowerPointOpenDocument = 20,
 }
 
 /// The exact 24-byte payload of an `ExOleObjAtom`.
@@ -79,11 +89,15 @@ pub struct EmbedPreferences {
     pub unused: u8,
 }
 
+/// How a linked object is updated, the `ObjectUpdateEnum` of
+/// [MS-OSHARED] 2.2.1.1 that an `ExOleLinkAtom` stores.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum UpdateMode {
-    Always = 0,
-    OnCall = 1,
+    /// `OU_Always`: the container updates the object whenever it changes.
+    Always = 1,
+    /// `OU_OnCall`: the container updates the object on request.
+    OnCall = 3,
 }
 
 /// Inert link metadata. No link is followed by this type.
