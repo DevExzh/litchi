@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_doc::Run::displayed_text` and
+  `litchi_doc::Document::body_paragraph_displayed_texts` give text as Word
+  displays it: a symbol run shows its symbol character and the current page
+  number special character shows nothing.
 - `litchi_convert::Reason::UnreadableStream` names the property-set stream a
   conversion could not read and the `litchi_convert::PropertyGroup` (core,
   extended or custom) it dropped (in Python, `ReasonKind.UnreadableStream`
@@ -168,6 +172,21 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOC: paragraph properties and table membership follow the paragraph
+  mark (see Fixed), so in fast-saved documents tables can regroup: rows move
+  into or out of a table and adjacent tables can merge or split. The
+  `/body/tbl[n]` and `/body/p[n]` paths of the unified API shift in those
+  files; in GovDocs1 samples this affected 12 of 300 Word 97 files, 9 of 147
+  fast-saved Word 97 files, 65 of 2,653 Word 6.0/95 files and 1 of 31 Word for
+  Windows 2.0 files. Paragraph counts and text do not change.
+- DOC: the Markdown export and the text, annotated, outline and stats views
+  show a symbol (`sprmCSymbol`) as its symbol character, a private-use
+  character of its symbol font, instead of its stored placeholder, and show
+  nothing for the current page number special character. The Markdown export
+  carries no control character other than tab and line feed: line, page and
+  column breaks become a space, and field marks, note references and object
+  anchors are dropped. `litchi_doc::Run::text`, `Paragraph::text` and
+  `Document::text` still return the stored text.
 - **Breaking:** `litchi_doc::Package::metadata` returns a `Result`: it fails,
   naming the stream, when a summary-information stream cannot be read.
 - `litchi_xls::sheet_features::Note::author` is an `Option<String>`: `None`
@@ -301,6 +320,15 @@ The format is based on [Keep a Changelog], and this project adheres to
   group dropped. An over-long or
   out-of-range MiniFAT chain that no stream uses and a classic Mac root entry
   name are repaired and recorded; a cyclic MiniFAT is reported as a cycle.
+- DOC: a table cell's text leaves out page and section break characters,
+  which Word ignores inside a table; one reached the first cell of a table
+  that follows a section break.
+- DOC to DOCX conversion writes the current page number special character
+  of a header or footer as a PAGE field, as Word displays it, instead of
+  dropping it.
+- DOC: a body text replacement of a paragraph whose text is a special
+  character, such as a symbol or a custom note mark, is refused as
+  structural content instead of drawing the new text as that symbol.
 - DOC: a paragraph takes its properties from its paragraph mark, so a
   fast-saved document whose paragraph text and mark lie in different pieces
   reads the mark's alignment, indents, style and table membership; a

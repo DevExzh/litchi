@@ -16,6 +16,7 @@ pub struct BodyParagraphs<'a> {
     current_cp: u32,
     cursor_byte: usize,
     paragraph_start_byte: usize,
+    paragraph_start_cp: u32,
     finished: bool,
 }
 
@@ -29,11 +30,12 @@ impl<'a> BodyParagraphs<'a> {
             current_cp: 0,
             cursor_byte: 0,
             paragraph_start_byte: 0,
+            paragraph_start_cp: 0,
             finished: false,
         }
     }
 
-    fn error(&mut self, message: &'static str) -> Option<Result<&'a str>> {
+    fn error<T>(&mut self, message: &'static str) -> Option<Result<T>> {
         self.finished = true;
         Some(Err(PackageError::Corrupted(message.to_string())))
     }
@@ -43,6 +45,14 @@ impl<'a> Iterator for BodyParagraphs<'a> {
     type Item = Result<&'a str>;
 
     fn next(&mut self) -> Option<Self::Item> {
+        self.next_with_start()
+            .map(|paragraph| paragraph.map(|(text, _)| text))
+    }
+}
+
+impl<'a> BodyParagraphs<'a> {
+    /// The next paragraph's text with the character position it starts at.
+    fn next_with_start(&mut self) -> Option<Result<(&'a str, u32)>> {
         if self.finished {
             return None;
         }
@@ -81,16 +91,19 @@ impl<'a> Iterator for BodyParagraphs<'a> {
                         .and_then(|table| table.properties_at(cp))
                         .is_some_and(|properties| properties.in_table);
                     let start = self.paragraph_start_byte;
+                    let start_cp = self.paragraph_start_cp;
                     self.paragraph_start_byte = self.cursor_byte;
+                    self.paragraph_start_cp = next_cp;
                     if in_table {
                         continue;
                     }
-                    return Some(Ok(&self.text[start..byte]));
+                    return Some(Ok((&self.text[start..byte], start_cp)));
                 },
                 '\u{7}' => {
                     // A table-cell marker closes the current cell and never
                     // contributes an ordinary body paragraph.
                     self.paragraph_start_byte = self.cursor_byte;
+                    self.paragraph_start_cp = next_cp;
                 },
                 _ => {},
             }
@@ -103,6 +116,64 @@ impl Document {
     #[must_use]
     pub fn body_paragraphs(&self) -> BodyParagraphs<'_> {
         BodyParagraphs::new(self)
+    }
+
+    /// The ordinary main-story paragraphs of [`Self::body_paragraphs`] as
+    /// Word displays them: each special character shows what
+    /// [`crate::Run::displayed_text`] gives for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::body_paragraphs`].
+    pub fn body_paragraph_displayed_texts(&self) -> Result<Vec<String>> {
+        let mut paragraphs = BodyParagraphs::new(self);
+        let mut texts = Vec::new();
+        while let Some(paragraph) = paragraphs.next_with_start() {
+            let (text, start_cp) = paragraph?;
+            texts.push(self.displayed(text, start_cp));
+        }
+        Ok(texts)
+    }
+
+    /// `text`, which starts at `start_cp`, as Word displays it.
+    fn displayed(&self, text: &str, start_cp: u32) -> String {
+        let Some(table) = self.0.chp_bin_table.as_ref() else {
+            return text.to_owned();
+        };
+        let end_cp = text
+            .encode_utf16()
+            .count()
+            .try_into()
+            .map_or(u32::MAX, |units: u32| start_cp.saturating_add(units));
+        let mut special = table
+            .runs_in_range(start_cp, end_cp)
+            .filter(|run| run.properties.is_spec)
+            .peekable();
+        if special.peek().is_none() {
+            return text.to_owned();
+        }
+        let mut output = String::with_capacity(text.len());
+        let mut segment_start = 0usize;
+        for run in special {
+            let from = run.start_cp.max(start_cp);
+            let to = run.end_cp.min(end_cp);
+            let (Some(from), Some(to)) =
+                (byte_at(text, start_cp, from), byte_at(text, start_cp, to))
+            else {
+                continue;
+            };
+            if from < segment_start {
+                continue;
+            }
+            output.push_str(&text[segment_start..from]);
+            output.push_str(&crate::paragraph::displayed(
+                &text[from..to],
+                &run.properties,
+            ));
+            segment_start = to;
+        }
+        output.push_str(&text[segment_start..]);
+        output
     }
 
     /// Return the number of ordinary paragraphs in the main story.
@@ -129,4 +200,20 @@ impl Document {
     pub fn body_paragraph_text(&self, position: Position) -> Result<Option<&str>> {
         self.body_paragraphs().nth(position.get()).transpose()
     }
+}
+
+/// The byte offset in `text`, which starts at `start_cp`, of position `cp`,
+/// when `cp` falls on a character boundary inside it.
+fn byte_at(text: &str, start_cp: u32, cp: u32) -> Option<usize> {
+    let mut at = start_cp;
+    for (index, character) in text.char_indices() {
+        if at == cp {
+            return Some(index);
+        }
+        if at > cp {
+            return None;
+        }
+        at = at.saturating_add(u32::try_from(character.len_utf16()).unwrap_or(2));
+    }
+    (at == cp).then_some(text.len())
 }

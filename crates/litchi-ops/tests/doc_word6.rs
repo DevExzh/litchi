@@ -194,3 +194,32 @@ fn word6_documents_convert_to_docx() {
         }
     }
 }
+
+#[test]
+fn a_symbol_run_views_as_its_symbol_character() {
+    // A Symbol capital pi (0xF050) whose stored placeholder text is "(".
+    let file = open(fixture("621978.doc")).unwrap();
+    let text = file.view(litchi_ops::view::Mode::Text).unwrap();
+    assert!(text.contains("B*\u{f050}Fi, where,"), "{text}");
+    assert!(!text.contains("B*(Fi"));
+}
+
+#[cfg(feature = "markdown")]
+#[test]
+fn markdown_carries_no_control_characters() {
+    use litchi_markdown::ToMarkdown;
+
+    // 483117's footers hold the page number special character (0x00);
+    // 621978 holds symbols, fields, pictures and other special characters.
+    for name in ["483117.doc", "621978.doc"] {
+        let markdown = open(fixture(name)).unwrap().to_markdown().unwrap();
+        assert!(
+            !markdown
+                .chars()
+                .any(|character| character.is_ascii_control() && !matches!(character, '\t' | '\n')),
+            "{name}"
+        );
+    }
+    let markdown = open(fixture("621978.doc")).unwrap().to_markdown().unwrap();
+    assert!(markdown.contains("\\*\u{f050}Fi, where,"), "{markdown}");
+}

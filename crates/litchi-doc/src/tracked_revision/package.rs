@@ -23,8 +23,8 @@ use crate::sprm_operations::{
     SPRM_C_DTTM_RMARK, SPRM_C_DTTM_RMARK_DEL, SPRM_C_F_BOLD, SPRM_C_F_ITALIC, SPRM_C_F_OBJ,
     SPRM_C_F_OLE2, SPRM_C_F_SPEC, SPRM_C_IBST_RMARK, SPRM_C_IBST_RMARK_DEL, SPRM_C_IDSL_RMARK,
     SPRM_C_IDSL_RMARK_DEL, SPRM_C_KUL, SPRM_C_PIC_LOCATION, SPRM_C_PROP_RMARK_CURRENT,
-    SPRM_C_PROP_RMARK90, SPRM_C_RSID_PROP, SPRM_C_RSID_RM_DEL, SPRM_C_RSID_TEXT, SPRM_C_WALL,
-    SPRM_P_PROP_RMARK, SPRM_P_PROP_RMARK_CURRENT, SPRM_P_PROP_RMARK90, SPRM_P_WALL,
+    SPRM_C_PROP_RMARK90, SPRM_C_RSID_PROP, SPRM_C_RSID_RM_DEL, SPRM_C_RSID_TEXT, SPRM_C_SYMBOL,
+    SPRM_C_WALL, SPRM_P_PROP_RMARK, SPRM_P_PROP_RMARK_CURRENT, SPRM_P_PROP_RMARK90, SPRM_P_WALL,
     SPRM_T_PROP_RMARK, SPRM_T_RSID, SPRM_T_WALL,
 };
 use crate::writer::ChpxFkpBuilder;
@@ -1508,6 +1508,23 @@ impl RevisionEditor {
     pub(crate) fn has_uniform_character_format(&self, start: u32, end: u32) -> Result<bool> {
         let groups = self.character_groups(start, end)?;
         Ok(groups.windows(2).all(|pair| pair[0] == pair[1]))
+    }
+
+    /// Whether the direct character formatting of `start..end` marks a
+    /// special character (`sprmCFSpec`) or draws a symbol (`sprmCSymbol`):
+    /// such a character's text is a placeholder, as for a custom note mark,
+    /// so text written over it would show as the special character.
+    pub(crate) fn has_special_character_format(&self, start: u32, end: u32) -> Result<bool> {
+        for group in self.character_groups(start, end)? {
+            let special = strict_sprms(group)?.iter().any(|sprm| {
+                sprm.opcode == SPRM_C_SYMBOL
+                    || (sprm.opcode == SPRM_C_F_SPEC && sprm.operand_byte() == Some(1))
+            });
+            if special {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     #[must_use]

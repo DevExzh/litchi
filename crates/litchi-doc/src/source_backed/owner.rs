@@ -3264,9 +3264,10 @@ mod tests {
         // equation corpus adds one, the GovDocs1 Word 6.0/95 set four, the
         // GovDocs1 edit fixture one, the GovDocs1 Word for Windows 2.0 set
         // three, the GovDocs1 Word for MS-DOS set four, the GovDocs1 Word for
-        // Macintosh 4/5 set three and the GovDocs1 fast-saved paragraph-mark
-        // set two.
-        assert_eq!(files.len(), 93);
+        // Macintosh 4/5 set three, the GovDocs1 fast-saved paragraph-mark
+        // set two and the GovDocs1 special-character and table-layout set
+        // two.
+        assert_eq!(files.len(), 95);
         let mut compared = 0;
         for path in &files {
             let bytes = std::fs::read(path).expect("DOC fixture");

@@ -456,6 +456,18 @@ impl Reader<'_, '_, '_> {
                         });
                     }
                 },
+                // The current page number, a special character that Word
+                // displays as a PAGE field would.
+                0x00 if special => {
+                    flush(&mut pending, inlines, false);
+                    inlines.push(Inline::FieldBegin(props.clone()));
+                    inlines.push(Inline::FieldCode {
+                        code: " PAGE ".to_owned(),
+                        props: props.clone(),
+                    });
+                    inlines.push(Inline::FieldSeparator(props.clone()));
+                    inlines.push(Inline::FieldEnd(props.clone()));
+                },
                 0x09 => {
                     flush(&mut pending, inlines, false);
                     inlines.push(Inline::Tab(props.clone()));

@@ -182,6 +182,21 @@ fn plain_text_converts_losslessly_both_ways() {
 }
 
 #[test]
+fn a_doc_page_number_character_becomes_a_page_field() {
+    // Word 6.0: each footer holds the current page number special character.
+    let path = common::corpus_root().join("../govdocs1/doc/483117.doc");
+    let converted = convert(&common::read(&path), FileFormat::Docx, &Options::new()).unwrap();
+    let package = litchi_docx::Package::from_bytes(&converted.output).unwrap();
+    let footers = package.document().unwrap().footers().unwrap();
+    assert!(!footers.is_empty());
+    for footer in &footers {
+        let xml = String::from_utf8_lossy(footer.xml_bytes());
+        assert!(xml.contains(" PAGE </w:instrText>"), "{xml}");
+        assert!(!xml.contains('\0'));
+    }
+}
+
+#[test]
 fn doc_macros_are_reported_for_docx() {
     let path = common::corpus_root().join("word/word-recorded-macro.doc");
     let converted = convert(&common::read(&path), FileFormat::Docx, &Options::new()).unwrap();

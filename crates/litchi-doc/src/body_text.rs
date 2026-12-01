@@ -539,7 +539,9 @@ pub enum Refusal {
     CrossesPieceBoundary,
     /// The selected paragraph is stored in an ANSI/compressed piece.
     CompressedPiece,
-    /// Fields, object markers, cell markers, or other structural controls occur.
+    /// Fields, object markers, cell markers, or other structural controls
+    /// occur, or a special character whose text is a placeholder, such as a
+    /// symbol or a custom note mark (`sprmCFSpec`, `sprmCSymbol`).
     StructuralContent,
     /// A special character has a drawing/resource owner that cannot be
     /// rewritten safely by a whole-target text replacement.
@@ -2371,6 +2373,14 @@ impl Edit {
             .map_err(Error::Invalid)?
         {
             return Err(Error::Refused(Refusal::FormattingDependency));
+        }
+        if span.start_cp < span.end_cp
+            && self
+                .editor
+                .has_special_character_format(span.start_cp, span.end_cp)
+                .map_err(Error::Invalid)?
+        {
+            return Err(Error::Refused(Refusal::StructuralContent));
         }
         let before = span.text;
         if story == Story::Main {

@@ -638,7 +638,7 @@ impl MarkdownWriter {
                     "Markdown export cannot combine a semantic list item with a code-block paragraph style",
                 ));
             }
-            self.write_code_block(&para.text()?);
+            self.write_code_block(&displayed_paragraph_text(para)?);
             return Ok(());
         }
         if block == ParagraphBlock::Quote {
@@ -706,7 +706,7 @@ impl MarkdownWriter {
 
             // FALLBACK: If no runs found (e.g., ODF paragraphs with direct text), use paragraph text
             if runs.is_empty() {
-                let text = para.text()?;
+                let text = displayed_paragraph_text(para)?;
                 if !text.is_empty() {
                     let list_info = resolved_list.cloned().or_else(|| {
                         Self::permits_text_list_fallback(para)
@@ -745,7 +745,7 @@ impl MarkdownWriter {
             }
         } else {
             // Plain text mode - just get text directly (single XML parse)
-            let text = para.text()?;
+            let text = displayed_paragraph_text(para)?;
 
             let list_info = resolved_list.cloned().or_else(|| {
                 Self::permits_text_list_fallback(para)
@@ -954,7 +954,7 @@ impl MarkdownWriter {
 
         // Write all runs first (if any)
         for run in runs {
-            let text = run.text()?;
+            let text = displayed_run_text(&run)?;
             if !text.trim().is_empty() {
                 self.buffer.push_str(&text);
             }
@@ -1135,7 +1135,7 @@ impl MarkdownWriter {
             )
         } else {
             // Fallback for non-OOXML runs (e.g., OLE format)
-            let text = run.text()?;
+            let text = displayed_run_text(&run)?;
             if text.is_empty() {
                 return Ok(());
             }
@@ -1150,7 +1150,7 @@ impl MarkdownWriter {
 
         #[cfg(all(feature = "doc", not(feature = "docx")))]
         let (text, bold, italic, strikethrough, vertical_pos) = {
-            let text = run.text()?;
+            let text = displayed_run_text(&run)?;
             if text.is_empty() {
                 return Ok(());
             }
@@ -1166,7 +1166,7 @@ impl MarkdownWriter {
         // For rtf, odf features (without doc/ooxml)
         #[cfg(not(any(feature = "doc", feature = "docx")))]
         let (text, bold, italic, strikethrough) = {
-            let text = run.text()?;
+            let text = displayed_run_text(&run)?;
             if text.is_empty() {
                 return Ok(());
             }
@@ -1698,7 +1698,7 @@ impl MarkdownWriter {
 
     /// Get the final markdown output.
     pub(super) fn finish(self) -> String {
-        self.buffer
+        without_controls(self.buffer)
     }
 
     /// Reserve additional capacity in the buffer.
@@ -1901,7 +1901,7 @@ impl MarkdownWriter {
         for run in runs {
             // For OOXML, just extract text without parsing properties
             // since we only need text for list detection
-            let run_text = run.text()?;
+            let run_text = displayed_run_text(&run)?;
             text.push_str(&run_text);
         }
 
@@ -1923,7 +1923,7 @@ impl MarkdownWriter {
         for run in runs {
             // OPTIMIZATION: Get text first to check if we need to skip/process this run
             // Only parse properties if we actually need to write the run
-            let run_text = run.text()?;
+            let run_text = displayed_run_text(&run)?;
             let run_len = run_text.len();
 
             // Skip runs that are part of the marker
@@ -2130,4 +2130,60 @@ mod odt_tests {
         assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
         Ok(())
     }
+}
+
+/// A run's text as the document displays it: a DOC run shows the characters
+/// its special characters stand for ([`litchi_doc::Run::displayed_text`]).
+fn displayed_run_text(run: &Run) -> Result<String> {
+    match run {
+        #[cfg(feature = "doc")]
+        Run::Doc(run) => Ok(run.displayed_text().into_owned()),
+        #[allow(
+            unreachable_patterns,
+            reason = "the other variants depend on enabled formats"
+        )]
+        _ => run.text(),
+    }
+}
+
+/// A paragraph's text as the document displays it; see [`displayed_run_text`].
+fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
+    match paragraph {
+        #[cfg(feature = "doc")]
+        Paragraph::Doc(doc) => {
+            let runs = doc.runs()?;
+            if runs.iter().any(|run| run.properties().is_spec) {
+                Ok(runs.iter().map(litchi_doc::Run::displayed_text).collect())
+            } else {
+                Ok(doc.text()?.to_owned())
+            }
+        },
+        #[allow(
+            unreachable_patterns,
+            reason = "the other variants depend on enabled formats"
+        )]
+        _ => paragraph.text(),
+    }
+}
+
+/// `markdown` without C0 control characters other than tab and line feed.
+/// A source's line, page and column breaks become a space; every other
+/// control character, such as a DOC field mark, note reference or object
+/// anchor, has no text and is dropped.
+fn without_controls(markdown: String) -> String {
+    if !markdown
+        .chars()
+        .any(|character| character.is_ascii_control() && !matches!(character, '\t' | '\n'))
+    {
+        return markdown;
+    }
+    markdown
+        .chars()
+        .filter_map(|character| match character {
+            '\t' | '\n' => Some(character),
+            '\u{b}' | '\u{c}' | '\u{e}' => Some(' '),
+            _ if character.is_ascii_control() => None,
+            _ => Some(character),
+        })
+        .collect()
 }
