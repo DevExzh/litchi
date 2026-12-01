@@ -79,6 +79,7 @@ pub(super) mod pointer {
     pub(in crate::word6) const CMDS: usize = 24;
     pub(in crate::word6) const PLCMCR: usize = 25;
     pub(in crate::word6) const DOP: usize = 31;
+    pub(in crate::word6) const STTBF_ASSOC: usize = 32;
     pub(in crate::word6) const CLX: usize = 33;
     pub(in crate::word6) const GRP_ATN_OWNERS: usize = 36;
     pub(in crate::word6) const STTBF_ATN_BKMK: usize = 37;
@@ -692,6 +693,9 @@ impl<'s> Lowering<'s> {
             self.copy(index);
         }
         self.lower_bookmarks();
+        if self.fib.version() == Version::Word2 {
+            self.lower_associated_strings();
+        }
         self.lower_comments(&pieces);
         self.lower_revision_authors();
         self.note_omissions();
@@ -1245,6 +1249,43 @@ impl<'s> Lowering<'s> {
         self.put(pointer::STTBF_BKMK, &strings::sttb(&decoded, 0));
         self.copy(pointer::PLCFBKF);
         self.copy(pointer::PLCFBKL);
+    }
+
+    /// The 8-bit associated strings of a Word for Windows 2.0 document —
+    /// template, title, subject, keywords, author and last author, in the
+    /// Word 97 slot order — as the extended `SttbfAssoc` of eighteen
+    /// strings. A table that does not parse, or holds more strings or longer
+    /// ones than Word 97 allows, is recorded as [`Defect::Table`] and read
+    /// as absent.
+    fn lower_associated_strings(&mut self) {
+        const SLOTS: usize = 18;
+        /// The longest string Word 97 allows in a slot.
+        const LONGEST: usize = 255;
+        let location = self.location(pointer::STTBF_ASSOC);
+        let Some(table) = self.word6_table(pointer::STTBF_ASSOC) else {
+            return;
+        };
+        let strings = strings::sttbf(table, 0)
+            .filter(|strings| strings.len() <= SLOTS)
+            .filter(|strings| strings.iter().all(|(text, _)| text.len() <= LONGEST))
+            // The write-reservation password slot holds at most 15.
+            .filter(|strings| strings.get(17).is_none_or(|(text, _)| text.len() <= 15));
+        let Some(strings) = strings else {
+            self.report.record(Defect::Table, location);
+            return;
+        };
+        let charset = self.language_charset();
+        let mut decoded: Vec<(Vec<u16>, Vec<u8>)> = strings
+            .iter()
+            .map(|(text, _)| {
+                (
+                    strings::decode(text, charset, &mut self.decoder),
+                    Vec::new(),
+                )
+            })
+            .collect();
+        decoded.resize(SLOTS, (Vec::new(), Vec::new()));
+        self.put(pointer::STTBF_ASSOC, &strings::sttb(&decoded, 0));
     }
 
     /// Word 6 starts a comment story with a field that prints the page

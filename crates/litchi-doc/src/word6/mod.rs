@@ -303,6 +303,11 @@ pub enum Word2Defect {
     /// model does not carry. The context is the file offset of the
     /// character property group. Recorded once per document.
     CharacterFlag,
+    /// Revision-marked (deleted or inserted) text. Word 2.0 records no
+    /// revision author, so the marks are not carried: the text reads as
+    /// ordinary text, as LibreOffice shows it. The context is the file
+    /// offset of the property group. Recorded once per document.
+    RevisionMark,
 }
 
 impl Word2Defect {
@@ -313,6 +318,7 @@ impl Word2Defect {
             Self::UnknownSprm => "skipped an undefined Word 2.0 SPRM as a variable-length SPRM",
             Self::UnmappedSprm => "skipped a Word 2.0 property that has no Word 97 counterpart",
             Self::CharacterFlag => "dropped a Word 2.0 system-vanish or numbered-run flag",
+            Self::RevisionMark => "read Word 2.0 revision-marked text as ordinary text",
         }
     }
 }

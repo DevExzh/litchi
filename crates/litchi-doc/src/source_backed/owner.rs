@@ -110,6 +110,9 @@ pub enum Refusal {
     AmbiguousTopology,
     /// The source is a valid OLE container but outside this owner’s policy.
     UnsupportedSource,
+    /// The source is a read-only Word-family file stored without a compound
+    /// file, such as a Word for Windows 2.0 document.
+    ReadOnly(crate::word6::Version),
 }
 
 impl Refusal {
@@ -135,7 +138,8 @@ impl Refusal {
             | Self::Prm
             | Self::Macro
             | Self::AmbiguousTopology
-            | Self::UnsupportedSource => RefusalKind::UnsupportedContent,
+            | Self::UnsupportedSource
+            | Self::ReadOnly(_) => RefusalKind::UnsupportedContent,
         }
     }
 }
@@ -163,6 +167,12 @@ impl fmt::Display for Refusal {
             Self::Signed => "signed DOC sources are unsupported",
             Self::AmbiguousTopology => "DOC source topology is ambiguous",
             Self::UnsupportedSource => "DOC source is outside the safe source-backed closure",
+            Self::ReadOnly(version) => {
+                return write!(
+                    formatter,
+                    "{version} documents are read-only; the source-backed editor edits compound files"
+                );
+            },
         };
         formatter.write_str(message)
     }
@@ -243,6 +253,17 @@ impl From<io::Error> for Error {
 
 /// Result type for the source-backed DOC paragraph owner.
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Refuse a flat Word-family file, which this compound-file editor cannot
+/// read, by its version.
+fn refuse_flat_source(source: &dyn ReadAt) -> Result<()> {
+    let mut header = [0u8; crate::flat::HEADER_LEN];
+    let read = source.read_at(0, &mut header)?;
+    match crate::flat::recognise(&header[..read]) {
+        Some(kind) => Err(Error::Refused(Refusal::ReadOnly(kind.version()))),
+        None => Ok(()),
+    }
+}
 
 /// Finite limits for source-backed DOC parsing and publication.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -558,6 +579,7 @@ impl Package {
                 limits.max_input_bytes
             )));
         }
+        refuse_flat_source(source.as_ref())?;
         let shared_limits = SharedOleFileLimits::new(limits.max_input_bytes)?;
         let version = source.version()?;
         let first_shared = Arc::new(SharedOleFile::open(Arc::clone(&source), shared_limits)?);
@@ -849,6 +871,7 @@ impl Package {
                 limits.max_input_bytes
             )));
         }
+        refuse_flat_source(source.as_ref())?;
         let shared_limits = SharedOleFileLimits::new(limits.max_input_bytes)?;
         let version = source.version()?;
         let shared = Arc::new(SharedOleFile::open(Arc::clone(&source), shared_limits)?);
@@ -3228,8 +3251,8 @@ mod tests {
         // The native Office corpus adds 17 DOC files to the original 58, the
         // equation corpus adds one, the GovDocs1 Word 6.0/95 set four, the
         // GovDocs1 edit fixture one and the GovDocs1 Word for Windows 2.0 set
-        // two.
-        assert_eq!(files.len(), 83);
+        // three.
+        assert_eq!(files.len(), 84);
         let mut compared = 0;
         for path in &files {
             let bytes = std::fs::read(path).expect("DOC fixture");

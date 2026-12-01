@@ -512,6 +512,14 @@ const POWERPOINT_95: Refusal = Refusal {
     reason: "a PowerPoint 95 presentation is read-only: its text, Markdown, metadata, presentation view and text view are read, and an unedited save writes its exact bytes",
 };
 
+/// The refusal of the package-structure verbs, and of the issues view built
+/// on validation, for a Word-family file stored without a compound file.
+const FLAT_FILE: Refusal = Refusal {
+    code: Code::UnsupportedCapability,
+    follow_up: "File::export or File::convert_to(FileFormat::Docx)",
+    reason: "a Word-family file stored without a compound file is read-only and has no package structure",
+};
+
 /// The refusal of every edit verb.
 const EDITS: Refusal = Refusal {
     code: Code::UnsupportedCapability,
@@ -1247,11 +1255,6 @@ impl Capabilities {
             follow_up: "follow-up: an iWork package validator from the iWork owners",
             reason: "iWork packages are validated by their owners on open; no report-producing validator exists",
         };
-        const FLAT_FILE: Refusal = Refusal {
-            code: Code::UnsupportedCapability,
-            follow_up: "File::export or File::convert_to(FileFormat::Docx)",
-            reason: "a Word-family file stored without a compound file is read-only and has no package structure",
-        };
         if self.flat_file
             && matches!(
                 verb,
@@ -1304,6 +1307,11 @@ impl Capabilities {
         }
         if let Some(refusal) = self.read_refusal() {
             return refusal.support();
+        }
+        // The issues view reports validation findings, and validation is
+        // refused for a flat file.
+        if self.flat_file && mode == Mode::Issues {
+            return FLAT_FILE.support();
         }
         match self.adapter().and_then(|adapter| view_gap(adapter, mode)) {
             Some(gap) => Support::from_gap(gap),

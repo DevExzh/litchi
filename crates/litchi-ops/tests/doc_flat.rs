@@ -157,7 +157,7 @@ fn word2_edits_refuse_by_version_and_every_publish_route_keeps_the_file() {
 #[cfg(feature = "conversion")]
 #[test]
 fn word2_documents_convert_to_docx_only() {
-    for name in ["883207.doc", "530491.doc"] {
+    for name in ["883207.doc", "530491.doc", "065707.doc"] {
         let file = litchi_ops::open(fixture(name)).unwrap();
         assert_read_only(&file.convert_to(FileFormat::Doc).unwrap_err());
         let converted = file.convert_to(FileFormat::Docx).unwrap();
@@ -179,4 +179,39 @@ fn word2_documents_convert_to_docx_only() {
             .collect();
         assert_eq!(source, target, "{name}");
     }
+}
+
+#[test]
+fn every_view_a_word2_file_reports_as_supported_renders() {
+    use litchi_ops::view::Mode;
+    let file = litchi_ops::open(fixture("883207.doc")).unwrap();
+    let capabilities = file.capabilities();
+    let mut rendered = 0;
+    for mode in [
+        Mode::Text,
+        Mode::Annotated,
+        Mode::Outline,
+        Mode::Stats,
+        Mode::Issues,
+        Mode::Forms,
+        Mode::Html,
+        Mode::Svg,
+        Mode::Screenshot,
+        Mode::Pdf,
+    ] {
+        match capabilities.view(mode) {
+            Support::Supported => {
+                file.view(mode)
+                    .unwrap_or_else(|error| panic!("{mode:?}: {error}"));
+                rendered += 1;
+            },
+            _ => assert!(file.view(mode).is_err(), "{mode:?} renders but is refused"),
+        }
+    }
+    assert!(rendered >= 4);
+    // The issues view is built on validation, which a flat file refuses.
+    assert!(!matches!(
+        capabilities.view(Mode::Issues),
+        Support::Supported
+    ));
 }

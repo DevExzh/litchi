@@ -48,8 +48,8 @@
 - Upstream path: `by_type/ppt-part3.zip`, member `666/666436.ppt`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
 
-`doc/883207.doc` and `doc/530491.doc` are Word for Windows 2.0 documents copied byte-for-byte from the GovDocs1 corpus for flat legacy Word read coverage.
+`doc/883207.doc`, `doc/530491.doc` and `doc/065707.doc` are Word for Windows 2.0 documents copied byte-for-byte from the GovDocs1 corpus for flat legacy Word read coverage.
 
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
-- Upstream path: `by_type/doc.zip`, members `883/883207.doc` and `530/530491.doc`.
+- Upstream path: `by_type/doc.zip`, members `883/883207.doc`, `530/530491.doc` and `065/065707.doc`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
