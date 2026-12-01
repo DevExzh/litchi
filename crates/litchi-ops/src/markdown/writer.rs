@@ -1720,7 +1720,7 @@ impl MarkdownWriter {
 
     /// Get the final markdown output.
     pub(super) fn finish(self) -> String {
-        without_controls(self.buffer)
+        self.buffer
     }
 
     /// Reserve additional capacity in the buffer.
@@ -2192,7 +2192,7 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
 /// A source's line, page and column breaks become a space; every other
 /// control character, such as a DOC field mark, note reference or object
 /// anchor, has no text and is dropped.
-fn without_controls(markdown: String) -> String {
+pub(super) fn without_controls(markdown: String) -> String {
     if !markdown
         .chars()
         .any(|character| character.is_ascii_control() && !matches!(character, '\t' | '\n'))
