@@ -198,3 +198,29 @@ fn memory_ptg_result_uses_its_classified_value_type() {
     reference_class.extend_from_slice(&expression);
     assert!(Owner::from_compiled(range, reference_class).is_err());
 }
+
+#[test]
+fn a_read_takes_unknown_or_misplaced_attributes_as_no_ops() {
+    // IF(1, 2) written with an attribute of form 0 where the AttrGoto goes,
+    // as some producers write it.
+    let tokens = [
+        0x1e, 1, 0, // condition
+        0x19, 0x02, 7, 0, // AttrIf
+        0x1e, 2, 0, // branch
+        0x19, 0x00, 3, 0, // attribute of no defined form
+        0x42, 2, 1, 0, // PtgFuncVar IF, two arguments
+    ];
+    let (_, ignored) =
+        super::codec::parse_payload_counting(&payload(&tokens), Limits::default()).unwrap();
+    assert_eq!(ignored, 1);
+    // A space attribute before nothing it can lay out.
+    let (_, ignored) = super::codec::parse_payload_counting(
+        &payload(&[0x1e, 1, 0, 0x19, 0x40, 0, 1]),
+        Limits::default(),
+    )
+    .unwrap();
+    assert_eq!(ignored, 1);
+    // Authoring stays strict.
+    let range = Range::try_new(0, 0, 0, 0).unwrap();
+    assert!(Owner::from_compiled(range, tokens.to_vec()).is_err());
+}

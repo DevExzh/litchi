@@ -16,13 +16,20 @@ use super::{
 impl DefinedNameSlot {
     #[cfg(test)]
     pub(crate) fn parse(data: &[u8], record_index: u32) -> Result<Self> {
-        Self::parse_with_continuations(data, record_index, Vec::new())
+        let mut report = crate::leniency::ToleranceReport::default();
+        Self::parse_with_continuations(
+            data,
+            record_index,
+            Vec::new(),
+            &mut crate::leniency::RecordRepairs::new(&mut report, 0),
+        )
     }
 
     pub(crate) fn parse_with_continuations(
         data: &[u8],
         record_index: u32,
         continuation_chunks: Vec<Vec<u8>>,
+        repairs: &mut crate::leniency::RecordRepairs<'_>,
     ) -> Result<Self> {
         if data.len() < LBL_HEADER_LEN + 1 {
             return invalid("Lbl is missing its fixed header or name flags");
@@ -41,9 +48,16 @@ impl DefinedNameSlot {
         if function_group > 31 {
             return invalid("Lbl function group must be at most 31");
         }
-        let shortcut = data[2];
+        let mut shortcut = data[2];
         if (function || !procedure) && shortcut != 0 {
-            return invalid("Lbl shortcut key is not valid for these macro flags");
+            // [MS-XLS] 2.4.150: only a command macro has a shortcut key. The
+            // key of any other name does nothing and reads as none, as
+            // Excel and LibreOffice ignore it.
+            repairs.record(
+                crate::leniency::WorkbookDefect::DefinedNameShortcut,
+                u32::from(shortcut),
+            );
+            shortcut = 0;
         }
         if procedure && !function && shortcut != 0 && !shortcut.is_ascii_alphabetic() {
             return invalid("Lbl macro shortcut key must be an ASCII letter");
@@ -102,7 +116,13 @@ impl DefinedNameSlot {
             )
         } else {
             if decoded_name.is_empty() || decoded_name.contains('\0') {
-                return invalid("user-defined Lbl name must be nonempty and contain no NUL");
+                // Formulas refer to a name by its index, so the name keeps
+                // its place and reads as stored, as a font name with a NUL
+                // does; only an edit that writes it anew refuses it.
+                repairs.record(
+                    crate::leniency::WorkbookDefect::DefinedNameText,
+                    u32::try_from(decoded_name.chars().count()).unwrap_or(u32::MAX),
+                );
             }
             (decoded_name, DefinedNameKind::User)
         };

@@ -418,9 +418,22 @@ fn parse_xl_unicode_string(
             .0
             .iter()
             .map(|chunk| u16::from_le_bytes([chunk[0], chunk[1]]));
-        char::decode_utf16(units)
-            .collect::<Result<String, _>>()
-            .map_err(|_error| invalid(FORMAT_RECORD, "format string contains invalid UTF-16"))?
+        let mut code = String::new();
+        let mut first_unpaired = None;
+        for decoded in char::decode_utf16(units) {
+            code.push(decoded.unwrap_or_else(|unpaired| {
+                first_unpaired.get_or_insert(unpaired.unpaired_surrogate());
+                char::REPLACEMENT_CHARACTER
+            }));
+        }
+        if let Some(unit) = first_unpaired {
+            tolerance.report_mut().record(
+                CellFormatDefect::FormatStringUnicode,
+                ordinal,
+                u32::from(unit),
+            );
+        }
+        code
     };
     Ok((code, truncated))
 }

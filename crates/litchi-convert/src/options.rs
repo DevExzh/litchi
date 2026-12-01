@@ -58,8 +58,9 @@ impl Limits {
     pub const DEFAULT_MAX_OUTPUT_BYTES: u64 = 1024 * 1024 * 1024;
     /// Default ceiling on recorded findings.
     pub const DEFAULT_MAX_FINDINGS: usize = 10_000;
-    /// Default aggregate XML attribute budget used by the OPC auditor.
-    pub const DEFAULT_MAX_XML_ATTRIBUTES: usize = 250_000;
+    /// Default aggregate XML attribute budget used by the OPC auditor: the
+    /// auditor's ceiling, so a worksheet the reader accepts can be written.
+    pub const DEFAULT_MAX_XML_ATTRIBUTES: usize = 1_000_000;
 
     /// The default ceilings.
     #[must_use]

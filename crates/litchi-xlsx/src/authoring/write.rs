@@ -32,7 +32,8 @@ const CT_VML: &str = "application/vnd.openxmlformats-officedocument.vmlDrawing";
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
 pub struct Options {
-    /// Aggregate XML attribute budget.
+    /// Aggregate XML attribute budget; by default
+    /// [`crate::XML_ATTRIBUTE_CEILING`].
     pub max_xml_attributes: usize,
 }
 
@@ -47,7 +48,7 @@ impl Options {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            max_xml_attributes: 250_000,
+            max_xml_attributes: crate::XML_ATTRIBUTE_CEILING,
         }
     }
 
@@ -229,16 +230,14 @@ pub fn write_to<W: Write>(
             external: false,
         },
     ];
-    let audit_limits = xml_minifier::audit::Limits::builder()
-        .attributes(options.max_xml_attributes)
-        .map_err(|error| {
+    let audit_limits =
+        crate::writer::authored_xml_limits(options.max_xml_attributes).map_err(|error| {
             std::io::Error::other(litchi_opc::OpcError::InvalidLimit {
                 kind: litchi_opc::SourceLimitKind::XmlAttributeBytes,
                 value: u64::try_from(error.requested()).unwrap_or(u64::MAX),
                 maximum: u64::try_from(error.ceiling()).unwrap_or(u64::MAX),
             })
-        })?
-        .build();
+        })?;
     opc::build_to(output, parts, &package_rels, audit_limits).map_err(std::io::Error::other)
 }
 

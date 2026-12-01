@@ -1101,6 +1101,56 @@ fn a_workbook_whose_read_sheets_are_all_hidden_shows_the_first() {
     assert_eq!(value(&package, 0, 0, 0), Some(CellValue::Float(1.0)));
 }
 
+/// A `WINDOW1` naming `active` as the active tab.
+fn window1(active: u16) -> Vec<u8> {
+    let mut payload = vec![0; 10];
+    payload.extend_from_slice(&active.to_le_bytes());
+    payload.extend_from_slice(&0_u16.to_le_bytes());
+    payload.extend_from_slice(&1_u16.to_le_bytes());
+    payload.extend_from_slice(&600_u16.to_le_bytes());
+    record(0x003D, &payload)
+}
+
+#[test]
+fn an_active_tab_naming_a_hidden_sheet_moves_to_the_first_visible_one() {
+    // One visible and two hidden worksheets, as in a workbook whose
+    // appendix sheets are hidden.
+    for active in [1_u16, 2] {
+        let mut stream = biff5_stream(
+            &window1(active),
+            &[
+                (0, b"Shown", biff5_worksheet(0x0010, &number(0, 0, 15, 1.0))),
+                (0, b"Two", biff5_worksheet(0x0010, &[])),
+                (0, b"Three", biff5_worksheet(0x0010, &[])),
+            ],
+        );
+        for name in [&b"Two"[..], b"Three"] {
+            let header = [0x85, 0x00, u8::try_from(7 + name.len()).unwrap(), 0x00];
+            let at = stream
+                .windows(11 + name.len())
+                .position(|window| window[..4] == header && window.ends_with(name))
+                .unwrap();
+            stream[at + 8] = 1;
+        }
+        let package = open(&compound_file(stream, false));
+        let workbook = package.workbook();
+        assert_eq!(
+            workbook.worksheet_names().unwrap(),
+            ["Shown", "Two", "Three"]
+        );
+        let reader = workbook.reader_ref().unwrap();
+        let window = reader.workbook_view().primary_window().unwrap();
+        assert_eq!(window.active_sheet_index(), 0, "active tab {active}");
+        let report = workbook.tolerance_report().unwrap();
+        assert!(
+            report.defects().iter().any(|entry| entry.defect()
+                == Defect::Biff5(biff5::Defect::HiddenTab)
+                && entry.observed() == u32::from(active)),
+            "{report:?}"
+        );
+    }
+}
+
 /// An Excel 5.0/95 workbook whose `\u{5}SummaryInformation` sector chain
 /// cycles opens, and its tolerance report lists the container repair, as a
 /// BIFF8 workbook's does.

@@ -428,7 +428,11 @@ impl<R: Read + Seek> Reader<R> {
                 record.payload(),
                 &mut RecordRepairs::new(tolerance, record_position),
             )?;
-            comment_collector.feed_record(record.kind().get(), record.payload())?;
+            comment_collector.feed_record_with(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance, record_position),
+            )?;
             hyperlink_collector.feed_record(
                 record.kind().get(),
                 record.payload(),
@@ -569,15 +573,23 @@ impl<R: Read + Seek> Reader<R> {
                 pending_string_formula = Some(formula);
             }
 
-            if !query_table_consumed
-                && pivot_table_collector
-                    .feed_record(record.kind().get(), record.payload())
-                    .map_err(|error| Error::InvalidRecord {
-                        record_type: record.kind().get(),
-                        message: error.to_string(),
-                    })?
-            {
-                continue;
+            if !query_table_consumed {
+                match pivot_table_collector.feed_record(record.kind().get(), record.payload()) {
+                    Ok(true) => continue,
+                    Ok(false) => {},
+                    Err(error) if is_unreadable_pivot(&error) => {
+                        // The sheet's PivotTables are left out and recorded;
+                        // their output cells read as stored, as Excel keeps
+                        // them when it removes an unreadable PivotTable.
+                        RecordRepairs::new(tolerance, record_position).record(
+                            WorksheetDefect::PivotTableUnreadable,
+                            u32::from(record.kind().get()),
+                        );
+                        pivot_table_collector.abandon();
+                        continue;
+                    },
+                    Err(error) => return Err(error),
+                }
             }
 
             match record.kind().get() {
@@ -608,10 +620,16 @@ impl<R: Read + Seek> Reader<R> {
                             message: "DV record exceeds the count declared by DVAL".to_string(),
                         });
                     }
-                    worksheet.add_data_validation(crate::data_validation::parse_dv(
-                        record.payload(),
-                        formula_context,
-                    )?);
+                    let (rule, unused) =
+                        crate::data_validation::parse_dv_reporting(record.payload(), formula_context)?;
+                    let ordinal = u32::try_from(record_position).unwrap_or(u32::MAX);
+                    if unused.second {
+                        tolerance.record(WorksheetDefect::ValidationSecondFormula, ordinal, 0);
+                    }
+                    if unused.any_value {
+                        tolerance.record(WorksheetDefect::ValidationAnyValueFormula, ordinal, 0);
+                    }
+                    worksheet.add_data_validation(rule);
                     *remaining -= 1;
                 }
                 0x000A => { // EOF - End of worksheet
@@ -943,10 +961,15 @@ impl<R: Read + Seek> Reader<R> {
                         &mut companion_claims,
                         tracking_limit,
                     )?;
-                    let owner = Arc::new(array::parse_payload(
-                        record.payload(),
-                        array_limits,
-                    )?);
+                    let (owner, ignored_attributes) =
+                        array::parse_payload_counting(record.payload(), array_limits)?;
+                    if ignored_attributes > 0 {
+                        RecordRepairs::new(tolerance, record_position).record(
+                            WorksheetDefect::FormulaAttribute,
+                            ignored_attributes,
+                        );
+                    }
+                    let owner = Arc::new(owner);
                     let anchor = owner.anchor();
                     let anchor_position = (anchor.row(), u16::from(anchor.col()));
                     if (predecessor.row, predecessor.col) != anchor_position
@@ -1219,7 +1242,16 @@ impl<R: Read + Seek> Reader<R> {
             .collect();
         shared.sort_unstable_by_key(crate::shared_formula::SharedFormula::anchor);
         worksheet.set_shared_formulas(shared);
-        for table in pivot_table_collector.finish()? {
+        let tables = match pivot_table_collector.finish() {
+            Ok(tables) => tables,
+            Err(error) if is_unreadable_pivot(&error) => {
+                RecordRepairs::new(tolerance, region.base_position)
+                    .record(WorksheetDefect::PivotTableUnreadable, 0);
+                Vec::new()
+            },
+            Err(error) => return Err(error),
+        };
+        for table in tables {
             worksheet.add_pivot_table(table)?;
         }
         worksheet.set_query_tables(query_table_collector.finish());
@@ -1246,10 +1278,29 @@ impl<R: Read + Seek> Reader<R> {
         worksheet.set_consolidation(consolidation_collector.finish());
         worksheet.set_formula_error_features(formula_error_collector.finish()?);
         worksheet.set_formula_metadata_defects(formula_metadata_defects);
-        worksheet.set_list_objects(list_object_collector.finish()?);
+        let (tables, unstyled) = list_object_collector.finish_counting()?;
+        if unstyled > 0 {
+            RecordRepairs::new(tolerance, region.base_position)
+                .record(WorksheetDefect::TableStyle, unstyled);
+        }
+        worksheet.set_list_objects(tables);
         worksheet.set_row_block_index(row_block_index_collector.finish());
 
         worksheet.mark_source_bound();
         Ok(worksheet)
     }
+}
+
+/// Whether a PivotTable view error is one of an unreadable view (a record
+/// that breaks the PivotTable rules), not a resource limit or allocation
+/// failure, which stay errors.
+fn is_unreadable_pivot(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::InvalidRecord { .. }
+            | Error::InvalidLength { .. }
+            | Error::InvalidData(_)
+            | Error::UnexpectedEndOfStream(_)
+            | Error::Eof(_)
+    )
 }

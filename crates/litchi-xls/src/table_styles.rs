@@ -793,7 +793,22 @@ impl TableStylesCollector {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+        let mut report = crate::leniency::ToleranceReport::default();
+        self.feed_record_with(
+            record_type,
+            data,
+            &mut crate::leniency::RecordRepairs::new(&mut report, 0),
+        )
+    }
+
+    pub(crate) fn feed_record_with(
+        &mut self,
+        record_type: u16,
+        data: &[u8],
+        repairs: &mut crate::leniency::RecordRepairs<'_>,
+    ) -> Result<()> {
         if self
             .current_style
             .as_ref()
@@ -806,10 +821,13 @@ impl TableStylesCollector {
         match record_type {
             DXF_RECORD_TYPE => {
                 if !matches!(self.state, TableStylesBlockState::BeforeStyles) {
-                    return Err(invalid(
-                        DXF_RECORD_TYPE,
-                        "DXF record appears after the STYLES or TABLESTYLES collection",
-                    ));
+                    // [MS-XLS] 2.1.7.20.3 orders DXF before STYLES; a late
+                    // DXF is still the next differential format by
+                    // position, as Excel and LibreOffice read it.
+                    repairs.record(
+                        crate::leniency::WorkbookDefect::DifferentialFormatOrder,
+                        u32::try_from(self.differential_format_count).unwrap_or(u32::MAX),
+                    );
                 }
                 if self.differential_format_count == MAX_DIFFERENTIAL_FORMATS {
                     return Err(invalid(
@@ -1256,7 +1274,7 @@ mod collection_order_tests {
         "XT => . Invalid record 0x088F: TableStyle appears outside TABLESTYLES",
         "XE => . Invalid record 0x0890: TableStyleElement has no preceding TableStyle",
         "XO => .. finish: none",
-        "SX => . Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
+        "SX => .. finish: none",
         "SS => .. finish: none",
         "SH => .. finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
         "ST => . Invalid record 0x088F: TableStyle appears outside TABLESTYLES",
@@ -1292,7 +1310,7 @@ mod collection_order_tests {
         "XXT => .. Invalid record 0x088F: TableStyle appears outside TABLESTYLES",
         "XXE => .. Invalid record 0x0890: TableStyleElement has no preceding TableStyle",
         "XXO => ... finish: none",
-        "XSX => .. Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
+        "XSX => ... finish: none",
         "XSS => ... finish: none",
         "XSH => ... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
         "XST => .. Invalid record 0x088F: TableStyle appears outside TABLESTYLES",
@@ -1322,19 +1340,19 @@ mod collection_order_tests {
         "XOT => .. Invalid record 0x088F: TableStyle appears outside TABLESTYLES",
         "XOE => .. Invalid record 0x0890: TableStyleElement has no preceding TableStyle",
         "XOO => ... finish: none",
-        "SXX => . Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
-        "SXS => . Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
-        "SXH => . Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
-        "SXT => . Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
-        "SXE => . Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
-        "SXO => . Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
-        "SSX => .. Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
+        "SXX => ... finish: none",
+        "SXS => ... finish: none",
+        "SXH => ... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
+        "SXT => .. Invalid record 0x088F: TableStyle appears outside TABLESTYLES",
+        "SXE => .. Invalid record 0x0890: TableStyleElement has no preceding TableStyle",
+        "SXO => ... finish: none",
+        "SSX => ... finish: none",
         "SSS => ... finish: none",
         "SSH => ... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
         "SST => .. Invalid record 0x088F: TableStyle appears outside TABLESTYLES",
         "SSE => .. Invalid record 0x0890: TableStyleElement has no preceding TableStyle",
         "SSO => ... finish: none",
-        "SHX => .. Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
+        "SHX => ... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
         "SHS => ... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
         "SHH => .. Invalid record 0x088E: duplicate or noncontiguous TableStyles",
         "SHT => ... finish: Invalid record 0x0890: TABLESTYLES ended before the declared element count was satisfied",
@@ -1352,7 +1370,7 @@ mod collection_order_tests {
         "SET => . Invalid record 0x0890: TableStyleElement has no preceding TableStyle",
         "SEE => . Invalid record 0x0890: TableStyleElement has no preceding TableStyle",
         "SEO => . Invalid record 0x0890: TableStyleElement has no preceding TableStyle",
-        "SOX => .. Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
+        "SOX => ... finish: none",
         "SOS => ... finish: none",
         "SOH => ... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
         "SOT => .. Invalid record 0x088F: TableStyle appears outside TABLESTYLES",
@@ -1472,7 +1490,7 @@ mod collection_order_tests {
         "OXT => .. Invalid record 0x088F: TableStyle appears outside TABLESTYLES",
         "OXE => .. Invalid record 0x0890: TableStyleElement has no preceding TableStyle",
         "OXO => ... finish: none",
-        "OSX => .. Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
+        "OSX => ... finish: none",
         "OSS => ... finish: none",
         "OSH => ... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
         "OST => .. Invalid record 0x088F: TableStyle appears outside TABLESTYLES",
@@ -1525,14 +1543,14 @@ mod collection_order_tests {
         "XSHTH => .... Invalid record 0x088E: duplicate or noncontiguous TableStyles",
         "XSHTU => .... Invalid record 0x088F: TableStyle appears before the prior element count is satisfied",
         "XSHOS => ..... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
-        "XSHOSX => ..... Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
-        "XSHSX => .... Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
+        "XSHOSX => ...... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
+        "XSHSX => ..... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
         "XSHSH => .... Invalid record 0x088E: duplicate or noncontiguous TableStyles",
         "XSHST => .... Invalid record 0x088F: TableStyle appears outside TABLESTYLES",
         "XSHSE => .... Invalid record 0x0890: TableStyleElement appears after TABLESTYLES ended",
         "XSOH => .... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
         "XSSH => .... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
-        "SXH => . Invalid record 0x088D: DXF record appears after the STYLES or TABLESTYLES collection",
+        "SXH => ... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
         "XSHOO => ..... finish: Invalid record 0x088E: TableStyles declares 1 custom styles but contains 0",
     ];
 }
