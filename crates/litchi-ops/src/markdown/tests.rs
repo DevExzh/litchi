@@ -49,6 +49,66 @@ fn real_doc_inline_images_are_refused_in_plain_output() {
     }
 }
 
+#[cfg(feature = "doc")]
+mod doc_lists {
+    use super::*;
+    use crate::view::document::Paragraph;
+
+    /// A DOC whose paragraphs carry the given list format override.
+    fn doc_with_overrides(paragraphs: &[(&str, Option<u16>)]) -> Vec<u8> {
+        let mut builder = litchi_doc::Builder::new();
+        for &(text, ilfo) in paragraphs {
+            builder
+                .add_formatted_paragraph(
+                    text,
+                    litchi_doc::ParagraphFormatting {
+                        ilvl: ilfo.map(|_| 0),
+                        ilfo,
+                        ..litchi_doc::ParagraphFormatting::default()
+                    },
+                )
+                .unwrap();
+        }
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        builder.build().unwrap().write_to(&mut bytes).unwrap();
+        bytes.into_inner()
+    }
+
+    fn doc_paragraphs(bytes: &[u8]) -> Vec<litchi_doc::Paragraph> {
+        litchi_doc::raw::Reader::from_bytes(bytes)
+            .unwrap()
+            .document()
+            .unwrap()
+            .paragraphs()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_zero_list_format_override_is_a_plain_paragraph() {
+        let bytes = doc_with_overrides(&[("first", Some(0)), ("second", None)]);
+        let paragraphs = doc_paragraphs(&bytes);
+        assert_eq!(paragraphs[0].properties().list_format_override, Some(0));
+
+        let markdown = crate::open_bytes(bytes).unwrap().to_markdown().unwrap();
+        assert!(markdown.contains("first\n\nsecond"), "{markdown:?}");
+
+        let paragraph = Paragraph::Doc(paragraphs[0].clone());
+        assert_eq!(paragraph.to_markdown().unwrap(), "first");
+    }
+
+    #[test]
+    fn a_list_paragraph_without_its_document_is_refused() {
+        let paragraphs = doc_paragraphs(&doc_with_overrides(&[("item", Some(1))]));
+        assert_eq!(paragraphs[0].properties().list_format_override, Some(1));
+
+        let error = Paragraph::Doc(paragraphs[0].clone())
+            .to_markdown()
+            .expect_err("a DOC list paragraph needs its list definitions");
+        assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
+        assert!(error.message().contains("resolved numbering"), "{error:?}");
+    }
+}
+
 #[cfg(feature = "docx")]
 mod docx {
     use super::*;

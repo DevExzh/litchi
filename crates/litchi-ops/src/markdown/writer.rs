@@ -507,8 +507,7 @@ impl MarkdownWriter {
         let unresolved = match para {
             #[cfg(feature = "doc")]
             Paragraph::Doc(paragraph) => {
-                let properties = paragraph.properties();
-                properties.list_format_override.is_some() && properties.list_level != Some(12)
+                super::document::doc_paragraph_in_list(paragraph.properties())
             },
             #[cfg(feature = "docx")]
             Paragraph::Docx(paragraph) => paragraph
