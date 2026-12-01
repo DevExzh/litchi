@@ -111,8 +111,8 @@ pub enum Refusal {
     /// The source is a valid OLE container but outside this owner’s policy.
     UnsupportedSource,
     /// The source is a read-only Word-family file stored without a compound
-    /// file, such as a Word for Windows 2.0 document.
-    ReadOnly(crate::word6::Version),
+    /// file, such as a Word for Windows 2.0 or Word for MS-DOS document.
+    ReadOnly(crate::LegacyVersion),
 }
 
 impl Refusal {
@@ -259,10 +259,18 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// its version. Asked only once the compound-file parse failed, so a
 /// compound file is read no more often.
 fn flat_refusal(source: &dyn ReadAt) -> Option<Error> {
-    let mut header = [0u8; crate::flat::HEADER_LEN];
+    let mut header = [0u8; crate::flat::VERSION_LEN];
     let read = source.read_at(0, &mut header).ok()?;
-    crate::flat::recognise(&header[..read])
-        .map(|kind| Error::Refused(Refusal::ReadOnly(kind.version())))
+    let header = &header[..read];
+    crate::flat::recognise(header).map(|kind| {
+        Error::Refused(match kind.version(header) {
+            // A Windows Write file is not read at all.
+            crate::LegacyVersion::Write(crate::write::Version::WindowsWrite) => {
+                Refusal::UnsupportedSource
+            },
+            version => Refusal::ReadOnly(version),
+        })
+    })
 }
 
 /// Finite limits for source-backed DOC parsing and publication.
@@ -3255,9 +3263,10 @@ mod tests {
         // The native Office corpus adds 17 DOC files to the original 58, the
         // equation corpus adds one, the GovDocs1 Word 6.0/95 set four, the
         // GovDocs1 edit fixture one, the GovDocs1 Word for Windows 2.0 set
-        // three, the GovDocs1 Word for Macintosh 4/5 set three and the
-        // GovDocs1 fast-saved paragraph-mark set two.
-        assert_eq!(files.len(), 89);
+        // three, the GovDocs1 Word for MS-DOS set four, the GovDocs1 Word for
+        // Macintosh 4/5 set three and the GovDocs1 fast-saved paragraph-mark
+        // set two.
+        assert_eq!(files.len(), 93);
         let mut compared = 0;
         for path in &files {
             let bytes = std::fs::read(path).expect("DOC fixture");

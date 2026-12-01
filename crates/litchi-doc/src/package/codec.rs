@@ -447,7 +447,7 @@ impl Reader<Cursor<Vec<u8>>> {
         // The raw reader reads compound files; a flat Word-family file has
         // none and is read through `Package`.
         if let Some(kind) = crate::flat::recognise(&bytes) {
-            return Err(crate::flat::compound_file_refusal(kind));
+            return Err(crate::flat::compound_file_refusal(kind, &bytes));
         }
         let ole = OleFile::open(Cursor::new(bytes), cfb_limits(source_limits)?)?;
         Reader::from_ole_file_with_options(ole, OpenOptions::default().source_limits(source_limits))
@@ -784,9 +784,12 @@ impl Package {
         let mut ole = crate::flat::image(&bytes, source_limits)?;
         let document = Document::from_flat_image(&mut ole, kind, options)?;
         let mut package = Self::from_validated_ole(ole, document, source_limits, leniency, false)?;
-        // A flat file has no property-set streams; its title, subject,
-        // keywords and authors are its associated strings.
-        if let Some(strings) = package.document.associated_strings() {
+        // A flat file has no property-set streams. A format that stores
+        // document properties of its own supplies them; otherwise its title,
+        // subject, keywords and authors are its associated strings.
+        if let Some(metadata) = package.document.lowered_metadata() {
+            package.metadata = Arc::clone(metadata);
+        } else if let Some(strings) = package.document.associated_strings() {
             package.metadata = Arc::new(associated_metadata(strings));
         }
         let bytes = Arc::new(OwnedSource::new(bytes));

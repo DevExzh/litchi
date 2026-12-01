@@ -7,6 +7,10 @@
 //! file whose only stream, `WordDocument`, holds the file's bytes. The
 //! package publishes the original bytes, never that image.
 //!
+//! Word for MS-DOS files are flat too: a 128-byte header instead of a FIB,
+//! then the text and the tables on 128-byte pages, also addressed by file
+//! offset (see [`crate::write`]).
+//!
 //! Each flat format is one [`Kind`]: a header recogniser here and a
 //! lowering arm in the document reader.
 
@@ -25,14 +29,34 @@ pub(crate) enum Kind {
     Word2,
     /// Word for Macintosh 4/5: big-endian `wIdent` 0xFE37, `nFib` 0x23.
     MacWord,
+    /// Word for MS-DOS, and the Windows Write files that share its layout:
+    /// a header that [`crate::write::Header::recognise`] accepts.
+    Write,
 }
 
+/// A flat file lowered into the Word 97 representation, one variant per
+/// lowering.
+#[derive(Debug)]
+pub(crate) enum Lowered {
+    /// A Word for Windows 2.0 or Word for Macintosh 4/5 file, lowered
+    /// through the Word 6.0/95 lowering.
+    Word2(crate::word6::Lowered),
+    /// A Word for MS-DOS file, boxed for its document properties.
+    Write(Box<crate::write::Lowered>),
+}
+
+/// The file bytes [`Kind::version`] reads: a Word for MS-DOS header through
+/// the word at 0x60 that tells Windows Write apart.
+pub(crate) const VERSION_LEN: usize = crate::write::VERSION_LEN;
+
 impl Kind {
-    /// The release that writes this format.
-    pub(crate) const fn version(self) -> crate::word6::Version {
+    /// The release that writes this format, from the first
+    /// [`VERSION_LEN`] bytes of the file, `prefix`.
+    pub(crate) fn version(self, prefix: &[u8]) -> crate::LegacyVersion {
         match self {
-            Self::Word2 => crate::word6::Version::Word2,
-            Self::MacWord => crate::word6::Version::MacWord,
+            Self::Word2 => crate::word6::Version::Word2.into(),
+            Self::MacWord => crate::word6::Version::MacWord.into(),
+            Self::Write => crate::write::Header::version_of_prefix(prefix).into(),
         }
     }
 }
@@ -65,24 +89,29 @@ pub(crate) fn recognise(header: &[u8]) -> Option<Kind> {
         {
             Some(Kind::MacWord)
         },
+        (0xBE31 | 0xBE32, _) if crate::write::Header::recognise(header) => Some(Kind::Write),
         _ => None,
     }
 }
 
-/// The typed refusal of a flat file by a reader of compound files.
-pub(crate) fn compound_file_refusal(kind: Kind) -> Error {
-    Error::UnsupportedLegacyDocument {
-        nfib: match kind {
-            Kind::Word2 => 0x002D,
-            Kind::MacWord => 0x0023,
+/// The typed refusal of a flat file, whose first bytes are `prefix`, by a
+/// reader of compound files.
+pub(crate) fn compound_file_refusal(kind: Kind, prefix: &[u8]) -> Error {
+    match kind.version(prefix) {
+        crate::LegacyVersion::Write(crate::write::Version::WordForDos) => {
+            Error::ReadOnly(crate::write::Version::WordForDos.into())
         },
-        kind: match kind {
-            Kind::Word2 => {
-                "Word for Windows 2.0 files, which have no compound file, read as compound files"
-            },
-            Kind::MacWord => {
-                "Word for Macintosh 4/5 files, which have no compound file, read as compound files"
-            },
+        crate::LegacyVersion::Write(version) => Error::UnsupportedWriteVersion(version),
+        crate::LegacyVersion::Word6(crate::word6::Version::MacWord) => {
+            Error::UnsupportedLegacyDocument {
+                nfib: 0x0023,
+                kind: "Word for Macintosh 4/5 files, which have no compound file, read as \
+                       compound files",
+            }
+        },
+        _ => Error::UnsupportedLegacyDocument {
+            nfib: 0x002D,
+            kind: "Word for Windows 2.0 files, which have no compound file, read as compound files",
         },
     }
 }
@@ -133,25 +162,33 @@ pub(crate) fn image(bytes: &[u8], limits: SourceLimits) -> Result<OleFile<Cursor
 ///
 /// # Errors
 ///
-/// Returns the errors of the format's reader: [`Error::Corrupted`] for a
-/// FIB or piece table that cannot be read, [`Error::PasswordRequired`] or
-/// [`Error::UnsupportedEncryption`] for an encrypted document, and
-/// [`Error::Limit`] or [`Error::Allocation`] beyond `limits`.
+/// Returns the errors of the format's reader. For a Word for Windows 2.0
+/// file: [`Error::Corrupted`] for a FIB or piece table that cannot be read,
+/// [`Error::PasswordRequired`] or [`Error::UnsupportedEncryption`] for an
+/// encrypted document, and [`Error::Limit`] or [`Error::Allocation`] beyond
+/// `limits`. For a Word for MS-DOS file, those of [`crate::write`]'s
+/// lowering, which refuses Windows Write with
+/// [`Error::UnsupportedWriteVersion`].
 pub(crate) fn lower(
     kind: Kind,
     bytes: &[u8],
     has_password: bool,
     limits: SourceLimits,
-) -> Result<crate::word6::Lowered> {
+) -> Result<Lowered> {
     match kind {
-        Kind::Word2 => crate::word6::lower_word2(bytes, has_password, limits),
-        Kind::MacWord => crate::word6::lower_mac_word(bytes, has_password, limits),
+        Kind::Word2 => crate::word6::lower_word2(bytes, has_password, limits).map(Lowered::Word2),
+        Kind::MacWord => {
+            crate::word6::lower_mac_word(bytes, has_password, limits).map(Lowered::Word2)
+        },
+        Kind::Write => {
+            crate::write::lower(bytes, limits).map(|lowered| Lowered::Write(Box::new(lowered)))
+        },
     }
 }
 
 /// Whether `header` begins with the FIB of a Word-family file stored without
 /// a compound file, such as a Word for Windows 2.0 or Word for Macintosh 4/5
-/// document.
+/// document, or with the header of a Word for MS-DOS file.
 ///
 /// Only the first 32 bytes are read; a shorter `header` is not recognised.
 /// [`crate::Package`] reads such a file read-only; see

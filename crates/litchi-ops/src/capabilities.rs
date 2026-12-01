@@ -171,7 +171,8 @@ pub struct Capabilities {
     coverage: Coverage,
     ordinary_output_protected: bool,
     /// For a file report, why the opened document refuses edits although its
-    /// format is editable: a Word for Windows 2.0 or Word 6.0/95 `.doc` or
+    /// format is editable: a Word for Windows 2.0, Word 6.0/95 or Word for
+    /// MS-DOS `.doc` or
     /// an Excel 4.0 or Excel 5.0/95 `.xls` is read-only (a save publishes its
     /// untouched source). The refusal names the conversion its format offers.
     read_only: Option<Refusal>,
@@ -1492,22 +1493,31 @@ fn read_only(file: &File) -> Option<Refusal> {
     };
     match file {
         #[cfg(feature = "doc")]
-        File::Doc(handle) => handle.word_version().map(|version| {
-            refusal(
-                "File::export or File::convert_to(FileFormat::Docx)",
-                match version {
-                    litchi_doc::word6::Version::Word2 => {
-                        "Word for Windows 2.0 documents are read-only"
+        File::Doc(handle) => handle
+            .word_version()
+            .map(|version| {
+                refusal(
+                    "File::export or File::convert_to(FileFormat::Docx)",
+                    match version {
+                        litchi_doc::word6::Version::Word2 => {
+                            "Word for Windows 2.0 documents are read-only"
+                        },
+                        litchi_doc::word6::Version::MacWord => {
+                            "Word for Macintosh 4/5 documents are read-only"
+                        },
+                        litchi_doc::word6::Version::Word6 => "Word 6.0 documents are read-only",
+                        litchi_doc::word6::Version::Word95 => "Word 95 documents are read-only",
+                        _ => "documents of this Word release are read-only",
                     },
-                    litchi_doc::word6::Version::MacWord => {
-                        "Word for Macintosh 4/5 documents are read-only"
-                    },
-                    litchi_doc::word6::Version::Word6 => "Word 6.0 documents are read-only",
-                    litchi_doc::word6::Version::Word95 => "Word 95 documents are read-only",
-                    _ => "documents of this Word release are read-only",
-                },
-            )
-        }),
+                )
+            })
+            .or_else(|| match handle.legacy_version()? {
+                litchi_doc::LegacyVersion::Write(_) => Some(refusal(
+                    "File::export or File::convert_to(FileFormat::Docx)",
+                    "Word for DOS documents are read-only",
+                )),
+                _ => None,
+            }),
         #[cfg(feature = "xls")]
         File::Xls(handle) => handle.legacy_version().map(|version| {
             refusal(

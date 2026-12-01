@@ -1214,7 +1214,7 @@ fn every_editor_refuses_a_read_only_word6_package() {
     assert!(matches!(
         package.edit(),
         Err(litchi_doc::package::edit::Error::Package(Error::ReadOnly(
-            Version::Word6
+            litchi_doc::LegacyVersion::Word6(Version::Word6)
         )))
     ));
 }

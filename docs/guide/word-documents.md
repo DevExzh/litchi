@@ -4,7 +4,7 @@ DOC, DOCX, RTF, ODT, OTH and ODM files read through the document view. Pages
 files are covered in [Apple iWork](iwork.md).
 
 DOC covers Word 97 and later, and Word for Windows 2.0, Word for Macintosh
-4/5, Word 6.0 and Word 95 read-only: their edits return
+4/5, Word 6.0, Word 95 and Word for DOS read-only: their edits return
 `unsupported_capability`, a save writes the original bytes unchanged, and
 `File::export` converts them to DOCX.
 
