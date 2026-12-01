@@ -331,6 +331,15 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Group member positions reported in slide coordinates: the unified query
+  layer maps a PPT or PPTX group member's `x`, `y`, `width`, `height` (and a
+  PPT connector's `length`) from the group's child coordinate space through
+  every enclosing group, instead of reporting the raw child anchor. A PPTX
+  geometry `set` on a group member maps the slide values back into the
+  group, and is refused when the group has a zero-size box on that axis.
+  Group rotation and flips are not composed.
+  `litchi_ppt::shapes::shape_enum::GroupShape::child_bounds` and
+  `LineShape::endpoints` expose the native inputs.
 - The non-simple property-set editor refuses a `CONTENTS` stream that
   would not read back as written and a source `CONTENTS` read with
   content-changing repairs, as the simple editor does, instead of writing
