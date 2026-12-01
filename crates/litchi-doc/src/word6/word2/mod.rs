@@ -226,6 +226,9 @@ pub(crate) fn lower(file: &[u8], has_password: bool, limits: SourceLimits) -> Re
 pub(crate) fn lower_mac(file: &[u8], _has_password: bool, limits: SourceLimits) -> Result<Lowered> {
     let (mut fib, layout) = mac::fib(file)?;
     let mut budget = Budget::new(limits);
+    // The package's copies of the file, as for Word 2.0.
+    budget.charge(file.len().saturating_mul(3));
+    budget.check()?;
     let mut report = Report::default();
     let mut image = image(file, &mut budget)?;
     mac::record_unread_tables(file, &mut report);

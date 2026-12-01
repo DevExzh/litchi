@@ -29,6 +29,8 @@ const STANDARD_STI: [u16; 34] = [
 /// The `sti` of the standard character styles: footnote and annotation
 /// references and line numbers.
 const CHARACTER_STI: [u16; 3] = [38, 39, 40];
+/// `sprmCHps` of 24 half-points, the Word for Macintosh default size.
+const MAC_DEFAULT_SIZE: [u8; 3] = [99, 24, 0];
 /// The `sti` of a user-defined style.
 const USER_STI: u16 = 0x0FFE;
 /// One more than the highest `sti` a Word 2.0 style has.
@@ -178,7 +180,12 @@ pub(super) fn stylesheet(
         let Some(Some(style)) = styles.get(usize::from(stc)) else {
             // Normal without a stylesheet entry.
             if stc == 0 {
-                stds[istd] = std(0, 1, NIL, 0, &[], Some(&[]), &[]);
+                let character: &[u8] = if dialect.is_mac() {
+                    &MAC_DEFAULT_SIZE
+                } else {
+                    &[]
+                };
+                stds[istd] = std(0, 1, NIL, 0, &[], Some(&[]), character);
             }
             continue;
         };
@@ -187,6 +194,13 @@ pub(super) fn stylesheet(
             dialect.translate(sprms, &text_indexes, location, report, &mut paragraph);
         }
         let mut character = Vec::new();
+        // A Macintosh character without a stored size is 12 points, the
+        // format's default (single-line paragraphs of unsized text keep a
+        // 12-point line height): each style chain starts from it.
+        let root = style.base == stc || matches!(link(style.base), NIL | MISSING);
+        if dialect.is_mac() && root {
+            character.extend_from_slice(&MAC_DEFAULT_SIZE);
+        }
         if !style.character.is_empty() {
             dialect.character(&style.character, location, report, &mut character);
         }
@@ -539,6 +553,8 @@ pub(super) fn clx(
         return Ok(Vec::new());
     }
     let mut groups: Vec<Vec<u8>> = Vec::new();
+    // Each group's offset in the CLX, until a skipped group is recorded.
+    let mut group_offsets: Vec<Option<usize>> = Vec::new();
     let mut offset = 0;
     // Any entry type but the piece table is a property group, as
     // LibreOffice reads the CLX.
@@ -550,8 +566,12 @@ pub(super) fn clx(
             .get(offset + 3..offset + 3 + size)
             .ok_or_else(|| corrupted("property group is truncated"))?;
         let mut translated = Vec::new();
-        dialect.translate(group, styles, location, report, &mut translated);
+        // A Macintosh group is skipped whole where a piece refers to it.
+        if !dialect.is_mac() {
+            dialect.translate(group, styles, location, report, &mut translated);
+        }
         groups.push(translated);
+        group_offsets.push(Some(offset));
         offset += 3 + size;
     }
     if clx.get(offset) != Some(&0x02) {
@@ -595,7 +615,22 @@ pub(super) fn clx(
                 Some([low >> 1, high])
             },
             Dialect::Mac(_) if prm & 0x8000 != 0 => {
-                report.record_word2_once(Word2Defect::UnverifiedProperty, 0);
+                // A fast-save group: its property framing is not the
+                // stylesheet's and is not known, so the whole group is
+                // skipped, recorded at its file offset.
+                let index = usize::try_from(prm & 0x7FFF).unwrap_or(usize::MAX);
+                match group_offsets.get_mut(index) {
+                    Some(Some(group)) => {
+                        let at = u32::try_from(*group).unwrap_or(u32::MAX);
+                        report.record_word2(
+                            Word2Defect::UnverifiedProperty,
+                            location.saturating_add(at),
+                        );
+                        group_offsets[index] = None;
+                    },
+                    Some(None) => {},
+                    None => report.record(Defect::Table, location),
+                }
                 None
             },
             Dialect::Mac(_) => {

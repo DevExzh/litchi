@@ -44,10 +44,14 @@ const DOP_PAIR: usize = 15;
 const FONT_PAIR: usize = 1;
 /// The second-list pair of the summary strings.
 const SUMMARY_PAIR: usize = 4;
-/// First-list pairs whose content the reader does not interpret. Pair 13
-/// (the print record) and 16 (the printer name) are not document content,
-/// as for Word 6.0/95, and are not listed.
-const UNREAD_FIRST: [usize; 5] = [5, 12, 14, 17, 19];
+/// First-list pairs whose content the reader does not interpret, among
+/// them pair 0, the stylesheet as first saved. Pair 13 (the print record)
+/// and 16 (the printer name) are not document content, as for Word 6.0/95,
+/// and are not listed.
+const UNREAD_FIRST: [usize; 9] = [0, 5, 6, 7, 11, 12, 14, 17, 19];
+/// The `DOP` bytes the page properties are read from; the fields after the
+/// gutter, the default tab width among them, are not read.
+const DOP_READ: usize = 14;
 const UNREAD_SECOND: [usize; 9] = [0, 2, 3, 5, 6, 7, 8, 9, 10];
 /// The fast-saved flag of byte 0x0A.
 const COMPLEX: u8 = 0x20;
@@ -138,6 +142,11 @@ pub(super) fn record_unread_tables(file: &[u8], report: &mut Report) {
         if lcb != 0 {
             report.record_word2(Word2Defect::UnreadTable, fc);
         }
+    }
+    let (fc, lcb) = pair(file, FIRST_PAIRS + DOP_PAIR * 6);
+    if usize::try_from(lcb).is_ok_and(|lcb| lcb > DOP_READ) {
+        let at = u32::try_from(DOP_READ).unwrap_or(u32::MAX);
+        report.record_word2(Word2Defect::UnreadTable, fc.saturating_add(at));
     }
 }
 
@@ -266,7 +275,7 @@ pub(super) fn fonts(
 /// stores: height, width, top, left, bottom and right margins and the
 /// gutter, each a two-byte twip value.
 pub(super) fn page_properties(dop: Option<&[u8]>) -> Vec<u8> {
-    let Some(dop) = dop.filter(|dop| dop.len() >= 14) else {
+    let Some(dop) = dop.filter(|dop| dop.len() >= DOP_READ) else {
         return Vec::new();
     };
     let mut out = Vec::with_capacity(7 * 3);
@@ -570,6 +579,12 @@ pub(super) fn translate(
                 let istd = styles[usize::from(operand[0])];
                 out.extend_from_slice(&istd.to_le_bytes());
             },
+            // A stored 0 is automatic spacing: single spacing, which Word
+            // 97 writes as 240 with the multiple flag. Any other value is a
+            // minimum, or an exact height when negative.
+            Target::LineSpacing if operand[..2] == [0, 0] => {
+                out.extend_from_slice(&[20, 240, 0, 1, 0]);
+            },
             Target::LineSpacing => out.extend_from_slice(&[20, operand[1], operand[0], 0, 0]),
             Target::Tabs => tabs(operand, location, report, out),
             Target::TableDefinition => table_definition(operand, location, report, out),
@@ -688,6 +703,21 @@ mod tests {
         assert!(out.is_empty());
         let (tolerance, _) = report.into_parts();
         assert_eq!(tolerance.defects().len(), 1);
+    }
+
+    #[test]
+    fn a_stored_line_spacing_of_zero_is_single_spacing() {
+        let styles = [0u16; 256];
+        let mut report = Report::default();
+        let mut out = Vec::new();
+        translate(&[20, 0, 0], &styles, 0, &mut report, &mut out);
+        assert_eq!(out, [20, 240, 0, 1, 0]);
+        // An exact height of 12 points stays exact.
+        let mut out = Vec::new();
+        translate(&[20, 0xFF, 0x10], &styles, 0, &mut report, &mut out);
+        assert_eq!(out, [20, 0x10, 0xFF, 0, 0]);
+        let (tolerance, _) = report.into_parts();
+        assert!(tolerance.defects().is_empty());
     }
 
     #[test]

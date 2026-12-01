@@ -47,7 +47,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   table, their page size and margins from the document properties, and
   their title, subject, keywords and authors from the summary strings;
   properties whose Macintosh layout is not established (borders, shading,
-  frame positions) and tables the reader does not interpret are recorded as
+  frame positions, and the whole property group of a fast-saved piece) and
+  tables the reader does not interpret are recorded as
   the new `Word2Defect::UnverifiedProperty` and `Word2Defect::UnreadTable`,
   and a font number the file does not name as `Word2Defect::UnknownFont`.
 - `litchi_ppt::powerpoint95::Presentation` reads PowerPoint 95 presentations:

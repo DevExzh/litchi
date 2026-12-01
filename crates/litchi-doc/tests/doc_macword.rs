@@ -17,7 +17,7 @@ fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(fixture_path(name)).unwrap()
 }
 
-const FIXTURES: [&str; 2] = ["033248.doc", "223358.doc"];
+const FIXTURES: [&str; 3] = ["033248.doc", "223358.doc", "490180.doc"];
 
 fn word2_defects(package: &Package) -> Vec<Word2Defect> {
     package
@@ -189,3 +189,19 @@ fn a_macintosh_file_beyond_the_aggregate_limit_is_refused_typed() {
     }
     assert!(opened);
 }
+
+#[test]
+fn macintosh_text_without_a_stored_size_is_twelve_points() {
+    // This file's Normal style stores a font but no size.
+    let package = Package::from_bytes(&fixture("490180.doc")).unwrap();
+    let paragraphs = package.document().paragraphs().unwrap();
+    let mut sizes = Vec::new();
+    for paragraph in &paragraphs {
+        for run in paragraph.runs().unwrap() {
+            sizes.push(run.font_size());
+        }
+    }
+    assert!(!sizes.is_empty());
+    assert!(sizes.iter().all(|size| *size == Some(24)));
+}
+

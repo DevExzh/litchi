@@ -322,8 +322,10 @@ pub enum Word2Defect {
     /// offset of the property group. Recorded once per document.
     RevisionMark,
     /// A Word for Macintosh table whose content the reader does not
-    /// interpret, such as a page or paragraph-height cache. It is not read;
-    /// the context is its file offset.
+    /// interpret, such as a page or paragraph-height cache, the stylesheet
+    /// as first saved, or the document properties after the gutter (the
+    /// default tab width among them). It is not read; the context is its
+    /// file offset.
     UnreadTable,
     /// A Word for Macintosh character names a font number that the file's
     /// font table does not name. Macintosh font numbers differ between
@@ -334,7 +336,9 @@ pub enum Word2Defect {
     /// A Word for Macintosh property whose stored layout this reader does
     /// not know for certain: borders, shading, frame positions and the
     /// table and character properties other than those read. It is skipped;
-    /// the context is its Word 2.0 SPRM opcode. Recorded once per opcode.
+    /// the context is its Word 2.0 SPRM opcode, recorded once per opcode.
+    /// A fast-saved piece's property group is skipped whole; the context is
+    /// the group's file offset, recorded once per group.
     UnverifiedProperty,
 }
 
