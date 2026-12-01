@@ -1196,7 +1196,9 @@ pub struct ToleratedDefect {
     /// [`Defect::Sprm`], the offending 16-bit Stshif word for a
     /// [`Defect::Stshif`], and the FIB
     /// `rgFcLcb` pointer index for a [`Defect::AuxiliaryTable`] (the style
-    /// index for [`AuxiliaryTableDefect::RevisionAuthorResolution`]), and
+    /// index for [`AuxiliaryTableDefect::RevisionAuthorResolution`] and the
+    /// author index for [`AuxiliaryTableDefect::RevisionMarkAuthorResolution`]),
+    /// and
     /// the style index (`istd`) for a [`Defect::Style`], and the comment
     /// index in `PlcfandRef` for a [`Defect::Comment`], and the bookmark
     /// index in `PlcfBkf` for a [`Defect::Bookmark`], and the cell (or

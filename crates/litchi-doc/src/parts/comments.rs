@@ -112,14 +112,18 @@ pub struct CommentReference {
     pub extended_metadata: Option<ExtendedMetadata>,
 }
 
-/// The character offset of the annotation mark (U+0005) in `story` when
+/// The offset, in UTF-16 code units as CPs count, of the annotation mark
+/// (U+0005) in `story` when
 /// everything before it is one or more complete fields without a result
 /// (U+0013 ... U+0015 with no U+0014), and the story does not already begin
 /// with the mark.
 fn mark_after_resultless_fields(story: &str) -> Option<usize> {
     let mut depth = 0usize;
     let mut fields = 0usize;
-    for (offset, character) in story.chars().enumerate() {
+    let mut offset = 0usize;
+    for character in story.chars() {
+        let at = offset;
+        offset += character.len_utf16();
         match character {
             '\u{13}' => depth += 1,
             '\u{14}' if depth > 0 => return None,
@@ -129,7 +133,7 @@ fn mark_after_resultless_fields(story: &str) -> Option<usize> {
                     fields += 1;
                 }
             },
-            '\u{5}' if depth == 0 => return (fields > 0).then_some(offset),
+            '\u{5}' if depth == 0 => return (fields > 0).then_some(at),
             _ if depth == 0 => return None,
             _ => {},
         }
@@ -732,6 +736,11 @@ mod tests {
         assert_eq!(
             mark_after_resultless_fields("\u{13}A\u{15}\u{13}B\u{13}C\u{15}\u{15}\u{5}x\r"),
             Some(9)
+        );
+        // A character outside the BMP is two UTF-16 code units, as CPs count.
+        assert_eq!(
+            mark_after_resultless_fields("\u{13}SYMBOL \u{1F600}\u{15}\u{5}\r"),
+            Some(11)
         );
         // A story that begins with its mark, a field with a result, text
         // before the mark, an open field and a story without a mark stay as

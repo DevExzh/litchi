@@ -682,13 +682,6 @@ impl Document {
     }
 }
 
-/// Read one optional FIB-pointed auxiliary table, degrading a parse failure
-/// to the table's absent value and recording the defect instead of aborting
-/// the document open.
-///
-/// The stream-level resource limits were already enforced before the table
-/// stream was read, so dropping the table here never bypasses a size cap; it
-/// only skips interpreting bytes the document can live without.
 /// Record, once per index, each revision-mark author index the direct CHPX
 /// and PAPX properties name that `SttbfRMark` does not hold. Paragraphs read
 /// such a mark with an empty author.
@@ -740,6 +733,13 @@ fn record_unresolved_revision_authors(
     }
 }
 
+/// Read one optional FIB-pointed auxiliary table, degrading a parse failure
+/// to the table's absent value and recording the defect instead of aborting
+/// the document open.
+///
+/// The stream-level resource limits were already enforced before the table
+/// stream was read, so dropping the table here never bypasses a size cap; it
+/// only skips interpreting bytes the document can live without.
 fn auxiliary_or_absent<T>(
     result: Result<Option<T>>,
     defect: AuxiliaryTableDefect,
