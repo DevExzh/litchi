@@ -162,6 +162,16 @@ pub enum PropertyDefect {
     /// The dictionary-count safety limit stays a hard error. The context is
     /// 0, the property identifier.
     OpaqueDictionary,
+    /// A property's offset in the section's property table ([MS-OLEPS]
+    /// 2.20) was not a multiple of 4.
+    ///
+    /// Macintosh Word 6 and other older producers pack values without the
+    /// padding the specification asks for. The value is read where the
+    /// offset points, as olefile reads it; the offset still has to
+    /// lie inside the section past the property table, and a value that
+    /// does not parse there is [`Self::MalformedValue`]. Nothing is lost,
+    /// and a rewrite places every value at a multiple of 4.
+    UnalignedOffset,
 }
 
 impl PropertyDefect {
@@ -174,6 +184,7 @@ impl PropertyDefect {
                 "dropped the malformed property; the rest of the section was kept"
             },
             Self::OpaqueDictionary => "kept the unreadable PID 0 bytes opaque and unchanged",
+            Self::UnalignedOffset => "read the value at its unaligned offset",
         }
     }
 }
@@ -184,8 +195,9 @@ impl PropertyDefect {
 /// The recorded [`ToleratedDefect::context`] is the stored field value for
 /// [`Self::UnsupportedVersion`] and [`Self::SectionCount`], the section
 /// index for [`Self::SectionSizeMismatch`] and [`Self::SectionSizeShort`],
-/// the stream length for [`Self::EmptyStream`], and 0 for the unreadable
-/// stream defects.
+/// the stream length for [`Self::EmptyStream`], the section index for
+/// [`Self::ByteSwappedFormatIdentifier`], and 0 for the unreadable stream
+/// defects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum StreamDefect {
@@ -242,6 +254,20 @@ pub enum StreamDefect {
     /// `PropertySetStream`; as [`Self::UnreadableSummaryInformation`], for
     /// the document-summary and user-defined sections it would hold.
     UnreadableDocumentSummaryInformation,
+    /// A section's FMTID was the `SummaryInformation`,
+    /// `DocumentSummaryInformation` or user-defined properties FMTID with
+    /// its `Data1`, `Data2` and `Data3` fields stored big-endian.
+    ///
+    /// [MS-OLEPS] 2.21 stores an FMTID in the little-endian [MS-DTYP]
+    /// 2.3.4.2 packet form; Macintosh Word 6 wrote the `SummaryInformation`
+    /// FMTID in its native byte order. The swapped value is no registered
+    /// FMTID, so the section is read as the standard one (olefile reads such
+    /// sections by position; LibreOffice and POI match the FMTID exactly and
+    /// read none of their properties). A stream that already holds the
+    /// standard FMTID is read as stored. Nothing is lost, and a rewrite
+    /// stores the FMTID little-endian. The context is the section's
+    /// descriptor index.
+    ByteSwappedFormatIdentifier,
 }
 
 impl StreamDefect {
@@ -258,6 +284,9 @@ impl StreamDefect {
             Self::EmptyStream => "read the stream as a property set without sections",
             Self::UnreadableSummaryInformation | Self::UnreadableDocumentSummaryInformation => {
                 "read past the unreadable stream; its metadata reads as absent"
+            },
+            Self::ByteSwappedFormatIdentifier => {
+                "read the byte-swapped section FMTID as the standard FMTID"
             },
         }
     }
@@ -300,11 +329,16 @@ impl Defect {
     pub const fn preserves_content(self) -> bool {
         match self {
             Self::String(StringDefect::MissingTerminator)
-            | Self::Property(PropertyDefect::NonZeroPadding | PropertyDefect::OpaqueDictionary)
+            | Self::Property(
+                PropertyDefect::NonZeroPadding
+                | PropertyDefect::OpaqueDictionary
+                | PropertyDefect::UnalignedOffset,
+            )
             | Self::Stream(
                 StreamDefect::SectionSizeMismatch
                 | StreamDefect::SectionSizeShort
-                | StreamDefect::EmptyStream,
+                | StreamDefect::EmptyStream
+                | StreamDefect::ByteSwappedFormatIdentifier,
             ) => true,
             Self::String(StringDefect::LossyDecode | StringDefect::UnsupportedCodePage)
             | Self::Property(PropertyDefect::MalformedValue)
@@ -539,6 +573,7 @@ mod tests {
             Defect::from(PropertyDefect::NonZeroPadding),
             Defect::from(PropertyDefect::MalformedValue),
             Defect::from(PropertyDefect::OpaqueDictionary),
+            Defect::from(PropertyDefect::UnalignedOffset),
             Defect::from(StreamDefect::UnsupportedVersion),
             Defect::from(StreamDefect::SectionCount),
             Defect::from(StreamDefect::SectionSizeMismatch),
@@ -546,6 +581,7 @@ mod tests {
             Defect::from(StreamDefect::EmptyStream),
             Defect::from(StreamDefect::UnreadableSummaryInformation),
             Defect::from(StreamDefect::UnreadableDocumentSummaryInformation),
+            Defect::from(StreamDefect::ByteSwappedFormatIdentifier),
         ];
         for defect in defects {
             assert!(!defect.repair().is_empty(), "{defect:?}");

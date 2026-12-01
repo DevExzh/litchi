@@ -52,13 +52,26 @@ fn conformant_streams_parse_with_a_clean_tolerance_report() {
     let bytes = fixture("test-data/poi/test-data/hpsf/TestMickey.doc");
     let mut ole = OleFile::open(Cursor::new(bytes), litchi_cfb::OleFileLimits::default()).unwrap();
     assert!(ole.tolerance_report().is_clean());
-    for binding in [
-        Binding::SummaryInformation,
-        Binding::DocumentSummaryInformation,
-    ] {
-        let parsed = PropertySetReader::property_set(&mut ole, binding).unwrap();
-        assert!(parsed.tolerance_report().is_clean());
-    }
+    let summary = PropertySetReader::property_set(&mut ole, Binding::SummaryInformation).unwrap();
+    assert!(summary.tolerance_report().is_clean());
+    // The user-defined section of this file packs its values at offsets
+    // that are not multiples of 4; only that deviation is recorded.
+    let document_summary =
+        PropertySetReader::property_set(&mut ole, Binding::DocumentSummaryInformation).unwrap();
+    let unaligned = document_summary
+        .tolerance_report()
+        .iter()
+        .map(|tolerated| (tolerated.defect, tolerated.context))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        unaligned,
+        (1..=7)
+            .map(|identifier| (
+                crate::leniency::Defect::Property(crate::leniency::PropertyDefect::UnalignedOffset),
+                identifier
+            ))
+            .collect::<Vec<_>>()
+    );
 }
 
 #[test]
