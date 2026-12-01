@@ -370,4 +370,9 @@ fn an_unreadable_property_set_fails_the_metadata_accessor_not_the_open() {
         error.to_string().contains("DocumentSummaryInformation"),
         "{error}"
     );
+    assert_eq!(
+        package.unreadable_property_set(),
+        Some("\u{5}DocumentSummaryInformation")
+    );
+    assert_eq!(pristine.unreadable_property_set(), None);
 }

@@ -850,10 +850,13 @@ pub(super) enum PackageMetadata {
     /// The `\u{5}SummaryInformation` and `\u{5}DocumentSummaryInformation`
     /// projection.
     Read(Box<litchi_core::Metadata>),
-    /// One of those streams is in the container but cannot be read: the
-    /// container error's message, returned by [`Package::metadata`] instead
-    /// of empty metadata.
-    Unreadable(String),
+    /// One of those streams is in the container but cannot be read: its
+    /// name and the container error's message, returned by
+    /// [`Package::metadata`] instead of empty metadata.
+    Unreadable {
+        stream: &'static str,
+        message: String,
+    },
 }
 
 /// See [`Package::body_source`]; one entry, replaced by an edit under other

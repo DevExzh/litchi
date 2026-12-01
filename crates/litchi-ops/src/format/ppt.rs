@@ -297,10 +297,10 @@ struct PptState {
     /// The reader every read goes through, built at open exactly as the
     /// facade builds it.
     presentation: PptReader,
-    /// The OLE property-set projection, read at open as the facade reads it;
-    /// `None` when the streams are absent, unreadable or
-    /// empty.
-    metadata: Option<Metadata>,
+    /// The OLE property-set projection, read at open as the facade reads it:
+    /// `None` when the streams are absent or empty, and the native error when
+    /// a stream cannot be read; see [`Ppt::metadata`].
+    metadata: Result<Option<Metadata>>,
     /// The source limits the reader was built under, inherited by editors.
     source_limits: SourceLimits,
     /// Whether the opened package carries password-to-open encryption.  This
@@ -373,6 +373,16 @@ pub(crate) fn password_required(error: &litchi_ppt::Error) -> bool {
     }
 }
 
+/// The OLE property-set projection a handle reports: `None` when the
+/// streams are absent or empty, and the native error, typed, when a stream
+/// cannot be read.
+fn native_metadata(package: &Package) -> Result<Option<Metadata>> {
+    package
+        .metadata()
+        .map(|metadata| Some(metadata).filter(Metadata::has_data))
+        .map_err(|error| crate::Error::from(error).with_format(FileFormat::Ppt))
+}
+
 impl Ppt {
     /// Create and adopt a blank legacy PowerPoint package directly through
     /// the native builder. The facade does not serialize and reopen the
@@ -415,7 +425,7 @@ impl Ppt {
 
     fn eager_state(package: Package) -> Result<PptState> {
         let presentation = package.presentation()?;
-        let metadata = package.metadata().ok().filter(Metadata::has_data);
+        let metadata = native_metadata(&package);
         let source_limits = package.source_limits();
         let encrypted = package.is_encrypted();
         Ok(PptState {
@@ -814,7 +824,7 @@ impl Ppt {
         let package = Package::from_source(package, native_options(options, None))?;
         let presentation = package.presentation()?;
         let source_limits = package.source_limits();
-        let metadata = package.metadata().ok().filter(Metadata::has_data);
+        let metadata = native_metadata(&package);
         let encrypted = package.is_encrypted();
         let owner = if options.retain_source {
             PptOwner::Source(package)
@@ -837,7 +847,7 @@ impl Ppt {
         presentation: litchi_ppt::powerpoint95::Presentation,
         source_limits: SourceLimits,
     ) -> Result<Self> {
-        let metadata = Some(presentation.metadata().clone()).filter(Metadata::has_data);
+        let metadata = Ok(Some(presentation.metadata().clone()).filter(Metadata::has_data));
         Ok(Self(Opened::new(PptState {
             presentation: PptReader::PowerPoint95(presentation),
             metadata,
@@ -913,7 +923,7 @@ impl Ppt {
             Err(ole) => return Ok(LegacyOpen::PasswordRequired(Box::new(ole))),
         };
         let presentation = package.presentation()?;
-        let metadata = package.metadata().ok().filter(Metadata::has_data);
+        let metadata = native_metadata(&package);
         let source_limits = package.source_limits();
         let encrypted = package.is_encrypted();
         let owner = if options.retain_source {
@@ -1098,9 +1108,12 @@ impl Ppt {
     ///
     /// # Errors
     ///
-    /// Never fails today; the `Result` matches the unified read surface.
+    /// Returns a [`Code::CorruptFile`] error naming the stream when a
+    /// property-set stream is in the container but its sector chain is
+    /// broken, and the native error when the streams cannot be read
+    /// otherwise; empty metadata is never returned for an unreadable stream.
     pub fn metadata(&self) -> Result<Option<Metadata>> {
-        Ok(self.0.metadata.clone())
+        self.0.metadata.clone()
     }
 
     /// Everything the reader repaired: the open, then every main master's,
@@ -1464,7 +1477,7 @@ mod tests {
         let retained = Ppt::from_package(package.clone()).unwrap();
         let released = Ppt(Opened::new(PptState {
             presentation: PptReader::Native(package.presentation().unwrap()),
-            metadata: None,
+            metadata: Ok(None),
             source_limits: package.source_limits(),
             encrypted: false,
             owner: PptOwner::Released,

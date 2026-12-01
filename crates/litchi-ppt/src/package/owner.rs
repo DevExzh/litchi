@@ -393,6 +393,13 @@ impl Package {
     }
 
     /// Return the standard OLE metadata projected into the core API.
+    ///
+    /// # Errors
+    ///
+    /// Returns the container error naming the stream when
+    /// `\u{5}SummaryInformation` or `\u{5}DocumentSummaryInformation` is
+    /// unreadable (see [`Self::unreadable_property_set`]), a property-set
+    /// read error, or a source-change error.
     pub fn metadata(&self) -> Result<Metadata> {
         let expected = self.inner.shared.source_version()?;
         let metadata =
@@ -400,6 +407,17 @@ impl Package {
                 .map(Metadata::from)?;
         ensure_source_version(&self.inner.shared, expected)?;
         Ok(metadata)
+    }
+
+    /// The summary-information stream the container left unreadable (its
+    /// own sector chain is broken), which makes [`Self::metadata`] fail
+    /// naming it: `"\u{5}SummaryInformation"` or
+    /// `"\u{5}DocumentSummaryInformation"`.
+    #[must_use]
+    pub fn unreadable_property_set(&self) -> Option<&'static str> {
+        crate::leniency::PROPERTY_SET_STREAMS
+            .into_iter()
+            .find(|stream| self.inner.shared.check_stream_readable(&[stream]).is_err())
     }
 
     /// Return the finite source policy retained by this package.

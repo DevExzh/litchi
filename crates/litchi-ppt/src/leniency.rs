@@ -171,7 +171,7 @@
 //! in by the layer that knows each one, plus the per-class `context` value.
 
 /// The standard OLE property-set streams carrying the presentation metadata.
-const PROPERTY_SET_STREAMS: [&str; 2] = [
+pub(crate) const PROPERTY_SET_STREAMS: [&str; 2] = [
     "\u{0005}SummaryInformation",
     "\u{0005}DocumentSummaryInformation",
 ];

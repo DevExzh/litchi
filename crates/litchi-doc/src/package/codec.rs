@@ -583,9 +583,20 @@ impl Package {
     pub fn metadata(&self) -> Result<&litchi_core::Metadata> {
         match self.metadata.as_ref() {
             PackageMetadata::Read(metadata) => Ok(metadata.as_ref()),
-            PackageMetadata::Unreadable(message) => {
+            PackageMetadata::Unreadable { message, .. } => {
                 Err(Error::Ole(OleError::CorruptedFile(message.clone())))
             },
+        }
+    }
+
+    /// The summary-information stream the container left unreadable, when
+    /// [`Self::metadata`] fails because of it: `"\u{5}SummaryInformation"`
+    /// or `"\u{5}DocumentSummaryInformation"`.
+    #[must_use]
+    pub fn unreadable_property_set(&self) -> Option<&'static str> {
+        match self.metadata.as_ref() {
+            PackageMetadata::Unreadable { stream, .. } => Some(stream),
+            PackageMetadata::Read(_) => None,
         }
     }
 
@@ -761,10 +772,17 @@ impl Package {
         // accessor reports the stream instead of returning empty metadata.
         let unreadable = [SUMMARY_INFORMATION, DOCUMENT_SUMMARY_INFORMATION]
             .into_iter()
-            .find_map(|name| shared.check_stream_readable(&[name]).err());
+            .find_map(|name| {
+                shared
+                    .check_stream_readable(&[name])
+                    .err()
+                    .map(|error| (name, error))
+            });
         let metadata = match unreadable {
-            Some(OleError::CorruptedFile(message)) => PackageMetadata::Unreadable(message),
-            Some(error) => return Err(Error::Ole(error)),
+            Some((stream, OleError::CorruptedFile(message))) => {
+                PackageMetadata::Unreadable { stream, message }
+            },
+            Some((_, error)) => return Err(Error::Ole(error)),
             None => PackageMetadata::Read(Box::new(
                 shared
                     .get_metadata()
