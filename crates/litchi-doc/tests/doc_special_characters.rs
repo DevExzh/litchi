@@ -10,6 +10,31 @@ use litchi_doc::Package;
 use litchi_doc::body_text::Refusal;
 use litchi_doc::writer::{Builder, CharacterFormatting, ParagraphFormatting};
 
+/// A one-paragraph document whose runs are `(text, symbol)`: a run with a
+/// symbol is formatted as the Wingdings envelope special character.
+fn symbol_document(runs: &[(&str, bool)]) -> Vec<u8> {
+    let runs = runs
+        .iter()
+        .map(|&(text, symbol)| {
+            let formatting = if symbol {
+                CharacterFormatting {
+                    special: Some(true),
+                    symbol: Some(("Wingdings".to_string(), 0xF0E0)),
+                    ..CharacterFormatting::default()
+                }
+            } else {
+                CharacterFormatting::default()
+            };
+            (text.to_string(), formatting)
+        })
+        .collect();
+    let mut writer = Builder::new();
+    writer
+        .add_paragraph_runs(runs, ParagraphFormatting::default())
+        .unwrap();
+    writer.build().unwrap().to_bytes().unwrap()
+}
+
 fn fixture(name: &str) -> Package {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data/govdocs1/doc")
@@ -83,21 +108,7 @@ fn the_page_number_character_displays_nothing() {
 
 #[test]
 fn an_edit_never_writes_text_over_a_symbol() {
-    let mut writer = Builder::new();
-    writer
-        .add_paragraph_runs(
-            vec![(
-                "(".to_string(),
-                CharacterFormatting {
-                    special: Some(true),
-                    symbol: Some(("Wingdings".to_string(), 0xF0E0)),
-                    ..CharacterFormatting::default()
-                },
-            )],
-            ParagraphFormatting::default(),
-        )
-        .unwrap();
-    let bytes = writer.build().unwrap().to_bytes().unwrap();
+    let bytes = symbol_document(&[("(", true)]);
     let package = Package::from_bytes(&bytes).unwrap();
     let mut edit = package.edit().unwrap();
     let error = edit
@@ -112,4 +123,99 @@ fn an_edit_never_writes_text_over_a_symbol() {
         ),
         "{error:?}"
     );
+}
+
+#[test]
+fn a_source_backed_edit_never_writes_text_over_a_symbol() {
+    use litchi_doc::source_backed;
+
+    for (runs, replacement) in [
+        (
+            &[("Note ", false), ("(", true), (" end", false)][..],
+            "XXXX X XXX",
+        ),
+        (&[("(", true)][..], "X"),
+    ] {
+        let package = source_backed::Package::from_bytes(symbol_document(runs)).unwrap();
+        let mut edit = package.edit_paragraph(Position::new(0)).unwrap();
+        let error = edit.set_text(replacement).unwrap_err();
+        assert!(
+            matches!(
+                error,
+                source_backed::Error::Refused(source_backed::Refusal::StructuralContent)
+            ),
+            "{error:?}"
+        );
+        let error = edit.commit().unwrap_err();
+        assert!(
+            matches!(
+                error,
+                source_backed::Error::Refused(source_backed::Refusal::StructuralContent)
+            ),
+            "{error:?}"
+        );
+    }
+    // The same paragraph without the symbol formatting stays editable.
+    let package =
+        source_backed::Package::from_bytes(symbol_document(&[("Note ( end", false)])).unwrap();
+    let mut edit = package.edit_paragraph(Position::new(0)).unwrap();
+    edit.set_text("XXXX X XXX").unwrap();
+    let edited = edit.commit().unwrap().into_package();
+    assert_eq!(
+        edited.paragraph(Position::new(0)).unwrap().text(),
+        "XXXX X XXX"
+    );
+}
+
+/// A document whose one paragraph is empty, its mark formatted as the
+/// Wingdings envelope special character.
+fn empty_symbol_mark_document() -> Package {
+    let mut writer = Builder::new();
+    writer
+        .add_paragraph_with_format(
+            "",
+            CharacterFormatting {
+                special: Some(true),
+                symbol: Some(("Wingdings".to_string(), 0xF0E0)),
+                ..CharacterFormatting::default()
+            },
+            ParagraphFormatting::default(),
+        )
+        .unwrap();
+    Package::from_bytes(&writer.build().unwrap().to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn text_is_never_inserted_with_a_symbol_mark_s_formatting() {
+    let package = empty_symbol_mark_document();
+    let mut edit = package.edit().unwrap();
+    let error = edit
+        .replace_paragraph(Position::new(0), "MARKER")
+        .unwrap_err();
+    assert!(
+        matches!(
+            error,
+            litchi_doc::package::edit::Error::Body(litchi_doc::body_text::Error::Refused(
+                Refusal::StructuralContent
+            ))
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn an_inserted_paragraph_does_not_copy_a_symbol_mark() {
+    let package = empty_symbol_mark_document();
+    let mut edit = package.edit().unwrap();
+    edit.insert_paragraph(Position::new(0), "new").unwrap();
+    let edited = edit.commit().unwrap().into_package();
+    let reopened = Package::from_bytes(&edited.to_bytes().unwrap()).unwrap();
+    let document = reopened.document();
+    let paragraphs = document.paragraphs().unwrap();
+    assert_eq!(paragraphs[0].text().unwrap(), "new");
+    for run in paragraphs[0].runs().unwrap() {
+        assert!(run.properties().symbol.is_none(), "{run:?}");
+        assert!(!run.properties().is_spec, "{run:?}");
+    }
+    assert_eq!(document.body_paragraph_displayed_texts().unwrap()[0], "new");
 }

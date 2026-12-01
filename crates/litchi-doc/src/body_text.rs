@@ -2374,11 +2374,12 @@ impl Edit {
         {
             return Err(Error::Refused(Refusal::FormattingDependency));
         }
-        if span.start_cp < span.end_cp
-            && self
-                .editor
-                .has_special_character_format(span.start_cp, span.end_cp)
-                .map_err(Error::Invalid)?
+        // Text inserted into an empty paragraph takes its mark's formatting,
+        // so the mark is checked as well.
+        if self
+            .editor
+            .has_special_character_format(span.start_cp, formatting_end)
+            .map_err(Error::Invalid)?
         {
             return Err(Error::Refused(Refusal::StructuralContent));
         }
