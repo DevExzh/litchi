@@ -325,3 +325,60 @@ fn a_root_group_before_the_first_text_keeps_the_controls_around_it() {
         )
     );
 }
+
+#[test]
+fn header_tables_after_the_first_controls_keep_them_in_the_replay() {
+    // RTF allows document properties among the header tables; in a body
+    // without `\pard` the paragraph controls before or between them are
+    // every paragraph's state, and the replay repeats them.
+    let keep_next = ParagraphLayoutPatch::new().with_keep_with_next(true);
+    let text = r"A\par B\par C\par}";
+    let fonts = r"{\fonttbl{\f0 Arial;}}";
+    for (lead, tables) in [
+        (r"\nowidctlpar\hyphpar0", r"{\info{\title x}}"),
+        (
+            r"\nowidctlpar\hyphpar0",
+            r"{\colortbl;\red255\green0\blue0;}",
+        ),
+        (r"\nowidctlpar\hyphpar0", r"{\stylesheet{\s0 Normal;}}"),
+        (r"\nowidctlpar\hyphpar0", r"{\*\defpap \ql}"),
+    ] {
+        let source = format!(r"{{\rtf1\ansi\deff0{fonts}{lead}{tables}{text}");
+        let expected = format!(
+            r"{{\rtf1\ansi\deff0{fonts}{lead}{tables}\keepn A\par \pard{lead} B\par C\par}}"
+        );
+        assert_eq!(
+            String::from_utf8(relayout(source.as_bytes(), 0, keep_next)).unwrap(),
+            expected
+        );
+    }
+    // Before the font table, after `\deff0`.
+    let source = format!(r"{{\rtf1\ansi\deff0\nowidctlpar\hyphpar0{fonts}{text}");
+    assert_eq!(
+        String::from_utf8(relayout(source.as_bytes(), 0, keep_next)).unwrap(),
+        format!(
+            r"{{\rtf1\ansi\deff0\nowidctlpar\hyphpar0{fonts}\keepn A\par \pard\nowidctlpar\hyphpar0 B\par C\par}}"
+        )
+    );
+    // Between two header tables.
+    let source = format!(
+        r"{{\rtf1\ansi\deff0{fonts}\nowidctlpar{{\colortbl;\red255\green0\blue0;}}\hyphpar0{{\stylesheet{{\s0 Normal;}}}}{text}"
+    );
+    assert_eq!(
+        String::from_utf8(relayout(source.as_bytes(), 0, keep_next)).unwrap(),
+        format!(
+            r"{{\rtf1\ansi\deff0{fonts}\nowidctlpar{{\colortbl;\red255\green0\blue0;}}\hyphpar0{{\stylesheet{{\s0 Normal;}}}}\keepn A\par \pard\nowidctlpar\hyphpar0 B\par C\par}}"
+        )
+    );
+    // Document and section formatting there is not paragraph state and is
+    // never replayed.
+    let source = format!(
+        r"{{\rtf1\ansi\deff0{fonts}\paperw12240\margl1440\ftnbj\viewkind4\nowidctlpar{{\*\generator x;}}\fet0\formshade {text}"
+    );
+    assert_eq!(
+        String::from_utf8(relayout(source.as_bytes(), 0, keep_next)).unwrap(),
+        format!(
+            r"{{\rtf1\ansi\deff0{fonts}\paperw12240\margl1440\ftnbj\viewkind4\nowidctlpar{{\*\generator x;}}\fet0\formshade \keepn A\par \pard\nowidctlpar B\par C\par}}"
+        )
+    );
+}

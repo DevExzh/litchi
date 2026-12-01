@@ -882,20 +882,19 @@ pub(super) fn commit_properties(
     let mut replay_state: Vec<Vec<Range<usize>>> = vec![Vec::new()];
     let body_start = cut.ranges.first().map_or(range.start, |first| first.start);
     let mut pard_in_body = false;
-    // Where the root-level controls before the body start: after the last
-    // header group (or `\rtf1`). In a body without `\pard` the ones from
-    // there to the first text are paragraph state too.
+    // Where the root-level controls start: after `\rtf1`. In a body without
+    // `\pard` every one of them before the first text, on either side of
+    // header tables and other groups, is paragraph or character state
+    // unless it is document-level.
     let mut lead_start = 0usize;
-    // Whether the open root-level group is a header table; any other group
-    // before the first text (a bookmark, an ignorable destination) leaves
-    // the controls around it in the lead.
+    // Whether the open root-level group is a header table, after which the
+    // first paragraph's new controls may go.
     let mut header_group = false;
     // Each own control, and whether a control word ends right before it.
     let mut own_controls: Vec<(Range<usize>, bool)> = Vec::new();
     let mut word_end: Option<usize> = None;
     // The first paragraph of a body without a `\pard` starts at its text;
-    // its root-level controls before that (after the header) are its own
-    // too.
+    // its root-level controls before that are its own too.
     let mut preamble: Vec<(Range<usize>, bool)> = Vec::new();
     // The first root-level group after the header that precedes the first
     // paragraph's text (a bookmark or field): new controls for a first
@@ -949,12 +948,11 @@ pub(super) fn commit_properties(
                     lead_group.get_or_insert(span.start);
                 }
             }
-            if (matches!(token, Token::CloseBrace) && depth == 2 && header_group)
-                || (depth == 1 && control_name(raw) == b"rtf")
-            {
-                lead_start = span.end;
+            if matches!(token, Token::CloseBrace) && depth == 2 && header_group {
                 lead_group = None;
-                preamble.clear();
+            }
+            if depth == 1 && control_name(raw) == b"rtf" {
+                lead_start = span.end;
             }
         }
         if defpap_depth.is_some_and(|open| depth < open) {
@@ -1496,9 +1494,9 @@ pub(super) fn verify_reformatted(
     verify(source, candidate, &order, None)
 }
 
-/// Refuse a body whose root-level controls between the header and its
-/// first text (after any `\pard` there) set state a whole-body rewrite
-/// would reset: only document-level controls, which a `\pard` and a
+/// Refuse a body whose root-level controls before its first text (after
+/// `\rtf1` and any `\pard`, on either side of header tables and other
+/// groups) set state a whole-body rewrite would reset: only document-level controls, which a `\pard` and a
 /// `\plain` leave alone, and character formatting the reader models, which
 /// the rewrite writes again and the readback compares, may sit there.
 pub(super) fn ensure_body_lead_is_document_level(
@@ -1524,23 +1522,11 @@ pub(super) fn ensure_body_lead_is_document_level(
     let (tokens, spans) = lexer.tokenize_with_spans()?;
     let mut depth = 0usize;
     let mut lead: Vec<Range<usize>> = Vec::new();
-    let mut header_group = false;
     for (token, span) in tokens.iter().zip(&spans) {
         let raw = view.as_bytes().get(span.clone()).unwrap_or_default();
         match token {
-            Token::OpenBrace => {
-                if depth == 1 {
-                    header_group =
-                        opens_header_table(view.as_bytes().get(span.end..).unwrap_or_default());
-                }
-                depth += 1;
-            },
-            Token::CloseBrace => {
-                depth = depth.saturating_sub(1);
-                if depth == 1 && header_group {
-                    lead.clear();
-                }
-            },
+            Token::OpenBrace => depth += 1,
+            Token::CloseBrace => depth = depth.saturating_sub(1),
             Token::Control(ControlWord::Pard) if depth == 1 => lead.clear(),
             Token::Control(_) if depth == 1 && control_name(raw) == b"rtf" => lead.clear(),
             Token::Control(_) if depth == 1 && sets_state(raw) => lead.push(span.clone()),
@@ -1578,35 +1564,441 @@ fn opens_header_table(after: &[u8]) -> bool {
     word == b"info" || super::info::HEADER_TABLES.contains(&word)
 }
 
+/// The document-formatting, section-formatting, default-font, character-set
+/// and Unicode control words the RTF 1.9.1 index of control words lists
+/// (less `\adjustright`, which it lists with section formatting but
+/// producers write with each paragraph's properties), sorted: state that
+/// neither `\pard` nor `\plain` resets. The header's own controls are
+/// [`super::info::HEADER_CONTROLS`].
+const DOCUMENT_CONTROLS: [&[u8]; 420] = [
+    b"ApplyBrkRules",
+    b"aenddoc",
+    b"aendnotes",
+    b"afelev",
+    b"aftnbj",
+    b"aftncn",
+    b"aftnnalc",
+    b"aftnnar",
+    b"aftnnauc",
+    b"aftnnchi",
+    b"aftnnchosung",
+    b"aftnncnum",
+    b"aftnndbar",
+    b"aftnndbnum",
+    b"aftnndbnumd",
+    b"aftnndbnumk",
+    b"aftnndbnumt",
+    b"aftnnganada",
+    b"aftnngbnum",
+    b"aftnngbnumd",
+    b"aftnngbnumk",
+    b"aftnngbnuml",
+    b"aftnnrlc",
+    b"aftnnruc",
+    b"aftnnzodiac",
+    b"aftnnzodiacd",
+    b"aftnnzodiacl",
+    b"aftnrestart",
+    b"aftnrstcont",
+    b"aftnsep",
+    b"aftnsepc",
+    b"aftnstart",
+    b"aftntj",
+    b"allowfieldendsel",
+    b"allprot",
+    b"alntblind",
+    b"annotprot",
+    b"asianbrkrule",
+    b"autofmtoverride",
+    b"background",
+    b"bdbfhdr",
+    b"bdrrlswsix",
+    b"binfsxn",
+    b"binsxn",
+    b"bookfold",
+    b"bookfoldrev",
+    b"bookfoldsheets",
+    b"brdrart",
+    b"brkfrm",
+    b"cachedcolbal",
+    b"chhres",
+    b"colno",
+    b"cols",
+    b"colsr",
+    b"colsx",
+    b"colw",
+    b"cpg",
+    b"cts",
+    b"cvmme",
+    b"defformat",
+    b"deftab",
+    b"dghorigin",
+    b"dghshow",
+    b"dghspace",
+    b"dgmargin",
+    b"dgsnap",
+    b"dgvorigin",
+    b"dgvshow",
+    b"dgvspace",
+    b"dntblnsbdb",
+    b"doctemp",
+    b"doctype",
+    b"donotembedlingdata",
+    b"donotembedsysfont",
+    b"donotshowcomments",
+    b"donotshowinsdel",
+    b"donotshowmarkup",
+    b"donotshowprops",
+    b"ds",
+    b"enddoc",
+    b"endnhere",
+    b"endnotes",
+    b"enforceprot",
+    b"expshrtn",
+    b"facingp",
+    b"fbimajor",
+    b"fbiminor",
+    b"fchars",
+    b"fdbmajor",
+    b"fdbminor",
+    b"felnbrelev",
+    b"fet",
+    b"fhimajor",
+    b"fhiminor",
+    b"flomajor",
+    b"flominor",
+    b"footery",
+    b"forceupgrade",
+    b"formdisp",
+    b"formprot",
+    b"formshade",
+    b"fracwidth",
+    b"fromhtml",
+    b"fromtext",
+    b"ftnalt",
+    b"ftnbj",
+    b"ftncn",
+    b"ftnlytwnine",
+    b"ftnnalc",
+    b"ftnnar",
+    b"ftnnauc",
+    b"ftnnchi",
+    b"ftnnchosung",
+    b"ftnncnum",
+    b"ftnndbar",
+    b"ftnndbnum",
+    b"ftnndbnumd",
+    b"ftnndbnumk",
+    b"ftnndbnumt",
+    b"ftnnganada",
+    b"ftnngbnum",
+    b"ftnngbnumd",
+    b"ftnngbnumk",
+    b"ftnngbnuml",
+    b"ftnnrlc",
+    b"ftnnruc",
+    b"ftnnzodiac",
+    b"ftnnzodiacd",
+    b"ftnnzodiacl",
+    b"ftnrestart",
+    b"ftnrstcont",
+    b"ftnrstpg",
+    b"ftnsep",
+    b"ftnsepc",
+    b"ftnstart",
+    b"ftntj",
+    b"grfdocevents",
+    b"gutter",
+    b"gutterprl",
+    b"guttersxn",
+    b"headery",
+    b"horzdoc",
+    b"horzsect",
+    b"hres",
+    b"htmautsp",
+    b"hwelev",
+    b"hyphauto",
+    b"hyphcaps",
+    b"hyphconsec",
+    b"hyphhotz",
+    b"ignoremixedcontent",
+    b"ilfomacatclnup",
+    b"indrlsweleven",
+    b"jcompress",
+    b"jexpand",
+    b"jsksu",
+    b"krnprsnet",
+    b"ksulang",
+    b"landscape",
+    b"lchars",
+    b"linebetcol",
+    b"linecont",
+    b"linemod",
+    b"lineppage",
+    b"linerestart",
+    b"linestart",
+    b"linestarts",
+    b"linex",
+    b"linkstyles",
+    b"lnbrkrule",
+    b"lndscpsxn",
+    b"lnongrid",
+    b"ltrdoc",
+    b"ltrsect",
+    b"lytcalctblwd",
+    b"lytexcttp",
+    b"lytprtmet",
+    b"lyttblrtgr",
+    b"makebackup",
+    b"margb",
+    b"margbsxn",
+    b"margl",
+    b"marglsxn",
+    b"margmirror",
+    b"margmirsxn",
+    b"margr",
+    b"margrsxn",
+    b"margt",
+    b"margtsxn",
+    b"msmcap",
+    b"muser",
+    b"newtblstyruls",
+    b"nextfile",
+    b"noafcnsttbl",
+    b"nobrkwrptbl",
+    b"nocolbal",
+    b"nocompatoptions",
+    b"nocxsptable",
+    b"noextrasprl",
+    b"nofeaturethrottle",
+    b"nogrowautofit",
+    b"noindnmbrts",
+    b"nojkernpunct",
+    b"nolead",
+    b"nolnhtadjtbl",
+    b"nospaceforul",
+    b"notabind",
+    b"notbrkcnstfrctbl",
+    b"notcvasp",
+    b"notvatxbx",
+    b"nouicompat",
+    b"noultrlspc",
+    b"noxlattoyen",
+    b"ogutter",
+    b"oldas",
+    b"oldlinewrap",
+    b"otblrul",
+    b"paperh",
+    b"paperw",
+    b"password",
+    b"passwordhash",
+    b"pgbrdrb",
+    b"pgbrdrfoot",
+    b"pgbrdrhead",
+    b"pgbrdrl",
+    b"pgbrdropt",
+    b"pgbrdrr",
+    b"pgbrdrsnap",
+    b"pgbrdrt",
+    b"pghsxn",
+    b"pgnbidia",
+    b"pgnbidib",
+    b"pgnchosung",
+    b"pgncnum",
+    b"pgncont",
+    b"pgndbnum",
+    b"pgndbnumd",
+    b"pgndbnumk",
+    b"pgndbnumt",
+    b"pgndec",
+    b"pgndecd",
+    b"pgnganada",
+    b"pgngbnum",
+    b"pgngbnumd",
+    b"pgngbnumk",
+    b"pgngbnuml",
+    b"pgnhindia",
+    b"pgnhindib",
+    b"pgnhindic",
+    b"pgnhindid",
+    b"pgnhn",
+    b"pgnhnsc",
+    b"pgnhnsh",
+    b"pgnhnsm",
+    b"pgnhnsn",
+    b"pgnhnsp",
+    b"pgnid",
+    b"pgnlcltr",
+    b"pgnlcrm",
+    b"pgnrestart",
+    b"pgnstart",
+    b"pgnstarts",
+    b"pgnthaia",
+    b"pgnthaib",
+    b"pgnthaic",
+    b"pgnucltr",
+    b"pgnucrm",
+    b"pgnvieta",
+    b"pgnx",
+    b"pgny",
+    b"pgnzodiac",
+    b"pgnzodiacd",
+    b"pgnzodiacl",
+    b"pgwsxn",
+    b"prcolbl",
+    b"printdata",
+    b"private",
+    b"protlevel",
+    b"psover",
+    b"psz",
+    b"readonlyrecommended",
+    b"readprot",
+    b"relyonvml",
+    b"remdttm",
+    b"rempersonalinfo",
+    b"revbar",
+    b"revisions",
+    b"revprop",
+    b"revprot",
+    b"rtldoc",
+    b"rtlgutter",
+    b"rtlsect",
+    b"saftnnalc",
+    b"saftnnar",
+    b"saftnnauc",
+    b"saftnnchi",
+    b"saftnnchosung",
+    b"saftnncnum",
+    b"saftnndbar",
+    b"saftnndbnum",
+    b"saftnndbnumd",
+    b"saftnndbnumk",
+    b"saftnndbnumt",
+    b"saftnnganada",
+    b"saftnngbnum",
+    b"saftnngbnumd",
+    b"saftnngbnumk",
+    b"saftnngbnuml",
+    b"saftnnrlc",
+    b"saftnnruc",
+    b"saftnnzodiac",
+    b"saftnnzodiacd",
+    b"saftnnzodiacl",
+    b"saftnrestart",
+    b"saftnrstcont",
+    b"saftnstart",
+    b"saveinvalidxml",
+    b"saveprevpict",
+    b"sbkcol",
+    b"sbkeven",
+    b"sbknone",
+    b"sbkodd",
+    b"sbkpage",
+    b"sectd",
+    b"sectdefaultcl",
+    b"sectexpand",
+    b"sectlinegrid",
+    b"sectspecifycl",
+    b"sectspecifygen",
+    b"sectspecifyl",
+    b"sectunlocked",
+    b"sftnbj",
+    b"sftnnalc",
+    b"sftnnar",
+    b"sftnnauc",
+    b"sftnnchi",
+    b"sftnnchosung",
+    b"sftnncnum",
+    b"sftnndbar",
+    b"sftnndbnum",
+    b"sftnndbnumd",
+    b"sftnndbnumk",
+    b"sftnndbnumt",
+    b"sftnnganada",
+    b"sftnngbnum",
+    b"sftnngbnumd",
+    b"sftnngbnumk",
+    b"sftnngbnuml",
+    b"sftnnrlc",
+    b"sftnnruc",
+    b"sftnnzodiac",
+    b"sftnnzodiacd",
+    b"sftnnzodiacl",
+    b"sftnrestart",
+    b"sftnrstcont",
+    b"sftnrstpg",
+    b"sftnstart",
+    b"sftntj",
+    b"showplaceholdtext",
+    b"showxmlerrors",
+    b"snaptogridincell",
+    b"spltpgpar",
+    b"splytwnine",
+    b"sprsbsp",
+    b"sprslnsp",
+    b"sprsspbf",
+    b"sprstsm",
+    b"sprstsp",
+    b"srauth",
+    b"srdate",
+    b"stylelock",
+    b"stylelockbackcomp",
+    b"stylelockenforced",
+    b"stylelockqfset",
+    b"stylelocktheme",
+    b"stylesortmethod",
+    b"subfontbysize",
+    b"swpbdr",
+    b"template",
+    b"themelang",
+    b"themelangcs",
+    b"themelangfe",
+    b"titlepg",
+    b"toplinepunct",
+    b"trackformatting",
+    b"trackmoves",
+    b"transmf",
+    b"truncatefontheight",
+    b"truncex",
+    b"tsd",
+    b"twoonone",
+    b"ud",
+    b"upr",
+    b"useltbaln",
+    b"usenormstyforlist",
+    b"usexform",
+    b"utinl",
+    b"validatexml",
+    b"vertal",
+    b"vertalb",
+    b"vertalc",
+    b"vertalj",
+    b"vertalt",
+    b"vertdoc",
+    b"vertsect",
+    b"viewbksp",
+    b"viewkind",
+    b"viewnobound",
+    b"viewscale",
+    b"viewzk",
+    b"wgrffmtfilter",
+    b"widowctrl",
+    b"windowcaption",
+    b"wpjst",
+    b"wpsp",
+    b"wraptrsp",
+    b"writereservation",
+    b"writereservhash",
+    b"wrppunct",
+    b"xform",
+];
+
 /// Whether the control word at `raw` sets document-level state (encoding,
-/// default font and language, page and view settings) that neither a
-/// `\pard` nor a `\plain` resets.
+/// default fonts and languages, document and section formatting) that
+/// neither a `\pard` nor a `\plain` resets.
 fn is_document_level(raw: &[u8]) -> bool {
-    matches!(
-        control_name(raw),
-        b"ansi"
-            | b"mac"
-            | b"pc"
-            | b"pca"
-            | b"ansicpg"
-            | b"deff"
-            | b"adeff"
-            | b"deflang"
-            | b"deflangfe"
-            | b"adeflang"
-            | b"uc"
-            | b"viewkind"
-            | b"viewscale"
-            | b"paperw"
-            | b"paperh"
-            | b"margl"
-            | b"margr"
-            | b"margt"
-            | b"margb"
-            | b"gutter"
-            | b"deftab"
-            | b"widowctrl"
-    )
+    let name = control_name(raw);
+    super::info::HEADER_CONTROLS.contains(&name) || DOCUMENT_CONTROLS.binary_search(&name).is_ok()
 }
 
 /// Whether the control word at `raw` sets character formatting the reader
@@ -3003,14 +3395,23 @@ mod tests {
     use super::{Error, Package, ensure_body_lead_is_document_level, segments};
 
     #[test]
+    fn document_controls_are_sorted_for_binary_search() {
+        assert!(
+            super::DOCUMENT_CONTROLS
+                .windows(2)
+                .all(|pair| pair.first() < pair.get(1))
+        );
+    }
+
+    #[test]
     fn the_rewrite_guard_reads_controls_on_both_sides_of_a_lead_group() {
         let check = |input: &str| {
             let source = Package::parse(input).unwrap();
             let body_start = input.rfind("A\\par").unwrap();
             ensure_body_lead_is_document_level(&source, input.as_bytes(), body_start)
         };
-        // A bookmark between the paragraph controls and the first text does
-        // not end the lead; a header table does.
+        // Neither a bookmark nor a header table between the paragraph
+        // controls and the first text ends the lead.
         assert!(
             check(
                 r"{\rtf1\ansi{\fonttbl{\f0 F;}}\nowidctlpar{\*\bkmkstart x}{\*\bkmkend x}A\par B}"
@@ -3023,7 +3424,8 @@ mod tests {
             )
             .is_err()
         );
-        assert!(check(r"{\rtf1\ansi\nowidctlpar{\fonttbl{\f0 F;}}\deftab360{\*\bkmkstart x}\f0{\*\bkmkend x}A\par B}").is_ok());
+        assert!(check(r"{\rtf1\ansi\nowidctlpar{\fonttbl{\f0 F;}}A\par B}").is_err());
+        assert!(check(r"{\rtf1\ansi\deff0{\fonttbl{\f0 F;}}\paperw12240\ftnbj\deftab360{\*\bkmkstart x}\f0{\*\bkmkend x}A\par B}").is_ok());
     }
 
     /// The blocks `input` is cut into (source text, whether it is a
