@@ -144,6 +144,27 @@ mod docx {
         }
     }
 
+    const BODY_BOOKMARKS: &str = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:bookmarkStart w:id="0" w:name="first"/><w:p><w:r><w:t>before</w:t></w:r></w:p><w:bookmarkEnd w:id="0"/><w:p><w:r><w:t>after</w:t></w:r></w:p></w:body></w:document>"#;
+
+    /// A body-level `bookmarkStart`/`bookmarkEnd` marks a position between
+    /// blocks: the elements view and Markdown read past it.
+    #[test]
+    fn body_level_bookmarks_do_not_block_the_element_view_or_markdown() {
+        let (files, _guard) = routes(styled_docx(BODY_BOOKMARKS));
+        for (route, file) in files {
+            let document = file
+                .document()
+                .unwrap_or_else(|error| panic!("{route}: {error:?} {}", error.message()));
+            let elements = document.elements().unwrap();
+            assert_eq!(elements.len(), 2, "{route}");
+            assert_eq!(
+                file.to_markdown().unwrap(),
+                "before\n\nafter\n\n",
+                "{route}"
+            );
+        }
+    }
+
     #[test]
     fn every_route_renders_the_same_markdown() {
         let document = r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Title</w:t></w:r></w:p><w:p><w:r><w:rPr><w:b/></w:rPr><w:t>bold</w:t></w:r><w:r><w:t xml:space="preserve"> plain</w:t></w:r></w:p><w:tbl><w:tr><w:tc><w:p><w:r><w:t>A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>B</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:body></w:document>"#;

@@ -57,7 +57,10 @@ fn resolves_run_revision_authors_and_timestamps() {
             ..CharacterProperties::default()
         },
     );
-    assert!(bad_author.resolve_revisions(&authors).is_err());
+    // An index SttbfRMark does not hold keeps the mark with an empty author.
+    bad_author.resolve_revisions(&authors).unwrap();
+    let revision = bad_author.insertion_revision().unwrap();
+    assert_eq!((revision.author_index, revision.author.as_str()), (2, ""));
 
     let mut bad_time = Run::new(
         "changed".to_string(),

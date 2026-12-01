@@ -183,18 +183,7 @@ impl StoryWriter<'_, '_, '_> {
                     } else {
                         "w:t"
                     };
-                    let preserve = text.starts_with(' ')
-                        || text.ends_with(' ')
-                        || text.contains("  ")
-                        || text.contains(['\t', '\n']);
-                    let attributes: &[(&str, &str)] = if preserve {
-                        &[("xml:space", "preserve")]
-                    } else {
-                        &[]
-                    };
-                    self.simple_run(xml, props, &|xml| {
-                        xml.element(element, attributes, text);
-                    })?;
+                    self.simple_run(xml, props, &|xml| run_text(xml, element, text))?;
                 }
             },
             Inline::Tab(props) => self.simple_run(xml, props, &|xml| xml.empty("w:tab", &[]))?,
@@ -282,7 +271,7 @@ impl StoryWriter<'_, '_, '_> {
                     self.location(),
                     crate::compose::Cause::Flattened,
                 )?;
-                self.simple_run(xml, props, &|xml| xml.element("w:t", &[], text))?;
+                self.simple_run(xml, props, &|xml| run_text(xml, "w:t", text))?;
             },
         }
         Ok(())
@@ -449,6 +438,40 @@ impl StoryWriter<'_, '_, '_> {
         }
         xml.close("w:tbl");
         Ok(())
+    }
+}
+
+/// The content of a text run: each tab becomes `w:tab` and each line or
+/// paragraph end (CR, LF or CRLF) `w:br`, since `w:t` shows them as plain
+/// spaces; the text between them goes in `element`, marked
+/// `xml:space="preserve"` where its spaces would otherwise collapse.
+fn run_text(xml: &mut Xml, element: &str, text: &str) {
+    let mut rest = text;
+    while !rest.is_empty() {
+        let end = rest.find(['\t', '\r', '\n']).unwrap_or(rest.len());
+        let (segment, tail) = rest.split_at(end);
+        if !segment.is_empty() {
+            let preserve =
+                segment.starts_with(' ') || segment.ends_with(' ') || segment.contains("  ");
+            let attributes: &[(&str, &str)] = if preserve {
+                &[("xml:space", "preserve")]
+            } else {
+                &[]
+            };
+            xml.element(element, attributes, segment);
+        }
+        rest = match tail.as_bytes().first() {
+            Some(b'\t') => {
+                xml.empty("w:tab", &[]);
+                &tail[1..]
+            },
+            Some(_) => {
+                xml.empty("w:br", &[]);
+                let skip = if tail.starts_with("\r\n") { 2 } else { 1 };
+                &tail[skip..]
+            },
+            None => tail,
+        };
     }
 }
 

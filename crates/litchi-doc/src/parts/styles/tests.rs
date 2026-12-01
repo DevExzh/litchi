@@ -1253,3 +1253,37 @@ fn resolves_paragraph_and_character_style_property_arrays() {
         super::super::pap::Justification::Right
     );
 }
+
+#[test]
+fn foreign_sprms_in_a_character_set_are_dropped_and_recorded() {
+    // sprmPDyaLine (a paragraph SPRM) ahead of sprmCFBold in a character
+    // style's only formatting set.
+    let set = [0x12, 0x64, 0xF0, 0x00, 0x01, 0x00, 0x35, 0x08, 0x01];
+    let mut slots = vec![None; 16];
+    slots[15] = Some(std_record(0x0FFE, 2, 10, 15, "Mixed", &[&set]));
+    let sheet = parse(&normal_and_font(slots)).unwrap();
+    let style = sheet.get(15).unwrap();
+    assert_eq!(style.character_properties(), Some(&[0x35, 0x08, 0x01][..]));
+    assert!(style.raw_std.windows(set.len()).any(|window| window == set));
+    assert_eq!(
+        defects(&sheet),
+        vec![(Defect::Style(StyleDefect::ForeignSprm), 15)]
+    );
+    assert_eq!(
+        sheet.resolve_character_style_sprms(15).unwrap().1,
+        [0x35, 0x08, 0x01]
+    );
+
+    // A set whose SPRMs do not parse is left for the strict resolution.
+    let mut slots = vec![None; 16];
+    slots[15] = Some(std_record(
+        0x0FFE,
+        2,
+        10,
+        15,
+        "Broken",
+        &[&[0x12, 0x64, 0xF0]],
+    ));
+    let sheet = parse(&normal_and_font(slots)).unwrap();
+    assert!(sheet.resolve_character_style_sprms(15).is_err());
+}
