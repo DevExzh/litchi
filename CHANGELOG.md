@@ -168,6 +168,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** `litchi_ole_common::property_set::SummaryProperties::to_streams`
+  returns `litchi_ole_common::Error`. A property set that would not read
+  back as written, or a stream read with content-changing repairs, is now
+  refused as `Error::Refused` with `RefusalKind::UnsupportedContent`
+  (`unsupported_capability` through the unified API) instead of a
+  malformed-file error.
 - **Breaking:** `litchi_doc::Package::metadata` returns a `Result`: it fails,
   naming the stream, when a summary-information stream cannot be read.
 - `litchi_xls::sheet_features::Note::author` is an `Option<String>`: `None`
@@ -283,6 +289,16 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- The non-simple property-set editor refuses a `CONTENTS` stream that
+  would not read back as written and a source `CONTENTS` read with
+  content-changing repairs, as the simple editor does, instead of writing
+  output that no longer holds the original bytes.
+- `SummaryProperties::stage_changes` stages nothing when a replacement is
+  refused, instead of leaving the replacements before it staged.
+- A DOC or PPT file whose summary-information stream is present but not a
+  property set lists `UnreadableSummaryInformation` or
+  `UnreadableDocumentSummaryInformation` in its tolerance report, as XLS
+  does.
 - RTF: in a body without `\pard`, a paragraph-property splice that restores
   later paragraphs with a `\pard` replay repeats the controls before the
   first text, on both sides of any header table, bookmark, field or other
