@@ -254,15 +254,15 @@ impl From<io::Error> for Error {
 /// Result type for the source-backed DOC paragraph owner.
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Refuse a flat Word-family file, which this compound-file editor cannot
-/// read, by its version.
-fn refuse_flat_source(source: &dyn ReadAt) -> Result<()> {
+/// The refusal of a source that is not a compound file because it is a
+/// flat Word-family file, which this compound-file editor cannot read, by
+/// its version. Asked only once the compound-file parse failed, so a
+/// compound file is read no more often.
+fn flat_refusal(source: &dyn ReadAt) -> Option<Error> {
     let mut header = [0u8; crate::flat::HEADER_LEN];
-    let read = source.read_at(0, &mut header)?;
-    match crate::flat::recognise(&header[..read]) {
-        Some(kind) => Err(Error::Refused(Refusal::ReadOnly(kind.version()))),
-        None => Ok(()),
-    }
+    let read = source.read_at(0, &mut header).ok()?;
+    crate::flat::recognise(&header[..read])
+        .map(|kind| Error::Refused(Refusal::ReadOnly(kind.version())))
 }
 
 /// Finite limits for source-backed DOC parsing and publication.
@@ -579,10 +579,12 @@ impl Package {
                 limits.max_input_bytes
             )));
         }
-        refuse_flat_source(source.as_ref())?;
         let shared_limits = SharedOleFileLimits::new(limits.max_input_bytes)?;
         let version = source.version()?;
-        let first_shared = Arc::new(SharedOleFile::open(Arc::clone(&source), shared_limits)?);
+        let first_shared = Arc::new(
+            SharedOleFile::open(Arc::clone(&source), shared_limits)
+                .map_err(|error| flat_refusal(source.as_ref()).unwrap_or(error.into()))?,
+        );
         Self::open_from_first_index(
             source,
             version,
@@ -871,10 +873,12 @@ impl Package {
                 limits.max_input_bytes
             )));
         }
-        refuse_flat_source(source.as_ref())?;
         let shared_limits = SharedOleFileLimits::new(limits.max_input_bytes)?;
         let version = source.version()?;
-        let shared = Arc::new(SharedOleFile::open(Arc::clone(&source), shared_limits)?);
+        let shared = Arc::new(
+            SharedOleFile::open(Arc::clone(&source), shared_limits)
+                .map_err(|error| flat_refusal(source.as_ref()).unwrap_or(error.into()))?,
+        );
         ensure_source_identity(&source, version, length)?;
         if shared.source_version()? != version {
             return Err(Error::Overlay(OverlayError::SourceChanged {
