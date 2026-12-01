@@ -26,7 +26,11 @@
 //! [`crate::word6::Version::Word2`], its omissions are listed the same way,
 //! and what is particular to Word 2.0 is recorded as a
 //! [`crate::Defect::Word2`] entry with a [`crate::word6::Word2Defect`]
-//! class. Word for Windows 1.x and Word for DOS files are not read.
+//! class. Word for Macintosh 4/5 wrote the Word 2.0 structures big-endian,
+//! with its own FIB layout, a font table that names Macintosh font numbers
+//! and its own character property layout; it is read through the same
+//! translation and reported as [`crate::word6::Version::MacWord`]. Word for
+//! Windows 1.x and Word for DOS files are not read.
 //!
 //! Far East (double-byte) Word 6.0/95 documents and those that store 16-bit
 //! characters are refused with [`crate::Error::UnsupportedLegacyDocument`].
@@ -282,10 +286,11 @@ impl Defect {
     }
 }
 
-/// The class of a Word for Windows 2.0 deviation the reader repaired while
-/// translating the document into the Word 6.0/95 structures.
+/// The class of a Word for Windows 2.0 or Word for Macintosh 4/5 deviation
+/// the reader repaired while translating the document into the Word 6.0/95
+/// structures.
 ///
-/// Everything else the reading of a Word 2.0 document repairs or omits is
+/// Everything else the reading of such a document repairs or omits is
 /// recorded as for Word 6.0/95, as a [`crate::Defect::Word6`] entry; then a
 /// SPRM opcode in the context is the Word 6 opcode of the translated
 /// property. This enumeration is closed by design. Every variant is applied
