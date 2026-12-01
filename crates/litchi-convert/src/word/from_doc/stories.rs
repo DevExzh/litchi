@@ -662,7 +662,26 @@ impl Reader<'_, '_, '_> {
             .cloned()
             .collect();
         if pictures.is_empty() {
-            if !anchors.is_empty() {
+            // A text box shape carries its text from the textbox story; the
+            // model holds it as a text box at the anchor. Other drawings
+            // are reported.
+            let header = matches!(context, Context::HeaderFooter { .. });
+            let mut other_drawing = false;
+            for anchor in &anchors {
+                let key = (header, anchor.spa.shape_id);
+                match self.text_boxes.get(&key) {
+                    Some(text) => {
+                        inlines.push(Inline::TextBox {
+                            text: text_box_text(text),
+                            floating: Some(floating(&anchor.spa)),
+                            props: props.clone(),
+                        });
+                        self.written_text_boxes.insert(key);
+                    },
+                    None => other_drawing = true,
+                }
+            }
+            if other_drawing {
                 self.recorder
                     .dropped(Category::Shapes, location, Reason::NotYetSupported)?;
             }
@@ -705,6 +724,21 @@ impl Reader<'_, '_, '_> {
         }
         Ok(())
     }
+}
+
+/// The text of a text box story as model text: a cell or row mark separates
+/// its cell from the next by a tab, and the other control characters a text
+/// run cannot hold are left out.
+fn text_box_text(story: &str) -> String {
+    story
+        .chars()
+        .filter_map(|character| match character {
+            '\u{7}' => Some('\t'),
+            '\t' | '\n' | '\r' => Some(character),
+            control if control < ' ' => None,
+            other => Some(other),
+        })
+        .collect()
 }
 
 fn floating(spa: &litchi_doc::parts::spa::Spa) -> Floating {

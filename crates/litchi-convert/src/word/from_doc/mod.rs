@@ -163,6 +163,10 @@ struct Reader<'d, 'r, 'o> {
     paragraph_counter: HashMap<Story, usize>,
     /// Character positions of section marks.
     section_marks: std::collections::HashSet<u32>,
+    /// Main-story and header-story text boxes by their shape id.
+    text_boxes: HashMap<(bool, u32), String>,
+    /// The text boxes written to the model, by the same key.
+    written_text_boxes: std::collections::HashSet<(bool, u32)>,
 }
 
 impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
@@ -187,6 +191,18 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                 .iter()
                 .map(|section| section.end_cp.saturating_sub(1))
                 .collect(),
+            text_boxes: document
+                .text_boxes()
+                .into_iter()
+                .map(|textbox| ((false, textbox.shape_id), textbox.text))
+                .chain(
+                    document
+                        .header_text_boxes()
+                        .into_iter()
+                        .map(|textbox| ((true, textbox.shape_id), textbox.text)),
+                )
+                .collect(),
+            written_text_boxes: std::collections::HashSet::new(),
         }
     }
 
@@ -432,7 +448,13 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                 Reason::NotRepresentable,
             )?;
         }
-        if !self.document.text_boxes().is_empty() || !self.document.header_text_boxes().is_empty() {
+        // A text box whose anchor the body read did not reach, such as one
+        // inside a drawing group, is not in the model.
+        if self
+            .text_boxes
+            .keys()
+            .any(|key| !self.written_text_boxes.contains(key))
+        {
             self.recorder.dropped(
                 Category::Shapes,
                 Location::Document,
