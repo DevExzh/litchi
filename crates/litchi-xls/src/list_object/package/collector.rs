@@ -9,7 +9,7 @@ use super::super::{
 };
 use super::future::PendingFuture;
 use super::validation::validate_tables;
-use crate::Result;
+use crate::{Error, Result};
 use std::collections::HashSet;
 
 /// Where a worksheet's record stream stands relative to its one list FEAT11
@@ -194,10 +194,10 @@ impl ListObjectCollector {
             validate_frt(data, rt, false)?;
             pending.combined.extend_from_slice(&data[12..]);
             if pending.combined.len() > MAX_FEATURE_BYTES {
-                return Err(invalid(
-                    rt,
-                    "table feature continuation chain exceeds resource bound",
-                ));
+                return Err(Error::ReaderLimit {
+                    collection: "table feature bytes",
+                    limit: MAX_FEATURE_BYTES,
+                });
             }
             pending.continuations.push(data.to_vec());
         } else if rt == LIST12_RECORD_TYPE {

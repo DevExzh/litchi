@@ -463,3 +463,38 @@ fn supbook_block_contiguity_accepts_and_rejects_the_same_sequences() {
         assert_eq!(parsed, package.map_err(str::to_string), "{records:?}");
     }
 }
+
+#[test]
+fn reader_bounds_on_external_sheets_and_cached_cells_are_typed_limits() {
+    let names: Vec<String> = (0..257).map(|index| format!("S{index}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    assert!(matches!(
+        parse_sup_book(&external_supbook("book.xls", &names)),
+        Err(crate::Error::ReaderLimit { limit: 256, .. })
+    ));
+
+    let mut collector = ExternalLinkCollector::new();
+    collector
+        .feed_record(SUP_BOOK_RECORD_TYPE, &external_supbook("book.xls", &["S"]))
+        .unwrap();
+    collector
+        .feed_record(XCT_RECORD_TYPE, &[1, 1, 0, 0])
+        .unwrap();
+    let mut outcome = Ok(());
+    for row in 0..257u16 {
+        let mut crn = vec![255, 0];
+        crn.extend_from_slice(&row.to_le_bytes());
+        crn.extend(std::iter::repeat_n(0, 256 * 9));
+        outcome = collector.feed_record(super::CRN_RECORD_TYPE, &crn);
+        if outcome.is_err() {
+            break;
+        }
+    }
+    assert!(
+        matches!(
+            outcome,
+            Err(crate::Error::ReaderLimit { limit: 65_536, .. })
+        ),
+        "{outcome:?}"
+    );
+}

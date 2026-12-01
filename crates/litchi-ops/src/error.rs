@@ -2094,9 +2094,10 @@ impl Classify for litchi_xls::Error {
                 Code::UnsupportedCapability,
                 "convert the workbook to XLSX with File::export or File::convert_to(FileFormat::Xlsx)",
             ),
-            Self::StringTooLong { .. } | Self::TooMany { .. } | Self::RecordTooLong { .. } => {
-                Class::of(Code::LimitExceeded)
-            },
+            Self::StringTooLong { .. }
+            | Self::TooMany { .. }
+            | Self::ReaderLimit { .. }
+            | Self::RecordTooLong { .. } => Class::of(Code::LimitExceeded),
             Self::WorksheetNotFound(_) => Class::of(Code::NotFound),
             Self::Allocation(_) => Class::of(Code::InternalError),
             Self::InvalidRecord { .. }

@@ -10,6 +10,9 @@ use crate::records::{BofRecord, BoundSheetRecord, Encoding, SharedStringTable};
 use crate::workbook::model::Reader;
 use litchi_biff::Records;
 use std::io::{Read, Seek};
+
+/// The most bytes one defined name may hold across its Continue records.
+const MAX_LBL_CONTINUED_BYTES: usize = 1_048_576;
 use std::sync::Arc;
 
 impl<R: Read + Seek> Reader<R> {
@@ -325,11 +328,11 @@ impl<R: Read + Seek> Reader<R> {
                         if combined
                             .len()
                             .checked_add(records[next].payload().len())
-                            .is_none_or(|len| len > 1_048_576)
+                            .is_none_or(|len| len > MAX_LBL_CONTINUED_BYTES)
                         {
-                            return Err(Error::InvalidRecord {
-                                record_type: LBL_RECORD_TYPE,
-                                message: "Lbl continuation data exceeds resource bound".to_string(),
+                            return Err(Error::ReaderLimit {
+                                collection: "defined-name continuation bytes",
+                                limit: MAX_LBL_CONTINUED_BYTES,
                             });
                         }
                         continuation_chunks.push(records[next].payload().to_vec());

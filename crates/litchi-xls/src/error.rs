@@ -174,7 +174,18 @@ pub enum Error {
     TooMany {
         /// The collection that is full, such as `"custom number formats"`.
         collection: &'static str,
-        /// The most entries BIFF8 (or litchi's reader) can store.
+        /// The most entries BIFF8 can store.
+        limit: usize,
+    },
+    /// A workbook holds more of something than the reader's fixed bound,
+    /// which keeps its memory and time proportional to the input.
+    ///
+    /// The bound is not configurable through [`crate::SourceLimits`]; the
+    /// workbook itself may be valid.
+    ReaderLimit {
+        /// What exceeds the bound, such as `"external cached cells"`.
+        collection: &'static str,
+        /// The most the reader accepts.
         limit: usize,
     },
     /// A record's payload is longer than a BIFF8 record can hold, and the
@@ -357,6 +368,11 @@ impl fmt::Debug for Error {
                 .field("collection", collection)
                 .field("limit", limit)
                 .finish(),
+            Error::ReaderLimit { collection, limit } => formatter
+                .debug_struct("Error::ReaderLimit")
+                .field("collection", collection)
+                .field("limit", limit)
+                .finish(),
             Error::RecordTooLong {
                 record,
                 bytes,
@@ -521,6 +537,9 @@ impl fmt::Display for Error {
             ),
             Error::TooMany { collection, limit } => {
                 write!(f, "{collection} are full: BIFF8 stores at most {limit}")
+            },
+            Error::ReaderLimit { collection, limit } => {
+                write!(f, "{collection} exceed the reader's fixed limit of {limit}")
             },
             Error::RecordTooLong {
                 record,

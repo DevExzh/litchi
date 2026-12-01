@@ -153,7 +153,7 @@ impl PivotTableBuild {
             .checked_add(count)
             .ok_or_else(|| cache_invalid(record_type, "PivotTable extension size overflow"))?;
         if self.extension_bytes > MAX_PIVOT_EXTENSION_BYTES {
-            return Err(Error::TooMany {
+            return Err(Error::ReaderLimit {
                 collection: "PivotTable extension bytes",
                 limit: MAX_PIVOT_EXTENSION_BYTES,
             });
@@ -200,7 +200,7 @@ impl PivotTableBuild {
                 field.items.push(item.clone());
                 self.table.items.push(item);
                 if self.table.items.len() > MAX_PIVOT_ITEMS {
-                    return Err(Error::TooMany {
+                    return Err(Error::ReaderLimit {
                         collection: "PivotTable items",
                         limit: MAX_PIVOT_ITEMS,
                     });
@@ -451,7 +451,7 @@ impl PivotTableCollector {
         };
         let table = build.finish()?;
         if self.completed.len() == MAX_PIVOT_VIEWS_PER_SHEET {
-            return Err(Error::TooMany {
+            return Err(Error::ReaderLimit {
                 collection: "PivotTable views on one sheet",
                 limit: MAX_PIVOT_VIEWS_PER_SHEET,
             });

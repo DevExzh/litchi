@@ -333,10 +333,10 @@ impl ExternalLinkCollector {
                         message: "ExternName continuation size overflows".to_string(),
                     })?;
                 if self.external_name_bytes > MAX_EXTERNAL_NAME_BYTES {
-                    return invalid(
-                        CONTINUE_RECORD_TYPE,
-                        "ExternName matrix data exceeds resource bound",
-                    );
+                    return Err(Error::ReaderLimit {
+                        collection: "external name bytes",
+                        limit: MAX_EXTERNAL_NAME_BYTES,
+                    });
                 }
                 let NameBody::DdeOrOle {
                     matrix: Some(matrix),
@@ -397,7 +397,10 @@ impl ExternalLinkCollector {
                     return invalid(record_type, "SupBook must precede ExternSheet");
                 }
                 if self.books.len() >= MAX_SUPPORTING_BOOKS {
-                    return invalid(record_type, "supporting-book count exceeds resource bound");
+                    return Err(Error::ReaderLimit {
+                        collection: "supporting books",
+                        limit: MAX_SUPPORTING_BOOKS,
+                    });
                 }
                 self.books.push(parse_sup_book(data)?);
                 self.block = SupBookBlockState::Open;
@@ -411,7 +414,10 @@ impl ExternalLinkCollector {
                     );
                 }
                 if self.external_names.len() >= MAX_EXTERNAL_NAMES {
-                    return invalid(record_type, "external name count exceeds resource bound");
+                    return Err(Error::ReaderLimit {
+                        collection: "external names",
+                        limit: MAX_EXTERNAL_NAMES,
+                    });
                 }
                 let book_index =
                     self.books
@@ -430,7 +436,10 @@ impl ExternalLinkCollector {
                         message: "external name size overflows".to_string(),
                     })?;
                 if self.external_name_bytes > MAX_EXTERNAL_NAME_BYTES {
-                    return invalid(record_type, "external name data exceeds resource bound");
+                    return Err(Error::ReaderLimit {
+                        collection: "external name bytes",
+                        limit: MAX_EXTERNAL_NAME_BYTES,
+                    });
                 }
                 self.external_names.push(name);
                 if let NameBody::DdeOrOle {
@@ -555,10 +564,10 @@ impl ExternalLinkCollector {
                 message: "cached cell count overflows".to_string(),
             })?;
         if self.cached_cells > MAX_CACHED_CELLS {
-            return invalid(
-                CRN_RECORD_TYPE,
-                "external cached cell count exceeds resource bound",
-            );
+            return Err(Error::ReaderLimit {
+                collection: "external cached cells",
+                limit: MAX_CACHED_CELLS,
+            });
         }
         if let SupportingBook::ExternalWorkbook(book) = &mut self.books[pending.book] {
             book.sheets[pending.sheet].cache_rows.push(row);

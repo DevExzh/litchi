@@ -213,10 +213,10 @@ pub(super) fn parse_external_name(
                             message: "DDE/OLE matrix size overflows".to_string(),
                         })?;
                     if expected > MAX_DDE_OLE_VALUES {
-                        return invalid(
-                            EXTERN_NAME_RECORD_TYPE,
-                            "DDE/OLE matrix exceeds the resource bound",
-                        );
+                        return Err(Error::ReaderLimit {
+                            collection: "DDE/OLE matrix values",
+                            limit: MAX_DDE_OLE_VALUES,
+                        });
                     }
                     let values =
                         parse_ser_ar_values(&remaining[3..], expected, EXTERN_NAME_RECORD_TYPE)?;
@@ -403,10 +403,10 @@ pub(super) fn parse_sup_book(data: &[u8]) -> Result<SupportingBook> {
         });
     }
     if sheet_count > MAX_EXTERNAL_SHEETS {
-        return invalid(
-            SUP_BOOK_RECORD_TYPE,
-            "external SupBook sheet count exceeds resource bound",
-        );
+        return Err(Error::ReaderLimit {
+            collection: "sheets of one external workbook",
+            limit: MAX_EXTERNAL_SHEETS,
+        });
     }
     let mut names = Vec::with_capacity(sheet_count);
     for _ in 0..sheet_count {

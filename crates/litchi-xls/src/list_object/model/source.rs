@@ -3,8 +3,8 @@
 use super::super::codec::{append_string, parse_string, u32_at};
 use super::super::{FEATURE11_RECORD_TYPE, FEATURE12_RECORD_TYPE, MAX_FEATURE_BYTES, invalid};
 use super::{ListColumnId, validate_name};
-use crate::Result;
 use crate::xml_map::{MapId, XPath};
+use crate::{Error, Result};
 use std::collections::HashSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,7 +89,10 @@ impl CachedDiskHeader {
         rt: u16,
     ) -> Result<Self> {
         if encoded.len() > MAX_FEATURE_BYTES {
-            return Err(invalid(rt, "cached header exceeds resource bound"));
+            return Err(Error::ReaderLimit {
+                collection: "cached table header bytes",
+                limit: MAX_FEATURE_BYTES,
+            });
         }
         let format_len = usize::try_from(u32_at(&encoded, 0, rt, "cbdxfHdrDisk")?)
             .map_err(|_error| invalid(rt, "cached header format length overflows"))?;
