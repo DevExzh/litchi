@@ -457,6 +457,19 @@ impl std::error::Error for Error {
     }
 }
 
+/// Whether the record editor failed because the compound file cannot be
+/// read (a stream whose sector chain is broken), rather than because the
+/// source is outside what the transaction republishes.
+pub(crate) fn is_container_corruption(error: &PackageError) -> bool {
+    matches!(
+        error,
+        PackageError::Ole(litchi_cfb::OleError::CorruptedFile(_))
+            | PackageError::Object(litchi_ole_common::Error::Cfb(
+                litchi_cfb::OleError::CorruptedFile(_)
+            ))
+    )
+}
+
 impl From<PackageError> for Error {
     fn from(error: PackageError) -> Self {
         Self::Package(error)
@@ -1345,6 +1358,9 @@ impl Snapshot {
         .map(|_editor| ())
         .map_err(|error| match error {
             PackageError::DualFormat => Error::Refused(Refusal::DualFormatSource),
+            // A stream the container left unreadable is the cause, not the
+            // transaction's capability: report the corruption naming it.
+            error if is_container_corruption(&error) => Error::Package(error),
             _ => Error::Refused(Refusal::UnsupportedSource),
         })
     }

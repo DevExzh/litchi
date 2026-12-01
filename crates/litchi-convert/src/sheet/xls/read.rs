@@ -42,7 +42,14 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
     workbook.protection.windows = protection.windows_protected();
     let password = protection.password().raw();
     workbook.protection.password_hash = (password != 0).then_some(password);
-    workbook.properties = package.metadata().unwrap_or_default();
+    // An unreadable property-set stream costs only the properties it
+    // supplies: the other stream's are carried.
+    if let Some(stream) = package.unreadable_property_set() {
+        recorder.unreadable_property_set(stream, false)?;
+    }
+    workbook.properties = package
+        .readable_metadata()
+        .map_err(|error| Error::read(FileFormat::Xls, error))?;
     workbook.properties.codepage = None;
 
     let palette = reader.palette();

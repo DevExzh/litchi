@@ -29,7 +29,7 @@
 //! let commit = edit.commit()?;
 //! assert!(commit.diagnostics().changed());
 //! let (edited, patch) = commit.into_parts();
-//! assert_eq!(edited.metadata().title.as_deref(), Some("Quarterly report"));
+//! assert_eq!(edited.metadata()?.title.as_deref(), Some("Quarterly report"));
 //!
 //! // The patch replays onto its source and reverts through its inverse.
 //! let replayed = package.apply_metadata(&patch)?.into_package();

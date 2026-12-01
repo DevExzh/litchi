@@ -69,7 +69,7 @@ fn a_fast_saved_macintosh_statement_of_work_with_a_table() {
     assert_eq!(section.page.width_twips, 12240);
     assert_eq!(section.page.height_twips, 15840);
     // Title, subject and author come from the summary strings.
-    let metadata = package.metadata();
+    let metadata = package.metadata().unwrap();
     assert_eq!(metadata.title.as_deref(), Some("NSTX-PROC-005 App 2"));
     assert_eq!(metadata.subject.as_deref(), Some("NSTX SOW Format"));
     assert_eq!(metadata.author.as_deref(), Some("Erik D. Perry"));

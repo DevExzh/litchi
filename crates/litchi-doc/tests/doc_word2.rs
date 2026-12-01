@@ -75,7 +75,7 @@ fn a_word2_specification_reads_with_single_paragraph_marks() {
     );
     // The author is in the associated strings, the only metadata the file
     // has.
-    let metadata = package.metadata();
+    let metadata = package.metadata().unwrap();
     assert_eq!(
         metadata.author.as_deref(),
         Some("Walter A. McAlorum , P.E.")

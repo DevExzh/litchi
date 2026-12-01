@@ -351,6 +351,26 @@ pub enum Location {
     },
 }
 
+/// A group of document properties, named in a
+/// [`Reason::UnreadableStream`] finding by the legacy property-set stream
+/// that supplies it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[non_exhaustive]
+pub enum PropertyGroup {
+    /// The summary properties of `\u{5}SummaryInformation`: title, subject,
+    /// author, keywords, comments, template, last author, revision, the
+    /// dates, the page, word and character counts, the creating application
+    /// and the security flags.
+    Core,
+    /// The document-summary properties of
+    /// `\u{5}DocumentSummaryInformation`: category, manager, company and
+    /// the others of its standard section.
+    Extended,
+    /// The user-defined (custom) properties of
+    /// `\u{5}DocumentSummaryInformation`.
+    Custom,
+}
+
 /// An image encoding, as named in a [`Reason`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
@@ -490,6 +510,16 @@ pub enum Reason {
     CommentAuthorNormalized,
     /// The source construct could not be read and was skipped.
     UnreadableSource,
+    /// A legacy file's property-set stream is unreadable (its own sector
+    /// chain is broken), so the properties it supplies were not carried; the
+    /// other stream's properties were.
+    UnreadableStream {
+        /// The stream name, `"\u{5}SummaryInformation"` or
+        /// `"\u{5}DocumentSummaryInformation"`.
+        stream: &'static str,
+        /// The properties not carried.
+        dropped: PropertyGroup,
+    },
     /// The conversion invalidates the construct (for example a signature).
     Invalidated,
     /// The construct was replaced by a static picture of itself.
@@ -658,6 +688,37 @@ pub(crate) struct Recorder<'options> {
     reason = "the family converters call these as they record their content"
 )]
 impl<'options> Recorder<'options> {
+    /// Records the properties a legacy file's unreadable property-set
+    /// `stream` supplies as dropped: the core group for
+    /// `\u{5}SummaryInformation`, and for `\u{5}DocumentSummaryInformation`
+    /// the extended group and, when the converter carries them, the custom
+    /// properties.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::LossRefused`] under [`OnLoss::Fail`].
+    pub(crate) fn unreadable_property_set(
+        &mut self,
+        stream: &'static str,
+        carries_custom: bool,
+    ) -> Result<()> {
+        let groups: &[PropertyGroup] = if stream == "\u{5}SummaryInformation" {
+            &[PropertyGroup::Core]
+        } else if carries_custom {
+            &[PropertyGroup::Extended, PropertyGroup::Custom]
+        } else {
+            &[PropertyGroup::Extended]
+        };
+        for &dropped in groups {
+            self.dropped(
+                Category::Metadata,
+                Location::Document,
+                Reason::UnreadableStream { stream, dropped },
+            )?;
+        }
+        Ok(())
+    }
+
     /// A recorder for one conversion.
     pub(crate) fn new(options: &'options Options) -> Self {
         Self {

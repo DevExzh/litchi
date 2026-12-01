@@ -1150,3 +1150,30 @@ fn an_active_tab_naming_a_hidden_sheet_moves_to_the_first_visible_one() {
         );
     }
 }
+
+/// An Excel 5.0/95 workbook whose `\u{5}SummaryInformation` sector chain
+/// cycles opens, and its tolerance report lists the container repair, as a
+/// BIFF8 workbook's does.
+#[test]
+fn excel5_reports_an_unreadable_stream_of_its_container() {
+    let mut bytes = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/govdocs1/xls/600796.xls"),
+    )
+    .unwrap();
+    // The stream starts at sector 42; its first FAT link (in FAT sector 58)
+    // is turned back to itself.
+    let link = (58 + 1) * 512 + 42 * 4;
+    assert_eq!(&bytes[link..link + 4], &43u32.to_le_bytes());
+    bytes[link..link + 4].copy_from_slice(&42u32.to_le_bytes());
+    let package = open(&bytes);
+    assert_eq!(package.legacy_version(), Some(BiffVersion::Biff5));
+    let unreadable = Defect::from(litchi_cfb::Defect::from(
+        litchi_cfb::AllocationDefect::UnreadableStream(litchi_cfb::StreamChainFault::Cycle),
+    ));
+    assert_eq!(count(&package, unreadable), 1);
+    assert_eq!(
+        package.unreadable_property_set(),
+        Some("\u{5}SummaryInformation")
+    );
+}

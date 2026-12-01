@@ -844,7 +844,7 @@ pub(crate) struct EditProfile {
 pub struct Package {
     pub(super) shared: Arc<SharedOleFile>,
     pub(super) document: Document,
-    pub(super) metadata: Arc<litchi_core::Metadata>,
+    pub(super) metadata: Arc<PackageMetadata>,
     pub(super) source_limits: SourceLimits,
     pub(super) leniency: crate::leniency::Leniency,
     /// Shared, so the package stays small enough to embed by value.
@@ -868,6 +868,23 @@ pub struct Package {
 pub(super) struct FlatSource {
     pub(super) bytes: Arc<litchi_core::OwnedSource>,
     pub(super) version: litchi_core::SourceVersion,
+}
+
+/// The property-set metadata projected at open, or why it cannot be read.
+#[derive(Debug)]
+pub(super) enum PackageMetadata {
+    /// The `\u{5}SummaryInformation` and `\u{5}DocumentSummaryInformation`
+    /// projection.
+    Read(Box<litchi_core::Metadata>),
+    /// One of those streams is in the container but cannot be read: its
+    /// name and the container error's message, returned by
+    /// [`Package::metadata`] instead of empty metadata.
+    Unreadable {
+        stream: &'static str,
+        message: String,
+        /// The other stream's properties; see [`Package::readable_metadata`].
+        readable: Box<litchi_core::Metadata>,
+    },
 }
 
 /// See [`Package::body_source`]; one entry, replaced by an edit under other
