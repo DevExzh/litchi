@@ -74,6 +74,22 @@ impl Edit {
         Ok(self)
     }
 
+    /// Stages `candidate` as the whole new `CONTENTS` stream.
+    ///
+    /// The candidate must stay consistent with the elements its indirect
+    /// properties name. [`Self::commit`] then refuses, with
+    /// [`Error::Refused`] of kind
+    /// [`RefusalKind::UnsupportedContent`](litchi_core::edit::RefusalKind::UnsupportedContent),
+    /// a candidate that would not read back as written, and any candidate
+    /// that differs from the source `CONTENTS` stream when that stream was
+    /// read with content-changing repairs (a lossy decode, a dropped
+    /// property): its repaired parse must not be written back as if it were
+    /// the source.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the candidate names elements the package does
+    /// not hold with the matching kind.
     pub fn replace_contents(&mut self, candidate: Stream) -> Result<&mut Self, Error> {
         self.set_candidate(candidate)?;
         Ok(self)
