@@ -761,6 +761,28 @@ fn preflight_declared_streams<R: Read + Seek>(
     Ok(aggregate)
 }
 
+/// Whether a PivotCache or PivotTable error is one of unreadable content (a
+/// record or stream that breaks the PivotTable rules), not a resource limit,
+/// allocation failure or container error, which stay errors.
+fn is_unreadable_pivot(error: &Error) -> bool {
+    matches!(
+        error,
+        Error::InvalidRecord { .. }
+            | Error::InvalidLength { .. }
+            | Error::InvalidData(_)
+            | Error::UnexpectedEndOfStream(_)
+            | Error::Eof(_)
+    )
+}
+
+/// The record type an unreadable PivotTable error names, or zero.
+fn pivot_error_record(error: &Error) -> u32 {
+    match error {
+        Error::InvalidRecord { record_type, .. } => u32::from(*record_type),
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod source_limit_tests {
     use super::{preflight_declared_streams, preflight_ole_file, preflight_source_len};
@@ -1013,27 +1035,5 @@ mod source_limit_tests {
                 _ => result.unwrap(),
             }
         }
-    }
-}
-
-/// Whether a PivotCache or PivotTable error is one of unreadable content (a
-/// record or stream that breaks the PivotTable rules), not a resource limit,
-/// allocation failure or container error, which stay errors.
-fn is_unreadable_pivot(error: &Error) -> bool {
-    matches!(
-        error,
-        Error::InvalidRecord { .. }
-            | Error::InvalidLength { .. }
-            | Error::InvalidData(_)
-            | Error::UnexpectedEndOfStream(_)
-            | Error::Eof(_)
-    )
-}
-
-/// The record type an unreadable PivotTable error names, or zero.
-fn pivot_error_record(error: &Error) -> u32 {
-    match error {
-        Error::InvalidRecord { record_type, .. } => u32::from(*record_type),
-        _ => 0,
     }
 }
