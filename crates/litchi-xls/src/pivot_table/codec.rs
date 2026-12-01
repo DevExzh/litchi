@@ -232,7 +232,7 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
         let (kind, body) = records
             .get(position)
             .ok_or_else(|| cache_invalid(0x01BB, "missing SXFDBTYPE"))?;
-        // [MS-XLS] 2.4.287: `wTypeSql` is the field's SQL data type, which
+        // [MS-XLS] 2.4.284: `wTypeSql` is the field's SQL data type, which
         // an ODBC source sets; any value reads, as Excel and LibreOffice read
         // it.
         if *kind != 0x01BB || body.len() != 2 {
@@ -365,9 +365,17 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
             items.push(parse_cache_item(*kind, body)?);
             position += 1;
         }
-        // `fAllAtoms` (flag bit 0) disagreeing with the stored item count
-        // is read as stored: the items are those the records hold, as
-        // LibreOffice reads them.
+        // [MS-XLS] 2.4.283: `fAllAtoms` (flag bit 0) set on a field that
+        // stores no items, as Excel writes calculated fields, reads as
+        // stored: the field has no items. A field that stores items without
+        // `fAllAtoms` breaks "If fAllAtoms is 0, then [catm] MUST be equal
+        // to 0x0000" and stays invalid.
+        if flags & 1 == 0 && !(items.is_empty() && group_items.is_empty()) {
+            return Err(cache_invalid(
+                0x00C7,
+                "SXFDB stores cache items without fAllAtoms",
+            ));
+        }
         fields.push(PivotCacheField {
             name,
             flags,
@@ -539,7 +547,7 @@ pub fn parse_sxview(data: &[u8]) -> Result<PivotViewDef> {
     let first_data_row = binary::read_u16_le_at(data, 10)?;
     let first_data_col = binary::read_u16_le_at(data, 12)?;
     let cache_index = binary::read_u16_le_at(data, 14)?;
-    // [MS-XLS] 2.4.304 has `reserved` written as zero and ignored on read,
+    // [MS-XLS] 2.4.313 has `reserved` written as zero and ignored on read,
     // as Excel and LibreOffice ignore it.
     let data_axis = PivotAxis::from_u16(binary::read_u16_le_at(data, 18)?)?;
     let data_position = binary::read_u16_le_at(data, 20)?;

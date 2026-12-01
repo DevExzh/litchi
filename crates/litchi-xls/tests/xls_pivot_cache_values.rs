@@ -229,8 +229,10 @@ fn malformed_typed_records_are_rejected_and_invalid_add_is_atomic() {
     assert!(workbook.pivot_caches().is_empty());
 }
 
-/// An ODBC cache's SQL type and an `fAllAtoms` flag that disagrees with the
-/// stored items read as stored, as Excel and LibreOffice read them.
+/// An ODBC cache's SQL type reads as stored, and so does a field with
+/// `fAllAtoms` set and no stored items, as Excel writes calculated fields
+/// ([MS-XLS] 2.4.283). A field that stores items without `fAllAtoms` breaks
+/// the rule that `catm` is then zero and is refused.
 #[test]
 fn a_cache_field_reads_its_sql_type_and_its_stored_items() {
     let bytes = write_typed_workbook(1);
@@ -244,12 +246,37 @@ fn a_cache_field_reads_its_sql_type_and_its_stored_items() {
     sql_typed[at + 4] = 4;
     assert!(litchi_xls::pivot_table::parse_pivot_cache_stream(&sql_typed).is_ok());
 
+    // A calculated field after the standard one: `fAllAtoms` and
+    // `fCalculatedField` set, no items.
+    let mut parsed = records(&original);
+    let total = u16::from_le_bytes(parsed[0].1[12..14].try_into().unwrap());
+    parsed[0].1[12..14].copy_from_slice(&(total + 1).to_le_bytes());
+    let rows = parsed
+        .iter()
+        .position(|(kind, _)| matches!(*kind, 0x00C8 | 0x000A))
+        .unwrap();
+    let mut calculated = 0x8001u16.to_le_bytes().to_vec();
+    calculated.extend_from_slice(&[0; 12]);
+    calculated.extend_from_slice(&[4, 0, 0]);
+    calculated.extend_from_slice(b"Calc");
+    parsed.insert(rows, (0x01BB, vec![0, 0]));
+    parsed.insert(rows, (0x00C7, calculated));
+    let mut with_calculated = Vec::new();
+    for (kind, body) in &parsed {
+        with_calculated.extend_from_slice(&kind.to_le_bytes());
+        with_calculated.extend_from_slice(&u16::try_from(body.len()).unwrap().to_le_bytes());
+        with_calculated.extend_from_slice(body);
+    }
+    let cache = litchi_xls::pivot_table::parse_pivot_cache_stream(&with_calculated).unwrap();
+    assert_eq!(cache.fields().len(), 2);
+    assert_eq!(cache.fields()[0].items().len(), 5);
+    assert!(cache.fields()[1].items().is_empty());
+
     let mut flagless = original;
     let field = flagless
         .windows(4)
         .position(|window| window == [0xC7, 0x00, window[2], window[3]])
         .unwrap();
     flagless[field + 4] &= !1;
-    let cache = litchi_xls::pivot_table::parse_pivot_cache_stream(&flagless).unwrap();
-    assert_eq!(cache.fields()[0].items().len(), 5);
+    assert!(litchi_xls::pivot_table::parse_pivot_cache_stream(&flagless).is_err());
 }
