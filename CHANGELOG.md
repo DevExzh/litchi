@@ -232,6 +232,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- RTF: an alignment set on a paragraph whose alignment later paragraphs
+  inherit copies the alignment in effect to the next paragraph instead of
+  rewriting the body, so untouched paragraphs keep their properties;
+  alignment-only sets no longer fall back to the whole-body layout rewrite,
+  and refuse right-to-left or style-aligned inheritors without an alignment
+  control.
 - RTF: a text set on several paragraphs, an alignment set, or a text and
   alignment set splices each paragraph's own source segment, so producer
   bodies that write `\pard\plain` before every paragraph accept it and
