@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_doc::Document::image_description` reads a picture's alternative
+  text (`wzDescription`) from its OfficeArt shape, inline or floating.
 - `litchi_doc::Run::displayed_text` and
   `litchi_doc::Document::body_paragraph_displayed_texts` give text as Word
   displays it: a symbol run shows its symbol character and the current page
@@ -349,8 +351,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC to DOCX conversion carries text boxes into the DOCX body as flattened
   text, showing field results without field instructions, instead of
   dropping them, and writes custom properties whose values hold line breaks.
-- DOCX writing turns tabs and line ends in run text into `w:tab` and `w:br`
-  instead of literal characters that readers show as spaces.
+- DOC to DOCX conversion writes tabs and line ends in run text as `w:tab`
+  and `w:br` instead of literal characters that readers show as spaces.
 - RTF: in a body without `\pard`, a paragraph-property splice that restores
   later paragraphs with a `\pard` replay repeats the controls before the
   first text, on both sides of any header table, bookmark, field or other
@@ -372,6 +374,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC: a table cell's text leaves out page and section break characters,
   which Word ignores inside a table; one reached the first cell of a table
   that follows a section break.
+- DOC to DOCX conversion carries a picture's alternative text into the
+  picture's `descr`, and records an Images finding when it cannot be read; a
+  floating drawing's anchor inside a text box is reported under Shapes.
 - DOC to DOCX conversion writes the current page number special character
   of a header or footer as a PAGE field, as Word displays it, instead of
   dropping it.
