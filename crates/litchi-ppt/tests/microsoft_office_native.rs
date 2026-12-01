@@ -27,6 +27,25 @@ fn native_powerpoint_group_keeps_both_text_shapes_and_the_connector() {
         .collect::<Vec<_>>();
     assert_eq!(texts, ["SOURCE_002", "TARGET_002", ""]);
     assert!(matches!(group.children()[2], ShapeEnum::Line(_)));
+    // The members are anchored in the group's own EMU-sized child space,
+    // which maps onto the group's master-unit anchor.
+    assert_eq!(
+        (group.left(), group.top(), group.width(), group.height()),
+        (864, 1728, 5760, 1440)
+    );
+    assert_eq!(
+        group.child_bounds().copied(),
+        Some(litchi_ppt::odraw::Bounds::new(
+            1_371_600, 2_743_200, 10_515_600, 5_029_200
+        ))
+    );
+    let ShapeEnum::Line(connector) = &group.children()[2] else {
+        unreachable!("checked above");
+    };
+    assert_eq!(
+        connector.endpoints(),
+        (4_114_800, 3_200_400, 7_772_400, 4_572_000)
+    );
     assert_eq!(package.to_bytes().unwrap(), VISUAL);
 }
 
