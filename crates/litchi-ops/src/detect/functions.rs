@@ -642,8 +642,10 @@ mod tests {
     }
 
     #[test]
+    // The families this covers are ODF text, spreadsheet and presentation;
+    // an object-format build alone has none of them.
     #[cfg(all(
-        any(feature = "odt", feature = "ods", feature = "odp", odf_objects),
+        any(feature = "odt", feature = "ods", feature = "odp"),
         any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb")
     ))]
     fn packaged_odf_reader_handoff_covers_each_enabled_family_without_opc_probe() {

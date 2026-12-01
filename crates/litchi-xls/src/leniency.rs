@@ -201,6 +201,13 @@ pub enum FormattingDefect {
     /// Repaired by indexing the font table as read; references to an absent
     /// font resolve to no font.
     FontCount,
+    /// A `Font` record (MS-XLS 2.4.122) held bytes after the name its `cch`
+    /// declares.
+    ///
+    /// Repaired by reading the name by `cch` and ignoring the rest, as
+    /// LibreOffice and POI read it. The observed value is the number of
+    /// trailing bytes.
+    FontTrailingBytes,
 }
 
 impl FormattingDefect {
@@ -235,7 +242,8 @@ impl FormattingDefect {
             | FormattingDefect::FontCharset
             | FormattingDefect::FontNameLength
             | FormattingDefect::FontNameNul
-            | FormattingDefect::FontCount => super::font::FONT_RECORD_TYPE,
+            | FormattingDefect::FontCount
+            | FormattingDefect::FontTrailingBytes => super::font::FONT_RECORD_TYPE,
             FormattingDefect::AlignmentJustifyLastLine => super::number_format::XF_RECORD,
             FormattingDefect::ExtendedFormatCountMismatch => super::number_format::XFCRC_RECORD,
             FormattingDefect::FormatStringOverrun => super::number_format::FORMAT_RECORD,
@@ -266,6 +274,7 @@ impl FormattingDefect {
             FormattingDefect::FontNameLength => "Font name is longer than 31 characters",
             FormattingDefect::FontNameNul => "Font name contains a NUL character",
             FormattingDefect::FontCount => "Workbook has fewer than four Font records",
+            FormattingDefect::FontTrailingBytes => "Font record holds bytes after its name",
         }
     }
 }
@@ -424,6 +433,14 @@ pub enum CellFormatDefect {
     /// The extension formats no cell and is dropped from the formatting
     /// model; its record bytes are kept.
     XfExtReference,
+    /// A `Format` record's code (MS-XLS 2.4.126) held a UTF-16 surrogate
+    /// without its pair.
+    ///
+    /// Each unpaired surrogate reads as U+FFFD, the one substitute a Unicode
+    /// string allows; the rest of the code is kept. The ordinal is the
+    /// record's ordinal among the `Format` records; the observed value is
+    /// the first unpaired unit.
+    FormatStringUnicode,
 }
 
 impl CellFormatDefect {
@@ -449,7 +466,9 @@ impl CellFormatDefect {
             CellFormatDefect::DxfNumberFormatReference => {
                 Some(super::differential_format::DXF_RECORD_TYPE)
             },
-            CellFormatDefect::FormatIdentifier => Some(super::number_format::FORMAT_RECORD),
+            CellFormatDefect::FormatIdentifier | CellFormatDefect::FormatStringUnicode => {
+                Some(super::number_format::FORMAT_RECORD)
+            },
             CellFormatDefect::XfcrcReserved | CellFormatDefect::XfcrcCount => {
                 Some(super::number_format::XFCRC_RECORD)
             },
@@ -492,6 +511,9 @@ impl CellFormatDefect {
             CellFormatDefect::XfcrcCount => "XFCRC count is outside 16..=4050",
             CellFormatDefect::ParentStyle => "Cell XF parent is not a style XF",
             CellFormatDefect::XfExtReference => "XFExt extends an XF past the XF table",
+            CellFormatDefect::FormatStringUnicode => {
+                "Format code holds an unpaired UTF-16 surrogate"
+            },
         }
     }
 }
@@ -877,6 +899,137 @@ pub enum WorksheetDefect {
     /// is the `Formula` record's byte offset in the Workbook stream; the
     /// observed value is its zero-based row.
     FormulaStringMismatch,
+    /// An `OBJ` record's object id (`FtCmo.id`, [MS-XLS] 2.5.143) was zero,
+    /// or repeated the id of another object on the sheet, without making a
+    /// comment's link to its `NOTE` ambiguous.
+    ///
+    /// The object reads as it stands: only a comment's id is used, to find
+    /// its `NOTE`, and Excel and LibreOffice open such sheets. Two comments
+    /// with one id stay refused. The ordinal is the record's byte offset in
+    /// the Workbook stream; the observed value is the id.
+    ObjectIdentifier,
+    /// A comment's `FtNts` GUID ([MS-XLS] 2.5.164) repeated the GUID of an
+    /// earlier comment on the sheet.
+    ///
+    /// The comment reads as it stands: the GUID only identifies the comment
+    /// to later Excel versions, and LibreOffice does not read it. The
+    /// ordinal is the `OBJ` record's byte offset in the Workbook stream; the
+    /// observed value is the comment's object id.
+    CommentGuid,
+    /// A worksheet carried 256 `COLINFO` records, one more than the COLUMNS
+    /// collection allows ([MS-XLS] 2.1.7.20.5 `*255ColInfo`).
+    ///
+    /// Read as stored: Excel writes one record per column, 256 for a sheet
+    /// whose every column has its own format, and LibreOffice reads them.
+    /// More than 256 records stay refused. The ordinal is the 256th
+    /// record's first column; the observed value is its last column.
+    ColumnInfoCount,
+    /// An `Array` record's formula (MS-XLS 2.4.4) held a `PtgAttr` token of
+    /// a form MS-XLS 2.5.198.29 does not define, or a space attribute where
+    /// it may not stand.
+    ///
+    /// The token reads as a four-byte no-op, as LibreOffice skips an
+    /// attribute it does not know and ignores spaces; the formula's tokens
+    /// are kept as stored. The ordinal is the record's byte offset in the
+    /// Workbook stream; the observed value is the number of such tokens.
+    FormulaAttribute,
+    /// A `Guts` record (MS-XLS 2.4.134) stored a maximum outline level of
+    /// one, which encodes no level as zero does.
+    ///
+    /// Read as no outline level, as LibreOffice reads it. The ordinal is the
+    /// record's byte offset in the Workbook stream; the observed value is
+    /// the stored value.
+    OutlineLevel,
+    /// A worksheet's PivotTable view records (MS-XLS 2.1.7.20.6
+    /// PIVOTVIEW) could not be read.
+    ///
+    /// The sheet's PivotTables are left out; their output cells read as
+    /// stored, as Excel keeps them when it removes an unreadable PivotTable.
+    /// A PivotTable resource limit stays an error. The ordinal is the byte
+    /// offset in the Workbook stream of the record that could not be read
+    /// (of the worksheet's `BOF` when the last view is incomplete); the
+    /// observed value is its record type, or zero.
+    PivotTableUnreadable,
+    /// A `PLV`, `Scl` or `Pane` record stood after a record MS-XLS
+    /// 2.1.7.20.4 orders it before in a sheet's window.
+    ///
+    /// It still describes that window and is read where it stands, as Excel
+    /// and LibreOffice read it; a `PLV` carries nothing this reader keeps. A
+    /// repeated `Scl` or `Pane` stays refused. The ordinal is the record's
+    /// byte offset in the Workbook stream; the observed value is its record
+    /// type.
+    ViewRecordOrder,
+    /// A table (MS-XLS 2.4.110 `Feature11`) had no `List12` record naming
+    /// its table style.
+    ///
+    /// The table reads with no style, as LibreOffice reads it; an edit that
+    /// writes the table anew is refused. The ordinal is the byte offset of
+    /// the worksheet's `BOF` in the Workbook stream; the observed value is
+    /// the number of such tables.
+    TableStyle,
+    /// A `Pane` record (MS-XLS 2.4.189) split neither axis.
+    ///
+    /// It describes no pane and is ignored, as LibreOffice ignores it. The
+    /// ordinal is the byte offset of the window's `Window2` in the Workbook
+    /// stream; the observed value is zero.
+    PaneSplit,
+    /// A `Note` record (MS-XLS 2.4.179) stored an empty author, where a
+    /// note's author has 1 to 54 characters.
+    ///
+    /// The author reads as empty, as LibreOffice reads it; an edit that
+    /// writes the note anew refuses it. The ordinal is the record's byte
+    /// offset in the Workbook stream; the observed value is the note's row.
+    NoteAuthor,
+    /// A worksheet `Protect` record (MS-XLS 2.4.207) held bytes after its
+    /// two-byte Boolean.
+    ///
+    /// The Boolean is read and the rest ignored, as LibreOffice ignores
+    /// it. The ordinal is the record's byte offset in the Workbook stream;
+    /// the observed value is the payload length.
+    ProtectLength,
+    /// A `Header` record (MS-XLS 2.4.136) stored an empty string as its
+    /// two-byte count alone, without the `XLUnicodeString` option byte.
+    ///
+    /// The header reads as empty, as LibreOffice reads it. The ordinal is
+    /// the record's byte offset in the Workbook stream; the observed value is
+    /// zero.
+    HeaderEmptyString,
+    /// A `Footer` record (MS-XLS 2.4.124) stored an empty string as its
+    /// two-byte count alone, without the `XLUnicodeString` option byte.
+    ///
+    /// The footer reads as empty, as LibreOffice reads it. The ordinal is
+    /// the record's byte offset in the Workbook stream; the observed value is
+    /// zero.
+    FooterEmptyString,
+    /// An `HLink` record (MS-XLS 2.4.140) had neither a moniker nor a
+    /// location, so it names no target.
+    ///
+    /// The hyperlink, and an `HLinkTooltip` after it, are left out, as
+    /// LibreOffice inserts no link for it. The ordinal is the record's byte
+    /// offset in the Workbook stream; the observed value is its flags.
+    HyperlinkTarget,
+    /// A `Row` record (MS-XLS 2.4.221) set bit 15 of `miyRw`, the flag
+    /// Excel 3.0 to 95 used for a height not changed by hand.
+    ///
+    /// The height is read without the bit, as LibreOffice reads it. The
+    /// ordinal is the row index; the observed value is the stored `miyRw`.
+    RowHeightFlag,
+    /// A `DV` record (MS-XLS 2.4.117) stored a second formula its validation
+    /// type and operator do not use.
+    ///
+    /// The second formula is left out, as Excel and LibreOffice compare
+    /// against the first alone; the record's bytes are kept. The ordinal is
+    /// the record's byte offset in the Workbook stream; the observed value is
+    /// zero.
+    ValidationSecondFormula,
+    /// A `DV` record (MS-XLS 2.4.117) of the any-value type stored formulas,
+    /// which that type does not use.
+    ///
+    /// The formulas are left out, as the rule checks nothing; LibreOffice
+    /// reads the rule the same way. The record's bytes are kept. The ordinal
+    /// is the record's byte offset in the Workbook stream; the observed value
+    /// is zero.
+    ValidationAnyValueFormula,
 }
 
 impl WorksheetDefect {
@@ -904,6 +1057,22 @@ impl WorksheetDefect {
             WorksheetDefect::HeaderFooterTruncated => HEADER_FOOTER_RECORD,
             WorksheetDefect::HyperlinkStringTerminator => HLINK_RECORD,
             WorksheetDefect::FormulaStringMismatch => STRING_RECORD,
+            WorksheetDefect::ObjectIdentifier | WorksheetDefect::CommentGuid => OBJ_RECORD,
+            WorksheetDefect::ColumnInfoCount => COLINFO_RECORD,
+            WorksheetDefect::FormulaAttribute => 0x0221,
+            WorksheetDefect::OutlineLevel => GUTS_RECORD,
+            WorksheetDefect::PivotTableUnreadable => 0x00B0,
+            WorksheetDefect::ViewRecordOrder => WINDOW2_RECORD,
+            WorksheetDefect::TableStyle => 0x0877,
+            WorksheetDefect::PaneSplit => PANE_RECORD,
+            WorksheetDefect::NoteAuthor => 0x001C,
+            WorksheetDefect::ProtectLength => PROTECT_RECORD,
+            WorksheetDefect::HeaderEmptyString => 0x0014,
+            WorksheetDefect::FooterEmptyString => 0x0015,
+            WorksheetDefect::HyperlinkTarget => HLINK_RECORD,
+            WorksheetDefect::RowHeightFlag => ROW_RECORD,
+            WorksheetDefect::ValidationSecondFormula
+            | WorksheetDefect::ValidationAnyValueFormula => 0x01BE,
         }
     }
 
@@ -953,6 +1122,41 @@ impl WorksheetDefect {
             },
             WorksheetDefect::FormulaStringMismatch => {
                 "String record follows a Formula recalculation placeholder"
+            },
+            WorksheetDefect::ObjectIdentifier => "OBJ object id is zero or repeated",
+            WorksheetDefect::CommentGuid => "comment FtNts GUID repeats an earlier comment's",
+            WorksheetDefect::ColumnInfoCount => {
+                "worksheet has 256 COLINFO records, one more than allowed"
+            },
+            WorksheetDefect::FormulaAttribute => {
+                "Array formula holds a PtgAttr form read as a no-op"
+            },
+            WorksheetDefect::OutlineLevel => "Guts stores an outline level of one",
+            WorksheetDefect::PivotTableUnreadable => {
+                "a worksheet's PivotTable views cannot be read"
+            },
+            WorksheetDefect::ViewRecordOrder => {
+                "PLV, Scl or Pane is out of order in a sheet window"
+            },
+            WorksheetDefect::TableStyle => "a table has no List12 table style",
+            WorksheetDefect::PaneSplit => "Pane splits neither axis",
+            WorksheetDefect::NoteAuthor => "Note stores an empty author",
+            WorksheetDefect::ProtectLength => "Protect record holds bytes after its Boolean",
+            WorksheetDefect::HeaderEmptyString => {
+                "Header stores an empty string as its count alone"
+            },
+            WorksheetDefect::FooterEmptyString => {
+                "Footer stores an empty string as its count alone"
+            },
+            WorksheetDefect::HyperlinkTarget => "HLink names neither a moniker nor a location",
+            WorksheetDefect::RowHeightFlag => {
+                "Row height sets the bit Excel 95 used for a default height"
+            },
+            WorksheetDefect::ValidationSecondFormula => {
+                "DV stores a second formula its operator does not use"
+            },
+            WorksheetDefect::ValidationAnyValueFormula => {
+                "DV of the any-value type stores formulas"
             },
         }
     }
@@ -1057,6 +1261,76 @@ pub enum WorkbookDefect {
     /// ordinal is the record's byte offset in the Workbook stream; the
     /// observed value is zero.
     WebPubStringPadding,
+    /// A `DXF` record (MS-XLS 2.4.78) followed the `STYLES` or `TABLESTYLES`
+    /// collection MS-XLS 2.1.7.20.3 orders it before.
+    ///
+    /// The format is still the next differential format by position, as
+    /// Excel and LibreOffice read it. The ordinal is the record's byte offset
+    /// in the Workbook stream; the observed value is its zero-based
+    /// differential-format index.
+    DifferentialFormatOrder,
+    /// A `Lbl` record (MS-XLS 2.4.150) that is not a command macro stored a
+    /// shortcut key (`chKey`).
+    ///
+    /// The key does nothing for such a name and reads as none, as Excel and
+    /// LibreOffice ignore it. The ordinal is the record's byte offset in the
+    /// Workbook stream; the observed value is the stored key.
+    DefinedNameShortcut,
+    /// The primary `Window1` (MS-XLS 2.4.345) named an active sheet its
+    /// `Window2` does not select, or a selected sheet count (`ctabSel`)
+    /// that disagrees with the sheets' `Window2` records.
+    ///
+    /// Both are view state Excel and LibreOffice re-derive: the active sheet
+    /// stays active and the count is taken from the `Window2` records. The
+    /// ordinal is zero; the observed value is the active sheet index or the
+    /// stored count.
+    SheetSelection,
+    /// A PivotCache storage stream (MS-XLS 2.1.7.2) could not be read, or a
+    /// PivotTable view did not match its cache.
+    ///
+    /// Every PivotTable and PivotCache is left out; the output cells read
+    /// as stored, as Excel keeps them when it removes an unreadable
+    /// PivotTable. A PivotTable resource limit stays an error. The ordinal
+    /// is zero; the observed value is the record type the failure names, or
+    /// zero.
+    PivotCacheUnreadable,
+    /// A user-defined `Lbl` record (MS-XLS 2.4.150) had an empty name or a
+    /// name containing NUL.
+    ///
+    /// Formulas refer to a name by its index, so the name keeps its place
+    /// and reads as stored; an edit that writes it anew refuses it. The
+    /// ordinal is the record's byte offset in the Workbook stream; the
+    /// observed value is the name's length in characters.
+    DefinedNameText,
+    /// A `BookExt` record (MS-XLS 2.4.23) did not frame as one (its
+    /// `FrtHeader` named another record, or its size was wrong).
+    ///
+    /// The record only carries workbook option flags; it is left out, as
+    /// LibreOffice ignores it, and its bytes are kept. The ordinal is the
+    /// record's byte offset in the Workbook stream; the observed value is
+    /// zero.
+    BookExtUnreadable,
+    /// A `SupBook` record (MS-XLS 2.4.271) named an external sheet with more
+    /// than the 31 characters a BIFF8 sheet name holds.
+    ///
+    /// Excel writes such names for some links; the name is read as stored,
+    /// as LibreOffice reads it. The ordinal is the record's byte offset in
+    /// the Workbook stream; the observed value is the longest name's length.
+    ExternalSheetName,
+    /// An `ExternSheet` XTI (MS-XLS 2.5.172) gave an add-in, same-sheet or
+    /// DDE/OLE link the sheet scope -1/-1, where such a link takes -2/-2.
+    ///
+    /// The link names no sheets, so the scope reads as -2/-2; LibreOffice
+    /// ignores it. The ordinal is the XTI's index; the observed value is its
+    /// supporting-book index.
+    UnscopedLinkSheetScope,
+    /// The workbook is encrypted (MS-XLS 2.4.117 `FilePass`) with Excel's
+    /// default password, [`crate::EXCEL_DEFAULT_PASSWORD`], which Excel
+    /// applies to a workbook protected without a password to open.
+    ///
+    /// It was decrypted with that password. The ordinal and the observed
+    /// value are zero.
+    DefaultPassword,
 }
 
 impl WorkbookDefect {
@@ -1073,6 +1347,15 @@ impl WorkbookDefect {
             WorkbookDefect::WindowSize => Some(WINDOW1_RECORD),
             WorkbookDefect::EnvironmentOrder => None,
             WorkbookDefect::WebPubStringPadding => Some(WEB_PUB_RECORD),
+            WorkbookDefect::DifferentialFormatOrder => Some(0x088D),
+            WorkbookDefect::DefinedNameShortcut => Some(0x0018),
+            WorkbookDefect::SheetSelection => Some(WINDOW1_RECORD),
+            WorkbookDefect::PivotCacheUnreadable => None,
+            WorkbookDefect::DefinedNameText => Some(0x0018),
+            WorkbookDefect::BookExtUnreadable => Some(0x0863),
+            WorkbookDefect::ExternalSheetName => Some(0x01AE),
+            WorkbookDefect::UnscopedLinkSheetScope => Some(0x0017),
+            WorkbookDefect::DefaultPassword => Some(0x002F),
         }
     }
 
@@ -1091,6 +1374,29 @@ impl WorkbookDefect {
             WorkbookDefect::WindowSize => "Window1 width or height is not positive",
             WorkbookDefect::EnvironmentOrder => "Workbook environment record is out of BIFF8 order",
             WorkbookDefect::WebPubStringPadding => "WebPub strings lack their pad bytes",
+            WorkbookDefect::DifferentialFormatOrder => {
+                "DXF follows the STYLES or TABLESTYLES collection"
+            },
+            WorkbookDefect::DefinedNameShortcut => {
+                "Lbl that is not a command macro has a shortcut key"
+            },
+            WorkbookDefect::SheetSelection => {
+                "Window1 active sheet or selected count disagrees with Window2"
+            },
+            WorkbookDefect::PivotCacheUnreadable => {
+                "a PivotCache cannot be read or a PivotTable does not match it"
+            },
+            WorkbookDefect::DefinedNameText => "user-defined Lbl name is empty or contains NUL",
+            WorkbookDefect::BookExtUnreadable => "BookExt does not frame as a BookExt record",
+            WorkbookDefect::ExternalSheetName => {
+                "SupBook names an external sheet longer than 31 characters"
+            },
+            WorkbookDefect::UnscopedLinkSheetScope => {
+                "XTI gives a link without sheets a -1/-1 sheet scope"
+            },
+            WorkbookDefect::DefaultPassword => {
+                "workbook is encrypted with Excel's default password"
+            },
         }
     }
 }
@@ -1105,6 +1411,8 @@ const BOOK_BOOL_RECORD: u16 = 0x00DA;
 const RR_TAB_ID_RECORD: u16 = 0x013D;
 /// `Window1` (MS-XLS 2.4.345).
 const WINDOW1_RECORD: u16 = 0x003D;
+/// `Obj` (MS-XLS 2.4.181).
+const OBJ_RECORD: u16 = 0x005D;
 /// `WebPub` (MS-XLS 2.4.344).
 const WEB_PUB_RECORD: u16 = 0x0801;
 

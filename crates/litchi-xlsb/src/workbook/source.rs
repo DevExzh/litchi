@@ -1382,6 +1382,7 @@ impl SourceBackedWorkbook {
         let mut writer = SequentialTextWriter::new(&mut checked_output, options);
         let conversion = (|| {
             check_text_state(&self.inner).map_err(|source| writer.document_error(source))?;
+            let mut cells = 0_u64;
             for &catalog_position in &self.inner.worksheet_positions {
                 check_text_state(&self.inner).map_err(|source| writer.document_error(source))?;
                 let sheet = SourceBackedWorksheet {
@@ -1391,7 +1392,7 @@ impl SourceBackedWorkbook {
                 let worksheet = sheet
                     .materialize()
                     .map_err(|source| writer.document_error(source))?;
-                write_text_worksheet(&self.inner, &worksheet, &mut writer, options)?;
+                write_text_worksheet(&self.inner, &worksheet, &mut writer, options, &mut cells)?;
                 drop(worksheet);
                 check_text_state(&self.inner).map_err(|source| writer.document_error(source))?;
             }
@@ -2265,9 +2266,7 @@ fn postflight_package(package: &SourceBackedPackage) -> Result<()> {
 fn map_text_output_error(error: TextOutputError<Error>, allocation: Option<Error>) -> Error {
     match error {
         TextOutputError::Document { source, .. } => source,
-        TextOutputError::Limit { .. } => Error::CapacityOverflow {
-            resource: "XLSB text output",
-        },
+        TextOutputError::Limit { limit, .. } => Error::TextOutput(limit),
         TextOutputError::Sink { source, .. } => allocation.unwrap_or(Error::Io(source)),
         TextOutputError::NonDeterministicFragments { .. } => {
             Error::InvalidFormat("XLSB text fragments were not deterministic")
@@ -2389,11 +2388,20 @@ fn write_text_worksheet<W: Write + ?Sized>(
     worksheet: &Worksheet,
     writer: &mut SequentialTextWriter<'_, '_, W>,
     options: TextOutputOptions<'_>,
+    cells: &mut u64,
 ) -> std::result::Result<(), TextOutputError<Error>> {
     const MAX_LIMIT_PROBE_ROW_BYTES: usize = 1024 * 1024;
 
     let (row_count, column_count) =
         worksheet_dimensions(worksheet).map_err(|source| writer.document_error(source))?;
+    // The dense projection lays out every cell of the used range; charge
+    // the whole rectangle before any row is planned.
+    *cells = cells.saturating_add(
+        u64::try_from(row_count)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(u64::try_from(column_count).unwrap_or(u64::MAX)),
+    );
+    writer.check_cells::<Error>(*cells, options.max_cells())?;
     for row_index in 0..row_count {
         check_text_state(owner).map_err(|source| writer.document_error(source))?;
         let row = u32::try_from(row_index).map_err(|error| {

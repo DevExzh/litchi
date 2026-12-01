@@ -139,9 +139,10 @@ impl WorkbookView {
     }
 
     pub(crate) fn validate_sheet_state(
-        &self,
+        &mut self,
         visible_tabs: &[bool],
         selected_worksheet_tabs: &[Option<bool>],
+        report: &mut ToleranceReport,
     ) -> Result<()> {
         if visible_tabs.len() != selected_worksheet_tabs.len() {
             return invalid(
@@ -169,14 +170,19 @@ impl WorkbookView {
             }
         }
 
-        let Some(window) = self.primary_window() else {
+        let Some(window) = self.windows.first_mut() else {
             return Ok(());
         };
+        // The selection is view state Excel and LibreOffice re-derive from
+        // each sheet's Window2: an active sheet Window2 does not select, or
+        // a Window1 selected count that disagrees, is read as stored and
+        // recorded; the count is taken from the Window2 records.
         let active = usize::from(window.active_sheet_index);
         if selected_worksheet_tabs[active] == Some(false) {
-            return invalid(
-                WINDOW1_RECORD_TYPE,
-                format!("active sheet index {active} is not selected in Window2"),
+            report.record(
+                WorkbookDefect::SheetSelection,
+                0,
+                u32::from(window.active_sheet_index),
             );
         }
 
@@ -190,12 +196,12 @@ impl WorkbookView {
             || (selected_worksheet_tabs.iter().all(Option::is_some)
                 && selected_count != declared_count)
         {
-            return invalid(
-                WINDOW1_RECORD_TYPE,
-                format!(
-                    "selected sheet count {declared_count} disagrees with Window2 selected state ({selected_count})"
-                ),
+            report.record(
+                WorkbookDefect::SheetSelection,
+                0,
+                u32::from(window.selected_sheet_count),
             );
+            window.selected_sheet_count = u16::try_from(selected_count).unwrap_or(u16::MAX);
         }
         Ok(())
     }
@@ -509,31 +515,31 @@ mod tests {
     fn validates_boundsheet_visibility_and_window2_selection() {
         let mut first_hidden = valid_window();
         first_hidden[12] = 1;
-        let view = WorkbookView {
+        let mut report = ToleranceReport::default();
+        let mut view = WorkbookView {
             sheet_ids: vec![1, 2],
             windows: vec![parse_window1(&first_hidden).unwrap()],
         };
         assert!(
-            view.validate_sheet_state(&[true, false], &[Some(true), Some(false)])
+            view.validate_sheet_state(&[true, false], &[Some(true), Some(false)], &mut report)
                 .is_err()
         );
 
-        let view = WorkbookView {
+        let mut view = WorkbookView {
             sheet_ids: vec![1, 2],
             windows: vec![parse_window1(&valid_window()).unwrap()],
         };
-        assert!(
-            view.validate_sheet_state(&[true, true], &[Some(false), Some(true)])
-                .is_err()
-        );
-        assert!(
-            view.validate_sheet_state(&[true, true], &[Some(true), Some(true)])
-                .is_err()
-        );
-        assert!(
-            view.validate_sheet_state(&[true, true], &[Some(true), None])
-                .is_ok()
-        );
+        // An active sheet its Window2 does not select, and a selected count
+        // that disagrees, are read and recorded; the count follows Window2.
+        view.validate_sheet_state(&[true, true], &[Some(false), Some(true)], &mut report)
+            .unwrap();
+        assert_eq!(report.count(WorkbookDefect::SheetSelection), 1);
+        view.validate_sheet_state(&[true, true], &[Some(true), Some(true)], &mut report)
+            .unwrap();
+        assert_eq!(view.primary_window().unwrap().selected_sheet_count(), 2);
+        assert_eq!(report.count(WorkbookDefect::SheetSelection), 2);
+        view.validate_sheet_state(&[true, true], &[Some(true), None], &mut report)
+            .unwrap();
     }
 
     #[test]

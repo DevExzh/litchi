@@ -362,3 +362,80 @@ fn generic_commit_publishes_the_artifact_a_second_render_would_produce() {
         );
     }
 }
+
+/// A non-comment object: `FtCmo` of an OfficeArt object (ot 30) and the
+/// closing `FtEnd`.
+fn shape_obj(object_id: u16) -> Vec<u8> {
+    let mut data = Vec::new();
+    data.extend_from_slice(&0x0015u16.to_le_bytes());
+    data.extend_from_slice(&0x0012u16.to_le_bytes());
+    data.extend_from_slice(&30u16.to_le_bytes());
+    data.extend_from_slice(&object_id.to_le_bytes());
+    data.extend_from_slice(&0x6011u16.to_le_bytes());
+    data.extend_from_slice(&[0; 12]);
+    data.extend_from_slice(&[0; 4]);
+    data
+}
+
+fn feed_comment(
+    collector: &mut CommentCollector,
+    object: Vec<u8>,
+    object_id: u16,
+    report: &mut crate::leniency::ToleranceReport,
+) {
+    let mut repairs = crate::leniency::RecordRepairs::new(report, 0);
+    collector
+        .feed_record_with(OBJ_TYPE, &object, &mut repairs)
+        .unwrap();
+    collector
+        .feed_record(MSODRAWING_TYPE, &client_textbox())
+        .unwrap();
+    collector.feed_record(TXO_TYPE, &txo(2, 16)).unwrap();
+    collector.feed_record(CONTINUE_TYPE, b"\0Hi").unwrap();
+    collector.feed_record(CONTINUE_TYPE, &runs(2)).unwrap();
+    let mut on_own_row = note(object_id, 0);
+    on_own_row[0..2].copy_from_slice(&object_id.to_le_bytes());
+    collector.feed_record(RECORD_TYPE, &on_own_row).unwrap();
+}
+
+#[test]
+fn zero_and_repeated_object_ids_that_keep_the_note_links_are_repaired() {
+    use crate::leniency::{RecordRepairs, ToleranceReport, WorksheetDefect};
+    let mut report = ToleranceReport::default();
+    let mut collector = CommentCollector::new();
+    // Two shapes with id 0, a comment with id 0 and a shape repeating id 0
+    // after it.
+    for _ in 0..2 {
+        collector
+            .feed_record_with(
+                OBJ_TYPE,
+                &shape_obj(0),
+                &mut RecordRepairs::new(&mut report, 0),
+            )
+            .unwrap();
+    }
+    feed_comment(&mut collector, obj(0), 0, &mut report);
+    let comments = collector.finish().unwrap();
+    assert_eq!(comments[0].text(), "Hi");
+    assert_eq!(report.count(WorksheetDefect::ObjectIdentifier), 3);
+
+    // Two comments with one id leave their NOTE links ambiguous.
+    let mut collector = CommentCollector::new();
+    feed_comment(&mut collector, obj(4), 4, &mut report);
+    assert!(collector.feed_record(OBJ_TYPE, &obj(4)).is_err());
+}
+
+#[test]
+fn a_repeated_comment_guid_is_read_and_recorded() {
+    use crate::leniency::{ToleranceReport, WorksheetDefect};
+    let mut report = ToleranceReport::default();
+    let mut collector = CommentCollector::new();
+    feed_comment(&mut collector, obj(1), 1, &mut report);
+    // Object 2 carries object 1's GUID.
+    let mut second = obj(2);
+    let guid_at = second.len() - 26;
+    second[guid_at..guid_at + 2].copy_from_slice(&1u16.to_le_bytes());
+    feed_comment(&mut collector, second, 2, &mut report);
+    assert_eq!(collector.finish().unwrap().len(), 2);
+    assert_eq!(report.count(WorksheetDefect::CommentGuid), 1);
+}

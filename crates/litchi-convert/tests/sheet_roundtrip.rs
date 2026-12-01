@@ -298,3 +298,83 @@ async fn evaluator_checks_a_formula_after_xlsb_conversion() {
         matches!(value, litchi_core::sheet::CellValue::Float(number) if (number - 14.0).abs() < f64::EPSILON)
     );
 }
+
+/// An XLS sheet whose second merged range overlaps its first converts to
+/// XLSX with the first kept and the second dropped and reported, as Excel
+/// and LibreOffice merge them.
+#[test]
+fn overlapping_xls_merges_keep_the_first_and_report_the_rest() {
+    use litchi_xls::writer::book::{Book, Range, Sheet};
+    let range = |first_row, first_column, last_row, last_column| Range {
+        first_row,
+        first_column,
+        last_row,
+        last_column,
+    };
+    let mut sheet = Sheet::new("Merged");
+    // B2:B3, then B2:D2 over its first cell, then the disjoint B4:E4.
+    sheet.merges = vec![range(1, 1, 2, 1), range(1, 1, 1, 3), range(3, 1, 3, 4)];
+    let workbook = Book {
+        sheets: vec![sheet],
+        ..Book::default()
+    };
+    let xls = litchi_xls::writer::book::write(&workbook)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let converted = convert(&xls, FileFormat::Xlsx, &Options::new()).unwrap();
+    let dropped: Vec<_> = converted
+        .report
+        .findings()
+        .iter()
+        .filter(|finding| finding.category == Category::Merges)
+        .collect();
+    assert_eq!(dropped.len(), 1, "{dropped:?}");
+    assert_eq!(dropped[0].reason, Reason::NotRepresentable);
+    assert!(matches!(
+        dropped[0].location,
+        litchi_convert::Location::Range {
+            first_row: 1,
+            first_column: 1,
+            last_row: 1,
+            last_column: 3,
+            ..
+        }
+    ));
+    let output = book(&converted.output, FileFormat::Xlsx);
+    assert_eq!(
+        output.sheets[0].merges.iter().copied().collect::<Vec<_>>(),
+        [(1, 1, 2, 1), (3, 1, 3, 4)]
+    );
+}
+
+/// A sheet past the default XML audit of earlier releases (250,000
+/// attributes, 1,000,000 events in one part) converts to XLSX and reopens,
+/// as the reader accepts it.
+#[test]
+fn a_large_xls_sheet_converts_to_xlsx_the_reader_accepts() {
+    use litchi_xls::writer::book::{Book, Cell, RichText, Sheet, Value};
+    let mut sheet = Sheet::new("Large");
+    sheet.cells = (0..210_000_u32)
+        .map(|index| Cell {
+            row: index / 10,
+            column: index % 10,
+            xf: 0,
+            value: Value::Text(RichText::plain(format!("t{}", index % 97))),
+            formula: None,
+        })
+        .collect();
+    let workbook = Book {
+        sheets: vec![sheet],
+        ..Book::default()
+    };
+    let xls = litchi_xls::writer::book::write(&workbook)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let converted = convert(&xls, FileFormat::Xlsx, &Options::new()).unwrap();
+    let output = book(&converted.output, FileFormat::Xlsx);
+    assert_eq!(output.sheets[0].cells.len(), 210_000);
+}

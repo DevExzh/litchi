@@ -172,7 +172,6 @@ impl Defect {
             Self::PaperSize | Self::PageSetupFields => Some(0x00A1),
             Self::ActiveCell => Some(0x001D),
             Self::CodePage => Some(0x0042),
-            Self::MissingStringResult => Some(0x0406),
             _ => None,
         }
     }

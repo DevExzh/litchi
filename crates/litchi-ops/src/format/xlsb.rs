@@ -602,15 +602,27 @@ impl Xlsb {
     /// [`Code::IoError`] when a source-backed workbook's file changed.
     pub fn text(&self) -> Result<String> {
         match &self.0.owner {
-            XlsbOwner::Source(workbook) => Ok(workbook.workbook().text()?),
+            XlsbOwner::Source(workbook) => {
+                workbook.workbook().text().map_err(|error| match &error {
+                    xlsb::package::PackageError::TextOutput(limit)
+                        if limit.kind() == litchi_core::text_output::TextOutputLimitKind::Cells =>
+                    {
+                        cell_text::locate_dense_text_limit(FileFormat::Xlsb, self, limit.limit())
+                            .unwrap_or_else(|| error.into())
+                    },
+                    _ => error.into(),
+                })
+            },
             XlsbOwner::Eager(package) => {
                 let workbook = projection(package)?;
+                let mut budget = cell_text::DenseTextBudget::new(
+                    FileFormat::Xlsb,
+                    litchi_core::text_output::TextOutputOptions::default(),
+                );
                 let mut out = String::new();
                 for index in 0..WorkbookTrait::worksheet_count(workbook) {
                     let worksheet = workbook.worksheet(index)?;
-                    for row in litchi_core::sheet::Worksheet::rows(&worksheet) {
-                        cell_text::append_row(&mut out, &row?);
-                    }
+                    cell_text::append_dense_sheet(&mut out, &mut budget, &worksheet)?;
                 }
                 Ok(out)
             },

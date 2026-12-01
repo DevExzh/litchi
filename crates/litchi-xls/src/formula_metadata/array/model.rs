@@ -397,7 +397,7 @@ impl Owner {
     /// Validate without allocating.
     pub(crate) fn validate(&self) -> Result<()> {
         let limits = Limits::default().with_max_cells(self.max_cells)?;
-        super::validation::validate(self, limits, self.authored)
+        super::validation::validate(self, limits, self.authored).map(|_| ())
     }
 
     /// Serialize one complete BIFF8 `Array` payload.

@@ -1449,6 +1449,7 @@ mod damaged_containers {
     /// Turns the first FAT link of the regular stream `name` back to its own
     /// sector, so the stream's chain cycles and the container leaves it
     /// unreadable.
+    #[cfg(feature = "ppt")]
     fn break_regular_stream(bytes: &mut [u8], name: &str) {
         let file = litchi_cfb::OleFile::open(
             std::io::Cursor::new(bytes.to_vec()),
@@ -1473,6 +1474,7 @@ mod damaged_containers {
     }
 
     /// The `docProps/` parts of an OOXML package, each with its XML text.
+    #[cfg(feature = "conversion")]
     fn doc_props(bytes: &[u8]) -> std::collections::BTreeMap<String, String> {
         use std::io::Read as _;
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
@@ -1491,6 +1493,7 @@ mod damaged_containers {
     }
 
     /// Whether `part` holds the element `tag` with the text `value`.
+    #[cfg(feature = "conversion")]
     fn has(
         parts: &std::collections::BTreeMap<String, String>,
         part: &str,
@@ -1503,6 +1506,7 @@ mod damaged_containers {
     }
 
     /// The `UnreadableStream` findings of a conversion report.
+    #[cfg(feature = "conversion")]
     fn unreadable_stream_findings(
         report: &litchi_convert::Report,
     ) -> Vec<(&'static str, litchi_convert::PropertyGroup)> {
@@ -1528,6 +1532,7 @@ mod damaged_containers {
     /// readable stream, drops only the unreadable stream's, and records a
     /// finding naming the stream and each property group dropped.
     #[test]
+    #[cfg(feature = "conversion")]
     fn an_unreadable_property_set_fails_the_metadata_query_and_converts_the_other_stream() {
         use litchi_convert::PropertyGroup;
         const SUMMARY: &str = "\u{5}SummaryInformation";
@@ -1721,6 +1726,7 @@ mod damaged_containers {
     /// A PowerPoint text edit over a file with an unreadable stream reports
     /// the corruption naming the stream, not a capability refusal.
     #[test]
+    #[cfg(feature = "ppt")]
     fn a_ppt_text_edit_with_an_unreadable_stream_reports_the_stream() {
         let mut bytes = std::fs::read(super::super::test_data(
             "microsoft-office/powerpoint/powerpoint-text-table.ppt",

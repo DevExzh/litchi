@@ -11,7 +11,7 @@ mod model;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use codec::{parse_dv, parse_dval};
+pub(crate) use codec::{parse_dv, parse_dv_reporting, parse_dval};
 pub(crate) use model::{DV_RECORD_TYPE, DVAL_RECORD_TYPE};
 
 pub use model::{

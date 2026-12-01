@@ -171,6 +171,10 @@ pub enum Defect {
     /// not read; a workbook shows at least one sheet, so the first is shown.
     /// The ordinal is zero.
     NoVisibleSheet,
+    /// The `WINDOW1` active tab or first visible tab names a hidden
+    /// worksheet; it moves to the first visible one, as LibreOffice moves
+    /// it. The observed value is the stored tab index.
+    HiddenTab,
     /// The Visual Basic project stored beside the workbook is not read. The
     /// ordinal is zero.
     VbaProject,
@@ -189,10 +193,9 @@ impl Defect {
             Self::PaperSize | Self::PageSetupFields => Some(0x00A1),
             Self::ActiveCell => Some(0x001D),
             Self::CodePage => Some(0x0042),
-            Self::MissingStringResult => Some(0x0006),
+            Self::HiddenTab => Some(0x003D),
             Self::SheetName | Self::SheetContent | Self::SheetPosition => Some(0x0085),
             Self::FormatIdentifier => Some(0x041E),
-            Self::UnlistedSubstream => Some(0x0809),
             _ => None,
         }
     }
@@ -240,6 +243,9 @@ impl Defect {
             Self::UnlistedSubstream => "a substream no BOUNDSHEET entry leads to is not read",
             Self::SheetName => "a sheet name later Excel versions do not accept was repaired",
             Self::NoVisibleSheet => "no worksheet read is visible; the first is shown",
+            Self::HiddenTab => {
+                "the active or first visible tab names a hidden sheet and moves to the first visible one"
+            },
             Self::VbaProject => "the Visual Basic project is not read",
         }
     }
