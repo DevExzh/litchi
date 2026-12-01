@@ -460,9 +460,11 @@ const fn opcode(op: u8) -> Option<(Frame, Target)> {
         70 => (Fixed(3), Unverified),
         74 | 76 => (Fixed(1), Unverified),
         112 | 114 | 138 => (Fixed(1), Unmapped),
-        115 | 116 | 119 | 120 | 123 | 124 | 129..=132 | 135 | 136 | 139..=145 => {
+        115 | 116 | 119 | 120 | 123 | 124 | 129 | 131 | 132 | 135 | 136 | 139..=145 => {
             (Fixed(2), Word(op + 25))
         },
+        // The line-number distance, which some files store as 0x8001.
+        130 => (Fixed(2), Unverified),
         117 | 118 | 121 | 122 | 125..=128 | 133 | 134 | 137 => (Fixed(1), Byte(op + 25)),
         146..=148 => (Fixed(2), Word(op + 36)),
         153 => (Fixed(2), Word(189)),
@@ -480,8 +482,9 @@ const fn opcode(op: u8) -> Option<(Frame, Target)> {
 /// Translate the Macintosh property group `grpprl` at file offset
 /// `location`, appending the Word 6 SPRMs to `out`.
 ///
-/// An undefined opcode is skipped as a variable-length SPRM and recorded as
-/// [`Word2Defect::UnknownSprm`]; a property this reader does not know the
+/// An undefined opcode ends the group, whose remaining SPRMs cannot be
+/// framed, and is recorded as [`Word2Defect::UnknownSprm`]; a property this
+/// reader does not know the
 /// layout of is skipped and recorded as [`Word2Defect::UnverifiedProperty`];
 /// translation stops at the first SPRM the group truncates, recorded as
 /// [`Defect::TruncatedSprm`].
@@ -494,10 +497,12 @@ pub(super) fn translate(
 ) {
     let mut offset = 0;
     while let Some(&op) = grpprl.get(offset) {
-        let (frame, target) = opcode(op).unwrap_or_else(|| {
+        // The framing of an undefined opcode is not known, so the group's
+        // remaining SPRMs cannot be found.
+        let Some((frame, target)) = opcode(op) else {
             report.record_word2_once(Word2Defect::UnknownSprm, op);
-            (Frame::Variable, Target::Skip)
-        });
+            return;
+        };
         let body = offset + 1;
         let (prefix, len) = match frame {
             Frame::Fixed(size) => (0, Some(size)),
@@ -572,7 +577,9 @@ fn tabs(operand: &[u8], location: u32, report: &mut Report, out: &mut Vec<u8>) {
 fn table_definition(operand: &[u8], location: u32, report: &mut Report, out: &mut Vec<u8>) {
     let cells = usize::from(operand.first().copied().unwrap_or(0));
     let descriptors = 1 + (cells + 1) * 2;
-    if operand.len() < descriptors || (operand.len() - descriptors) % 10 != 0 {
+    // A row may store fewer bytes of its last cell descriptors, as Word
+    // does; the stored part is cleared all the same.
+    if operand.len() < descriptors {
         report.record(Defect::TruncatedSprm, location);
         return;
     }

@@ -296,7 +296,9 @@ impl Defect {
 pub enum Word2Defect {
     /// A SPRM opcode Word for Windows 2.0 does not define. As in
     /// LibreOffice, it is read as a variable-length SPRM with a length byte
-    /// and skipped. The context is the opcode. Recorded once per opcode.
+    /// and skipped; in a Word for Macintosh group, whose undefined opcodes
+    /// have other framings, it ends the group. The context is the opcode.
+    /// Recorded once per opcode.
     UnknownSprm,
     /// A Word 2.0 property with no counterpart in the document model, such
     /// as a right-to-left property or the facing-columns flag. It is
