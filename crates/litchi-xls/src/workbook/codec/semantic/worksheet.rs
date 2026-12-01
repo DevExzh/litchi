@@ -620,14 +620,14 @@ impl<R: Read + Seek> Reader<R> {
                             message: "DV record exceeds the count declared by DVAL".to_string(),
                         });
                     }
-                    let (rule, unused_second_formula) =
+                    let (rule, unused) =
                         crate::data_validation::parse_dv_reporting(record.payload(), formula_context)?;
-                    if unused_second_formula {
-                        tolerance.record(
-                            WorksheetDefect::ValidationSecondFormula,
-                            u32::try_from(record_position).unwrap_or(u32::MAX),
-                            0,
-                        );
+                    let ordinal = u32::try_from(record_position).unwrap_or(u32::MAX);
+                    if unused.second {
+                        tolerance.record(WorksheetDefect::ValidationSecondFormula, ordinal, 0);
+                    }
+                    if unused.any_value {
+                        tolerance.record(WorksheetDefect::ValidationAnyValueFormula, ordinal, 0);
                     }
                     worksheet.add_data_validation(rule);
                     *remaining -= 1;

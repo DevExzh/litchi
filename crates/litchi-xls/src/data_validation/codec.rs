@@ -52,15 +52,23 @@ pub(crate) fn parse_dv(data: &[u8], formula_context: Option<&FormulaContext>) ->
     parse_dv_reporting(data, formula_context).map(|(rule, _)| rule)
 }
 
-/// Parse a `DV` payload, also returning whether it stored a second formula
-/// its validation type and operator do not use.
-///
-/// That formula is left out: Excel and LibreOffice compare against the
-/// first formula alone.
+/// Formulas a `DV` record stored that its validation type and operator do
+/// not use, and which the reader leaves out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct UnusedFormulas {
+    /// A second formula for a one-operand comparison, a list or a custom
+    /// rule; Excel and LibreOffice compare against the first alone.
+    pub(crate) second: bool,
+    /// Formulas of an any-value rule, which checks nothing.
+    pub(crate) any_value: bool,
+}
+
+/// Parse a `DV` payload, also returning the stored formulas its validation
+/// type and operator do not use.
 pub(crate) fn parse_dv_reporting(
     data: &[u8],
     formula_context: Option<&FormulaContext>,
-) -> Result<(Rule, bool)> {
+) -> Result<(Rule, UnusedFormulas)> {
     let mut cursor = Cursor::new(data);
     let options = cursor.u32()?;
     if options & 0xFF00_0000 != 0 {
@@ -122,15 +130,21 @@ pub(crate) fn parse_dv_reporting(
     let mut formula2 = cursor.formula()?;
     let needs_two = !matches!(kind, Kind::Any | Kind::List | Kind::Custom)
         && matches!(operator, Operator::Between | Operator::NotBetween);
-    let unused_second_formula =
-        !matches!(kind, Kind::Any) && !needs_two && formula1.is_some() && formula2.is_some();
-    if unused_second_formula {
+    let unused = UnusedFormulas {
+        second: !matches!(kind, Kind::Any)
+            && !needs_two
+            && formula1.is_some()
+            && formula2.is_some(),
+        any_value: matches!(kind, Kind::Any) && (formula1.is_some() || formula2.is_some()),
+    };
+    if unused.second {
+        formula2 = None;
+    }
+    if unused.any_value {
+        formula1 = None;
         formula2 = None;
     }
     match kind {
-        Kind::Any if formula1.is_some() || formula2.is_some() => {
-            return invalid("DV type Any must not contain formulas".to_string());
-        },
         Kind::Any => {},
         _ if needs_two && (formula1.is_none() || formula2.is_none()) => {
             return invalid("DV Between/NotBetween rule requires two formulas".to_string());
@@ -207,7 +221,7 @@ pub(crate) fn parse_dv_reporting(
         formula2,
         ranges,
     };
-    Ok((rule, unused_second_formula))
+    Ok((rule, unused))
 }
 
 fn invalid<T>(message: String) -> Result<T> {

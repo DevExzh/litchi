@@ -95,9 +95,11 @@ fn rejects_truncated_dv_fields_without_panicking() {
 
 #[test]
 fn enforces_formula_cardinality_and_range_limit() {
+    // An any-value rule's formulas are left out.
     let mut dv = valid_dv();
     dv[0] = 0;
-    assert!(parse_dv(&dv, None).is_err());
+    let rule = parse_dv(&dv, None).unwrap();
+    assert!(rule.formula1().is_none() && rule.formula2().is_none());
     let mut data = 3u32.to_le_bytes().to_vec();
     for _ in 0..4 {
         string(&mut data, "\0");
@@ -182,10 +184,18 @@ fn a_second_formula_the_operator_does_not_use_is_left_out() {
     // Whole number, less than or equal: one operand.
     dv[2] |= 7 << 4;
     let (rule, unused) = super::codec::parse_dv_reporting(&dv, None).unwrap();
-    assert!(unused);
+    assert!(unused.second && !unused.any_value);
     assert_eq!(rule.operator(), Operator::LessOrEqual);
     assert!(rule.formula1().is_some() && rule.formula2().is_none());
     // A Between rule uses both.
     let (rule, unused) = super::codec::parse_dv_reporting(&valid_dv(), None).unwrap();
-    assert!(!unused && rule.formula2().is_some());
+    assert_eq!(unused, super::codec::UnusedFormulas::default());
+    assert!(rule.formula2().is_some());
+    // An any-value rule uses neither.
+    let mut dv = valid_dv();
+    dv[0] &= !0x0f;
+    let (rule, unused) = super::codec::parse_dv_reporting(&dv, None).unwrap();
+    assert!(unused.any_value && !unused.second);
+    assert_eq!(rule.kind(), Kind::Any);
+    assert!(rule.formula1().is_none() && rule.formula2().is_none());
 }

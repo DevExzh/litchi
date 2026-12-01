@@ -1022,6 +1022,14 @@ pub enum WorksheetDefect {
     /// the record's byte offset in the Workbook stream; the observed value is
     /// zero.
     ValidationSecondFormula,
+    /// A `DV` record (MS-XLS 2.4.117) of the any-value type stored formulas,
+    /// which that type does not use.
+    ///
+    /// The formulas are left out, as the rule checks nothing; LibreOffice
+    /// reads the rule the same way. The record's bytes are kept. The ordinal
+    /// is the record's byte offset in the Workbook stream; the observed value
+    /// is zero.
+    ValidationAnyValueFormula,
 }
 
 impl WorksheetDefect {
@@ -1063,7 +1071,8 @@ impl WorksheetDefect {
             WorksheetDefect::FooterEmptyString => 0x0015,
             WorksheetDefect::HyperlinkTarget => HLINK_RECORD,
             WorksheetDefect::RowHeightFlag => ROW_RECORD,
-            WorksheetDefect::ValidationSecondFormula => 0x01BE,
+            WorksheetDefect::ValidationSecondFormula
+            | WorksheetDefect::ValidationAnyValueFormula => 0x01BE,
         }
     }
 
@@ -1145,6 +1154,9 @@ impl WorksheetDefect {
             },
             WorksheetDefect::ValidationSecondFormula => {
                 "DV stores a second formula its operator does not use"
+            },
+            WorksheetDefect::ValidationAnyValueFormula => {
+                "DV of the any-value type stores formulas"
             },
         }
     }
