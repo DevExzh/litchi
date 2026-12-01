@@ -124,6 +124,8 @@ struct Segments {
 enum Slot<'a> {
     Source(usize),
     New(&'a str),
+    /// A source paragraph whose alignment is set to the given value.
+    Realigned(usize, crate::Alignment),
 }
 
 /// Publishes one paragraph insertion, removal, move or swap on a producer
@@ -461,6 +463,132 @@ pub(super) fn paragraph_hides_text(
     })
 }
 
+/// Publishes one paragraph's alignment on a producer source by setting the
+/// alignment control of its own segment.
+///
+/// The alignment controls (`\ql`, `\qc`, `\qr`, `\qj`) after the segment's
+/// last root-level `\pard` are replaced, or one is written right after that
+/// `\pard` (or at the segment start). Every byte outside the segment is
+/// copied verbatim; the candidate must read back with only that paragraph's
+/// alignment changed.
+pub(super) fn commit_alignment(
+    source: Package,
+    position: usize,
+    alignment: crate::Alignment,
+) -> Result<Package, Error> {
+    super::ensure_changed_publication_allowed(&source)?;
+    let source_bytes = source.source_bytes().ok_or(Error::unsupported_operation(
+        "snapshot has no exact RTF source",
+    ))?;
+    if crate::compressed::is_compressed_rtf(source_bytes) {
+        return Err(Error::unsupported_source(
+            "producer paragraph splicing refuses compressed RTF",
+        ));
+    }
+    let view;
+    let input = match std::str::from_utf8(source_bytes) {
+        Ok(input) => input,
+        Err(_) => {
+            view = source_bytes
+                .iter()
+                .map(|byte| {
+                    if byte.is_ascii() {
+                        char::from(*byte)
+                    } else {
+                        '?'
+                    }
+                })
+                .collect::<String>();
+            view.as_str()
+        },
+    };
+    let cut = segments_with(&source, input, true)?;
+    if cut.ranges.len() != source.paragraph_count()
+        && cut.paragraph_blocks.get(position) != Some(&position)
+    {
+        return Err(Error::unsupported_source(
+            "the body's paragraphs are not delimited by root-level \\par controls",
+        ));
+    }
+    let range = cut
+        .ranges
+        .get(position)
+        .cloned()
+        .ok_or(Error::Internal("paragraph segment is missing"))?;
+    let arena = Bump::new();
+    let mut lexer = Lexer::new_with_limits(input, &arena, source.limits())
+        .for_document(source.options().leniency_value());
+    let (tokens, spans) = lexer.tokenize_with_spans()?;
+    let mut depth = 0_isize;
+    let mut controls: Vec<Range<usize>> = Vec::new();
+    let mut after_pard = range.start;
+    for (token, span) in tokens.iter().zip(&spans) {
+        if span.start < range.start {
+            continue;
+        }
+        if span.end > range.end {
+            break;
+        }
+        match token {
+            Token::OpenBrace => depth += 1,
+            Token::CloseBrace => depth -= 1,
+            Token::Control(ControlWord::Pard) if depth <= 0 => {
+                after_pard = span.end;
+                controls.clear();
+            },
+            Token::Control(
+                ControlWord::LeftAlign
+                | ControlWord::Center
+                | ControlWord::RightAlign
+                | ControlWord::Justify,
+            ) if depth <= 0 => controls.push(span.clone()),
+            _ => {},
+        }
+    }
+    let control: &[u8] = match alignment {
+        crate::Alignment::Left => br"\ql",
+        crate::Alignment::Center => br"\qc",
+        crate::Alignment::Right => br"\qr",
+        crate::Alignment::Justify => br"\qj",
+    };
+    let mut output = Vec::with_capacity(source_bytes.len().saturating_add(4));
+    if controls.is_empty() {
+        output.extend_from_slice(source_bytes.get(..after_pard).unwrap_or_default());
+        output.extend_from_slice(control);
+        output.push(b' ');
+        output.extend_from_slice(source_bytes.get(after_pard..).unwrap_or_default());
+    } else {
+        let mut cursor = 0usize;
+        for span in &controls {
+            output.extend_from_slice(source_bytes.get(cursor..span.start).unwrap_or_default());
+            output.extend_from_slice(control);
+            if source_bytes
+                .get(span.clone())
+                .is_some_and(|raw| raw.ends_with(b" "))
+            {
+                output.push(b' ');
+            }
+            cursor = span.end;
+        }
+        output.extend_from_slice(source_bytes.get(cursor..).unwrap_or_default());
+    }
+    let snapshot =
+        Package::from_bytes_with_options(&output, source.options()).map_err(|_error| {
+            Error::unsupported_source("the realigned paragraph segment does not parse as RTF")
+        })?;
+    let order: Vec<Slot<'_>> = (0..source.paragraph_count())
+        .map(|index| {
+            if index == position {
+                Slot::Realigned(index, alignment)
+            } else {
+                Slot::Source(index)
+            }
+        })
+        .collect();
+    verify(&source, &snapshot, &order, None)?;
+    Ok(snapshot)
+}
+
 /// Most `\sbasedonN` links followed when resolving whether a style hides
 /// text.
 const MAX_STYLE_INHERITANCE: usize = 32;
@@ -508,7 +636,7 @@ fn check_replaced_paragraph(candidate: &Package, position: usize, text: &str) ->
 }
 
 /// The body paragraph whose whole text `span` covers.
-fn paragraph_at(source: &Package, span: super::TextSpan) -> Result<usize, Error> {
+pub(super) fn paragraph_at(source: &Package, span: super::TextSpan) -> Result<usize, Error> {
     let mut start = 0usize;
     for (position, paragraph) in source.body().paragraphs().enumerate() {
         let end = start.saturating_add(paragraph.len());
@@ -1606,7 +1734,7 @@ fn verify(
                 }
                 continue;
             },
-            Slot::Source(index) => index,
+            Slot::Source(index) | Slot::Realigned(index, _) => index,
         };
         let expected = expected.get(*index).ok_or(Error::unsupported_source(
             "paragraph order is outside the source",
@@ -1616,7 +1744,11 @@ fn verify(
                 "a spliced paragraph does not read back with its text",
             ));
         }
-        if observed.format().raw() != expected.format().raw() {
+        let mut expected_format = *expected.format().raw();
+        if let Slot::Realigned(_, alignment) = slot {
+            expected_format.alignment = *alignment;
+        }
+        if *observed.format().raw() != expected_format {
             return Err(Error::unsupported_source(
                 "a paragraph inherits paragraph properties from its neighbours and would change",
             ));
