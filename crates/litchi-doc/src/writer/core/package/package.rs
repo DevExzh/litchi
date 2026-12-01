@@ -77,10 +77,10 @@ impl Builder {
             return Err(WriteError::EncryptedMetadata);
         }
         // A container failure stays an OLE error; a stream that would not
-        // read back as written is refused as data this writer cannot store.
+        // read back as written keeps its typed property-set refusal.
         self.properties.to_streams().map_err(|error| match error {
             litchi_ole_common::Error::Cfb(error) => WriteError::Ole(error),
-            error => WriteError::InvalidData(error.to_string()),
+            error => WriteError::Properties(error),
         })
     }
 

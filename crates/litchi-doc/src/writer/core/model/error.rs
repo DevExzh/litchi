@@ -30,6 +30,12 @@ pub enum WriteError {
     /// it refuses rather than store them in plaintext beside the encrypted
     /// document.
     EncryptedMetadata,
+    /// The document properties cannot be serialized into the OLE property-set
+    /// streams. A property set that would not read back as written, or one
+    /// read from a stream with content-changing repairs, is the typed
+    /// refusal [`litchi_ole_common::Error::Refused`] with
+    /// [`litchi_core::edit::RefusalKind::UnsupportedContent`].
+    Properties(litchi_ole_common::Error),
 }
 
 impl From<std::io::Error> for WriteError {
@@ -72,6 +78,7 @@ impl std::fmt::Display for WriteError {
             WriteError::EncryptedMetadata => f.write_str(
                 "DOC document properties cannot be written with CryptoAPI RC4 encryption",
             ),
+            WriteError::Properties(e) => write!(f, "DOC document properties error: {e}"),
         }
     }
 }
@@ -86,6 +93,7 @@ impl std::error::Error for WriteError {
             Self::PrcDataLimit { .. } => None,
             Self::Metadata(error) => Some(error),
             Self::EncryptedMetadata => None,
+            Self::Properties(error) => Some(error),
         }
     }
 }

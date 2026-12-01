@@ -409,3 +409,122 @@ fn an_empty_xls_defined_name_converts_under_a_generated_name() {
     );
     assert!(output.names.iter().all(|(name, _, _)| !name.is_empty()));
 }
+
+/// A formula that refers to a user name stored empty refers, in the XLSX
+/// output, to the generated name the empty one converts under.
+#[test]
+fn a_formula_naming_an_empty_xls_defined_name_refers_to_the_generated_name() {
+    use litchi_xls::writer::book::{Book, Cell, DefinedName, Formula, NameScope, Sheet, Value};
+    let mut sheet = Sheet::new("Data");
+    sheet.cells = vec![
+        Cell {
+            row: 0,
+            column: 0,
+            xf: 0,
+            value: Value::Number(3.0),
+            formula: None,
+        },
+        Cell {
+            row: 0,
+            column: 1,
+            xf: 0,
+            value: Value::Number(6.0),
+            formula: Some(Box::new(Formula::parse("Q*2").unwrap())),
+        },
+    ];
+    let workbook = Book {
+        sheets: vec![sheet],
+        names: vec![DefinedName {
+            name: "Q".to_owned(),
+            builtin: None,
+            scope: NameScope::Workbook,
+            hidden: false,
+            function: false,
+            formula: Some(Formula::parse("Data!$A$1").unwrap().expr),
+        }],
+        ..Book::default()
+    };
+    let written = litchi_xls::writer::book::write(&workbook)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let xls = with_empty_first_name(&written);
+    let converted = convert(&xls, FileFormat::Xlsx, &Options::new()).unwrap();
+    let output = book(&converted.output, FileFormat::Xlsx);
+    assert!(
+        output
+            .names
+            .iter()
+            .any(|(name, _, _)| name == "_EmptyName1"),
+        "{:?}",
+        output.names
+    );
+    // The snapshot normalizes formula text to upper case.
+    let formula = output.sheets[0].cells[&(0, 1)].formula.as_deref();
+    assert_eq!(
+        formula,
+        Some("_EMPTYNAME1*2"),
+        "{:?}",
+        output.sheets[0].cells
+    );
+}
+
+/// `bytes` with the one-character name of its first `Lbl` record
+/// ([MS-XLS] 2.4.150) stored empty, as Excel 97 files hold it: `cch` 0 and
+/// the character removed, with the stream positions after it
+/// (`BoundSheet8.lbPlyPos`, `Index`, `ExtSST`) moved back by one byte.
+fn with_empty_first_name(bytes: &[u8]) -> Vec<u8> {
+    let mut ole = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(bytes),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    let stream = ole.open_stream(&["Workbook"]).unwrap();
+    let mut records = Vec::new();
+    let mut offset = 0;
+    while offset < stream.len() {
+        let kind = u16::from_le_bytes([stream[offset], stream[offset + 1]]);
+        let len = usize::from(u16::from_le_bytes([stream[offset + 2], stream[offset + 3]]));
+        records.push((offset, kind, stream[offset + 4..offset + 4 + len].to_vec()));
+        offset += 4 + len;
+    }
+    let (at, _, name) = records
+        .iter_mut()
+        .find(|(_, kind, _)| *kind == 0x0018)
+        .unwrap();
+    let at = *at;
+    assert_eq!((name[3], name[14], name[15]), (1, 0, b'Q'));
+    name[3] = 0;
+    name.remove(15);
+    let moved = |position: u32| {
+        if usize::try_from(position).unwrap() > at {
+            position - 1
+        } else {
+            position
+        }
+    };
+    let mut patched = Vec::new();
+    for (_, kind, mut body) in records {
+        let positions = match kind {
+            0x0085 => vec![0],
+            0x020B => (12..body.len()).step_by(4).collect(),
+            0x00FF => (2..body.len()).step_by(8).collect(),
+            _ => Vec::new(),
+        };
+        for index in positions {
+            let value = u32::from_le_bytes(body[index..index + 4].try_into().unwrap());
+            if value != 0 {
+                body[index..index + 4].copy_from_slice(&moved(value).to_le_bytes());
+            }
+        }
+        patched.extend_from_slice(&kind.to_le_bytes());
+        patched.extend_from_slice(&u16::try_from(body.len()).unwrap().to_le_bytes());
+        patched.extend_from_slice(&body);
+    }
+    let mut writer = litchi_cfb::writer::OleWriter::new();
+    writer.create_stream(&["Workbook"], &patched).unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    output.into_inner()
+}
