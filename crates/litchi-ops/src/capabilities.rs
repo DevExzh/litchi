@@ -171,10 +171,14 @@ pub struct Capabilities {
     coverage: Coverage,
     ordinary_output_protected: bool,
     /// For a file report, why the opened document refuses edits although its
-    /// format is editable: a Word 6.0/95 `.doc` or an Excel 4.0 or Excel
-    /// 5.0/95 `.xls` is read-only (a save publishes its untouched source).
-    /// The refusal names the conversion its format offers.
+    /// format is editable: a Word for Windows 2.0 or Word 6.0/95 `.doc` or
+    /// an Excel 4.0 or Excel 5.0/95 `.xls` is read-only (a save publishes its
+    /// untouched source). The refusal names the conversion its format offers.
     read_only: Option<Refusal>,
+    /// For a file report, whether the file is a Word-family file stored
+    /// without a compound file: it has no package structure to read, write,
+    /// dump or validate.
+    flat_file: bool,
 }
 
 /// How far the unified read surface covers a format in this build.
@@ -509,6 +513,14 @@ const POWERPOINT_95: Refusal = Refusal {
     reason: "a PowerPoint 95 presentation is read-only: its text, Markdown, metadata, presentation view and text view are read, and an unedited save writes its exact bytes",
 };
 
+/// The refusal of the package-structure verbs, and of the issues view built
+/// on validation, for a Word-family file stored without a compound file.
+const FLAT_FILE: Refusal = Refusal {
+    code: Code::UnsupportedCapability,
+    follow_up: "File::export or File::convert_to(FileFormat::Docx)",
+    reason: "a Word-family file stored without a compound file is read-only and has no package structure",
+};
+
 /// The refusal of every edit verb.
 const EDITS: Refusal = Refusal {
     code: Code::UnsupportedCapability,
@@ -586,6 +598,7 @@ impl Capabilities {
             coverage: coverage(Some(format)),
             ordinary_output_protected: false,
             read_only: None,
+            flat_file: false,
         }
     }
 
@@ -648,6 +661,7 @@ impl Capabilities {
                 protected
             },
             read_only: read_only(file),
+            flat_file: flat_file(file),
         }
     }
 
@@ -1237,6 +1251,14 @@ impl Capabilities {
             follow_up: "follow-up: an iWork package validator from the iWork owners",
             reason: "iWork packages are validated by their owners on open; no report-producing validator exists",
         };
+        if self.flat_file
+            && matches!(
+                verb,
+                Verb::Dump | Verb::Raw | Verb::AddPart | Verb::RawSet | Verb::Validate
+            )
+        {
+            return Some(FLAT_FILE.support());
+        }
         let format = self.format?;
         let ooxml = matches!(
             format,
@@ -1281,6 +1303,11 @@ impl Capabilities {
         }
         if let Some(refusal) = self.read_refusal() {
             return refusal.support();
+        }
+        // The issues view reports validation findings, and validation is
+        // refused for a flat file.
+        if self.flat_file && mode == Mode::Issues {
+            return FLAT_FILE.support();
         }
         match self.adapter().and_then(|adapter| view_gap(adapter, mode)) {
             Some(gap) => Support::from_gap(gap),
@@ -1469,8 +1496,12 @@ fn read_only(file: &File) -> Option<Refusal> {
             refusal(
                 "File::export or File::convert_to(FileFormat::Docx)",
                 match version {
+                    litchi_doc::word6::Version::Word2 => {
+                        "Word for Windows 2.0 documents are read-only"
+                    },
                     litchi_doc::word6::Version::Word6 => "Word 6.0 documents are read-only",
-                    _ => "Word 95 documents are read-only",
+                    litchi_doc::word6::Version::Word95 => "Word 95 documents are read-only",
+                    _ => "documents of this Word release are read-only",
                 },
             )
         }),
@@ -1488,6 +1519,16 @@ fn read_only(file: &File) -> Option<Refusal> {
         }),
         File::Signed(signed) => read_only(signed.file()),
         _ => None,
+    }
+}
+
+/// Whether `file` is a Word-family file stored without a compound file.
+fn flat_file(file: &File) -> bool {
+    match file {
+        #[cfg(feature = "doc")]
+        File::Doc(handle) => handle.is_flat_file(),
+        File::Signed(signed) => flat_file(signed.file()),
+        _ => false,
     }
 }
 

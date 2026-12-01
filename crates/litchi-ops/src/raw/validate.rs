@@ -199,6 +199,11 @@ pub(super) fn validate(file: &File) -> Result<Validation> {
         },
         #[cfg(feature = "doc")]
         FileFormat::Doc => {
+            // The validator checks the compound-file structure, which a
+            // flat file does not have.
+            if let Some(refusal) = crate::format::doc::flat_file_refusal(file, "validating") {
+                return Err(refusal);
+            }
             let bytes = file.to_bytes()?;
             litchi_cfb::validate_source(
                 Arc::new(litchi_core::OwnedSource::new(bytes)),

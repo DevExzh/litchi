@@ -722,6 +722,12 @@ pub(crate) fn is_xml(name: &str, content_type: &str) -> bool {
 
 /// `unsupported_capability` for a format without package parts.
 pub(crate) fn no_parts(file: &File) -> OpsError {
+    #[cfg(feature = "doc")]
+    if let Some(refusal) =
+        crate::format::doc::flat_file_refusal(file, "reading the package parts of")
+    {
+        return refusal;
+    }
     #[cfg(feature = "ppt")]
     if let Some(refusal) =
         crate::format::ppt::powerpoint95_refusal(file, "reading the package parts of")
@@ -746,6 +752,10 @@ pub(crate) fn no_parts(file: &File) -> OpsError {
     allow(dead_code, reason = "used by the non-OOXML dispatch arms")
 )]
 pub(crate) fn no_raw_write(file: &File, operation: &str) -> OpsError {
+    #[cfg(feature = "doc")]
+    if let Some(refusal) = crate::format::doc::flat_file_refusal(file, operation) {
+        return refusal;
+    }
     #[cfg(feature = "ppt")]
     if let Some(refusal) = crate::format::ppt::powerpoint95_refusal(file, operation) {
         return refusal;

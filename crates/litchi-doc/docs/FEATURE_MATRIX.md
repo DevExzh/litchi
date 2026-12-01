@@ -32,7 +32,8 @@
 | Word 97+ FIB and versioned FibRgFcLcb tables | ✅ | ✅ | ✅ |
 | Versioned document properties (DopBase through Dop2013) | ✅ | ✅ | ✅ |
 | Word 6.0 and Word 95 documents | 🟡 | 🟡 | ❌ |
-| Word for Windows 1.x/2.x and Word for DOS binary profiles | ❌ | ❌ | ❌ |
+| Word for Windows 2.0 documents | 🟡 | 🟡 | ❌ |
+| Word for Windows 1.x and Word for DOS binary profiles | ❌ | ❌ | ❌ |
 | WordDocument, table, Data, and story ranges | ✅ | ✅ | ✅ |
 | Custom XML data storage | ✅ | ✅ | ✅ |
 | Summary and document-summary property streams | ✅ | ✅ | ✅ |
