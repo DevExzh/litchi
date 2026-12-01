@@ -156,10 +156,11 @@ mod tests {
         let inner = GroupSpace::of_group([10, 10, 50, 50], [0, 0, 500, 500]);
         let member = inner.then(outer);
         // (100, 100) in the inner space is (20, 20) in the outer child space,
-        // which is (1040, 1040) on the slide.
+        // which is (1040, 1040) on the slide; a 100-unit side scales by 0.1
+        // and then by 2.
         assert_eq!(
             member.map_box([100, 100, 100, 100]),
-            [1040.0, 1040.0, 40.0, 40.0]
+            [1040.0, 1040.0, 20.0, 20.0]
         );
     }
 }
