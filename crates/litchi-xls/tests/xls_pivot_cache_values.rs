@@ -231,8 +231,9 @@ fn malformed_typed_records_are_rejected_and_invalid_add_is_atomic() {
 
 /// An ODBC cache's SQL type reads as stored, and so does a field with
 /// `fAllAtoms` set and no stored items, as Excel writes calculated fields
-/// ([MS-XLS] 2.4.283). A field that stores items without `fAllAtoms` breaks
-/// the rule that `catm` is then zero and is refused.
+/// ([MS-XLS] 2.4.283), and a grouping field that stores only group items
+/// without it. A field that stores SRCSXOPER items without `fAllAtoms`
+/// breaks the rule that `catm` is then zero and is refused.
 #[test]
 fn a_cache_field_reads_its_sql_type_and_its_stored_items() {
     let bytes = write_typed_workbook(1);
@@ -272,6 +273,42 @@ fn a_cache_field_reads_its_sql_type_and_its_stored_items() {
     assert_eq!(cache.fields()[0].items().len(), 5);
     assert!(cache.fields()[1].items().is_empty());
 
+    // A discrete grouping field after the standard one stores its group
+    // items (`csxoper`) and no SRCSXOPER items: `catm` is zero, so the
+    // `fAllAtoms` rule does not apply and the field reads without the flag.
+    let mut parsed = records(&original);
+    parsed[0].1[12..14].copy_from_slice(&(total + 1).to_le_bytes());
+    let first_item = parsed.iter().position(|(kind, _)| *kind == 0x01BB).unwrap() + 1;
+    let group_item = parsed[first_item].clone();
+    let rows = parsed
+        .iter()
+        .position(|(kind, _)| matches!(*kind, 0x00C8 | 0x000A))
+        .unwrap();
+    let mut grouping = 0u16.to_le_bytes().to_vec();
+    // ifdbParent, ifdbBase, citmUnq, csxoper = 2, cisxoper = 5, catm = 0.
+    grouping.extend_from_slice(&[0, 0, 0, 0, 0, 0, 2, 0, 5, 0, 0, 0]);
+    grouping.extend_from_slice(&[5, 0, 0]);
+    grouping.extend_from_slice(b"Group");
+    let mut item_to_group = Vec::new();
+    for group in [0u16, 0, 1, 1, 1] {
+        item_to_group.extend_from_slice(&group.to_le_bytes());
+    }
+    parsed.insert(rows, (0x00D9, item_to_group));
+    parsed.insert(rows, group_item.clone());
+    parsed.insert(rows, group_item);
+    parsed.insert(rows, (0x01BB, vec![0, 0]));
+    parsed.insert(rows, (0x00C7, grouping));
+    let mut with_grouping = Vec::new();
+    for (kind, body) in &parsed {
+        with_grouping.extend_from_slice(&kind.to_le_bytes());
+        with_grouping.extend_from_slice(&u16::try_from(body.len()).unwrap().to_le_bytes());
+        with_grouping.extend_from_slice(body);
+    }
+    let cache = litchi_xls::pivot_table::parse_pivot_cache_stream(&with_grouping).unwrap();
+    assert_eq!(cache.fields().len(), 2);
+    assert!(cache.fields()[1].items().is_empty());
+    assert!(cache.fields()[1].grouping().is_some());
+
     let mut flagless = original;
     let field = flagless
         .windows(4)
@@ -279,4 +316,45 @@ fn a_cache_field_reads_its_sql_type_and_its_stored_items() {
         .unwrap();
     flagless[field + 4] &= !1;
     assert!(litchi_xls::pivot_table::parse_pivot_cache_stream(&flagless).is_err());
+}
+
+/// A workbook whose PivotCache stores items without `fAllAtoms` opens with
+/// the cache and its PivotTables left out and the refusal recorded, so
+/// nothing is dropped silently.
+#[test]
+fn a_cache_with_items_but_no_all_atoms_is_left_out_and_recorded() {
+    let mut bytes = write_typed_workbook(1);
+    let original = cache_stream(&bytes, 1);
+    let parsed = records(&original);
+    let (_, field) = parsed
+        .iter()
+        .find(|(kind, _)| *kind == 0x00C7)
+        .expect("the cache has a field");
+    assert_ne!(field[0] & 1, 0, "the written field sets fAllAtoms");
+    let mut needle = 0x00C7u16.to_le_bytes().to_vec();
+    needle.extend_from_slice(&u16::try_from(field.len()).unwrap().to_le_bytes());
+    needle.extend_from_slice(field);
+    let at = bytes
+        .windows(needle.len())
+        .position(|window| window == needle.as_slice())
+        .expect("the field record is stored contiguously");
+    assert_eq!(
+        bytes
+            .windows(needle.len())
+            .filter(|window| *window == needle.as_slice())
+            .count(),
+        1
+    );
+    bytes[at + 4] &= !1;
+
+    let package = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let workbook = package.workbook();
+    assert_eq!(
+        workbook
+            .tolerance_report()
+            .unwrap()
+            .count(litchi_xls::WorkbookDefect::PivotCacheUnreadable),
+        1
+    );
+    assert!(workbook.reader_ref().unwrap().pivot_caches().is_empty());
 }

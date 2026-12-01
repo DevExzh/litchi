@@ -365,12 +365,14 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
             items.push(parse_cache_item(*kind, body)?);
             position += 1;
         }
-        // [MS-XLS] 2.4.283: `fAllAtoms` (flag bit 0) set on a field that
-        // stores no items, as Excel writes calculated fields, reads as
-        // stored: the field has no items. A field that stores items without
-        // `fAllAtoms` breaks "If fAllAtoms is 0, then [catm] MUST be equal
-        // to 0x0000" and stays invalid.
-        if flags & 1 == 0 && !(items.is_empty() && group_items.is_empty()) {
+        // [MS-XLS] 2.4.283: "If fAllAtoms is 0, then [catm] MUST be equal
+        // to 0x0000". `catm` counts the SRCSXOPER items stored above, so a
+        // field that stores them without `fAllAtoms` (flag bit 0) is
+        // invalid. `fAllAtoms` set on a field that stores none, as Excel
+        // writes calculated fields, reads as stored. The rule does not
+        // cover the GRPSXOPER group items `csxoper` counts, which a
+        // grouping field stores either way.
+        if flags & 1 == 0 && !items.is_empty() {
             return Err(cache_invalid(
                 0x00C7,
                 "SXFDB stores cache items without fAllAtoms",
