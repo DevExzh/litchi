@@ -999,3 +999,38 @@ fn inserted_runs_are_covered_by_their_paragraphs_papx() {
         assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0));
     }
 }
+
+/// A revision mark whose author index `SttbfRMark` does not hold reads with
+/// an empty author, and the open records the index once.
+#[test]
+fn a_revision_author_index_past_sttbf_rmark_reads_with_an_empty_author() {
+    // SttbfRMark with only its leading "Unknown" author.
+    let mut sttbf = Vec::new();
+    sttbf.extend_from_slice(&0xFFFFu16.to_le_bytes());
+    sttbf.extend_from_slice(&1u16.to_le_bytes());
+    sttbf.extend_from_slice(&0u16.to_le_bytes());
+    sttbf.extend_from_slice(&7u16.to_le_bytes());
+    sttbf.extend("Unknown".encode_utf16().flat_map(u16::to_le_bytes));
+    let document = reopened_document(base_doc_with_table(51, &sttbf));
+    let paragraphs = document.paragraphs().unwrap();
+    let deleted = paragraphs
+        .iter()
+        .flat_map(|paragraph| paragraph.runs().unwrap())
+        .find_map(|run| run.deletion_revision().cloned())
+        .expect("the deleted run keeps its revision mark");
+    assert_eq!(deleted.author, "");
+    assert_eq!(deleted.author_index, 1);
+    let recorded = document
+        .tolerance_report()
+        .defects()
+        .iter()
+        .filter(|defect| {
+            defect.defect
+                == crate::leniency::Defect::AuxiliaryTable(
+                    crate::leniency::AuxiliaryTableDefect::RevisionMarkAuthorResolution,
+                )
+        })
+        .map(|defect| defect.context)
+        .collect::<Vec<_>>();
+    assert_eq!(recorded, [1]);
+}

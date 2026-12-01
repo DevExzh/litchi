@@ -220,11 +220,7 @@ impl Paragraph {
                 .properties
                 .formatting_revision_author_index
                 .unwrap_or(0);
-            let author = authors.get(author_index).ok_or_else(|| {
-                crate::package::Error::Corrupted(
-                    "paragraph revision author index exceeds SttbfRMark".to_string(),
-                )
-            })?;
+            let author = authors.get(author_index).unwrap_or_default();
             self.formatting_revision = Some(RevisionMark {
                 kind: RevisionKind::Formatting,
                 author_index,
@@ -241,11 +237,7 @@ impl Paragraph {
             });
         }
         if let Some(revision) = &self.properties.numbering_revision {
-            let author = authors.get(revision.author_index).ok_or_else(|| {
-                crate::package::Error::Corrupted(
-                    "numbering revision author index exceeds SttbfRMark".to_string(),
-                )
-            })?;
+            let author = authors.get(revision.author_index).unwrap_or_default();
             self.numbering_revision = Some(NumberingRevisionMark {
                 was_numbered: revision.was_numbered,
                 author_index: revision.author_index,
@@ -262,11 +254,7 @@ impl Paragraph {
                 .properties
                 .table_formatting_revision_author_index
                 .unwrap_or(0);
-            let author = authors.get(author_index).ok_or_else(|| {
-                crate::package::Error::Corrupted(
-                    "table-row revision author index exceeds SttbfRMark".to_string(),
-                )
-            })?;
+            let author = authors.get(author_index).unwrap_or_default();
             self.table_formatting_revision = Some(RevisionMark {
                 kind: RevisionKind::Formatting,
                 author_index,
@@ -599,11 +587,7 @@ impl Run {
         if let Some(revision) = &self.properties.display_field_revision
             && revision.active
         {
-            let author = authors.get(revision.author_index).ok_or_else(|| {
-                crate::package::Error::Corrupted(
-                    "display-field revision author index exceeds SttbfRMark".to_string(),
-                )
-            })?;
+            let author = authors.get(revision.author_index).unwrap_or_default();
             self.display_field_revision = Some(DisplayFieldRevisionMark {
                 author_index: revision.author_index,
                 author: author.to_string(),
@@ -622,9 +606,7 @@ impl Run {
         revision_save_id: Option<u32>,
         authors: &RevisionAuthorTable,
     ) -> Result<RevisionMark> {
-        let author = authors.get(author_index).ok_or_else(|| {
-            crate::package::Error::Corrupted("revision author index exceeds SttbfRMark".to_string())
-        })?;
+        let author = authors.get(author_index).unwrap_or_default();
         Ok(RevisionMark {
             kind,
             author_index,

@@ -469,6 +469,12 @@ impl Document {
         if let Some(table) = &pap_bin_table {
             tolerance.append(table.tolerance_report());
         }
+        record_unresolved_revision_authors(
+            &revision_authors,
+            chp_bin_table.as_ref(),
+            pap_bin_table.as_ref(),
+            &mut tolerance,
+        );
         if let Ok(Some(glossary)) = &attached_glossary {
             glossary.append_tolerance_to(&mut tolerance);
         }
@@ -679,6 +685,57 @@ impl Document {
 /// The stream-level resource limits were already enforced before the table
 /// stream was read, so dropping the table here never bypasses a size cap; it
 /// only skips interpreting bytes the document can live without.
+/// Record, once per index, each revision-mark author index the direct CHPX
+/// and PAPX properties name that `SttbfRMark` does not hold. Paragraphs read
+/// such a mark with an empty author.
+fn record_unresolved_revision_authors(
+    authors: &RevisionAuthorTable,
+    characters: Option<&ChpBinTable>,
+    paragraphs: Option<&PapBinTable>,
+    tolerance: &mut ToleranceReport,
+) {
+    let mut indexes = Vec::new();
+    for run in characters.map(ChpBinTable::runs).unwrap_or_default() {
+        let properties = &run.properties;
+        if properties.is_revision_inserted == Some(true) {
+            indexes.push(properties.revision_author_index.unwrap_or(0));
+        }
+        if properties.is_revision_deleted == Some(true) {
+            indexes.push(properties.deletion_author_index.unwrap_or(0));
+        }
+        if properties.has_formatting_revision == Some(true) {
+            indexes.push(properties.formatting_revision_author_index.unwrap_or(0));
+        }
+        if let Some(revision) = &properties.display_field_revision
+            && revision.active
+        {
+            indexes.push(revision.author_index);
+        }
+    }
+    for run in paragraphs.map(PapBinTable::runs).unwrap_or_default() {
+        let properties = &run.properties;
+        if properties.has_formatting_revision == Some(true) {
+            indexes.push(properties.formatting_revision_author_index.unwrap_or(0));
+        }
+        if let Some(revision) = &properties.numbering_revision {
+            indexes.push(revision.author_index);
+        }
+        if properties.has_table_formatting_revision == Some(true) {
+            indexes.push(
+                properties
+                    .table_formatting_revision_author_index
+                    .unwrap_or(0),
+            );
+        }
+    }
+    indexes.retain(|index| authors.get(*index).is_none());
+    indexes.sort_unstable();
+    indexes.dedup();
+    for index in indexes {
+        tolerance.record(AuxiliaryTableDefect::RevisionMarkAuthorResolution, index);
+    }
+}
+
 fn auxiliary_or_absent<T>(
     result: Result<Option<T>>,
     defect: AuxiliaryTableDefect,

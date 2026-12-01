@@ -226,7 +226,8 @@ impl StshifDefect {
 /// [`ToleratedDefect::context`] is the table's FIB `rgFcLcb` pointer index
 /// (for multi-table groups, the index of the group's primary table), except
 /// for [`Self::RevisionAuthorResolution`], whose context is the index of the
-/// style whose author could not be resolved.
+/// style whose author could not be resolved, and
+/// [`Self::RevisionMarkAuthorResolution`], whose context is the author index.
 ///
 /// Tables whose bytes feed structural framing — the FIB itself, the piece
 /// table/CLX, encryption material, and stylesheet framing — are not here:
@@ -308,6 +309,14 @@ pub enum AuxiliaryTableDefect {
     /// The style keeps its numeric author index and its author name is left
     /// unresolved.
     RevisionAuthorResolution,
+    /// A text, paragraph, numbering, table-row or display-field revision mark
+    /// named an author index outside `SttbfRMark`. The mark keeps its numeric
+    /// author index and its author name is left empty; no author is invented.
+    ///
+    /// LibreOffice reads such a mark as made by its default author
+    /// (`SwWW8ImplReader::Read_CRevisionMark` maps an index it did not load to
+    /// author 0). The recorded context is the author index.
+    RevisionMarkAuthorResolution,
     /// The saved selection (`Selsf`, FIB index 30) is not a valid selection
     /// of the main story: its fields break MS-DOC 2.9.244, a CP lies past the
     /// main story, or the record cannot be located (`lcbWss` is shorter than
@@ -400,6 +409,9 @@ impl AuxiliaryTableDefect {
             Self::RevisionAuthorResolution => {
                 "left the revision author unresolved; the style keeps its numeric author index"
             },
+            Self::RevisionMarkAuthorResolution => {
+                "left the revision author empty; the mark keeps its numeric author index"
+            },
             Self::SavedSelection => {
                 "ignored the invalid saved selection; an edit that moves text resets it to the document start"
             },
@@ -433,7 +445,9 @@ impl AuxiliaryTableDefect {
             Self::OleControls => 85,
             Self::MailMerge => 44,
             Self::Subdocuments => 54,
-            Self::RevisionAuthors | Self::RevisionAuthorResolution => 51,
+            Self::RevisionAuthors
+            | Self::RevisionAuthorResolution
+            | Self::RevisionMarkAuthorResolution => 51,
             Self::AssociatedStrings => 32,
             Self::ListNames => 91,
             Self::ListTemplates => 96,
