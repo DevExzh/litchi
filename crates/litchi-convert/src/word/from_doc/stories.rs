@@ -661,27 +661,12 @@ impl Reader<'_, '_, '_> {
             .filter(|anchor| anchor.cp == anchor_cp)
             .cloned()
             .collect();
-        if pictures.is_empty() {
-            // A text box shape carries its text from the textbox story; the
-            // model holds it as a text box at the anchor. Other drawings
-            // are reported.
-            let header = matches!(context, Context::HeaderFooter { .. });
-            let mut other_drawing = false;
-            for anchor in &anchors {
-                let key = (header, anchor.spa.shape_id);
-                match self.text_boxes.get(&key) {
-                    Some(text) => {
-                        inlines.push(Inline::TextBox {
-                            text: text_box_text(text),
-                            floating: Some(floating(&anchor.spa)),
-                            props: props.clone(),
-                        });
-                        self.written_text_boxes.insert(key);
-                    },
-                    None => other_drawing = true,
-                }
-            }
-            if other_drawing {
+        // A text box carries its text from the textbox story; the model holds
+        // it as a text box at the anchor, after the anchor's pictures.
+        let header = matches!(context, Context::HeaderFooter { .. });
+        let text_boxes = self.document.text_boxes_at(cp).unwrap_or_default();
+        if pictures.is_empty() && text_boxes.is_empty() {
+            if !anchors.is_empty() {
                 self.recorder
                     .dropped(Category::Shapes, location, Reason::NotYetSupported)?;
             }
@@ -721,6 +706,18 @@ impl Reader<'_, '_, '_> {
                 description: None,
                 props: props.clone(),
             }));
+        }
+        for textbox in text_boxes {
+            let anchor = anchors
+                .iter()
+                .find(|anchor| anchor.spa.shape_id == textbox.shape_id)
+                .or(anchors.first());
+            inlines.push(Inline::TextBox {
+                text: text_box_text(&textbox.text),
+                floating: anchor.map(|anchor| floating(&anchor.spa)),
+                props: props.clone(),
+            });
+            self.written_text_boxes.insert((header, textbox.shape_id));
         }
         Ok(())
     }
