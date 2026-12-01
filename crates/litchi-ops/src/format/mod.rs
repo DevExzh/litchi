@@ -19,6 +19,8 @@ pub(crate) mod chart;
 pub mod doc;
 #[cfg(feature = "docx")]
 pub mod docx;
+#[cfg(any(feature = "ppt", feature = "pptx"))]
+pub(crate) mod group_space;
 #[cfg(iwork_adapter)]
 pub mod iwork;
 #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]

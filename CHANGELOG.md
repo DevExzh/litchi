@@ -40,6 +40,10 @@ The format is based on [Keep a Changelog], and this project adheres to
   unreadable summary-information stream, and `readable_metadata` projects the
   stream that stays readable; `readable_metadata` is also on the OLE
   property-set reader traits.
+- `litchi_ppt::shapes::shape_enum::GroupShape::child_bounds` returns a
+  group's child coordinate space and `LineShape::endpoints` a line's
+  endpoints, the native inputs of group member positions in slide
+  coordinates.
 - Excel 5.0/95 (`.xls` with a `Book` stream) workbooks and Excel 4.0 (bare
   BIFF4) worksheets open through `litchi_xls::Package` and `litchi::open` and
   read like any XLS (sheets, cell values with formula cached results, number
@@ -377,6 +381,13 @@ The format is based on [Keep a Changelog], and this project adheres to
   document's title, author and other summary properties empty, recorded as
   `StreamDefect::ByteSwappedFormatIdentifier` in the DOC, XLS and PPT
   tolerance reports; a rewrite stores the FMTID little-endian.
+- Group member positions reported in slide coordinates: the unified query
+  layer maps a PPT or PPTX group member's `x`, `y`, `width`, `height` (and a
+  PPT connector's `length`) from the group's child coordinate space through
+  every enclosing group, instead of reporting the raw child anchor. A PPTX
+  geometry `set` on a group member maps the slide values back into the
+  group, and is refused when the group has a zero-size box on that axis.
+  Group rotation and flips are not composed.
 - DOC: Word 6.0/95 associated strings (title, subject, keywords, comments,
   author, last author and template) are read instead of dropped, and an
   unreadable table is recorded as `word6::Defect::Table`. The
