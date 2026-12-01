@@ -1316,10 +1316,9 @@ pub(super) fn commit_properties(
             let replayed: Vec<&Range<usize>> = replay
                 .iter()
                 .filter(|span| {
-                    pard_in_body
-                        || span.start >= body_start
-                        || (span.start >= lead_start
-                            && !is_document_level(bytes.get((*span).clone()).unwrap_or_default()))
+                    // A `\pard` leaves document-level state alone.
+                    !is_document_level(bytes.get((*span).clone()).unwrap_or_default())
+                        && (pard_in_body || span.start >= lead_start)
                 })
                 .collect();
             for span in &replayed {
@@ -1479,7 +1478,8 @@ pub(super) fn verify_reformatted(
 /// Refuse a body whose root-level controls between the header and its
 /// first text (after any `\pard` there) set state a whole-body rewrite
 /// would reset: only document-level controls, which a `\pard` and a
-/// `\plain` leave alone, may sit there.
+/// `\plain` leave alone, and character formatting the reader models, which
+/// the rewrite writes again and the readback compares, may sit there.
 pub(super) fn ensure_body_lead_is_document_level(
     source: &Package,
     source_bytes: &[u8],
@@ -1519,10 +1519,10 @@ pub(super) fn ensure_body_lead_is_document_level(
             _ => {},
         }
     }
-    if lead
-        .iter()
-        .all(|span| is_document_level(view.as_bytes().get(span.clone()).unwrap_or_default()))
-    {
+    if lead.iter().all(|span| {
+        let raw = view.as_bytes().get(span.clone()).unwrap_or_default();
+        is_document_level(raw) || is_modelled_character_control(raw)
+    }) {
         Ok(())
     } else {
         Err(Error::unsupported_source(
@@ -1559,6 +1559,35 @@ fn is_document_level(raw: &[u8]) -> bool {
             | b"gutter"
             | b"deftab"
             | b"widowctrl"
+    )
+}
+
+/// Whether the control word at `raw` sets character formatting the reader
+/// models in each run's format.
+fn is_modelled_character_control(raw: &[u8]) -> bool {
+    matches!(
+        control_name(raw),
+        b"plain"
+            | b"f"
+            | b"fs"
+            | b"b"
+            | b"i"
+            | b"ul"
+            | b"ulnone"
+            | b"strike"
+            | b"cf"
+            | b"cb"
+            | b"lang"
+            | b"langfe"
+            | b"scaps"
+            | b"caps"
+            | b"sub"
+            | b"super"
+            | b"nosupersub"
+            | b"expnd"
+            | b"expndtw"
+            | b"kerning"
+            | b"charscalex"
     )
 }
 

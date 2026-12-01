@@ -256,3 +256,19 @@ fn bodies_without_pard_replay_the_controls_before_their_first_text() {
         RefusalKind::UnsupportedContent
     );
 }
+
+#[test]
+fn a_pard_replay_leaves_document_level_controls_out() {
+    // `\deftab` is document state a `\pard` does not reset; replaying it in
+    // the body would not parse.
+    let source =
+        br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\uc1\pard\plain\deftab360 \f0\fs20 A\par B\par}";
+    assert_eq!(
+        relayout(
+            source,
+            0,
+            ParagraphLayoutPatch::new().with_keep_with_next(true)
+        ),
+        br"{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}}\uc1\pard\plain\keepn\deftab360 \f0\fs20 A\par \pard\plain\f0\fs20 B\par}"
+    );
+}
