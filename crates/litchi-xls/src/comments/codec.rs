@@ -8,6 +8,7 @@ use super::model::{
     boxed_bytes,
 };
 use crate::error::{Error, Result};
+use crate::leniency::{RecordRepairs, WorksheetDefect};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Debug)]
@@ -55,7 +56,10 @@ struct PendingTxo {
 /// Worksheet-scoped comment linkage state.
 #[derive(Debug, Default)]
 pub(crate) struct CommentCollector {
+    /// The identifiers of the objects that are not comments.
     object_ids: HashSet<u16>,
+    /// The identifiers of the comment objects.
+    comment_ids: HashSet<u16>,
     comment_guids: HashSet<[u8; 16]>,
     objects: HashMap<u16, CommentObject>,
     notes: Vec<NoteRecord>,
@@ -74,7 +78,19 @@ impl CommentCollector {
         Self::default()
     }
 
+    /// Feed one record, without recording repairs.
     pub(crate) fn feed_record(&mut self, record_type: u16, data: &[u8]) -> Result<()> {
+        let mut report = crate::leniency::ToleranceReport::default();
+        self.feed_record_with(record_type, data, &mut RecordRepairs::new(&mut report, 0))
+    }
+
+    /// Feed one record, recording its repairs.
+    pub(crate) fn feed_record_with(
+        &mut self,
+        record_type: u16,
+        data: &[u8],
+        repairs: &mut RecordRepairs<'_>,
+    ) -> Result<()> {
         if matches!(
             record_type,
             OBJ_TYPE | MSODRAWING_TYPE | TXO_TYPE | CONTINUE_TYPE | RECORD_TYPE
@@ -148,16 +164,32 @@ impl CommentCollector {
         match record_type {
             OBJ_TYPE => {
                 let object_id = parse_cmo(data)?.object_id;
-                if object_id == 0 {
-                    return invalid("OBJ object id must not be zero".to_string());
-                }
+                let object = parse_obj(data)?;
+                // [MS-XLS] 2.5.143 has each object a unique nonzero id; only
+                // a comment's id links it to its NOTE. An id that breaks the
+                // rule but leaves that link unambiguous is kept, as Excel
+                // and LibreOffice keep it.
                 self.object_ids
                     .try_reserve(1)
+                    .and_then(|()| self.comment_ids.try_reserve(1))
                     .map_err(|_error| Error::Allocation("retaining OBJ identifiers"))?;
-                if !self.object_ids.insert(object_id) {
-                    return invalid(format!("duplicate OBJ object id: {object_id}"));
+                let comment = object.is_some();
+                if comment && self.comment_ids.contains(&object_id) {
+                    // Two comments with one id: which NOTE is whose is
+                    // ambiguous.
+                    return invalid(format!("duplicate comment OBJ object id: {object_id}"));
                 }
-                if let Some(object) = parse_obj(data)? {
+                let repeated = self.object_ids.contains(&object_id)
+                    || (!comment && self.comment_ids.contains(&object_id));
+                if object_id == 0 || repeated {
+                    repairs.record(WorksheetDefect::ObjectIdentifier, u32::from(object_id));
+                }
+                if comment {
+                    self.comment_ids.insert(object_id);
+                } else {
+                    self.object_ids.insert(object_id);
+                }
+                if let Some(object) = object {
                     if self.objects.len() >= MAX_COMMENTS {
                         return invalid(
                             "worksheet comment count exceeds the BIFF8 object bound".to_string(),
@@ -167,7 +199,9 @@ impl CommentCollector {
                         .try_reserve(1)
                         .map_err(|_error| Error::Allocation("retaining comment identities"))?;
                     if !self.comment_guids.insert(object.identity.guid) {
-                        return invalid("duplicate comment FtNts GUID".to_string());
+                        // The GUID identifies the comment for later
+                        // versions only; the comment reads as it stands.
+                        repairs.record(WorksheetDefect::CommentGuid, u32::from(object_id));
                     }
                     self.objects
                         .try_reserve(1)
@@ -406,10 +440,9 @@ pub(crate) fn parse_note_record(data: &[u8]) -> Result<NoteRecord> {
         return invalid(format!("NOTE column exceeds BIFF8 limit: {column}"));
     }
     let flags = u16_at(data, 4)?;
+    // A zero id is kept: it links the NOTE to the comment OBJ with id 0,
+    // whose repair the OBJ records.
     let object_id = u16_at(data, 6)?;
-    if object_id == 0 {
-        return invalid("NOTE object id must not be zero".to_string());
-    }
     let character_count = u16_at(data, 8)? as usize;
     if !(1..=54).contains(&character_count) {
         return invalid(format!(
@@ -475,9 +508,6 @@ fn parse_obj(data: &[u8]) -> Result<Option<CommentObject>> {
     let properties = parse_cmo(data)?;
     if properties.object_type != COMMENT_OBJECT_TYPE {
         return Ok(None);
-    }
-    if properties.object_id == 0 {
-        return invalid("comment OBJ id must not be zero".to_string());
     }
     let mut position = 22usize;
     let mut identity = None;

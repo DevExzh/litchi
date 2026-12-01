@@ -877,6 +877,23 @@ pub enum WorksheetDefect {
     /// is the `Formula` record's byte offset in the Workbook stream; the
     /// observed value is its zero-based row.
     FormulaStringMismatch,
+    /// An `OBJ` record's object id (`FtCmo.id`, [MS-XLS] 2.5.143) was zero,
+    /// or repeated the id of another object on the sheet, without making a
+    /// comment's link to its `NOTE` ambiguous.
+    ///
+    /// The object reads as it stands: only a comment's id is used, to find
+    /// its `NOTE`, and Excel and LibreOffice open such sheets. Two comments
+    /// with one id stay refused. The ordinal is the record's byte offset in
+    /// the Workbook stream; the observed value is the id.
+    ObjectIdentifier,
+    /// A comment's `FtNts` GUID ([MS-XLS] 2.5.164) repeated the GUID of an
+    /// earlier comment on the sheet.
+    ///
+    /// The comment reads as it stands: the GUID only identifies the comment
+    /// to later Excel versions, and LibreOffice does not read it. The
+    /// ordinal is the `OBJ` record's byte offset in the Workbook stream; the
+    /// observed value is the comment's object id.
+    CommentGuid,
 }
 
 impl WorksheetDefect {
@@ -904,6 +921,7 @@ impl WorksheetDefect {
             WorksheetDefect::HeaderFooterTruncated => HEADER_FOOTER_RECORD,
             WorksheetDefect::HyperlinkStringTerminator => HLINK_RECORD,
             WorksheetDefect::FormulaStringMismatch => STRING_RECORD,
+            WorksheetDefect::ObjectIdentifier | WorksheetDefect::CommentGuid => OBJ_RECORD,
         }
     }
 
@@ -954,6 +972,8 @@ impl WorksheetDefect {
             WorksheetDefect::FormulaStringMismatch => {
                 "String record follows a Formula recalculation placeholder"
             },
+            WorksheetDefect::ObjectIdentifier => "OBJ object id is zero or repeated",
+            WorksheetDefect::CommentGuid => "comment FtNts GUID repeats an earlier comment's",
         }
     }
 }
@@ -1105,6 +1125,8 @@ const BOOK_BOOL_RECORD: u16 = 0x00DA;
 const RR_TAB_ID_RECORD: u16 = 0x013D;
 /// `Window1` (MS-XLS 2.4.345).
 const WINDOW1_RECORD: u16 = 0x003D;
+/// `Obj` (MS-XLS 2.4.181).
+const OBJ_RECORD: u16 = 0x005D;
 /// `WebPub` (MS-XLS 2.4.344).
 const WEB_PUB_RECORD: u16 = 0x0801;
 
