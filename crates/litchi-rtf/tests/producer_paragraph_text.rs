@@ -246,3 +246,193 @@ fn untouched_paragraphs_keep_their_overrides() {
         br"{\rtf1{\stylesheet{\s0 Normal;}{\s1\b Bold;}}\pard\plain\s1 New text\par \pard\plain\s1\b0 two\par}"
     );
 }
+
+fn replace_batch(
+    source: &[u8],
+    texts: &[(usize, &str)],
+    alignments: &[(usize, litchi_rtf::Alignment)],
+) -> Result<Package, litchi_rtf::edit::Error> {
+    let package = Package::from_bytes(source).unwrap();
+    let mut edit = package.edit();
+    let replacements: Vec<_> = texts
+        .iter()
+        .map(|(position, text)| ParagraphTextReplacement::new(Position::new(*position), *text))
+        .collect();
+    if !replacements.is_empty() {
+        edit.replace_body_paragraph_texts(&replacements)?;
+    }
+    if !alignments.is_empty() {
+        let updates: Vec<_> = alignments
+            .iter()
+            .map(|(position, alignment)| {
+                litchi_rtf::edit::ParagraphAlignmentUpdate::new(
+                    Position::new(*position),
+                    *alignment,
+                )
+            })
+            .collect();
+        edit.set_body_paragraph_alignments(&updates)?;
+    }
+    Ok(edit.commit()?.into_package())
+}
+
+#[test]
+fn a_paragraph_batch_splices_each_paragraph() {
+    // Producers write `\pard\plain` before every paragraph; each edited
+    // paragraph is spliced and the untouched one keeps its bytes.
+    let source =
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain A\par \pard\plain B\par \pard\plain C\par}";
+    let edited = replace_batch(source, &[(0, "One"), (1, "Two")], &[]).unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain One\par \pard\plain Two\par \pard\plain C\par}"
+    );
+
+    // A `\b0` that undoes a bold style stays with its untouched paragraph.
+    let source = br"{\rtf1{\stylesheet{\s0 Normal;}{\s1\b Bold;}}\pard\plain\s1 A\par \pard\plain\s1\b0 B\par \pard\plain\s1 C\par}";
+    let edited = replace_batch(source, &[(0, "One"), (2, "Three")], &[]).unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1{\stylesheet{\s0 Normal;}{\s1\b Bold;}}\pard\plain\s1 One\par \pard\plain\s1\b0 B\par \pard\plain\s1 Three\par}"
+    );
+
+    // A paragraph a hidden style hides refuses the whole batch.
+    let source =
+        br"{\rtf1{\stylesheet{\s0 Normal;}{\s1\v Hidden;}}\pard\plain A\par \pard\plain\s1 B\par}";
+    let error = replace_batch(source, &[(0, "One"), (1, "Two")], &[])
+        .err()
+        .unwrap();
+    assert!(
+        matches!(error, litchi_rtf::edit::Error::Refused(_)),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn text_and_alignment_splice_the_text_and_set_the_alignment() {
+    let source = br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain A\par \pard\plain B\par}";
+    let edited =
+        replace_batch(source, &[(0, "One")], &[(0, litchi_rtf::Alignment::Center)]).unwrap();
+    assert_eq!(paragraphs(&edited), ["One", "B"]);
+    let formats: Vec<_> = edited
+        .body()
+        .paragraphs()
+        .map(|paragraph| paragraph.format().alignment())
+        .collect();
+    assert_eq!(
+        formats,
+        [litchi_rtf::Alignment::Center, litchi_rtf::Alignment::Left]
+    );
+    // The text is spliced and the alignment control written into the same
+    // segment; the untouched paragraph keeps its bytes.
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\qc \plain One\par \pard\plain B\par}"
+    );
+
+    // An existing alignment control is replaced in place.
+    let source = br"{\rtf1\pard\plain\qr A\par \pard\plain B\par}";
+    let edited = replace_batch(
+        source,
+        &[(0, "One")],
+        &[(0, litchi_rtf::Alignment::Justify)],
+    )
+    .unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1\pard\plain\qj One\par \pard\plain B\par}"
+    );
+
+    // A paragraph whose alignment the next one inherits cannot be spliced
+    // alone; the plain body is rewritten instead and keeps the next
+    // paragraph's alignment.
+    let source = br"{\rtf1\pard\qr A\par B\par}";
+    let edited =
+        replace_batch(source, &[(0, "One")], &[(0, litchi_rtf::Alignment::Center)]).unwrap();
+    let formats: Vec<_> = edited
+        .body()
+        .paragraphs()
+        .map(|paragraph| paragraph.format().alignment())
+        .collect();
+    assert_eq!(
+        formats,
+        [litchi_rtf::Alignment::Center, litchi_rtf::Alignment::Right]
+    );
+    assert_eq!(paragraphs(&edited), ["One", "B"]);
+}
+
+#[test]
+fn text_and_alignment_keep_the_plain_text_guard() {
+    // The splice cannot realign the first paragraph alone (the second
+    // inherits its alignment), and the whole-body rewrite would drop the
+    // third paragraph's `\pard\plain`: the set is refused.
+    let source = br"{\rtf1\pard\plain\qr A\par B\par \pard\plain C\par}";
+    let error = replace_batch(source, &[(0, "One")], &[(0, litchi_rtf::Alignment::Center)])
+        .err()
+        .unwrap();
+    let litchi_rtf::edit::Error::Refused(refusal) = error else {
+        panic!("expected a refusal, got {error:?}");
+    };
+    assert_eq!(
+        refusal.kind(),
+        litchi_rtf::edit::RefusalKind::UnsupportedContent
+    );
+}
+
+#[test]
+fn alignment_only_sets_splice_each_paragraph() {
+    // Only the realigned paragraph's segment changes; the untouched
+    // paragraphs keep `\nowidctlpar\hyphpar0` and every other byte.
+    let source = br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain A\par \pard\plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}";
+    let center = litchi_rtf::Alignment::Center;
+    let edited = replace_batch(source, &[], &[(1, center)]).unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain A\par \pard\qc \plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
+    );
+    let edited = replace_batch(source, &[], &[(0, center)]).unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\qc \plain A\par \pard\plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
+    );
+    let edited = replace_batch(
+        source,
+        &[],
+        &[(0, center), (2, litchi_rtf::Alignment::Right)],
+    )
+    .unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\qc \plain A\par \pard\plain B\par \pard\qr \plain\nowidctlpar\hyphpar0 C\par}"
+    );
+}
+
+#[test]
+fn text_and_alignment_on_different_paragraphs_splice_both() {
+    let source = br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain A\par \pard\plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}";
+    let edited =
+        replace_batch(source, &[(0, "One")], &[(1, litchi_rtf::Alignment::Center)]).unwrap();
+    assert_eq!(
+        edited.to_bytes().unwrap(),
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain One\par \pard\qc \plain B\par \pard\plain\nowidctlpar\hyphpar0 C\par}"
+    );
+}
+
+#[test]
+fn an_inherited_alignment_falls_back_to_the_layout_rewrite() {
+    // The second paragraph inherits the first one's `\qr`, so the first
+    // cannot be realigned alone; the layout rewrite keeps the second right
+    // aligned.
+    let source = br"{\rtf1\pard\qr A\par B\par}";
+    let edited = replace_batch(source, &[], &[(0, litchi_rtf::Alignment::Center)]).unwrap();
+    let formats: Vec<_> = edited
+        .body()
+        .paragraphs()
+        .map(|paragraph| paragraph.format().alignment())
+        .collect();
+    assert_eq!(
+        formats,
+        [litchi_rtf::Alignment::Center, litchi_rtf::Alignment::Right]
+    );
+    assert_eq!(paragraphs(&edited), ["A", "B"]);
+}
