@@ -256,3 +256,69 @@ fn an_unreadable_property_set_fails_the_metadata_accessor_not_the_open() {
     };
     assert!(write().is_err(), "the metadata write needs the stream");
 }
+
+/// Document properties read from a `SummaryInformation` stream whose subject
+/// holds an unpaired surrogate ([MS-OLEPS] 2.21, 2.23): the read repairs it
+/// with a content-changing lossy decode.
+fn lossy_properties() -> litchi_ole_common::property_set::SummaryProperties {
+    fn u16le(value: u16) -> [u8; 2] {
+        value.to_le_bytes()
+    }
+    fn u32le(value: usize) -> [u8; 4] {
+        u32::try_from(value).unwrap().to_le_bytes()
+    }
+    // CodePage (PID 1, VT_I2 1252) and Subject (PID 3, VT_LPWSTR "\u{d800}").
+    let codepage = [2, 0, 0, 0, 0xe4, 0x04, 0, 0];
+    let mut subject = vec![0x1f, 0, 0, 0];
+    subject.extend_from_slice(&u32le(2));
+    subject.extend_from_slice(&u16le(0xd800));
+    subject.extend_from_slice(&u16le(0));
+    let table_end = 8 + 2 * 8;
+    let mut section = u32le(table_end + codepage.len() + subject.len()).to_vec();
+    section.extend_from_slice(&u32le(2));
+    section.extend_from_slice(&u32le(1));
+    section.extend_from_slice(&u32le(table_end));
+    section.extend_from_slice(&u32le(3));
+    section.extend_from_slice(&u32le(table_end + codepage.len()));
+    section.extend_from_slice(&codepage);
+    section.extend_from_slice(&subject);
+    let mut stream = vec![0xfe, 0xff, 0, 0, 0, 0, 0, 0];
+    stream.extend_from_slice(&[0; 16]);
+    stream.extend_from_slice(&u32le(1));
+    stream.extend_from_slice(litchi_ole_common::property_set::SUMMARY_INFORMATION_FMTID.as_bytes());
+    stream.extend_from_slice(&u32le(48));
+    stream.extend_from_slice(&section);
+
+    let mut writer = litchi_cfb::writer::OleWriter::new();
+    let name = Binding::SummaryInformation.name();
+    writer.create_stream(&[name.as_str()], &stream).unwrap();
+    let mut file = Cursor::new(Vec::new());
+    writer.write_to(&mut file).unwrap();
+    let editor = litchi_ole_common::property_set::Edit::new(
+        file.into_inner(),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    let properties =
+        litchi_ole_common::property_set::SummaryProperties::from_editor(&editor).unwrap();
+    assert!(!properties.tolerance_report().preserves_content());
+    properties
+}
+
+/// Properties that would not be written as read keep their typed
+/// property-set refusal through the fresh writer.
+#[test]
+fn lossy_properties_are_refused_as_unsupported_content() {
+    let mut builder = fresh();
+    *builder.summary_properties_mut() = lossy_properties();
+    let Err(litchi_ppt::Error::Authoring(litchi_ppt::WriteError::Properties(
+        litchi_ole_common::Error::Refused(refusal),
+    ))) = builder.build()
+    else {
+        panic!("lossy properties must be refused typed");
+    };
+    assert_eq!(
+        refusal.kind(),
+        litchi_core::edit::RefusalKind::UnsupportedContent
+    );
+}

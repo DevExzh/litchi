@@ -155,7 +155,7 @@ fn display_does_not_repeat_the_leaf_text() {
     let rendered = error.to_string();
     assert_eq!(
         rendered,
-        "limit_exceeded: a resource limit was exceeded (suggestion: raise the matching limit in the open options if the input is trusted)"
+        "limit_exceeded: a resource limit was exceeded (suggestion: no open option raises the bound the error names; reduce what exceeds it)"
     );
     assert!(!rendered.contains(&leaf), "{rendered:?} repeats {leaf:?}");
     assert_eq!(error.message(), leaf);
@@ -879,32 +879,45 @@ fn shared_ooxml_invalid_mce_limits_are_invalid_arguments() {
     }
 }
 
+/// Every resource limit is `limit_exceeded`. A bound no open option raises
+/// suggests reducing the content; one an open option selects names it.
 #[test]
 fn row_resource_limits_are_limit_exceeded() {
-    let check = |error: Error| {
+    let check_with = |error: Error, suggestion: &str| {
         assert_eq!(error.code(), Code::LimitExceeded, "{error:?}");
-        assert_eq!(error.suggestion(), Some(LIMIT_SUGGESTION), "{error:?}");
+        assert_eq!(error.suggestion(), Some(suggestion), "{error:?}");
         assert!(std::error::Error::source(&error).is_some());
     };
+    let check = |error: Error| check_with(error, LIMIT_SUGGESTION);
     check(litchi_core::Error::ResourceLimit(resource_limit()).into());
     check(ExecutionError::ResourceLimit(resource_limit()).into());
+    check_with(
+        litchi_core::Error::ResourceLimit(ResourceLimit {
+            scope: Arc::from(super::UNIFIED_INPUT_SCOPE),
+            ..resource_limit()
+        })
+        .into(),
+        super::MAX_INPUT_SUGGESTION,
+    );
     #[cfg(feature = "docx")]
     {
-        check(
+        check_with(
             litchi_opc::OpcError::Limit {
                 kind: litchi_opc::SourceLimitKind::Members,
                 observed: 11,
                 maximum: 10,
             }
             .into(),
+            super::OOXML_LIMIT_SUGGESTION,
         );
-        check(
+        check_with(
             litchi_core::Error::Io(io::Error::other(litchi_opc::OpcError::Limit {
                 kind: litchi_opc::SourceLimitKind::XmlAttributeBytes,
                 observed: 11,
                 maximum: 10,
             }))
             .into(),
+            super::OOXML_LIMIT_SUGGESTION,
         );
         check(
             litchi_docx::Error::RevisionLimit {
@@ -947,9 +960,19 @@ fn row_resource_limits_are_limit_exceeded() {
     }
     #[cfg(feature = "doc")]
     {
-        check(
+        check_with(
             litchi_cfb::OleError::LimitExceeded {
                 resource: "input bytes",
+                observed: 11,
+                maximum: 10,
+            }
+            .into(),
+            super::CFB_INPUT_SUGGESTION,
+        );
+        // Compound-file bounds other than the input size are fixed.
+        check(
+            litchi_cfb::OleError::LimitExceeded {
+                resource: "directory entries",
                 observed: 11,
                 maximum: 10,
             }
@@ -969,7 +992,16 @@ fn row_resource_limits_are_limit_exceeded() {
             matches!(error, litchi_doc::Error::Limit { .. }),
             "{error:?}"
         );
-        check(error.into());
+        check_with(error.into(), super::DOC_SOURCE_LIMIT_SUGGESTION);
+        // The entry bound defaults to its ceiling: no option raises it.
+        check(
+            litchi_doc::Error::Limit {
+                kind: litchi_doc::SourceLimitKind::EntryBytes,
+                observed: 11,
+                maximum: 10,
+            }
+            .into(),
+        );
     }
     #[cfg(feature = "xls")]
     {
@@ -1007,23 +1039,200 @@ fn row_resource_limits_are_limit_exceeded() {
         );
     }
     #[cfg(feature = "ppt")]
-    check(
-        litchi_ppt::Error::Limit {
-            kind: litchi_ppt::SourceLimitKind::Events,
-            observed: 11,
-            maximum: 10,
-        }
-        .into(),
-    );
+    {
+        check(
+            litchi_ppt::Error::Limit {
+                kind: litchi_ppt::SourceLimitKind::Events,
+                observed: 11,
+                maximum: 10,
+            }
+            .into(),
+        );
+        check_with(
+            litchi_ppt::Error::Limit {
+                kind: litchi_ppt::SourceLimitKind::InputBytes,
+                observed: 11,
+                maximum: 10,
+            }
+            .into(),
+            super::PPT_SOURCE_LIMIT_SUGGESTION,
+        );
+        // At its ceiling the input bound is fixed.
+        check(
+            litchi_ppt::Error::Limit {
+                kind: litchi_ppt::SourceLimitKind::InputBytes,
+                observed: litchi_ppt::SourceLimits::MAX_INPUT_BYTES + 1,
+                maximum: litchi_ppt::SourceLimits::MAX_INPUT_BYTES,
+            }
+            .into(),
+        );
+        check(litchi_ppt::Error::ResourceLimit("BStore entries".into()).into());
+    }
     #[cfg(feature = "rtf")]
-    check(
+    check_with(
         litchi_rtf::Error::Limit {
             kind: litchi_rtf::SourceLimitKind::Events,
             observed: 11,
             maximum: 10,
         }
         .into(),
+        super::RTF_SOURCE_LIMIT_SUGGESTION,
     );
+    #[cfg(any(feature = "odt", feature = "ods", feature = "odp"))]
+    {
+        use litchi_odf_common::{LimitKind, SemanticLimitKind, SourceLimitKind};
+        check_with(
+            litchi_odf_common::Error::Limit {
+                kind: LimitKind::Source(SourceLimitKind::InputBytes),
+                observed: 11,
+                maximum: 10,
+            }
+            .into(),
+            super::ODF_LIMIT_SUGGESTION,
+        );
+        // The member bound defaults to its ceiling.
+        check(
+            litchi_odf_common::Error::Limit {
+                kind: LimitKind::Source(SourceLimitKind::Members),
+                observed: 11,
+                maximum: 10,
+            }
+            .into(),
+        );
+        check(
+            litchi_odf_common::Error::Limit {
+                kind: LimitKind::Semantic(SemanticLimitKind::Depth),
+                observed: 11,
+                maximum: 10,
+            }
+            .into(),
+        );
+    }
+    check_with(
+        crate::batch::Error::Limit {
+            kind: crate::batch::SourceLimitKind::Items,
+            observed: 11,
+            maximum: 10,
+        }
+        .into(),
+        super::BATCH_LIMIT_SUGGESTION,
+    );
+    #[cfg(feature = "encryption")]
+    {
+        use litchi_crypto::ooxml::{Error as CryptoError, Limits};
+
+        let crypto = |resource: &'static str, maximum: u64| CryptoError::Limit {
+            resource,
+            actual: maximum.saturating_add(1),
+            maximum,
+        };
+        let defaults = Limits::DEFAULT;
+        let as_u64 = |value: usize| u64::try_from(value).expect("limit fits u64");
+        for (resource, maximum) in [
+            ("input", as_u64(defaults.max_input_bytes)),
+            ("compound input", as_u64(defaults.max_input_bytes)),
+            ("input bytes", as_u64(defaults.max_input_bytes)),
+            ("EncryptionInfo", as_u64(defaults.max_info_bytes)),
+            ("Agile XML", as_u64(defaults.max_xml_bytes)),
+            ("Agile XML depth", as_u64(defaults.max_xml_depth)),
+            ("Agile XML nodes", as_u64(defaults.max_xml_nodes)),
+            ("Agile XML attributes", as_u64(defaults.max_xml_attributes)),
+            ("Agile spin count", u64::from(defaults.max_spin_count)),
+            ("plaintext", as_u64(defaults.max_plaintext_bytes)),
+            ("declared plaintext", as_u64(defaults.max_plaintext_bytes)),
+            ("EncryptedPackage", as_u64(defaults.max_encrypted_bytes)),
+            ("compound output", as_u64(defaults.max_output_bytes)),
+            ("directory bytes", as_u64(defaults.max_cfb_directory_bytes)),
+            (
+                "allocation table bytes",
+                as_u64(defaults.max_cfb_allocation_table_bytes),
+            ),
+            // A password bound lowered below its ceiling can be raised again.
+            ("password characters", 10),
+        ] {
+            check_with(
+                crypto(resource, maximum).into(),
+                super::OOXML_ENCRYPTION_LIMIT_SUGGESTION,
+            );
+        }
+        // The password bound defaults to its ceiling; bounds at their
+        // ceilings, the `DataSpaces` bounds and unnamed bounds are fixed.
+        for (resource, maximum) in [
+            (
+                "password characters",
+                as_u64(litchi_crypto::ooxml::MAX_PASSWORD_CHARS),
+            ),
+            (
+                "Agile spin count",
+                u64::from(litchi_crypto::ooxml::SPEC_MAX_SPIN_COUNT),
+            ),
+            ("input", litchi_cfb::OleFileLimits::MAX_INPUT_BYTES),
+            (
+                "directory bytes",
+                litchi_cfb::OleFileLimits::MAX_DIRECTORY_BYTES,
+            ),
+            (
+                "allocation table bytes",
+                litchi_cfb::OleFileLimits::MAX_ALLOCATION_TABLE_BYTES,
+            ),
+            ("DataSpaces aggregate", 10),
+            ("DataSpaces XML nodes", 10),
+            ("directory entries", 10),
+        ] {
+            check(crypto(resource, maximum).into());
+        }
+        assert_eq!(
+            defaults.max_password_chars,
+            litchi_crypto::ooxml::MAX_PASSWORD_CHARS
+        );
+    }
+}
+
+/// The OLE property-set bounds are fixed in the reader and writer: no open
+/// option raises them, whether they surface as a shared OLE limit or as a
+/// compound-file limit naming the property-set resource, and through the
+/// DOC, XLS and PPT metadata and writer errors alike.
+#[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
+#[test]
+fn property_set_limits_are_fixed_bounds() {
+    use super::Classify as _;
+
+    let check = |error: Error| {
+        assert_eq!(error.code(), Code::LimitExceeded, "{error:?}");
+        assert_eq!(error.suggestion(), Some(LIMIT_SUGGESTION), "{error:?}");
+    };
+    let shared = || litchi_ole_common::Error::Limit {
+        kind: litchi_ole_common::LimitKind::UserDefinedStringUnits,
+        observed: 11,
+        maximum: 10,
+    };
+    let section = || {
+        litchi_ole_common::Error::Cfb(litchi_cfb::OleError::LimitExceeded {
+            resource: "property-set section properties",
+            observed: 16_385,
+            maximum: 16_384,
+        })
+    };
+    for error in [shared(), section()] {
+        let class = error.classify();
+        assert_eq!(class.code, Code::LimitExceeded, "{error:?}");
+        assert_eq!(
+            class.suggestion.as_deref(),
+            Some(LIMIT_SUGGESTION),
+            "{error:?}"
+        );
+    }
+    #[cfg(feature = "doc")]
+    check(litchi_doc::package::metadata::Error::from(section()).into());
+    #[cfg(feature = "xls")]
+    check(litchi_xls::package::metadata::Error::from(shared()).into());
+    #[cfg(feature = "doc")]
+    {
+        check(litchi_doc::writer::WriteError::Properties(shared()).into());
+        check(litchi_doc::writer::WriteError::Properties(section()).into());
+    }
+    #[cfg(feature = "ppt")]
+    check(litchi_ppt::Error::Authoring(litchi_ppt::WriteError::Properties(shared())).into());
 }
 
 // Row: `Unsupported` (per-format capability) -> `unsupported_capability`.
@@ -1720,6 +1929,23 @@ fn doc_write_errors_keep_the_write_type_and_map_native_categories() {
         WriteError::Package(PackageError::Corrupted("bad package".into())),
         Code::CorruptFile,
     );
+    // A property set the writer would not write as read is the shared
+    // property-set refusal, not a corrupt file.
+    let refused = assert_code(
+        WriteError::Properties(property_set_refusal()),
+        Code::UnsupportedCapability,
+    );
+    assert!(matches!(refused.leaf(), Source::DocWrite(_)));
+}
+
+/// The typed refusal of a property set that would not read back as written.
+#[cfg(any(feature = "doc", feature = "ppt"))]
+fn property_set_refusal() -> litchi_ole_common::Error {
+    litchi_ole_common::Error::Refused(litchi_core::edit::Refusal::new(
+        litchi_core::edit::RefusalKind::UnsupportedContent,
+        "write_property_set",
+        "the serialized property set would not read back as written",
+    ))
 }
 
 #[cfg(feature = "doc")]
@@ -2410,6 +2636,12 @@ fn ppt_authoring_errors_preserve_their_typed_cause() {
     assert_code(
         litchi_ppt::Error::Authoring(litchi_ppt::WriteError::EncryptionEntropyRequired),
         Code::InvalidArgument,
+    );
+    // A property set the writer would not write as read is the shared
+    // property-set refusal, not an invalid argument.
+    assert_code(
+        litchi_ppt::Error::Authoring(litchi_ppt::WriteError::Properties(property_set_refusal())),
+        Code::UnsupportedCapability,
     );
 }
 
@@ -3186,20 +3418,23 @@ fn fixed_rtf_bounds_do_not_suggest_raising_open_options() {
         assert_eq!(fixed.suggestion(), Some(RTF_FIXED_LIMIT_SUGGESTION));
     }
 
-    // The compressed-RTF output bound and the configurable source limits
-    // keep the open-options suggestion.
+    // The compressed-RTF output bound is no open option either; the
+    // source limits name `OpenOptions::rtf_options`.
     let compressed: Error = litchi_rtf::Error::LimitExceeded {
         resource: litchi_rtf::transport::COMPRESSED_OUTPUT_RESOURCE,
         observed: 11,
         limit: 10,
     }
     .into();
-    assert_eq!(compressed.suggestion(), Some(LIMIT_SUGGESTION));
+    assert_eq!(compressed.suggestion(), Some(RTF_FIXED_LIMIT_SUGGESTION));
     let configurable: Error = litchi_rtf::Error::Limit {
         kind: litchi_rtf::SourceLimitKind::BinaryBytes,
         observed: 11,
         maximum: 10,
     }
     .into();
-    assert_eq!(configurable.suggestion(), Some(LIMIT_SUGGESTION));
+    assert_eq!(
+        configurable.suggestion(),
+        Some(super::RTF_SOURCE_LIMIT_SUGGESTION)
+    );
 }
