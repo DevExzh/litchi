@@ -11,18 +11,18 @@ use crate::package::Result;
 ///
 /// Returns an error if the input cannot be read or is malformed.
 pub fn parse_text_chars_atom(data: &[u8]) -> Result<String> {
-    if data.is_empty() {
-        return Ok(String::new());
-    }
+    Ok(text_chars_atom_text(data))
+}
 
+/// The text of a `TextCharsAtom` payload; every payload decodes, unpaired
+/// surrogates as U+FFFD.
+pub(crate) fn text_chars_atom_text(data: &[u8]) -> String {
     // TextCharsAtom contains UTF-16LE encoded text (little-endian)
     // Use the same logic as POI's StringUtil.getFromUnicodeLE
     let text = from_utf16le_lossy(data);
 
     // POI strips the trailing return character and null terminator if present
-    let trimmed = text.trim_end_matches(['\r', '\u{0}']).to_string();
-
-    Ok(trimmed)
+    text.trim_end_matches(['\r', '\u{0}']).to_string()
 }
 
 /// Convert UTF-16LE bytes to String (lossy conversion).
@@ -56,17 +56,16 @@ pub(crate) fn decode_text_bytes(data: &[u8]) -> String {
 ///
 /// Returns an error if the input cannot be read or is malformed.
 pub fn parse_text_bytes_atom(data: &[u8]) -> Result<String> {
-    if data.is_empty() {
-        return Ok(String::new());
-    }
+    Ok(text_bytes_atom_text(data))
+}
 
+/// The text of a `TextBytesAtom` payload; every payload decodes.
+pub(crate) fn text_bytes_atom_text(data: &[u8]) -> String {
     // Each byte is the low byte of a UTF-16 character whose high byte is zero.
     let text = decode_text_bytes(data);
 
     // POI strips the trailing return character and null terminator if present
-    let trimmed = text.trim_end_matches(['\r', '\u{0}']).to_string();
-
-    Ok(trimmed)
+    text.trim_end_matches(['\r', '\u{0}']).to_string()
 }
 
 /// Parse a `CString` record containing a UTF-16LE string.
@@ -75,12 +74,15 @@ pub fn parse_text_bytes_atom(data: &[u8]) -> Result<String> {
 ///
 /// Returns an error if the input cannot be read or is malformed.
 pub fn parse_cstring(data: &[u8]) -> Result<String> {
+    Ok(cstring_text(data))
+}
+
+/// The text of a `CString` payload; every payload decodes.
+pub(crate) fn cstring_text(data: &[u8]) -> String {
     let text = from_utf16le_lossy(data);
 
     // Strip a non-conforming trailing return for compatibility with old producers.
-    let trimmed = text.trim_end_matches('\r').to_string();
-
-    Ok(trimmed)
+    text.trim_end_matches('\r').to_string()
 }
 
 #[cfg(test)]

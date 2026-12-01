@@ -166,6 +166,20 @@ impl Slide<'_> {
         }
 
         let checkpoint = report.checkpoint();
+        if depth > 0
+            && !escher_shape
+                .flags()
+                .contains(litchi_odraw::shape::Flags::CHILD)
+        {
+            report.record_at(
+                crate::leniency::ShapeDefect::MemberWithoutChildFlag,
+                escher_shape.flags().bits(),
+                crate::leniency::DefectLocation {
+                    persist_id: None,
+                    shape_id: Some(escher_shape.id()),
+                },
+            );
+        }
         let mut converted =
             match Self::convert_odraw_shape_node(escher_shape, outline, source_limits, report) {
                 Ok(converted) => converted,

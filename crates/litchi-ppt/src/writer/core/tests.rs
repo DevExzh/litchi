@@ -317,6 +317,86 @@ fn native_group_children_round_trip_with_distinct_ids() {
 }
 
 #[test]
+fn a_presentation_without_slide_text_has_empty_text() {
+    let mut writer = Builder::new();
+    writer.add_slide().unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let package = crate::Package::from_bytes(&bytes.into_inner()).unwrap();
+    assert_eq!(package.presentation().unwrap().text().unwrap(), "");
+}
+
+#[test]
+fn a_slide_whose_text_cannot_be_read_fails_the_presentation_text() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_textbox(slide, 10, 10, 100, 40, "kept").unwrap();
+    let second = writer.add_slide().unwrap();
+    writer.add_textbox(second, 10, 10, 100, 40, "lost").unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let mut bytes = bytes.into_inner();
+    // Mark the second slide's DgContainer as an atom, so its drawing no
+    // longer reads as a container.
+    let text = bytes
+        .windows(4)
+        .position(|window| window == b"lost")
+        .expect("the second slide's text");
+    let header = [0x0F, 0x00, 0x0C, 0x04];
+    let drawing = bytes[..text]
+        .windows(header.len())
+        .rposition(|window| window == header)
+        .expect("the second slide's PPDrawing");
+    assert_eq!(bytes[drawing + 10..drawing + 12], [0x02, 0xF0]);
+    bytes[drawing + 8] = 0x00;
+
+    let package = crate::Package::from_bytes(&bytes).unwrap();
+    let presentation = package.presentation().unwrap();
+    assert!(presentation.slide_at(1).unwrap().unwrap().text().is_err());
+    assert!(presentation.text().is_err());
+}
+
+#[test]
+fn native_group_bounds_round_trip_in_place() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    // A slide-level group at (100pt, 50pt), 400pt by 300pt, whose child
+    // space is its own size in EMU, holding a nested group at (20pt, 10pt).
+    writer
+        .begin_group(slide, 100, 50, 400, 300, 0, 0, 5_080_000, 3_810_000)
+        .unwrap();
+    writer
+        .begin_group(slide, 20, 10, 200, 150, 0, 0, 2_540_000, 1_905_000)
+        .unwrap();
+    writer.add_textbox(slide, 10, 20, 80, 40, "nested").unwrap();
+    writer.end_group(slide).unwrap();
+    writer.end_group(slide).unwrap();
+
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let package = crate::Package::from_bytes(&bytes.into_inner()).unwrap();
+    let presentation = package.presentation().unwrap();
+    let slides = presentation.slides().unwrap();
+    let shapes = slides[0].shapes().unwrap();
+    let crate::shapes::ShapeEnum::Group(group) = &shapes[0] else {
+        panic!("expected a native group");
+    };
+    // The slide-level anchor is in master units, eight per point.
+    assert_eq!(
+        (group.left(), group.top(), group.width(), group.height()),
+        (800, 400, 3200, 2400)
+    );
+    let crate::shapes::ShapeEnum::Group(nested) = &group.children()[0] else {
+        panic!("expected a nested group");
+    };
+    // The nested anchor is in the parent's child space, in EMU.
+    assert_eq!(
+        (nested.left(), nested.top(), nested.width(), nested.height()),
+        (254_000, 127_000, 2_540_000, 1_905_000)
+    );
+}
+
+#[test]
 fn independent_main_masters_are_persisted_and_reopened() {
     let mut writer = Builder::new();
     let second = writer.add_master().unwrap();
@@ -391,6 +471,59 @@ fn inert_ole_frame_and_payload_round_trip() {
         .unwrap()
         .expect("OLE object list");
     assert_eq!(objects.objects.len(), 1);
+}
+
+#[test]
+fn an_ole_object_without_storage_is_listed_and_recorded() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .add_ole_object(
+            slide,
+            50,
+            50,
+            160,
+            100,
+            b"opaque OLE payload".to_vec(),
+            crate::embedded::object::ObjectSubtype::Default,
+            "Package",
+            "application/octet-stream",
+        )
+        .unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let mut bytes = bytes.into_inner();
+    // Point the ExOleObjAtom's persistIdRef at a persist ID the persist
+    // directory does not hold.
+    let header = [0x01, 0x00, 0xC3, 0x0F, 0x18, 0x00, 0x00, 0x00];
+    let at = bytes
+        .windows(header.len())
+        .position(|window| window == header)
+        .expect("ExOleObjAtom")
+        + header.len();
+    bytes[at + 16..at + 20].copy_from_slice(&0x7FFFu32.to_le_bytes());
+
+    let package = crate::Package::from_bytes(&bytes).unwrap();
+    let presentation = package.presentation().unwrap();
+    let objects = presentation
+        .ole_objects()
+        .unwrap()
+        .expect("OLE object list");
+    assert_eq!(objects.objects.len(), 1);
+    assert_eq!(objects.objects[0].persist_id(), 0x7FFF);
+    assert!(presentation.ole_storage(0x7FFF).unwrap().is_none());
+    let report = presentation.collect_tolerance_report().unwrap();
+    let [defect] = report.defects() else {
+        panic!("one repair: {report:?}");
+    };
+    assert_eq!(
+        defect.defect,
+        crate::leniency::Defect::ExternalObject(
+            crate::leniency::ExternalObjectDefect::MissingObjectStorage
+        )
+    );
+    assert_eq!(defect.context, objects.objects[0].id());
+    assert_eq!(defect.location.persist_id, Some(0x7FFF));
 }
 
 #[test]

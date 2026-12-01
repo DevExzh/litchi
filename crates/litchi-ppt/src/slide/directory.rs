@@ -530,9 +530,7 @@ fn append_list_text(list_text: &mut String, record: &Record) {
             list_text.extend(record.data.iter().map(|&byte| char::from(byte)));
         },
         _ => {
-            if let Ok(value) = record.extract_text() {
-                list_text.push_str(&value);
-            }
+            list_text.push_str(&record.text());
             if list_text.len() == text_start {
                 list_text.truncate(start);
             }

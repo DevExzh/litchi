@@ -198,15 +198,11 @@ impl RecordParser {
     /// Extract slide text from the document.
     /// Based on POI's `QuickButCruddyTextExtractor` approach.
     fn extract_slide_text_from_document(&self) -> Vec<Vec<u8>> {
-        // `extract_all_text` reports no failure of its own, so deferring it
-        // cannot defer a refusal.
-        let Ok(all_text) = self.extract_all_text() else {
-            return Vec::new();
-        };
+        let all_text = self.all_text();
 
         // For now, treat all text as a single slide
         // Note: Full slide association would require parsing SlideListWithText structure
-        if all_text.is_empty() || all_text == "No text content found" {
+        if all_text.is_empty() {
             return Vec::new();
         }
         vec![all_text.into_bytes()]
@@ -310,32 +306,28 @@ impl RecordParser {
             .filter(move |record| record.record_type == record_type)
     }
 
-    /// Extract all text content from the document.
+    /// Extract all text content from the document, one trimmed line per
+    /// text line; a document without text gives an empty string.
     ///
     /// # Errors
     ///
-    /// Returns an error if the input cannot be read or is malformed.
+    /// Never fails: every text atom payload decodes.
     pub fn extract_all_text(&self) -> Result<String> {
-        let mut text_parts = Vec::new();
+        Ok(self.all_text())
+    }
 
+    /// [`Self::extract_all_text`], which cannot fail.
+    fn all_text(&self) -> String {
+        let mut text_parts = Vec::new();
         for record in &self.records {
-            if let Ok(record_text) = record.extract_text()
-                && !record_text.is_empty()
-            {
-                for line in record_text.lines() {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() {
-                        text_parts.push(trimmed.to_string());
-                    }
+            for line in record.text().lines() {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    text_parts.push(trimmed.to_string());
                 }
             }
         }
-
-        if text_parts.is_empty() {
-            Ok("No text content found".to_string())
-        } else {
-            Ok(text_parts.join("\n"))
-        }
+        text_parts.join("\n")
     }
 
     /// Extract text content from slide data.

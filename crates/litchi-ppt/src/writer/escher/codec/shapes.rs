@@ -183,6 +183,8 @@ fn append_shape_container_children(
         ShapeAnchor::Host(anchor_data) => {
             let mut anchor =
                 EscherBuilder::new(header_version::SIMPLE, 0, record_type::CLIENT_ANCHOR);
+            // A 16-byte ClientAnchor is left, top, right, bottom, the
+            // OfficeArtChildAnchor order, as `PowerPoint` writes it.
             anchor.add_data(anchor_data.as_bytes());
             output.extend_from_slice(&anchor.build()?);
         },
