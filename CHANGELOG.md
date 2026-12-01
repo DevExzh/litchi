@@ -300,8 +300,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Conversion: PPT animations that do not decode are dropped with a finding
   instead of failing the conversion.
 - Capabilities: Save is reported unsupported on the unsigned handle of a
-  read-only legacy file (PowerPoint 95, Excel 5.0/95 or 4.0, Word 6.0/95,
-  2.0 or for MS-DOS), whose signature removal would rewrite it.
+  read-only legacy compound file (PowerPoint 95, Excel 5.0/95 or Word
+  6.0/95), whose signature removal would rewrite it.
 - Compound files LibreOffice opens no longer fail to open in litchi when one
   stream's own sector chain cycles or points outside the file: the stream is
   recorded as unreadable, reading it fails with a typed error naming it, and
