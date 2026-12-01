@@ -119,3 +119,9 @@
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
 - Upstream path: `by_type/doc.zip`, members `522/522584.doc` and `621/621978.doc`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`xls/627436.xls` is copied byte-for-byte from the GovDocs1 corpus: an Excel 97-2003 workbook with a user-defined name stored empty, for real-world conversion coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/xls.zip`, member `627/627436.xls`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
