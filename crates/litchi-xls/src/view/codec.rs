@@ -365,14 +365,21 @@ impl ViewCollector {
     }
 
     fn finish_current(&mut self) -> Result<()> {
-        if let Some(view) = self.current.take() {
+        if let Some(mut view) = self.current.take() {
             let mut found = Vec::new();
             view.validate_selection_groups(&mut found)?;
+            if view
+                .pane
+                .as_ref()
+                .is_some_and(|pane| pane.horizontal_split == 0 && pane.vertical_split == 0)
+            {
+                // A Pane that splits neither axis describes no pane; it is
+                // ignored, as LibreOffice ignores it.
+                view.pane = None;
+                found.push((WorksheetDefect::PaneSplit, 0));
+            }
             self.push_defects(self.window_offset, found);
             if let Some(pane) = view.pane.as_ref() {
-                if pane.horizontal_split == 0 && pane.vertical_split == 0 {
-                    return Err(invalid(PANE_RECORD_TYPE, "PANE does not split either axis"));
-                }
                 if !super::model::pane_exists(
                     pane.horizontal_split,
                     pane.vertical_split,

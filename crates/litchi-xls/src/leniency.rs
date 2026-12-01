@@ -967,6 +967,12 @@ pub enum WorksheetDefect {
     /// the worksheet's `BOF` in the Workbook stream; the observed value is
     /// the number of such tables.
     TableStyle,
+    /// A `Pane` record (MS-XLS 2.4.189) split neither axis.
+    ///
+    /// It describes no pane and is ignored, as LibreOffice ignores it. The
+    /// ordinal is the byte offset of the window's `Window2` in the Workbook
+    /// stream; the observed value is zero.
+    PaneSplit,
 }
 
 impl WorksheetDefect {
@@ -1001,6 +1007,7 @@ impl WorksheetDefect {
             WorksheetDefect::PivotTableUnreadable => 0x00B0,
             WorksheetDefect::ViewRecordOrder => WINDOW2_RECORD,
             WorksheetDefect::TableStyle => 0x0877,
+            WorksheetDefect::PaneSplit => PANE_RECORD,
         }
     }
 
@@ -1067,6 +1074,7 @@ impl WorksheetDefect {
                 "PLV, Scl or Pane is out of order in a sheet window"
             },
             WorksheetDefect::TableStyle => "a table has no List12 table style",
+            WorksheetDefect::PaneSplit => "Pane splits neither axis",
         }
     }
 }
