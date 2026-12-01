@@ -688,9 +688,10 @@ impl<'s> Lowering<'s> {
         self.budget.check()?;
         self.lower_headers(&header_flags);
         let stylesheet = {
+            let charset = self.ansi_charset();
             let (mut mapping, report, decoder) = self.mapping();
             let styles = mapping.styles;
-            styles.lower(&mut mapping, decoder, report)
+            styles.lower(&mut mapping, charset, decoder, report)
         };
         self.put(pointer::STSHF, &stylesheet);
         for index in [
@@ -709,9 +710,7 @@ impl<'s> Lowering<'s> {
             self.copy(index);
         }
         self.lower_bookmarks();
-        if matches!(self.fib.version(), Version::Word2 | Version::MacWord) {
-            self.lower_associated_strings();
-        }
+        self.lower_associated_strings();
         self.lower_comments(&pieces);
         self.lower_revision_authors();
         self.note_omissions();
@@ -774,6 +773,50 @@ impl<'s> Lowering<'s> {
 
     fn language_charset(&self) -> Charset {
         Charset::Page(text::language_code_page(self.fib.language_id()))
+    }
+
+    /// The table character set (`chseTables`), as LibreOffice's Word
+    /// 6/95 reader maps it: 0x0100 is the Macintosh character set (Mac
+    /// Roman, which a Word for Macintosh 4/5 file always uses); 0 is the
+    /// Windows code page of the document language, or Windows-1252 when
+    /// `lid` is below 999 (an old locale number rather than a language
+    /// identifier); any other value names a Windows character set by its
+    /// low byte. A double-byte, OEM or unknown character set falls back to
+    /// the language code page.
+    ///
+    /// Bookmark names, revision authors and associated strings decode in
+    /// it in every release. Style names and comment authors and initials
+    /// do too in Word for Windows 2.0 and Word for Macintosh 4/5 files,
+    /// but not in Word 6.0/95 ones; see [`Self::ansi_charset`].
+    fn table_charset(&self) -> Charset {
+        let chse = self.fib.table_character_set();
+        if chse == 0x0100 {
+            return Charset::Page(10000);
+        }
+        if chse == 0 && self.fib.language_id() >= 999 {
+            return self.language_charset();
+        }
+        let language = self.language_charset();
+        match chse.to_le_bytes()[0] {
+            0 => Charset::Page(1252),
+            77 => Charset::Page(10000),
+            chs => match text::font_charset(chs, language, 0, &mut Report::default()) {
+                Some(page @ Charset::Page(_)) => page,
+                Some(Charset::Symbol) | None => language,
+            },
+        }
+    }
+
+    /// The character set of the Word 6.0/95 style names and comment
+    /// authors and initials: Windows-1252 whatever the table character set
+    /// says, as LibreOffice's Word 6/95 reader decodes them. Word for
+    /// Windows 2.0 and Word for Macintosh 4/5 files keep these strings in
+    /// the table character set.
+    fn ansi_charset(&self) -> Charset {
+        match self.fib.version() {
+            Version::Word6 | Version::Word95 => Charset::Page(1252),
+            Version::Word2 | Version::MacWord => self.table_charset(),
+        }
     }
 
     /// The document text character set (`chse`).
@@ -1244,7 +1287,7 @@ impl<'s> Lowering<'s> {
             self.report.record(Defect::Table, location);
             return;
         };
-        let charset = self.language_charset();
+        let charset = self.table_charset();
         let decoded: Vec<(Vec<u16>, Vec<u8>)> = strings
             .iter()
             .map(|(name, _)| {
@@ -1267,13 +1310,14 @@ impl<'s> Lowering<'s> {
         self.copy(pointer::PLCFBKL);
     }
 
-    /// The 8-bit associated strings of a Word for Windows 2.0 document (or a
-    /// Word for Macintosh 4/5 one, translated into the same form) —
-    /// template, title, subject, keywords, author and last author, in the
-    /// Word 97 slot order — as the extended `SttbfAssoc` of eighteen
-    /// strings. A table that does not parse, or holds more strings or longer
-    /// ones than Word 97 allows, is recorded as [`Defect::Table`] and read
-    /// as absent.
+    /// The 8-bit associated strings (`SttbfAssoc`, FIB pair 32) of a Word
+    /// 6.0/95 or Word for Windows 2.0 document (or a Word for Macintosh 4/5
+    /// one, translated into the same form) — template, title, subject,
+    /// keywords, comments, author and last author, in the Word 97 slot
+    /// order, which these releases already use — as the extended
+    /// `SttbfAssoc` of eighteen strings. A table that does not parse, or
+    /// holds more strings or longer ones than Word 97 allows, is recorded as
+    /// [`Defect::Table`] and read as absent.
     fn lower_associated_strings(&mut self) {
         const SLOTS: usize = 18;
         /// The longest string Word 97 allows in a slot.
@@ -1291,12 +1335,7 @@ impl<'s> Lowering<'s> {
             self.report.record(Defect::Table, location);
             return;
         };
-        // The table strings are in the document's table character set.
-        let charset = if self.fib.table_character_set() == 0x0100 {
-            Charset::Page(10000)
-        } else {
-            self.language_charset()
-        };
+        let charset = self.table_charset();
         let mut decoded: Vec<(Vec<u16>, Vec<u8>)> = strings
             .iter()
             .map(|(text, _)| {
@@ -1363,7 +1402,7 @@ impl<'s> Lowering<'s> {
             return;
         }
         let count = (references.len() - 4) / record;
-        let charset = self.language_charset();
+        let charset = self.ansi_charset();
         let mut lowered = references[..(count + 1) * 4].to_vec();
         for index in 0..count {
             let at = (count + 1) * 4 + index * strings::WORD6_ATRD;
@@ -1412,7 +1451,7 @@ impl<'s> Lowering<'s> {
             self.report.record(Defect::Table, location);
             return;
         };
-        let charset = self.language_charset();
+        let charset = self.table_charset();
         let decoded: Vec<(Vec<u16>, Vec<u8>)> = strings
             .iter()
             .map(|(name, _)| {
