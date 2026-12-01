@@ -93,6 +93,7 @@ impl GroupSpace {
     /// The local value on `axis` (`0` x, `1` y, `2` width, `3` height)
     /// that maps to `value`, rounded to a whole unit; `None` when the axis
     /// scale is zero, so no local value maps there.
+    #[cfg(feature = "pptx")]
     pub(crate) fn unmap(self, axis: usize, value: i64) -> Option<i64> {
         let (scale, offset) = match axis {
             0 => (self.scale_x, self.offset_x),
@@ -109,6 +110,7 @@ impl GroupSpace {
 
     /// The length of the segment from `(x1, y1)` to `(x2, y2)` once mapped
     /// into the outer space.
+    #[cfg(feature = "ppt")]
     pub(crate) fn map_length(self, x1: i64, y1: i64, x2: i64, y2: i64) -> f64 {
         let (dx, dy) = ((x2 - x1) as f64, (y2 - y1) as f64);
         (dx * self.scale_x).hypot(dy * self.scale_y)
@@ -134,6 +136,7 @@ mod tests {
             space.map_box([80, 60, 160, 120]),
             [140.0, 230.0, 80.0, 60.0]
         );
+        #[cfg(feature = "ppt")]
         assert!((space.map_length(0, 0, 800, 0) - 400.0).abs() < 1e-9);
     }
 
