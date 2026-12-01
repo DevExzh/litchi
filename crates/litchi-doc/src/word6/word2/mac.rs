@@ -170,7 +170,16 @@ pub(super) fn associated_strings(data: &[u8], budget: &mut Budget) -> Option<Vec
         at += 1 + len;
     }
     let slot = |index: usize| strings.get(index).copied().unwrap_or(&[]);
-    let ordered = [&[][..], &[], slot(0), slot(1), slot(4), &[], slot(2), slot(5)];
+    let ordered = [
+        &[][..],
+        &[],
+        slot(0),
+        slot(1),
+        slot(4),
+        &[],
+        slot(2),
+        slot(5),
+    ];
     let mut out = vec![0, 0];
     for text in ordered {
         out.push(u8::try_from(text.len()).ok()?);
@@ -743,5 +752,58 @@ mod tests {
             [1, 0, 0, 0, 9, 0, 0, 0, 1, 0]
         );
         assert!(little_endian_plc(&plc[..9], 2, &mut budget).is_none());
+    }
+
+    #[test]
+    fn every_macintosh_table_is_charged_before_it_is_built() {
+        let tiny = || {
+            Budget::new(
+                crate::package::SourceLimits::builder()
+                    .max_aggregate_bytes(8)
+                    .unwrap()
+                    .build()
+                    .unwrap(),
+            )
+        };
+        let refused = |budget: &mut Budget| {
+            matches!(
+                budget.check(),
+                Err(Error::Limit {
+                    kind: crate::package::SourceLimitKind::AggregateBytes,
+                    ..
+                })
+            )
+        };
+        let mut fonts_data = 1u16.to_be_bytes().to_vec();
+        fonts_data.extend_from_slice(&[0, 0, 0, 20, 5]);
+        fonts_data.extend_from_slice(b"Times");
+        let mut report = Report::default();
+        let mut budget = tiny();
+        let (table, _) = fonts(Some(&fonts_data), 0, &mut report, &mut budget);
+        assert!(table.is_empty() && refused(&mut budget));
+        let mut budget = tiny();
+        assert!(associated_strings(&[0, 4, 1, b'T'], &mut budget).is_none());
+        assert!(refused(&mut budget));
+        let mut budget = tiny();
+        assert!(little_endian_plc(&[0; 10], 2, &mut budget).is_none());
+        assert!(refused(&mut budget));
+    }
+
+    #[test]
+    fn the_summary_strings_take_their_word97_slots() {
+        // Title, subject, author, version, keywords, last author.
+        let mut data = vec![0, 0];
+        for text in [&b"T"[..], b"S", b"A", b"V", b"K", b"L"] {
+            data.push(1);
+            data.extend_from_slice(text);
+        }
+        let total = u16::try_from(data.len()).unwrap();
+        data[..2].copy_from_slice(&total.to_be_bytes());
+        let mut budget = Budget::new(crate::package::SourceLimits::default());
+        let strings = associated_strings(&data, &mut budget).unwrap();
+        assert_eq!(
+            &strings[2..],
+            [0, 0, 1, b'T', 1, b'S', 1, b'K', 0, 1, b'A', 1, b'L']
+        );
     }
 }

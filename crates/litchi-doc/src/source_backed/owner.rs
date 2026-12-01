@@ -3254,9 +3254,9 @@ mod tests {
         files.sort();
         // The native Office corpus adds 17 DOC files to the original 58, the
         // equation corpus adds one, the GovDocs1 Word 6.0/95 set four, the
-        // GovDocs1 edit fixture one and the GovDocs1 Word for Windows 2.0 set
-        // three.
-        assert_eq!(files.len(), 84);
+        // GovDocs1 edit fixture one, the GovDocs1 Word for Windows 2.0 set
+        // three and the GovDocs1 Word for Macintosh 4/5 set two.
+        assert_eq!(files.len(), 86);
         let mut compared = 0;
         for path in &files {
             let bytes = std::fs::read(path).expect("DOC fixture");
