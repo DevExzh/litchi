@@ -247,7 +247,15 @@ pub(crate) fn read(package: &litchi_ppt::Package, recorder: &mut Recorder<'_>) -
     };
     let mut deck = reader.deck()?;
     deck.images = std::mem::take(&mut reader.deck_images);
-    deck.metadata = package.metadata().ok();
+    if let Some(stream) = package.unreadable_property_set() {
+        reader.recorder.dropped(
+            Category::Metadata,
+            Location::Document,
+            Reason::UnreadableStream { stream },
+        )?;
+    } else {
+        deck.metadata = Some(package.metadata().map_err(read_error)?);
+    }
     if deck.metadata.is_some() {
         reader.recorder.converted(Category::Metadata, 1);
     }

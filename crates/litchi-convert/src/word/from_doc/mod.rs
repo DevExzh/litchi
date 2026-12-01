@@ -24,10 +24,18 @@ use crate::word::model::{
 pub(crate) fn read(package: &litchi_doc::Package, recorder: &mut Recorder<'_>) -> Result<Document> {
     let document = package.document();
     let mut reader = Reader::new(&document, recorder);
-    reader.model.metadata = package
-        .metadata()
-        .map_err(|error| Error::read(FileFormat::Doc, error))?
-        .clone();
+    if let Some(stream) = package.unreadable_property_set() {
+        reader.recorder.dropped(
+            Category::Metadata,
+            Location::Document,
+            Reason::UnreadableStream { stream },
+        )?;
+    } else {
+        reader.model.metadata = package
+            .metadata()
+            .map_err(|error| Error::read(FileFormat::Doc, error))?
+            .clone();
+    }
     if let Ok(snapshot) = package.property_sets()
         && let Ok(Some(section)) = snapshot.user_defined_properties()
     {

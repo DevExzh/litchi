@@ -1472,44 +1472,87 @@ mod damaged_containers {
         bytes[link..link + 4].copy_from_slice(&entry.start_sector.to_le_bytes());
     }
 
-    /// A Word document whose only damage is one property-set stream opens:
-    /// its text reads, the container defect is reported, a metadata query
-    /// fails typed naming the stream instead of returning empty metadata,
-    /// metadata writes are refused, and a no-op save keeps the bytes.
+    /// A DOC, XLS or PPT file whose only damage is one property-set stream
+    /// opens: its text reads, the container defect is reported, a metadata
+    /// query fails typed naming the stream instead of returning empty
+    /// metadata, a conversion succeeds with a finding naming the stream and
+    /// carries no document properties, a metadata write is refused, and a
+    /// no-op save keeps the bytes.
     #[test]
-    fn a_doc_with_an_unreadable_property_set_opens_and_its_metadata_fails_typed() {
-        let pristine = std::fs::read(super::super::test_data("ole/doc/Lists.doc")).unwrap();
-        let expected = crate::open_bytes(pristine.clone()).unwrap().text().unwrap();
-        for name in ["\u{5}SummaryInformation", "\u{5}DocumentSummaryInformation"] {
-            let mut bytes = pristine.clone();
-            break_regular_stream(&mut bytes, name);
-            let file = crate::open_bytes(bytes.clone()).expect("the document opens");
-            assert_eq!(file.text().unwrap(), expected, "{name}");
-            let report = file.tolerance_report().unwrap();
-            assert!(
-                report
-                    .repairs()
-                    .iter()
-                    .any(|repair| repair.contains("broken sector chain unreadable")),
-                "{name}: {:?}",
-                report.repairs()
-            );
-            let error = file.metadata().expect_err("the metadata cannot be read");
-            assert_eq!(error.code(), Code::CorruptFile, "{name}: {error:?}");
-            assert_eq!(error.format(), Some(FileFormat::Doc));
-            assert!(
-                error_chain(&error).contains(&format!("{name:?}")),
-                "{}",
-                error_chain(&error)
-            );
-            let error = file
-                .set(
-                    "/metadata",
-                    crate::props! { crate::Key::wire("title") => "Edited" },
-                )
-                .expect_err("the metadata write needs the stream");
-            assert_eq!(error.code(), Code::CorruptFile, "{name}: {error:?}");
-            assert_eq!(file.to_bytes().unwrap(), bytes, "{name}");
+    fn an_unreadable_property_set_fails_the_metadata_query_and_converts_with_a_finding() {
+        for (fixture, format, target) in [
+            ("ole/doc/Lists.doc", FileFormat::Doc, FileFormat::Docx),
+            ("govdocs1/xls/216485.xls", FileFormat::Xls, FileFormat::Xlsx),
+            ("govdocs1/ppt/123307.ppt", FileFormat::Ppt, FileFormat::Pptx),
+        ] {
+            let pristine = std::fs::read(super::super::test_data(fixture)).unwrap();
+            let original = crate::open_bytes(pristine.clone()).unwrap();
+            let expected = original.text().unwrap();
+            let author = original.metadata().unwrap().unwrap().author;
+            assert!(author.is_some(), "{fixture}");
+            let converted = original.convert_to(target).unwrap().output;
+            let carried = crate::open_bytes(converted).unwrap().metadata().unwrap();
+            assert_eq!(carried.unwrap().author, author, "{fixture}");
+            for name in ["\u{5}SummaryInformation", "\u{5}DocumentSummaryInformation"] {
+                let mut bytes = pristine.clone();
+                break_regular_stream(&mut bytes, name);
+                let file = crate::open_bytes(bytes.clone()).expect("the file opens");
+                assert_eq!(file.text().unwrap(), expected, "{fixture} {name}");
+                let report = file.tolerance_report().unwrap();
+                assert!(
+                    report
+                        .repairs()
+                        .iter()
+                        .any(|repair| repair.contains("broken sector chain unreadable")),
+                    "{fixture} {name}: {:?}",
+                    report.repairs()
+                );
+
+                let error = file.metadata().expect_err("the metadata cannot be read");
+                assert_eq!(
+                    error.code(),
+                    Code::CorruptFile,
+                    "{fixture} {name}: {error:?}"
+                );
+                assert_eq!(error.format(), Some(format), "{fixture} {name}");
+                assert!(
+                    error_chain(&error).contains(&format!("{name:?}")),
+                    "{fixture} {name}: {}",
+                    error_chain(&error)
+                );
+
+                let converted = file.convert_to(target).expect("the conversion succeeds");
+                assert!(
+                    converted.report.findings().iter().any(|finding| {
+                        finding.category == litchi_convert::Category::Metadata
+                            && finding.severity == litchi_convert::Severity::Dropped
+                            && finding.reason
+                                == litchi_convert::Reason::UnreadableStream { stream: name }
+                    }),
+                    "{fixture} {name}: {:?}",
+                    converted.report.findings()
+                );
+                let carried = crate::open_bytes(converted.output)
+                    .unwrap()
+                    .metadata()
+                    .unwrap()
+                    .unwrap_or_default();
+                assert_eq!(carried.author, None, "{fixture} {name}");
+                assert_eq!(carried.title, None, "{fixture} {name}");
+
+                let error = file
+                    .set(
+                        "/metadata",
+                        crate::props! { crate::Key::wire("title") => "Edited" },
+                    )
+                    .expect_err("the metadata write needs the stream");
+                assert_eq!(
+                    error.code(),
+                    Code::CorruptFile,
+                    "{fixture} {name}: {error:?}"
+                );
+                assert_eq!(file.to_bytes().unwrap(), bytes, "{fixture} {name}");
+            }
         }
     }
 

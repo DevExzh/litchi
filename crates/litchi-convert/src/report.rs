@@ -490,6 +490,12 @@ pub enum Reason {
     CommentAuthorNormalized,
     /// The source construct could not be read and was skipped.
     UnreadableSource,
+    /// The compound-file stream holding the construct is unreadable (its own
+    /// sector chain is broken), so the construct was not carried.
+    UnreadableStream {
+        /// The stream name, for example `"\u{5}SummaryInformation"`.
+        stream: &'static str,
+    },
     /// The conversion invalidates the construct (for example a signature).
     Invalidated,
     /// The construct was replaced by a static picture of itself.

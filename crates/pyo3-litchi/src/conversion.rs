@@ -248,6 +248,8 @@ pub struct ConversionReason {
     maximum: Option<u64>,
     /// The producer field whose optional value was ignored.
     field: Option<String>,
+    /// The unreadable compound-file stream of an `UnreadableStream` finding.
+    stream: Option<String>,
     /// The source image encoding, when applicable.
     source_image: Option<ImageKind>,
     /// The target image encoding, when applicable.
@@ -266,6 +268,7 @@ impl ConversionReason {
             value: None,
             maximum: None,
             field: None,
+            stream: None,
             source_image: None,
             target_image: None,
             detail: None,
@@ -286,6 +289,9 @@ impl ConversionReason {
             Core::ProducerOptionalValueIgnored { field, value } => {
                 result.field = Some((*field).to_owned());
                 result.value = Some(u64::from(*value));
+            },
+            Core::UnreadableStream { stream } => {
+                result.stream = Some((*stream).to_owned());
             },
             Core::Transcoded { from, to } => {
                 result.source_image = Some(ImageKind::from_core(*from));

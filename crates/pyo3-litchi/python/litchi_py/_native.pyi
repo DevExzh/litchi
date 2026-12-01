@@ -744,6 +744,7 @@ class ConversionReason:
     value: Optional[int]
     maximum: Optional[int]
     field: Optional[str]
+    stream: Optional[str]
     source_image: Optional[ImageKind]
     target_image: Optional[ImageKind]
     detail: Optional[str]

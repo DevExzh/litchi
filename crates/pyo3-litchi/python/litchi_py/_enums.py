@@ -268,6 +268,7 @@ class ReasonKind(enum.Enum):
     CachedValueOnly = "cached_value_only"
     FontSubstituted = "font_substituted"
     UnreadableSource = "unreadable_source"
+    UnreadableStream = "unreadable_stream"
     Invalidated = "invalidated"
     ReplacedByPicture = "replaced_by_picture"
     FlattenedToText = "flattened_to_text"
