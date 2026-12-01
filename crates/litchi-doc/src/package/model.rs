@@ -473,9 +473,11 @@ pub enum Error {
         /// Human-readable name of the originating Word release.
         name: &'static str,
     },
-    /// A Word 6.0/95 document was asked to change. The format is read-only:
-    /// such a document can be read and converted, but not edited.
-    ReadOnly(crate::word6::Version),
+    /// A document older than Word 97 (Word for Windows 2.0, Word 6.0,
+    /// Word 95 or Word for MS-DOS) was asked to change, or a compound-file
+    /// reader was given a Word for MS-DOS file. These formats are read-only: such a document
+    /// can be read and converted, but not edited.
+    ReadOnly(crate::LegacyVersion),
     /// A Word 6.0/95 document of a kind this reader does not read, such as a
     /// Far East (double-byte) document.
     UnsupportedLegacyDocument {
@@ -484,6 +486,9 @@ pub enum Error {
         /// The kind of document, as a plural noun phrase.
         kind: &'static str,
     },
+    /// A flat file of the Word for MS-DOS layout that a program this reader
+    /// does not read wrote, such as Windows Write.
+    UnsupportedWriteVersion(crate::write::Version),
     /// The source-backed editor does not carry this well-formed structure
     /// through the requested edit.
     UnsupportedStructure(UnsupportedStructure),
@@ -578,6 +583,10 @@ impl std::fmt::Debug for Error {
                 .field("nfib", nfib)
                 .field("kind", kind)
                 .finish(),
+            Self::UnsupportedWriteVersion(version) => formatter
+                .debug_tuple("Error::UnsupportedWriteVersion")
+                .field(version)
+                .finish(),
             Self::UnsupportedStructure(value) => formatter
                 .debug_tuple("Error::UnsupportedStructure")
                 .field(value)
@@ -666,6 +675,10 @@ impl std::fmt::Display for Error {
             Error::UnsupportedLegacyDocument { nfib, kind } => {
                 write!(f, "{kind} (nFib {nfib:#06x}) are not supported")
             },
+            Error::UnsupportedWriteVersion(version) => write!(
+                f,
+                "{version} documents are not supported; Word for DOS documents of the same layout are read"
+            ),
             Error::UnsupportedStructure(structure) => {
                 write!(f, "unsupported DOC structure for this edit: {structure}")
             },
@@ -701,6 +714,7 @@ impl std::error::Error for Error {
             | Self::UnsupportedVersion { .. }
             | Self::ReadOnly(_)
             | Self::UnsupportedLegacyDocument { .. }
+            | Self::UnsupportedWriteVersion(_)
             | Self::UnsupportedStructure(_) => None,
         }
     }
@@ -1042,6 +1056,9 @@ impl From<Error> for litchi_core::Error {
             Error::UnsupportedLegacyDocument { nfib, kind } => litchi_core::Error::InvalidFormat(
                 format!("{kind} (nFib {nfib:#06x}) are not supported"),
             ),
+            Error::UnsupportedWriteVersion(version) => {
+                litchi_core::Error::InvalidFormat(format!("{version} documents are not supported"))
+            },
             Error::UnsupportedStructure(structure) => {
                 litchi_core::Error::Unsupported(structure.to_string())
             },

@@ -265,6 +265,11 @@ pub(in crate::document) struct DocumentState {
     pub(in crate::document) word_version: Option<crate::word6::Version>,
     /// The Word 6.0/95 features the lowering could not carry.
     pub(in crate::document) word6_omissions: Box<[crate::word6::Omission]>,
+    /// The program family that wrote a lowered Word for MS-DOS file.
+    pub(in crate::document) write_version: Option<crate::write::Version>,
+    /// The document properties a lowered flat file stores outside any
+    /// property-set stream, such as a Word for MS-DOS summary sheet.
+    pub(in crate::document) lowered_metadata: Option<Arc<litchi_core::Metadata>>,
 }
 
 /// An owned, read-only semantic projection of a legacy Word document.
