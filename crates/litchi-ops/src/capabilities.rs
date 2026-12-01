@@ -176,6 +176,10 @@ pub struct Capabilities {
     /// an Excel 4.0 or Excel 5.0/95 `.xls` is read-only (a save publishes its
     /// untouched source). The refusal names the conversion its format offers.
     read_only: Option<Refusal>,
+    /// For a file report, why a handle [`crate::Signed::unsign`] returned
+    /// refuses to save: the file is read-only, and removing its signature
+    /// would rewrite it.
+    signature_removal: Option<Refusal>,
     /// For a file report, whether the file is a Word-family file stored
     /// without a compound file: it has no package structure to read, write,
     /// dump or validate.
@@ -599,6 +603,7 @@ impl Capabilities {
             coverage: coverage(Some(format)),
             ordinary_output_protected: false,
             read_only: None,
+            signature_removal: None,
             flat_file: false,
         }
     }
@@ -662,6 +667,7 @@ impl Capabilities {
                 protected
             },
             read_only: read_only(file),
+            signature_removal: signature_removal(file),
             flat_file: flat_file(file),
         }
     }
@@ -806,6 +812,9 @@ impl Capabilities {
             return self.creation_support();
         }
         if verb == Verb::Save {
+            if let Some(refusal) = self.signature_removal {
+                return refusal.support();
+            }
             return self.publication_support();
         }
         #[cfg(feature = "ppt")]
@@ -1529,6 +1538,49 @@ fn read_only(file: &File) -> Option<Refusal> {
         }),
         File::Signed(signed) => read_only(signed.file()),
         _ => None,
+    }
+}
+
+/// Why `file`, a handle [`crate::Signed::unsign`] returned, refuses to
+/// save: a read-only legacy file ([`read_only`], or a `PowerPoint` 95
+/// presentation) saves only its exact bytes, which still hold the signature.
+fn signature_removal(file: &File) -> Option<Refusal> {
+    #[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
+    {
+        use crate::format::signature::Signature;
+        let (authorized, follow_up) = match file {
+            #[cfg(feature = "doc")]
+            File::Doc(handle) => (
+                handle.signature(),
+                read_only(file).map(|refusal| refusal.follow_up),
+            ),
+            #[cfg(feature = "xls")]
+            File::Xls(handle) => (
+                handle.signature(),
+                read_only(file).map(|refusal| refusal.follow_up),
+            ),
+            #[cfg(feature = "ppt")]
+            File::Ppt(handle) => (
+                handle.signature(),
+                handle
+                    .powerpoint95()
+                    .map(|_| "File::export or File::convert_to(FileFormat::Pptx)"),
+            ),
+            _ => return None,
+        };
+        if authorized != Signature::RemovalAuthorized {
+            return None;
+        }
+        follow_up.map(|follow_up| Refusal {
+            code: Code::UnsupportedCapability,
+            follow_up,
+            reason: "the file is read-only, and removing its signature would rewrite it",
+        })
+    }
+    #[cfg(not(any(feature = "doc", feature = "xls", feature = "ppt")))]
+    {
+        let _ = file;
+        None
     }
 }
 

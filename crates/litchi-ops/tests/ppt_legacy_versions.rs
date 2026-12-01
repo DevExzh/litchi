@@ -272,6 +272,10 @@ fn a_signed_powerpoint_95_presentation_refuses_signature_removal() {
         };
         assert_eq!(handle.file().to_bytes().unwrap(), signed);
         let unsigned = handle.unsign();
+        assert_eq!(
+            unsigned.capabilities().verb(Verb::Save).code(),
+            Some(Code::UnsupportedCapability)
+        );
         let error = unsigned.to_bytes().unwrap_err();
         assert_refusal(&error);
         assert!(error.message().contains("signature"), "{error}");
