@@ -27,7 +27,8 @@ impl Default for Limits {
 pub enum Encoding {
     /// Eight-byte `SmallRectStruct` with signed 16-bit coordinates.
     Small,
-    /// Sixteen-byte `RectStruct` with signed 32-bit coordinates.
+    /// Sixteen-byte `RectStruct` with signed 32-bit coordinates, stored left,
+    /// top, right, bottom as `PowerPoint` writes it.
     Full,
 }
 

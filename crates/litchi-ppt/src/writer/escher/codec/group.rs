@@ -17,9 +17,7 @@ use litchi_odraw::shape::Flags;
 use litchi_odraw::write::{Sp, record_type, shape_type};
 
 use super::super::{Error, EscherDgData, GroupChild, GroupShape, header_version};
-use super::shapes::{
-    client_anchor_rect, create_child_shape_container, create_root_group_shape_container,
-};
+use super::shapes::{create_child_shape_container, create_root_group_shape_container};
 use super::validation::validate_group;
 use super::wire::EscherBuilder;
 
@@ -102,20 +100,14 @@ fn build_group_shape_header(group: &GroupShape, role: GroupRole) -> Result<Vec<u
     container.add_data(&shape.build()?);
 
     if let Some(anchor_data) = group.anchor {
-        let anchor = match role {
-            GroupRole::Patriarch | GroupRole::RootMember => {
-                let mut anchor =
-                    EscherBuilder::new(header_version::SIMPLE, 0, record_type::CLIENT_ANCHOR);
-                anchor.add_data(&client_anchor_rect(anchor_data));
-                anchor
-            },
-            GroupRole::NestedMember => {
-                let mut anchor =
-                    EscherBuilder::new(header_version::SIMPLE, 0, record_type::CHILD_ANCHOR);
-                anchor.add_data(anchor_data.as_bytes());
-                anchor
-            },
+        // A 16-byte ClientAnchor is left, top, right, bottom like a
+        // ChildAnchor, as `PowerPoint` writes it.
+        let anchor_kind = match role {
+            GroupRole::Patriarch | GroupRole::RootMember => record_type::CLIENT_ANCHOR,
+            GroupRole::NestedMember => record_type::CHILD_ANCHOR,
         };
+        let mut anchor = EscherBuilder::new(header_version::SIMPLE, 0, anchor_kind);
+        anchor.add_data(anchor_data.as_bytes());
         container.add_data(&anchor.build()?);
     }
     container.build()
