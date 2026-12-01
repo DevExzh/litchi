@@ -584,6 +584,10 @@ const HEADER_TABLES: [&[u8]; 18] = [
     b"protusertbl",
 ];
 
+/// Root control words that begin the document's paragraphs or sections and
+/// so end the run of header controls a new information group follows.
+const BODY_RESETS: [&[u8]; 3] = [b"pard", b"plain", b"sectd"];
+
 /// Root control words of the RTF 1.9.1 `<header>`: the character set, the
 /// default fonts and languages, and the Unicode fallback count.
 const HEADER_CONTROLS: [&[u8]; 16] = [
@@ -699,9 +703,13 @@ fn layout(bytes: &[u8]) -> Result<InfoLayout, Error> {
                 }
                 // Header controls (`\ansi\ansicpg1252\deff0`, `\deflang1033`)
                 // that directly follow `\rtfN` or a header table precede the
-                // new group; any other root control ends that run.
+                // new group; after a table any other root control ends that
+                // run, and a paragraph or section reset (`\pard`, `\plain`,
+                // `\sectd`) always does: the body has begun.
                 else if depth == 1 && header_open && extending {
-                    if HEADER_CONTROLS.contains(&name) {
+                    if BODY_RESETS.contains(&name) {
+                        extending = false;
+                    } else if HEADER_CONTROLS.contains(&name) {
                         insertion = range.end;
                     } else if seen_table {
                         extending = false;
@@ -924,6 +932,17 @@ mod tests {
         assert_eq!(
             published(staged),
             r"{\rtf1\ansi\paperw12240\deff0\deflang1033 {\info{\title T}}\pard Body\par}"
+        );
+    }
+
+    #[test]
+    fn places_a_new_group_before_the_first_paragraph_reset() {
+        let source = r"{\rtf1\ansi\deff0\pard\uc1 Body\par}";
+        let mut staged = edit(source);
+        staged.set_text(InfoText::Title, Some("T")).unwrap();
+        assert_eq!(
+            published(staged),
+            r"{\rtf1\ansi\deff0{\info{\title T}}\pard\uc1 Body\par}"
         );
     }
 
