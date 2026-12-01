@@ -43,7 +43,7 @@ mod word2;
 
 pub use fib::Fib;
 pub(crate) use lower::{Lowered, lower};
-pub(crate) use word2::lower as lower_word2;
+pub(crate) use word2::{lower as lower_word2, lower_mac as lower_mac_word};
 
 impl crate::Package {
     /// The Word for Windows 2.0 or Word 6.0/95 release that wrote this
@@ -72,6 +72,10 @@ pub enum Version {
     /// Word for Windows 2.0 (`wIdent` 0xA5DB, `nFib` 0x002D), a file
     /// stored without a compound file.
     Word2,
+    /// Word for Macintosh 4.0 or 5.x (`wIdent` 0xFE37, `nFib` 0x0023,
+    /// big-endian), a file stored without a compound file. The files do not
+    /// say which of the two releases wrote them.
+    MacWord,
     /// Word 6.0 for Windows or the Macintosh (`nFib` 0x0065 through 0x0067).
     Word6,
     /// Word 95, also called Word 7.0 (`nFib` 0x0068 and 0x0069).
@@ -96,6 +100,7 @@ impl Version {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Word2 => "Word for Windows 2.0",
+            Self::MacWord => "Word for Macintosh 4/5",
             Self::Word6 => "Word 6.0",
             Self::Word95 => "Word 95",
         }
@@ -299,10 +304,26 @@ pub enum Word2Defect {
     /// The context is the Word 2.0 SPRM opcode, for a character property the
     /// opcode LibreOffice gives it. Recorded once per opcode.
     UnmappedSprm,
-    /// A character's system-vanish or numbered-run flag, which the document
-    /// model does not carry. The context is the file offset of the
-    /// character property group. Recorded once per document.
+    /// A character flag the document model does not carry: a Word 2.0
+    /// system-vanish or numbered-run flag, or a Word for Macintosh flag or
+    /// colour value whose meaning is not known. The context is the file
+    /// offset of the character property group. Recorded once per document.
     CharacterFlag,
+    /// A Word for Macintosh table whose content the reader does not
+    /// interpret, such as a page or paragraph-height cache. It is not read;
+    /// the context is its file offset.
+    UnreadTable,
+    /// A Word for Macintosh character names a font number that the file's
+    /// font table does not name. Macintosh font numbers differ between
+    /// systems (the corpus reassigns even the standard ones), so the number
+    /// is not resolved; the character keeps its style's font. The context is
+    /// the font number. Recorded once per number.
+    UnknownFont,
+    /// A Word for Macintosh property whose stored layout this reader does
+    /// not know for certain: borders, shading, frame positions and the
+    /// table and character properties other than those read. It is skipped;
+    /// the context is its Word 2.0 SPRM opcode. Recorded once per opcode.
+    UnverifiedProperty,
 }
 
 impl Word2Defect {
@@ -312,7 +333,12 @@ impl Word2Defect {
         match self {
             Self::UnknownSprm => "skipped an undefined Word 2.0 SPRM as a variable-length SPRM",
             Self::UnmappedSprm => "skipped a Word 2.0 property that has no Word 97 counterpart",
-            Self::CharacterFlag => "dropped a Word 2.0 system-vanish or numbered-run flag",
+            Self::CharacterFlag => "dropped a character flag the document model does not carry",
+            Self::UnreadTable => "did not read a Word for Macintosh table it does not interpret",
+            Self::UnknownFont => "kept the style's font for a font number the file does not name",
+            Self::UnverifiedProperty => {
+                "skipped a Word for Macintosh property whose layout is not known"
+            },
         }
     }
 }

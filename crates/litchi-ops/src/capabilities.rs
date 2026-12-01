@@ -1483,6 +1483,7 @@ fn read_only(file: &File) -> Option<&'static str> {
         #[cfg(feature = "doc")]
         File::Doc(handle) => handle.word_version().map(|version| match version {
             litchi_doc::word6::Version::Word2 => "Word for Windows 2.0 documents are read-only",
+            litchi_doc::word6::Version::MacWord => "Word for Macintosh 4/5 documents are read-only",
             litchi_doc::word6::Version::Word6 => "Word 6.0 documents are read-only",
             litchi_doc::word6::Version::Word95 => "Word 95 documents are read-only",
             _ => "documents of this Word release are read-only",

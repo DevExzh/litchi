@@ -104,6 +104,8 @@ pub(crate) struct Report {
     seen: [[bool; 256]; 4],
     /// The Word for Windows 2.0 classes recorded once per document.
     word2_seen: Vec<super::Word2Defect>,
+    /// The Macintosh font numbers recorded as unknown, one bit each.
+    unknown_fonts: Option<Box<[u64; 1024]>>,
     omissions: Vec<Omission>,
 }
 
@@ -113,6 +115,7 @@ impl Default for Report {
             tolerance: ToleranceReport::default(),
             seen: [[false; 256]; 4],
             word2_seen: Vec::new(),
+            unknown_fonts: None,
             omissions: Vec::new(),
         }
     }
@@ -159,6 +162,19 @@ impl Report {
         if !self.word2_seen.contains(&defect) {
             self.word2_seen.push(defect);
             self.record_word2(defect, context);
+        }
+    }
+
+    /// Record a Macintosh font number the font table does not name, the
+    /// first time the document uses it.
+    pub(super) fn record_word2_unknown_font(&mut self, id: u16) {
+        let seen = self
+            .unknown_fonts
+            .get_or_insert_with(|| Box::new([0; 1024]));
+        let (slot, bit) = (usize::from(id >> 6), 1u64 << (id & 63));
+        if seen[slot] & bit == 0 {
+            seen[slot] |= bit;
+            self.record_word2(super::Word2Defect::UnknownFont, u32::from(id));
         }
     }
 

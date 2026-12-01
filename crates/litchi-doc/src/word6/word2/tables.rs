@@ -4,10 +4,11 @@
 
 use std::collections::HashMap;
 
-use super::super::Defect;
 use super::super::fkp::{self, RUN_OVERHEAD, Run};
 use super::super::lower::{Budget, Report};
-use super::sprm::{self, StyleIndexes};
+use super::super::{Defect, Word2Defect};
+use super::Dialect;
+use super::sprm::StyleIndexes;
 use crate::package::{Error, Result};
 
 const PAGE: usize = 512;
@@ -28,6 +29,8 @@ const STANDARD_STI: [u16; 34] = [
 /// The `sti` of the standard character styles: footnote and annotation
 /// references and line numbers.
 const CHARACTER_STI: [u16; 3] = [38, 39, 40];
+/// The `sti` of a user-defined style.
+const USER_STI: u16 = 0x0FFE;
 /// One more than the highest `sti` a Word 2.0 style has.
 const MAX_STI: u16 = 41;
 
@@ -35,7 +38,7 @@ const MAX_STI: u16 = 41;
 const fn sti(stc: u8) -> u16 {
     match stc {
         0 => 0,
-        1..NULL_STYLE => 0x0FFE,
+        1..NULL_STYLE => USER_STI,
         _ => STANDARD_STI[(stc - NULL_STYLE) as usize],
     }
 }
@@ -72,8 +75,13 @@ fn word(data: &[u8], at: usize) -> Option<usize> {
 /// The entries of one `cb`-prefixed Word 2.0 stylesheet section starting
 /// at `offset`, each a length byte (0xFF for none) and that many bytes, and
 /// the offset after the section.
-fn entries(data: &[u8], offset: usize, limit: usize) -> Option<(Vec<Option<&[u8]>>, usize)> {
-    let size = word(data, offset)?;
+fn entries<'d>(
+    data: &'d [u8],
+    offset: usize,
+    limit: usize,
+    dialect: &Dialect,
+) -> Option<(Vec<Option<&'d [u8]>>, usize)> {
+    let size = dialect.word(data, offset)?;
     let end = offset.checked_add(size)?;
     let section = data.get(offset..end)?;
     let mut entries = Vec::new();
@@ -98,24 +106,28 @@ fn entries(data: &[u8], offset: usize, limit: usize) -> Option<(Vec<Option<&[u8]
 pub(super) fn stylesheet(
     data: Option<&[u8]>,
     location: u32,
+    dialect: &Dialect,
     report: &mut Report,
     budget: &mut Budget,
 ) -> Styles {
     let mut styles: Vec<Option<Style>> = Vec::new();
     if let Some(data) = data {
-        match parse_styles(data) {
+        match parse_styles(data, dialect) {
             Some(parsed) => styles = parsed,
             None => report.record(Defect::Table, location),
         }
     }
     // Normal, the nine headings at the Word 6 heading indexes, the other
     // standard styles after Default Paragraph Font, then the user styles.
+    // The Macintosh standard style codes are not those of Word 2.0 (its
+    // header and footnote stories use other codes), so apart from Normal
+    // they are read as user styles, keeping their formatting.
     let mut indexes = [MISSING; 256];
     indexes[0] = 0;
     let defined = |stc: u8| styles.get(usize::from(stc)).is_some_and(Option::is_some);
     for level in 1..=9u8 {
         let stc = 255 - level;
-        if defined(stc) {
+        if defined(stc) && !dialect.is_mac() {
             indexes[usize::from(stc)] = u16::from(level);
         }
     }
@@ -142,7 +154,7 @@ pub(super) fn stylesheet(
         })
         .sum();
     if !budget
-        .charge(input.saturating_mul(2) + usize::from(next) * (sprm::MAX_CHARACTER_GROUP + 32))
+        .charge(input.saturating_mul(2) + usize::from(next) * (dialect.max_character_group() + 32))
     {
         return Styles {
             indexes: [0; 256],
@@ -172,13 +184,17 @@ pub(super) fn stylesheet(
         };
         let mut paragraph = Vec::new();
         if let Some(sprms) = &style.paragraph {
-            sprm::translate(sprms, &text_indexes, location, report, &mut paragraph);
+            dialect.translate(sprms, &text_indexes, location, report, &mut paragraph);
         }
         let mut character = Vec::new();
         if !style.character.is_empty() {
-            sprm::character(&style.character, location, report, &mut character);
+            dialect.character(&style.character, location, report, &mut character);
         }
-        let sti = sti(stc);
+        let sti = if dialect.is_mac() && stc != 0 {
+            USER_STI
+        } else {
+            sti(stc)
+        };
         let is_character = CHARACTER_STI.contains(&sti) && style.paragraph.is_none();
         let istd16 = u16::try_from(istd).unwrap_or(MISSING);
         let base = if style.base == stc {
@@ -221,13 +237,13 @@ pub(super) fn stylesheet(
 
 /// The styles of a Word 2.0 `STSH`, by style code, or `None` when its
 /// sections cannot be read.
-fn parse_styles(data: &[u8]) -> Option<Vec<Option<Style>>> {
-    let standard = word(data, 0)?;
-    let (names, at) = entries(data, 2, 256)?;
+fn parse_styles(data: &[u8], dialect: &Dialect) -> Option<Vec<Option<Style>>> {
+    let standard = dialect.word(data, 0)?;
+    let (names, at) = entries(data, 2, 256, dialect)?;
     let count = names.len();
-    let (characters, at) = entries(data, at, count)?;
-    let (paragraphs, at) = entries(data, at, count)?;
-    let links = word(data, at)?.min(count);
+    let (characters, at) = entries(data, at, count, dialect)?;
+    let (paragraphs, at) = entries(data, at, count, dialect)?;
+    let links = dialect.word(data, at)?.min(count);
     let mut styles: Vec<Option<Style>> = Vec::new();
     styles.resize_with(256, || None);
     for (position, name) in names.iter().enumerate() {
@@ -382,6 +398,14 @@ impl Image {
     }
 }
 
+/// What the section translation reads a section group with.
+pub(super) struct SectionContext<'c> {
+    pub(super) styles: &'c StyleIndexes,
+    pub(super) dialect: &'c Dialect,
+    /// Word 6 section properties every section starts with.
+    pub(super) page: &'c [u8],
+}
+
 /// Translate the Word 2.0 `PlcfSed`, whose `SED` is six bytes and whose
 /// `SEPX` has a one-byte length, into the Word 6 form, appending each
 /// translated `SEPX` once to `image`. An inconsistent table is recorded as
@@ -390,7 +414,7 @@ pub(super) fn sections(
     plc: &[u8],
     file: &[u8],
     location: u32,
-    styles: &StyleIndexes,
+    context: &SectionContext<'_>,
     image: &mut Image,
     report: &mut Report,
     budget: &mut Budget,
@@ -401,30 +425,39 @@ pub(super) fn sections(
         return Vec::new();
     }
     let count = (plc.len() - 4) / (4 + WORD2_SED);
-    if !budget.charge((count + 1) * 4 + count * (12 + 32)) {
+    let dialect = context.dialect;
+    if !budget.charge((count + 1) * 4 + count * (12 + 32) + context.page.len()) {
         return Vec::new();
     }
-    let mut out = plc[..(count + 1) * 4].to_vec();
+    let mut out = Vec::with_capacity((count + 1) * 4 + count * 12);
+    for index in 0..=count {
+        let cp = dialect.long(plc, index * 4).unwrap_or(0);
+        out.extend_from_slice(&cp.to_le_bytes());
+    }
     let mut translated: HashMap<u32, u32> = HashMap::with_capacity(count);
     for index in 0..count {
         let sed = &plc[(count + 1) * 4 + index * WORD2_SED..][..WORD2_SED];
-        let fc = u32::from_le_bytes([sed[2], sed[3], sed[4], sed[5]]);
-        let lowered = if fc == u32::MAX {
+        let fn_value = dialect.word(sed, 0).unwrap_or(0);
+        let fc = dialect.long(sed, 2).unwrap_or(u32::MAX);
+        let lowered = if fc == u32::MAX && context.page.is_empty() {
             u32::MAX
         } else if let Some(&known) = translated.get(&fc) {
             known
         } else {
             let at = usize::try_from(fc).unwrap_or(usize::MAX);
-            let group = file
-                .get(at)
-                .and_then(|&len| file.get(at + 1..at + 1 + usize::from(len)));
+            let group = if fc == u32::MAX {
+                Some(&[][..])
+            } else {
+                file.get(at)
+                    .and_then(|&len| file.get(at + 1..at + 1 + usize::from(len)))
+            };
             let lowered = match group {
                 Some(group) => {
-                    if !budget.charge(group.len() * 2 + 4) {
+                    if !budget.charge(group.len() * 2 + 4 + context.page.len()) {
                         break;
                     }
-                    let mut sprms = Vec::new();
-                    sprm::translate(group, styles, fc, report, &mut sprms);
+                    let mut sprms = context.page.to_vec();
+                    dialect.translate(group, context.styles, fc, report, &mut sprms);
                     let mut sepx = u16::try_from(sprms.len())
                         .unwrap_or(0)
                         .to_le_bytes()
@@ -443,7 +476,7 @@ pub(super) fn sections(
             translated.insert(fc, lowered);
             lowered
         };
-        out.extend_from_slice(&sed[..2]);
+        out.extend_from_slice(&u16::try_from(fn_value).unwrap_or(0).to_le_bytes());
         out.extend_from_slice(&lowered.to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&u32::MAX.to_le_bytes());
@@ -479,7 +512,9 @@ pub(super) fn bookmark_starts(
 
 /// Translate a Word 2.0 `CLX`, whose piece table has a two-byte length,
 /// into the Word 6 form, with every property group and piece modifier
-/// translated.
+/// translated. A Macintosh piece modifier holds the opcode in the seven
+/// bits below its high bit and the operand in its low byte; its piece flags,
+/// whose Macintosh layout is not known, are cleared.
 ///
 /// # Errors
 ///
@@ -487,6 +522,7 @@ pub(super) fn bookmark_starts(
 pub(super) fn clx(
     clx: &[u8],
     styles: &StyleIndexes,
+    dialect: &Dialect,
     location: u32,
     report: &mut Report,
     budget: &mut Budget,
@@ -498,50 +534,85 @@ pub(super) fn clx(
     let mut groups: Vec<Vec<u8>> = Vec::new();
     let mut offset = 0;
     while clx.get(offset) == Some(&0x01) {
-        let size = word(clx, offset + 1).ok_or_else(|| corrupted("property group is truncated"))?;
+        let size = dialect
+            .word(clx, offset + 1)
+            .ok_or_else(|| corrupted("property group is truncated"))?;
         let group = clx
             .get(offset + 3..offset + 3 + size)
             .ok_or_else(|| corrupted("property group is truncated"))?;
         let mut translated = Vec::new();
-        sprm::translate(group, styles, location, report, &mut translated);
+        dialect.translate(group, styles, location, report, &mut translated);
         groups.push(translated);
         offset += 3 + size;
     }
     if clx.get(offset) != Some(&0x02) {
         return Err(corrupted("has no piece descriptor table"));
     }
-    let size = word(clx, offset + 1).ok_or_else(|| corrupted("piece table is truncated"))?;
-    let mut plc = clx
+    let size = dialect
+        .word(clx, offset + 1)
+        .ok_or_else(|| corrupted("piece table is truncated"))?;
+    let stored = clx
         .get(offset + 3..offset + 3 + size)
-        .ok_or_else(|| corrupted("piece table is truncated"))?
-        .to_vec();
-    if plc.len() < 16 || (plc.len() - 4) % 12 != 0 {
+        .ok_or_else(|| corrupted("piece table is truncated"))?;
+    if stored.len() < 16 || (stored.len() - 4) % 12 != 0 {
         return Err(corrupted("piece table has a partial entry"));
     }
-    let count = (plc.len() - 4) / 12;
+    let count = (stored.len() - 4) / 12;
+    let mut plc = Vec::with_capacity(stored.len());
+    for index in 0..=count {
+        let cp = dialect.long(stored, index * 4).unwrap_or(0);
+        plc.extend_from_slice(&cp.to_le_bytes());
+    }
     for index in 0..count {
-        let at = (count + 1) * 4 + index * 8 + 6;
-        let prm = u16::from_le_bytes([plc[at], plc[at + 1]]);
-        let lowered = if prm & 1 == 1 {
-            prm
-        } else if prm == 0 {
+        let at = (count + 1) * 4 + index * 8;
+        let flags = if dialect.is_mac() {
             0
         } else {
-            let mut sprms = Vec::new();
-            let [low, high] = prm.to_le_bytes();
-            let single = [low >> 1, high];
-            sprm::translate(&single, styles, location, report, &mut sprms);
-            match sprms.as_slice() {
-                [] => 0,
-                &[op, value] if op < 0x80 => (u16::from(op) << 1) | (u16::from(value) << 8),
-                _ => {
-                    let index = u16::try_from(groups.len()).unwrap_or(u16::MAX >> 1);
-                    groups.push(sprms);
-                    (index << 1) | 1
-                },
-            }
+            dialect.word(stored, at).unwrap_or(0)
         };
-        plc[at..at + 2].copy_from_slice(&lowered.to_le_bytes());
+        let fc = dialect.long(stored, at + 2).unwrap_or(0);
+        let prm = dialect.word(stored, at + 6).unwrap_or(0);
+        let single = match dialect {
+            _ if prm == 0 => None,
+            Dialect::Word2 if prm & 1 == 1 => {
+                // A group index: the groups keep their order.
+                plc.extend_from_slice(&u16::try_from(flags).unwrap_or(0).to_le_bytes());
+                plc.extend_from_slice(&fc.to_le_bytes());
+                plc.extend_from_slice(&u16::try_from(prm).unwrap_or(0).to_le_bytes());
+                continue;
+            },
+            Dialect::Word2 => {
+                let [low, high] = u16::try_from(prm).unwrap_or(0).to_le_bytes();
+                Some([low >> 1, high])
+            },
+            Dialect::Mac(_) if prm & 0x8000 != 0 => {
+                report.record_word2_once(Word2Defect::UnverifiedProperty, 0);
+                None
+            },
+            Dialect::Mac(_) => {
+                let [high, low] = u16::try_from(prm).unwrap_or(0).to_be_bytes();
+                Some([high & 0x7F, low])
+            },
+        };
+        let lowered = match single {
+            None => 0,
+            Some(single) => {
+                let mut sprms = Vec::new();
+                dialect.translate(&single, styles, location, report, &mut sprms);
+                match sprms.as_slice() {
+                    [] => 0,
+                    &[op, value] if op < 0x80 => (u16::from(op) << 1) | (u16::from(value) << 8),
+                    _ => {
+                        let index = u16::try_from(groups.len()).unwrap_or(u16::MAX >> 1);
+                        groups.push(sprms);
+                        (index << 1) | 1
+                    },
+                }
+            },
+        };
+        plc.extend_from_slice(&u16::try_from(flags).unwrap_or(0).to_le_bytes());
+        plc.extend_from_slice(&fc.to_le_bytes());
+        plc.extend_from_slice(&lowered.to_le_bytes());
     }
     let mut out = Vec::new();
     for group in &groups {
@@ -571,6 +642,7 @@ pub(super) fn runs(
     kind: Kind,
     file: &[u8],
     styles: &StyleIndexes,
+    dialect: &Dialect,
     report: &mut Report,
     budget: &mut Budget,
 ) -> Vec<Vec<Run>> {
@@ -590,7 +662,7 @@ pub(super) fn runs(
             all.push(Vec::new());
             continue;
         };
-        match page_runs(page, start, kind, styles, report, budget) {
+        match page_runs(page, start, kind, styles, dialect, report, budget) {
             Some(runs) => all.push(runs),
             None => break,
         }
@@ -603,6 +675,7 @@ fn page_runs(
     page_offset: usize,
     kind: Kind,
     styles: &StyleIndexes,
+    dialect: &Dialect,
     report: &mut Report,
     budget: &mut Budget,
 ) -> Option<Vec<Run>> {
@@ -613,14 +686,7 @@ fn page_runs(
         report.record(Defect::FormattedDiskPage, offset(0));
         return Some(Vec::new());
     }
-    let fc = |index: usize| {
-        u32::from_le_bytes([
-            page[index * 4],
-            page[index * 4 + 1],
-            page[index * 4 + 2],
-            page[index * 4 + 3],
-        ])
-    };
+    let fc = |index: usize| dialect.long(page, index * 4).unwrap_or(0);
     let mut runs = Vec::new();
     for index in 0..count {
         let (start, end) = (fc(index), fc(index + 1));
@@ -651,7 +717,7 @@ fn page_runs(
         // A translated paragraph group is at most twice its stored bytes;
         // a character group has a bound of its own.
         let translated = match kind {
-            Kind::Character => sprm::MAX_CHARACTER_GROUP,
+            Kind::Character => dialect.max_character_group(),
             Kind::Paragraph => stored.len() * 2,
         };
         if !budget.charge(translated + RUN_OVERHEAD) {
@@ -661,13 +727,13 @@ fn page_runs(
         let istd = match kind {
             Kind::Character => {
                 if !stored.is_empty() {
-                    sprm::character(stored, location, report, &mut grpprl);
+                    dialect.character(stored, location, report, &mut grpprl);
                 }
                 0
             },
             Kind::Paragraph => match stored.split_first() {
                 Some((&stc, rest)) => {
-                    sprm::translate(
+                    dialect.translate(
                         rest.get(6..).unwrap_or(&[]),
                         styles,
                         location,

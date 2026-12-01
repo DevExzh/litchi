@@ -23,6 +23,8 @@ pub(crate) const HEADER_LEN: usize = 0x20;
 pub(crate) enum Kind {
     /// Word for Windows 2.0: `wIdent` 0xA5DB, `nFib` 0x2D.
     Word2,
+    /// Word for Macintosh 4/5: big-endian `wIdent` 0xFE37, `nFib` 0x23.
+    MacWord,
 }
 
 /// The flat format whose FIB `header` begins, if any. Only the first
@@ -33,10 +35,22 @@ pub(crate) fn recognise(header: &[u8]) -> Option<Kind> {
     let long = |at: usize| {
         u32::from_le_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
     };
-    // `fcMin` and `fcMac` bound the text, which follows the FIB.
+    let big = |at: usize| {
+        u32::from_be_bytes([header[at], header[at + 1], header[at + 2], header[at + 3]])
+    };
+    // `fcMin` and `fcMac` bound the text, which follows the FIB, and
+    // `cbMac`, the meaningful length, ends after it.
     let text = long(0x18)..=long(0x1C);
+    let mac_text = big(0x14)..=big(0x18);
     match (word(0), word(2)) {
         (0xA5DB, 0x002D) if *text.start() >= 0x20 && !text.is_empty() => Some(Kind::Word2),
+        (0x37FE, 0x2300)
+            if *mac_text.start() >= 0x100
+                && !mac_text.is_empty()
+                && big(0x1C) >= *mac_text.end() =>
+        {
+            Some(Kind::MacWord)
+        },
         _ => None,
     }
 }
@@ -99,11 +113,13 @@ pub(crate) fn lower(
 ) -> Result<crate::word6::Lowered> {
     match kind {
         Kind::Word2 => crate::word6::lower_word2(bytes, has_password, limits),
+        Kind::MacWord => crate::word6::lower_mac_word(bytes, has_password, limits),
     }
 }
 
 /// Whether `header` begins with the FIB of a Word-family file stored without
-/// a compound file, such as a Word for Windows 2.0 document.
+/// a compound file, such as a Word for Windows 2.0 or Word for Macintosh 4/5
+/// document.
 ///
 /// Only the first 32 bytes are read; a shorter `header` is not recognised.
 /// [`crate::Package`] reads such a file read-only; see
