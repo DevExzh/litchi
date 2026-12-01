@@ -456,6 +456,18 @@ impl Reader<'_, '_, '_> {
                         });
                     }
                 },
+                // The current page number, a special character that Word
+                // displays as a PAGE field would.
+                0x00 if special => {
+                    flush(&mut pending, inlines, false);
+                    inlines.push(Inline::FieldBegin(props.clone()));
+                    inlines.push(Inline::FieldCode {
+                        code: " PAGE ".to_owned(),
+                        props: props.clone(),
+                    });
+                    inlines.push(Inline::FieldSeparator(props.clone()));
+                    inlines.push(Inline::FieldEnd(props.clone()));
+                },
                 0x09 => {
                     flush(&mut pending, inlines, false);
                     inlines.push(Inline::Tab(props.clone()));
@@ -623,15 +635,33 @@ impl Reader<'_, '_, '_> {
         let (width, height) = size
             .or_else(|| intrinsic_size(&self.model.images[image]))
             .unwrap_or((914_400, 914_400));
+        let description = self.picture_description(picture, location)?;
         inlines.push(Inline::Picture(Picture {
             image,
             width,
             height,
             floating: None,
-            description: None,
+            description,
             props: props.clone(),
         }));
         Ok(())
+    }
+
+    /// A picture's alternative text; one that cannot be read is recorded
+    /// and the picture kept without it.
+    fn picture_description(
+        &mut self,
+        picture: &litchi_doc::image::Image,
+        location: Location,
+    ) -> Result<Option<String>> {
+        match self.document.image_description(picture) {
+            Ok(description) => Ok(description),
+            Err(_) => {
+                self.recorder
+                    .degraded(Category::Images, location, Reason::UnreadableSource)?;
+                Ok(None)
+            },
+        }
     }
 
     /// The floating pictures anchored at `cp`; other drawings are reported.
@@ -705,12 +735,13 @@ impl Reader<'_, '_, '_> {
                     (width, height, None)
                 },
             };
+            let description = self.picture_description(&picture, location)?;
             inlines.push(Inline::Picture(Picture {
                 image,
                 width,
                 height,
                 floating,
-                description: None,
+                description,
                 props: props.clone(),
             }));
         }
@@ -734,6 +765,10 @@ impl Reader<'_, '_, '_> {
                     location,
                     Reason::NotYetSupported,
                 )?;
+            }
+            if flattened.drawings {
+                self.recorder
+                    .dropped(Category::Shapes, location, Reason::NotYetSupported)?;
             }
             if flattened.fields {
                 self.recorder
@@ -764,8 +799,10 @@ struct FlattenedTextBox {
     fields: bool,
     /// The story held an inline picture or an `INCLUDEPICTURE` field.
     pictures: bool,
-    /// The story held an embedded object (`EMBED`) or a drawing anchor.
+    /// The story held an embedded object (`EMBED`).
     objects: bool,
+    /// The story held a floating drawing's anchor (U+0008).
+    drawings: bool,
 }
 
 /// Flatten a text box story. A field's instruction, from its U+0013 to its
@@ -811,7 +848,7 @@ fn flatten_text_box(story: &str) -> FlattenedTextBox {
         }
         match character {
             '\u{1}' => flattened.pictures = true,
-            '\u{8}' => flattened.objects = true,
+            '\u{8}' => flattened.drawings = true,
             '\u{7}' => {
                 flattened.tables = true;
                 flattened.text.push('\t');
@@ -991,11 +1028,14 @@ mod tests {
                 fields: true,
                 pictures: true,
                 objects: true,
+                drawings: true,
             }
         );
         let plain = flatten_text_box("plain\rtext");
         assert_eq!(plain.text, "plain\rtext\r");
-        assert!(!(plain.tables || plain.fields || plain.pictures || plain.objects));
+        assert!(
+            !(plain.tables || plain.fields || plain.pictures || plain.objects || plain.drawings)
+        );
         let linked = flatten_text_box("\u{13} INCLUDEPICTURE \"x.png\" \u{14}\u{1}\u{15}");
         assert!(linked.pictures && !linked.objects);
         assert_eq!(linked.text, "");

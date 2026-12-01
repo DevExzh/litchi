@@ -64,7 +64,7 @@ pub(crate) struct StatsJson {
 
 /// Build the typed JSON view without an intermediate textual JSON round trip.
 pub(crate) fn view_json(doc: &Doc, mode: Mode) -> Result<Json> {
-    let paragraphs = doc.body_paragraph_texts()?;
+    let paragraphs = doc.body_paragraph_displayed_texts()?;
     match mode {
         Mode::Text => Ok(Json::Text(TextJson {
             total_elements: paragraphs.len(),
@@ -126,7 +126,7 @@ pub(crate) fn view_json(doc: &Doc, mode: Mode) -> Result<Json> {
 
 /// Render the four document modes supported by the tier-2 DOC adapter.
 pub(crate) fn view_to<W: fmt::Write>(doc: &Doc, mode: Mode, out: &mut W) -> Result<()> {
-    let paragraphs = doc.body_paragraph_texts()?;
+    let paragraphs = doc.body_paragraph_displayed_texts()?;
     match mode {
         Mode::Text => {
             for paragraph in paragraphs.iter() {

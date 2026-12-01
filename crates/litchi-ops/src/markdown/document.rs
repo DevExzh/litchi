@@ -115,6 +115,12 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
         markdown.push_str(&bundle.render_note_definitions(options)?);
     }
     check_source(view)?;
+    // DOC text carries its field marks, anchors and breaks as control
+    // characters, which Markdown cannot hold.
+    #[cfg(feature = "doc")]
+    if matches!(view.inner(), Inner::Doc(_)) {
+        return Ok(super::writer::without_controls(markdown));
+    }
     Ok(markdown)
 }
 

@@ -42,6 +42,28 @@ impl Document {
         image.data(data_stream, word_document)
     }
 
+    /// The alternative text of an image (`wzDescription`, [MS-ODRAW]
+    /// 2.3.4.3), read from its OfficeArt shape: the Data-stream shape after an
+    /// inline PICF, or the drawing's shape of a floating picture. `None` when
+    /// the picture has none.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`crate::image::ImageError`] when the picture's PICF or
+    /// OfficeArt shape cannot be read.
+    pub fn image_description(
+        &self,
+        image: &crate::image::Image,
+    ) -> std::result::Result<Option<String>, crate::image::ImageError> {
+        if let Some((header, shape_id)) = image.drawing_reference() {
+            return self.0.drawing_images.description(header, shape_id);
+        }
+        let data_stream = self.get_data_stream(image.pic_offset()).ok_or(
+            crate::image::ImageError::InvalidPicOffset(image.pic_offset()),
+        )?;
+        image.inline_description(data_stream)
+    }
+
     pub(super) fn floating_image_at(
         &self,
         cp: u32,

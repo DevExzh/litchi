@@ -257,6 +257,9 @@ impl Row {
     }
 }
 
+/// The page and section break character.
+const PAGE_BREAK: char = '\u{c}';
+
 /// A cell in a table.
 ///
 /// Represents a table cell in the binary DOC format.
@@ -294,11 +297,15 @@ impl Cell {
         paragraphs: Vec<Paragraph>,
         properties: Option<CellProperties>,
     ) -> Self {
-        let text = paragraphs
+        let mut text = paragraphs
             .iter()
             .filter_map(|p| p.text().ok())
             .collect::<Vec<&str>>()
             .join("\n");
+        // Word ignores a page or section break character inside a table;
+        // one reaches a cell's text when a section mark that precedes the
+        // table is joined with the cell's first paragraph.
+        text.retain(|character| character != PAGE_BREAK);
         Self {
             text: Arc::new(text),
             paragraphs: Arc::new(paragraphs),
@@ -309,7 +316,9 @@ impl Cell {
 
     /// Get the text content of this cell.
     ///
-    /// Concatenates all text from all paragraphs in the cell.
+    /// Concatenates all text from all paragraphs in the cell, without page
+    /// or section break characters (0x0C), which Word ignores inside a
+    /// table.
     pub fn text(&self) -> Result<&str> {
         Ok(&self.text)
     }
@@ -637,6 +646,16 @@ mod tests {
     fn test_cell_text() {
         let cell = Cell::new("Cell content".to_string());
         assert_eq!(cell.text().unwrap(), "Cell content");
+    }
+
+    #[test]
+    fn a_cell_leaves_out_page_and_section_break_characters() {
+        let paragraphs = vec![
+            Paragraph::new("\u{c}Item No".to_string()),
+            Paragraph::new("Second".to_string()),
+        ];
+        let cell = Cell::with_properties(paragraphs, None);
+        assert_eq!(cell.text().unwrap(), "Item No\nSecond");
     }
 
     #[test]

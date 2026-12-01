@@ -391,15 +391,13 @@ impl Doc {
         Ok(self.reader()?.body_paragraphs())
     }
 
-    /// Collect the ordinary main-story paragraph text for a whole-document
-    /// view.  Collection is local to the view request; the handle retains no
-    /// second paragraph model or full-document text cache.
-    pub(crate) fn body_paragraph_texts(&self) -> Result<Vec<String>> {
-        let result = (|| -> Result<Vec<String>> {
-            self.body_paragraphs()?
-                .map(|paragraph| paragraph.map(str::to_owned).map_err(Into::into))
-                .collect()
-        })();
+    /// Collect the ordinary main-story paragraph text, as Word displays its
+    /// special characters, for a whole-document view.  Collection is local to
+    /// the view request; the handle retains no second paragraph model or
+    /// full-document text cache.
+    pub(crate) fn body_paragraph_displayed_texts(&self) -> Result<Vec<String>> {
+        let result =
+            (|| -> Result<Vec<String>> { Ok(self.reader()?.body_paragraph_displayed_texts()?) })();
         self.check_source()?;
         result
     }

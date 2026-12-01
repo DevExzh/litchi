@@ -10,6 +10,8 @@
 # PowerPoint keeps in the slide list, which the facade dropped.
 # Reviewed behaviour change: ODP Markdown with metadata now carries
 # the document properties projected from meta.xml; the facade reported none.
+# Reviewed behaviour change: DOC Markdown shows a symbol as its symbol character
+# and carries no control character other than tab and line feed.
 # Reviewed behaviour change: the shared ODF meta.xml conversion now
 # carries dc:language, so metadata+html front matter of six ODT/ODP fixtures gains a
 # `language:` line (empty for tdf169979's empty <dc:language/>).
@@ -31,9 +33,9 @@
 # tdf167569-2.rtf, whose revision root is missing from its rsidtbl, now opens.
 # Reviewed behaviour change: tdf108545_embeddedDocxIcon.docx converts; the body-level
 # bookmarkStart/bookmarkEnd that made it refused only marks a position between blocks.
-govdocs1/doc/381233.doc	3227:05e667f7f5230afc	=	3154:0872198d7704e0d5	=	3618:7ac6f3287e109ca5	=
-govdocs1/doc/387660.doc	11023:297a4f7002a08ba0	=	10806:94ee02c3f48dc64f	=	14149:406ca62dc8f425f1	=
-govdocs1/doc/532241.doc	932:121fafc9c5e5c3dd	=	921:6dcbeb7b571f8820	=	932:121fafc9c5e5c3dd	=
+govdocs1/doc/381233.doc	3218:be9520b87b40da73	=	3145:4b7577f9b53dc63c	=	3609:77e660fffbd5b938	=
+govdocs1/doc/387660.doc	10984:19949a0c32799296	=	10767:a8c83ba135d1140b	=	14110:1e6c2a5e66596943	=
+govdocs1/doc/532241.doc	926:db7bd8625c7063a5	=	915:dbf9628a31ae109c	=	926:db7bd8625c7063a5	=
 govdocs1/doc/894533.doc	!Unsupported	=	=	=	=	=
 libreoffice-core/embeddedobj/qa/cppunit/data/insert-file-config.doc	7:8a7794b77af2325b	=	=	=	318:4e260bdec9bb7b2d	=
 libreoffice-core/oox/qa/unit/data/chart-data-label-char-color.docx	!Unsupported	=	=	=	=	=
@@ -224,35 +226,35 @@ office-interop/libreoffice-resaved/relsize-litchi.rtf	59:4c445d466211ecd1	=	=	=	
 office-interop/libreoffice-resaved/shapes-litchi.pptx	452:a037dddb11eb96bf	=	=	=	829:58d681d6de595ff3	=
 office-interop/litchi-changed/45543-transition-litchi.ppt	2477:b45e39a6d37d0795	=	=	=	2829:49f82ad603dd1301	=
 office-interop/litchi-changed/document-properties-litchi.docx	35:03e5b3f62a9abab4	=	=	=	252:9a6715a16884501a	=
-office-interop/litchi-changed/noheadfoot-litchi.doc	153:df28368ddec51d0f	=	149:b64e9185512d8e9b	=	473:a71135204bb8b39c	=
+office-interop/litchi-changed/noheadfoot-litchi.doc	153:734bfb301643c173	=	149:ab13ddb2624b7aa7	=	473:5cdcf74e5af372a0	=
 office-interop/litchi-changed/relsize-litchi.rtf	59:4c445d466211ecd1	=	=	=	=	=
 office-interop/litchi-changed/shapes-litchi.pptx	454:c9a0295ae9cd744f	=	=	=	700:0cf222d8a3c368f9	=
-ole/doc/3endnotes.doc	8865:bdecc0a9803cc007	=	8768:b5c62df23e4f8dc0	=	9209:a01e1426a854b243	=
-ole/doc/DiffFirstPageHeadFoot.doc	486:f6778906a4aa243b	=	482:9f87a8fb1e9fdb8f	=	806:f976c0b005f17788	=
-ole/doc/FancyFoot.doc	352:78df83d4efe76464	=	348:329872ceea5ccc50	=	672:39f3c6375bae9329	=
+ole/doc/3endnotes.doc	8852:413b1c9ba51cb9e7	=	8755:3c2a70ddfae6636a	=	9196:d4ab60df4a57d2db	=
+ole/doc/DiffFirstPageHeadFoot.doc	482:5c58375a7a357497	=	478:6201058405b96d73	=	802:4ca3abdc89eac764	=
+ole/doc/FancyFoot.doc	345:e72d647a3f1e9882	=	341:12c8d2625f9ef65e	=	665:350a3f3326e766f9	=
 ole/doc/FloatingPictures.doc	!Unsupported	=	=	=	=	=
 ole/doc/HeaderFooterProblematic.doc	16068:fd3e67be13b71c43	=	=	=	20467:f5a727d66969f52a	=
-ole/doc/HeaderFooterUnicode.doc	587:56f2cd5319945e4c	=	581:337b055448dacf22	=	907:07250fd3cd4e8c00	=
+ole/doc/HeaderFooterUnicode.doc	583:f06fe766b313c978	=	577:5a96e0e8bf307676	=	903:24e975d456fce0b4	=
 ole/doc/Lists.doc	!Unsupported	=	=	=	=	=
-ole/doc/NoHeadFoot.doc	196:11cb299db325f89c	=	192:6ae5457ea9b8d648	=	516:6f9a5961d67d578d	=
+ole/doc/NoHeadFoot.doc	196:c796ebcbc260b7a0	=	192:4afe264259871cb4	=	516:c612c127e54595d9	=
 ole/doc/PasswordProtected.doc	!InvalidFormat	=	=	=	=	=
 ole/doc/PngPicture.doc	!unsupported_element	=	=	=	=	=
-ole/doc/ThreeColFoot.doc	300:b411d0b92f0be5a4	=	296:634ea2f4d27770a8	=	620:4e390caab1bf9a09	=
-ole/doc/ThreeColHead.doc	304:39ae3723035a9115	=	300:b1c3b3ccce4220b1	=	624:c903d84a665e26c1	=
-ole/doc/ThreeColHeadFoot.doc	369:e1386969286abc89	=	365:21045ae5fe7deb8d	=	689:6131f85a41d75705	=
-ole/doc/cfb-truncated-final-sector.doc	121:b40a33e2ac583471	=	=	=	513:84c3e4ea6dceb293	=
-ole/doc/cfb-v3-uninitialized-size-high-word.doc	3998:bb97f1e486dc2a0a	=	3971:61174b9bf699cebb	=	4415:37f8097d9ac6af77	=
+ole/doc/ThreeColFoot.doc	296:259d776732b7c5b0	=	292:b8f1618c2be74e7c	=	616:ed484c4a472a66b5	=
+ole/doc/ThreeColHead.doc	300:4c39bc6567444489	=	296:ca15ea6c4ee50cad	=	620:e05c7d381e76ecbd	=
+ole/doc/ThreeColHeadFoot.doc	365:0f04d9451f266155	=	361:540979033ff86b01	=	685:280b787fc0153a69	=
+ole/doc/cfb-truncated-final-sector.doc	112:9892208d5a66dd93	=	=	=	504:f0df4e9d9c14dc49	=
+ole/doc/cfb-v3-uninitialized-size-high-word.doc	3995:d02dfadf1561602c	=	3968:d224d231951c865f	=	4412:3250f3283f5f1b33	=
 ole/doc/cjklist30.doc	!Unsupported	=	=	=	=	=
 ole/doc/cjklist31.doc	!Unsupported	=	=	=	=	=
 ole/doc/cjklist34.doc	!Unsupported	=	=	=	=	=
 ole/doc/cjklist35.doc	!Unsupported	=	=	=	=	=
-ole/doc/commented-table.doc	66:153f772dde1aa92d	=	=	=	405:a64c5aa7614349a2	=
+ole/doc/commented-table.doc	64:8a06312af43655eb	=	=	=	403:4cfc95283d62b4f4	=
 ole/doc/documentProperties.doc	23:e35daa384155e74b	=	=	=	295:6219873f17089182	=
 ole/doc/duplicate-style-names.doc	314:3fc5ef2eaad71af0	=	308:fdff528011702d88	=	385:6771d631f448ea28	=
 ole/doc/empty.doc	2:08547e07b5084555	=	=	=	337:df7b4ce6ec11775e	=
-ole/doc/endingnote.doc	53:50a9b0c702e09ffc	=	42:4cff0615d84ef305	=	150:487a8846522fc0d0	=
+ole/doc/endingnote.doc	51:335368c2ad961a94	=	40:471dad83758ea4bf	=	148:5140181461016098	=
 ole/doc/equation.doc	!Unsupported	=	=	=	=	=
-ole/doc/first-header-footer.doc	369:fb1971569b63184c	=	=	=	664:2459c35892be1212	=
+ole/doc/first-header-footer.doc	365:380d8dbc040ecbb0	=	=	=	660:4ac58b46b50d35ee	=
 ole/doc/footnote.doc	!CorruptedFile	=	=	=	=	=
 ole/doc/hyperlink.doc	!Unsupported	=	=	=	=	=
 ole/doc/image-comment-at-char.doc	!unsupported_element	=	=	=	=	=
@@ -349,7 +351,7 @@ ooxml/pptx/trigger.pptx	11:519e87d1cc6f685c	=	=	=	176:abae3a3e97a84734	=
 poi/poi-scratchpad/src/main/resources/org/apache/poi/hslf/data/empty.ppt	0:cbf29ce484222325	=	=	=	211:3585cd9c3f3a3930	=
 poi/test-data/document/47950_normal.doc	32:ed7d1d2cb7838597	=	=	=	354:afc581f1d8153d97	=
 poi/test-data/document/61745.docx	!Unsupported	=	=	=	=	=
-poi/test-data/document/Bug53453Section.doc	21:e243c3941c72b4aa	=	=	=	330:88fcf33c170578b4	=
+poi/test-data/document/Bug53453Section.doc	21:4d9e18c9ac39594e	=	=	=	330:a0349411026015c0	=
 poi/test-data/document/Bug54849.docx	!Unsupported	=	=	=	=	=
 poi/test-data/document/ComplexNumberedLists.docx	320:5014840cf5fd6518	=	=	=	456:1cf47933c80771fb	=
 poi/test-data/document/EmbeddedDocument.docx	4049:c7ee55c214c6f45f	=	=	=	4181:d691c56649461156	=
@@ -362,8 +364,8 @@ poi/test-data/document/heading123.docx	!Unsupported	=	=	=	=	=
 poi/test-data/document/password_password_cryptoapi.doc	!InvalidFormat	=	=	=	=	=
 poi/test-data/document/password_tika_binaryrc4.doc	!InvalidFormat	=	=	=	=	=
 poi/test-data/document/saut_page.docx	!Unsupported	=	=	=	=	=
-poi/test-data/document/saved-by-table.doc	28434:f080393c2d478c19	=	28042:0e278b6915c6416f	=	28853:b440ba9c9fd5942e	=
-poi/test-data/document/test.doc	564:5e883ba0dd103b94	=	521:3e537dee9e1f5913	=	564:5e883ba0dd103b94	=
+poi/test-data/document/saved-by-table.doc	28430:95ffce204d89abcd	=	28038:77abca6f648312bd	=	28849:7860da82f2a5e09e	=
+poi/test-data/document/test.doc	562:0cd4dd506ccf8772	=	519:687e3b574c673189	=	562:0cd4dd506ccf8772	=
 poi/test-data/document/testComment.docx	!Unsupported	=	=	=	=	=
 poi/test-data/document/word_with_embeded.doc	!Unsupported	=	=	=	=	=
 poi/test-data/hpsf/TestBug52117.doc	706:7e30073524f72597	=	=	=	1058:f46207d528018eb2	=

@@ -10,6 +10,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_doc::Document::image_description` reads a picture's alternative
+  text (`wzDescription`) from its OfficeArt shape, inline or floating.
+- `litchi_doc::Run::displayed_text` and
+  `litchi_doc::Document::body_paragraph_displayed_texts` give text as Word
+  displays it: a symbol run shows its symbol character and the current page
+  number special character shows nothing.
 - `litchi_doc::Document::text_boxes_at` returns the text boxes a floating
   anchor shows, including those inside an anchored group.
 - `litchi_xls::Error::ReaderLimit` reports a workbook that holds more of
@@ -184,6 +190,20 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOC: paragraph properties and table membership follow the paragraph
+  mark (see Fixed), so in fast-saved documents tables can regroup: rows move
+  into or out of a table and adjacent tables can merge or split. The
+  `/body/tbl[n]` and `/body/p[n]` paths of the unified API shift in those
+  files, which include some Word 97, Word 6.0/95 and Word for Windows 2.0
+  files. Paragraph counts and text do not change.
+- DOC: the Markdown export and the text, annotated, outline and stats views
+  show a symbol (`sprmCSymbol`) as its symbol character, a private-use
+  character of its symbol font, instead of its stored placeholder, and show
+  nothing for the current page number special character. The Markdown export
+  carries no control character other than tab and line feed: line, page and
+  column breaks become a space, and field marks, note references and object
+  anchors are dropped. `litchi_doc::Run::text`, `Paragraph::text` and
+  `Document::text` still return the stored text.
 - **Breaking:** `litchi_ole_common::property_set::SummaryProperties::to_streams`
   returns `litchi_ole_common::Error`. A property set that would not read
   back as written, or a stream read with content-changing repairs, is now
@@ -396,8 +416,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - DOC to DOCX conversion carries text boxes into the DOCX body as flattened
   text, showing field results without field instructions, instead of
   dropping them, and writes custom properties whose values hold line breaks.
-- DOCX writing turns tabs and line ends in run text into `w:tab` and `w:br`
-  instead of literal characters that readers show as spaces.
+- DOC to DOCX conversion writes tabs and line ends in run text as `w:tab`
+  and `w:br` instead of literal characters that readers show as spaces.
 - RTF: in a body without `\pard`, a paragraph-property splice that restores
   later paragraphs with a `\pard` replay repeats the controls before the
   first text, on both sides of any header table, bookmark, field or other
@@ -416,6 +436,21 @@ The format is based on [Keep a Changelog], and this project adheres to
   group dropped. An over-long or
   out-of-range MiniFAT chain that no stream uses and a classic Mac root entry
   name are repaired and recorded; a cyclic MiniFAT is reported as a cycle.
+- DOC: a table cell's text leaves out page and section break characters,
+  which Word ignores inside a table; one reached the first cell of a table
+  that follows a section break.
+- DOC to DOCX conversion carries a picture's alternative text into the
+  picture's `descr`, and records an Images finding when it cannot be read; a
+  floating drawing's anchor inside a text box is reported under Shapes.
+- DOC to DOCX conversion writes the current page number special character
+  of a header or footer as a PAGE field, as Word displays it, instead of
+  dropping it.
+- DOC: a body text replacement of a paragraph whose text is a special
+  character, such as a symbol or a custom note mark, is refused as
+  structural content instead of drawing the new text as that symbol, also
+  through `litchi_doc::source_backed` and for an empty paragraph whose mark
+  is such a character. An inserted paragraph does not copy that formatting
+  from its neighbour's mark.
 - DOC: a paragraph takes its properties from its paragraph mark, so a
   fast-saved document whose paragraph text and mark lie in different pieces
   reads the mark's alignment, indents, style and table membership; a
