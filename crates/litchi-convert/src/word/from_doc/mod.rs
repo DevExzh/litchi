@@ -451,7 +451,50 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                 Reason::NotYetSupported,
             )?;
         }
-        self.report_word6()
+        self.report_word6()?;
+        self.report_write()
+    }
+
+    /// Record what reading a Word for MS-DOS source omitted or repaired: an
+    /// omitted formatting kind is a dropped construct, a repair an
+    /// approximated one. Each class is recorded once.
+    fn report_write(&mut self) -> Result<()> {
+        use litchi_doc::write::{Defect, Omission};
+        let mut seen = Vec::new();
+        for tolerated in self.document.tolerance_report().defects() {
+            let litchi_doc::Defect::Write(defect) = tolerated.defect else {
+                continue;
+            };
+            if seen.contains(&defect) {
+                continue;
+            }
+            seen.push(defect);
+            let category = match defect {
+                Defect::Omitted(Omission::StyleSheet) => Category::Styles,
+                Defect::Omitted(Omission::ParagraphFlags) | Defect::TabStops => {
+                    Category::ParagraphFormatting
+                },
+                Defect::Omitted(Omission::CharacterFlags)
+                | Defect::FormattedDiskPage
+                | Defect::RunOrder => Category::CharacterFormatting,
+                Defect::Omitted(Omission::DivisionFormat)
+                | Defect::DivisionTable
+                | Defect::DivisionProperties
+                | Defect::PageGeometry => Category::Sections,
+                Defect::FootnoteTable => Category::FootnotesEndnotes,
+                Defect::CodePage | Defect::SpecialCharacter => Category::Text,
+                Defect::Summary => Category::Metadata,
+                _ => Category::Other,
+            };
+            if matches!(defect, Defect::Omitted(_)) {
+                self.recorder
+                    .dropped(category, Location::Document, Reason::NotYetSupported)?;
+            } else {
+                self.recorder
+                    .degraded(category, Location::Document, Reason::Approximated)?;
+            }
+        }
+        Ok(())
     }
 
     /// Record what reading a Word 6.0/95 or Word for Windows 2.0 source

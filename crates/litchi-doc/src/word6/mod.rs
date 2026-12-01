@@ -26,7 +26,8 @@
 //! [`crate::word6::Version::Word2`], its omissions are listed the same way,
 //! and what is particular to Word 2.0 is recorded as a
 //! [`crate::Defect::Word2`] entry with a [`crate::word6::Word2Defect`]
-//! class. Word for Windows 1.x and Word for DOS files are not read.
+//! class. Word for Windows 1.x files are not read; Word for DOS files are
+//! read through [`crate::write`].
 //!
 //! Far East (double-byte) Word 6.0/95 documents and those that store 16-bit
 //! characters are refused with [`crate::Error::UnsupportedLegacyDocument`].
@@ -54,10 +55,10 @@ impl crate::Package {
         self.document().word_version()
     }
 
-    /// Refuse a change to a Word for Windows 2.0 or Word 6.0/95 package,
-    /// which is read-only.
+    /// Refuse a change to a package older than Word 97 (Word for Windows
+    /// 2.0, Word 6.0/95 or Word for MS-DOS), which is read-only.
     pub(crate) fn refuse_read_only(&self) -> crate::Result<()> {
-        match self.word_version() {
+        match self.document().legacy_version() {
             Some(version) => Err(crate::Error::ReadOnly(version)),
             None => Ok(()),
         }

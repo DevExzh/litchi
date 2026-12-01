@@ -1001,6 +1001,10 @@ pub enum Defect {
     /// A Word for Windows 2.0 deviation the reader repaired while
     /// translating the document; see [`crate::word6::Word2Defect`].
     Word2(crate::word6::Word2Defect),
+    /// A Word for MS-DOS deviation the reader repaired, or Word for MS-DOS
+    /// formatting the document model does not carry; see
+    /// [`crate::write::Defect`].
+    Write(crate::write::Defect),
 }
 
 impl Defect {
@@ -1026,7 +1030,14 @@ impl Defect {
             Self::Equation(defect) => defect.repair(),
             Self::Word6(defect) => defect.repair(),
             Self::Word2(defect) => defect.repair(),
+            Self::Write(defect) => defect.repair(),
         }
+    }
+}
+
+impl From<crate::write::Defect> for Defect {
+    fn from(defect: crate::write::Defect) -> Self {
+        Self::Write(defect)
     }
 }
 
