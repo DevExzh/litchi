@@ -53,6 +53,10 @@ struct Word6 {
     /// Add two user styles (indexes 12 and 13) based on each other, the
     /// second named like style 11.
     style_cycle: bool,
+    /// A raw Word 6 `SttbfAssoc` (FIB pair 32).
+    associated: Option<Vec<u8>>,
+    /// A `\u{5}SummaryInformation` stream.
+    summary: Option<Vec<u8>>,
 }
 
 /// The placeholder picture location in run SPRMs; the builder replaces it
@@ -77,6 +81,8 @@ impl Word6 {
             repeated_pieces: None,
             style_cycle: false,
             chp_listings: 1,
+            associated: None,
+            summary: None,
         }
     }
 
@@ -328,6 +334,9 @@ impl Word6 {
             stream.extend_from_slice(bytes);
         };
         put(&mut stream, 1, &Self::stylesheet(self.style_cycle));
+        if let Some(associated) = &self.associated {
+            put(&mut stream, 32, associated);
+        }
         let fonts = self.font_table();
         put(&mut stream, 15, &fonts);
         let bin = |bounds: (usize, usize), page: usize| {
@@ -455,6 +464,11 @@ impl Word6 {
         writer
             .create_stream(&["WordDocument"], &self.word_document())
             .unwrap();
+        if let Some(summary) = &self.summary {
+            writer
+                .create_stream(&["\u{5}SummaryInformation"], summary)
+                .unwrap();
+        }
         let mut out = Cursor::new(Vec::new());
         writer.write_to(&mut out).unwrap();
         out.into_inner()
@@ -1217,4 +1231,171 @@ fn every_editor_refuses_a_read_only_word6_package() {
             litchi_doc::LegacyVersion::Word6(Version::Word6)
         )))
     ));
+}
+
+/// A Word 6 `STTBF` of 8-bit Pascal strings: a two-byte total byte count,
+/// then each string's length byte and bytes.
+fn word6_sttbf(strings: &[&[u8]]) -> Vec<u8> {
+    let mut out = vec![0, 0];
+    for text in strings {
+        out.push(u8::try_from(text.len()).unwrap());
+        out.extend_from_slice(text);
+    }
+    let total = u16::try_from(out.len()).unwrap();
+    out[..2].copy_from_slice(&total.to_le_bytes());
+    out
+}
+
+/// A [MS-OLEPS] `\u{5}SummaryInformation` stream holding the code page
+/// 1252 and the given `VT_LPSTR` properties.
+fn summary_information(properties: &[(u32, &str)]) -> Vec<u8> {
+    const FMTID_SUMMARY: [u8; 16] = [
+        0xE0, 0x85, 0x9F, 0xF2, 0xF9, 0x4F, 0x68, 0x10, 0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27, 0xB3,
+        0xD9,
+    ];
+    let mut values: Vec<(u32, Vec<u8>)> = vec![(1, {
+        let mut value = 2u32.to_le_bytes().to_vec();
+        value.extend_from_slice(&1252u16.to_le_bytes());
+        value.extend_from_slice(&[0, 0]);
+        value
+    })];
+    for (id, text) in properties {
+        let mut value = 0x1Eu32.to_le_bytes().to_vec();
+        let mut bytes = text.as_bytes().to_vec();
+        bytes.push(0);
+        value.extend_from_slice(&u32::try_from(bytes.len()).unwrap().to_le_bytes());
+        value.extend_from_slice(&bytes);
+        value.resize(value.len().next_multiple_of(4), 0);
+        values.push((*id, value));
+    }
+    let header_len = 8 + 8 * values.len();
+    let mut section = Vec::new();
+    let mut offset = header_len;
+    let mut index = Vec::new();
+    for (id, value) in &values {
+        index.extend_from_slice(&id.to_le_bytes());
+        index.extend_from_slice(&u32::try_from(offset).unwrap().to_le_bytes());
+        offset += value.len();
+    }
+    section.extend_from_slice(&u32::try_from(offset).unwrap().to_le_bytes());
+    section.extend_from_slice(&u32::try_from(values.len()).unwrap().to_le_bytes());
+    section.extend_from_slice(&index);
+    for (_, value) in &values {
+        section.extend_from_slice(value);
+    }
+    let mut stream = vec![0xFE, 0xFF, 0, 0, 0x04, 0x00, 0x02, 0x00];
+    stream.extend_from_slice(&[0; 16]);
+    stream.extend_from_slice(&1u32.to_le_bytes());
+    stream.extend_from_slice(&FMTID_SUMMARY);
+    stream.extend_from_slice(&48u32.to_le_bytes());
+    stream.extend_from_slice(&section);
+    stream
+}
+
+/// Template, title, subject, keywords, comments, author and last author in
+/// the Word 6 associated-string slots 1 through 7.
+fn word6_associated_strings() -> Vec<u8> {
+    word6_sttbf(&[
+        b"",
+        b"C:\\WINWORD\\TEMPLATE\\LETTER.DOT",
+        b"Caf\xe9 report",
+        b"Quarterly",
+        b"alpha;beta",
+        b"Draft notes",
+        b"Ren\xe9e",
+        b"Editor",
+        b"",
+        b"",
+        b"",
+        b"",
+        b"",
+        b"",
+        b"",
+        b"",
+        b"",
+        b"",
+    ])
+}
+
+#[test]
+fn word6_associated_strings_are_the_metadata_without_a_property_set() {
+    let mut word6 = Word6::new().paragraph(b"Body\r", 0, &[]);
+    word6.associated = Some(word6_associated_strings());
+    let package = word6.open();
+    let document = package.document();
+    let strings = document.associated_strings().unwrap();
+    assert_eq!(
+        strings.get(litchi_doc::AssociatedStringSlot::Title),
+        "Caf\u{e9} report"
+    );
+    let metadata = package.metadata().unwrap();
+    assert_eq!(metadata.title.as_deref(), Some("Caf\u{e9} report"));
+    assert_eq!(metadata.subject.as_deref(), Some("Quarterly"));
+    assert_eq!(metadata.keywords, ["alpha", "beta"]);
+    assert_eq!(metadata.description.as_deref(), Some("Draft notes"));
+    assert_eq!(metadata.author.as_deref(), Some("Ren\u{e9}e"));
+    assert_eq!(metadata.last_modified_by.as_deref(), Some("Editor"));
+    assert_eq!(
+        metadata.template.as_deref(),
+        Some("C:\\WINWORD\\TEMPLATE\\LETTER.DOT")
+    );
+    assert!(word6_defects(&package).is_empty());
+}
+
+#[test]
+fn the_word6_property_set_takes_precedence_over_the_associated_strings() {
+    let mut word6 = Word6::new().paragraph(b"Body\r", 0, &[]);
+    word6.associated = Some(word6_associated_strings());
+    // Title 2 and author 4 differ; subject 3 is empty; template 7 is set.
+    word6.summary = Some(summary_information(&[
+        (2, "Property title"),
+        (3, ""),
+        (4, "Property author"),
+        (7, "Normal.dot"),
+    ]));
+    let package = word6.open();
+    let metadata = package.metadata().unwrap();
+    assert_eq!(metadata.title.as_deref(), Some("Property title"));
+    assert_eq!(metadata.author.as_deref(), Some("Property author"));
+    assert_eq!(metadata.template.as_deref(), Some("Normal.dot"));
+    // What the property set leaves empty or absent comes from the strings.
+    assert_eq!(metadata.subject.as_deref(), Some("Quarterly"));
+    assert_eq!(metadata.description.as_deref(), Some("Draft notes"));
+    assert_eq!(metadata.last_modified_by.as_deref(), Some("Editor"));
+}
+
+#[test]
+fn an_unreadable_word6_associated_string_table_is_recorded() {
+    let mut word6 = Word6::new().paragraph(b"Body\r", 0, &[]);
+    // The last string's length runs past the table.
+    let mut table = word6_sttbf(&[b"", b"", b"Title"]);
+    table.push(40);
+    table.extend_from_slice(b"short");
+    let total = u16::try_from(table.len()).unwrap();
+    table[..2].copy_from_slice(&total.to_le_bytes());
+    word6.associated = Some(table);
+    let package = word6.open();
+    assert!(package.document().associated_strings().is_none());
+    assert!(word6_defects(&package).contains(&Defect::Table));
+    assert_eq!(package.metadata().unwrap().title, None);
+}
+
+#[test]
+fn a_macintosh_word95_file_keeps_its_associated_strings_as_metadata() {
+    // The file's property set stores its properties at offsets that are not
+    // multiples of 4; whichever source supplies the values, they agree.
+    let package = fixture("532241.doc");
+    let strings = package.document().associated_strings().cloned().unwrap();
+    assert_eq!(
+        strings.get(litchi_doc::AssociatedStringSlot::Title),
+        "HST AO Addendum"
+    );
+    assert_eq!(
+        strings.get(litchi_doc::AssociatedStringSlot::Author),
+        "Code S"
+    );
+    let metadata = package.metadata().unwrap();
+    assert_eq!(metadata.title.as_deref(), Some("HST AO Addendum"));
+    assert_eq!(metadata.author.as_deref(), Some("Code S"));
+    assert_eq!(metadata.last_modified_by.as_deref(), Some("Code S"));
 }

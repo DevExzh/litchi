@@ -709,9 +709,7 @@ impl<'s> Lowering<'s> {
             self.copy(index);
         }
         self.lower_bookmarks();
-        if matches!(self.fib.version(), Version::Word2 | Version::MacWord) {
-            self.lower_associated_strings();
-        }
+        self.lower_associated_strings();
         self.lower_comments(&pieces);
         self.lower_revision_authors();
         self.note_omissions();
@@ -1267,13 +1265,14 @@ impl<'s> Lowering<'s> {
         self.copy(pointer::PLCFBKL);
     }
 
-    /// The 8-bit associated strings of a Word for Windows 2.0 document (or a
-    /// Word for Macintosh 4/5 one, translated into the same form) —
-    /// template, title, subject, keywords, author and last author, in the
-    /// Word 97 slot order — as the extended `SttbfAssoc` of eighteen
-    /// strings. A table that does not parse, or holds more strings or longer
-    /// ones than Word 97 allows, is recorded as [`Defect::Table`] and read
-    /// as absent.
+    /// The 8-bit associated strings (`SttbfAssoc`, FIB pair 32) of a Word
+    /// 6.0/95 or Word for Windows 2.0 document (or a Word for Macintosh 4/5
+    /// one, translated into the same form) — template, title, subject,
+    /// keywords, comments, author and last author, in the Word 97 slot
+    /// order, which these releases already use — as the extended
+    /// `SttbfAssoc` of eighteen strings. A table that does not parse, or
+    /// holds more strings or longer ones than Word 97 allows, is recorded as
+    /// [`Defect::Table`] and read as absent.
     fn lower_associated_strings(&mut self) {
         const SLOTS: usize = 18;
         /// The longest string Word 97 allows in a slot.
