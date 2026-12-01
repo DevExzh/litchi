@@ -7,7 +7,7 @@ use super::payload::RecordPayload;
 use super::{DocumentInfo, SlideAtomsSet, SlideInfo};
 use crate::consts::RecordType;
 use crate::package::{Error, Result, SourceLimits};
-use crate::text::extractor::{parse_cstring, parse_text_bytes_atom, parse_text_chars_atom};
+use crate::text::extractor::{cstring_text, text_bytes_atom_text, text_chars_atom_text};
 use std::sync::Arc;
 use zerocopy::{
     FromBytes,
@@ -764,10 +764,18 @@ impl Record {
     ///
     /// # Errors
     ///
-    /// Currently this function never fails: malformed atom payloads are skipped
-    /// rather than reported. The `Result` return type is kept so future parse
-    /// failures can surface without breaking the public API.
+    /// Never fails: every text atom payload decodes (see [`Self::text`]).
+    /// The `Result` return type is kept so future parse failures can surface
+    /// without breaking the public API.
     pub fn extract_text(&self) -> Result<String> {
+        Ok(self.text())
+    }
+
+    /// The text of this record and its children: every `TextCharsAtom`,
+    /// `TextBytesAtom` and `CString` outside programmable tags, comments and
+    /// slide-sync records, one per line. Every payload decodes, so nothing
+    /// is skipped.
+    pub(crate) fn text(&self) -> String {
         if matches!(
             self.record_type,
             RecordType::ProgTags
@@ -776,35 +784,27 @@ impl Record {
                 | RecordType::Comment2000
                 | RecordType::RoundTripSlideSyncInfo12
         ) {
-            return Ok(String::new());
+            return String::new();
         }
         let mut text_parts = Vec::new();
 
         // Extract text from text-related records
-        if self.record_type == RecordType::TextCharsAtom {
-            if let Ok(text) = parse_text_chars_atom(&self.data) {
-                text_parts.push(text);
-            }
-        } else if self.record_type == RecordType::TextBytesAtom {
-            if let Ok(text) = parse_text_bytes_atom(&self.data) {
-                text_parts.push(text);
-            }
-        } else if self.record_type == RecordType::CString
-            && let Ok(text) = parse_cstring(&self.data)
-        {
-            text_parts.push(text);
+        match self.record_type {
+            RecordType::TextCharsAtom => text_parts.push(text_chars_atom_text(&self.data)),
+            RecordType::TextBytesAtom => text_parts.push(text_bytes_atom_text(&self.data)),
+            RecordType::CString => text_parts.push(cstring_text(&self.data)),
+            _ => {},
         }
 
         // Recursively extract text from children
         for child in &self.children {
-            if let Ok(child_text) = child.extract_text()
-                && !child_text.is_empty()
-            {
+            let child_text = child.text();
+            if !child_text.is_empty() {
                 text_parts.push(child_text);
             }
         }
 
-        Ok(text_parts.join("\n"))
+        text_parts.join("\n")
     }
 
     /// Extract `SlideListWithText` records from Document record.

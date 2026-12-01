@@ -327,6 +327,36 @@ fn a_presentation_without_slide_text_has_empty_text() {
 }
 
 #[test]
+fn a_slide_whose_text_cannot_be_read_fails_the_presentation_text() {
+    let mut writer = Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_textbox(slide, 10, 10, 100, 40, "kept").unwrap();
+    let second = writer.add_slide().unwrap();
+    writer.add_textbox(second, 10, 10, 100, 40, "lost").unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    crate::raw::encode(&mut writer, &mut bytes).unwrap();
+    let mut bytes = bytes.into_inner();
+    // Mark the second slide's DgContainer as an atom, so its drawing no
+    // longer reads as a container.
+    let text = bytes
+        .windows(4)
+        .position(|window| window == b"lost")
+        .expect("the second slide's text");
+    let header = [0x0F, 0x00, 0x0C, 0x04];
+    let drawing = bytes[..text]
+        .windows(header.len())
+        .rposition(|window| window == header)
+        .expect("the second slide's PPDrawing");
+    assert_eq!(bytes[drawing + 10..drawing + 12], [0x02, 0xF0]);
+    bytes[drawing + 8] = 0x00;
+
+    let package = crate::Package::from_bytes(&bytes).unwrap();
+    let presentation = package.presentation().unwrap();
+    assert!(presentation.slide_at(1).unwrap().unwrap().text().is_err());
+    assert!(presentation.text().is_err());
+}
+
+#[test]
 fn native_group_bounds_round_trip_in_place() {
     let mut writer = Builder::new();
     let slide = writer.add_slide().unwrap();

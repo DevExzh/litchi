@@ -198,11 +198,7 @@ impl RecordParser {
     /// Extract slide text from the document.
     /// Based on POI's `QuickButCruddyTextExtractor` approach.
     fn extract_slide_text_from_document(&self) -> Vec<Vec<u8>> {
-        // `extract_all_text` reports no failure of its own, so deferring it
-        // cannot defer a refusal.
-        let Ok(all_text) = self.extract_all_text() else {
-            return Vec::new();
-        };
+        let all_text = self.all_text();
 
         // For now, treat all text as a single slide
         // Note: Full slide association would require parsing SlideListWithText structure
@@ -315,24 +311,23 @@ impl RecordParser {
     ///
     /// # Errors
     ///
-    /// Returns an error if the input cannot be read or is malformed.
+    /// Never fails: every text atom payload decodes.
     pub fn extract_all_text(&self) -> Result<String> {
-        let mut text_parts = Vec::new();
+        Ok(self.all_text())
+    }
 
+    /// [`Self::extract_all_text`], which cannot fail.
+    fn all_text(&self) -> String {
+        let mut text_parts = Vec::new();
         for record in &self.records {
-            if let Ok(record_text) = record.extract_text()
-                && !record_text.is_empty()
-            {
-                for line in record_text.lines() {
-                    let trimmed = line.trim();
-                    if !trimmed.is_empty() {
-                        text_parts.push(trimmed.to_string());
-                    }
+            for line in record.text().lines() {
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    text_parts.push(trimmed.to_string());
                 }
             }
         }
-
-        Ok(text_parts.join("\n"))
+        text_parts.join("\n")
     }
 
     /// Extract text content from slide data.

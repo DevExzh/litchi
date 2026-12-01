@@ -1450,7 +1450,8 @@ impl Presentation {
 
     /// Extract all text from the presentation, the text of each slide
     /// that has any separated by a blank line. A presentation without
-    /// slide text gives an empty string.
+    /// slide text gives an empty string, and a slide whose text cannot be
+    /// read fails the whole extraction.
     ///
     /// # Performance
     ///
@@ -1473,9 +1474,7 @@ impl Presentation {
 
         for (idx, entry) in self.inner.slide_directory.entries().iter().enumerate() {
             let slide = Slide::from_slide_data(factory.parse_slide(entry.persist_id())?, idx + 1);
-            let Ok(slide_text) = slide.text() else {
-                continue;
-            };
+            let slide_text = slide.text()?;
             if slide_text.is_empty() {
                 continue;
             }
