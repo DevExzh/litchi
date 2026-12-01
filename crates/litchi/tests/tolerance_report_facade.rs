@@ -468,3 +468,53 @@ fn ods_repairs_are_reported_through_the_workbook_facade() {
 
     assert_clean(&open(&source).tolerance_report().expect("report"));
 }
+
+// ------------------------------------------------- unreadable property sets
+
+/// A copy of the compound file at `path` whose `\u{5}SummaryInformation`
+/// stream is in the container but is not a property set: its byte-order
+/// mark is cleared.
+#[cfg(feature = "cfb")]
+fn malformed_summary_information(path: &Path) -> Vec<u8> {
+    let mut bytes = std::fs::read(path).expect("fixture");
+    let file = litchi::cfb::OleFile::open(
+        Cursor::new(bytes.clone()),
+        litchi::cfb::OleFileLimits::default(),
+    )
+    .expect("compound file");
+    let entry = file
+        .list_directory_entries(&[])
+        .expect("directory")
+        .into_iter()
+        .find(|entry| entry.name == "\u{5}SummaryInformation")
+        .expect("SummaryInformation stream");
+    assert!(!entry.is_minifat, "the stream is in regular sectors");
+    let offset = (usize::try_from(entry.start_sector).expect("sector") + 1) * 512;
+    assert_eq!(&bytes[offset..offset + 2], &[0xFE, 0xFF]);
+    bytes[offset..offset + 2].copy_from_slice(&[0, 0]);
+    bytes
+}
+
+/// A DOC, XLS or PPT file whose `\u{5}SummaryInformation` stream is not a
+/// property set opens, and its tolerance report lists the stream read past.
+#[cfg(all(feature = "doc", feature = "xls", feature = "ppt"))]
+#[test]
+fn unreadable_property_sets_are_reported_through_the_facade() {
+    for (fixture_path, format) in [
+        ("ole/doc/Lists.doc", litchi::FileFormat::Doc),
+        ("govdocs1/xls/216485.xls", litchi::FileFormat::Xls),
+        ("govdocs1/ppt/123307.ppt", litchi::FileFormat::Ppt),
+    ] {
+        let pristine = fixture(fixture_path);
+        let expected = open(&pristine).text().expect("text");
+        let bytes = malformed_summary_information(&pristine);
+        let file = litchi::open_bytes(bytes).expect("the file opens");
+        assert_eq!(file.text().expect("text"), expected, "{fixture_path}");
+        let report = file.tolerance_report().expect("report");
+        assert_eq!(report.format(), format);
+        assert_repaired(
+            &report,
+            "read past the unreadable stream; its metadata reads as absent",
+        );
+    }
+}

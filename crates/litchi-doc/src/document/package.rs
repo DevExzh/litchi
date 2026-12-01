@@ -795,10 +795,12 @@ fn locate_stream<R: Read + Seek>(
 /// metadata streams, so a lossy metadata decode is enumerable from
 /// [`Document::tolerance_report`].
 ///
-/// An absent or unreadable stream records nothing and does not fail the open:
-/// the document body never depends on its metadata, and the property-set
-/// accessors (`Package::summary_information` and friends) still report the
-/// failure when the metadata is asked for.
+/// A stream that is present but not a property set at all is recorded as
+/// `UnreadableSummaryInformation` or `UnreadableDocumentSummaryInformation`.
+/// No absent or unreadable stream fails the open: the document body never
+/// depends on its metadata, and the property-set accessors
+/// (`Package::summary_information` and friends) still report the failure
+/// when the metadata is asked for.
 fn append_property_set_repairs<R: Read + Seek>(
     ole: &mut OleFile<R>,
     tolerance: &mut ToleranceReport,
@@ -807,12 +809,30 @@ fn append_property_set_repairs<R: Read + Seek>(
     // preflight before this function is reached. Keep this comment beside
     // the reads because property-set payloads are otherwise a separate
     // metadata path from the main DOC streams.
-    for name in [
-        "\u{0005}SummaryInformation",
-        "\u{0005}DocumentSummaryInformation",
+    use litchi_ole_common::leniency::StreamDefect;
+    for (name, unreadable) in [
+        (
+            "\u{0005}SummaryInformation",
+            StreamDefect::UnreadableSummaryInformation,
+        ),
+        (
+            "\u{0005}DocumentSummaryInformation",
+            StreamDefect::UnreadableDocumentSummaryInformation,
+        ),
     ] {
-        if let Ok(stream) = ole.property_set_stream(&[name]) {
-            tolerance.append_property_set(stream.tolerance_report());
+        match ole.property_set_stream(&[name]) {
+            Ok(stream) => tolerance.append_property_set(stream.tolerance_report()),
+            // A stream that is not a property set at all carries no
+            // metadata; it is read as absent, and that is recorded.
+            Err(litchi_ole_common::Error::Cfb(litchi_cfb::OleError::InvalidFormat(_))) => {
+                tolerance.record_wide(
+                    crate::leniency::Defect::PropertySet(
+                        litchi_ole_common::leniency::Defect::Stream(unreadable),
+                    ),
+                    0,
+                );
+            },
+            Err(_) => {},
         }
     }
 }
