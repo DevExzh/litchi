@@ -10,6 +10,9 @@ use crate::records::{BofRecord, BoundSheetRecord, Encoding, SharedStringTable};
 use crate::workbook::model::Reader;
 use litchi_biff::Records;
 use std::io::{Read, Seek};
+
+/// The most bytes one defined name may hold across its Continue records.
+const MAX_LBL_CONTINUED_BYTES: usize = 1_048_576;
 use std::sync::Arc;
 
 impl<R: Read + Seek> Reader<R> {
@@ -96,7 +99,11 @@ impl<R: Read + Seek> Reader<R> {
                 &mut RecordRepairs::new(tolerance.report_mut(), record.offset() as u64),
             )?;
             write_access_collector.feed_record(record.kind().get(), record.payload());
-            table_styles_collector.feed_record(record.kind().get(), record.payload())?;
+            table_styles_collector.feed_record_with(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance.report_mut(), record.offset() as u64),
+            )?;
             shared_string_index_collector.feed_record(record.kind().get(), record.payload());
             workbook_view_collector.feed_record(
                 record.kind().get(),
@@ -104,7 +111,11 @@ impl<R: Read + Seek> Reader<R> {
                 &mut RecordRepairs::new(tolerance.report_mut(), record.offset() as u64),
             )?;
             function_group_collector.feed_record(record.kind().get(), record.payload())?;
-            external_link_collector.feed_record(record.kind().get(), record.payload())?;
+            external_link_collector.feed_record_with(
+                record.kind().get(),
+                record.payload(),
+                &mut RecordRepairs::new(tolerance.report_mut(), record.offset() as u64),
+            )?;
 
             match record.kind().get() {
                 crate::font::FONT_RECORD_TYPE => {
@@ -213,7 +224,20 @@ impl<R: Read + Seek> Reader<R> {
                             message: "workbook contains more than one BookExt record".to_string(),
                         });
                     }
-                    self.book_ext = Some(crate::book_ext::BookExt::parse(record.payload())?);
+                    // BookExt only carries workbook option flags; one that
+                    // does not frame as a BookExt is left out, as
+                    // LibreOffice ignores the record.
+                    match crate::book_ext::BookExt::parse(record.payload()) {
+                        Ok(book_ext) => self.book_ext = Some(book_ext),
+                        Err(Error::InvalidRecord { .. } | Error::InvalidLength { .. }) => {
+                            tolerance.report_mut().record(
+                                crate::leniency::WorkbookDefect::BookExtUnreadable,
+                                record_offset(record),
+                                0,
+                            );
+                        },
+                        Err(error) => return Err(error),
+                    }
                 },
                 crate::picture_compression::RECORD_TYPE => {
                     if self.picture_compression.is_some() {
@@ -308,11 +332,11 @@ impl<R: Read + Seek> Reader<R> {
                         if combined
                             .len()
                             .checked_add(records[next].payload().len())
-                            .is_none_or(|len| len > 1_048_576)
+                            .is_none_or(|len| len > MAX_LBL_CONTINUED_BYTES)
                         {
-                            return Err(Error::InvalidRecord {
-                                record_type: LBL_RECORD_TYPE,
-                                message: "Lbl continuation data exceeds resource bound".to_string(),
+                            return Err(Error::ReaderLimit {
+                                collection: "defined-name continuation bytes",
+                                limit: MAX_LBL_CONTINUED_BYTES,
                             });
                         }
                         continuation_chunks.push(records[next].payload().to_vec());
@@ -320,7 +344,10 @@ impl<R: Read + Seek> Reader<R> {
                         next += 1;
                     }
                     defined_name_slots.push(DefinedNameSlot::parse_with_continuations(
-                        &combined, record_index, continuation_chunks,
+                        &combined,
+                        record_index,
+                        continuation_chunks,
+                        &mut RecordRepairs::new(tolerance.report_mut(), record.offset() as u64),
                     )?);
                     name_optional_target=Some((defined_name_slots.len()-1,0));
                     i=next-1;
@@ -375,7 +402,8 @@ impl<R: Read + Seek> Reader<R> {
                         .finish(bound_sheets.len(), tolerance.report_mut())?;
                     self.function_groups = function_group_collector.finish()?;
                     let extended_count=self.function_groups.as_ref().map_or(0,|groups|groups.extended_categories().len());for slot in defined_name_slots.iter(){slot.validate_extended_category(extended_count)?;}
-                    self.external_links = external_link_collector.finish(bound_sheets.len())?;
+                    self.external_links = external_link_collector
+                        .finish_reporting(bound_sheets.len(), tolerance.report_mut())?;
                     break;
                 },
                 _ => {

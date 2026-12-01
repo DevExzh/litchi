@@ -669,3 +669,23 @@ mod cell_xf_reference {
         assert!(formatting.cell_format(0).is_none());
     }
 }
+
+#[test]
+fn an_unpaired_surrogate_in_a_format_code_reads_as_the_replacement_character() {
+    use crate::leniency::{CellFormatDefect, Leniency, ToleranceLog};
+    // FORMAT 183: "0;\" then a lone low surrogate, in UTF-16.
+    let mut data = 183u16.to_le_bytes().to_vec();
+    data.extend_from_slice(&4u16.to_le_bytes());
+    data.push(1);
+    for unit in [0x30u16, 0x3b, 0x5c, 0xdd80] {
+        data.extend_from_slice(&unit.to_le_bytes());
+    }
+    let mut log = ToleranceLog::new(Leniency::Strict);
+    let format = parse_number_format_with_tolerance(&data, 0, &mut log).unwrap();
+    assert_eq!(format.code, "0;\\\u{fffd}");
+    assert_eq!(
+        log.into_report()
+            .count(CellFormatDefect::FormatStringUnicode),
+        1
+    );
+}

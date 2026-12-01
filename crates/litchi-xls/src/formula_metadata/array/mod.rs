@@ -13,5 +13,5 @@ mod tests;
 pub use super::shared::{Cell, Range};
 pub use model::{Cells, Limits, Owner};
 
-pub(crate) use codec::parse_payload;
+pub(crate) use codec::{parse_payload, parse_payload_counting};
 pub(crate) use validation::validate_ser_ar;

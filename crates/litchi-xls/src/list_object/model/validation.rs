@@ -46,6 +46,16 @@ pub(in crate::list_object) fn validate_column_name(value: &str) -> Result<()> {
 
 impl ListObject {
     pub(crate) fn validate(&self) -> Result<()> {
+        self.validate_structure()?;
+        if self.style.is_none() {
+            return Err(invalid(LIST12_RECORD_TYPE, "missing table style"));
+        }
+        Ok(())
+    }
+
+    /// [`Self::validate`] without requiring a table style, which a read
+    /// leaves absent.
+    pub(crate) fn validate_structure(&self) -> Result<()> {
         validate_table_name(&self.name)?;
         if self.opaque_feature.is_none()
             && (self.columns.is_empty()
@@ -269,9 +279,6 @@ impl ListObject {
                     "duplicate column id or name",
                 ));
             }
-        }
-        if self.style.is_none() {
-            return Err(invalid(LIST12_RECORD_TYPE, "missing table style"));
         }
         Ok(())
     }

@@ -13,6 +13,8 @@ use crate::leniency::{RecordRepairs, WorksheetDefect};
 pub(crate) struct HyperlinkCollector {
     hyperlinks: Vec<Hyperlink>,
     pending_tooltip_index: Option<usize>,
+    /// The preceding HLink was left out, so a tooltip after it is too.
+    dropped_pending: bool,
     limits: SourceLimits,
 }
 impl HyperlinkCollector {
@@ -20,6 +22,7 @@ impl HyperlinkCollector {
         Self {
             hyperlinks: Vec::new(),
             pending_tooltip_index: None,
+            dropped_pending: false,
             limits,
         }
     }
@@ -29,6 +32,9 @@ impl HyperlinkCollector {
         data: &[u8],
         repairs: &mut RecordRepairs<'_>,
     ) -> Result<()> {
+        if record_type == TOOLTIP_RECORD_TYPE && std::mem::take(&mut self.dropped_pending) {
+            return Ok(());
+        }
         if record_type == TOOLTIP_RECORD_TYPE {
             let index = self.pending_tooltip_index.take().ok_or_else(|| {
                 Error::InvalidData("HLinkTooltip must immediately follow an HLink".to_string())
@@ -43,7 +49,15 @@ impl HyperlinkCollector {
             return Ok(());
         }
         self.pending_tooltip_index = None;
+        self.dropped_pending = false;
         if record_type == RECORD_TYPE {
+            if let Some(flags) = target_less_flags(data) {
+                // A hyperlink with neither a moniker nor a location goes
+                // nowhere; LibreOffice reads no URL and inserts no link.
+                repairs.record(WorksheetDefect::HyperlinkTarget, flags);
+                self.dropped_pending = true;
+                return Ok(());
+            }
             let (hyperlink, repaired_terminator) =
                 parse_hlink_record_reporting(data, &self.limits)?;
             if let Some(unit) = repaired_terminator {
@@ -57,4 +71,12 @@ impl HyperlinkCollector {
     pub(crate) fn finish(self) -> Vec<Hyperlink> {
         self.hyperlinks
     }
+}
+
+/// The `HLink` flags (MS-XLS 2.4.140, [MS-OSHARED] 2.3.7.1) of a version-2
+/// link that sets neither `hlstmfHasMoniker` nor `hlstmfHasLocation`.
+pub(crate) fn target_less_flags(data: &[u8]) -> Option<u32> {
+    let version = u32::from_le_bytes(data.get(24..28)?.try_into().ok()?);
+    let flags = u32::from_le_bytes(data.get(28..32)?.try_into().ok()?);
+    (version == 2 && flags & !0x03FF == 0 && flags & 0x0009 == 0).then_some(flags)
 }

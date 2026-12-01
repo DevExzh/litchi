@@ -17,7 +17,11 @@ pub(crate) const ROW_RECORD_TYPE: u16 = 0x0208;
 /// BIFF8 `COLINFO` record type.
 pub(crate) const COLINFO_RECORD_TYPE: u16 = 0x007d;
 
+/// The `COLINFO` records the COLUMNS collection allows ([MS-XLS]
+/// 2.1.7.20.5 `*255ColInfo`).
 const MAX_COLINFO_RECORDS: usize = 255;
+/// The `COLINFO` records read: one per column, as Excel writes them.
+const MAX_READ_COLINFO_RECORDS: usize = 256;
 
 fn invalid(record_type: u16, message: impl Into<String>) -> Error {
     Error::InvalidRecord {
@@ -102,13 +106,21 @@ impl Collector {
                 // DefColWidth; a COLINFO outside it still describes its
                 // columns and is read where it stands.
                 let in_columns = matches!(self.state, LayoutBlockState::Columns { .. });
-                if self.columns.len() == MAX_COLINFO_RECORDS {
+                if self.columns.len() == MAX_READ_COLINFO_RECORDS {
                     return Err(invalid(
                         record_type,
-                        "worksheet contains more than 255 COLINFO records",
+                        "worksheet contains more than 256 COLINFO records, more than its columns",
                     ));
                 }
                 let column = column::parse(data)?;
+                if self.columns.len() == MAX_COLINFO_RECORDS {
+                    // A 256th record, one per column, as Excel writes them.
+                    tolerance.record(
+                        WorksheetDefect::ColumnInfoCount,
+                        u32::from(column.first_column()),
+                        u32::from(column.last_column()),
+                    );
+                }
                 if !in_columns {
                     tolerance.record(
                         WorksheetDefect::ColumnInfoOrder,
@@ -169,7 +181,7 @@ impl Collector {
 mod tests {
     use super::*;
 
-    fn column_payload(first: u16, last: u16, flags: u16) -> [u8; 12] {
+    pub(super) fn column_payload(first: u16, last: u16, flags: u16) -> [u8; 12] {
         let mut data = [0u8; 12];
         data[0..2].copy_from_slice(&first.to_le_bytes());
         data[2..4].copy_from_slice(&last.to_le_bytes());
@@ -452,4 +464,41 @@ mod collection_order_tests {
         "DDOD => .... ok rows=0 columns=0",
         "DCOOD => .... Invalid record 0x0055: DefColWidth must begin the COLUMNS collection",
     ];
+
+    #[test]
+    fn a_worksheet_reads_one_colinfo_per_column_and_records_the_256th() {
+        let formatting = Formatting::default();
+        let mut tolerance = ToleranceReport::default();
+        let mut collector = Collector::new();
+        collector
+            .feed_record(
+                DEF_COL_WIDTH_RECORD_TYPE,
+                &8u16.to_le_bytes(),
+                &formatting,
+                &mut tolerance,
+            )
+            .unwrap();
+        for column in 0..256 {
+            collector
+                .feed_record(
+                    COLINFO_RECORD_TYPE,
+                    &tests::column_payload(column, column, 0),
+                    &formatting,
+                    &mut tolerance,
+                )
+                .unwrap();
+        }
+        assert_eq!(tolerance.count(WorksheetDefect::ColumnInfoCount), 1);
+        // A 257th is more records than columns.
+        assert!(
+            collector
+                .feed_record(
+                    COLINFO_RECORD_TYPE,
+                    &tests::column_payload(0, 0, 0),
+                    &formatting,
+                    &mut tolerance,
+                )
+                .is_err()
+        );
+    }
 }
