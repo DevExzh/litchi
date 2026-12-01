@@ -492,6 +492,11 @@ impl PivotTableCollector {
             {
                 return Ok(false);
             }
+            // [MS-XLS] 2.4.273: an `SXAddl` of class `sxcQsi` or `sxcQuery`
+            // describes a query table, which the query-table records carry.
+            if self.current.is_none() && record_type == SXADDL_TYPE && is_query_table_sxaddl(data) {
+                return Ok(false);
+            }
             let build = self.current.as_mut().ok_or_else(|| {
                 cache_invalid(record_type, "orphan PivotTable worksheet-view record")
             })?;
@@ -663,4 +668,11 @@ fn validate_axis_fields(
         }
     }
     Ok(())
+}
+
+/// Whether an `SXAddl` payload is of a query-table class (`sxcQsi` 0x05 or
+/// `sxcQuery` 0x06), which follows `FrtHeaderOld`.
+fn is_query_table_sxaddl(data: &[u8]) -> bool {
+    data.get(4)
+        .is_some_and(|class| matches!(class, 0x05 | 0x06))
 }

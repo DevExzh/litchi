@@ -47,6 +47,34 @@ mod worksheet_view_record_tests {
     }
 
     #[test]
+    fn reads_the_variants_excel_and_libreoffice_accept() {
+        // A nonzero SXView reserved field is ignored.
+        let mut payload = view_payload();
+        payload[16..18].copy_from_slice(&3u16.to_le_bytes());
+        assert!(parse_sxview(&payload).is_ok());
+        // Excel 97's 10-byte SXVDEx reads without a subtotal name.
+        let short = [0x1e, 0x14, 0x00, 0x0a, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00];
+        let extension = parse_sxvdex(&short).unwrap();
+        assert_eq!(extension.flags, 0x0a00_141e);
+        assert_eq!(extension.subtotal_name, None);
+        assert!(parse_sxvdex(&short[..9]).is_err());
+        // An empty cache string reads as the empty string.
+        assert!(PivotCacheItem::String(String::new()).validate().is_ok());
+    }
+
+    #[test]
+    fn a_query_tables_sxaddl_is_not_a_pivottable_record() {
+        let mut collector = PivotTableCollector::new();
+        for class in [0x05, 0x06] {
+            let payload = [0x64, 0x08, 0, 0, class, 0x00, 0x0c, 0, 0, 0];
+            assert!(!collector.feed_record(SXADDL_TYPE, &payload).unwrap());
+        }
+        // Any other class with no open view stays an orphan.
+        let payload = [0x64, 0x08, 0, 0, 0x00, 0x00, 0x0c, 0, 0, 0];
+        assert!(collector.feed_record(SXADDL_TYPE, &payload).is_err());
+    }
+
+    #[test]
     fn rejects_out_of_order_and_duplicate_singletons() {
         let mut collector = PivotTableCollector::new();
         collector.feed_record(SXVIEW_TYPE, &view_payload()).unwrap();
