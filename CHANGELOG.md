@@ -351,6 +351,12 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- OLE property sets: a `SummaryInformation`, `DocumentSummaryInformation`
+  or user-defined section whose FMTID is stored byte-swapped, as Macintosh
+  Word 6 writes it, is read as the standard section instead of leaving the
+  document's title, author and other summary properties empty, recorded as
+  `StreamDefect::ByteSwappedFormatIdentifier` in the DOC, XLS and PPT
+  tolerance reports; a rewrite stores the FMTID little-endian.
 - PPT: a group member whose shape atom leaves its child flag unset is read
   as the member it is, recorded as `ShapeDefect::MemberWithoutChildFlag`; the
   external-object list reads past a media record that is neither a media nor
