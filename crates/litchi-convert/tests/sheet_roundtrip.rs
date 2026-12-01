@@ -348,3 +348,33 @@ fn overlapping_xls_merges_keep_the_first_and_report_the_rest() {
         [(1, 1, 2, 1), (3, 1, 3, 4)]
     );
 }
+
+/// A sheet past the default XML audit of earlier releases (250,000
+/// attributes, 1,000,000 events in one part) converts to XLSX and reopens,
+/// as the reader accepts it.
+#[test]
+fn a_large_xls_sheet_converts_to_xlsx_the_reader_accepts() {
+    use litchi_xls::writer::book::{Book, Cell, RichText, Sheet, Value};
+    let mut sheet = Sheet::new("Large");
+    sheet.cells = (0..210_000_u32)
+        .map(|index| Cell {
+            row: index / 10,
+            column: index % 10,
+            xf: 0,
+            value: Value::Text(RichText::plain(format!("t{}", index % 97))),
+            formula: None,
+        })
+        .collect();
+    let workbook = Book {
+        sheets: vec![sheet],
+        ..Book::default()
+    };
+    let xls = litchi_xls::writer::book::write(&workbook)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let converted = convert(&xls, FileFormat::Xlsx, &Options::new()).unwrap();
+    let output = book(&converted.output, FileFormat::Xlsx);
+    assert_eq!(output.sheets[0].cells.len(), 210_000);
+}
