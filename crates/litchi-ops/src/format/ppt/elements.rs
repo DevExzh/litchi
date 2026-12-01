@@ -12,9 +12,10 @@ use std::sync::Arc;
 
 use litchi_ppt::ParsedComment;
 
-use super::node::{Node, ShapeItem, length};
+use super::node::{Node, ShapeItem, length, placed};
 use super::spec::Kind;
 use crate::Result;
+use crate::format::group_space::GroupSpace;
 use crate::node::{Preview, Value};
 
 /// One element of the element surface.
@@ -469,7 +470,6 @@ impl Element {
                 program, linked, ..
             } => {
                 let picture = node.shape();
-                let bounds = node.anchor_bounds();
                 props
                     .iter()
                     .map(|prop| match prop.name {
@@ -481,10 +481,10 @@ impl Element {
                             .as_deref()
                             .map(|program| Value::Text(Cow::Borrowed(program))),
                         "linked" => program.as_ref().map(|_| Value::Bool(*linked)),
-                        "x" => bounds.map(|bounds| length(bounds.0)),
-                        "y" => bounds.map(|bounds| length(bounds.1)),
-                        "width" => bounds.map(|bounds| length(bounds.2)),
-                        "height" => bounds.map(|bounds| length(bounds.3)),
+                        "x" => node.placed_bound(0),
+                        "y" => node.placed_bound(1),
+                        "width" => node.placed_bound(2),
+                        "height" => node.placed_bound(3),
                         _ => None,
                     })
                     .collect()
@@ -513,8 +513,38 @@ impl Element {
                 .iter()
                 .map(|prop| theme_value(theme, prop.name))
                 .collect(),
-            Self::Equation { equation, .. } => {
-                let bounds = equation.bounds();
+            Self::Equation { slide, equation } => {
+                let bounds = equation.bounds().map(|bounds| {
+                    (
+                        bounds.left,
+                        bounds.top,
+                        i32::try_from(bounds.width()).ok(),
+                        i32::try_from(bounds.height()).ok(),
+                    )
+                });
+                // A grouped frame's anchor is in its group's child space.
+                let space = if equation.is_grouped() {
+                    match node.file().reader()?.slide_at(*slide)? {
+                        Some(selected) => super::node::shape_id_space(
+                            &selected.shared_shapes()?,
+                            equation.shape_id(),
+                        ),
+                        None => GroupSpace::IDENTITY,
+                    }
+                } else {
+                    GroupSpace::IDENTITY
+                };
+                let place = |axis: usize| {
+                    let (left, top, width, height) = bounds?;
+                    match (width, height) {
+                        (Some(width), Some(height)) => {
+                            Some(placed(space, (left, top, width, height), axis))
+                        },
+                        // An extent outside the native range reads as
+                        // absent; the origin still maps.
+                        _ => (axis < 2).then(|| placed(space, (left, top, 0, 0), axis)),
+                    }
+                };
                 props
                     .iter()
                     .map(|prop| match prop.name {
@@ -533,14 +563,10 @@ impl Element {
                         "progId" => equation
                             .program_id()
                             .map(|program| Value::Text(Cow::Borrowed(program))),
-                        "x" => bounds.map(|bounds| length(bounds.left)),
-                        "y" => bounds.map(|bounds| length(bounds.top)),
-                        "width" => bounds
-                            .and_then(|bounds| i32::try_from(bounds.width()).ok())
-                            .map(length),
-                        "height" => bounds
-                            .and_then(|bounds| i32::try_from(bounds.height()).ok())
-                            .map(length),
+                        "x" => place(0),
+                        "y" => place(1),
+                        "width" => place(2),
+                        "height" => place(3),
                         _ => None,
                     })
                     .collect()

@@ -457,12 +457,11 @@ impl Pptx {
                     )
                     .with_property_wire("geometry")
                 })?;
-                let bounds = (
-                    geometry[0].unwrap_or(current.x()),
-                    geometry[1].unwrap_or(current.y()),
-                    geometry[2].unwrap_or(current.width()),
-                    geometry[3].unwrap_or(current.height()),
-                );
+                let bounds = super::node::local_geometry(
+                    &tree.handle,
+                    (current.x(), current.y(), current.width(), current.height()),
+                    &geometry,
+                )?;
                 if bounds.2 <= 0 {
                     return Err(error(Code::InvalidValue, "shape width must be positive")
                         .with_property_wire("width"));

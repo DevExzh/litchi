@@ -294,12 +294,7 @@ impl Pptx {
                         "the chart frame has no transform",
                     )
                 })?;
-            let bounds = (
-                geometry[0].unwrap_or(current.0),
-                geometry[1].unwrap_or(current.1),
-                geometry[2].unwrap_or(current.2),
-                geometry[3].unwrap_or(current.3),
-            );
+            let bounds = super::node::local_geometry(&tree.handle, current, &geometry)?;
             native.set_shape_properties(
                 slide as usize,
                 &[

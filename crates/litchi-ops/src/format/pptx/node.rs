@@ -55,6 +55,7 @@ use super::steps::{self, Builder};
 use super::text;
 use crate::error::{Error, Result};
 use crate::format::chart::Summary;
+use crate::format::group_space::{self, GroupSpace};
 use crate::node::{
     Children as ViewChildren, Format, NodePath, PathStep, Preview, Project, Source, Value,
     ViewOptions,
@@ -1597,6 +1598,9 @@ struct TreeProps<'a> {
     /// The click action of a shape, picture or group, when the caller
     /// resolved it.
     link: Option<Arc<litchi_pptx::hyperlinks::Link>>,
+    /// The map from the element's transform coordinates to the slide's,
+    /// read on first use.
+    space: std::cell::OnceCell<GroupSpace>,
 }
 
 /// The inputs a [`TreeProps`] reads.
@@ -1735,6 +1739,7 @@ impl<'a> TreeProps<'a> {
             description,
             text,
             link: None,
+            space: std::cell::OnceCell::new(),
         })
     }
 
@@ -1755,32 +1760,53 @@ impl<'a> TreeProps<'a> {
         (!description.is_empty()).then_some(Value::Text(description.clone()))
     }
 
-    fn x(&self) -> Option<Value<'a>> {
-        match self.tree.handle.view().bounds() {
-            Some(bounds) => Some(length(bounds.x())),
-            None => self.transform()?.offset()?.x().as_emu().map(length),
+    /// The element's local transform box `[x, y, width, height]` in EMU,
+    /// each axis when the transform states it.
+    fn local_box(&self) -> [Option<i64>; 4] {
+        if let Some(bounds) = self.tree.handle.view().bounds() {
+            return [bounds.x(), bounds.y(), bounds.width(), bounds.height()].map(Some);
         }
+        let Some(transform) = self.transform() else {
+            return [None; 4];
+        };
+        let offset = transform.offset();
+        let extent = transform.extent();
+        [
+            offset.and_then(|offset| offset.x().as_emu()),
+            offset.and_then(|offset| offset.y().as_emu()),
+            extent.map(|extent| extent.width().as_emu()),
+            extent.map(|extent| extent.height().as_emu()),
+        ]
+    }
+
+    /// One axis (`0` x, `1` y, `2` width, `3` height) of the element's box
+    /// in slide coordinates: a group member's transform mapped through
+    /// every enclosing group (see [`GroupSpace`]).
+    fn placed(&self, axis: usize) -> Option<Value<'a>> {
+        let local = self.local_box();
+        let value = (*local.get(axis)?)?;
+        let space = *self.space.get_or_init(|| group_space_of(&self.tree.handle));
+        if space.is_identity() {
+            return Some(length(value));
+        }
+        let mapped = space.map_box(local.map(|value| value.unwrap_or(0)));
+        Some(length(group_space::round(mapped[axis])))
+    }
+
+    fn x(&self) -> Option<Value<'a>> {
+        self.placed(0)
     }
 
     fn y(&self) -> Option<Value<'a>> {
-        match self.tree.handle.view().bounds() {
-            Some(bounds) => Some(length(bounds.y())),
-            None => self.transform()?.offset()?.y().as_emu().map(length),
-        }
+        self.placed(1)
     }
 
     fn width(&self) -> Option<Value<'a>> {
-        match self.tree.handle.view().bounds() {
-            Some(bounds) => Some(length(bounds.width())),
-            None => Some(length(self.transform()?.extent()?.width().as_emu())),
-        }
+        self.placed(2)
     }
 
     fn height(&self) -> Option<Value<'a>> {
-        match self.tree.handle.view().bounds() {
-            Some(bounds) => Some(length(bounds.height())),
-            None => Some(length(self.transform()?.extent()?.height().as_emu())),
-        }
+        self.placed(3)
     }
 
     fn rotation(&self) -> Option<Value<'a>> {
@@ -1964,6 +1990,103 @@ fn count(value: usize) -> Value<'static> {
 
 fn length<'a>(emu: i64) -> Value<'a> {
     Value::Length(Length::from_emu(emu))
+}
+
+/// The map from the transform coordinates of the element at `handle` to the
+/// slide's: each enclosing group's child rectangle (`a:chOff`/`a:chExt`,
+/// ECMA-376 §20.1.7.5) mapped onto that group's box, composed from the
+/// innermost group out. A group without a complete child rectangle leaves
+/// its members' coordinates as they are.
+pub(super) fn group_space_of(handle: &Handle) -> GroupSpace {
+    let mut space = GroupSpace::IDENTITY;
+    let mut parent = handle.parent();
+    while let Some(group) = parent {
+        if let Some(inner) = child_space(&group) {
+            space = space.then(inner);
+        }
+        parent = group.parent();
+    }
+    space
+}
+
+/// One group's child-to-parent map; `None` when its transform does not
+/// state both its box and its child rectangle.
+fn child_space(group: &Handle) -> Option<GroupSpace> {
+    let view = group.view();
+    let transform = view.transform().ok().flatten()?;
+    let child_offset = transform.child_offset()?;
+    let child_extent = transform.child_extent()?;
+    let own = match view.bounds() {
+        Some(bounds) => [bounds.x(), bounds.y(), bounds.width(), bounds.height()],
+        None => {
+            let offset = transform.offset()?;
+            let extent = transform.extent()?;
+            [
+                offset.x().as_emu()?,
+                offset.y().as_emu()?,
+                extent.width().as_emu(),
+                extent.height().as_emu(),
+            ]
+        },
+    };
+    Some(GroupSpace::of_group(
+        own,
+        [
+            child_offset.x().as_emu()?,
+            child_offset.y().as_emu()?,
+            child_extent.width().as_emu(),
+            child_extent.height().as_emu(),
+        ],
+    ))
+}
+
+/// The local transform box that places the element at `handle` at the
+/// slide-coordinate `geometry` (`x`, `y`, `width`, `height` in EMU; a `None`
+/// axis keeps its `current` local value).
+///
+/// A group member's transform is in its group's child coordinates, so the
+/// requested values are mapped back through every enclosing group. An axis
+/// whose current local value already reads as the requested value keeps
+/// it, so writing back a value just read changes nothing.
+///
+/// # Errors
+///
+/// `UnsupportedCapability` when an enclosing group has a zero-size box on
+/// an axis being set, so no child coordinate maps to the requested value.
+pub(super) fn local_geometry(
+    handle: &Handle,
+    current: (i64, i64, i64, i64),
+    geometry: &[Option<i64>; 4],
+) -> Result<(i64, i64, i64, i64)> {
+    let current = [current.0, current.1, current.2, current.3];
+    let space = group_space_of(handle);
+    let mut local = current;
+    if space.is_identity() {
+        for (slot, value) in local.iter_mut().zip(geometry) {
+            if let Some(value) = value {
+                *slot = *value;
+            }
+        }
+        return Ok((local[0], local[1], local[2], local[3]));
+    }
+    let mapped = space.map_box(current);
+    for (axis, value) in geometry.iter().enumerate() {
+        let Some(value) = *value else {
+            continue;
+        };
+        if group_space::round(mapped[axis]) == value {
+            continue;
+        }
+        local[axis] = space.unmap(axis, value).ok_or_else(|| {
+            Error::new(
+                crate::Code::UnsupportedCapability,
+                "the shape's group has a zero-size box, so a position or size inside it cannot be set",
+            )
+            .with_format(FileFormat::Pptx)
+            .with_property_wire(["x", "y", "width", "height"][axis])
+        })?;
+    }
+    Ok((local[0], local[1], local[2], local[3]))
 }
 
 /// The slide-size preset OfficeCLI derives from the aspect ratio when the

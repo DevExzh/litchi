@@ -327,12 +327,11 @@ impl Pptx {
                 )
                 .with_property_wire("x")
             })?;
-            Some((
-                geometry[0].unwrap_or(current.x()),
-                geometry[1].unwrap_or(current.y()),
-                geometry[2].unwrap_or(current.width()),
-                geometry[3].unwrap_or(current.height()),
-            ))
+            Some(super::node::local_geometry(
+                &tree.handle,
+                (current.x(), current.y(), current.width(), current.height()),
+                &geometry,
+            )?)
         } else {
             None
         };
