@@ -4762,8 +4762,46 @@ fn collect_sector_chain_exact(
     match collect_sector_chain_bounded(allocation_table, start_sector, expected_count, table_name)?
     {
         (sectors, ChainEnd::Terminated) => Ok(sectors),
-        (_, ChainEnd::Surplus) => Err(chain_exceeds_declared_length(table_name)),
+        (sectors, ChainEnd::Surplus) => {
+            Err(surplus_chain_error(allocation_table, &sectors, table_name)?)
+        },
     }
+}
+
+/// The error for a chain that links on past its declared length: a cycle
+/// when the links after the last declared sector come back to a sector the
+/// chain already holds, and otherwise an over-long chain.
+fn surplus_chain_error(
+    allocation_table: &[u32],
+    sectors: &[u32],
+    table_name: &str,
+) -> Result<OleError, OleError> {
+    let mut visited = CheckedBitSet::try_with_capacity(allocation_table.len(), "sector-chain map")?;
+    for &sector in sectors {
+        if let Ok(index) = usize::try_from(sector) {
+            visited.insert(index)?;
+        }
+    }
+    let mut next = sectors
+        .last()
+        .and_then(|&sector| usize::try_from(sector).ok())
+        .and_then(|index| allocation_table.get(index).copied());
+    while let Some(sector) = next.filter(|&sector| sector < MAXREGSECT) {
+        let Some(index) = usize::try_from(sector)
+            .ok()
+            .filter(|&index| index < allocation_table.len())
+        else {
+            break;
+        };
+        if visited.contains(index) {
+            return Ok(OleError::CorruptedFile(format!(
+                "Cycle detected in {table_name} chain at sector {sector}"
+            )));
+        }
+        visited.insert(index)?;
+        next = allocation_table.get(index).copied();
+    }
+    Ok(chain_exceeds_declared_length(table_name))
 }
 
 /// Collects exactly the `expected_count` sectors a declared length needs,
@@ -4907,8 +4945,9 @@ impl SectorChainScratch {
             ChainEnd::Surplus => {
                 // A strict caller treats the surplus as a failed walk, which
                 // leaves no recorded chain behind.
+                let error = surplus_chain_error(allocation_table, &self.sectors, table_name)?;
                 self.reset();
-                Err(chain_exceeds_declared_length(table_name))
+                Err(error)
             },
         }
     }

@@ -371,6 +371,29 @@ fn a_cyclic_minifat_stays_fatal_even_when_nothing_uses_it() {
     write_u32(&mut cyclic, at, large_start);
     assert!(OleFile::open(Cursor::new(cyclic), OleFileLimits::default()).is_err());
 
+    // A declared one-sector MiniFAT whose only sector links back to itself
+    // is reported as a cycle, not as an over-long chain.
+    let mut self_loop = bytes.clone();
+    write_u32(&mut self_loop, 0x3c, large_start);
+    write_u32(&mut self_loop, 0x40, 1);
+    let at = fat_offset(&self_loop, large_start);
+    write_u32(&mut self_loop, at, large_start);
+    let expected = format!("Cycle detected in MiniFAT chain at sector {large_start}");
+    for opened in [
+        OleFile::open(Cursor::new(self_loop.clone()), OleFileLimits::default()).map(drop),
+        SharedOleFile::open_owned(
+            Arc::from(self_loop),
+            SourceVersion::new(0x7e, 0),
+            SharedOleFileLimits::default(),
+        )
+        .map(drop),
+    ] {
+        assert!(
+            matches!(&opened, Err(OleError::CorruptedFile(message)) if *message == expected),
+            "{opened:?}"
+        );
+    }
+
     // A one-sector MiniFAT whose only sector's FAT entry is FREESECT instead
     // of ENDOFCHAIN is accepted: the declared count is reached.
     let mut free_end = bytes.clone();
