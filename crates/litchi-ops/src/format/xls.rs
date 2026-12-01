@@ -159,9 +159,7 @@ impl Xls {
             format!("{files} are read-only: {action} is not supported"),
         )
         .with_format(FileFormat::Xls)
-        .with_suggestion(
-            "convert the workbook to XLSX with File::export or File::convert_to(FileFormat::Xlsx)",
-        ))
+        .with_conversion_remedy(FileFormat::Xlsx))
     }
 
     /// Admit a primary package edit under signature and source guards.

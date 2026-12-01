@@ -95,6 +95,38 @@ fn convert_publishes_a_reported_target() {
     assert!(output.is_file());
 }
 
+/// An edit of a read-only legacy file suggests the `convert` command, not
+/// the Rust methods the library names.
+#[test]
+fn read_only_refusals_suggest_the_convert_command() {
+    let dir = tempfile::tempdir().expect("temporary directory");
+    for (relative, path, target) in [
+        ("ole/doc/word6-no-table-stream.doc", "/body/p[1]", "docx"),
+        ("govdocs1/xls/600796.xls", "/Sheet1/A1", "xlsx"),
+        ("govdocs1/ppt/312138.ppt", "/slide[1]", "pptx"),
+    ] {
+        let copy = dir
+            .path()
+            .join(Path::new(relative).file_name().expect("name"));
+        std::fs::copy(fixture(relative), &copy).expect("copy");
+        let expected = format!(
+            "convert it with `litchi convert INPUT OUTPUT.{target}` and edit the {} copy",
+            target.to_ascii_uppercase()
+        );
+        let args = ["set", arg(&copy), path, "--prop", "text=changed"];
+        let run = expect(5, args);
+        assert!(
+            run.stderr.contains(&format!("suggestion: {expected}\n")),
+            "{relative}: {}",
+            run.stderr
+        );
+        let run = expect(5, args.into_iter().chain(["--json"]));
+        let error: Value = serde_json::from_str(&run.stderr).expect("JSON error");
+        assert_eq!(error["code"], "unsupported_capability", "{relative}");
+        assert_eq!(error["suggestion"], expected.as_str(), "{relative}");
+    }
+}
+
 /// One fixture per format with a read adapter: paths to `get` and a
 /// selector to `query`.
 const READS: &[(&str, &[&str], &str)] = &[

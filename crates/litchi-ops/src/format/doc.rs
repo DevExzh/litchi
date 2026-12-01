@@ -207,9 +207,7 @@ impl Doc {
             format!("{version} documents are read-only: {action} is not supported"),
         )
         .with_format(FileFormat::Doc)
-        .with_suggestion(
-            "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",
-        ))
+        .with_conversion_remedy(FileFormat::Docx))
     }
 
     /// The release that wrote a document older than Word 97, or `None`.
@@ -228,9 +226,7 @@ impl Doc {
             format!("{version} documents are read-only: {action} is not supported"),
         )
         .with_format(FileFormat::Doc)
-        .with_suggestion(
-            "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",
-        ))
+        .with_conversion_remedy(FileFormat::Docx))
     }
 
     /// Whether the file is a Word-family file stored without a compound
@@ -251,9 +247,7 @@ impl Doc {
             format!("{operation} a {version} document is not supported; it is read-only"),
         )
         .with_format(FileFormat::Doc)
-        .with_suggestion(
-            "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",
-        )
+        .with_conversion_remedy(FileFormat::Docx)
     }
 
     /// Whether two handles point at the same retained source snapshot.  Byte

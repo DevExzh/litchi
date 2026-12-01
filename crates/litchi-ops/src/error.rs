@@ -549,6 +549,54 @@ impl Source {
     }
 }
 
+/// How an error's suggestion says to recover, as data, so a binding or a
+/// command-line front end can word the same advice in its own API names
+/// instead of the Rust ones [`Error::suggestion`] uses.
+///
+/// ```
+/// use litchi_ops::error::Remedy;
+/// use litchi_ops::{Code, Error};
+///
+/// let error = Error::new(Code::LimitExceeded, "too many rows");
+/// // An error the unified layer raises itself carries no remedy.
+/// assert_eq!(error.remedy(), None::<Remedy>);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Remedy {
+    /// The document is read-only: convert it to this format, with
+    /// `File::export` or `File::convert_to`, and edit the copy.
+    Convert(FileFormat),
+    /// An option of the failing call raises the exceeded bound; the
+    /// suggestion names that option.
+    RaiseLimit,
+    /// The exceeded bound is fixed: no option raises it, and the suggestion
+    /// says what to reduce without naming any API.
+    FixedLimit,
+}
+
+impl Remedy {
+    /// The Rust suggestion of a conversion remedy.
+    #[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
+    fn convert_suggestion(target: FileFormat) -> Cow<'static, str> {
+        match target {
+            FileFormat::Docx => Cow::Borrowed(
+                "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",
+            ),
+            FileFormat::Xlsx => Cow::Borrowed(
+                "convert the workbook to XLSX with File::export or File::convert_to(FileFormat::Xlsx)",
+            ),
+            FileFormat::Pptx => Cow::Borrowed(
+                "convert the presentation to PPTX with File::export or File::convert_to(FileFormat::Pptx)",
+            ),
+            _ => Cow::Owned(format!(
+                "convert the file to {} with File::export or File::convert_to(FileFormat::{target:?})",
+                format!("{target:?}").to_ascii_uppercase()
+            )),
+        }
+    }
+}
+
 /// The error of every unified operation.
 ///
 /// The error is one pointer wide, so `Result<T>` stays small on the success
@@ -570,6 +618,9 @@ struct Inner {
     code: Code,
     message: Cow<'static, str>,
     suggestion: Option<Cow<'static, str>>,
+    /// What the suggestion advises, as data; `None` when it has no
+    /// structured form.
+    remedy: Option<Remedy>,
     format: Option<FileFormat>,
     detected: Option<FileFormat>,
     /// The zero-based index of the batch item that failed.
@@ -594,6 +645,7 @@ impl Error {
             code,
             message: message.into(),
             suggestion: None,
+            remedy: None,
             format: None,
             detected: None,
             item: None,
@@ -681,10 +733,22 @@ impl Error {
             .with_suggestion(format!("enable the `{feature}` cargo feature"))
     }
 
-    /// Sets the suggestion that tells the caller how to recover.
+    /// Sets the suggestion that tells the caller how to recover, replacing
+    /// any [`Remedy`] the previous suggestion described.
     #[must_use]
     pub fn with_suggestion(mut self, suggestion: impl Into<Cow<'static, str>>) -> Self {
         self.0.suggestion = Some(suggestion.into());
+        self.0.remedy = None;
+        self
+    }
+
+    /// Sets the suggestion that a read-only document converts to `target`
+    /// and is edited there, with its [`Remedy::Convert`].
+    #[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
+    #[must_use]
+    pub(crate) fn with_conversion_remedy(mut self, target: FileFormat) -> Self {
+        self.0.suggestion = Some(Remedy::convert_suggestion(target));
+        self.0.remedy = Some(Remedy::Convert(target));
         self
     }
 
@@ -723,6 +787,7 @@ impl Error {
         ));
         self.0.code = code;
         self.0.suggestion = None;
+        self.0.remedy = None;
         self
     }
 
@@ -743,6 +808,14 @@ impl Error {
     #[must_use]
     pub fn suggestion(&self) -> Option<&str> {
         self.0.suggestion.as_deref()
+    }
+
+    /// What [`Error::suggestion`] advises, as data, when it has a
+    /// structured form: a conversion of a read-only document, or whether an
+    /// exceeded bound is raised by an option or fixed.
+    #[must_use]
+    pub fn remedy(&self) -> Option<Remedy> {
+        self.0.remedy
     }
 
     /// The format of the document the failing operation worked on, when known.
@@ -872,6 +945,7 @@ impl Error {
             code: class.code,
             message: message.into(),
             suggestion: class.suggestion,
+            remedy: class.remedy,
             format,
             detected: class.detected,
             item: None,
@@ -894,9 +968,10 @@ impl Error {
             litchi_convert::Error::LossRefused { .. } => {
                 (Class::of(Code::UnsupportedCapability), None)
             },
-            litchi_convert::Error::LimitExceeded { .. } | litchi_convert::Error::Budget(_) => {
-                (Class::of(Code::LimitExceeded), None)
+            litchi_convert::Error::LimitExceeded { .. } => {
+                (Class::raise(CONVERSION_LIMIT_SUGGESTION), None)
             },
+            litchi_convert::Error::Budget(_) => (Class::of(Code::LimitExceeded), None),
             litchi_convert::Error::PasswordRequired => (
                 Class::suggest(Code::DocumentProtected, PASSWORD_SUGGESTION),
                 None,
@@ -1041,6 +1116,8 @@ const BATCH_LIMIT_SUGGESTION: &str =
 ))]
 const CALC_LIMIT_SUGGESTION: &str =
     "raise `calc::Options::max_cells` or `calc::Options::max_depth`";
+#[cfg(feature = "conversion")]
+const CONVERSION_LIMIT_SUGGESTION: &str = "raise the matching bound in the `conversion::Limits` passed with `conversion::Options::limits` if the input is trusted";
 #[cfg(feature = "xls")]
 const READER_LIMIT_SUGGESTION: &str = "the reader's bound is fixed and no open option raises it; save a copy of the workbook with fewer of them, for example in Excel or LibreOffice";
 #[cfg(feature = "doc")]
@@ -1075,26 +1152,72 @@ const IWORK_SUGGESTION: &str =
 struct Class {
     code: Code,
     suggestion: Option<Cow<'static, str>>,
+    remedy: Option<Remedy>,
     detected: Option<FileFormat>,
 }
 
 impl Class {
     const fn of(code: Code) -> Self {
-        let suggestion = match code {
-            Code::LimitExceeded => Some(Cow::Borrowed(LIMIT_SUGGESTION)),
-            _ => None,
+        let (suggestion, remedy) = match code {
+            Code::LimitExceeded => (
+                Some(Cow::Borrowed(LIMIT_SUGGESTION)),
+                Some(Remedy::FixedLimit),
+            ),
+            _ => (None, None),
         };
         Self {
             code,
             suggestion,
+            remedy,
             detected: None,
         }
     }
 
+    /// A classification with a suggestion that has no structured form. A
+    /// limit says whether an option raises it, with [`Class::raise`] or
+    /// [`Class::fixed`].
     const fn suggest(code: Code, suggestion: &'static str) -> Self {
+        assert!(
+            !matches!(code, Code::LimitExceeded),
+            "classify a limit with Class::raise or Class::fixed"
+        );
         Self {
             code,
             suggestion: Some(Cow::Borrowed(suggestion)),
+            remedy: None,
+            detected: None,
+        }
+    }
+
+    /// An exceeded bound that the option `suggestion` names raises.
+    const fn raise(suggestion: &'static str) -> Self {
+        Self {
+            code: Code::LimitExceeded,
+            suggestion: Some(Cow::Borrowed(suggestion)),
+            remedy: Some(Remedy::RaiseLimit),
+            detected: None,
+        }
+    }
+
+    /// An exceeded bound no option raises; `suggestion` says what to
+    /// reduce.
+    #[cfg(any(feature = "doc", feature = "xls", feature = "rtf"))]
+    const fn fixed(suggestion: &'static str) -> Self {
+        Self {
+            code: Code::LimitExceeded,
+            suggestion: Some(Cow::Borrowed(suggestion)),
+            remedy: Some(Remedy::FixedLimit),
+            detected: None,
+        }
+    }
+
+    /// An edit of a read-only document, which converts to `target`.
+    #[cfg(any(feature = "doc", feature = "xls"))]
+    fn convert(target: FileFormat) -> Self {
+        Self {
+            code: Code::UnsupportedCapability,
+            suggestion: Some(Remedy::convert_suggestion(target)),
+            remedy: Some(Remedy::Convert(target)),
             detected: None,
         }
     }
@@ -1120,7 +1243,7 @@ impl Classify for crate::batch::Error {
     fn classify(&self) -> Class {
         match self {
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
-            Self::Limit { .. } => Class::suggest(Code::LimitExceeded, BATCH_LIMIT_SUGGESTION),
+            Self::Limit { .. } => Class::raise(BATCH_LIMIT_SUGGESTION),
             Self::Malformed { .. } => Class::of(Code::CorruptBatch),
             Self::Allocation { .. } => Class::of(Code::InternalError),
         }
@@ -1163,7 +1286,7 @@ impl Classify for crate::calc::Error {
         match self {
             Self::NotACell => Class::of(Code::InvalidArgument),
             Self::Unsupported | Self::Volatile => Class::of(Code::UnsupportedCapability),
-            Self::Limit { .. } => Class::suggest(Code::LimitExceeded, CALC_LIMIT_SUGGESTION),
+            Self::Limit { .. } => Class::raise(CALC_LIMIT_SUGGESTION),
             Self::Suspended => Class::of(Code::InternalError),
         }
     }
@@ -1288,6 +1411,7 @@ impl Classify for litchi_core::Error {
             Self::FeatureDisabled(feature) => Class {
                 code: Code::UnsupportedFormat,
                 suggestion: Some(format!("enable the `{feature}` cargo feature").into()),
+                remedy: None,
                 detected: None,
             },
             Self::ParseError(_)
@@ -1303,7 +1427,7 @@ impl Classify for litchi_core::Error {
                 if limit.resource == litchi_core::Resource::InputBytes
                     && *limit.scope == *UNIFIED_INPUT_SCOPE =>
             {
-                Class::suggest(Code::LimitExceeded, MAX_INPUT_SUGGESTION)
+                Class::raise(MAX_INPUT_SUGGESTION)
             },
             Self::ResourceLimit(_) => Class::of(Code::LimitExceeded),
             Self::Unsupported(_) => Class::of(Code::UnsupportedCapability),
@@ -1406,7 +1530,7 @@ impl Classify for litchi_opc::OpcError {
             // `OpenOptions::ooxml_limits`; an overflow reports no finite
             // bound to raise.
             Self::Limit { maximum, .. } if *maximum != u64::MAX => {
-                Class::suggest(Code::LimitExceeded, OOXML_LIMIT_SUGGESTION)
+                Class::raise(OOXML_LIMIT_SUGGESTION)
             },
             Self::Limit { .. }
             | Self::SourcePartSpliceLimit { .. }
@@ -1458,7 +1582,7 @@ impl Classify for litchi_cfb::OleError {
                 maximum,
                 ..
             } if *maximum < litchi_cfb::OleFileLimits::MAX_INPUT_BYTES => {
-                Class::suggest(Code::LimitExceeded, CFB_INPUT_SUGGESTION)
+                Class::raise(CFB_INPUT_SUGGESTION)
             },
             Self::LimitExceeded { .. } => Class::of(Code::LimitExceeded),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
@@ -1899,7 +2023,7 @@ impl Classify for litchi_doc::Error {
                 maximum,
                 ..
             } if *maximum < litchi_doc::SourceLimits::MAX_INPUT_BYTES as u64 => {
-                Class::suggest(Code::LimitExceeded, DOC_SOURCE_LIMIT_SUGGESTION)
+                Class::raise(DOC_SOURCE_LIMIT_SUGGESTION)
             },
             Self::Limit { .. } => Class::of(Code::LimitExceeded),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
@@ -1915,10 +2039,7 @@ impl Classify for litchi_doc::Error {
             Self::UnsupportedVersion { .. }
             | Self::UnsupportedLegacyDocument { .. }
             | Self::UnsupportedWriteVersion(_) => Class::of(Code::UnsupportedFormat),
-            Self::ReadOnly(_) => Class::suggest(
-                Code::UnsupportedCapability,
-                "convert the document to DOCX with File::export or File::convert_to(FileFormat::Docx)",
-            ),
+            Self::ReadOnly(_) => Class::convert(FileFormat::Docx),
             // A well-formed structure the DOC editor does not carry through
             // an edit; the leaf error's message names it.
             Self::UnsupportedStructure(_) => Class::of(Code::UnsupportedCapability),
@@ -2047,9 +2168,7 @@ impl Classify for litchi_doc::writer::WriteError {
         match self {
             WriteError::Io(error) => error.classify(),
             WriteError::InvalidData(_) => Class::of(Code::CorruptFile),
-            WriteError::PrcDataLimit { .. } => {
-                Class::suggest(Code::LimitExceeded, DOC_PRC_DATA_SUGGESTION)
-            },
+            WriteError::PrcDataLimit { .. } => Class::fixed(DOC_PRC_DATA_SUGGESTION),
             WriteError::Ole(error) => error.classify(),
             // The VBA leaf is intentionally retained as a typed cause. The
             // facade cannot name its private crate dependency, so unsupported
@@ -2149,7 +2268,7 @@ impl Classify for litchi_xls::Error {
                 maximum,
                 ..
             } if *maximum < litchi_xls::SourceLimits::MAX_INPUT_BYTES as u64 => {
-                Class::suggest(Code::LimitExceeded, MAX_INPUT_SUGGESTION)
+                Class::raise(MAX_INPUT_SUGGESTION)
             },
             Self::Limit { .. } => Class::of(Code::LimitExceeded),
             Self::Io(error) => error.classify(),
@@ -2173,17 +2292,12 @@ impl Classify for litchi_xls::Error {
             | Self::UnsupportedFeature(_)
             | Self::SourceBoundWorksheetMutation { .. } => Class::of(Code::UnsupportedCapability),
             Self::UnsupportedBiffVersion(_) => Class::of(Code::UnsupportedFormat),
-            Self::ReadOnly { .. } => Class::suggest(
-                Code::UnsupportedCapability,
-                "convert the workbook to XLSX with File::export or File::convert_to(FileFormat::Xlsx)",
-            ),
+            Self::ReadOnly { .. } => Class::convert(FileFormat::Xlsx),
             Self::StringTooLong { .. } | Self::TooMany { .. } | Self::RecordTooLong { .. } => {
                 Class::of(Code::LimitExceeded)
             },
             // The bound is fixed: no open option raises it.
-            Self::ReaderLimit { .. } => {
-                Class::suggest(Code::LimitExceeded, READER_LIMIT_SUGGESTION)
-            },
+            Self::ReaderLimit { .. } => Class::fixed(READER_LIMIT_SUGGESTION),
             Self::WorksheetNotFound(_) => Class::of(Code::NotFound),
             Self::Allocation(_) => Class::of(Code::InternalError),
             Self::InvalidRecord { .. }
@@ -2295,7 +2409,7 @@ impl Classify for litchi_xls::SourceBackedError {
                 maximum,
                 ..
             } if *maximum < litchi_xls::SourceLimits::MAX_INPUT_BYTES as u64 => {
-                Class::suggest(Code::LimitExceeded, MAX_INPUT_SUGGESTION)
+                Class::raise(MAX_INPUT_SUGGESTION)
             },
             Self::ResourceLimit { .. } => Class::of(Code::LimitExceeded),
             Self::EncryptedUnsupported => {
@@ -2420,14 +2534,14 @@ impl Classify for litchi_ppt::Error {
                 maximum,
                 ..
             } if *maximum < litchi_ppt::SourceLimits::MAX_INPUT_BYTES => {
-                Class::suggest(Code::LimitExceeded, PPT_SOURCE_LIMIT_SUGGESTION)
+                Class::raise(PPT_SOURCE_LIMIT_SUGGESTION)
             },
             Self::Limit {
                 kind: litchi_ppt::SourceLimitKind::AggregatePayloadBytes,
                 maximum,
                 ..
             } if *maximum < litchi_ppt::SourceLimits::MAX_AGGREGATE_PAYLOAD_BYTES => {
-                Class::suggest(Code::LimitExceeded, PPT_SOURCE_LIMIT_SUGGESTION)
+                Class::raise(PPT_SOURCE_LIMIT_SUGGESTION)
             },
             Self::Limit { .. } | Self::ResourceLimit(_) => Class::of(Code::LimitExceeded),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
@@ -2471,7 +2585,7 @@ impl Classify for litchi_odf_common::Error {
     fn classify(&self) -> Class {
         match self {
             Self::Limit { kind, .. } if odf_limit_is_selectable(*kind) => {
-                Class::suggest(Code::LimitExceeded, ODF_LIMIT_SUGGESTION)
+                Class::raise(ODF_LIMIT_SUGGESTION)
             },
             Self::Limit { .. } => Class::of(Code::LimitExceeded),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
@@ -2727,20 +2841,18 @@ impl Classify for litchi_rtf::Error {
             Self::LimitExceeded { resource, .. }
                 if *resource == litchi_rtf::shape::HSV_WHITESPACE_RESOURCE =>
             {
-                Class::suggest(Code::LimitExceeded, RTF_HSV_LIMIT_SUGGESTION)
+                Class::fixed(RTF_HSV_LIMIT_SUGGESTION)
             },
             // Every other resource-named bound is fixed in the reader.
             Self::LimitExceeded { resource, .. }
                 if *resource != litchi_rtf::transport::COMPRESSED_OUTPUT_RESOURCE =>
             {
-                Class::suggest(Code::LimitExceeded, RTF_FIXED_LIMIT_SUGGESTION)
+                Class::fixed(RTF_FIXED_LIMIT_SUGGESTION)
             },
             // Every source limit is a field of `OpenOptions::rtf_options`.
-            Self::Limit { .. } => Class::suggest(Code::LimitExceeded, RTF_SOURCE_LIMIT_SUGGESTION),
+            Self::Limit { .. } => Class::raise(RTF_SOURCE_LIMIT_SUGGESTION),
             // The compression bound is fixed for a caller of the unified API.
-            Self::LimitExceeded { .. } => {
-                Class::suggest(Code::LimitExceeded, RTF_FIXED_LIMIT_SUGGESTION)
-            },
+            Self::LimitExceeded { .. } => Class::fixed(RTF_FIXED_LIMIT_SUGGESTION),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::AllocationFailed { .. } => Class::of(Code::InternalError),
             Self::UnsupportedCodePage(_) | Self::UnsupportedContent(_) => {
@@ -2758,13 +2870,11 @@ impl Classify for litchi_rtf::edit::Error {
             Self::Refused(refusal) => refusal.kind().classify(),
             // The input bound is the source limit of `OpenOptions::rtf_options`.
             Self::InputTooLarge { limit, .. } if *limit != usize::MAX => {
-                Class::suggest(Code::LimitExceeded, RTF_SOURCE_LIMIT_SUGGESTION)
+                Class::raise(RTF_SOURCE_LIMIT_SUGGESTION)
             },
             Self::Limit { .. } | Self::InputTooLarge { .. } => Class::of(Code::LimitExceeded),
             // A fixed reader bound: the text must be shorter.
-            Self::InfoTextTooLarge { .. } => {
-                Class::suggest(Code::LimitExceeded, RTF_INFO_TEXT_SUGGESTION)
-            },
+            Self::InfoTextTooLarge { .. } => Class::fixed(RTF_INFO_TEXT_SUGGESTION),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::EmptyParagraphBatch
             | Self::ParagraphBatchOutOfOrder { .. }
@@ -2852,7 +2962,7 @@ impl Classify for litchi_crypto::ooxml::Error {
             Self::Limit {
                 resource, maximum, ..
             } if ooxml_encryption_limit_is_raisable(resource, *maximum) => {
-                Class::suggest(Code::LimitExceeded, OOXML_ENCRYPTION_LIMIT_SUGGESTION)
+                Class::raise(OOXML_ENCRYPTION_LIMIT_SUGGESTION)
             },
             Self::Limit { .. } => Class::of(Code::LimitExceeded),
             Self::InvalidLimit(_) | Self::PasswordRequired => Class::of(Code::InvalidArgument),
@@ -3243,7 +3353,7 @@ impl Classify for crate::format::iwork::LeafError {
     fn classify(&self) -> Class {
         #[cfg(feature = "pages")]
         if self.is_selectable_pages_input_limit() {
-            return Class::suggest(Code::LimitExceeded, PAGES_INPUT_SUGGESTION);
+            return Class::raise(PAGES_INPUT_SUGGESTION);
         }
         Class::of(self.code())
     }

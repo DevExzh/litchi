@@ -878,14 +878,15 @@ impl Edit {
         exc_type: Option<Bound<'_, PyAny>>,
         exc_value: Option<Bound<'_, PyAny>>,
         traceback: Option<Bound<'_, PyAny>>,
-    ) -> PyResult<bool> {
+    ) -> PyResult<()> {
+        // Returns None: the exception, if any, propagates.
         let _ = (exc_value, traceback);
         if exc_type.is_some() {
             self.discard(py);
         } else {
             self.commit_with(py, None)?;
         }
-        Ok(false)
+        Ok(())
     }
 
     fn __repr__(&self) -> Cow<'static, str> {

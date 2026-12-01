@@ -35,6 +35,13 @@ fn assert_refusal(error: &litchi_ops::Error) {
         error.suggestion().is_some_and(|text| text.contains("PPTX")),
         "{error}"
     );
+    assert_eq!(
+        error.remedy(),
+        Some(litchi_ops::error::Remedy::Convert(
+            litchi_core::FileFormat::Pptx
+        )),
+        "{error}"
+    );
 }
 
 #[test]

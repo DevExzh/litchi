@@ -9,6 +9,7 @@
 
 use std::borrow::Cow;
 
+use litchi::error::{Remedy, Source};
 use litchi::{Code, FileFormat};
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
@@ -92,6 +93,44 @@ const PROTECTED_SUGGESTION: &str = "remove the password in the application that 
 /// The Python form of Rust's suggestion for an edit of a signed document.
 const SIGNED_SUGGESTION: &str = "remove the signature explicitly with File.unsign() before editing; the first write then publishes the document without it";
 
+/// The Python form of the advice to convert a read-only document to
+/// `target` and edit the copy.
+fn convert_suggestion(target: FileFormat) -> Cow<'static, str> {
+    match target {
+        FileFormat::Docx => Cow::Borrowed(
+            "convert the document to DOCX with File.export or File.convert_to(FileFormat.Docx) and edit the copy",
+        ),
+        FileFormat::Xlsx => Cow::Borrowed(
+            "convert the workbook to XLSX with File.export or File.convert_to(FileFormat.Xlsx) and edit the copy",
+        ),
+        FileFormat::Pptx => Cow::Borrowed(
+            "convert the presentation to PPTX with File.export or File.convert_to(FileFormat.Pptx) and edit the copy",
+        ),
+        // `FileFormat` members carry the Rust variant names.
+        _ => Cow::Owned(format!(
+            "convert the file to {} with File.export or File.convert_to(FileFormat.{target:?}) and edit the copy",
+            format!("{target:?}").to_ascii_uppercase()
+        )),
+    }
+}
+
+/// The keyword of `File.convert_to` and `File.export` that raises the
+/// conversion bound `source` exceeded, if it is one.
+fn conversion_limit(source: &Source) -> Option<Cow<'static, str>> {
+    let Source::Conversion(litchi_convert::Error::LimitExceeded { limit, .. }) = source else {
+        return None;
+    };
+    match limit {
+        litchi_convert::LimitKind::InputBytes => {
+            Some("raise max_input_bytes if the input is trusted".into())
+        },
+        litchi_convert::LimitKind::OutputBytes => {
+            Some("raise max_output_bytes if the output size is acceptable".into())
+        },
+        _ => None,
+    }
+}
+
 impl Failure {
     /// A failure with `code` and `message` and no suggestion.
     pub(crate) fn new(code: Code, message: impl Into<Cow<'static, str>>) -> Self {
@@ -107,18 +146,27 @@ impl Failure {
     pub(crate) fn read(error: &litchi::Error) -> Self {
         let mut failure = Self::new(error.code(), error.message().to_owned());
         failure.item = error.item();
-        failure.suggestion = match error.code() {
+        failure.suggestion = match (error.code(), error.remedy()) {
+            // Rust names its conversion methods; Python's have the same
+            // names on `File`.
+            (_, Some(Remedy::Convert(target))) => Some(convert_suggestion(target)),
             // Rust's suggestions name Rust APIs: `Signed::unsign`, which
             // `File.unsign()` exposes, and `Locked::unlock`, which the
             // bindings do not expose yet.
-            Code::DocumentProtected => match error.suggestion() {
+            (Code::DocumentProtected, _) => match error.suggestion() {
                 Some(text) if text.contains("unsign") => Some(SIGNED_SUGGESTION.into()),
                 Some(text) if !text.contains("unlock") => Some(text.to_owned().into()),
                 _ => Some(PROTECTED_SUGGESTION.into()),
             },
-            // The limits are the library defaults; Python offers no open
-            // options to raise them.
-            Code::LimitExceeded => None,
+            // A fixed bound's advice names no API: it says what to reduce.
+            (Code::LimitExceeded, Some(Remedy::FixedLimit)) => {
+                error.suggestion().map(|text| text.to_owned().into())
+            },
+            // A conversion bound is a keyword of `File.convert_to` and
+            // `File.export`. Every other limit is raised by a Rust option
+            // `litchi_py` does not take, so its default stands.
+            (Code::LimitExceeded, Some(Remedy::RaiseLimit)) => conversion_limit(error.leaf()),
+            (Code::LimitExceeded, _) => None,
             _ => error.suggestion().map(|text| text.to_owned().into()),
         };
         failure

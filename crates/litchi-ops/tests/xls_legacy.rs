@@ -63,6 +63,11 @@ fn assert_read_only(error: &litchi_ops::Error, version: &str) {
         error.suggestion().is_some_and(|text| text.contains("XLSX")),
         "the refusal names the conversion: {error}"
     );
+    assert_eq!(
+        error.remedy(),
+        Some(litchi_ops::error::Remedy::Convert(FileFormat::Xlsx)),
+        "{error}"
+    );
 }
 
 #[test]
@@ -197,9 +202,9 @@ fn read_only_capability_follow_ups_name_each_formats_conversion() {
     let doc =
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-data/govdocs1/doc/894533.doc");
     for (path, follow_up, reason) in [
-        (fixture("107188.xls"), "FileFormat::Xlsx", "Excel 4.0"),
-        (fixture("600796.xls"), "FileFormat::Xlsx", "Excel 5.0/95"),
-        (doc, "FileFormat::Docx", "Word 6.0"),
+        (fixture("107188.xls"), "XLSX", "Excel 4.0"),
+        (fixture("600796.xls"), "XLSX", "Excel 5.0/95"),
+        (doc, "DOCX", "Word 6.0"),
     ] {
         let file = open(&path).unwrap();
         for verb in [Verb::Set, Verb::Add, Verb::Remove] {
