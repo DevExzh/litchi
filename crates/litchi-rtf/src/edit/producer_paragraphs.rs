@@ -125,7 +125,7 @@ enum Slot<'a> {
     Source(usize),
     New(&'a str),
     /// A source paragraph that reads back with the given paragraph format.
-    Reformatted(usize, crate::types::Paragraph),
+    Reformatted(usize, &'a crate::types::Paragraph),
 }
 
 /// Publishes one paragraph insertion, removal, move or swap on a producer
@@ -591,6 +591,18 @@ impl Property {
     }
 }
 
+/// A group inside a paragraph's segment that resets paragraph state with
+/// its own `\pard`: its depth, its own controls of the changed properties
+/// (each with whether a control word ends right before it), where new
+/// controls go, and whether its `\pard` run of `\plain` and `\sN`
+/// controls continues.
+struct NestedReset {
+    depth: usize,
+    own: Vec<(Range<usize>, bool)>,
+    insert_at: usize,
+    in_run: bool,
+}
+
 /// One property a splice sets on the target paragraph: the control words
 /// that write its new value (none to switch it off).
 pub(super) struct PropertyChange {
@@ -622,6 +634,44 @@ pub(super) fn alignment_change(
     ))
 }
 
+/// Refuse a layout change that a paragraph's other controls override:
+/// automatic spacing (`\sbauto`, `\saauto`) replaces `\sb` and `\sa`, and
+/// character-unit indents (`\culi`, `\curi`, `\cufi`) or mirrored indents
+/// replace the twips indents.
+pub(super) fn check_layout_change(
+    raw: &crate::types::Paragraph,
+    before: super::ParagraphLayout,
+    after: super::ParagraphLayout,
+) -> Result<(), Error> {
+    if before.space_before() != after.space_before() && raw.spacing_policy.automatic_before {
+        return Err(Error::unsupported_source(
+            "the paragraph's space before is automatic (\\sbauto), which overrides \\sb",
+        ));
+    }
+    if before.space_after() != after.space_after() && raw.spacing_policy.automatic_after {
+        return Err(Error::unsupported_source(
+            "the paragraph's space after is automatic (\\saauto), which overrides \\sa",
+        ));
+    }
+    let logical = raw.logical_indentation;
+    let character_units = [
+        logical.left_character_units,
+        logical.right_character_units,
+        logical.first_line_character_units,
+    ]
+    .iter()
+    .any(|units| units.is_some_and(|units| units != 0));
+    let indents_change = before.left_indent() != after.left_indent()
+        || before.right_indent() != after.right_indent()
+        || before.first_line_indent() != after.first_line_indent();
+    if indents_change && (character_units || logical.mirrored) {
+        return Err(Error::unsupported_source(
+            "the paragraph's indents are set in character units or mirrored, which override twips indents",
+        ));
+    }
+    Ok(())
+}
+
 /// The property changes and the expected read-back paragraph format for a
 /// layout change from `before` to `after`.
 pub(super) fn layout_changes(
@@ -635,11 +685,6 @@ pub(super) fn layout_changes(
     let mut changes = Vec::new();
     let number = |name: &str, value: i32| format!("\\{name}{value}").into_bytes();
     if before.space_before() != after.space_before() {
-        if raw.spacing_policy.automatic_before {
-            return Err(Error::unsupported_source(
-                "the paragraph's space before is automatic (\\sbauto), which overrides \\sb",
-            ));
-        }
         expected.spacing.before = after.space_before();
         changes.push(PropertyChange {
             property: Property::SpaceBefore,
@@ -647,11 +692,6 @@ pub(super) fn layout_changes(
         });
     }
     if before.space_after() != after.space_after() {
-        if raw.spacing_policy.automatic_after {
-            return Err(Error::unsupported_source(
-                "the paragraph's space after is automatic (\\saauto), which overrides \\sa",
-            ));
-        }
         expected.spacing.after = after.space_after();
         changes.push(PropertyChange {
             property: Property::SpaceAfter,
@@ -659,21 +699,6 @@ pub(super) fn layout_changes(
         });
     }
     let logical = raw.logical_indentation;
-    let character_units = logical.left_character_units.is_some_and(|units| units != 0)
-        || logical
-            .right_character_units
-            .is_some_and(|units| units != 0)
-        || logical
-            .first_line_character_units
-            .is_some_and(|units| units != 0);
-    let indents_change = before.left_indent() != after.left_indent()
-        || before.right_indent() != after.right_indent()
-        || before.first_line_indent() != after.first_line_indent();
-    if indents_change && (character_units || logical.mirrored) {
-        return Err(Error::unsupported_source(
-            "the paragraph's indents are set in character units or mirrored, which override twips indents",
-        ));
-    }
     // A logical indent in effect is written with the physical one, so the
     // two agree whichever a reader applies last.
     if before.left_indent() != after.left_indent() {
@@ -774,21 +799,25 @@ fn paragraph_format(source: &Package, position: usize) -> Result<&crate::types::
 /// Publishes paragraph properties on a producer source by setting their
 /// control words in the target paragraph's own segment.
 ///
-/// The target's own controls of each changed property (after its last
-/// `\pard` or section break, at the shallowest group depth the paragraph
-/// reaches) are removed, and the new value is written where the first of
-/// them stood, or after that `\pard`, section break and the `\plain` and
-/// `\sN` controls that follow it, or at the segment start. Paragraph
-/// properties persist until the next `\pard`, so when later paragraphs
-/// inherit a changed property, the controls of it in effect at the end of
-/// the target's segment are copied to the start of the next segment (and
-/// after each group close on the way back to the changed group); that copy
-/// restores every inheriting paragraph. Where no control of the property is
-/// in effect the copy is the value a `\pard` leaves (`\ql`, `\sb0`, ...),
-/// which is refused for right-to-left text, where a style or `\defpap` sets
-/// the property, and for properties only a `\pard` switches off. Every
-/// other byte is copied verbatim; the candidate must read back with only the
-/// target's format changed, to `expected`.
+/// The target's own controls of each changed property are removed and the
+/// new value is written where the first of them stood, or after the
+/// paragraph's `\pard` (or a section break before its text) and the
+/// `\plain` and `\sN` controls that follow it, or at the segment start.
+/// Its own controls are those after its last `\pard` at the shallowest
+/// group depth the paragraph reaches, or in the innermost group with a
+/// `\pard` of its own that is open where the paragraph ends.
+///
+/// Paragraph properties persist until the next `\pard`, so when later
+/// paragraphs inherit a changed property, the next segment's start (and
+/// each group close on the way back to the changed group) gets the
+/// property's controls in effect there in the source. Where none is in
+/// effect it gets the value a `\pard` leaves (`\ql`, `\sb0`, ...), unless
+/// right-to-left text, a style or `\defpap` would read that differently, or
+/// the property has no such value (keep settings, frames); then it gets a
+/// `\pard` and every state-setting control since the last one, which
+/// restores the inherited state whole. Every other byte is copied verbatim;
+/// the candidate must read back with only the target's format changed, to
+/// `expected`.
 pub(super) fn commit_properties(
     source: Package,
     position: usize,
@@ -865,6 +894,11 @@ pub(super) fn commit_properties(
     let mut insert_at = (range.start, true);
     let mut segment_depth = None;
     let mut in_pard_run = false;
+    // Groups inside the target's segment that reset paragraph state with a
+    // `\pard` of their own, and the deepest one still open where the
+    // paragraph ends: its properties are the ones in effect there.
+    let mut nested: Vec<NestedReset> = Vec::new();
+    let mut chosen: Option<NestedReset> = None;
     // Whether the target's own paragraph break, or its first text, has been
     // read.
     let mut ended = false;
@@ -914,6 +948,21 @@ pub(super) fn commit_properties(
         }
         let at_segment_depth = in_target && segment_depth == Some(depth);
         let section_reset = matches!(control_name(raw), b"sect" | b"sectd");
+        if let Some(reset) = nested.last_mut()
+            && reset.in_run
+            && !ended
+        {
+            if reset.depth == depth
+                && matches!(
+                    token,
+                    Token::Control(ControlWord::Plain | ControlWord::ParagraphStyle(_))
+                )
+            {
+                reset.insert_at = control_end(bytes, span);
+            } else if !matches!(token, Token::Text(text) if text.trim().is_empty()) {
+                reset.in_run = false;
+            }
+        }
         if in_target && in_pard_run {
             if at_segment_depth
                 && (matches!(
@@ -943,6 +992,7 @@ pub(super) fn commit_properties(
                 // A paragraph that starts inside a group continues after the
                 // group closes; what was written inside it ends there.
                 let outer = in_effect.len().saturating_sub(1);
+                nested.retain(|reset| reset.depth <= outer);
                 if in_target && !ended && segment_depth.is_some_and(|segment| outer < segment) {
                     segment_depth = Some(outer);
                     own_controls.clear();
@@ -964,6 +1014,17 @@ pub(super) fn commit_properties(
                     own_controls.clear();
                     insert_at = (control_end(bytes, span), false);
                     in_pard_run = true;
+                } else if in_target
+                    && !ended
+                    && segment_depth.is_some_and(|segment| depth > segment)
+                {
+                    nested.retain(|reset| reset.depth < depth);
+                    nested.push(NestedReset {
+                        depth,
+                        own: Vec::new(),
+                        insert_at: control_end(bytes, span),
+                        in_run: true,
+                    });
                 }
             },
             // A section break before the paragraph's text resets paragraph
@@ -976,9 +1037,17 @@ pub(super) fn commit_properties(
             Token::Control(ControlWord::Par | ControlWord::TableCell | ControlWord::TableRow)
                 if in_target =>
             {
-                ended = true
+                if !ended {
+                    chosen = nested.pop();
+                }
+                ended = true;
             },
-            Token::Control(_) if in_target && control_name(raw) == b"sect" => ended = true,
+            Token::Control(_) if in_target && control_name(raw) == b"sect" => {
+                if !ended {
+                    chosen = nested.pop();
+                }
+                ended = true;
+            },
             Token::Control(_) if changed(raw) && !in_target && depth == 1 => {
                 if let Some(level) = in_effect.last_mut() {
                     let name = control_name(raw);
@@ -999,6 +1068,11 @@ pub(super) fn commit_properties(
                 }
                 if at_segment_depth {
                     own_controls.push((span.clone(), after_word));
+                } else if !ended
+                    && let Some(reset) = nested.last_mut()
+                    && reset.depth == depth
+                {
+                    reset.own.push((span.clone(), after_word));
                 }
             },
             _ => {},
@@ -1010,14 +1084,16 @@ pub(super) fn commit_properties(
             level.push(span.clone());
         }
     }
-    if rtl
-        && changes.iter().any(|change| {
-            matches!(
-                change.property,
-                Property::LeftIndent | Property::RightIndent
-            )
-        })
-    {
+    let writes_logical_indent = |change: &PropertyChange| {
+        matches!(
+            change.property,
+            Property::LeftIndent | Property::RightIndent
+        ) && change
+            .control
+            .windows(4)
+            .any(|window| window == br"\lin" || window == br"\rin")
+    };
+    if rtl && changes.iter().any(writes_logical_indent) {
         return Err(Error::unsupported_source(
             "right-to-left text reads \\lin and \\rin as the logical start and end",
         ));
@@ -1029,7 +1105,14 @@ pub(super) fn commit_properties(
     // point gets the controls in effect there in the source: the target's
     // end, and each group close that returns from there towards the changed
     // group. The inheriting paragraphs start before the span ends.
-    let change_depth = segment_depth.unwrap_or(0);
+    let change_depth = match chosen {
+        Some(reset) => {
+            own_controls = reset.own;
+            insert_at = (reset.insert_at, false);
+            reset.depth
+        },
+        None => segment_depth.unwrap_or(0),
+    };
     let mut depth = in_effect.len().saturating_sub(1);
     // Each restore point: where it goes, the changed properties' controls
     // in effect there and the state a `\pard` replay restores there.
@@ -1044,9 +1127,7 @@ pub(super) fn commit_properties(
         ));
         let mut lowest = depth;
         let mut open: Vec<bool> = vec![true; changes.len()];
-        for stop in &mut stops {
-            *stop = bytes.len();
-        }
+        stops.fill(bytes.len());
         for (token, span) in tokens.iter().zip(&spans).skip(cursor) {
             let raw = bytes.get(span.clone()).unwrap_or_default();
             let at_change = depth == change_depth && lowest == depth;
@@ -1068,10 +1149,10 @@ pub(super) fn commit_properties(
                 },
                 Token::Control(ControlWord::Pard) if at_change => close_all = true,
                 Token::Control(_) if at_change => {
-                    for (index, change) in changes.iter().enumerate() {
-                        if open[index] && change.property.sets(raw) {
-                            open[index] = false;
-                            stops[index] = span.start;
+                    for ((change, flag), stop) in changes.iter().zip(&mut open).zip(&mut stops) {
+                        if *flag && change.property.sets(raw) {
+                            *flag = false;
+                            *stop = span.start;
                         }
                     }
                 },
@@ -1085,10 +1166,10 @@ pub(super) fn commit_properties(
             }
             rtl |= is_right_to_left(raw);
             if close_all {
-                for (index, flag) in open.iter_mut().enumerate() {
+                for (flag, stop) in open.iter_mut().zip(&mut stops) {
                     if *flag {
                         *flag = false;
-                        stops[index] = span.start;
+                        *stop = span.start;
                     }
                 }
             }
@@ -1119,7 +1200,14 @@ pub(super) fn commit_properties(
             ));
         }
         for ((at, level, _), plan) in restores.iter().zip(&mut plans) {
-            if *at > *stop {
+            // A point no inheriting paragraph starts at or after restores
+            // nothing.
+            let reaches = inheritors.iter().any(|&index| {
+                cut.ranges
+                    .get(index)
+                    .is_some_and(|next| next.start >= *at || next.end > *at)
+            });
+            if *at > *stop || !reaches {
                 continue;
             }
             let copies: Vec<&Range<usize>> = level
@@ -1157,14 +1245,16 @@ pub(super) fn commit_properties(
                     property.sets(raw) && raw.trim_ascii_end() != default
                 })
             };
+            let provable = |default: &[u8]| {
+                let reads_differently = default_set(default)
+                    || property.follows_direction() && rtl
+                    || inheritors
+                        .iter()
+                        .any(|&index| inherits_style_property(&source, index, property));
+                !reads_differently
+            };
             match property.default_control() {
-                Some(default)
-                    if !(property.follows_direction() && rtl)
-                        && !default_set(default)
-                        && !inheritors
-                            .iter()
-                            .any(|&index| inherits_style_property(&source, index, property)) =>
-                {
+                Some(default) if provable(default) => {
                     plan.0.extend_from_slice(default);
                     plan.0.extend_from_slice(&copied);
                 },
@@ -1264,7 +1354,7 @@ pub(super) fn commit_properties(
     let order: Vec<Slot<'_>> = (0..source.paragraph_count())
         .map(|index| {
             if index == position {
-                Slot::Reformatted(index, expected)
+                Slot::Reformatted(index, &expected)
             } else {
                 Slot::Source(index)
             }
@@ -1309,7 +1399,7 @@ pub(super) fn verify_reformatted(
                 .rev()
                 .find(|(position, _)| *position == index)
             {
-                Some((_, format)) => Slot::Reformatted(index, *format),
+                Some((_, format)) => Slot::Reformatted(index, format),
                 None => Slot::Source(index),
             }
         })
@@ -2574,7 +2664,7 @@ fn verify_with_copies(
             ));
         }
         let expected_format = match slot {
-            Slot::Reformatted(_, format) => *format,
+            Slot::Reformatted(_, format) => **format,
             _ => *expected.format().raw(),
         };
         if *observed.format().raw() != expected_format {

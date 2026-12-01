@@ -591,3 +591,49 @@ fn inherited_state_set_before_a_body_without_pard_is_refused() {
         litchi_rtf::edit::RefusalKind::UnsupportedContent
     );
 }
+
+#[test]
+fn the_alignment_control_follows_a_section_break_before_the_text() {
+    use litchi_rtf::Alignment::Center;
+
+    // LibreOffice resets paragraph properties at `\sect`.
+    assert_eq!(
+        realign(br"{\rtf1\pard A\par\sect B\par C\par}", 1, Center),
+        br"{\rtf1\pard A\par\sect\qc B\par \ql C\par}"
+    );
+    assert_eq!(
+        realign(
+            br"{\rtf1\pard A\par\sect\sectd\pard\qr B\par C\par}",
+            1,
+            Center
+        ),
+        br"{\rtf1\pard A\par\sect\sectd\pard\qc B\par \qr C\par}"
+    );
+}
+
+#[test]
+fn cocoa_natural_alignment_is_an_alignment_control() {
+    use litchi_rtf::Alignment::Center;
+
+    // Apple readers apply the last alignment control: the target's
+    // `\qnatural` is replaced, and the restore copies it after `\ql`.
+    let cocoa = b"{\\rtf1\\ansi\\cocoartf949\n\\pard\\tx560\\pardirnatural\\qnatural\n\n\\f0\\fs24 \\cf0 A\\\nB\\\nC}";
+    assert_eq!(
+        realign(cocoa, 0, Center),
+        b"{\\rtf1\\ansi\\cocoartf949\n\\pard\\tx560\\pardirnatural\\qc\n\n\\f0\\fs24 \\cf0 A\\\n\\ql\\qnatural B\\\nC}"
+    );
+    assert_eq!(
+        realign(cocoa, 1, Center),
+        b"{\\rtf1\\ansi\\cocoartf949\n\\pard\\tx560\\pardirnatural\\qnatural\n\n\\f0\\fs24 \\cf0 A\\\n\\qc B\\\n\\ql\\qnatural C}"
+    );
+}
+
+#[test]
+fn a_paragraph_inside_nested_paragraph_groups_is_realigned_there() {
+    // The target's own `\ql` sits in the innermost group with a `\pard`.
+    let nested = br"{\rtf1\pard\plain \ql \li0\f2 {\pard\plain \ql \li0{\pard\plain \ql \li0 Title\par \pard\plain \ql \li0 Body\par }}}";
+    assert_eq!(
+        realign(nested, 0, litchi_rtf::Alignment::Center),
+        br"{\rtf1\pard\plain \ql \li0\f2 {\pard\plain \ql \li0{\pard\plain \qc \li0 Title\par \pard\plain \ql \li0 Body\par }}}"
+    );
+}

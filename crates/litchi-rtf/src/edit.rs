@@ -4644,6 +4644,7 @@ impl Edit {
                 let before = ParagraphLayout::from_raw(paragraph.format().raw());
                 let mut after = before;
                 update.patch.apply(&mut after);
+                producer_paragraphs::check_layout_change(paragraph.format().raw(), before, after)?;
                 let incoming = self.operations.len().saturating_add(staged.len());
                 if let Some(existing) = first_layout_conflict(&existing_layouts, position, fields) {
                     return Err(Error::Conflict { existing, incoming });

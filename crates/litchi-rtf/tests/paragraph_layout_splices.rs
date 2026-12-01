@@ -1,0 +1,195 @@
+//! Paragraph-layout sets on producer bodies splice the target paragraph's
+//! own controls and restore what later paragraphs inherited; untouched
+//! paragraphs keep their bytes and properties.
+
+use litchi_core::Position;
+use litchi_rtf::Package;
+use litchi_rtf::edit::{Error, ParagraphLayoutPatch, ParagraphLayoutUpdate, RefusalKind};
+
+fn formats(package: &Package) -> Vec<String> {
+    package
+        .body()
+        .paragraphs()
+        .map(|paragraph| format!("{:?}", paragraph.format()))
+        .collect()
+}
+
+fn texts(package: &Package) -> Vec<String> {
+    package
+        .body()
+        .paragraphs()
+        .map(|paragraph| paragraph.to_text())
+        .collect()
+}
+
+fn try_relayout(
+    source: &[u8],
+    position: usize,
+    patch: ParagraphLayoutPatch,
+) -> Result<Package, Error> {
+    let package = Package::from_bytes(source).unwrap();
+    let mut edit = package.edit();
+    edit.patch_body_paragraph_layouts(&[ParagraphLayoutUpdate::new(
+        Position::new(position),
+        patch,
+    )])?;
+    Ok(edit.commit()?.into_package())
+}
+
+/// Relayout one paragraph; every other paragraph must read back unchanged
+/// and the reopened bytes must match.
+fn relayout(source: &[u8], position: usize, patch: ParagraphLayoutPatch) -> Vec<u8> {
+    let edited = try_relayout(source, position, patch)
+        .unwrap_or_else(|error| panic!("relayout paragraph {position}: {error:?}"));
+    let original = Package::from_bytes(source).unwrap();
+    let bytes = edited.to_bytes().unwrap();
+    let reopened = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(texts(&reopened), texts(&original));
+    for (index, (before, after)) in formats(&original)
+        .iter()
+        .zip(formats(&reopened))
+        .enumerate()
+    {
+        if index != position {
+            assert_eq!(*before, after, "untouched paragraph {index}");
+        }
+    }
+    bytes
+}
+
+fn refusal(result: Result<Package, Error>) -> RefusalKind {
+    match result {
+        Ok(package) => panic!(
+            "expected a refusal, got {}",
+            String::from_utf8_lossy(&package.to_bytes().unwrap())
+        ),
+        Err(Error::Refused(refusal)) => refusal.kind(),
+        Err(error) => panic!("expected a refusal, got {error:?}"),
+    }
+}
+
+#[test]
+fn word_paragraphs_take_the_new_control_in_their_own_segment() {
+    // Word writes `\pard\plain` and the full property run before every
+    // paragraph; the untouched paragraph keeps `\nowidctlpar\hyphpar0`.
+    let word = br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain \ql \li0\ri0\sa160\widctlpar\rin0\lin0 \f0\fs24 A\par \pard\plain \ql \li0\ri0\nowidctlpar\hyphpar0\rin0\lin0 \f0\fs24 B\par}";
+    assert_eq!(
+        relayout(word, 1, ParagraphLayoutPatch::new().with_space_before(240)),
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain \ql \li0\ri0\sa160\widctlpar\rin0\lin0 \f0\fs24 A\par \pard\plain\sb240 \ql \li0\ri0\nowidctlpar\hyphpar0\rin0\lin0 \f0\fs24 B\par}"
+    );
+    // The logical indent in effect is written with the physical one.
+    assert_eq!(
+        relayout(word, 0, ParagraphLayoutPatch::new().with_left_indent(720)),
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain \ql \li720\lin720\ri0\sa160\widctlpar\rin0 \f0\fs24 A\par \pard\plain \ql \li0\ri0\nowidctlpar\hyphpar0\rin0\lin0 \f0\fs24 B\par}"
+    );
+    assert_eq!(
+        relayout(
+            word,
+            0,
+            ParagraphLayoutPatch::new()
+                .with_first_line_indent(-360)
+                .with_right_indent(144)
+        ),
+        br"{\rtf1{\fonttbl{\f0 Arial;}}\pard\plain \ql \li0\ri144\rin144\fi-360\sa160\widctlpar\lin0 \f0\fs24 A\par \pard\plain \ql \li0\ri0\nowidctlpar\hyphpar0\rin0\lin0 \f0\fs24 B\par}"
+    );
+    // A `\pard\plain` with no delimiter space before the next control.
+    let per_paragraph = b"{\\rtf1{\\fonttbl{\\f0 Arial;}{\\f6 Courier;}}\\pard\\plain\\ltrpar{\\f0\\fs24\\b A}\n\\par\\pard\\plain\\ltrpar{\\f6\\fs24 \n\\par}\\pard\\plain\\ltrpar{\\f0\\fs24 B}\n\\par}";
+    assert_eq!(
+        relayout(per_paragraph, 2, ParagraphLayoutPatch::new().with_left_indent(720)),
+        b"{\\rtf1{\\fonttbl{\\f0 Arial;}{\\f6 Courier;}}\\pard\\plain\\ltrpar{\\f0\\fs24\\b A}\n\\par\\pard\\plain\\ltrpar{\\f6\\fs24 \n\\par}\\pard\\plain\\li720\\ltrpar{\\f0\\fs24 B}\n\\par}"
+    );
+}
+
+#[test]
+fn inherited_layout_is_restored_on_the_next_paragraph() {
+    // WordPad: one `\pard` opens the body and every paragraph inherits it.
+    let wordpad = br"{\rtf1\ansi\deff0{\fonttbl{\f0 Times;}}\viewkind4\uc1\pard\sb120\f0\fs24 A\par B\par C\par}";
+    assert_eq!(
+        relayout(wordpad, 1, ParagraphLayoutPatch::new().with_space_before(240)),
+        br"{\rtf1\ansi\deff0{\fonttbl{\f0 Times;}}\viewkind4\uc1\pard\sb120\f0\fs24 A\par \sb240 B\par \sb120 C\par}"
+    );
+    assert_eq!(
+        relayout(wordpad, 0, ParagraphLayoutPatch::new().with_left_indent(720)),
+        br"{\rtf1\ansi\deff0{\fonttbl{\f0 Times;}}\viewkind4\uc1\pard\li720\sb120\f0\fs24 A\par \li0 B\par C\par}"
+    );
+    // Only a `\pard` switches keep-together off: the next paragraph gets a
+    // `\pard` and the controls since the last one.
+    assert_eq!(
+        relayout(wordpad, 0, ParagraphLayoutPatch::new().with_keep_together(true)),
+        br"{\rtf1\ansi\deff0{\fonttbl{\f0 Times;}}\viewkind4\uc1\pard\keep\sb120\f0\fs24 A\par \pard\sb120\f0\fs24 B\par C\par}"
+    );
+    // Switching it off on the paragraph that set it keeps it on the
+    // paragraph after, which inherited it.
+    assert_eq!(
+        relayout(
+            br"{\rtf1\pard\keep A\par B\par}",
+            0,
+            ParagraphLayoutPatch::new().with_keep_together(false)
+        ),
+        br"{\rtf1\pard A\par \keep B\par}"
+    );
+    // Word: paragraphs that end inside run groups after one `\pard`; the
+    // restore goes where the next paragraph's group opens.
+    let groups = b"{\\rtf1{\\fonttbl{\\f0 Arial;}}\\pard\\plain \r\n\\qc \\li0\\ri0\\nowidctlpar\\rin0\\lin0 \\fs24 {\\b A\r\n\\par }{\\b\\i B\r\n\\par }{\\fs22 \r\n\\par }\\pard \\ql \\fi-1440\\li1440\\sa240\\nowidctlpar\\rin0\\lin1440 {\\fs22 \\tab 1. C\r\n\\par \\tab 2. D\r\n\\par }}";
+    assert_eq!(
+        relayout(groups, 1, ParagraphLayoutPatch::new().with_space_before(240)),
+        b"{\\rtf1{\\fonttbl{\\f0 Arial;}}\\pard\\plain \r\n\\qc \\li0\\ri0\\nowidctlpar\\rin0\\lin0 \\fs24 {\\b A\r\n\\par }\\sb240 {\\b\\i B\r\n\\par }\\sb0 {\\fs22 \r\n\\par }\\pard \\ql \\fi-1440\\li1440\\sa240\\nowidctlpar\\rin0\\lin1440 {\\fs22 \\tab 1. C\r\n\\par \\tab 2. D\r\n\\par }}"
+    );
+    // Two paragraphs in one group: the restore goes inside the group.
+    assert_eq!(
+        relayout(groups, 3, ParagraphLayoutPatch::new().with_left_indent(720)),
+        b"{\\rtf1{\\fonttbl{\\f0 Arial;}}\\pard\\plain \r\n\\qc \\li0\\ri0\\nowidctlpar\\rin0\\lin0 \\fs24 {\\b A\r\n\\par }{\\b\\i B\r\n\\par }{\\fs22 \r\n\\par }\\pard \\ql \\fi-1440\\li720\\lin720\\sa240\\nowidctlpar\\rin0 {\\fs22 \\tab 1. C\r\n\\par \\li1440\\lin1440 \\tab 2. D\r\n\\par }}"
+    );
+}
+
+#[test]
+fn a_paragraph_inside_nested_paragraph_groups_takes_the_innermost_control() {
+    // Word 97 wraps paragraphs in groups that open with their own `\pard`.
+    let nested = br"{\rtf1\pard\plain \ql \li0\f2 {\pard\plain \ql \li0{\pard\plain \ql \li0 Title\par \pard\plain \ql \li0 Body\par }}}";
+    assert_eq!(
+        relayout(nested, 0, ParagraphLayoutPatch::new().with_left_indent(720)),
+        br"{\rtf1\pard\plain \ql \li0\f2 {\pard\plain \ql \li0{\pard\plain \ql \li720 Title\par \pard\plain \ql \li0 Body\par }}}"
+    );
+}
+
+#[test]
+fn layout_the_splice_cannot_prove_is_refused() {
+    // `\sbauto1` makes Word ignore `\sb`.
+    assert_eq!(
+        refusal(try_relayout(
+            br"{\rtf1\pard\sbauto1\sb100 A\par B\par}",
+            0,
+            ParagraphLayoutPatch::new().with_space_before(240)
+        )),
+        RefusalKind::UnsupportedContent
+    );
+    // Character-unit indents override twips indents.
+    assert_eq!(
+        refusal(try_relayout(
+            br"{\rtf1\pard\culi200 A\par}",
+            0,
+            ParagraphLayoutPatch::new().with_left_indent(720)
+        )),
+        RefusalKind::UnsupportedContent
+    );
+    // Right-to-left text reads `\lin` as the right side.
+    assert_eq!(
+        refusal(try_relayout(
+            br"{\rtf1\pard\rtlpar\li0\lin0 A\par \pard B\par}",
+            0,
+            ParagraphLayoutPatch::new().with_left_indent(720)
+        )),
+        RefusalKind::UnsupportedContent
+    );
+    // The state the next paragraph inherits was set before the first text
+    // of a body without `\pard`, which a `\pard` replay would lose; the body
+    // is not plain text, so it is not rewritten either.
+    assert_eq!(
+        refusal(try_relayout(
+            br"{\rtf1\keepn A\par {\b B}\par}",
+            0,
+            ParagraphLayoutPatch::new().with_keep_together(true)
+        )),
+        RefusalKind::UnsupportedContent
+    );
+}
