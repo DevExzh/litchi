@@ -296,6 +296,7 @@ impl crate::Package {
     /// Returns the same errors as [`Self::edit_ole_objects`], or a limit
     /// error when the package exceeds `options`.
     pub fn edit_ole_objects_with_options(&self, options: EditOptions) -> Result<super::Edit> {
+        self.refuse_read_only("edit OLE objects")?;
         if self.is_encrypted() {
             return Err(Error::refused(
                 litchi_core::edit::RefusalKind::Protected,
@@ -317,6 +318,7 @@ impl crate::Package {
     /// Returns [`Error::PatchConflict`] when this package is not the patch's
     /// source, or [`Error::Signed`] for a changed signed workbook.
     pub fn apply_ole_objects(&self, patch: &Patch) -> Result<Commit> {
+        self.refuse_read_only("apply an OLE-object patch")?;
         crate::scoped::replay_source(self, patch.before(), "edit OLE objects")?;
         let package = crate::scoped::publish(Some(self.clone()), patch.before(), patch.after())?;
         Ok(Commit::new(

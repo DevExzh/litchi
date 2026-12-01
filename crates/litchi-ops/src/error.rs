@@ -2090,6 +2090,10 @@ impl Classify for litchi_xls::Error {
             | Self::UnsupportedFeature(_)
             | Self::SourceBoundWorksheetMutation { .. } => Class::of(Code::UnsupportedCapability),
             Self::UnsupportedBiffVersion(_) => Class::of(Code::UnsupportedFormat),
+            Self::ReadOnly { .. } => Class::suggest(
+                Code::UnsupportedCapability,
+                "convert the workbook to XLSX with File::export or File::convert_to(FileFormat::Xlsx)",
+            ),
             Self::StringTooLong { .. } | Self::TooMany { .. } | Self::RecordTooLong { .. } => {
                 Class::of(Code::LimitExceeded)
             },

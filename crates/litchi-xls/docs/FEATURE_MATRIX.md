@@ -8,6 +8,9 @@
 | --- | --- | --- | --- |
 | OLE Compound File container | ✅ | ✅ | ✅ |
 | BIFF8 workbook and worksheet record streams | ✅ | ✅ | ✅ |
+| Excel 5.0 and Excel 95 (BIFF5/BIFF7) workbooks | 🟡 | 🟡 | ❌ |
+| Excel 4.0 (BIFF4) worksheets | 🟡 | 🟡 | ❌ |
+| Excel 4.0 workbooks, Excel 2.x and Excel 3.0 files | ❌ | ❌ | ❌ |
 | Generic BIFF record access | ✅ | ✅ | ✅ |
 | Unknown and future BIFF records | 🟡 | ✅ | 🟡 |
 | Workbook and sheet directory | ✅ | ✅ | ✅ |

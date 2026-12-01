@@ -1168,7 +1168,9 @@ fn read_features(
         sheet.comments.push(crate::sheet::model::Comment {
             row: u32::from(note.row),
             column: u32::from(note.column),
-            author: note.author,
+            // A note without an author (Excel 4.0, Excel 5.0/95) keeps an
+            // empty author.
+            author: note.author.unwrap_or_default(),
             text: note.text,
             visible: note.visible,
         });

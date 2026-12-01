@@ -14,6 +14,20 @@ The format is based on [Keep a Changelog], and this project adheres to
   conversion could not read (in Python, `ReasonKind.UnreadableStream` with
   `ConversionReason.stream`); `unreadable_property_set` on the DOC, XLS and
   PPT packages names an unreadable summary-information stream.
+- Excel 5.0/95 (`.xls` with a `Book` stream) workbooks and Excel 4.0 (bare
+  BIFF4) worksheets open through `litchi_xls::Package` and `litchi::open` and
+  read like any XLS (sheets, cell values with formula cached results, number
+  formats and dates, fonts and cell formats, merged cells, row heights, column
+  widths, notes, view, page and protection settings), with
+  `Package::legacy_version` and `Defect::Biff5` and `Defect::Biff4` report
+  entries described by the new `litchi_xls::biff5` and `litchi_xls::biff4`
+  modules. They are read-only: the unified API returns
+  `unsupported_capability` for an edit, a save writes the original bytes
+  unchanged, and `File::export` converts them to XLSX; a `litchi_xls` edit
+  returns the new `Error::ReadOnly`. XOR-obfuscated files are refused with
+  `Error::UnsupportedEncryption(EncryptionKind::LegacyXor)`, and Excel 4.0
+  workbooks, chart and macro sheets and Excel 2.x/3.0 files with
+  `Error::UnsupportedBiffVersion`.
 - Word 6.0 and Word 95 `.doc` documents open through `litchi_doc::Package` and
   `litchi::open` and read like any DOC (text, paragraphs, runs, styles, tables,
   sections, headers, notes, comments, fields, metafile pictures), with
@@ -124,6 +138,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - **Breaking:** `litchi_doc::Package::metadata` returns a `Result`: it fails,
   naming the stream, when a summary-information stream cannot be read.
+- `litchi_xls::sheet_features::Note::author` is an `Option<String>`: `None`
+  for an Excel 4.0 or Excel 5.0/95 note, whose records have no author. Such a
+  note reads without an author and converts to XLSX with an empty author.
+- The XLS workbook writer leaves out `OBJPROTECT` for a protected sheet whose
+  objects are not protected, so the written workbook reopens.
+- The XLS workbook writer's `SELECTION` names the selected range that holds
+  the active cell instead of always the first one.
 - `litchi_doc::Error::UnsupportedVersion`, now raised only for Word 1.x/2.x
   and pre-release FIBs, says which releases are read instead of "predate the
   Word 97 binary format".

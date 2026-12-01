@@ -83,7 +83,9 @@ pub(crate) struct Note {
     pub(super) col: u32,
     /// The note's A1 cell, inline.
     pub(super) reference: crate::format::workbook::Label,
-    pub(super) author: String,
+    /// `None` for a note of an Excel 4.0 or Excel 5.0/95 file, which has no
+    /// author.
+    pub(super) author: Option<String>,
     pub(super) text: String,
 }
 
@@ -578,7 +580,7 @@ keyed!(CommentKey, CommentKey, COMMENT_TABLE, COMMENT_PROPS, COMMENT_KEYS, [
 fn comment_value(note: &Note, key: CommentKey) -> Option<Value<'_>> {
     match key {
         CommentKey::Ref => Some(text(note.reference.as_str())),
-        CommentKey::Author => Some(text(&note.author)),
+        CommentKey::Author => note.author.as_deref().map(text),
         CommentKey::Text => Some(text(&note.text)),
         // Read through `Feature::value`, which knows the sheet's name.
         CommentKey::AnchoredTo => None,

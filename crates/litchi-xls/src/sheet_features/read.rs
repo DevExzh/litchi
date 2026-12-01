@@ -37,13 +37,15 @@ pub struct Note {
     pub row: u16,
     /// The note's column.
     pub column: u16,
-    /// `NoteSh.stAuthor`.
-    pub author: String,
+    /// `NoteSh.stAuthor`; `None` for a note of an Excel 4.0 worksheet or an
+    /// Excel 5.0/95 workbook, whose `NOTE` records have no author.
+    pub author: Option<String>,
     /// The note text.
     pub text: String,
     /// Whether the note is shown.
     pub visible: bool,
-    /// The comment shape's `Obj` identifier.
+    /// The comment shape's `Obj` identifier; zero for a note of an Excel 4.0
+    /// worksheet or an Excel 5.0/95 workbook, which has no comment shape.
     pub object_id: u16,
 }
 
@@ -390,7 +392,7 @@ pub(super) fn read(
             .map(|comment| Note {
                 row: comment.row(),
                 column: u16::from(comment.column()),
-                author: comment.author().to_owned(),
+                author: Some(comment.author().to_owned()),
                 text: comment.text().to_owned(),
                 visible: comment.visibility() == crate::comments::Visibility::Visible,
                 object_id: comment.identity().object_id(),

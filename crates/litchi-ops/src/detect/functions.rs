@@ -252,6 +252,12 @@ pub fn detect_file_format_from_bytes_with_tail<T: ZipTail>(
         return Some(FileFormat::Rtf);
     }
 
+    // An Excel 2.x-4.0 file is a bare BIFF record stream.
+    #[cfg(feature = "xls")]
+    if !mask.is_ole2() && !mask.is_zip() && litchi_xls::biff4::is_bare_stream(bytes) {
+        return Some(FileFormat::Xls);
+    }
+
     // Check RTF format (if matched)
     if mask.is_rtf()
         && limits.accepts_rtf_input_len(bytes.len() as u64)
@@ -471,6 +477,25 @@ pub fn detect_format_from_reader_with_tail<R: Read + Seek, T: ZipTail>(
             && super::is_compressed_rtf(&header[..header_len])
         {
             return Some(FileFormat::Rtf);
+        }
+
+        // An Excel 2.x-4.0 file is a bare BIFF record stream: its `BOF` and
+        // the next record header fit in 24 bytes.
+        #[cfg(feature = "xls")]
+        {
+            reader.seek(SeekFrom::Start(0)).ok()?;
+            let mut prefix = [0_u8; 24];
+            let mut filled = 0;
+            while filled < prefix.len() {
+                let read = reader.read(&mut prefix[filled..]).ok()?;
+                if read == 0 {
+                    break;
+                }
+                filled += read;
+            }
+            if litchi_xls::biff4::is_bare_stream(&prefix[..filled]) {
+                return Some(FileFormat::Xls);
+            }
         }
 
         #[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]
