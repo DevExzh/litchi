@@ -637,3 +637,14 @@ fn a_paragraph_inside_nested_paragraph_groups_is_realigned_there() {
         br"{\rtf1\pard\plain \ql \li0\f2 {\pard\plain \ql \li0{\pard\plain \qc \li0 Title\par \pard\plain \ql \li0 Body\par }}}"
     );
 }
+
+#[test]
+fn paragraph_resets_inside_destinations_are_not_the_paragraphs_own() {
+    // The header's `\pard` and `\par` belong to the header story.
+    let source =
+        br"{\rtf1\pard\nowidctlpar\li720{\f0 {\header\pard\nowidctlpar\fs20 Head\par}A}\par B\par}";
+    assert_eq!(
+        realign(source, 0, litchi_rtf::Alignment::Center),
+        br"{\rtf1\pard\qc\nowidctlpar\li720{\f0 {\header\pard\nowidctlpar\fs20 Head\par}A}\par \ql B\par}"
+    );
+}
