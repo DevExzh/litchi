@@ -3,10 +3,10 @@
 //! Based on Apache POI's `HSLFSlideShow` and `QuickButCruddyTextExtractor`.
 
 use crate::consts::RecordType;
-use crate::leniency::{RecordFramingDefect, ToleranceReport};
+use crate::leniency::ToleranceReport;
 use crate::package::{Error, Result, SourceLimits};
 use crate::records::Record;
-use crate::records::record::ParseBudget;
+use crate::records::record::{FramingHeader, ParseBudget};
 use std::sync::{Arc, OnceLock};
 
 /// Parser for PPT binary format that extracts document structure and content.
@@ -79,6 +79,10 @@ impl RecordParser {
     }
 
     /// The lenient top-level record loop shared by both payload sources.
+    ///
+    /// The loop and the child-record loop of every container it parses
+    /// record each run of bytes they skip and each record they read cut
+    /// short in `report` ([`crate::leniency::RecordFramingDefect`]).
     fn parse_top_level(
         &mut self,
         data: &[u8],
@@ -86,16 +90,30 @@ impl RecordParser {
         report: &mut ToleranceReport,
         mut parse: impl FnMut(usize, &mut ParseBudget) -> Result<(Record, usize)>,
     ) -> Result<()> {
+        budget.collect_framing();
+        let result = self.parse_top_level_records(data, budget, &mut parse);
+        if let Some(framing) = budget.take_framing() {
+            report.append(&framing);
+        }
+        result
+    }
+
+    fn parse_top_level_records(
+        &mut self,
+        data: &[u8],
+        budget: &mut ParseBudget,
+        mut parse: impl FnMut(usize, &mut ParseBudget) -> Result<(Record, usize)>,
+    ) -> Result<()> {
         let len = data.len();
         let mut offset = 0;
         // The header at the first offset of the current skip, if any.
-        let mut skip: Option<Header> = None;
+        let mut skip: Option<FramingHeader> = None;
         while offset + 8 <= len {
             // Inside a skip, only a header whose declared length fits the
             // rest of the stream ends it: a misaligned header that overruns
             // would otherwise be read cut short and swallow the records
             // after it.
-            let header = Header::at(data, offset);
+            let header = FramingHeader::at(data, offset);
             let result = match (&skip, &header) {
                 (Some(_), Some(header)) if !header.fits(len) => None,
                 _ => Some(parse(offset, budget)),
@@ -103,20 +121,12 @@ impl RecordParser {
             match result {
                 Some(Ok((record, consumed))) => {
                     if let Some(start) = skip.take() {
-                        record_skip(report, start, offset);
+                        budget.record_framing(start.unframed(offset), start.offset);
                     }
                     // Outside a skip, a record whose declared length overruns
                     // the stream is read cut short at the end of the stream.
                     if let Some(header) = header.filter(|header| !header.fits(len)) {
-                        report.record(
-                            RecordFramingDefect::TruncatedRecord {
-                                record_type: header.record_type,
-                                declared_length: header.declared_length,
-                                read_bytes: u32::try_from(len - header.offset - 8)
-                                    .unwrap_or(u32::MAX),
-                            },
-                            u32::try_from(header.offset).unwrap_or(u32::MAX),
-                        );
+                        budget.record_framing(header.truncated(len), header.offset);
                     }
                     self.records
                         .try_reserve(1)
@@ -138,7 +148,7 @@ impl RecordParser {
                 },
                 Some(Err(_)) | None => {
                     if skip.is_none() {
-                        skip = Header::at(data, offset);
+                        skip = header;
                     }
                     offset += 1;
                     if offset + 8 > len {
@@ -147,8 +157,19 @@ impl RecordParser {
                 },
             }
         }
-        if let Some(start) = skip {
-            record_skip(report, start, len);
+        // A skip that runs to the end of the stream, including a tail of
+        // fewer than eight bytes no header fits in.
+        match skip {
+            Some(start) => budget.record_framing(start.unframed(len), start.offset),
+            None if offset < len => {
+                let tail = FramingHeader {
+                    offset,
+                    record_type: 0,
+                    declared_length: 0,
+                };
+                budget.record_framing(tail.unframed(len), offset);
+            },
+            None => {},
         }
 
         Ok(())
@@ -332,42 +353,6 @@ impl RecordParser {
     }
 }
 
-/// The fields of the record header at one stream offset.
-struct Header {
-    offset: usize,
-    record_type: u16,
-    declared_length: u32,
-}
-
-impl Header {
-    fn at(data: &[u8], offset: usize) -> Option<Self> {
-        let header = data.get(offset..offset.checked_add(8)?)?;
-        Some(Self {
-            offset,
-            record_type: u16::from_le_bytes([header[2], header[3]]),
-            declared_length: u32::from_le_bytes([header[4], header[5], header[6], header[7]]),
-        })
-    }
-
-    /// Whether the declared payload fits a stream of `len` bytes.
-    fn fits(&self, len: usize) -> bool {
-        usize::try_from(self.declared_length)
-            .is_ok_and(|declared| declared <= len - self.offset - 8)
-    }
-}
-
-/// Record the skip from the header `start` to `end`.
-fn record_skip(report: &mut ToleranceReport, start: Header, end: usize) {
-    report.record(
-        RecordFramingDefect::UnframedBytes {
-            record_type: start.record_type,
-            declared_length: start.declared_length,
-            skipped_bytes: u32::try_from(end - start.offset).unwrap_or(u32::MAX),
-        },
-        u32::try_from(start.offset).unwrap_or(u32::MAX),
-    );
-}
-
 impl Default for RecordParser {
     fn default() -> Self {
         Self::new()
@@ -377,6 +362,7 @@ impl Default for RecordParser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::leniency::RecordFramingDefect;
 
     /// An 8-byte record header.
     fn header(version_instance: u16, record_type: u16, length: u32) -> Vec<u8> {
@@ -464,6 +450,83 @@ mod tests {
                 u32::try_from(first.len()).unwrap(),
             )]
         );
+    }
+
+    /// A `DocumentContainer` holding `children`.
+    fn document(children: &[u8]) -> Vec<u8> {
+        let mut out = header(0x000F, 0x03E8, u32::try_from(children.len()).unwrap());
+        out.extend_from_slice(children);
+        out
+    }
+
+    #[test]
+    fn bytes_a_container_skips_are_recorded() {
+        // A child header that ends the container but declares a payload the
+        // container does not hold does not frame; the loop skips it to the
+        // container's end.
+        let first = atom(b"first");
+        let mut children = first.clone();
+        children.extend_from_slice(&header(0, 0x0FBA, 4));
+        let (parser, report) = parse(document(&children));
+        assert_eq!(parser.find_records_ref()[0].children.len(), 1);
+        assert_eq!(
+            framing(&report),
+            [(
+                RecordFramingDefect::UnframedBytes {
+                    record_type: 0x0FBA,
+                    declared_length: 4,
+                    skipped_bytes: 8,
+                },
+                u32::try_from(8 + first.len()).unwrap(),
+            )]
+        );
+    }
+
+    #[test]
+    fn a_child_cut_short_and_a_container_tail_are_recorded() {
+        // A child declaring more than its container holds is read cut short.
+        let mut children = atom(b"kept");
+        let short_at = 8 + children.len();
+        children.extend_from_slice(&header(0, 0x0FBA, 10));
+        children.extend_from_slice(b"abc");
+        let (_, report) = parse(document(&children));
+        assert_eq!(
+            framing(&report),
+            [(
+                RecordFramingDefect::TruncatedRecord {
+                    record_type: 0x0FBA,
+                    declared_length: 10,
+                    read_bytes: 3,
+                },
+                u32::try_from(short_at).unwrap(),
+            )]
+        );
+
+        // Fewer than eight bytes after the last child frame no record.
+        let mut children = atom(b"kept");
+        let tail_at = 8 + children.len();
+        children.extend_from_slice(&[1, 2, 3]);
+        let (_, report) = parse(document(&children));
+        assert_eq!(
+            framing(&report),
+            [(
+                RecordFramingDefect::UnframedBytes {
+                    record_type: 0,
+                    declared_length: 0,
+                    skipped_bytes: 3,
+                },
+                u32::try_from(tail_at).unwrap(),
+            )]
+        );
+    }
+
+    #[test]
+    fn a_conforming_container_records_nothing() {
+        let mut children = atom(b"one");
+        children.extend_from_slice(&atom(b"two"));
+        let (parser, report) = parse(document(&children));
+        assert_eq!(parser.find_records_ref()[0].children.len(), 2);
+        assert!(report.is_clean());
     }
 
     #[test]
