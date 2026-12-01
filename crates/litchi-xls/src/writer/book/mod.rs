@@ -260,6 +260,14 @@ pub struct Written {
 /// written workbook cannot be reopened; content beyond the BIFF8 limits is
 /// reported as [`crate::writer::book::Finding`]s instead.
 pub fn write(book: &Book) -> Result<Written, WriteError> {
+    write_with_options(book, crate::OpenOptions::default())
+}
+
+/// [`write`], reopening the written workbook under `options`.
+pub(crate) fn write_with_options(
+    book: &Book,
+    options: crate::OpenOptions<'_>,
+) -> Result<Written, WriteError> {
     let mut writer = Writer::new(book);
     let features = writer.features();
     let stream = writer.workbook_stream();
@@ -280,7 +288,8 @@ pub fn write(book: &Book) -> Result<Written, WriteError> {
     }
     let mut output = std::io::Cursor::new(Vec::new());
     ole.write_to(&mut output).map_err(WriteError::Container)?;
-    let package = Package::from_bytes(&output.into_inner()).map_err(WriteError::Reopen)?;
+    let package =
+        Package::from_owned_bytes(output.into_inner(), options).map_err(WriteError::Reopen)?;
     let package = writer.apply_features(package, features)?;
     Ok(Written {
         package,
@@ -1648,7 +1657,11 @@ impl<'a> Writer<'a> {
         let protection = &sheet.protection;
         if protection.protected {
             records.push(0x0012, &1_u16.to_le_bytes());
-            records.push(0x0063, &u16::from(protection.objects).to_le_bytes());
+            // OBJPROTECT can only say that objects are protected
+            // ([MS-XLS] 2.4.188); it is left out when they are not.
+            if protection.objects {
+                records.push(0x0063, &1_u16.to_le_bytes());
+            }
             records.push(0x00DD, &u16::from(protection.scenarios).to_le_bytes());
             if let Some(hash) = protection.password_hash.filter(|hash| *hash != 0) {
                 records.push(0x0013, &hash.to_le_bytes());
@@ -2241,10 +2254,15 @@ impl<'a> Writer<'a> {
             } else {
                 view.selection.iter().take(1000).copied().collect()
             };
+            // irefAct names the range holding the active cell.
+            let active_range = ranges
+                .iter()
+                .position(|range| range.contains(row, column))
+                .unwrap_or(0);
             let mut payload = vec![active_pane];
             payload.extend_from_slice(&u16_of(row as usize).to_le_bytes());
             payload.extend_from_slice(&u16_of(column as usize).to_le_bytes());
-            payload.extend_from_slice(&0_u16.to_le_bytes());
+            payload.extend_from_slice(&u16_of(active_range).to_le_bytes());
             payload.extend_from_slice(&u16_of(ranges.len()).to_le_bytes());
             for range in ranges {
                 payload.extend_from_slice(

@@ -171,9 +171,10 @@ pub struct Capabilities {
     coverage: Coverage,
     ordinary_output_protected: bool,
     /// For a file report, why the opened document refuses edits although its
-    /// format is editable: a Word for Windows 2.0 or Word 6.0/95 `.doc` is
-    /// read-only (a save publishes its untouched source).
-    read_only: Option<&'static str>,
+    /// format is editable: a Word for Windows 2.0 or Word 6.0/95 `.doc` or
+    /// an Excel 4.0 or Excel 5.0/95 `.xls` is read-only (a save publishes its
+    /// untouched source). The refusal names the conversion its format offers.
+    read_only: Option<Refusal>,
     /// For a file report, whether the file is a Word-family file stored
     /// without a compound file: it has no package structure to read, write,
     /// dump or validate.
@@ -754,15 +755,10 @@ impl Capabilities {
         {
             return SIGNED.support();
         }
-        if let Some(reason) = self.read_only
+        if let Some(refusal) = self.read_only
             && verb.is_edit()
         {
-            return Refusal {
-                code: Code::UnsupportedCapability,
-                follow_up: "File::export or File::convert_to(FileFormat::Docx)",
-                reason,
-            }
-            .support();
+            return refusal.support();
         }
         if self.ordinary_output_protected
             && (verb.is_edit() || matches!(verb, Verb::Save | Verb::Export))
@@ -1485,15 +1481,40 @@ fn retains_source(file: &File) -> Option<bool> {
     }
 }
 
-/// Why an opened document of an editable format refuses edits.
-fn read_only(file: &File) -> Option<&'static str> {
+/// The refusal of the edits of an opened document of an editable format
+/// that is read-only, with the conversion its format offers.
+fn read_only(file: &File) -> Option<Refusal> {
+    let refusal = |follow_up, reason| Refusal {
+        code: Code::UnsupportedCapability,
+        follow_up,
+        reason,
+    };
     match file {
         #[cfg(feature = "doc")]
-        File::Doc(handle) => handle.word_version().map(|version| match version {
-            litchi_doc::word6::Version::Word2 => "Word for Windows 2.0 documents are read-only",
-            litchi_doc::word6::Version::Word6 => "Word 6.0 documents are read-only",
-            litchi_doc::word6::Version::Word95 => "Word 95 documents are read-only",
-            _ => "documents of this Word release are read-only",
+        File::Doc(handle) => handle.word_version().map(|version| {
+            refusal(
+                "File::export or File::convert_to(FileFormat::Docx)",
+                match version {
+                    litchi_doc::word6::Version::Word2 => {
+                        "Word for Windows 2.0 documents are read-only"
+                    },
+                    litchi_doc::word6::Version::Word6 => "Word 6.0 documents are read-only",
+                    litchi_doc::word6::Version::Word95 => "Word 95 documents are read-only",
+                    _ => "documents of this Word release are read-only",
+                },
+            )
+        }),
+        #[cfg(feature = "xls")]
+        File::Xls(handle) => handle.legacy_version().map(|version| {
+            refusal(
+                "File::export or File::convert_to(FileFormat::Xlsx)",
+                match version {
+                    litchi_xls::records::BiffVersion::Biff4 => {
+                        "Excel 4.0 worksheets are read-only; they export to XLSX or XLSB only"
+                    },
+                    _ => "Excel 5.0/95 workbooks are read-only; they export to XLSX or XLSB only",
+                },
+            )
         }),
         File::Signed(signed) => read_only(signed.file()),
         _ => None,

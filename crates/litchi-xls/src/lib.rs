@@ -30,8 +30,14 @@ pub use package::edit::Error as EditError;
 pub use package::{Commit, Diagnostics, Edit, EditOptions, LimitKind, Patch};
 pub use package::{Package, Workbook};
 
+/// Excel 4.0 worksheets.
+pub mod biff4;
+/// Excel 5.0 and Excel 95 workbooks.
+pub mod biff5;
 /// Error types for XLS parsing
 mod error;
+/// The shared Excel 4.0 and Excel 5.0/95 reader.
+mod legacy;
 pub mod sheet_name;
 
 /// BIFF8 password-to-open encryption support

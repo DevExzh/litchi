@@ -693,6 +693,7 @@ impl crate::Package {
     ///
     /// Returns an error for an encrypted, protected or unsupported workbook.
     pub fn edit_sheet_visibility(&self) -> Result<Edit> {
+        self.refuse_read_only("edit sheet visibility")?;
         if self.is_encrypted() {
             return Err(Error::refused(
                 RefusalKind::Protected,
@@ -716,6 +717,7 @@ impl crate::Package {
     /// Returns [`Error::PatchConflict`] when this package is not the patch's
     /// source, or [`Error::Signed`] for a changed signed workbook.
     pub fn apply_sheet_visibility(&self, patch: &Patch) -> Result<Commit> {
+        self.refuse_read_only("apply a sheet-visibility patch")?;
         let before = crate::scoped::replay_source(self, patch.before(), "edit sheet visibility")?;
         let source = Snapshot::from_bytes(before)?;
         let target = patch.apply(&source)?;

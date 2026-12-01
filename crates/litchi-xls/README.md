@@ -1,6 +1,6 @@
 # litchi-xls
 
-Excel 97-2003 (`.xls`) reader and writer for [Litchi](https://github.com/DevExzh/litchi).
+Excel binary (`.xls`) reader for Excel 4.0 through 2003 and writer for Excel 97-2003, for [Litchi](https://github.com/DevExzh/litchi).
 
 Most applications use it through the [`litchi`](https://crates.io/crates/litchi) crate;
 see the [documentation](https://github.com/DevExzh/litchi/blob/main/docs/README.md).

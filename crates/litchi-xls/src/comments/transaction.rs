@@ -1019,6 +1019,7 @@ impl crate::Package {
     ///
     /// Returns an error for an encrypted, protected or unsupported workbook.
     pub fn edit_comments(&self) -> Result<Edit> {
+        self.refuse_read_only("edit comments")?;
         if self.is_encrypted() {
             return Err(Error::refused(
                 RefusalKind::Protected,
@@ -1041,6 +1042,7 @@ impl crate::Package {
     /// Returns [`Error::PatchConflict`] when this package is not the patch's
     /// source, or [`Error::Signed`] for a changed signed workbook.
     pub fn apply_comments(&self, patch: &Patch) -> Result<Commit> {
+        self.refuse_read_only("apply a comment patch")?;
         let before = crate::scoped::replay_source(self, patch.before(), "edit comments")?;
         let source = Snapshot::from_bytes(before)?;
         let target = patch.apply(&source)?;

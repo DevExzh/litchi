@@ -692,6 +692,18 @@ struct Inner {
     /// marker never authorizes changed publication; it only lets a final
     /// Workbook byte comparison retain the original signed artifact.
     signed: bool,
+    /// For an Excel 4.0 or Excel 5.0/95 package, its original file and
+    /// workbook stream, which [`Snapshot::bytes`] and
+    /// [`Snapshot::workbook_stream`] return; the fields above then hold the
+    /// internal Excel 97-2003 copy the reads use.
+    published: Option<Published>,
+}
+
+/// The original bytes of a read-only legacy source.
+#[derive(Clone)]
+struct Published {
+    bytes: Arc<[u8]>,
+    workbook_stream: Arc<[u8]>,
 }
 
 /// Immutable, cheaply cloned snapshot of an editable XLS package.
@@ -980,6 +992,7 @@ impl Snapshot {
                 sheets,
                 source_policy,
                 signed,
+                published: None,
             }),
         })
     }
@@ -1026,6 +1039,7 @@ impl Snapshot {
                 sheets,
                 source_policy,
                 signed: source_snapshot.inner.signed,
+                published: None,
             }),
         })
     }
@@ -1061,14 +1075,40 @@ impl Snapshot {
                 sheets: inner.sheets.clone(),
                 source_policy: inner.source_policy,
                 signed: inner.signed,
+                published: inner.published.clone(),
             }),
         }
     }
 
-    /// Returns exact source CFB bytes.
+    /// Returns the exact source bytes: the compound file, or for an Excel 4.0
+    /// worksheet its bare record stream.
+    ///
+    /// The cells of an Excel 4.0 or Excel 5.0/95 source are read from an
+    /// internal Excel 97-2003 copy; these are still the original bytes.
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
-        &self.inner.bytes
+        match &self.inner.published {
+            Some(published) => &published.bytes,
+            None => &self.inner.bytes,
+        }
+    }
+
+    /// Mark this snapshot of the internal copy of an Excel 4.0 or Excel
+    /// 5.0/95 source so its byte accessors return the original `bytes` and
+    /// `workbook_stream`.
+    pub(crate) fn with_published_source(
+        mut self,
+        bytes: Arc<[u8]>,
+        workbook_stream: Arc<[u8]>,
+    ) -> Result<Self> {
+        let inner = Arc::get_mut(&mut self.inner).ok_or(Error::Internal(
+            "a legacy cell-values snapshot is shared before it is published",
+        ))?;
+        inner.published = Some(Published {
+            bytes,
+            workbook_stream,
+        });
+        Ok(self)
     }
 
     /// Returns shared ownership of the exact immutable artifact bytes.
@@ -1104,13 +1144,13 @@ impl Snapshot {
         }
         if self.inner.signed {
             let probe = Probe::open_with_options(
-                self.bytes().to_vec(),
+                self.inner.bytes.to_vec(),
                 OpenOptions::new().limits(limits).cfb_limits(cfb_limits),
             )
             .map_err(Error::Object)?;
             return Self::from_probe(probe);
         }
-        Self::from_slice_with_limits_and_cfb(self.bytes(), limits, cfb_limits)
+        Self::from_slice_with_limits_and_cfb(&self.inner.bytes, limits, cfb_limits)
     }
 
     /// Copy an immutable image only after the selected physical input bound.
@@ -1184,10 +1224,15 @@ impl Snapshot {
         self.inner.source_version
     }
 
-    /// Returns the exact source Workbook stream.
+    /// Returns the exact source workbook stream: the `Workbook` stream, the
+    /// `Book` stream of an Excel 5.0/95 workbook, or the whole record stream
+    /// of an Excel 4.0 worksheet.
     #[must_use]
     pub fn workbook_stream(&self) -> &[u8] {
-        &self.inner.workbook_stream
+        match &self.inner.published {
+            Some(published) => &published.workbook_stream,
+            None => &self.inner.workbook_stream,
+        }
     }
 
     /// Returns the number of worksheet tabs exposed by this bounded owner.
