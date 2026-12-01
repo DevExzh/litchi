@@ -60,7 +60,7 @@ LOCKED = ("ole/doc/PasswordProtected.doc", "ole/xls/password.xls")
 #: A PPT whose third shape holds plain text.
 EDITABLE_PPT = "ole/ppt/text_shapes.ppt"
 SLIDESHOW_PPT = "ole/ppt/SampleShow.ppt"
-#: A PPT whose shapes hold only date fields, which a text set would remove.
+#: A PPT whose shapes hold only date fields, which a text set must keep.
 FIELD_PPT = "poi/test-data/slideshow/datetime.ppt"
 NOTES_PPT = "poi/test-data/slideshow/basic_test_ppt_file.ppt"
 #: An RTF body of one contiguous root-level span, which the RTF structural
@@ -611,6 +611,15 @@ class LegacyVerbTests(WriteAssertions):
             self.assertEqual([read.get(run, 0)["format"] for run in runs], before)
             missing = raised(functools.partial(read.get, subtitle + "/paragraph[3]/run[2]", 0))
             self.assertError(missing, L.PathError, E.PathNotFound)
+        # A replaced span that crosses a run boundary (and the paragraph
+        # breaks between the runs) takes the run it starts in; the text after
+        # it keeps the run it ends in.
+        crossed = show.set(subtitle, {"text": "Subtitle of the first X is in italic green"})
+        joined = (subtitle + "/paragraph[1]/run[1]", subtitle + "/paragraph[1]/run[2]")
+        for read in (crossed, self.assertReopens(crossed)):
+            self.assertEqual(texts(read, subtitle), ["Subtitle of the first X is in italic green"])
+            self.assertEqual([read.get(run, 0).get("text") for run in joined], ["Subtitle of the first X", " is in italic green"])
+            self.assertEqual([read.get(run, 0)["format"] for run in joined], before)
         # A text set that would remove a date field is refused.
         error = raised(lambda: L.open(fixture(FIELD_PPT)).set("/slide[1]/shape[1]", {"text": "x"}))
         self.assertError(error, L.UnsupportedError, E.UnsupportedCapability)

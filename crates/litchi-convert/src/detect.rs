@@ -34,6 +34,17 @@ pub(crate) fn detect_kind(bytes: &[u8]) -> Option<Detection> {
     if bytes.starts_with(ZIP_SIGNATURE) {
         return detect_opc(bytes).map(Detection::Format);
     }
+    // A Word-family file stored without a compound file.
+    #[cfg(feature = "word")]
+    if litchi_doc::is_flat_word_file(bytes) {
+        return Some(Detection::Format(FileFormat::Doc));
+    }
+    // An Excel 2.x-4.0 file is a bare BIFF record stream; the XLS reader
+    // reads the Excel 4.0 worksheets among them.
+    #[cfg(feature = "sheet")]
+    if litchi_xls::biff4::is_bare_stream(bytes) {
+        return Some(Detection::Format(FileFormat::Xls));
+    }
     None
 }
 
@@ -137,6 +148,23 @@ mod tests {
         ] {
             assert_eq!(detect(&fixture(relative)), Some(format), "{relative}");
         }
+    }
+
+    #[cfg(feature = "word")]
+    #[test]
+    fn recognizes_a_flat_word_file() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/govdocs1/doc/883207.doc");
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(detect(&bytes), Some(FileFormat::Doc));
+    }
+    #[cfg(feature = "sheet")]
+    #[test]
+    fn recognizes_an_excel4_worksheet() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/govdocs1/xls/107188.xls");
+        let bytes = std::fs::read(&path).unwrap();
+        assert_eq!(detect(&bytes), Some(FileFormat::Xls));
     }
 
     #[test]

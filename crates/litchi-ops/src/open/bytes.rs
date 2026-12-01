@@ -115,6 +115,20 @@ pub(super) fn open<T: ZipTail>(
     if mask.is_zip() {
         return zip(bytes, options, &detection_limits, tail);
     }
+    // A Word-family file stored without a compound file.
+    #[cfg(feature = "doc")]
+    if litchi_doc::is_flat_word_file(&bytes) {
+        return Ok(File::Doc(crate::format::doc::Doc::from_flat_bytes(
+            &bytes, options,
+        )?));
+    }
+    // An Excel 2.x-4.0 file is a bare BIFF record stream.
+    #[cfg(feature = "xls")]
+    if litchi_xls::biff4::is_bare_stream(&bytes) {
+        return Ok(File::Xls(crate::format::xls::Xls::from_bare_bytes(
+            bytes, options,
+        )?));
+    }
     Err(Error::unsupported_format(None))
 }
 

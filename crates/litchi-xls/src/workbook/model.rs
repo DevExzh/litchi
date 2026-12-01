@@ -260,6 +260,12 @@ impl<R: Read + Seek> Reader<R> {
     /// For an in-memory workbook this is the cursor over the exact source
     /// bytes, which an editor such as [`crate::cell_values::Snapshot`] can be
     /// opened from without reading the source again.
+    ///
+    /// The reader of an Excel 4.0 or Excel 5.0/95 package
+    /// ([`crate::Package::legacy_version`]) is parsed from the internal
+    /// Excel 97-2003 copy the file is translated into, so this cursor holds
+    /// that copy, not the source; [`crate::Package::source_bytes`] returns
+    /// the original bytes.
     pub fn get_ref(&self) -> &R {
         self.ole_file.get_ref()
     }

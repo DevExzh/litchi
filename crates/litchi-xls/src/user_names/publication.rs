@@ -438,6 +438,7 @@ impl crate::Package {
     /// Returns the same errors as [`Self::edit_user_names`], or a limit error
     /// when the package exceeds `options`.
     pub fn edit_user_names_with_options(&self, options: EditOptions) -> Result<Edit> {
+        self.refuse_read_only("edit user names")?;
         if self.is_encrypted() {
             return Err(Error::refused(
                 RefusalKind::Protected,
@@ -455,6 +456,7 @@ impl crate::Package {
     /// Returns [`Error::PatchConflict`] when this package is not the patch's
     /// source, or [`Error::Signed`] for a changed signed workbook.
     pub fn apply_user_names(&self, patch: &Patch) -> Result<Commit> {
+        self.refuse_read_only("apply a user-name patch")?;
         crate::scoped::replay_source(self, patch.before(), "edit user names")?;
         let package = crate::scoped::publish(Some(self.clone()), patch.before(), patch.after())?;
         Ok(Commit::new(

@@ -28,6 +28,7 @@ impl Package {
     /// Returns a malformed-operation, stale-precondition, storage or commit
     /// error; this package is unchanged.
     pub fn apply_semantic(&self, patch: &SemanticPatch) -> Result<Commit> {
+        self.refuse_read_only("apply a cell patch")?;
         let (snapshot, options) = self.cell_source()?;
         let inner = patch.stage(&snapshot).map_err(Error::from)?;
         Edit::from_leaf(self.clone(), inner, options)?.commit()
@@ -56,6 +57,7 @@ impl Package {
     ///
     /// Returns an error when this workbook cannot be read as cell values.
     pub fn plan_transfer(&self, patch: &SemanticPatch) -> Result<TransferPlan> {
+        self.refuse_read_only("plan a cell transfer")?;
         let (snapshot, _) = self.cell_source()?;
         Ok(patch.plan_transfer(&snapshot))
     }
@@ -66,6 +68,7 @@ impl Package {
     ///
     /// Returns the plan's first refusal or a typed commit error.
     pub fn execute_transfer(&self, plan: &TransferPlan) -> Result<Commit> {
+        self.refuse_read_only("transfer cells")?;
         let (snapshot, options) = self.cell_source()?;
         let inner = plan.stage(&snapshot).map_err(Error::from)?;
         Edit::from_leaf(self.clone(), inner, options)?.commit()

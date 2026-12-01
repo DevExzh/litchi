@@ -3,6 +3,11 @@
 XLS, XLSX, XLSB and ODS files read through the workbook view. Numbers files
 are covered in [Apple iWork](iwork.md).
 
+XLS covers Excel 97 and later, and Excel 5.0/95 workbooks and Excel 4.0
+worksheets read-only: their edits return `unsupported_capability`, a save
+writes the original bytes unchanged, and `File::export` converts them to XLSX.
+Their formula cells keep their cached results.
+
 ## Cells and sheets by path
 
 A worksheet is `/SheetName` and a cell is `/SheetName/B2` (OfficeCLI's

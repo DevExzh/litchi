@@ -252,6 +252,17 @@ pub fn detect_file_format_from_bytes_with_tail<T: ZipTail>(
         return Some(FileFormat::Rtf);
     }
 
+    // A Word-family file stored without a compound file.
+    #[cfg(feature = "doc")]
+    if !mask.is_ole2() && !mask.is_zip() && litchi_doc::is_flat_word_file(bytes) {
+        return Some(FileFormat::Doc);
+    }
+    // An Excel 2.x-4.0 file is a bare BIFF record stream.
+    #[cfg(feature = "xls")]
+    if !mask.is_ole2() && !mask.is_zip() && litchi_xls::biff4::is_bare_stream(bytes) {
+        return Some(FileFormat::Xls);
+    }
+
     // Check RTF format (if matched)
     if mask.is_rtf()
         && limits.accepts_rtf_input_len(bytes.len() as u64)
@@ -464,6 +475,25 @@ pub fn detect_format_from_reader_with_tail<R: Read + Seek, T: ZipTail>(
             return None;
         }
 
+        // A Word-family file stored without a compound file; its FIB
+        // header is longer than the signature header.
+        #[cfg(feature = "doc")]
+        {
+            reader.seek(SeekFrom::Start(0)).ok()?;
+            let mut fib = [0u8; 32];
+            let mut fib_len = 0;
+            while fib_len < fib.len() {
+                let read = reader.read(&mut fib[fib_len..]).ok()?;
+                if read == 0 {
+                    break;
+                }
+                fib_len += read;
+            }
+            if litchi_doc::is_flat_word_file(&fib[..fib_len]) {
+                return Some(FileFormat::Doc);
+            }
+        }
+
         #[cfg(feature = "rtf")]
         if !signature_mask.is_ole2()
             && !signature_mask.is_zip()
@@ -471,6 +501,25 @@ pub fn detect_format_from_reader_with_tail<R: Read + Seek, T: ZipTail>(
             && super::is_compressed_rtf(&header[..header_len])
         {
             return Some(FileFormat::Rtf);
+        }
+
+        // An Excel 2.x-4.0 file is a bare BIFF record stream: its `BOF` and
+        // the next record header fit in 24 bytes.
+        #[cfg(feature = "xls")]
+        {
+            reader.seek(SeekFrom::Start(0)).ok()?;
+            let mut prefix = [0_u8; 24];
+            let mut filled = 0;
+            while filled < prefix.len() {
+                let read = reader.read(&mut prefix[filled..]).ok()?;
+                if read == 0 {
+                    break;
+                }
+                filled += read;
+            }
+            if litchi_xls::biff4::is_bare_stream(&prefix[..filled]) {
+                return Some(FileFormat::Xls);
+            }
         }
 
         #[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]
