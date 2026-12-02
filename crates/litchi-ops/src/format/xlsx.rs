@@ -525,31 +525,34 @@ impl Xlsx {
     }
 
     /// All cell text: each row of each sheet on its own line, cells
-    /// separated by tabs, from A1 to the sheet's last used cell. Non-grid
-    /// sheets contribute nothing.
+    /// separated by tabs, from A1 to the sheet's last used cell, or, when
+    /// those used ranges lay out more cells than the default
+    /// [`TextOutputOptions`](litchi_core::text_output::TextOutputOptions)
+    /// allow, one line per non-empty cell, as
+    /// [`SheetTextLayout::Automatic`](litchi_core::text_output::SheetTextLayout::Automatic)
+    /// defines. Non-grid sheets contribute nothing.
     ///
     /// # Errors
     ///
     /// Returns the XLSX error of the first worksheet that fails to read,
-    /// [`Code::LimitExceeded`] when the used ranges lay out more cells than
+    /// [`Code::LimitExceeded`] when the workbook stores more cells than
     /// the default [`TextOutputOptions`](litchi_core::text_output::TextOutputOptions)
     /// allow, or [`Code::IoError`] when a source-backed workbook's file
     /// changed.
     pub fn text(&self) -> Result<String> {
         let owner = &self.0.owner;
         owner.finish(|| {
-            let mut budget = cell_text::DenseTextBudget::new(
+            let mut text = cell_text::SheetText::new(
                 FileFormat::Xlsx,
                 litchi_core::text_output::TextOutputOptions::default(),
             );
-            let mut out = String::new();
             for index in 0..owner.len() {
                 let sheet = owner
                     .select(index)
                     .and_then(|sheet| sheet.ok_or_else(|| sheet_index_out_of_bounds(index)))?;
-                cell_text::append_dense_sheet(&mut out, &mut budget, &sheet)?;
+                text.push(sheet)?;
             }
-            Ok(out)
+            text.finish()
         })
     }
 

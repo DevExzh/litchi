@@ -2,16 +2,19 @@
 //! facade's `sheet::workbook::append_cell_text`, shared by the XLSX and XLSB
 //! handles, and the bound every dense worksheet text projection is held to.
 //!
-//! The projection is dense: each worksheet is laid out from A1 to its last
-//! used cell, one line per row and a tab between cells, so its size follows
-//! the used range rather than the cells stored. [`DenseTextBudget`] charges
-//! that size before anything is read or allocated.
+//! The dense layout lays each worksheet out from A1 to its last used cell,
+//! one line per row and a tab between cells, so its size follows the used
+//! range rather than the cells stored. [`DenseTextBudget`] charges that size
+//! before anything is read or allocated. [`SheetText`] applies the
+//! [`SheetTextLayout`](litchi_core::text_output::SheetTextLayout) of the text
+//! options, which writes a workbook whose used ranges do not fit one line
+//! per non-empty cell instead.
 
 use litchi_core::FileFormat;
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 use litchi_core::sheet::{Cell as CoreCell, CellValue, Worksheet as CoreWorksheet};
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
-use litchi_core::text_output::TextOutputOptions;
+use litchi_core::text_output::{SheetTextLayout, TextOutputOptions};
 
 #[cfg(any(feature = "xlsx", feature = "xlsb"))]
 use crate::error::Result;
@@ -63,6 +66,132 @@ impl DenseTextBudget {
     }
 }
 
+/// One workbook's cell text under the [`SheetTextLayout`] of its
+/// [`TextOutputOptions`]: worksheets are pushed in workbook order and the
+/// text is taken with [`SheetText::finish`].
+///
+/// A dense layout writes and charges each worksheet as it is pushed. An
+/// automatic layout holds the pushed worksheets while their used ranges fit
+/// the budget, so their stored cells are bounded by it, and writes them
+/// densely at the end, or sparsely from the first worksheet that does not
+/// fit.
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+pub(crate) struct SheetText<S> {
+    budget: DenseTextBudget,
+    layout: SheetTextLayout,
+    dense_cells: u64,
+    stored_cells: u64,
+    sparse: bool,
+    held: Vec<S>,
+    out: String,
+}
+
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+impl<S> SheetText<S>
+where
+    S: CoreWorksheet,
+    Error: From<S::Error>,
+{
+    pub(crate) fn new(format: FileFormat, options: TextOutputOptions<'_>) -> Self {
+        let layout = options.sheet_layout();
+        Self {
+            budget: DenseTextBudget::new(format, options),
+            layout,
+            dense_cells: 0,
+            stored_cells: 0,
+            sparse: layout == SheetTextLayout::Sparse,
+            held: Vec::new(),
+            out: String::new(),
+        }
+    }
+
+    /// Add the next worksheet of the workbook.
+    pub(crate) fn push(&mut self, sheet: S) -> Result<()> {
+        if self.layout == SheetTextLayout::Dense {
+            return append_dense_sheet(&mut self.out, &mut self.budget, &sheet);
+        }
+        if self.sparse {
+            return self.append_sparse(&sheet);
+        }
+        let rectangle = u64::try_from(sheet.row_count())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(u64::try_from(sheet.column_count()).unwrap_or(u64::MAX));
+        self.dense_cells = self.dense_cells.saturating_add(rectangle);
+        if !self.layout.is_sparse(self.dense_cells, self.budget.maximum) {
+            self.held.push(sheet);
+            return Ok(());
+        }
+        self.sparse = true;
+        for held in std::mem::take(&mut self.held) {
+            self.append_sparse(&held)?;
+        }
+        self.append_sparse(&sheet)
+    }
+
+    /// The workbook's text.
+    pub(crate) fn finish(mut self) -> Result<String> {
+        for held in std::mem::take(&mut self.held) {
+            append_dense_sheet(&mut self.out, &mut self.budget, &held)?;
+        }
+        Ok(self.out)
+    }
+
+    /// Append one worksheet in the sparse layout, charging its stored cells.
+    fn append_sparse(&mut self, sheet: &S) -> Result<()> {
+        let mut stored = Vec::new();
+        for cell in sheet.cells() {
+            let cell = cell?;
+            let text = {
+                let mut text = String::new();
+                append_cell_text(&mut text, cell.value());
+                text
+            };
+            stored.push((cell.row(), cell.column(), text));
+        }
+        self.stored_cells = self
+            .stored_cells
+            .saturating_add(u64::try_from(stored.len()).unwrap_or(u64::MAX));
+        if self.stored_cells > self.budget.maximum {
+            return Err(sparse_text_limit(
+                self.budget.format,
+                sheet.name(),
+                self.stored_cells,
+                self.budget.maximum,
+            ));
+        }
+        stored.sort_by_key(|(row, column, _)| (*row, *column));
+        for (row, column, text) in stored {
+            if text.is_empty() {
+                continue;
+            }
+            litchi_core::text_output::push_sparse_cell_reference(
+                &mut self.out,
+                sheet.name(),
+                row,
+                column,
+            );
+            self.out.push_str(&text);
+            self.out.push('\n');
+        }
+        Ok(())
+    }
+}
+
+/// The error for a workbook whose stored cells, once worksheet `sheet` is
+/// reached, number `observed`, more than the `maximum` its sparse text
+/// output is limited to.
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+fn sparse_text_limit(format: FileFormat, sheet: &str, observed: u64, maximum: u64) -> Error {
+    Error::new(
+        Code::LimitExceeded,
+        format!(
+            "worksheet \"{sheet}\" is too large for sparse text output: the workbook stores {observed} cells, more than the {maximum} it is limited to"
+        ),
+    )
+    .with_format(format)
+    .with_suggestion(STORED_CELLS_SUGGESTION)
+}
+
 /// The error for a workbook whose dense text projection would lay out
 /// `observed` cells, more than `maximum`, once worksheet `sheet` and its
 /// `rows` by `columns` used range are reached.
@@ -96,7 +225,7 @@ pub(crate) fn dense_text_limit(
 /// which its used ranges lay out more than `maximum` cells, for a format
 /// whose own text projection reported only the totals. `None` when no
 /// worksheet crosses `maximum`, so the format's own error stands.
-#[cfg(any(feature = "xlsb", feature = "xls"))]
+#[cfg(feature = "xls")]
 pub(crate) fn locate_dense_text_limit<W>(
     format: FileFormat,
     workbook: &W,

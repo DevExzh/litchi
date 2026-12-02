@@ -12,6 +12,107 @@ pub const DEFAULT_MAX_TEXT_OUTPUT_OBJECTS: u64 = 1_000_000;
 /// rectangular worksheet to text.
 pub const DEFAULT_MAX_TEXT_OUTPUT_CELLS: u64 = 4_000_000;
 
+/// How a worksheet's cells are laid out as text.
+///
+/// The dense layout follows the used range, so a sparse worksheet whose used
+/// range is huge (a single value in `IU65536`, for example) lays out millions
+/// of empty cells; the sparse layout writes only the cells that hold text,
+/// each with its position. [`Self::Automatic`], the default, keeps the dense
+/// layout whenever it fits the cell budget.
+///
+/// ```
+/// use litchi_core::text_output::{SheetTextLayout, TextOutputOptions};
+///
+/// let options = TextOutputOptions::default();
+/// assert_eq!(options.sheet_layout(), SheetTextLayout::Automatic);
+/// let sparse = options.with_sheet_layout(SheetTextLayout::Sparse);
+/// assert_eq!(sparse.sheet_layout(), SheetTextLayout::Sparse);
+///
+/// let mut line = String::new();
+/// litchi_core::text_output::push_sparse_cell_reference(&mut line, "Q1 '24", 7, 3);
+/// assert_eq!(line, "'Q1 ''24'!C7\t");
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SheetTextLayout {
+    /// [`Self::Dense`] when the dense layout of the whole workbook, the sum
+    /// of every worksheet's used-range rectangle, fits
+    /// [`TextOutputOptions::max_cells`] (and, where a format charges it,
+    /// [`TextOutputOptions::max_output_bytes`]); [`Self::Sparse`] for the
+    /// whole workbook otherwise. Every workbook the dense layout can write
+    /// is written exactly as [`Self::Dense`] writes it.
+    ///
+    /// A streaming writer holds the stored cells of the worksheets it has
+    /// read until it knows which layout applies; they are at most
+    /// `max_cells` cells, because the stored cells of a worksheet lie inside
+    /// its used range.
+    #[default]
+    Automatic,
+    /// Every worksheet, in workbook order, from `A1` to the last cell of its
+    /// used range: one line per row and a tab between cells, empty cells
+    /// written as nothing. The used ranges of all worksheets together are
+    /// charged against [`TextOutputOptions::max_cells`] before a worksheet
+    /// is written; a workbook past it fails with
+    /// [`TextOutputLimitKind::Cells`].
+    Dense,
+    /// Every worksheet, in workbook order, writes one line for each cell
+    /// whose text is not empty, in row-major order, and nothing for empty
+    /// cells, empty rows or a worksheet without text. A line is the cell's
+    /// sheet-qualified `A1` reference, a tab, and the cell's text exactly as
+    /// the dense layout writes it: the worksheet name in single quotes, with
+    /// each quote of the name doubled, then `!`, the column letters and the
+    /// one-based row number, as [`push_sparse_cell_reference`] writes it.
+    /// `Sheet1` cell `C7` holding `42` is the line `'Sheet1'!C7<TAB>42`.
+    ///
+    /// The reference ends at the first tab, which no reference contains, so
+    /// the position of every line's text is unambiguous; as in the dense
+    /// layout, a cell text that itself holds a line break continues on the
+    /// next line. The stored cells of all worksheets together, empty or not,
+    /// are charged against [`TextOutputOptions::max_cells`].
+    Sparse,
+}
+
+impl SheetTextLayout {
+    /// Whether a workbook whose dense layout takes `dense_cells` cells is
+    /// written sparse under a cell budget of `budget`.
+    #[must_use]
+    pub const fn is_sparse(self, dense_cells: u64, budget: u64) -> bool {
+        match self {
+            Self::Dense => false,
+            Self::Sparse => true,
+            Self::Automatic => dense_cells > budget,
+        }
+    }
+}
+
+/// Append the sparse-layout prefix of a cell: its sheet-qualified `A1`
+/// reference and a tab, for the one-based `row` and `column` of worksheet
+/// `sheet`. See [`SheetTextLayout::Sparse`].
+pub fn push_sparse_cell_reference(out: &mut String, sheet: &str, row: u32, column: u32) {
+    out.push('\'');
+    for character in sheet.chars() {
+        if character == '\'' {
+            out.push('\'');
+        }
+        out.push(character);
+    }
+    out.push_str("'!");
+    let mut letters = [0_u8; 7];
+    let mut start = letters.len();
+    let mut remaining = column.max(1);
+    while remaining > 0 {
+        remaining -= 1;
+        start -= 1;
+        letters[start] = b'A' + u8::try_from(remaining % 26).unwrap_or_default();
+        remaining /= 26;
+    }
+    for &letter in &letters[start..] {
+        out.push(char::from(letter));
+    }
+    out.push_str(&row.to_string());
+    out.push('\t');
+}
+
 /// Separator used before each object after the first emitted object.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
@@ -31,6 +132,7 @@ pub struct TextOutputOptions<'a> {
     max_objects: u64,
     max_cells: u64,
     include_empty_objects: bool,
+    sheet_layout: SheetTextLayout,
 }
 
 impl<'a> TextOutputOptions<'a> {
@@ -49,6 +151,7 @@ impl<'a> TextOutputOptions<'a> {
             max_objects,
             max_cells: DEFAULT_MAX_TEXT_OUTPUT_CELLS,
             include_empty_objects: true,
+            sheet_layout: SheetTextLayout::Automatic,
         }
     }
 
@@ -95,6 +198,20 @@ impl<'a> TextOutputOptions<'a> {
     #[must_use]
     pub const fn max_objects(self) -> u64 {
         self.max_objects
+    }
+
+    /// Return a policy with a different worksheet layout.
+    #[must_use]
+    pub const fn with_sheet_layout(mut self, layout: SheetTextLayout) -> Self {
+        self.sheet_layout = layout;
+        self
+    }
+
+    /// How worksheet cells are laid out; [`SheetTextLayout::Automatic`] by
+    /// default.
+    #[must_use]
+    pub const fn sheet_layout(self) -> SheetTextLayout {
+        self.sheet_layout
     }
 
     /// Set the maximum number of worksheet cells a dense text projection may visit.
@@ -624,6 +741,32 @@ impl<'a, 'output, W: Write + ?Sized> SequentialTextWriter<'a, 'output, W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_references_quote_the_sheet_and_name_the_column() {
+        let reference = |sheet: &str, row: u32, column: u32| {
+            let mut out = String::new();
+            push_sparse_cell_reference(&mut out, sheet, row, column);
+            out
+        };
+        assert_eq!(reference("Sheet1", 1, 1), "'Sheet1'!A1\t");
+        assert_eq!(reference("a'b", 65_536, 26), "'a''b'!Z65536\t");
+        assert_eq!(reference("", 2, 27), "''!AA2\t");
+        assert_eq!(reference("S", 3, 256), "'S'!IV3\t");
+        assert_eq!(reference("S", 1_048_576, 16_384), "'S'!XFD1048576\t");
+    }
+
+    #[test]
+    fn automatic_layout_is_dense_within_the_budget() {
+        assert_eq!(
+            TextOutputOptions::default().sheet_layout(),
+            SheetTextLayout::Automatic
+        );
+        assert!(!SheetTextLayout::Automatic.is_sparse(4, 4));
+        assert!(SheetTextLayout::Automatic.is_sparse(5, 4));
+        assert!(!SheetTextLayout::Dense.is_sparse(5, 4));
+        assert!(SheetTextLayout::Sparse.is_sparse(0, 4));
+    }
 
     #[derive(Default)]
     struct FailAfter {

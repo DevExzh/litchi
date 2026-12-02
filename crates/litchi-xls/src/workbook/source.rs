@@ -28,8 +28,8 @@ use litchi_cfb::{
 use litchi_core::FileSource;
 use litchi_core::sheet::Cell as CellTrait;
 use litchi_core::{
-    ExecutionContext, ExecutionError, ReadAt, SequentialTextWriter, SourceVersion, TextObjectKind,
-    TextOutputError, TextOutputOptions, TextOutputReport,
+    ExecutionContext, ExecutionError, ReadAt, SequentialTextWriter, SheetTextLayout, SourceVersion,
+    TextObjectKind, TextOutputError, TextOutputOptions, TextOutputReport,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -848,18 +848,61 @@ struct SourceTextSheet {
     retained_text_bytes: u64,
 }
 
+/// The cells one text projection charges against
+/// [`TextOutputOptions::max_cells`]: the dense rectangles, and the stored
+/// cells a sparse layout writes.
 #[derive(Debug, Clone, Copy)]
 struct TextCellBudget {
     used: u64,
+    stored: u64,
     maximum: u64,
+    layout: SheetTextLayout,
+    /// Whether the dense rectangles charged so far exceed `maximum`, which
+    /// makes an automatic layout sparse.
+    dense_exceeded: bool,
 }
 
 impl TextCellBudget {
-    const fn new(maximum: u64) -> Self {
-        Self { used: 0, maximum }
+    const fn new(maximum: u64, layout: SheetTextLayout) -> Self {
+        Self {
+            used: 0,
+            stored: 0,
+            maximum,
+            layout,
+            dense_exceeded: false,
+        }
+    }
+
+    /// Whether the workbook is written in the sparse layout, as far as the
+    /// worksheets read so far decide.
+    const fn sparse(&self) -> bool {
+        match self.layout {
+            SheetTextLayout::Dense => false,
+            SheetTextLayout::Sparse => true,
+            _ => self.dense_exceeded,
+        }
+    }
+
+    /// Charge one newly stored cell; only a layout that may be sparse
+    /// refuses here, because a dense layout already charged its rectangle.
+    fn charge_stored(&mut self) -> Result<()> {
+        self.stored = self.stored.saturating_add(1);
+        if self.layout != SheetTextLayout::Dense && self.stored > self.maximum {
+            return Err(SourceBackedError::ResourceLimit {
+                resource: "sparse text cells",
+                observed: self.stored,
+                maximum: self.maximum,
+            });
+        }
+        Ok(())
     }
 
     fn charge_additional(&mut self, cells: u64) -> Result<()> {
+        if self.layout != SheetTextLayout::Dense {
+            self.used = self.used.saturating_add(cells);
+            self.dense_exceeded |= self.used > self.maximum;
+            return Ok(());
+        }
         let next = self
             .used
             .checked_add(cells)
@@ -963,6 +1006,7 @@ impl SourceTextSheet {
 
         let is_new = !self.cells.contains_key(&(row, column));
         if is_new {
+            cell_budget.charge_stored()?;
             let Some(observed) = self.cells.len().checked_add(1) else {
                 return Err(SourceBackedError::ResourceLimit {
                     resource: "text cells",
@@ -1254,7 +1298,11 @@ impl SourceBackedWorkbook {
             // a position that does not apply is discarded by the reader, which
             // then walks cold exactly as before.
             let mut sheet_chain = owner.cfb.chain_hint();
-            let mut cell_budget = TextCellBudget::new(options.max_cells());
+            let mut cell_budget = TextCellBudget::new(options.max_cells(), options.sheet_layout());
+            // An automatic layout holds the worksheets read while their dense
+            // rectangles fit, and writes them densely once every worksheet
+            // fits, or sparsely from the first that does not.
+            let mut held: Vec<(&str, SourceTextSheet)> = Vec::new();
             for sheet in owner
                 .sheets
                 .iter()
@@ -1279,7 +1327,30 @@ impl SourceBackedWorkbook {
                 }
                 check_text_state(&owner, execution)
                     .map_err(|source| writer.document_error(source))?;
-                write_text_sheet(&collected, &mut writer, execution)?;
+                match options.sheet_layout() {
+                    SheetTextLayout::Dense => write_text_sheet(&collected, &mut writer, execution)?,
+                    SheetTextLayout::Sparse => {
+                        write_sparse_text_sheet(&sheet.name, &collected, &mut writer, execution)?;
+                    },
+                    _ if cell_budget.sparse() => {
+                        for (name, held) in held.drain(..) {
+                            write_sparse_text_sheet(name, &held, &mut writer, execution)?;
+                        }
+                        write_sparse_text_sheet(&sheet.name, &collected, &mut writer, execution)?;
+                    },
+                    _ => {
+                        held.try_reserve(1).map_err(|_error| {
+                            writer.document_error(SourceBackedError::Allocation {
+                                resource: "source-backed text worksheets",
+                                requested: 1,
+                            })
+                        })?;
+                        held.push((&sheet.name, collected));
+                    },
+                }
+            }
+            for (_, held) in held.drain(..) {
+                write_text_sheet(&held, &mut writer, execution)?;
             }
             if append_terminal_newline {
                 writer.write_terminal_newline()?;
@@ -3940,6 +4011,51 @@ fn write_text_sheet<'options, 'output, W: Write + ?Sized>(
                 "source-backed XLS text row overflow".into(),
             ))
         })?;
+    }
+    Ok(())
+}
+
+/// Write one worksheet in the sparse layout: a line for each cell whose
+/// text is not empty, in row-major order, as [`SheetTextLayout::Sparse`]
+/// defines it.
+fn write_sparse_text_sheet<'options, 'output, W: Write + ?Sized>(
+    name: &str,
+    sheet: &SourceTextSheet,
+    writer: &mut SequentialTextWriter<'options, 'output, W>,
+    execution: Option<&ExecutionContext>,
+) -> std::result::Result<(), TextOutputError<SourceBackedError>> {
+    let mut positions = Vec::new();
+    positions
+        .try_reserve_exact(sheet.cells.len())
+        .map_err(|_error| {
+            writer.document_error(SourceBackedError::Allocation {
+                resource: "source-backed sparse text cells",
+                requested: u64::try_from(sheet.cells.len()).unwrap_or(u64::MAX),
+            })
+        })?;
+    positions.extend(sheet.cells.keys().copied());
+    positions.sort_unstable();
+    let mut text = String::new();
+    let mut line = String::new();
+    for position in positions {
+        check_text_cancellation(execution).map_err(|source| writer.document_error(source))?;
+        let Some(cell) = sheet.cells.get(&position) else {
+            continue;
+        };
+        text.clear();
+        append_source_cell_text(&mut text, cell).map_err(|source| writer.document_error(source))?;
+        if text.is_empty() {
+            continue;
+        }
+        line.clear();
+        litchi_core::text_output::push_sparse_cell_reference(
+            &mut line,
+            name,
+            u32::from(position.0) + 1,
+            u32::from(position.1) + 1,
+        );
+        line.push_str(&text);
+        writer.write_object(TextObjectKind::Paragraph, &line)?;
     }
     Ok(())
 }

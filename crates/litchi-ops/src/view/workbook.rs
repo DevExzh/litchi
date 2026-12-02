@@ -4,7 +4,8 @@
 use litchi_core::FileFormat;
 use litchi_core::sheet::WorkbookTrait;
 use litchi_core::{
-    SequentialTextWriter, TextObjectKind, TextOutputError, TextOutputOptions, TextOutputReport,
+    SequentialTextWriter, SheetTextLayout, TextObjectKind, TextOutputError, TextOutputOptions,
+    TextOutputReport,
 };
 use std::io::Write;
 
@@ -180,8 +181,10 @@ impl<'a> WorkbookView<'a> {
 
     /// Stream worksheet rows to a caller-owned sink with bounded output.
     ///
-    /// Each non-empty worksheet row is one text object. Cells are joined with
-    /// tabs and worksheet boundaries use the paragraph separator policy.
+    /// In the dense layout each worksheet row is one text object, cells
+    /// joined with tabs; in the sparse layout each non-empty cell is one, as
+    /// the [`SheetTextLayout`] of `options` selects. Worksheet boundaries use
+    /// the paragraph separator policy.
     #[allow(irrefutable_let_patterns)]
     pub fn write_text_to<W: Write + ?Sized>(
         &self,
@@ -211,38 +214,113 @@ impl<'a> WorkbookView<'a> {
             return xls.write_text_to(output, options);
         }
         let mut writer = SequentialTextWriter::new(output, options);
+        let layout = options.sheet_layout();
         let mut cells_seen = 0_u64;
-        let worksheets = self.worksheets_iter();
-        for worksheet in worksheets {
+        let mut dense_cells = 0_u64;
+        let mut sparse = layout == SheetTextLayout::Sparse;
+        // An automatic layout holds the worksheets read while their used
+        // ranges fit, so their stored cells are within the budget.
+        let mut held = Vec::new();
+        for worksheet in self.worksheets_iter() {
             let worksheet = worksheet.map_err(|error| writer.document_error(error))?;
-            // Charge the whole dense rectangle before its first row is read.
-            let rectangle = u64::try_from(litchi_core::sheet::Worksheet::row_count(&worksheet))
-                .unwrap_or(u64::MAX)
-                .saturating_mul(
-                    u64::try_from(litchi_core::sheet::Worksheet::column_count(&worksheet))
-                        .unwrap_or(u64::MAX),
-                );
-            writer.check_cells::<crate::Error>(
-                cells_seen.saturating_add(rectangle),
-                options.max_cells(),
-            )?;
-            for row in litchi_core::sheet::Worksheet::rows(&worksheet) {
-                let row = row.map_err(|error| writer.document_error(error))?;
-                let row_cells = u64::try_from(row.len()).unwrap_or(u64::MAX);
-                cells_seen = cells_seen.saturating_add(row_cells);
-                writer.check_cells::<crate::Error>(cells_seen, options.max_cells())?;
-                let mut text = String::new();
-                for (index, value) in row.iter().enumerate() {
-                    if index != 0 {
-                        text.push('\t');
-                    }
-                    append_cell_value(&mut text, value);
-                }
-                writer.write_object(TextObjectKind::Paragraph, &text)?;
+            if layout == SheetTextLayout::Dense {
+                write_dense_rows(&mut writer, &worksheet, &mut cells_seen, options)?;
+                continue;
             }
+            if sparse {
+                write_sparse_cells(&mut writer, &worksheet, &mut cells_seen, options)?;
+                continue;
+            }
+            dense_cells = dense_cells.saturating_add(rectangle(&worksheet));
+            if layout.is_sparse(dense_cells, options.max_cells()) {
+                sparse = true;
+                for held in held.drain(..) {
+                    write_sparse_cells(&mut writer, &held, &mut cells_seen, options)?;
+                }
+                write_sparse_cells(&mut writer, &worksheet, &mut cells_seen, options)?;
+            } else {
+                held.push(worksheet);
+            }
+        }
+        for worksheet in held {
+            write_dense_rows(&mut writer, &worksheet, &mut cells_seen, options)?;
         }
         Ok(writer.finish())
     }
+}
+
+/// The cells of a worksheet's used-range rectangle.
+fn rectangle(worksheet: &Worksheet<'_>) -> u64 {
+    u64::try_from(litchi_core::sheet::Worksheet::row_count(worksheet))
+        .unwrap_or(u64::MAX)
+        .saturating_mul(
+            u64::try_from(litchi_core::sheet::Worksheet::column_count(worksheet))
+                .unwrap_or(u64::MAX),
+        )
+}
+
+/// Write one worksheet densely: each row of its used range is one text
+/// object, cells joined with tabs.
+fn write_dense_rows<W: Write + ?Sized>(
+    writer: &mut SequentialTextWriter<'_, '_, W>,
+    worksheet: &Worksheet<'_>,
+    cells_seen: &mut u64,
+    options: TextOutputOptions<'_>,
+) -> std::result::Result<(), TextOutputError<crate::Error>> {
+    // Charge the whole dense rectangle before its first row is read.
+    writer.check_cells::<crate::Error>(
+        cells_seen.saturating_add(rectangle(worksheet)),
+        options.max_cells(),
+    )?;
+    for row in litchi_core::sheet::Worksheet::rows(worksheet) {
+        let row = row.map_err(|error| writer.document_error(error))?;
+        let row_cells = u64::try_from(row.len()).unwrap_or(u64::MAX);
+        *cells_seen = cells_seen.saturating_add(row_cells);
+        writer.check_cells::<crate::Error>(*cells_seen, options.max_cells())?;
+        let mut text = String::new();
+        for (index, value) in row.iter().enumerate() {
+            if index != 0 {
+                text.push('\t');
+            }
+            append_cell_value(&mut text, value);
+        }
+        writer.write_object(TextObjectKind::Paragraph, &text)?;
+    }
+    Ok(())
+}
+
+/// Write one worksheet sparsely: each cell whose text is not empty is one
+/// text object, its sheet-qualified reference, a tab and its text, as
+/// [`SheetTextLayout::Sparse`] defines.
+fn write_sparse_cells<W: Write + ?Sized>(
+    writer: &mut SequentialTextWriter<'_, '_, W>,
+    worksheet: &Worksheet<'_>,
+    cells_seen: &mut u64,
+    options: TextOutputOptions<'_>,
+) -> std::result::Result<(), TextOutputError<crate::Error>> {
+    use litchi_core::sheet::Cell as _;
+    let mut stored = Vec::new();
+    for cell in litchi_core::sheet::Worksheet::cells(worksheet) {
+        let cell = cell.map_err(|error| writer.document_error(error))?;
+        let mut text = String::new();
+        append_cell_value(&mut text, cell.value());
+        stored.push((cell.row(), cell.column(), text));
+    }
+    *cells_seen = cells_seen.saturating_add(u64::try_from(stored.len()).unwrap_or(u64::MAX));
+    writer.check_cells::<crate::Error>(*cells_seen, options.max_cells())?;
+    stored.sort_by_key(|(row, column, _)| (*row, *column));
+    let name = litchi_core::sheet::Worksheet::name(worksheet);
+    let mut line = String::new();
+    for (row, column, text) in stored {
+        if text.is_empty() {
+            continue;
+        }
+        line.clear();
+        litchi_core::text_output::push_sparse_cell_reference(&mut line, name, row, column);
+        line.push_str(&text);
+        writer.write_object(TextObjectKind::Paragraph, &line)?;
+    }
+    Ok(())
 }
 
 fn append_cell_value(text: &mut String, value: &litchi_core::sheet::CellValue) {
