@@ -26,10 +26,10 @@ vba-inspection = ["dep:litchi-vba", "litchi-ooxml-common/vba-inspection"]
 # `equation_objects`): their compound files (`litchi-equation/ole`) and the
 # PNG previews drawn for them.
 equation = [
-  "dep:litchi-equation",
-  "litchi-drawingml/equation",
-  "litchi-equation/ole",
-  "litchi-equation/render",
+    "dep:litchi-equation",
+    "litchi-drawingml/equation",
+    "litchi-equation/ole",
+    "litchi-equation/render",
 ]
 
 [dependencies]

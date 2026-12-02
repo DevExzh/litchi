@@ -29,9 +29,9 @@ litchi = { path = "../litchi", default-features = false, features = [
     "eval",
     "conversion",
 ] }
+litchi-convert = { workspace = true }
 # PyO3 for Python bindings
 pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py310"] }
 # Builds Python objects from Litchi's `Serialize` values (view JSON, the
 # capability report, metadata) without writing JSON text.
 serde = { workspace = true }
-litchi-convert = { workspace = true }
