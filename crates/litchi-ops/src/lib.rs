@@ -215,6 +215,17 @@ pub use vocab::{ElementKind, PropKey, keys, tokens};
 #[cfg(feature = "encryption")]
 pub use litchi_crypto::ooxml::Password;
 
+/// The bounds on the external-link records (linked workbooks, their sheet
+/// names and cached cell values) a legacy Excel (`.xls`) reader keeps, set
+/// with [`OpenOptions::xls_external_link_limits`].
+#[cfg(feature = "xls")]
+pub use litchi_xls::ExternalLinkLimits;
+
+/// Which bound of [`ExternalLinkLimits`] an open exceeded, as
+/// [`error::LimitOption::XlsExternalLink`] names it.
+#[cfg(feature = "xls")]
+pub use litchi_xls::ExternalLinkLimitKind;
+
 /// Format detection: classify a path, reader, or byte buffer, optionally
 /// retaining the parsed owner or the prepared OOXML package.
 #[cfg(any(

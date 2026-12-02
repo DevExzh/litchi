@@ -28,7 +28,6 @@ doc  = false
 clap        = { version = "4.6.10", default-features = false, features = ["derive", "error-context", "help", "std", "usage"] }
 litchi-core = { workspace = true }
 litchi-ops  = { workspace = true, features = ["conversion", "doc", "docx", "ppt", "pptx", "rtf", "xls", "xlsb", "xlsx", "odt", "ods", "odp", "oth", "odm", "odg", "odc", "odi", "odb", "odf-formula", "pages", "keynote", "numbers", "eval"] }
-litchi-xls  = { workspace = true }
 serde       = { workspace = true }
 serde_json  = { workspace = true }
 

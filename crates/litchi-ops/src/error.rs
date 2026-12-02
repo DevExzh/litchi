@@ -590,7 +590,7 @@ pub enum Remedy {
 #[non_exhaustive]
 pub enum LimitOption {
     /// A bound of [`crate::OpenOptions::xls_external_link_limits`]: the
-    /// setter of [`litchi_xls::ExternalLinkLimits`] the kind names.
+    /// setter of [`crate::ExternalLinkLimits`] the kind names.
     #[cfg(feature = "xls")]
     XlsExternalLink(litchi_xls::ExternalLinkLimitKind),
     /// The aggregate XML attribute bound of an XLSX save,
@@ -1194,7 +1194,7 @@ const CALC_LIMIT_SUGGESTION: &str =
     "raise `calc::Options::max_cells` or `calc::Options::max_depth`";
 #[cfg(feature = "conversion")]
 const CONVERSION_LIMIT_SUGGESTION: &str = "raise the matching bound in the `conversion::Limits` passed with `conversion::Options::limits` if the input is trusted";
-/// The suggestion naming the [`litchi_xls::ExternalLinkLimits`] setter that
+/// The suggestion naming the [`crate::ExternalLinkLimits`] setter that
 /// raises the external-link bound `kind`.
 #[cfg(feature = "xls")]
 const fn xls_external_link_suggestion(kind: litchi_xls::ExternalLinkLimitKind) -> &'static str {

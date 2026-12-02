@@ -248,8 +248,8 @@ fn suggestion(error: &Error) -> Option<Cow<'_, str>> {
 /// The global option that raises the bound a [`Remedy::RaiseLimit`] error
 /// names, with the condition for raising it, when the command line has one.
 fn limit_flag(error: &Error) -> Option<&'static str> {
+    use litchi_ops::ExternalLinkLimitKind;
     use litchi_ops::error::LimitOption;
-    use litchi_xls::ExternalLinkLimitKind;
     match error.limit_option()? {
         LimitOption::XlsExternalLink(ExternalLinkLimitKind::ExternalSheets) => {
             Some("--xls-max-external-sheets if the input is trusted")
