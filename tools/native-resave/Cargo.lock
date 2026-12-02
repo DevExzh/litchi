@@ -839,14 +839,14 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "litchi-biff"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "litchi-cfb"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-core",
  "rayon",
@@ -859,14 +859,14 @@ dependencies = [
 
 [[package]]
 name = "litchi-codepage"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "encoding_rs",
 ]
 
 [[package]]
 name = "litchi-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64",
  "chrono",
@@ -884,7 +884,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-crypto"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bitflags",
  "litchi-cfb",
@@ -900,7 +900,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-doc"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bitflags",
  "bumpalo",
@@ -924,7 +924,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-docx"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "atoi_simd",
  "base64",
@@ -946,7 +946,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-drawingml"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-core",
  "litchi-ooxml-common",
@@ -976,7 +976,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-odb"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-core",
  "litchi-odf-common",
@@ -986,7 +986,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-odf-common"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1019,7 +1019,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-odf-formula"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-core",
  "litchi-odf-common",
@@ -1028,7 +1028,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-odg"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-core",
  "litchi-odf-common",
@@ -1038,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-odp"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "litchi-core",
@@ -1051,7 +1051,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-odraw"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bitflags",
  "litchi-core",
@@ -1061,7 +1061,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-ods"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "fast-float2",
  "litchi-core",
@@ -1075,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-odt"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "atoi_simd",
  "base64",
@@ -1096,7 +1096,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-ograph"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-biff",
  "litchi-cfb",
@@ -1106,7 +1106,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-ole-common"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "litchi-cfb",
@@ -1117,7 +1117,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-ooxml-common"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "caseless",
  "chrono",
@@ -1135,7 +1135,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-opc"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "atoi_simd",
  "itoa",
@@ -1152,7 +1152,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-ppt"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bitflags",
  "chrono",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-pptx"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64",
  "bitflags",
@@ -1199,7 +1199,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-rtf"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bumpalo",
  "crc-fast",
@@ -1214,7 +1214,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-sheet"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-core",
  "thiserror",
@@ -1222,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-sign"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64",
  "chrono",
@@ -1241,14 +1241,14 @@ dependencies = [
 
 [[package]]
 name = "litchi-slide"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-core",
 ]
 
 [[package]]
 name = "litchi-spreadsheet-drawing"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-core",
  "litchi-drawingml",
@@ -1260,7 +1260,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-vba"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-cfb",
  "litchi-codepage",
@@ -1268,7 +1268,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-xldm"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "memchr",
  "quick-xml",
@@ -1277,7 +1277,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-xls"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bitflags",
  "caseless",
@@ -1301,7 +1301,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-xlsx"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64",
  "bitflags",
@@ -1839,7 +1839,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "soapberry-zip"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "crc32fast",
  "flate2",

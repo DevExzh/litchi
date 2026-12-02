@@ -262,6 +262,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Crate versions are 0.1.0.
 - Newly authored documents name litchi as their producer: new
   documents, builders, streaming writers and conversions write `litchi`
   as the OOXML `Application` (without `AppVersion`) and the OLE

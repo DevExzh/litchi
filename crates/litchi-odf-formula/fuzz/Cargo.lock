@@ -633,7 +633,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64",
  "chrono",
@@ -651,7 +651,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-odf-common"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -684,7 +684,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-odf-formula"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-core",
  "litchi-odf-common",
@@ -1125,7 +1125,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "soapberry-zip"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "crc32fast",
  "flate2",

@@ -472,7 +472,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "litchi-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64",
  "chrono",
@@ -490,7 +490,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-iwa-archive"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "flate2",
  "litchi-core",
@@ -506,11 +506,11 @@ dependencies = [
 
 [[package]]
 name = "litchi-iwa-cache"
-version = "0.0.1"
+version = "0.1.0"
 
 [[package]]
 name = "litchi-iwa-common"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "thiserror",
@@ -518,7 +518,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-iwa-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-iwa-common",
  "litchi-iwa-protos",
@@ -529,7 +529,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-iwa-detect"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "libc",
  "litchi-iwa-archive",
@@ -540,14 +540,14 @@ dependencies = [
 
 [[package]]
 name = "litchi-iwa-package"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "thiserror",
 ]
 
 [[package]]
 name = "litchi-iwa-protos"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "buffa",
  "buffa-build",
@@ -559,7 +559,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-iwa-style"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-iwa-common",
  "litchi-iwa-core",
@@ -571,7 +571,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-iwa-table"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-core",
  "litchi-iwa-archive",
@@ -587,7 +587,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-iwa-text"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-iwa-common",
  "thiserror",
@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-iwa-text-wire"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-iwa-common",
  "litchi-iwa-protos",
@@ -605,7 +605,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-numbers"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "libc",
  "litchi-core",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-numbers-wire"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-iwa-common",
  "litchi-iwa-protos",
@@ -1027,7 +1027,7 @@ checksum = "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
 
 [[package]]
 name = "soapberry-zip"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "crc32fast",
  "flate2",

@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "litchi-py"
-version = "0.0.1"
+version = "0.1.0"
 description = "Python bindings for Litchi - High-performance Office file format parser"
 readme = "README.md"
 authors = [
