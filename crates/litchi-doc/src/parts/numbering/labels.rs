@@ -14,14 +14,21 @@
 //!   level more significant than `LVLF.ilvlRestartLim`.
 //! - The first paragraph of an `LFO` at a level whose `LFOLVL` sets
 //!   `fStartAt` restarts that level at the override's start value (or at the
-//!   replacement `LVL`'s `iStartAt` when `fFormatting` is also set).
+//!   replacement `LVL`'s `iStartAt` when `fFormatting` is also set). A
+//!   replacement `LVL` without `fStartAt` keeps the definition's start
+//!   value.
 //! - The level text `LVL.xst` holds a placeholder at each position
 //!   `LVLF.rgbxchNums` names. A placeholder for the paragraph's own level
 //!   shows its number; one for a more significant level shows that level's
-//!   current number, or one less than its start value when no paragraph of
-//!   that level has been counted since it last restarted. With `LVLF.fLegal`,
+//!   current number. With `LVLF.fLegal`,
 //!   the numbers of the more significant levels are shown in arabic digits
 //!   unless their format is `msonfcArabicLZ`.
+//! - A paragraph counts once for each more significant level of its list
+//!   that has no counted paragraph since that level last restarted, as if
+//!   a paragraph of that level preceded it: such a level shows its start
+//!   value, and its next paragraph continues from there (a list that
+//!   begins at its second level shows `1.1`, and its next first-level
+//!   paragraph shows `2.`).
 //! - A paragraph whose `iLvl` is 12 is skipped: it shows no label and does
 //!   not count.
 //! - Every story (main text, footnotes, headers and footers, comments,
@@ -249,7 +256,7 @@ pub struct ListLabelResolver<'d> {
     stories: Vec<(u32, u32)>,
     story: Option<usize>,
     counters: HashMap<u32, Counters>,
-    started: HashSet<(u16, u8)>,
+    started: HashSet<(usize, u8)>,
 }
 
 impl fmt::Debug for ListLabelResolver<'_> {
@@ -328,26 +335,34 @@ impl<'d> ListLabelResolver<'d> {
             }
         }
 
+        // A paragraph counts for each more significant level that has no
+        // counted paragraph since it last restarted, as if a paragraph of
+        // that level preceded it.
+        for upper in 0..level {
+            let shown = view(upper)?;
+            if counters[usize::from(upper)].is_none() && shown.has_sequence() {
+                let number = next_number(
+                    counters,
+                    &mut self.started,
+                    tables,
+                    lfo_index,
+                    upper,
+                    &shown,
+                );
+                counters[usize::from(upper)] = Some(number);
+            }
+        }
+
         let kind = if own.has_sequence() {
-            let first_use = self.started.insert((lfo, level));
-            let restart = first_use
-                && tables
-                    .metadata()
-                    .override_details
-                    .get(lfo_index)
-                    .zip(format_override.level_overrides.iter().position(|item| item.level == level))
-                    .and_then(|(details, position)| details.get(position))
-                    .is_some_and(|detail| detail.start_at_flag);
-            let slot = &mut counters[usize::from(level)];
-            let number = match (*slot, restart) {
-                (_, true) => format_override
-                    .level_override(level)
-                    .and_then(|item| item.start_at)
-                    .unwrap_or(own.start_at),
-                (None, false) => own.start_at,
-                (Some(current), false) => current.saturating_add(1),
-            };
-            *slot = Some(number);
+            let number = next_number(
+                counters,
+                &mut self.started,
+                tables,
+                lfo_index,
+                level,
+                &own,
+            );
+            counters[usize::from(level)] = Some(number);
             ListLabelKind::Numbered {
                 number,
                 format: own.format,
@@ -379,8 +394,7 @@ impl<'d> ListLabelResolver<'d> {
                         if !shown.has_sequence() {
                             continue;
                         }
-                        let number = counters[usize::from(index)]
-                            .unwrap_or_else(|| shown.start_at.saturating_sub(1));
+                        let number = counters[usize::from(index)].unwrap_or(shown.start_at);
                         let format = if own.legal
                             && index != level
                             && shown.format != NumberFormat::DecimalZero
@@ -421,6 +435,43 @@ impl<'d> ListLabelResolver<'d> {
     }
 }
 
+/// The number the next paragraph of `level` gets: the start value of the
+/// `LFOLVL` on the first use of an `LFO` whose override sets `fStartAt`, the
+/// level's start value after a restart, and one more than the current
+/// number otherwise.
+fn next_number(
+    counters: &Counters,
+    started: &mut HashSet<(usize, u8)>,
+    tables: &ListTables,
+    lfo_index: usize,
+    level: u8,
+    view: &LevelView<'_>,
+) -> u32 {
+    let format_override = &tables.overrides()[lfo_index];
+    let first_use = started.insert((lfo_index, level));
+    let restart = first_use
+        && format_override
+            .level_overrides
+            .iter()
+            .position(|item| item.level == level)
+            .and_then(|position| {
+                tables
+                    .metadata()
+                    .override_details
+                    .get(lfo_index)?
+                    .get(position)
+            })
+            .is_some_and(|detail| detail.start_at_flag);
+    match (counters[usize::from(level)], restart) {
+        (_, true) => format_override
+            .level_override(level)
+            .and_then(|item| item.start_at)
+            .unwrap_or(view.start_at),
+        (None, false) => view.start_at,
+        (Some(current), false) => current.saturating_add(1),
+    }
+}
+
 /// The effective level `level` of `LFO` `lfo_index` over definition
 /// `definition_index`.
 fn level_view(
@@ -442,14 +493,27 @@ fn level_view(
             .and_then(|item| item.levels.get(position))
             .and_then(|item| item.formatting.as_ref())
             .ok_or(ListLabelError::MissingLevelText)?;
-        let text = metadata
+        let detail = metadata
             .override_details
             .get(lfo_index)
             .and_then(|details| details.get(position))
-            .and_then(|detail| detail.text.as_deref())
             .ok_or(ListLabelError::MissingLevelText)?;
+        let text = detail
+            .text
+            .as_deref()
+            .ok_or(ListLabelError::MissingLevelText)?;
+        // The replacement's start value counts only when `fStartAt` is set
+        // too; otherwise the sequence keeps the definition's start value,
+        // as Word and LibreOffice show it.
+        let start_at = if detail.start_at_flag {
+            replacement.start_at
+        } else {
+            tables.structures()[definition_index]
+                .level(level)
+                .map_or(replacement.start_at, |base| base.start_at)
+        };
         return Ok(LevelView {
-            start_at: replacement.start_at,
+            start_at,
             format: replacement.number_format,
             legal: formatting.legal_numbering,
             restart_limit: formatting.restart_limit,
