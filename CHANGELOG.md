@@ -224,7 +224,10 @@ The format is based on [Keep a Changelog], and this project adheres to
   `litchi_xls::OpenOptions::external_link_limits`,
   `SourceBackedOptions::external_link_limits` and
   `validation::Limits::with_external_link_limits`; a workbook past one fails
-  with `Remedy::RaiseLimit` naming the setter. In Python `open` and
+  with `Remedy::RaiseLimit` naming the setter. Cell, visibility and comment
+  edits and conversions of the workbook keep the bounds it was opened with,
+  and `litchi_convert::Options::xls_external_link_limits` selects them for a
+  conversion from bytes. In Python `open` and
   `open_bytes` take `xls_max_external_sheets` and `xls_max_cached_cells`; the
   command line takes `--xls-max-external-sheets` and `--xls-max-cached-cells`.
 - `litchi_ops::error::LimitOption`, returned by `Error::limit_option`, names
