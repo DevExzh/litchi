@@ -483,3 +483,18 @@ fn arbitrary_damage_never_panics() {
         let _ = Presentation::from_bytes(&presentation_file(&stream[..length]));
     }
 }
+
+#[test]
+fn a_text_object_two_pages_name_is_corrupt() {
+    let mut builder = Builder::new(Order::Little);
+    let writer = builder.writer;
+    let drawing = builder.drawing(writer.text_object(Some(b"Twice"), None, &[]), 1);
+    let first = builder.slide(drawing, None);
+    let second = builder.slide(drawing, None);
+    let stream = builder.finish(&[first, second], 2);
+    let error = Presentation::from_bytes(&presentation_file(&stream)).unwrap_err();
+    assert!(
+        matches!(&error, Error::Corrupted(message) if message.contains("more than one page")),
+        "{error}"
+    );
+}

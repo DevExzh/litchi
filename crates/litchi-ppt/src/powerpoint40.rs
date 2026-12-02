@@ -5,7 +5,7 @@
 //! usually beside a `\u{5}SummaryInformation` property set, `Current User`
 //! and `Current ID` streams and one `ObjectN` storage per embedded object.
 //! [`crate::Package`] refuses such a file with
-//! [`Error::UnsupportedVersion`](crate::Error::UnsupportedVersion);
+//! [`Error::UnsupportedVersion`];
 //! [`Presentation`] reads it: [`Presentation::open`] and the other
 //! constructors accept a `PowerPoint` 4.0 presentation as well as a
 //! `PowerPoint` 95 one, and [`Presentation::version`] names the release.
@@ -109,8 +109,9 @@
 //! A stream that does not open with the signature and version 4 is not
 //! read here. A header, object table, document object or slide list that
 //! does not frame, an object identifier outside the table, a slide count
-//! the list and its holder disagree on, or a slide object too short to
-//! name its drawings is [`Error::Corrupted`](crate::Error::Corrupted). A
+//! the list and its holder disagree on, a slide object too short to name
+//! its drawings, or a text object two pages name (`PowerPoint` writes one
+//! per page) is [`Error::Corrupted`]. A
 //! drawing or text object that does not decode as described above is not
 //! guessed at: the page keeps no text, and the read records
 //! [`PowerPoint40Defect::UnreadablePage`] in
@@ -236,6 +237,9 @@ struct Objects<'a> {
     stream: &'a [u8],
     order: Order,
     entries: Vec<Entry>,
+    /// Whether each object was read as a page's text, so that no text is
+    /// decoded twice.
+    texts_read: Vec<bool>,
     limits: SourceLimits,
     events: usize,
 }
@@ -253,7 +257,31 @@ impl<'a> Objects<'a> {
                     "the {what} names object {id}, which is not an ordinary object"
                 ))
             })?;
-        Ok(&self.stream[entry.offset..entry.offset + entry.length])
+        // The table walk checked every used entry against the stream.
+        entry
+            .offset
+            .checked_add(entry.length)
+            .and_then(|end| self.stream.get(entry.offset..end))
+            .ok_or_else(|| corrupt(format!("object {id} does not lie within the stream")))
+    }
+
+    /// The bytes of text object `id`, which no other page may name.
+    fn text(&mut self, id: u32) -> Result<&'a [u8]> {
+        let bytes = self.get(id, "drawing")?;
+        let read = usize::try_from(id)
+            .ok()
+            .and_then(|index| self.texts_read.get_mut(index))
+            .ok_or_else(|| {
+                corrupt(format!(
+                    "the drawing names object {id}, which does not exist"
+                ))
+            })?;
+        if std::mem::replace(read, true) {
+            return Err(corrupt(format!(
+                "object {id} is the text of more than one page"
+            )));
+        }
+        Ok(bytes)
     }
 
     fn count(&mut self) -> Result<()> {
@@ -322,10 +350,16 @@ pub(crate) fn read_deck(stream: &[u8], limits: SourceLimits, text: &mut Decoder)
         .iter()
         .filter(|entry| entry.flags == FLAG_PICTURE)
         .count();
+    let mut texts_read = Vec::new();
+    texts_read
+        .try_reserve_exact(entries.len())
+        .map_err(|_| Error::AllocationFailed("PowerPoint 4.0 object table"))?;
+    texts_read.resize(entries.len(), false);
     let mut objects = Objects {
         stream,
         order,
         entries,
+        texts_read,
         limits,
         events: 0,
     };
@@ -406,7 +440,7 @@ fn read_page(objects: &mut Objects<'_>, drawing: u32, text: &mut Decoder) -> Res
         return Ok(Page::default());
     };
     let shapes = objects.get(shapes_id, "drawing")?.len() / SHAPE_RECORD_BYTES;
-    let text_object = objects.get(text_id, "drawing")?;
+    let text_object = objects.text(text_id)?;
     let blocks = match read_text_object(order, text_object) {
         Some(blocks) => blocks,
         None => {
