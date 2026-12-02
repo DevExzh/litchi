@@ -704,3 +704,75 @@ fn doc_text_boxes_carry_their_text_into_docx() {
     assert!(text.contains("second line"), "{text:?}");
     assert!(text.contains("after the box"), "{text:?}");
 }
+
+#[test]
+fn a_doc_list_start_value_out_of_range_is_reported_for_docx() {
+    use litchi_doc::writer::numbering::{ListFormatOverride, ListLevel, ListStructure};
+    let mut builder = litchi_doc::Builder::new();
+    let mut list = ListStructure::new(7);
+    let mut level = ListLevel::new(5, litchi_doc::parts::numbering::NumberFormat::Decimal);
+    level.number_text = "%1.".to_owned();
+    list.add_level(level);
+    builder.add_list(list);
+    builder.add_list_override(ListFormatOverride::new(7, 1));
+    builder
+        .add_paragraph_runs(
+            vec![(
+                "item".to_owned(),
+                litchi_doc::CharacterFormatting::default(),
+            )],
+            litchi_doc::ParagraphFormatting {
+                ilvl: Some(0),
+                ilfo: Some(1),
+                ..litchi_doc::ParagraphFormatting::default()
+            },
+        )
+        .unwrap();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    builder.build().unwrap().write_to(&mut bytes).unwrap();
+    let bytes = bytes.into_inner();
+    let clean = convert(&bytes, FileFormat::Docx, &Options::new()).unwrap();
+    assert!(
+        clean
+            .report
+            .findings_in(Category::Numbering)
+            .next()
+            .is_none()
+    );
+
+    // Store a start value of 0x8000 in the list's only level, right after
+    // the one 28-byte LSTF.
+    let mut ole = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(bytes.as_slice()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    let word_document = ole.open_stream(&["WordDocument"]).unwrap();
+    let fib = litchi_doc::parts::fib::FileInformationBlock::parse(&word_document).unwrap();
+    let (fc, _) = fib.get_table_pointer(73).unwrap();
+    let mut writer = litchi_cfb::writer::OleWriter::new();
+    for path in ole.list_streams() {
+        let names: Vec<&str> = path.iter().map(String::as_str).collect();
+        let mut data = ole.open_stream(&names).unwrap();
+        if names == ["1Table"] || names == ["0Table"] {
+            let lvl = fc as usize + 2 + 28;
+            data[lvl..lvl + 4].copy_from_slice(&0x8000u32.to_le_bytes());
+        }
+        for depth in 1..names.len() {
+            writer.create_storage(&names[..depth]).unwrap();
+        }
+        writer.create_stream(&names, &data).unwrap();
+    }
+    let mut patched = std::io::Cursor::new(Vec::new());
+    writer.write_to(&mut patched).unwrap();
+    let converted = convert(&patched.into_inner(), FileFormat::Docx, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Numbering)
+            .next()
+            .is_some(),
+        "{:?}",
+        converted.report.findings()
+    );
+}

@@ -394,11 +394,15 @@ pub struct ListLevel {
 
 impl ListLevel {
     /// Parse a complete LVL structure.
+    ///
+    /// A start value outside 0..=0x7FFF is kept, as the list tables keep it
+    /// ([`crate::ListTableDefect::StartValue`]).
     pub fn from_bytes(data: &[u8], level: u8) -> Result<Self> {
-        Self::parse_with_size(data, level).map(|(level, _)| level)
+        Self::parse_with_size(data, level).map(|(level, _, _)| level)
     }
 
-    pub(super) fn parse_with_size(data: &[u8], level: u8) -> Result<(Self, usize)> {
+    /// The level, its size and whether its start value is out of range.
+    pub(super) fn parse_with_size(data: &[u8], level: u8) -> Result<(Self, usize, bool)> {
         if data.len() < 28 {
             return Err(PackageError::InvalidFormat("LVLF too short".to_string()));
         }
@@ -407,7 +411,7 @@ impl ListLevel {
         let start_at = binary::read_u32_le(data, 0)
             .map_err(|e| PackageError::InvalidFormat(format!("Failed to read start_at: {e}")))?;
         let number_format = validation::number_format(data[4])?;
-        validation::start_at(number_format, start_at)?;
+        let start_out_of_range = validation::start_out_of_range(number_format, start_at);
         let alignment = validation::alignment(data[5] & 0x03)?;
         let follow_char = data[15];
         validation::follow_character(follow_char)?;
@@ -470,6 +474,7 @@ impl ListLevel {
                 number_text,
             },
             total_size,
+            start_out_of_range,
         ))
     }
 

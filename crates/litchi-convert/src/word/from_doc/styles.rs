@@ -218,10 +218,15 @@ impl Reader<'_, '_, '_> {
         })
     }
 
-    pub(super) fn read_numbering(&mut self) {
+    pub(super) fn read_numbering(&mut self) -> Result<()> {
         let Some(tables) = self.document.list_tables() else {
-            return;
+            return Ok(());
         };
+        // [MS-DOC] 2.9.150 and 2.9.133 limit a start value to 0..=0x7FFF.
+        // One beyond it is written as stored, but Word and LibreOffice count
+        // from different substitutes, so the numbers shown may differ.
+        let out_of_range = |start: u32| start > 0x7FFF;
+        let mut start_out_of_range = false;
         let default_run = props::run_props(&CharacterProperties::default(), &*self);
         let default_para = props::para_props(&ParagraphProperties::default());
         let mut definitions = Vec::new();
@@ -265,6 +270,11 @@ impl Reader<'_, '_, '_> {
                         metadata.restart_limit
                     }
                 });
+                start_out_of_range |= !matches!(
+                    level.number_format,
+                    litchi_doc::parts::numbering::NumberFormat::Bullet
+                        | litchi_doc::parts::numbering::NumberFormat::None
+                ) && out_of_range(level.start_at);
                 levels.push(ListLevel {
                     start: level.start_at,
                     format: NumberFormat(level.number_format as u8),
@@ -308,7 +318,10 @@ impl Reader<'_, '_, '_> {
                 .level_overrides
                 .iter()
                 .filter_map(|level| level.start_at.map(|start| (level.level.min(8), start)))
-                .collect();
+                .collect::<Vec<_>>();
+            start_out_of_range |= start_overrides
+                .iter()
+                .any(|(_, start)| out_of_range(*start));
             if let Ok(ilfo) = u16::try_from(index + 1) {
                 self.lists.insert(ilfo, instances.len());
             }
@@ -321,6 +334,14 @@ impl Reader<'_, '_, '_> {
             .converted(Category::Numbering, definitions.len() as u64);
         self.model.numbering.definitions = definitions;
         self.model.numbering.instances = instances;
+        if start_out_of_range {
+            self.recorder.degraded(
+                Category::Numbering,
+                Location::Document,
+                Reason::Approximated,
+            )?;
+        }
+        Ok(())
     }
 }
 
