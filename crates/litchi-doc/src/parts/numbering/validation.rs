@@ -42,13 +42,14 @@ pub(super) fn number_format(raw: u8) -> Result<NumberFormat> {
     Ok(value)
 }
 
-pub(super) fn start_at(value: NumberFormat, start_at: u32) -> Result<()> {
-    if value != NumberFormat::Bullet && value != NumberFormat::None && start_at > 0x7FFF {
-        return Err(PackageError::InvalidFormat(format!(
-            "LVLF start value {start_at} exceeds 32767"
-        )));
-    }
-    Ok(())
+/// The largest start value [MS-DOC] 2.9.150 `LVLF.iStartAt` and 2.9.133
+/// `LFOLVL.iStartAt` allow.
+pub(crate) const MAX_START_AT: u32 = 0x7FFF;
+
+/// Whether a level of `value` stores a start value outside 0..=0x7FFF that
+/// its number sequence would count from.
+pub(super) fn start_out_of_range(value: NumberFormat, start_at: u32) -> bool {
+    value != NumberFormat::Bullet && value != NumberFormat::None && start_at > MAX_START_AT
 }
 
 pub(super) fn alignment(raw: u8) -> Result<ListAlignment> {

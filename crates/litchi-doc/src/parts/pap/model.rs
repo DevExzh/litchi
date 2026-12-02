@@ -117,6 +117,12 @@ pub struct ParagraphProperties {
     pub list_format_override: Option<i16>,
     /// Legacy Word autonumber descriptor (`sprmPAnld`)
     pub legacy_autonumbering: Option<LegacyAutoNumbering>,
+    /// Word 6.0/95 autonumbering levels and the style's descriptor, read
+    /// from the SPRMs the Word 6.0/95 reader carries them in (a Word 97
+    /// document that stores those opcodes sets it too);
+    /// [`Self::legacy_autonumbering`] holds the paragraph's own descriptor.
+    /// Only the list labels of a Word 6.0/95 document use them.
+    pub legacy_numbering: LegacyNumbering,
     /// Bi-directional paragraph
     pub bi_directional: bool,
     /// Whether the paragraph follows vertical document-grid settings
@@ -378,6 +384,23 @@ impl Default for LegacyAutoNumbering {
             suffix: String::new(),
         }
     }
+}
+
+/// The Word 6.0/95 autonumbering level (`nLvlAnm`) of a paragraph and of
+/// its paragraph style, and the style's autonumbering descriptor.
+///
+/// A level of 1 through 9 is an outline (heading) numbering level, 10 a
+/// numbered paragraph, 11 a bulleted paragraph, 12 a paragraph the
+/// numbering skips, and 0 no numbering.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct LegacyNumbering {
+    /// The paragraph's own `sprmPNLvlAnm`.
+    pub level: Option<u8>,
+    /// The `sprmPNLvlAnm` of the paragraph style.
+    pub style_level: Option<u8>,
+    /// The `sprmPAnld` of the paragraph style.
+    pub style_descriptor: Option<LegacyAutoNumbering>,
 }
 
 /// Vertical alignment of characters within a line.
@@ -785,6 +808,7 @@ impl ParagraphProperties {
             || self.shading.is_some()
             || !self.tab_stops.is_empty()
             || self.legacy_autonumbering.is_some()
+            || self.legacy_numbering != LegacyNumbering::default()
             || !self.conditional_formats.is_empty()
     }
 

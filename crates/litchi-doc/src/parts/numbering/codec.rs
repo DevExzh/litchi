@@ -8,6 +8,7 @@ use super::model::{
     ListTablesMetadata, NumberFormat, ParagraphListBinding,
 };
 use super::validation;
+use crate::leniency::{ListTableDefect, ToleranceReport};
 use crate::package::{Error as PackageError, Result};
 use crate::parts::fib::FileInformationBlock;
 use litchi_core::binary;
@@ -19,7 +20,20 @@ impl ListTables {
     ///
     /// * `fib` - File Information Block
     /// * `table_stream` - The table stream (0Table or 1Table)
+    ///
+    /// A list-table value Word and LibreOffice read past (see
+    /// [`crate::ListTableDefect`]) is kept; [`crate::Document::tolerance_report`]
+    /// reports it for an opened document.
     pub fn parse(fib: &FileInformationBlock, table_stream: &[u8]) -> Result<Self> {
+        Self::parse_recording(fib, table_stream).map(|(tables, _)| tables)
+    }
+
+    /// [`Self::parse`], with the list-table values read past.
+    pub(crate) fn parse_recording(
+        fib: &FileInformationBlock,
+        table_stream: &[u8],
+    ) -> Result<(Self, ToleranceReport)> {
+        let mut report = ToleranceReport::default();
         let mut list_structures = Vec::new();
         let mut list_overrides = Vec::new();
 
@@ -51,6 +65,7 @@ impl ListTables {
             list_structures = Self::parse_plflst(
                 &table_stream[offset..header_end],
                 &table_stream[header_end..level_end],
+                &mut report,
             )?;
         }
 
@@ -62,16 +77,25 @@ impl ListTables {
             let plf_data = &table_stream[offset as usize..];
             let plf_len = length.min((table_stream.len() - offset as usize) as u32) as usize;
 
-            list_overrides = Self::parse_plflfo(&plf_data[..plf_len])?;
+            list_overrides = Self::parse_plflfo(&plf_data[..plf_len], &mut report)?;
         }
 
-        let metadata = Self::parse_metadata(fib, table_stream, &list_structures, &list_overrides)?;
+        let metadata = Self::parse_metadata(
+            fib,
+            table_stream,
+            &list_structures,
+            &list_overrides,
+            &mut report,
+        )?;
 
-        Ok(Self {
-            list_structures,
-            list_overrides,
-            metadata,
-        })
+        Ok((
+            Self {
+                list_structures,
+                list_overrides,
+                metadata,
+            },
+            report,
+        ))
     }
 
     fn parse_metadata(
@@ -79,6 +103,7 @@ impl ListTables {
         table_stream: &[u8],
         structures: &[ListStructure],
         overrides: &[ListFormatOverride],
+        report: &mut ToleranceReport,
     ) -> Result<ListTablesMetadata> {
         let mut metadata = ListTablesMetadata::default();
         if let Some((offset, length)) = fib.get_table_pointer(73).filter(|(_, length)| *length > 0)
@@ -108,11 +133,13 @@ impl ListTables {
                     let raw = u16::from_le_bytes([lstf[8 + style * 2], lstf[9 + style * 2]]);
                     definition.style_links[style] = match raw {
                         0x0FFF | 0xFFFF => None,
-                        value => Some(ListStyleIndex::new(value).map_err(|invalid| {
-                            PackageError::InvalidFormat(format!(
-                                "LSTF has invalid linked style index {invalid:#06x}"
-                            ))
-                        })?),
+                        value => match ListStyleIndex::new(value) {
+                            Ok(index) => Some(index),
+                            Err(_) => {
+                                report.record(ListTableDefect::LinkedStyle, context(index));
+                                None
+                            },
+                        },
                     };
                 }
                 let flags = lstf[26];
@@ -133,6 +160,8 @@ impl ListTables {
                         })?,
                         level.level,
                         level.number_format,
+                        report,
+                        context(index),
                     )?;
                     level_offset = level_offset.checked_add(size).ok_or_else(|| {
                         PackageError::InvalidFormat("LVL metadata size overflows".to_string())
@@ -191,6 +220,8 @@ impl ListTables {
                             &data[data_offset..],
                             level.level,
                             level.number_format,
+                            report,
+                            context(index),
                         )?;
                         data_offset += size;
                         text = Some(units);
@@ -230,6 +261,8 @@ impl ListTables {
         data: &[u8],
         level: u8,
         number_format: NumberFormat,
+        report: &mut ToleranceReport,
+        context: u16,
     ) -> Result<(ListLevelMetadata, usize, Vec<u16>)> {
         if data.len() < 30 {
             return Err(PackageError::InvalidFormat(
@@ -264,6 +297,7 @@ impl ListTables {
             .map(|pair| u16::from_le_bytes(*pair))
             .collect();
         let placeholders: [u8; 9] = data[6..15].try_into().expect("LVLF placeholders");
+        let mut deeper_placeholder = false;
         for position in placeholders.into_iter().filter(|position| *position != 0) {
             if usize::from(position) > text_len {
                 return Err(PackageError::InvalidFormat(format!(
@@ -272,18 +306,14 @@ impl ListTables {
             }
             let offset = text_offset + 2 + (usize::from(position) - 1) * 2;
             let placeholder = u16::from_le_bytes([data[offset], data[offset + 1]]);
-            if placeholder > u16::from(level) {
-                return Err(PackageError::InvalidFormat(format!(
-                    "LVL placeholder level {placeholder} exceeds level {level}"
-                )));
-            }
+            deeper_placeholder |= placeholder > u16::from(level);
         }
-        if number_format == NumberFormat::Bullet
-            && (text_len != 1 || placeholders.iter().any(|position| *position != 0))
-        {
-            return Err(PackageError::InvalidFormat(
-                "bullet LVL must contain one character and no placeholders".to_string(),
-            ));
+        if number_format == NumberFormat::Bullet {
+            if text_len != 1 || placeholders.iter().any(|position| *position != 0) {
+                report.record(ListTableDefect::BulletText, context);
+            }
+        } else if deeper_placeholder {
+            report.record(ListTableDefect::PlaceholderLevel, context);
         }
         let no_restart = flags & 0x08 != 0;
         let restart = data[26];
@@ -329,6 +359,7 @@ impl ListTables {
     pub(super) fn parse_plflst(
         header_data: &[u8],
         level_data: &[u8],
+        report: &mut ToleranceReport,
     ) -> Result<Vec<ListStructure>> {
         if header_data.len() < 2 {
             return Err(PackageError::InvalidFormat(
@@ -361,11 +392,11 @@ impl ListTables {
         }
 
         let mut level_offset = 0usize;
-        for structure in &mut structures {
+        for (index, structure) in structures.iter_mut().enumerate() {
             let level_count = if structure.is_simple { 1 } else { 9 };
             structure.levels.reserve(level_count);
             for level in 0..level_count {
-                let (parsed, size) = ListLevel::parse_with_size(
+                let (parsed, size, start_out_of_range) = ListLevel::parse_with_size(
                     level_data.get(level_offset..).ok_or_else(|| {
                         PackageError::InvalidFormat("PlfLst LVL offset is invalid".to_string())
                     })?,
@@ -374,6 +405,9 @@ impl ListTables {
                 level_offset = level_offset.checked_add(size).ok_or_else(|| {
                     PackageError::InvalidFormat("PlfLst LVL size overflows".to_string())
                 })?;
+                if start_out_of_range {
+                    report.record(ListTableDefect::StartValue, context(index));
+                }
                 structure.levels.push(parsed);
             }
         }
@@ -382,7 +416,10 @@ impl ListTables {
     }
 
     /// Parse `PlfLfo` (List Format Override Table)
-    pub(super) fn parse_plflfo(data: &[u8]) -> Result<Vec<ListFormatOverride>> {
+    pub(super) fn parse_plflfo(
+        data: &[u8],
+        report: &mut ToleranceReport,
+    ) -> Result<Vec<ListFormatOverride>> {
         if data.len() < 4 {
             return Ok(Vec::new());
         }
@@ -421,11 +458,9 @@ impl ListTables {
         const LFOLVL_F_START_AT: u32 = 0x10;
         /// `fFormatting` flag of an `LFOLVL`.
         const LFOLVL_F_FORMATTING: u32 = 0x20;
-        /// Maximum permitted `iStartAt` override value ([MS-DOC] 2.9.133).
-        const LFOLVL_MAX_START_AT: u32 = 0x7FFF;
 
         let mut data_offset = lfo_data_start;
-        for lfo in &mut overrides {
+        for (index, lfo) in overrides.iter_mut().enumerate() {
             data_offset = data_offset.checked_add(4).ok_or_else(|| {
                 PackageError::InvalidFormat("PlfLfo LFOData size overflows".to_string())
             })?;
@@ -464,17 +499,19 @@ impl ListTables {
                     format: None,
                 };
                 if overrides_formatting {
-                    let (parsed, size) = ListLevel::parse_with_size(&data[data_offset..], level)?;
+                    let (parsed, size, start_out_of_range) =
+                        ListLevel::parse_with_size(&data[data_offset..], level)?;
+                    if start_out_of_range {
+                        report.record(ListTableDefect::StartValue, context(index));
+                    }
                     data_offset = data_offset.checked_add(size).ok_or_else(|| {
                         PackageError::InvalidFormat("LFOLVL formatting size overflows".to_string())
                     })?;
                     level_override.format = Some(parsed);
                 } else if overrides_start_at {
                     // iStartAt is only meaningful when fFormatting is clear.
-                    if start_at > LFOLVL_MAX_START_AT {
-                        return Err(PackageError::InvalidFormat(format!(
-                            "LFOLVL start value {start_at} exceeds 32767"
-                        )));
+                    if start_at > validation::MAX_START_AT {
+                        report.record(ListTableDefect::StartValue, context(index));
                     }
                     level_override.start_at = Some(start_at);
                 }
@@ -565,4 +602,9 @@ impl ListTables {
         resolved.start_at = binding.effective_start_at();
         Some(resolved)
     }
+}
+
+/// The context of a list-table defect: an index in `PlfLst` or `PlfLfo`.
+fn context(index: usize) -> u16 {
+    u16::try_from(index).unwrap_or(u16::MAX)
 }

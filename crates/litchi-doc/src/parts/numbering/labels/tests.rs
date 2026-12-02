@@ -637,3 +637,70 @@ fn english_words() {
     assert_eq!(ordinal_suffix(22), "nd");
     assert_eq!(capitalized("one".to_owned()), "One");
 }
+
+#[test]
+fn a_paragraph_whose_label_fails_leaves_the_counters_and_overrides_unused() {
+    let mut tables = Tables::default()
+        .definition(7, outline())
+        .lfo(
+            7,
+            vec![
+                Override {
+                    level: 0,
+                    start_at: Some(4),
+                    format: None,
+                },
+                Override {
+                    level: 2,
+                    start_at: None,
+                    format: Some(lvl(1, NumberFormat::Arabic, "%3")),
+                },
+            ],
+        )
+        .build();
+    // The replacement level's text is missing, so every paragraph that
+    // needs the deeper level's view fails.
+    tables.metadata.override_details[0][1].text = None;
+    let mut resolver = ListLabelResolver::new(Some(&tables), vec![(0, 10)]);
+    assert_eq!(
+        resolver.resolve(&paragraph(1, 0, 0)),
+        Err(ListLabelError::MissingLevelText)
+    );
+    assert!(
+        resolver.started.is_empty(),
+        "the start override stays unused"
+    );
+    assert!(resolver.counters.is_empty(), "nothing was counted");
+}
+
+#[test]
+fn a_label_that_cannot_be_built_does_not_count() {
+    // Level 1 names the deeper level 2; level 0 is upper letters, which
+    // cannot show 0.
+    let tables = Tables::default()
+        .definition(
+            7,
+            vec![
+                lvl(1, NumberFormat::Arabic, "%1."),
+                lvl(1, NumberFormat::Arabic, "%1.%3"),
+                lvl(1, NumberFormat::Arabic, "%3"),
+            ],
+        )
+        .definition(8, vec![lvl(0, NumberFormat::UpperLetter, "%1.")])
+        .lfo(7, vec![])
+        .lfo(8, vec![])
+        .build();
+    assert_eq!(
+        labels(&tables, &[(1, 1), (1, 0), (2, 0), (2, 0)]),
+        [
+            "error: the text of list level 1 refers to the less significant level 2",
+            // The failed level-1 paragraph counted nothing above it.
+            "1.",
+            "error: list number 0 cannot be shown in format UpperLetter",
+            "error: list number 0 cannot be shown in format UpperLetter",
+        ]
+    );
+    let mut resolver = ListLabelResolver::new(Some(&tables), vec![(0, 10)]);
+    assert!(resolver.resolve(&paragraph(2, 0, 0)).is_err());
+    assert!(resolver.counters.is_empty() && resolver.started.is_empty());
+}

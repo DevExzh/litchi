@@ -62,6 +62,8 @@ struct Word6 {
     associated: Option<Vec<u8>>,
     /// A `\u{5}SummaryInformation` stream.
     summary: Option<Vec<u8>>,
+    /// Paragraph SPRMs of the user style "Quote" (index 11).
+    quote_sprms: Vec<u8>,
 }
 
 /// The placeholder picture location in run SPRMs; the builder replaces it
@@ -90,6 +92,7 @@ impl Word6 {
             chp_listings: 1,
             associated: None,
             summary: None,
+            quote_sprms: Vec::new(),
         }
     }
 
@@ -99,6 +102,11 @@ impl Word6 {
             istd,
             sprms: sprms.to_vec(),
         });
+        self
+    }
+
+    fn section(mut self, sprms: &[u8]) -> Self {
+        self.section.extend_from_slice(sprms);
         self
     }
 
@@ -128,7 +136,7 @@ impl Word6 {
 
     /// The Word 6 `STSH`: Normal, Default Paragraph Font and a user
     /// paragraph style "Quote" (index 11) based on Normal that sets italic.
-    fn stylesheet(style_cycle: bool, quote_name: &[u8]) -> Vec<u8> {
+    fn stylesheet(style_cycle: bool, quote_name: &[u8], quote_sprms: &[u8]) -> Vec<u8> {
         let std = |sti: u16, kind: u16, base: u16, next: u16, name: &[u8], upx: &[&[u8]]| {
             let mut std = Vec::new();
             std.extend_from_slice(&sti.to_le_bytes());
@@ -151,7 +159,15 @@ impl Word6 {
         // Built-in styles may be stored unnamed; Normal is.
         styles[0] = Some(std(0, 1, 0x0FFF, 0, b"", &[&[0, 0], &[]]));
         styles[10] = Some(std(65, 2, 0x0FFF, 10, b"Default Paragraph Font", &[&[]]));
-        styles[11] = Some(std(0x0FFE, 1, 0, 11, quote_name, &[&[11, 0], &[86, 1]]));
+        let quote_paragraph: Vec<u8> = [11, 0].iter().chain(quote_sprms).copied().collect();
+        styles[11] = Some(std(
+            0x0FFE,
+            1,
+            0,
+            11,
+            quote_name,
+            &[&quote_paragraph, &[86, 1]],
+        ));
         if style_cycle {
             styles[12] = Some(std(0x0FFE, 1, 13, 12, b"Left", &[&[12, 0], &[]]));
             // Also a second "Quote".
@@ -343,7 +359,7 @@ impl Word6 {
         put(
             &mut stream,
             1,
-            &Self::stylesheet(self.style_cycle, self.quote_name),
+            &Self::stylesheet(self.style_cycle, self.quote_name, &self.quote_sprms),
         );
         if let Some(associated) = &self.associated {
             put(&mut stream, 32, associated);
@@ -715,16 +731,18 @@ fn sparse_header_tables_expand_to_the_word_97_slots() {
 
 #[test]
 fn unread_features_are_reported_never_dropped_silently() {
-    // sprmPAnld (12) carries auto-numbering; sprmCHpsInc (100) has no
-    // Word 97 counterpart.
+    // An auto-numbering descriptor (sprmPAnld, 12) shorter than an ANLD is
+    // dropped; sprmCHpsInc (100) has no Word 97 counterpart.
     let package = Word6::new()
         .paragraph(b"Item\r", 0, &[12, 2, 0, 0])
         .run(0, 4, &[100, 2])
         .open();
     let document = package.document();
     assert_eq!(document.text().unwrap(), "Item\r");
-    assert_eq!(document.word6_omissions(), [Omission::AutoNumbering]);
+    let paragraphs = document.paragraphs().unwrap();
+    assert_eq!(paragraphs[0].properties().legacy_autonumbering, None);
     let defects = word6_defects(&package);
+    assert!(defects.contains(&Defect::AutoNumbering));
     assert!(defects.contains(&Defect::Omitted(Omission::AutoNumbering)));
     assert!(defects.contains(&Defect::UnmappedSprm));
     let unmapped = document
@@ -734,6 +752,168 @@ fn unread_features_are_reported_never_dropped_silently() {
         .find(|defect| defect.defect == litchi_doc::Defect::Word6(Defect::UnmappedSprm))
         .unwrap();
     assert_eq!(unmapped.context, 100, "the context is the Word 6 opcode");
+    assert_eq!(document.word6_omissions(), [Omission::AutoNumbering]);
+}
+
+/// A Word 6 `ANLV`: number format, text lengths before and after the
+/// number, the `jc`/`fPrev`/`fHang` flag byte, font and start value.
+fn anlv(nfc: u8, before: u8, after: u8, flags: u8, font: u16, start: u16) -> Vec<u8> {
+    let mut anlv = vec![nfc, before, after, flags, 0, 0];
+    anlv.extend_from_slice(&font.to_le_bytes());
+    anlv.extend_from_slice(&0u16.to_le_bytes());
+    anlv.extend_from_slice(&start.to_le_bytes());
+    anlv.extend_from_slice(&[0; 4]);
+    anlv
+}
+
+/// `sprmPAnld` (12) with a 52-byte Word 6 `ANLD`: an `ANLV`, the
+/// `fNumber1`/`fNumberAcross`/`fRestartHdn`/spare bytes and 32 bytes of
+/// 8-bit text.
+fn anld(anlv: &[u8], flags: [u8; 4], text: &[u8]) -> Vec<u8> {
+    let mut sprm = vec![12, 52];
+    sprm.extend_from_slice(anlv);
+    sprm.extend_from_slice(&flags);
+    let mut rgch = text.to_vec();
+    rgch.resize(32, 0);
+    sprm.extend_from_slice(&rgch);
+    sprm
+}
+
+/// `sprmSOlstAnm` (133) with a 212-byte Word 6 `OLST`.
+fn olst(levels: &[Vec<u8>], restart: u8, text: &[u8]) -> Vec<u8> {
+    let mut sprm = vec![133, 212];
+    for index in 0..9 {
+        sprm.extend_from_slice(
+            &levels
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| anlv(0, 0, 0, 0, 0, 1)),
+        );
+    }
+    sprm.extend_from_slice(&[restart, 0, 0, 0]);
+    let mut rgch = text.to_vec();
+    rgch.resize(64, 0);
+    sprm.extend_from_slice(&rgch);
+    sprm
+}
+
+fn label_texts(package: &Package) -> Vec<Option<String>> {
+    package
+        .document()
+        .elements_with_list_labels()
+        .unwrap()
+        .into_iter()
+        .map(|element| element.label.map(|label| label.unwrap().text().to_owned()))
+        .collect()
+}
+
+#[test]
+fn word6_auto_numbering_reads_and_shows_the_labels_word_shows() {
+    let numbered = [vec![13, 10], anld(&anlv(0, 0, 1, 0, 0, 1), [0; 4], b".")].concat();
+    // A bullet: no number, the Symbol font's bullet character before it.
+    // (One formatted disk page holds every paragraph's properties, so the
+    // document stays short.)
+    let bullet = [
+        vec![13, 11],
+        anld(&anlv(0xFF, 1, 0, 0, 1, 1), [0; 4], &[0xB7]),
+    ]
+    .concat();
+    // Outline paragraphs carry the meaningless descriptors Word 6 writes
+    // for them: flag bytes that are not Booleans and a color index above
+    // 16. The section's OLST formats their levels.
+    let mut garbage = anlv(3, 0, 1, 0, 0, 7);
+    garbage[5] = 0xF8;
+    let heading = |level: u8| [vec![13, level], anld(&garbage, [0x2E, 0, 0, 7], b"\0")].concat();
+    let package = Word6::new()
+        .paragraph(b"One\r", 0, &numbered)
+        .paragraph(b"Skipped\r", 0, &[13, 12])
+        .paragraph(b"Two\r", 0, &numbered)
+        .paragraph(b"Plain\r", 0, &[])
+        .paragraph(b"Dot\r", 0, &bullet)
+        .paragraph(b"Head\r", 0, &heading(1))
+        .paragraph(b"Sub\r", 0, &heading(2))
+        .section(&olst(
+            &[anlv(1, 0, 1, 0, 0, 1), anlv(4, 1, 1, 0, 0, 1)],
+            0,
+            b".()",
+        ))
+        .open();
+    let document = package.document();
+    assert_eq!(
+        label_texts(&package),
+        [
+            Some("1."),
+            None,
+            Some("2."),
+            None,
+            Some("\u{b7}"),
+            Some("I."),
+            Some("(a)"),
+        ]
+        .map(|label| label.map(str::to_owned))
+    );
+    let paragraphs = document.paragraphs().unwrap();
+    let first = paragraphs[0].properties();
+    assert_eq!(first.legacy_numbering.level, Some(10));
+    let descriptor = first.legacy_autonumbering.as_ref().unwrap();
+    assert_eq!(
+        descriptor.number_format,
+        litchi_doc::parts::numbering::NumberFormat::Arabic
+    );
+    assert_eq!(descriptor.suffix, ".");
+    let outline = document.sections()[0].outline_numbering.as_ref().unwrap();
+    assert_eq!(
+        outline.levels[1].number_format,
+        litchi_doc::parts::numbering::NumberFormat::LowerLetter
+    );
+    assert_eq!(
+        (
+            outline.levels[1].prefix.as_str(),
+            outline.levels[1].suffix.as_str()
+        ),
+        ("(", ")")
+    );
+    // The list model still does not carry the numbering.
+    assert_eq!(document.word6_omissions(), [Omission::AutoNumbering]);
+    let repaired: Vec<_> = document
+        .tolerance_report()
+        .defects()
+        .iter()
+        .filter(|defect| defect.defect == litchi_doc::Defect::Word6(Defect::AutoNumbering))
+        .map(|defect| defect.context)
+        .collect();
+    assert_eq!(repaired, [12], "the outline descriptors are repaired once");
+    assert!(
+        word97_repairs(&package).is_empty(),
+        "{:?}",
+        word97_repairs(&package)
+    );
+}
+
+#[test]
+fn word6_style_auto_numbering_numbers_the_paragraphs_of_the_style() {
+    let mut style = vec![13, 10];
+    style.extend(anld(&anlv(0, 1, 1, 0, 0, 1), [0; 4], b"()"));
+    let mut builder = Word6::new()
+        .paragraph(b"First\r", 11, &[])
+        .paragraph(b"Between\r", 0, &[])
+        .paragraph(b"Second\r", 11, &[]);
+    builder.quote_sprms = style;
+    let package = builder.open();
+    let paragraphs = package.document().paragraphs().unwrap();
+    let numbering = &paragraphs[0].properties().legacy_numbering;
+    assert_eq!(numbering.level, None);
+    assert_eq!(numbering.style_level, Some(10));
+    assert_eq!(numbering.style_descriptor.as_ref().unwrap().prefix, "(");
+    assert_eq!(paragraphs[0].properties().legacy_autonumbering, None);
+    assert_eq!(
+        label_texts(&package),
+        [Some("(1)"), None, Some("(2)")].map(|label| label.map(str::to_owned))
+    );
+    assert_eq!(
+        word6_defects(&package),
+        [Defect::Omitted(Omission::AutoNumbering)]
+    );
 }
 
 #[test]
@@ -1458,4 +1638,37 @@ fn word6_associated_strings_decode_from_the_table_character_set() {
     assert_eq!(title(0, 1), "\u{17d}\u{d6}");
     // Any other value is a Windows character set: 204 is Russian.
     assert_eq!(title(204, 0x0409), "\u{40b}\u{426}");
+}
+
+#[test]
+fn a_word6_outline_numbering_keeps_text_beyond_32_characters() {
+    // Level 1 shows 30 characters before its number and one after it;
+    // level 2 "(" and ")": 34 characters in all, more than a Word 97 OLST
+    // holds.
+    let before = b"Section of the outline number ";
+    let mut text = before.to_vec();
+    text.extend_from_slice(b".()");
+    let heading =
+        |level: u8| [vec![13, level], anld(&anlv(0, 0, 0, 0, 0, 1), [0; 4], b"")].concat();
+    let package = Word6::new()
+        .paragraph(b"Head\r", 0, &heading(1))
+        .paragraph(b"Sub\r", 0, &heading(2))
+        .section(&olst(
+            &[anlv(0, 30, 1, 0, 0, 1), anlv(4, 1, 1, 0, 0, 1)],
+            0,
+            &text,
+        ))
+        .open();
+    assert_eq!(
+        label_texts(&package),
+        [
+            Some("Section of the outline number 1.".to_owned()),
+            Some("(a)".to_owned())
+        ]
+    );
+    assert!(
+        !word6_defects(&package).contains(&Defect::AutoNumbering),
+        "{:?}",
+        word6_defects(&package)
+    );
 }
