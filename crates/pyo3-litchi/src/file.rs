@@ -88,9 +88,8 @@ fn open(
     #[pyo3(from_py_with = ints::xls_max_cached_cells)] xls_max_cached_cells: Option<usize>,
 ) -> PyResult<File> {
     let options = open_options(xls_max_external_sheets, xls_max_cached_cells)?;
-    let file = py.detach(|| {
-        litchi::open_with(&path, &options).map_err(|error| Failure::read(&error))
-    })?;
+    let file =
+        py.detach(|| litchi::open_with(&path, &options).map_err(|error| Failure::read(&error)))?;
     Ok(File::new(file))
 }
 
@@ -113,9 +112,9 @@ fn open_options(
         })?;
     }
     if let Some(value) = xls_max_cached_cells {
-        limits = limits.with_max_cached_cells(value).map_err(|_| {
-            invalid("xls_max_cached_cells", ExternalLinkLimits::MAX_CACHED_CELLS)
-        })?;
+        limits = limits
+            .with_max_cached_cells(value)
+            .map_err(|_| invalid("xls_max_cached_cells", ExternalLinkLimits::MAX_CACHED_CELLS))?;
     }
     Ok(litchi::OpenOptions::new().xls_external_link_limits(limits))
 }
