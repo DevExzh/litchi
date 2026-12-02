@@ -193,7 +193,7 @@ fn an_xls_external_workbook_past_the_sheet_bound_opens_when_raised() {
     // The path route keeps the bound for edits as well.
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("linked.xls");
-    std::fs::write(&path, &bytes_of(&file)).unwrap();
+    std::fs::write(&path, file.to_bytes().unwrap()).unwrap();
     let from_path = litchi_ops::open_with(&path, &raised).unwrap();
     let edited = from_path
         .set(
@@ -221,9 +221,4 @@ fn an_xls_external_workbook_past_the_sheet_bound_opens_when_raised() {
             .unwrap_err();
         assert_eq!(error.code(), litchi_ops::Code::LimitExceeded, "{error:?}");
     }
-}
-
-#[cfg(feature = "xls")]
-fn bytes_of(file: &File) -> Vec<u8> {
-    file.to_bytes().unwrap()
 }
