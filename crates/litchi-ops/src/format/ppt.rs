@@ -315,8 +315,8 @@ struct PptState {
 enum PptReader {
     /// A `PowerPoint` 97 or later presentation.
     Native(litchi_ppt::Presentation),
-    /// A read-only `PowerPoint` 95 presentation, which retains its exact
-    /// source for byte-identical publication.
+    /// A read-only `PowerPoint` 95 or `PowerPoint` 4.0 presentation, which
+    /// retains its exact source for byte-identical publication.
     PowerPoint95(litchi_ppt::powerpoint95::Presentation),
 }
 
@@ -814,7 +814,9 @@ impl Ppt {
         options: &OpenOptions,
     ) -> Result<Self> {
         let shared = package.shared_ole_file_arc();
-        if litchi_ppt::powerpoint95::Presentation::is_powerpoint95(&shared) {
+        if litchi_ppt::powerpoint95::Presentation::is_powerpoint95(&shared)
+            || litchi_ppt::powerpoint95::Presentation::is_powerpoint40(&shared)
+        {
             let native = native_options(options, None);
             return Self::from_powerpoint95(
                 litchi_ppt::powerpoint95::Presentation::from_shared(shared, native)?,
@@ -840,7 +842,8 @@ impl Ppt {
         })))
     }
 
-    /// Adopt a read-only `PowerPoint` 95 presentation. It keeps its source
+    /// Adopt a read-only `PowerPoint` 95 or `PowerPoint` 4.0 presentation
+    /// (the `PowerPoint` 95 reader reads both). It keeps its source
     /// whatever [`OpenOptions::retain_source`] says: an unedited save writes
     /// those exact bytes.
     fn from_powerpoint95(
@@ -857,7 +860,8 @@ impl Ppt {
         })))
     }
 
-    /// The `PowerPoint` 95 reader, for a `PowerPoint` 95 presentation.
+    /// The `PowerPoint` 95 reader, for a `PowerPoint` 95 or `PowerPoint` 4.0
+    /// presentation.
     pub(crate) fn powerpoint95(&self) -> Option<&litchi_ppt::powerpoint95::Presentation> {
         match &self.0.presentation {
             PptReader::PowerPoint95(presentation) => Some(presentation),
@@ -917,6 +921,15 @@ impl Ppt {
     ) -> Result<LegacyOpen<Self>> {
         let native = native_options(options, password);
         let ole = match litchi_ppt::powerpoint95::Presentation::from_ole_file_if_powerpoint95(
+            ole, native,
+        )? {
+            Ok(presentation) => {
+                return Self::from_powerpoint95(presentation, native.source_limits_value())
+                    .map(LegacyOpen::Opened);
+            },
+            Err(ole) => ole,
+        };
+        let ole = match litchi_ppt::powerpoint95::Presentation::from_ole_file_if_powerpoint40(
             ole, native,
         )? {
             Ok(presentation) => {

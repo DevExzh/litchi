@@ -551,7 +551,7 @@ pub fn parse_sxview(data: &[u8]) -> Result<PivotViewDef> {
     let cache_index = binary::read_u16_le_at(data, 14)?;
     // [MS-XLS] 2.4.313 has `reserved` written as zero and ignored on read,
     // as Excel and LibreOffice ignore it.
-    let data_axis = PivotAxis::from_u16(binary::read_u16_le_at(data, 18)?)?;
+    let data_axis = PivotAxis::from_sxview_data_axis(binary::read_u16_le_at(data, 18)?)?;
     let data_position = binary::read_u16_le_at(data, 20)?;
     let field_count = binary::read_u16_le_at(data, 22)?;
     let row_field_count = binary::read_u16_le_at(data, 24)?;

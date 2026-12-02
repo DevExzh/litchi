@@ -25,7 +25,7 @@
 | Presentation metadata and summary information | ✅ | ✅ | ✅ |
 | View state, guides, and print settings | ✅ | ✅ | ✅ |
 | PowerPoint 95 presentations: slide and notes text | 🟡 | 🟡 | ❌ |
-| PowerPoint 4.0 presentations | ❌ | ❌ | ❌ |
+| PowerPoint 4.0 presentations: slide and notes text | 🟡 | 🟡 | ❌ |
 | Dual-format (PowerPoint 95 and 97) files | 🟡 | ✅ | ❌ |
 
 ## Slides, text, drawing, and themes

@@ -138,6 +138,18 @@
 - Upstream path: `by_type/ppt-part2.zip`, member `498/498968.ppt`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
 
+`ppt/164517.ppt` is copied byte-for-byte from the GovDocs1 corpus for PowerPoint 4.0 (Windows) read coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/ppt-part1.zip`, member `164/164517.ppt`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`ppt/922301.ppt` is copied byte-for-byte from the GovDocs1 corpus for PowerPoint 4.0 (Macintosh) read coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/ppt-part4.zip`, member `922/922301.ppt`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
 `xls/728515.xls` is copied byte-for-byte from the GovDocs1 corpus: a workbook linking an external workbook of more than 256 sheets, for external-link limit coverage.
 
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).

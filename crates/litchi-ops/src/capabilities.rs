@@ -516,7 +516,7 @@ const CONVERT_TO_DOCX: &str = "convert the document to DOCX and edit the copy";
 /// The follow-up of a read-only Excel workbook.
 #[cfg(feature = "xls")]
 const CONVERT_TO_XLSX: &str = "convert the workbook to XLSX and edit the copy";
-/// The follow-up of a read-only `PowerPoint` 95 presentation.
+/// The follow-up of a read-only `PowerPoint` 95 or 4.0 presentation.
 #[cfg(feature = "ppt")]
 const CONVERT_TO_PPTX: &str = "convert the presentation to PPTX and edit the copy";
 
@@ -528,6 +528,23 @@ const POWERPOINT_95: Refusal = Refusal {
     follow_up: CONVERT_TO_PPTX,
     reason: "a PowerPoint 95 presentation is read-only: its text, Markdown, metadata, presentation view and text view are read, and an unedited save writes its exact bytes",
 };
+
+/// The refusal of the node reads, edits and re-serializing exports of a
+/// read-only `PowerPoint` 4.0 presentation.
+#[cfg(feature = "ppt")]
+const POWERPOINT_40: Refusal = Refusal {
+    code: Code::UnsupportedCapability,
+    follow_up: CONVERT_TO_PPTX,
+    reason: "a PowerPoint 4.0 presentation is read-only: its text, Markdown, metadata, presentation view and text view are read, and an unedited save writes its exact bytes",
+};
+
+/// Whether `coverage` is the refusal of a read-only `PowerPoint` 95 or
+/// `PowerPoint` 4.0 presentation, whose text view and conversion to PPTX
+/// are still read.
+#[cfg(feature = "ppt")]
+fn legacy_presentation(coverage: Coverage) -> bool {
+    coverage == Coverage::Refused(POWERPOINT_95) || coverage == Coverage::Refused(POWERPOINT_40)
+}
 
 /// The refusal of the package-structure verbs, and of the issues view built
 /// on validation, for a Word-family file stored without a compound file.
@@ -829,7 +846,7 @@ impl Capabilities {
             return self.publication_support();
         }
         #[cfg(feature = "ppt")]
-        if self.coverage == Coverage::Refused(POWERPOINT_95) {
+        if legacy_presentation(self.coverage) {
             // The text view and the conversion to PPTX are read through
             // the PowerPoint 95 reader.
             match verb {
@@ -1319,7 +1336,7 @@ impl Capabilities {
     #[must_use]
     pub fn view(&self, mode: Mode) -> Support {
         #[cfg(feature = "ppt")]
-        if self.coverage == Coverage::Refused(POWERPOINT_95) && mode == Mode::Text {
+        if legacy_presentation(self.coverage) && mode == Mode::Text {
             return Support::Supported;
         }
         if let Some(refusal) = self.read_refusal() {
@@ -1415,9 +1432,13 @@ fn file_coverage(file: &File, format: Option<FileFormat>) -> Coverage {
             file => file,
         };
         if let File::Ppt(handle) = file
-            && handle.powerpoint95().is_some()
+            && let Some(presentation) = handle.powerpoint95()
         {
-            return Coverage::Refused(POWERPOINT_95);
+            return Coverage::Refused(if presentation.version().is_powerpoint40() {
+                POWERPOINT_40
+            } else {
+                POWERPOINT_95
+            });
         }
     }
     let _ = file;

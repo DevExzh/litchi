@@ -1,8 +1,8 @@
 //! Presentations older than `PowerPoint` 97 through the unified API. A
-//! `PowerPoint` 95 presentation's text, Markdown, metadata, presentation
-//! view and text view are read, every edit and node read is refused naming
-//! the release, and an unedited save writes the exact source. A
-//! `PowerPoint` 4.0 presentation is refused naming its release.
+//! `PowerPoint` 95 or `PowerPoint` 4.0 presentation's text, Markdown,
+//! metadata, presentation view and text view are read, every edit and node
+//! read is refused naming the release, and an unedited save writes the
+//! exact source.
 
 #![cfg(feature = "ppt")]
 
@@ -12,6 +12,10 @@ use litchi_ops::{Code, File, NewNode, OpenOptions, SourceMode, props};
 
 const FIXTURE: &str = "../../test-data/govdocs1/ppt/312138.ppt";
 const NOTES_FIXTURE: &str = "../../test-data/govdocs1/ppt/666436.ppt";
+/// A `PowerPoint` 4.0 presentation saved on Windows.
+const POWERPOINT_4_WINDOWS: &str = "../../test-data/govdocs1/ppt/164517.ppt";
+/// A `PowerPoint` 4.0 presentation saved on the Macintosh.
+const POWERPOINT_4_MACINTOSH: &str = "../../test-data/govdocs1/ppt/922301.ppt";
 
 fn fixture_path(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(name)
@@ -29,8 +33,12 @@ fn owners(name: &str) -> Vec<File> {
 }
 
 fn assert_refusal(error: &litchi_ops::Error) {
+    assert_release_refusal(error, "PowerPoint 95");
+}
+
+fn assert_release_refusal(error: &litchi_ops::Error, release: &str) {
     assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
-    assert!(error.message().contains("PowerPoint 95"), "{error}");
+    assert!(error.message().contains(release), "{error}");
     assert!(
         error.suggestion().is_some_and(|text| text.contains("PPTX")),
         "{error}"
@@ -209,7 +217,121 @@ fn conversion_to_pptx_carries_the_slide_text() {
 }
 
 #[test]
-fn a_powerpoint_4_presentation_is_named_whatever_streams_accompany_it() {
+fn powerpoint_4_text_slides_and_views_are_read_in_both_byte_orders() {
+    for (fixture, title, slide_count, body) in [
+        (
+            POWERPOINT_4_WINDOWS,
+            "What Does an End User Want?",
+            6,
+            "I want to be able to do my work",
+        ),
+        (
+            POWERPOINT_4_MACINTOSH,
+            "Tools for Publishing\n3D Scientific Information",
+            16,
+            "movie players are \u{201c}built into\u{201d} most browsers",
+        ),
+    ] {
+        for file in owners(fixture) {
+            assert_eq!(file.format(), Some(litchi_core::FileFormat::Ppt));
+            let text = file.text().unwrap();
+            assert!(text.contains(body), "{fixture}: {text}");
+            let view = file.presentation().unwrap();
+            assert_eq!(view.slide_count().unwrap(), slide_count, "{fixture}");
+            let slides = view.slides().unwrap();
+            let first = slides[0].text().unwrap();
+            assert!(
+                first.replace(" \n", "\n").starts_with(title),
+                "{fixture}: {first}"
+            );
+            assert!(slides[0].shape_count().is_some_and(|count| count >= 1));
+            let rendered = file.view(Mode::Text).unwrap();
+            assert!(rendered.starts_with("=== /slide[1] ===\n"), "{rendered}");
+            assert_release_refusal(&file.view(Mode::Annotated).unwrap_err(), "PowerPoint 4.0");
+            file.tolerance_report().unwrap();
+        }
+    }
+}
+
+#[test]
+fn powerpoint_4_edits_are_refused_and_the_source_is_kept() {
+    let directory = tempfile::tempdir().unwrap();
+    for fixture in [POWERPOINT_4_WINDOWS, POWERPOINT_4_MACINTOSH] {
+        let source = std::fs::read(fixture_path(fixture)).unwrap();
+        for (index, file) in owners(fixture).into_iter().enumerate() {
+            let refuse =
+                |error: litchi_ops::Error| assert_release_refusal(&error, "PowerPoint 4.0");
+            refuse(file.get("/slide[1]").unwrap_err());
+            refuse(
+                file.set(
+                    "/slide[1]/shape[1]",
+                    props! { litchi_ops::Key::wire("text") => "LitchiMarker" },
+                )
+                .unwrap_err(),
+            );
+            refuse(
+                file.set(
+                    "/metadata",
+                    props! { litchi_ops::Key::wire("title") => "LitchiMarker" },
+                )
+                .unwrap_err(),
+            );
+            refuse(
+                file.add("/", NewNode::new(litchi_ops::ElementKind::Slide))
+                    .unwrap_err(),
+            );
+            refuse(file.remove("/slide[1]").unwrap_err());
+            refuse(file.validate().unwrap_err());
+            refuse(file.dump().unwrap_err());
+            assert_eq!(file.to_bytes().unwrap(), source);
+            let target = directory.path().join(format!("copy{index}.ppt"));
+            file.save_as(&target).unwrap();
+            assert_eq!(std::fs::read(&target).unwrap(), source);
+
+            let capabilities = file.capabilities();
+            for verb in [Verb::Get, Verb::Set, Verb::Add, Verb::Remove] {
+                assert_eq!(
+                    capabilities.verb(verb).code(),
+                    Some(Code::UnsupportedCapability),
+                    "{verb:?}"
+                );
+            }
+            assert!(capabilities.verb(Verb::Save).is_supported());
+            assert!(capabilities.view(Mode::Text).is_supported());
+            #[cfg(feature = "conversion")]
+            assert!(capabilities.verb(Verb::Export).is_supported());
+        }
+    }
+}
+
+#[cfg(feature = "markdown")]
+#[test]
+fn powerpoint_4_markdown_has_one_section_per_slide() {
+    use litchi_markdown::ToMarkdown as _;
+    for file in owners(POWERPOINT_4_WINDOWS) {
+        let markdown = file.to_markdown().unwrap();
+        assert!(
+            markdown.contains("# Slide 1 What Does an End User Want?"),
+            "{markdown}"
+        );
+        assert!(markdown.contains("Slide 6"), "{markdown}");
+    }
+}
+
+#[cfg(all(feature = "conversion", feature = "pptx"))]
+#[test]
+fn powerpoint_4_conversion_to_pptx_carries_the_slide_text() {
+    for file in owners(POWERPOINT_4_MACINTOSH) {
+        let converted = file.convert_to(litchi_core::FileFormat::Pptx).unwrap();
+        let pptx = litchi_ops::open_bytes(converted.output).unwrap();
+        let slides = pptx.presentation().unwrap().slides().unwrap();
+        assert_eq!(slides.len(), 16);
+        assert!(slides[15].text().unwrap().contains("Conclusions"));
+    }
+}
+
+#[test]
+fn a_truncated_powerpoint_4_stream_is_a_corrupt_powerpoint_4_presentation() {
     for extra in [None, Some("Current User")] {
         let mut writer = litchi_cfb::OleWriter::new();
         writer
@@ -229,7 +351,7 @@ fn a_powerpoint_4_presentation_is_named_whatever_streams_accompany_it() {
             litchi_ops::open(&path),
         ] {
             let error = result.unwrap_err();
-            assert_eq!(error.code(), Code::UnsupportedFormat, "{extra:?}: {error}");
+            assert_eq!(error.code(), Code::CorruptFile, "{extra:?}: {error}");
             let mut chain = error.to_string();
             let mut cause = std::error::Error::source(&error);
             while let Some(current) = cause {

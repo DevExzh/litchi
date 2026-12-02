@@ -58,7 +58,8 @@ fn detect_ole2(bytes: &[u8]) -> Option<Detection> {
     }
     if file.exists(&["WordDocument"]) {
         Some(Detection::Format(FileFormat::Doc))
-    } else if file.exists(&["PowerPoint Document"]) {
+    } else if file.exists(&["PowerPoint Document"]) || file.exists(&["PP40"]) {
+        // A `PP40` stream holds a PowerPoint 4.0 presentation.
         Some(Detection::Format(FileFormat::Ppt))
     } else if file.exists(&["Workbook"]) || file.exists(&["Book"]) {
         Some(Detection::Format(FileFormat::Xls))
