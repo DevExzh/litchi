@@ -559,6 +559,19 @@ pub(crate) fn validate_pivot_cache_links(
             validate_axis_fields(table, &table.row_fields, PivotAxis::Row)?;
             validate_axis_fields(table, &table.column_fields, PivotAxis::Column)?;
             for (index, field) in table.fields.iter().enumerate() {
+                // [MS-XLS] 2.4.309: a field with the data bit set has an
+                // SXDI record that names it.
+                if field.axis.is_data()
+                    && !table
+                        .data_items
+                        .iter()
+                        .any(|item| usize::from(item.source_field_index) == index)
+                {
+                    return Err(cache_invalid(
+                        SXVD_TYPE,
+                        "data-axis pivot field has no SXDI data item",
+                    ));
+                }
                 let cache_field = &cache.fields()[index];
                 let visible_items = cache_field
                     .grouping()
@@ -597,7 +610,7 @@ pub(crate) fn validate_pivot_cache_links(
                     .ok_or_else(|| {
                         cache_invalid(SXPI_TYPE, "SXPI field ordinal is out of range")
                     })?;
-                if field.axis != PivotAxis::Page
+                if field.axis.placement() != PivotAxis::Page
                     || !matches!(page.selection(), PivotPageSelection::All)
                         && usize::from(page.item_index) >= field.items.len()
                 {
@@ -646,7 +659,7 @@ fn validate_axis_fields(
                 let field = table.fields.get(usize::from(index)).ok_or_else(|| {
                     cache_invalid(SXIVD_TYPE, "SXIVD field ordinal is out of range")
                 })?;
-                if field.axis != axis {
+                if field.axis.placement() != axis {
                     return Err(cache_invalid(
                         SXIVD_TYPE,
                         "SXIVD field ordinal references the wrong axis",

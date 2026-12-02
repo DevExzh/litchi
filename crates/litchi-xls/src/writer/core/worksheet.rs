@@ -819,7 +819,8 @@ pub(super) struct WritablePivotTable {
 /// A pivot field definition for the writer.
 #[derive(Debug, Clone)]
 pub(super) struct WritablePivotField {
-    /// Axis: 0=none, 1=row, 2=col, 4=page, 8=data.
+    /// Axis bits ([MS-XLS] 2.5.254 SXAxis): 0=none, 1=row, 2=col, 4=page,
+    /// 8=data; the data bit may combine with one of row, col or page.
     pub axis: u16,
     pub subtotal_count: u16,
     pub subtotal_flags: u16,
