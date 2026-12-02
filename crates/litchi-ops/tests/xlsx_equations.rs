@@ -113,7 +113,7 @@ fn equations_are_added_at_a_cell_and_round_trip() {
     let read = reopen(&added.file);
     assert_eq!(
         compact(prop(&read, "/Sheet1/equation[1]", "latex")).as_deref(),
-        Some(r"\int_0^1x\,dx")
+        Some(r"\int_{0}^{1}x\,dx")
     );
     assert_eq!(
         prop(&read, "/Sheet1/equation[1]", "anchor").as_deref(),

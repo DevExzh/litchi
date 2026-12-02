@@ -236,7 +236,7 @@ fn tabs_shapes_equations_and_columns_read() {
     let flat = open("libreoffice-core/sw/qa/extras/uiwriter/data/text-with-formula.fodt");
     assert_eq!(
         prop(&flat, "/body/equation[1]", "latex").as_deref(),
-        cfg!(feature = "equation").then_some(r"{{{\mathrm{e}}^{i\pi}+ 1}= 0}")
+        cfg!(feature = "equation").then_some(r"{{\mathrm{e}^{i\pi}+ 1}= 0}")
     );
     assert_eq!(text(&flat, "/body/equation[1]"), "{func e}^{i %pi} + 1 = 0");
 }

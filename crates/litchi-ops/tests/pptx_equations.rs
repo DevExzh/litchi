@@ -98,7 +98,7 @@ fn equations_are_added_to_a_slide_as_text_boxes() {
         let read = reopen(&added.file);
         assert_eq!(
             compact(prop(&read, "/slide[1]/equation[1]", "latex")).as_deref(),
-            Some(r"\int_0^1x\,dx")
+            Some(r"\int_{0}^{1}x\,dx")
         );
         let written = omml(&read, 1, 1);
         assert!(written.starts_with("<m:oMathPara "), "{written}");

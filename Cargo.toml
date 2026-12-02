@@ -152,7 +152,7 @@ litchi-xldm         = { version = "0.0.1", path = "crates/litchi-xldm" }
 litchi-xls          = { version = "0.0.1", path = "crates/litchi-xls" }
 litchi-xlsb         = { version = "0.0.1", path = "crates/litchi-xlsb" }
 litchi-xlsx         = { version = "0.0.1", path = "crates/litchi-xlsx" }
-mathema       = { git = "https://github.com/DevExzh/mathema", rev = "68ff6c5b44e6b65389442b6fc406f11c2e97b3ab", version = "0.1.0", default-features = false }
+mathema       = { git = "https://github.com/DevExzh/mathema", rev = "f09e675462b01ae500d6b45c7f1c2e64bf6bbdff", version = "0.1.0", default-features = false }
 md-5          = { version = "0.11.0", features = ["zeroize"] }
 memchr        = "2.8.3"
 num-complex   = "0.4.6"
