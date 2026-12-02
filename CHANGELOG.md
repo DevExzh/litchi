@@ -105,6 +105,13 @@ The format is based on [Keep a Changelog], and this project adheres to
   reads and edits are refused with `unsupported_capability`, and an unedited
   save writes the exact source), and conversion to PPTX carries each
   slide's text, positions and notes with typed findings for the rest.
+- `litchi_ppt::powerpoint40` reads PowerPoint 4.0 presentations (the `PP40`
+  stream, Windows and Macintosh) through `powerpoint95::Presentation`, now
+  with `is_powerpoint40`, `from_bytes_if_powerpoint40` and
+  `from_ole_file_if_powerpoint40`; `Version::is_powerpoint40` tells the
+  releases apart and `Version::name` returns `"PowerPoint 4.0"`, and undecodable pages record
+  `PowerPoint40Defect` (`Defect::PowerPoint40`). `File` opens them read-only
+  like PowerPoint 95 presentations and converts them to PPTX.
 - `litchi_doc::Error::UnsupportedStructure` with `litchi_doc::UnsupportedStructure`
   reports a well-formed DOC structure the source-backed editor does not carry
   through an edit.
@@ -197,6 +204,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- `litchi::open` opens a PowerPoint 4.0 presentation read-only instead of
+  refusing it as `unsupported_format`; a `PP40` stream that does not frame is
+  `corrupt_file`. `litchi_ppt::Package` still refuses it as
+  `Error::UnsupportedVersion`.
 - DOC: paragraph properties and table membership follow the paragraph
   mark (see Fixed), so in fast-saved documents tables can regroup: rows move
   into or out of a table and adjacent tables can merge or split. The
