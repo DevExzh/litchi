@@ -32,6 +32,22 @@ pub struct Section {
     pub page_grid: PageGrid,
     /// Orientation and sequencing of glyphs and lines in this section.
     pub text_flow: TextFlow,
+    /// The section's outline numbering (`sprmSOlstAnm`), which Word 6.0/95
+    /// writes and a Word 97 document may still store. Only the list labels
+    /// of a Word 6.0/95 document use it.
+    pub outline_numbering: Option<OutlineNumbering>,
+}
+
+/// The outline (heading) numbering a Word 6.0/95 section gives its
+/// paragraphs of autonumbering levels 1 through 9 (`OLST`,
+/// `sprmSOlstAnm`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct OutlineNumbering {
+    /// The number format, start value and text of each of the nine levels.
+    pub levels: [crate::parts::pap::LegacyAutoNumbering; 9],
+    /// Whether the outline numbering restarts at the section (`fRestartHdr`).
+    pub restart_each_section: bool,
 }
 
 /// The kind of break that terminates a section.

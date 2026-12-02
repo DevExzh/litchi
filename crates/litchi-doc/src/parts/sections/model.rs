@@ -9,9 +9,9 @@ use crate::section::borders::{self, Borders};
 use crate::section::columns::{Column, Layout};
 use crate::section::{
     Behavior, BreakKind, ChapterNumberSeparator, FootnotePosition, LineNumberRestart,
-    LineNumbering, Margins, NoteNumberRestart, NoteSettings, PageGrid, PageGridMode, PageLayout,
-    PageNumbering, PageOrientation, PaperSettings, Protection, Section, TextFlow,
-    VerticalJustification, VerticalMargin,
+    LineNumbering, Margins, NoteNumberRestart, NoteSettings, OutlineNumbering, PageGrid,
+    PageGridMode, PageLayout, PageNumbering, PageOrientation, PaperSettings, Protection, Section,
+    TextFlow, VerticalJustification, VerticalMargin,
 };
 use crate::sprm::Sprm;
 
@@ -68,6 +68,9 @@ pub(super) struct Properties {
     page_borders: Borders,
     page_grid: PageGrid,
     text_flow: TextFlow,
+    /// The `sprmSOlstAnm` operand and the text the Word 6.0/95 reader
+    /// carries beyond it.
+    outline_numbering: Option<(Vec<u8>, Vec<u16>)>,
 }
 
 impl Default for Properties {
@@ -103,6 +106,7 @@ impl Default for Properties {
             page_borders: Borders::default(),
             page_grid: PageGrid::default(),
             text_flow: TextFlow::default(),
+            outline_numbering: None,
         }
     }
 }
@@ -116,6 +120,19 @@ impl Properties {
     /// recorded as a [`SectionDefect`] against the SPRM opcode.
     pub(super) fn apply(&mut self, sprm: &Sprm, tolerance: &mut ToleranceReport) -> Result<()> {
         match sprm.opcode {
+            // sprmSOlstAnm: the outline numbering Word 6.0/95 sections carry.
+            // Word 97 and later ignore it; an operand that is not a whole
+            // `OLST` is ignored too.
+            0xD202 => self.outline_numbering = Some((sprm.operand_bytes().to_vec(), Vec::new())),
+            crate::sprm_operations::SPRM_S_WORD6_OLST_TEXT => {
+                if let Some((_, text)) = &mut self.outline_numbering {
+                    text.extend(
+                        sprm.operand_bytes()
+                            .chunks_exact(2)
+                            .map(|pair| u16::from_le_bytes([pair[0], pair[1]])),
+                    );
+                }
+            },
             0x3000 => {
                 self.page_numbering.chapter_separator = match byte_operand(sprm, "sprmScnsPgn")? {
                     0 => ChapterNumberSeparator::Hyphen,
@@ -488,8 +505,41 @@ impl Properties {
             page_borders: self.page_borders,
             page_grid: self.page_grid,
             text_flow: self.text_flow,
+            outline_numbering: self
+                .outline_numbering
+                .as_ref()
+                .and_then(|(operand, more)| outline_numbering(operand, more)),
         })
     }
+}
+
+/// A 212-byte `OLST`: nine 16-byte `ANLV`s, `fRestartHdr`, three spare
+/// bytes and 32 UTF-16 characters of text, each level's text following the
+/// text of the levels before it; `more` continues the text (a Word 6.0/95
+/// `OLST` holds 64 characters).
+fn outline_numbering(operand: &[u8], more: &[u16]) -> Option<OutlineNumbering> {
+    if operand.len() != 212 {
+        return None;
+    }
+    let text: Vec<u16> = operand[148..]
+        .chunks_exact(2)
+        .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+        .chain(more.iter().copied())
+        .collect();
+    let mut offset = 0usize;
+    let mut levels = Vec::with_capacity(9);
+    for anlv in operand[..144].chunks_exact(16) {
+        let length = usize::from(anlv[1]) + usize::from(anlv[2]);
+        let level_text = text.get(offset..).unwrap_or_default();
+        levels.push(crate::parts::pap::LegacyAutoNumbering::from_outline_level(
+            anlv, level_text,
+        )?);
+        offset += length;
+    }
+    Some(OutlineNumbering {
+        levels: levels.try_into().ok()?,
+        restart_each_section: operand[144] != 0,
+    })
 }
 
 pub(super) fn parse_revision(

@@ -150,9 +150,14 @@ impl std::fmt::Display for Version {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Omission {
-    /// Paragraph auto-numbering (`ANLD`, `sprmPAnld`) and section outline
-    /// numbering (`OLST`, `sprmSOlstAnm`). The paragraphs keep their text and
-    /// formatting but carry no list membership or generated number.
+    /// Paragraph auto-numbering (`ANLD`, `sprmPAnld`, `sprmPNLvlAnm`) and
+    /// section outline numbering (`OLST`, `sprmSOlstAnm`). The paragraphs
+    /// keep their text and formatting but have no place in the Word 97 list
+    /// model (list tables and `iLfo`), so a conversion does not carry their
+    /// numbering. In a Word 6.0/95 document the numbering itself is read:
+    /// see [`crate::parts::pap::ParagraphProperties::legacy_numbering`] and
+    /// [`crate::section::Section::outline_numbering`]; the list labels it
+    /// shows come from [`crate::Document::list_label_resolver`].
     AutoNumbering,
     /// Drawing-layer objects (`PlcfdoaMom`/`PlcfdoaHdr`): lines, shapes and
     /// the frames of text boxes. A text box's text stays in its story.
@@ -277,6 +282,16 @@ pub enum Defect {
     /// A section, note or field table whose character positions or entries
     /// are inconsistent. The table reads as absent.
     Table,
+    /// An auto-numbering property (`sprmPAnld`, `sprmPNLvlAnm` or
+    /// `sprmSOlstAnm`) that LibreOffice's Word 6 reader reads past: a
+    /// descriptor shorter than an `ANLD` or `OLST`, or a level above 12, is
+    /// dropped; an undefined number format reads as decimal; a color index
+    /// above 16 as automatic color; an indent or spacing beyond 22 inches
+    /// is clamped; a flag byte other than 0 or 1 reads as true; text longer
+    /// than the descriptor holds is dropped. The context is the property
+    /// group's offset, or the Word 6 opcode for a repaired field, recorded
+    /// once per opcode.
+    AutoNumbering,
 }
 
 impl Defect {
@@ -308,6 +323,9 @@ impl Defect {
             },
             Self::HeaderStory => "reconciled the header stories with the section flags",
             Self::Table => "read an inconsistent table as absent",
+            Self::AutoNumbering => {
+                "read the auto-numbering property the way Word 6 readers read past it"
+            },
         }
     }
 }

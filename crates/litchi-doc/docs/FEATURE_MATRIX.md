@@ -63,7 +63,7 @@
 | Character, paragraph, table, section, and picture SPRM families | ✅ | ✅ | ✅ |
 | Stylesheet, list templates, list overrides, names, and numbering | ✅ | ✅ | ✅ |
 | List label computation (Word 97 and later lists) | 🟡 | 🟡 | N/A |
-| List label computation (Word 6.0/95 autonumbering) | ❌ | ❌ | N/A |
+| List label computation (Word 6.0/95 autonumbering) | 🟡 | 🟡 | N/A |
 | Section layout, columns, borders, page/line numbering, and note placement | ✅ | ✅ | ✅ |
 | PLRSID, saved-by, associated strings, proofing, grammar, and spelling PLCs | ✅ | ✅ | ✅ |
 | Auto-summary (Asumyi and PlcfAsumy) | ✅ | ✅ | ✅ |

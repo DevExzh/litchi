@@ -10,6 +10,10 @@
 
 use super::lower::Report;
 use super::{Defect, Omission};
+use crate::sprm_operations::{
+    SPRM_P_ANLD, SPRM_P_WORD6_NUMBER_LEVEL, SPRM_P_WORD6_STYLE_ANLD,
+    SPRM_P_WORD6_STYLE_NUMBER_LEVEL, SPRM_S_WORD6_OLST_TEXT,
+};
 
 /// How a Word 6 opcode's operand is framed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,8 +67,14 @@ enum Lowering {
     /// Read by the lowering itself and not emitted (character set, header
     /// flags, ruler and customization markers).
     Consumed,
-    /// Part of a feature the document model does not carry.
-    Omitted(Omission),
+    /// `sprmPAnld`, an autonumbering descriptor (`ANLD`) widened to the
+    /// Word 97 layout.
+    Anld,
+    /// `sprmPNLvlAnm`, the autonumbering level.
+    NumberLevel,
+    /// `sprmSOlstAnm`, a section's outline numbering (`OLST`) in the Word 97
+    /// layout.
+    OutlineNumbering,
     /// A property with no Word 97 counterpart in the document model.
     Unmapped,
 }
@@ -73,9 +83,9 @@ enum Lowering {
 /// does not define it.
 const fn opcode(op: u8) -> Option<(Operand, Lowering)> {
     use Lowering::{
-        Border, CellBorders, Consumed, Font, FontSize, FrameHeight, LegacyBorder, Omitted, Picture,
-        Plain, Same, SameVariable, Style, Symbol, TabChanges, TableBorders, TableDefinition,
-        Unmapped,
+        Anld, Border, CellBorders, Consumed, Font, FontSize, FrameHeight, LegacyBorder,
+        NumberLevel, OutlineNumbering, Picture, Plain, Same, SameVariable, Style, Symbol,
+        TabChanges, TableBorders, TableDefinition, Unmapped,
     };
     use Operand::{Fixed, Tabs, Variable, Wide};
     let one = Fixed(1);
@@ -92,8 +102,8 @@ const fn opcode(op: u8) -> Option<(Operand, Lowering)> {
         9 => (one, Same(0x2407)),
         10 => (one, Same(0x2408)),
         11 => (one, Same(0x2409)),
-        12 => (Variable, Omitted(Omission::AutoNumbering)),
-        13 => (one, Omitted(Omission::AutoNumbering)),
+        12 => (Variable, Anld),
+        13 => (one, NumberLevel),
         14 => (one, Same(0x240C)),
         15 => (Variable, TabChanges),
         16 => (two, Same(0x840E)),
@@ -178,7 +188,7 @@ const fn opcode(op: u8) -> Option<(Operand, Lowering)> {
         121..=124 => (two, Unmapped),
         131 => (one, Same(0x3000)),
         132 => (one, Same(0x3001)),
-        133 => (Variable, Omitted(Omission::AutoNumbering)),
+        133 => (Variable, OutlineNumbering),
         136 => (Fixed(3), Same(0xF203)),
         137 => (Fixed(3), Same(0xF204)),
         138 => (one, Same(0x3005)),
@@ -484,6 +494,21 @@ pub(super) trait Targets {
     fn style(&self, istd: u16) -> u16;
     /// What the picture location Word 6 `fcPic` lowers to.
     fn picture(&mut self, fc_pic: u32) -> PictureLocation;
+    /// The UTF-16 form of the 8-bit autonumbering text `bytes` shown in
+    /// font `font`: a Symbol font's characters become `U+F000` plus the
+    /// byte, every other font's decode in the table character set, as
+    /// LibreOffice's Word 6 reader decodes them.
+    fn numbering_text(&self, font: u16, bytes: &[u8]) -> Vec<u16>;
+}
+
+/// Where a property group the lowering reads belongs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Context {
+    /// A paragraph, a piece or a section.
+    Text,
+    /// A style definition: the autonumbering SPRMs keep the style's own
+    /// level and descriptor apart from the paragraph's.
+    Style,
 }
 
 /// What a Word 6 picture location lowers to.
@@ -509,6 +534,17 @@ pub(super) fn lower(
     targets: &mut impl Targets,
     location: u32,
     report: &mut Report,
+) -> Vec<u8> {
+    lower_in(sprms, targets, location, report, Context::Text)
+}
+
+/// [`lower`] for the property groups of `context`.
+pub(super) fn lower_in(
+    sprms: &[Owned],
+    targets: &mut impl Targets,
+    location: u32,
+    report: &mut Report,
+    context: Context,
 ) -> Vec<u8> {
     let object = CharacterHints::of(sprms).object;
     let mut out = Vec::with_capacity(sprms.len() * 4);
@@ -543,6 +579,14 @@ pub(super) fn lower(
         } else {
             sprm.operand.as_slice()
         };
+        if matches!(
+            lowering,
+            Lowering::Anld | Lowering::NumberLevel | Lowering::OutlineNumbering
+        ) {
+            // The numbering is read, but it gives the paragraphs no place in
+            // the Word 97 list model.
+            report.omit(Omission::AutoNumbering, location);
+        }
         match lowering {
             Lowering::Same(op) => {
                 put(&mut out, op, operand);
@@ -659,14 +703,190 @@ pub(super) fn lower(
                 out.extend_from_slice(&operand[..3]);
                 out.extend_from_slice(&brc);
             },
-            Lowering::Consumed => {},
-            Lowering::Omitted(omission) => {
-                report.omit(omission, location);
+            Lowering::Anld => match anld(operand, targets, report) {
+                Some(descriptor) => {
+                    let op = match context {
+                        Context::Text => SPRM_P_ANLD,
+                        Context::Style => SPRM_P_WORD6_STYLE_ANLD,
+                    };
+                    out.extend_from_slice(&op.to_le_bytes());
+                    out.push(u8::try_from(descriptor.len()).unwrap_or(u8::MAX));
+                    out.extend_from_slice(&descriptor);
+                },
+                None => report.record(Defect::AutoNumbering, location),
             },
+            Lowering::NumberLevel => match operand.first() {
+                Some(&level) if level <= 12 => {
+                    let op = match context {
+                        Context::Text => SPRM_P_WORD6_NUMBER_LEVEL,
+                        Context::Style => SPRM_P_WORD6_STYLE_NUMBER_LEVEL,
+                    };
+                    put(&mut out, op, &[level]);
+                },
+                _ => report.record(Defect::AutoNumbering, location),
+            },
+            Lowering::OutlineNumbering => match outline_numbering(operand, targets, report) {
+                Some((olst, rest)) => {
+                    out.extend_from_slice(&SPRM_S_OLST_ANM.to_le_bytes());
+                    out.push(u8::try_from(olst.len()).unwrap_or(u8::MAX));
+                    out.extend_from_slice(&olst);
+                    if !rest.is_empty() {
+                        out.extend_from_slice(&SPRM_S_WORD6_OLST_TEXT.to_le_bytes());
+                        out.push(u8::try_from(rest.len() * 2).unwrap_or(u8::MAX));
+                        for unit in rest {
+                            out.extend_from_slice(&unit.to_le_bytes());
+                        }
+                    }
+                },
+                None => report.record(Defect::AutoNumbering, location),
+            },
+            Lowering::Consumed => {},
             Lowering::Unmapped => report.record_once(Defect::UnmappedSprm, sprm.opcode),
         }
     }
     out
+}
+
+/// The Word 97 `sprmSOlstAnm` opcode.
+const SPRM_S_OLST_ANM: u16 = 0xD202;
+/// The size of an autonumbering level description (`ANLV`).
+const ANLV_SIZE: usize = 16;
+/// The size of a Word 6 `ANLD`: an `ANLV`, four flag bytes and 32 bytes of
+/// text.
+const WORD6_ANLD_SIZE: usize = ANLV_SIZE + 4 + 32;
+/// The size of a Word 6 `OLST`: nine `ANLV`s, four flag bytes and 64 bytes
+/// of text.
+const WORD6_OLST_SIZE: usize = 9 * ANLV_SIZE + 4 + 64;
+/// The characters of text a Word 97 `OLST` holds (`rgxch`).
+const WORD97_OLST_TEXT: usize = 32;
+/// The characters of text a Word 6 `OLST` holds (`rgch`).
+const WORD6_OLST_TEXT: usize = 64;
+/// The largest indent an `ANLV` may give, in twips.
+const MAX_ANLV_TWIPS: i16 = 31_680;
+
+/// Bring an `ANLV` within the ranges the Word 97 reader accepts, the way
+/// Word 6 readers read it: a color index above 16 is automatic color, and
+/// an indent or spacing beyond 22 inches is clamped. Returns whether
+/// anything changed.
+fn clamp_anlv(anlv: &mut [u8]) -> bool {
+    let mut changed = false;
+    if anlv[5] >> 3 > 16 {
+        anlv[5] &= 0x07;
+        changed = true;
+    }
+    let indent = i16::from_le_bytes([anlv[12], anlv[13]]);
+    let clamped = indent.clamp(-MAX_ANLV_TWIPS, MAX_ANLV_TWIPS);
+    if clamped != indent {
+        anlv[12..14].copy_from_slice(&clamped.to_le_bytes());
+        changed = true;
+    }
+    let space = u16::from_le_bytes([anlv[14], anlv[15]]);
+    if space > MAX_ANLV_TWIPS as u16 {
+        anlv[14..16].copy_from_slice(&(MAX_ANLV_TWIPS as u16).to_le_bytes());
+        changed = true;
+    }
+    if crate::parts::numbering::NumberFormat::try_from(anlv[0]).is_err() {
+        // An undefined number format reads as decimal, as LibreOffice's
+        // Word 6 reader shows it.
+        anlv[0] = 0;
+        changed = true;
+    }
+    changed
+}
+
+/// A Word 6 `sprmPAnld` operand as an 84-byte Word 97 `ANLD`: the `ANLV`
+/// within range, the three flag bytes read as Booleans (any nonzero value
+/// is true, as Word 6 readers test them), the spare byte cleared and the
+/// 8-bit text widened to UTF-16. Text longer than the 32 characters an
+/// `ANLD` holds is dropped, as LibreOffice drops it. `None` when the
+/// operand is shorter than an `ANLD`.
+fn anld(operand: &[u8], targets: &impl Targets, report: &mut Report) -> Option<Vec<u8>> {
+    let stored = operand.get(..WORD6_ANLD_SIZE)?;
+    let mut descriptor = stored[..ANLV_SIZE + 4].to_vec();
+    let mut changed = clamp_anlv(&mut descriptor[..ANLV_SIZE]);
+    for flag in &mut descriptor[ANLV_SIZE..ANLV_SIZE + 3] {
+        if *flag > 1 {
+            *flag = 1;
+            changed = true;
+        }
+    }
+    if descriptor[ANLV_SIZE + 3] != 0 {
+        descriptor[ANLV_SIZE + 3] = 0;
+        changed = true;
+    }
+    let length = usize::from(descriptor[1]) + usize::from(descriptor[2]);
+    let text = if length > 32 {
+        descriptor[1] = 0;
+        descriptor[2] = 0;
+        changed = true;
+        Vec::new()
+    } else {
+        let font = u16::from_le_bytes([descriptor[6], descriptor[7]]);
+        targets.numbering_text(font, &stored[ANLV_SIZE + 4..ANLV_SIZE + 4 + length])
+    };
+    for index in 0..32 {
+        let unit = text.get(index).copied().unwrap_or(0);
+        descriptor.extend_from_slice(&unit.to_le_bytes());
+    }
+    if changed {
+        report.record_once(Defect::AutoNumbering, 12);
+    }
+    Some(descriptor)
+}
+
+/// A Word 6 `sprmSOlstAnm` operand as a 212-byte Word 97 `OLST` and the
+/// text that does not fit it: each `ANLV` within range, `fRestartHdr` read
+/// as a Boolean and the 8-bit text widened to UTF-16. A Word 97 `OLST`
+/// holds 32 characters; a Word 6 one up to 64, whose rest is returned for
+/// [`SPRM_S_WORD6_OLST_TEXT`]. A level whose text lies outside the `OLST`
+/// keeps its number without text. `None` when the operand is shorter than
+/// an `OLST`.
+fn outline_numbering(
+    operand: &[u8],
+    targets: &impl Targets,
+    report: &mut Report,
+) -> Option<(Vec<u8>, Vec<u16>)> {
+    let stored = operand.get(..WORD6_OLST_SIZE)?;
+    let text_start = 9 * ANLV_SIZE + 4;
+    let mut olst = stored[..text_start].to_vec();
+    let mut changed = false;
+    let mut units = Vec::with_capacity(WORD6_OLST_TEXT);
+    let mut offset = 0usize;
+    for level in 0..9 {
+        let anlv = &mut olst[level * ANLV_SIZE..(level + 1) * ANLV_SIZE];
+        changed |= clamp_anlv(anlv);
+        let length = usize::from(anlv[1]) + usize::from(anlv[2]);
+        let font = u16::from_le_bytes([anlv[6], anlv[7]]);
+        let text = stored
+            .get(text_start + offset..text_start + offset + length)
+            .map(|bytes| targets.numbering_text(font, bytes));
+        offset += length;
+        match text {
+            Some(text) => units.extend(text),
+            None => {
+                if length > 0 {
+                    anlv[1] = 0;
+                    anlv[2] = 0;
+                    changed = true;
+                }
+            },
+        }
+    }
+    let restart = &mut olst[9 * ANLV_SIZE];
+    if *restart > 1 {
+        *restart = 1;
+        changed = true;
+    }
+    olst[9 * ANLV_SIZE + 1..text_start].fill(0);
+    for index in 0..WORD97_OLST_TEXT {
+        let unit = units.get(index).copied().unwrap_or(0);
+        olst.extend_from_slice(&unit.to_le_bytes());
+    }
+    if changed {
+        report.record_once(Defect::AutoNumbering, 133);
+    }
+    let rest = units.get(WORD97_OLST_TEXT..).unwrap_or_default().to_vec();
+    Some((olst, rest))
 }
 
 fn put(out: &mut Vec<u8>, op: u16, operand: &[u8]) {

@@ -375,6 +375,7 @@ struct Lowering<'s> {
     table: Vec<u8>,
     /// The formatting runs, when they were read from another layout.
     runs: Option<FormattingRuns>,
+    numbering_text: NumberingText,
 }
 
 /// The pictures lowered so far, by Word 6 location and by source range.
@@ -403,8 +404,27 @@ impl Pictures {
     }
 }
 
+/// How the 8-bit autonumbering text of a font decodes.
+#[derive(Debug)]
+struct NumberingText {
+    /// The table character set's byte-to-UTF-16 table.
+    table: [u16; 256],
+    /// Whether each font of the font table is a Symbol font.
+    symbol: Vec<bool>,
+}
+
+impl Default for NumberingText {
+    fn default() -> Self {
+        Self {
+            table: std::array::from_fn(|byte| byte as u16),
+            symbol: Vec::new(),
+        }
+    }
+}
+
 /// The lowering's mapping of style indexes and pictures.
 struct Mapping<'a> {
+    numbering_text: &'a NumberingText,
     source: &'a [u8],
     styles: &'a Stylesheet,
     data: &'a mut Option<Vec<u8>>,
@@ -429,6 +449,25 @@ fn lowered_data<'d>(
 impl Targets for Mapping<'_> {
     fn style(&self, istd: u16) -> u16 {
         self.styles.slot(istd)
+    }
+
+    fn numbering_text(&self, font: u16, bytes: &[u8]) -> Vec<u16> {
+        let symbol = self
+            .numbering_text
+            .symbol
+            .get(usize::from(font))
+            .copied()
+            .unwrap_or(false);
+        bytes
+            .iter()
+            .map(|&byte| {
+                if symbol {
+                    0xF000 | u16::from(byte)
+                } else {
+                    self.numbering_text.table[usize::from(byte)]
+                }
+            })
+            .collect()
     }
 
     fn picture(&mut self, fc_pic: u32) -> PictureLocation {
@@ -556,6 +595,7 @@ impl<'s> Lowering<'s> {
             pointers: [(0, 0); WORD97_PAIRS],
             table: Vec::new(),
             runs,
+            numbering_text: NumberingText::default(),
         }
     }
 
@@ -570,6 +610,7 @@ impl<'s> Lowering<'s> {
     fn mapping(&mut self) -> (Mapping<'_>, &mut Report, &mut Decoder) {
         (
             Mapping {
+                numbering_text: &self.numbering_text,
                 source: self.source,
                 styles: &self.styles,
                 data: &mut self.data,
@@ -659,6 +700,14 @@ impl<'s> Lowering<'s> {
         self.budget.check()?;
 
         let fonts = self.lower_fonts();
+        let table_charset = self.table_charset();
+        self.numbering_text = NumberingText {
+            table: *self.decoder.table(table_charset),
+            symbol: fonts
+                .iter()
+                .map(|charset| *charset == Some(Charset::Symbol))
+                .collect(),
+        };
         let image_len = self
             .source
             .len()

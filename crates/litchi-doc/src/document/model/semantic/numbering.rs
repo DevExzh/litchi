@@ -87,6 +87,9 @@ impl Document {
             .into_iter()
             .map(|(_, start, end)| (start, end))
             .collect();
+        if self.0.word_version.is_some() {
+            return ListLabelResolver::legacy(stories, self.sections());
+        }
         ListLabelResolver::new(self.0.list_tables.as_ref(), stories)
     }
 }

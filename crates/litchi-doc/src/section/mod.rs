@@ -12,7 +12,7 @@ mod model;
 
 pub use model::{
     Behavior, BreakKind, ChapterNumberSeparator, FootnotePosition, LineNumberRestart,
-    LineNumbering, Margins, NoteNumberRestart, NoteSettings, PageGrid, PageGridMode, PageLayout,
-    PageNumbering, PageOrientation, PaperSettings, Protection, Section, TextFlow,
-    VerticalJustification, VerticalMargin,
+    LineNumbering, Margins, NoteNumberRestart, NoteSettings, OutlineNumbering, PageGrid,
+    PageGridMode, PageLayout, PageNumbering, PageOrientation, PaperSettings, Protection, Section,
+    TextFlow, VerticalJustification, VerticalMargin,
 };

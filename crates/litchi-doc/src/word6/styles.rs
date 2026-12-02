@@ -493,7 +493,13 @@ fn lower_group(
     report: &mut Report,
 ) -> Vec<u8> {
     let sprms = sprm::collect(grpprl, style.location, report);
-    sprm::lower(&sprms, targets, style.location, report)
+    sprm::lower_in(
+        &sprms,
+        targets,
+        style.location,
+        report,
+        sprm::Context::Style,
+    )
 }
 
 /// Keep the Word 97 SPRMs of `grpprl` that `allowed` accepts in a style,
