@@ -237,7 +237,28 @@ fn suggestion(error: &Error) -> Option<Cow<'_, str>> {
                 name.to_ascii_uppercase(),
             )))
         },
+        Some(Remedy::RaiseLimit) => match limit_flag(error) {
+            Some(flag) => Some(Cow::Owned(format!("raise {flag} if the input is trusted"))),
+            None => error.suggestion().map(Cow::Borrowed),
+        },
         _ => error.suggestion().map(Cow::Borrowed),
+    }
+}
+
+/// The global option that raises the bound a [`Remedy::RaiseLimit`] error
+/// names, when the command line has one.
+fn limit_flag(error: &Error) -> Option<&'static str> {
+    use litchi_ops::error::LimitOption;
+    use litchi_xls::ExternalLinkLimitKind;
+    match error.limit_option()? {
+        LimitOption::XlsExternalLink(ExternalLinkLimitKind::ExternalSheets) => {
+            Some("--xls-max-external-sheets")
+        },
+        LimitOption::XlsExternalLink(ExternalLinkLimitKind::CachedCells) => {
+            Some("--xls-max-cached-cells")
+        },
+        LimitOption::XlsxXmlAttributes => Some("--xml-attribute-limit"),
+        _ => None,
     }
 }
 

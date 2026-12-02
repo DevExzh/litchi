@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use clap::{Args, ValueEnum};
 use litchi_ops::merge::{Data, Missing, Options, Summary};
 use litchi_ops::transaction::SemanticLimits;
-use litchi_ops::{Code, Error, Overwrite, Result, SaveOptions, SaveTo};
+use litchi_ops::{Code, Error, Overwrite, Result, SaveTo};
 use serde_json::{Value as Json, json};
 
 use crate::{exit, render};
@@ -178,14 +178,15 @@ pub(crate) fn merge(args: &Merge, json: bool, out: &mut impl Write) -> Result<u8
         )
         .with_suggestion("pass --force to replace it"));
     }
-    let template = litchi_ops::open(&args.template)?;
+    let template = crate::limits::open(&args.template)?;
     let edit_options = litchi_ops::EditOptions::new().semantic_limits(limits);
     let mut results = Vec::with_capacity(data.len());
     for (record, path) in data.records().iter().zip(&paths) {
         let commit = template.merge_with_options(record, &options, edit_options)?;
-        let saved = commit
-            .file()
-            .save_with(SaveTo::Path(path), &SaveOptions::new().overwrite(overwrite))?;
+        let saved = commit.file().save_with(
+            SaveTo::Path(path),
+            &crate::limits::save_options().overwrite(overwrite),
+        )?;
         results.push((saved.path, commit.into_value()));
     }
     if json {

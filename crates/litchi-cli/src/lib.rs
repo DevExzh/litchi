@@ -104,6 +104,7 @@ mod cli;
 mod exit;
 mod formats;
 mod import_eval;
+mod limits;
 mod merge;
 mod raw;
 mod refresh;
@@ -140,6 +141,10 @@ pub fn main() -> ExitCode {
         },
     };
     let json = cli.json();
+    if let Err(error) = cli.install_limits() {
+        render::error(&error, json);
+        return ExitCode::from(exit::of(error.code()));
+    }
     let mut stdout = std::io::stdout().lock();
     let status = match run::run(cli, &mut stdout) {
         Ok(status) => status,

@@ -62,6 +62,10 @@ const _: () = assert!(DEFAULT_MAX_NODES == 100_000);
 ///
 /// Args:
 ///     path: Path to the file (str or os.PathLike)
+///     xls_max_external_sheets: The most sheet names one workbook an .xls
+///         file links to may declare (default 256, at most 65,535)
+///     xls_max_cached_cells: The most cached cell values of the workbooks
+///         an .xls file links to (default 65,536, at most 16,777,216)
 ///
 /// Returns:
 ///     A File
@@ -72,10 +76,48 @@ const _: () = assert!(DEFAULT_MAX_NODES == 100_000);
 ///         (an Apple iWork package directory opens as its single-file form,
 ///         and save() writes it back as a directory)
 ///     CorruptFileError: (a ValueError) If the file is malformed
+///     LitchiError: If the file exceeds a limit ("limit_exceeded")
+///     PropertyError: (a ValueError) If a limit is zero or above its
+///         maximum
 #[pyfunction]
-fn open(py: Python<'_>, path: PathBuf) -> PyResult<File> {
-    let file = py.detach(|| litchi::open(&path).map_err(|error| Failure::read(&error)))?;
+#[pyo3(signature = (path, *, xls_max_external_sheets = None, xls_max_cached_cells = None))]
+fn open(
+    py: Python<'_>,
+    path: PathBuf,
+    #[pyo3(from_py_with = ints::xls_max_external_sheets)] xls_max_external_sheets: Option<usize>,
+    #[pyo3(from_py_with = ints::xls_max_cached_cells)] xls_max_cached_cells: Option<usize>,
+) -> PyResult<File> {
+    let options = open_options(xls_max_external_sheets, xls_max_cached_cells)?;
+    let file = py.detach(|| {
+        litchi::open_with(&path, &options).map_err(|error| Failure::read(&error))
+    })?;
     Ok(File::new(file))
+}
+
+/// The unified open options of the `open` and `open_bytes` keywords.
+fn open_options(
+    xls_max_external_sheets: Option<usize>,
+    xls_max_cached_cells: Option<usize>,
+) -> PyResult<litchi::OpenOptions> {
+    use litchi::xls::ExternalLinkLimits;
+    let mut limits = ExternalLinkLimits::new();
+    let invalid = |name: &str, maximum: usize| {
+        Failure::argument(format!("{name} must be between 1 and {maximum}"))
+    };
+    if let Some(value) = xls_max_external_sheets {
+        limits = limits.with_max_external_sheets(value).map_err(|_| {
+            invalid(
+                "xls_max_external_sheets",
+                ExternalLinkLimits::MAX_EXTERNAL_SHEETS,
+            )
+        })?;
+    }
+    if let Some(value) = xls_max_cached_cells {
+        limits = limits.with_max_cached_cells(value).map_err(|_| {
+            invalid("xls_max_cached_cells", ExternalLinkLimits::MAX_CACHED_CELLS)
+        })?;
+    }
+    Ok(litchi::OpenOptions::new().xls_external_link_limits(limits))
 }
 
 /// Open an in-memory file through the unified API.
@@ -85,6 +127,8 @@ fn open(py: Python<'_>, path: PathBuf) -> PyResult<File> {
 ///
 /// Args:
 ///     data: The file's content, as bytes
+///     xls_max_external_sheets: As for ``open``
+///     xls_max_cached_cells: As for ``open``
 ///
 /// Returns:
 ///     A File
@@ -93,9 +137,21 @@ fn open(py: Python<'_>, path: PathBuf) -> PyResult<File> {
 ///     UnsupportedError: (a ValueError) If the bytes are not an Office
 ///         file, or are in a format File does not hold
 ///     CorruptFileError: (a ValueError) If the file is malformed
+///     LitchiError: If the file exceeds a limit ("limit_exceeded")
+///     PropertyError: (a ValueError) If a limit is zero or above its
+///         maximum
 #[pyfunction]
-fn open_bytes(py: Python<'_>, data: &[u8]) -> PyResult<File> {
-    let file = py.detach(|| litchi::open_bytes(data).map_err(|error| Failure::read(&error)))?;
+#[pyo3(signature = (data, *, xls_max_external_sheets = None, xls_max_cached_cells = None))]
+fn open_bytes(
+    py: Python<'_>,
+    data: &[u8],
+    #[pyo3(from_py_with = ints::xls_max_external_sheets)] xls_max_external_sheets: Option<usize>,
+    #[pyo3(from_py_with = ints::xls_max_cached_cells)] xls_max_cached_cells: Option<usize>,
+) -> PyResult<File> {
+    let options = open_options(xls_max_external_sheets, xls_max_cached_cells)?;
+    let file = py.detach(|| {
+        litchi::open_bytes_with(data, &options).map_err(|error| Failure::read(&error))
+    })?;
     Ok(File::new(file))
 }
 

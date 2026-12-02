@@ -148,7 +148,7 @@ pub(crate) fn import(args: &Import, json: bool, out: &mut impl Write) -> Result<
         Some(cell) => format!("{}/{cell}", args.path.trim_end_matches('/')),
         None => args.path.clone(),
     };
-    let file = litchi_ops::open(&args.file)?;
+    let file = crate::limits::open(&args.file)?;
     let commit = file.import_with_options(
         target.as_str(),
         &data,
@@ -157,8 +157,21 @@ pub(crate) fn import(args: &Import, json: bool, out: &mut impl Write) -> Result<
     )?;
     let changed = commit.diagnostics().changed();
     let saved = match &args.output.out {
-        Some(path) => Some(commit.file().save_as(path)?.path),
-        None if changed => Some(commit.file().save()?.path),
+        Some(path) => Some(
+            commit
+                .file()
+                .save_with(
+                    litchi_ops::SaveTo::Path(Path::new(path)),
+                    &crate::limits::save_options(),
+                )?
+                .path,
+        ),
+        None if changed => Some(
+            commit
+                .file()
+                .save_with(litchi_ops::SaveTo::Origin, &crate::limits::save_options())?
+                .path,
+        ),
         None => None,
     };
     let summary = commit.into_value();
@@ -199,7 +212,7 @@ pub(crate) fn import(args: &Import, json: bool, out: &mut impl Write) -> Result<
 }
 
 pub(crate) fn evaluate(args: &Evaluate, json: bool, out: &mut impl Write) -> Result<u8> {
-    let file = litchi_ops::open(&args.file)?;
+    let file = crate::limits::open(&args.file)?;
     let options = CalcOptions::new().recalculate(args.recalculate);
     let evaluated = file.evaluate(args.path.as_str(), &options)?;
     let origin = match evaluated.origin() {
@@ -221,7 +234,7 @@ pub(crate) fn evaluate(args: &Evaluate, json: bool, out: &mut impl Write) -> Res
 }
 
 pub(crate) fn recalculate(args: &Recalculate, json: bool, out: &mut impl Write) -> Result<u8> {
-    let file = litchi_ops::open(&args.file)?;
+    let file = crate::limits::open(&args.file)?;
     let report = file.recalculate(&CalcOptions::new())?;
     let names = file.workbook()?.worksheet_names()?;
     let listed: Vec<Json> = report

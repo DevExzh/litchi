@@ -2238,3 +2238,72 @@ fn dump_and_raw_layer_verbs() {
     // PPT has no dump plan: unsupported_capability.
     expect(5, ["dump", arg(&fixture("ole/ppt/SampleShow.ppt"))]);
 }
+
+#[test]
+fn limit_options_raise_the_xls_and_xlsx_bounds() {
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    // The XML attribute bound of an XLSX save is a global option; a bound
+    // below what the workbook needs refuses the save and names it.
+    let path = scratch(dir.path(), "limited.xlsx", None);
+    let file = arg(&path);
+    let run = litchi([
+        "--xml-attribute-limit",
+        "1",
+        "set",
+        file,
+        "/Sheet1/A1",
+        "--prop",
+        "value=edited",
+    ]);
+    assert_ne!(run.status, 0, "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("suggestion: raise --xml-attribute-limit if the input is trusted\n"),
+        "{}",
+        run.stderr
+    );
+    expect(
+        0,
+        [
+            "--xml-attribute-limit",
+            "300000",
+            "set",
+            file,
+            "/Sheet1/A1",
+            "--prop",
+            "value=edited",
+        ],
+    );
+    assert_eq!(text_of(&path, "/Sheet1/A1"), "edited");
+
+    // The XLS external-link bounds are checked when the run starts.
+    let run = expect(
+        4,
+        [
+            "--xls-max-external-sheets",
+            "0",
+            "get",
+            arg(&fixture("govdocs1/xls/728515.xls")),
+            "/",
+        ],
+    );
+    assert!(
+        run.stderr
+            .contains("--xls-max-external-sheets must be between 1 and 65535"),
+        "{}",
+        run.stderr
+    );
+    expect(
+        0,
+        [
+            "--xls-max-external-sheets",
+            "342",
+            "--xls-max-cached-cells",
+            "1048576",
+            "get",
+            arg(&fixture("govdocs1/xls/728515.xls")),
+            "/",
+        ],
+    );
+}

@@ -64,15 +64,28 @@ pub(crate) fn refresh(args: &Refresh, json: bool, out: &mut impl Write) -> Resul
     if let Some(clock) = &args.clock {
         options = options.clock(Clock::parse(clock)?);
     }
-    let file = litchi_ops::open(&args.file)?;
+    let file = crate::limits::open(&args.file)?;
     let commit = file.refresh_with_options(
         &options,
         litchi_ops::EditOptions::new().semantic_limits(limits),
     )?;
     let changed = commit.diagnostics().changed();
     let saved = match &args.output.out {
-        Some(path) => Some(commit.file().save_as(path)?.path),
-        None if changed => Some(commit.file().save()?.path),
+        Some(path) => Some(
+            commit
+                .file()
+                .save_with(
+                    litchi_ops::SaveTo::Path(std::path::Path::new(path)),
+                    &crate::limits::save_options(),
+                )?
+                .path,
+        ),
+        None if changed => Some(
+            commit
+                .file()
+                .save_with(litchi_ops::SaveTo::Origin, &crate::limits::save_options())?
+                .path,
+        ),
         None => None,
     };
     let summary = commit.into_value();
