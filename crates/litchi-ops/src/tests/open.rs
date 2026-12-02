@@ -1644,6 +1644,16 @@ mod damaged_containers {
                 );
                 let core = parts.get("core.xml").map_or("", String::as_str);
                 let app = parts.get("app.xml").map_or("", String::as_str);
+                // Every converted package names litchi as its producer.
+                assert!(
+                    has(
+                        &parts,
+                        "app.xml",
+                        "Application",
+                        litchi_core::producer::NAME
+                    ),
+                    "{fixture} {name}: {app}"
+                );
                 if name == SUMMARY {
                     // The summary properties are gone; the document-summary
                     // ones, and DOC's custom properties, are carried.

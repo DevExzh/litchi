@@ -1115,6 +1115,10 @@ fn emit_header<W: Write>(writer: &mut Writer<W>) -> Result<(), Error> {
     writer.emit(b"\\uc1\\deff")?;
     writer.emit_decimal(u32::from(writer.options.default_font))?;
     writer.emit(b" ")?;
+    // A fresh document names litchi as its generator.
+    writer.emit(b"{\\*\\generator ")?;
+    writer.emit(litchi_core::producer::NAME_AND_VERSION.as_bytes())?;
+    writer.emit(b";}")?;
     Ok(())
 }
 

@@ -168,6 +168,8 @@ fn write_package(
     edit.set(core);
     let mut application = content_metadata(&model.metadata);
     application.category = None;
+    // The replaced extended properties still name litchi as the producer.
+    application.application = Some(litchi_core::producer::NAME.to_owned());
     if let Ok(props) = litchi_ooxml_common::properties::app::Props::merged(None, &application) {
         edit.set_app_props(Some(props));
     }

@@ -1884,8 +1884,8 @@ impl Builder {
     /// custom ones, so set custom properties through
     /// [`Self::summary_properties_mut`] afterwards. Empty metadata writes only
     /// the litchi application name, exactly as a builder that never set one.
-    /// Nothing
-    /// reads the clock: a creation or save time is written only when given.
+    /// Nothing reads the clock: a creation or save time is written only when
+    /// given.
     ///
     /// ```
     /// let mut builder = litchi_doc::Builder::new();

@@ -68,7 +68,8 @@ impl PartDraft {
 ///
 /// Pictures whose [`PictureFormat`](super::PictureFormat) a PPTX package
 /// cannot hold are left out with the shapes showing them; convert them
-/// beforehand. Document properties are not written: set them with
+/// beforehand. The package's only document property is the extended
+/// `Application`, which names litchi as the producer; set the others with
 /// [`Package::edit_metadata`](crate::Package::edit_metadata).
 ///
 /// # Errors

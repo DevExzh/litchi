@@ -198,6 +198,12 @@ fn facade_edits_are_atomic_and_builder_writes_new_parts() {
     .workbook()
     .expect("test fixture or operation should succeed");
     assert_eq!(spreadsheet.metadata().title.as_deref(), Some("Built"));
+    // A built package names litchi as its generator beside the caller's
+    // metadata.
+    assert_eq!(
+        spreadsheet.metadata().application.as_deref(),
+        Some(litchi_core::producer::NAME_AND_VERSION)
+    );
     assert_eq!(spreadsheet.metadata().author.as_deref(), Some("Builder"));
     assert_eq!(
         spreadsheet

@@ -13,6 +13,7 @@
 //! freshness and foreignness; and the refusal of genuine `LPCP0003` patches by
 //! name.
 
+use sha2::{Digest, Sha256};
 use soapberry_zip::ZipArchive;
 use soapberry_zip::office::{ArchiveReader, StreamingArchiveWriter};
 
@@ -713,12 +714,33 @@ fn only_relationship_free_non_xml_images_are_transferable_media() -> Result<()> 
     Ok(())
 }
 
+fn legacy_image_payload() -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(64);
+    let mut state = 0x0742_u32;
+    bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+    while bytes.len() < 64 {
+        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        bytes.push((state >> 16) as u8);
+    }
+    bytes
+}
+
+fn hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
 /// Genuine `LPCP0003` patches, written by the legacy encoder
 /// for a copy whose closure carries one PNG, are refused by name in both
-/// directions. A legacy header does not record its encoding, so it cannot be
-/// compared with a fresh plan. (The inputs the legacy encoder planned over
-/// cannot be rebuilt byte for byte any more: newly authored packages now name
-/// litchi as their producer in `docProps/app.xml`.)
+/// directions. The test also rebuilds the inputs the legacy encoder planned over
+/// (with the extended-properties part the builder wrote then), proves they are
+/// the same bytes, and shows what the format change is about:
+/// the semantic and input physical revisions are unchanged, but the same copy
+/// planned today transfers the PNG and carries a different target physical
+/// revision, so a legacy header — which does not record its encoding — cannot
+/// be compared with a fresh plan.
 #[test]
 fn legacy_lpcp0003_patches_are_refused_by_name() -> Result<()> {
     const FORWARD: &[u8] = include_bytes!(
@@ -742,6 +764,53 @@ fn legacy_lpcp0003_patches_are_refused_by_name() -> Result<()> {
         }
     }
 
+    // The generator's inputs, rebuilt with the same authoring steps.
+    let source_bytes = {
+        let mut package = Package::from_bytes(&authored("source", 3)?)?;
+        let mut edit = package.edit()?;
+        edit.add_picture(
+            SOURCE_SLIDE,
+            "media-transfer-legacy-picture",
+            &Resource::new(
+                "/ppt/media/media-transfer-legacy.png",
+                "image/png",
+                legacy_image_payload(),
+            ),
+            (800, 800, 72, 72),
+        )?;
+        let commit = edit.commit()?;
+        package = commit.into_package();
+        with_legacy_producer(&package.to_bytes()?)?
+    };
+    let destination_bytes = with_legacy_producer(&authored("destination", 2)?)?;
+    assert_eq!(
+        hex(&source_bytes),
+        "c4dee45f556b2533cbd2a274f2993be90b58da8703953ed8472517652cecf87e"
+    );
+    assert_eq!(
+        hex(&destination_bytes),
+        "1091c8b080a5635653b703e10677e14c137f489934554a6f340f113c32d48e5a"
+    );
+    let plan = plan_copy(
+        &Package::from_reader(std::io::Cursor::new(source_bytes))?,
+        &Package::from_reader(std::io::Cursor::new(destination_bytes))?,
+    )?;
+    assert!(plan.transfers_source_compressed_media());
+    let revision = |offset: usize| -> [u8; 32] {
+        FORWARD[8 + 32 * offset..8 + 32 * (offset + 1)]
+            .try_into()
+            .expect("revision")
+    };
+    assert_eq!(revision(0), plan.source_revision());
+    assert_eq!(revision(1), plan.destination_revision());
+    assert_eq!(revision(2), plan.target_revision());
+    assert_eq!(revision(3), plan.source_physical_revision());
+    assert_eq!(revision(4), plan.destination_physical_revision());
+    assert_ne!(
+        revision(5),
+        plan.target_physical_revision(),
+        "the copied image's encoding changed the serialized target"
+    );
     Ok(())
 }
 
@@ -1453,4 +1522,19 @@ fn a_package_whose_limits_refuse_its_re_read_records_the_recompressing_route() -
     let expected = copy(&ineligible, &mut outgrown(&destination_bytes)?)?;
     assert_eq!(published, expected);
     Ok(())
+}
+
+/// The extended-properties part the builder wrote before new packages named
+/// litchi as their producer; the legacy encoder planned over packages that
+/// carried it.
+const LEGACY_APP_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><TotalTime>1</TotalTime><Words>0</Words><Application>The Litchi Rust Library</Application><PresentationFormat>On-screen Show (4:3)</PresentationFormat><Paragraphs>0</Paragraphs><Slides>0</Slides><Notes>0</Notes><HiddenSlides>0</HiddenSlides><MMClips>0</MMClips><ScaleCrop>false</ScaleCrop><HeadingPairs><vt:vector size="4" baseType="variant"><vt:variant><vt:lpstr>Theme</vt:lpstr></vt:variant><vt:variant><vt:i4>1</vt:i4></vt:variant><vt:variant><vt:lpstr>Slide Titles</vt:lpstr></vt:variant><vt:variant><vt:i4>0</vt:i4></vt:variant></vt:vector></HeadingPairs><TitlesOfParts><vt:vector size="1" baseType="lpstr"><vt:lpstr>Office Theme</vt:lpstr></vt:vector></TitlesOfParts><Manager/><Company/><LinksUpToDate>false</LinksUpToDate><SharedDoc>false</SharedDoc><HyperlinkBase/><HyperlinksChanged>false</HyperlinksChanged><AppVersion>14.0000</AppVersion></Properties>"#;
+
+/// `bytes` with the extended-properties part the legacy builder wrote.
+fn with_legacy_producer(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut opc = litchi_opc::OpcPackage::from_bytes(bytes, litchi_opc::SourceLimits::default())?;
+    opc.get_part_mut(&PackURI::new("/docProps/app.xml")?)?
+        .set_blob(LEGACY_APP_XML.as_bytes().to_vec());
+    let mut out = Vec::new();
+    opc.write_to(&mut out)?;
+    Ok(out)
 }

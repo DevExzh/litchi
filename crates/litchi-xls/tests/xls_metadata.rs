@@ -78,7 +78,7 @@ fn builder_metadata_reads_back() {
 }
 
 #[test]
-fn output_without_metadata_is_byte_identical() {
+fn output_without_metadata_names_only_the_producer_and_is_deterministic() {
     let plain = fresh().build().unwrap().to_bytes().unwrap();
     // Without metadata the property streams name only the producer.
     let mut ole = OleFile::open(
