@@ -259,6 +259,10 @@ The format is based on [Keep a Changelog], and this project adheres to
   (`RaiseLimit`), whose largest value is
   `SaveOptions::MAX_XLSX_XML_ATTRIBUTE_LIMIT`; the command line takes
   `--xml-attribute-limit`.
+- `litchi_ops::ExternalLinkLimits` and `litchi_ops::ExternalLinkLimitKind`
+  (feature `xls`) re-export the `litchi_xls` types that
+  `OpenOptions::xls_external_link_limits` and `LimitOption::XlsExternalLink`
+  take.
 
 ### Changed
 

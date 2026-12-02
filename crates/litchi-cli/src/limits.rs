@@ -4,8 +4,7 @@
 use std::path::Path;
 use std::sync::OnceLock;
 
-use litchi_ops::{Code, Error, File, OpenOptions, Result, SaveOptions};
-use litchi_xls::ExternalLinkLimits;
+use litchi_ops::{Code, Error, ExternalLinkLimits, File, OpenOptions, Result, SaveOptions};
 
 /// The limits of this run, set once from the command line.
 struct Limits {

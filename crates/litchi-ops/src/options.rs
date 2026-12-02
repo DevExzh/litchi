@@ -288,10 +288,10 @@ impl OpenOptions {
 
     /// Replace the bounds on the external-link records (linked workbooks,
     /// their sheet names and cached cell values) a legacy Excel (`.xls`)
-    /// reader keeps. The defaults are [`litchi_xls::ExternalLinkLimits::new`].
+    /// reader keeps. The defaults are [`crate::ExternalLinkLimits::new`].
     ///
     /// ```
-    /// let limits = litchi_xls::ExternalLinkLimits::new()
+    /// let limits = litchi_ops::ExternalLinkLimits::new()
     ///     .with_max_external_sheets(1024)?
     ///     .with_max_cached_cells(1 << 20)?;
     /// let options = litchi_ops::OpenOptions::new().xls_external_link_limits(limits);
