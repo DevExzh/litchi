@@ -224,9 +224,12 @@ The format is based on [Keep a Changelog], and this project adheres to
   ODF `meta:generator` and the RTF `\generator`, from the new
   `litchi_core::producer` constants (the legacy writers use the new
   `SummaryProperties::to_authored_streams`). Fresh unencrypted DOC, XLS
-  and PPT files now always carry property streams, fresh ODF packages always carry `meta.xml`, and
-  converted PPTX decks carry `docProps/app.xml`. Opened documents keep the
-  producer fields they already have.
+  and PPT files now always carry property streams, fresh ODF packages
+  always carry `meta.xml`, and converted PPTX decks carry
+  `docProps/app.xml`. Opened documents keep the producer fields they
+  already have. Because authored XLSX no longer
+  claims to come from Microsoft Excel, LibreOffice imports its row heights
+  exactly instead of rounding them down to 0.75pt.
 - The `mathema` dependency moves to its current `main`; equation LaTeX
   output braces integral limits (`\int_{0}^{1}`) and drops redundant
   groups around single-atom bases.
