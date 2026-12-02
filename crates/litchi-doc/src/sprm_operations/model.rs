@@ -496,6 +496,26 @@ pub const SPRM_P_I_SNAP_BASE_LINE: u16 = 0x243B;
 /// sprmPAnld - Autonumber list data (operation 0x3E)
 pub const SPRM_P_ANLD: u16 = 0xC63E;
 
+/// The Word 6.0/95 `sprmPNLvlAnm` of a paragraph, carried through the
+/// Word 97 form the Word 6.0/95 reader builds. Word 97 defines no SPRM with
+/// this opcode; the reader emits it for the paragraph's own number level.
+pub(crate) const SPRM_P_WORD6_NUMBER_LEVEL: u16 = 0x243D;
+
+/// The Word 6.0/95 `sprmPNLvlAnm` of a paragraph style, carried through the
+/// Word 97 form the Word 6.0/95 reader builds (no Word 97 meaning).
+pub(crate) const SPRM_P_WORD6_STYLE_NUMBER_LEVEL: u16 = 0x243C;
+
+/// The Word 6.0/95 `sprmPAnld` of a paragraph style, carried through the
+/// Word 97 form the Word 6.0/95 reader builds (no Word 97 meaning). Its
+/// operand has the 84-byte Word 97 `ANLD` layout.
+pub(crate) const SPRM_P_WORD6_STYLE_ANLD: u16 = 0xC63C;
+
+/// The text of a Word 6.0/95 `OLST` beyond the 32 characters a Word 97
+/// `sprmSOlstAnm` holds, as UTF-16 code units, carried through the Word 97
+/// form the Word 6.0/95 reader builds right after its `sprmSOlstAnm`. Word
+/// 97 defines no SPRM with this opcode.
+pub(crate) const SPRM_S_WORD6_OLST_TEXT: u16 = 0xD23D;
+
 /// sprmPPropRMark - Property revision mark (operation 0x3F)
 pub const SPRM_P_PROP_RMARK: u16 = 0xC63F;
 

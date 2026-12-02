@@ -1,6 +1,7 @@
 //! Focused regression tests for the DOC numbering owner.
 
 use super::*;
+use crate::leniency::ToleranceReport;
 
 #[test]
 fn test_number_format() {
@@ -590,8 +591,9 @@ fn list_level_preserves_exotic_msonfc_and_rejects_reserved_values() {
     data[15] = 3;
     assert!(ListLevel::from_bytes(&data, 0).is_err());
     data[15] = 0;
+    // A start value above 0x7FFF is kept: the list tables read past it.
     data[..4].copy_from_slice(&32_768u32.to_le_bytes());
-    assert!(ListLevel::from_bytes(&data, 0).is_err());
+    assert_eq!(ListLevel::from_bytes(&data, 0).unwrap().start_at, 32_768);
 }
 
 #[test]
@@ -722,7 +724,8 @@ fn parses_split_plflst_header_and_level_array() {
     writer.add_list(list);
     let (header, levels) = writer.build_plflst().unwrap();
 
-    let parsed = ListTables::parse_plflst(&header, &levels).unwrap();
+    let parsed =
+        ListTables::parse_plflst(&header, &levels, &mut ToleranceReport::default()).unwrap();
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].list_id, 42);
     assert!(!parsed[0].is_simple);
@@ -738,7 +741,8 @@ fn parses_parallel_lfo_and_lfo_data_arrays() {
     writer.add_override(crate::writer::numbering::ListFormatOverride::new(100, 1));
     writer.add_override(crate::writer::numbering::ListFormatOverride::new(200, 2));
 
-    let parsed = ListTables::parse_plflfo(&writer.build_plflfo()).unwrap();
+    let parsed =
+        ListTables::parse_plflfo(&writer.build_plflfo(), &mut ToleranceReport::default()).unwrap();
     assert_eq!(parsed.len(), 2);
     assert_eq!((parsed[0].list_id, parsed[0].lfo_id), (100, 1));
     assert_eq!((parsed[1].list_id, parsed[1].lfo_id), (200, 2));
@@ -746,10 +750,168 @@ fn parses_parallel_lfo_and_lfo_data_arrays() {
 
 #[test]
 fn rejects_truncated_list_tables() {
-    assert!(ListTables::parse_plflst(&[1, 0], &[]).is_err());
-    assert!(ListTables::parse_plflst(&[0, 0, 0], &[]).is_err());
+    assert!(ListTables::parse_plflst(&[1, 0], &[], &mut ToleranceReport::default()).is_err());
+    assert!(ListTables::parse_plflst(&[0, 0, 0], &[], &mut ToleranceReport::default()).is_err());
 
     let mut truncated_lfo = vec![0u8; 20];
     truncated_lfo[..4].copy_from_slice(&1u32.to_le_bytes());
-    assert!(ListTables::parse_plflfo(&truncated_lfo).is_err());
+    assert!(ListTables::parse_plflfo(&truncated_lfo, &mut ToleranceReport::default()).is_err());
+}
+
+/// A document with two lists written by the builder: list 1 a bullet
+/// level and a decimal level, list 2 a decimal level and a second level.
+/// Returns the `WordDocument` stream and the table stream.
+fn written_list_document() -> (Vec<u8>, Vec<u8>) {
+    use crate::writer::numbering::{ListLevel as WriterLevel, ListStructure as WriterList};
+    let mut builder = crate::Builder::new();
+    let mut first = WriterList::new(1);
+    let mut bullet = WriterLevel::new(1, NumberFormat::Bullet);
+    bullet.number_text = "\u{f0b7}".to_string();
+    first.add_level(bullet);
+    let mut second = WriterLevel::new(1, NumberFormat::Decimal);
+    second.number_text = "%2.".to_string();
+    first.add_level(second);
+    builder.add_list(first);
+    let mut other = WriterList::new(2);
+    let mut decimal = WriterLevel::new(1, NumberFormat::Decimal);
+    decimal.number_text = "%1.".to_string();
+    other.add_level(decimal);
+    let mut sub = WriterLevel::new(1, NumberFormat::Decimal);
+    sub.number_text = "%2)".to_string();
+    other.add_level(sub);
+    builder.add_list(other);
+    builder.add_list_override(crate::writer::numbering::ListFormatOverride::new(1, 1));
+    builder.add_list_override(crate::writer::numbering::ListFormatOverride::new(2, 2));
+    builder
+        .add_paragraph_runs(
+            vec![("item".to_string(), crate::CharacterFormatting::default())],
+            crate::ParagraphFormatting {
+                ilvl: Some(0),
+                ilfo: Some(2),
+                ..crate::ParagraphFormatting::default()
+            },
+        )
+        .unwrap();
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    builder.build().unwrap().write_to(&mut bytes).unwrap();
+    let mut ole = litchi_cfb::OleFile::open(
+        std::io::Cursor::new(bytes.into_inner()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    let word_document = ole.open_stream(&["WordDocument"]).unwrap();
+    let fib = crate::parts::fib::FileInformationBlock::parse(&word_document).unwrap();
+    let table_name = if fib.which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    };
+    let table = ole.open_stream(&[table_name]).unwrap();
+    (word_document, table)
+}
+
+/// The offset of every `LVL` of `PlfLst` in the table stream, in order.
+fn level_offsets(table: &[u8], start: usize, count: usize, levels: usize) -> Vec<usize> {
+    let mut offset = start + 2 + count * 28;
+    let mut offsets = Vec::new();
+    for _ in 0..levels {
+        offsets.push(offset);
+        let papx = usize::from(table[offset + 25]);
+        let chpx = usize::from(table[offset + 24]);
+        let text = offset + 28 + papx + chpx;
+        let cch = usize::from(u16::from_le_bytes([table[text], table[text + 1]]));
+        offset = text + 2 + 2 * cch;
+    }
+    offsets
+}
+
+#[test]
+fn list_table_values_word_reads_past_are_kept_and_recorded() {
+    use crate::leniency::{Defect, ListTableDefect};
+    let (word_document, mut table) = written_list_document();
+    let fib = crate::parts::fib::FileInformationBlock::parse(&word_document).unwrap();
+    let (start, _) = fib.get_table_pointer(73).unwrap();
+    let start = start as usize;
+    let levels = level_offsets(&table, start, 2, 18);
+    // List 1: level 1 links to style 0x2318, which names no style
+    // (rgistdPara starts at LSTF offset 8).
+    let lstf = start + 2;
+    table[lstf + 10..lstf + 12].copy_from_slice(&0x2318u16.to_le_bytes());
+    // List 1, level 0: a bullet whose one character is also a placeholder.
+    table[levels[0] + 6] = 1;
+    // List 2, level 0: the placeholder of "%1." names level 2.
+    let text =
+        levels[9] + 28 + usize::from(table[levels[9] + 25]) + usize::from(table[levels[9] + 24]);
+    table[text + 2..text + 4].copy_from_slice(&2u16.to_le_bytes());
+    // List 2, level 1: starts at 0x8000.
+    table[levels[10]..levels[10] + 4].copy_from_slice(&0x8000u32.to_le_bytes());
+
+    let (tables, report) = ListTables::parse_recording(&fib, &table).unwrap();
+    let recorded: Vec<_> = report
+        .defects()
+        .iter()
+        .map(|defect| (defect.defect, defect.context))
+        .collect();
+    assert_eq!(
+        recorded,
+        [
+            (Defect::ListTable(ListTableDefect::StartValue), 1),
+            (Defect::ListTable(ListTableDefect::LinkedStyle), 0),
+            (Defect::ListTable(ListTableDefect::BulletText), 0),
+            (Defect::ListTable(ListTableDefect::PlaceholderLevel), 1),
+        ]
+    );
+    assert_eq!(tables.metadata().definitions[0].style_links[1], None);
+    assert_eq!(tables.structures()[1].levels[1].start_at, 0x8000);
+    // The convenience entry point reads the same tables.
+    assert!(ListTables::parse(&fib, &table).is_ok());
+
+    // The labels: the bullet shows its character, the level that names a
+    // deeper level and the level that starts out of range are refused.
+    let mut resolver = ListLabelResolver::new(Some(&tables), vec![(0, 10)]);
+    let paragraph = |lfo: i16, level: u8, cp: u32| {
+        let mut paragraph = crate::paragraph::Paragraph::new(String::new());
+        paragraph.set_properties(crate::parts::pap::ParagraphProperties {
+            list_format_override: Some(lfo),
+            list_level: Some(level),
+            ..crate::parts::pap::ParagraphProperties::default()
+        });
+        paragraph.set_cp_range(crate::cp_range::CpRange::new(cp, cp + 1), true);
+        paragraph
+    };
+    let bullet = resolver.resolve(&paragraph(1, 0, 0)).unwrap().unwrap();
+    // The builder writes its own bullet character.
+    assert_eq!(bullet.text(), "\u{2022}");
+    assert_eq!(
+        resolver.resolve(&paragraph(2, 0, 1)),
+        Err(ListLabelError::InvalidPlaceholder {
+            level: 0,
+            placeholder: 2
+        })
+    );
+    assert_eq!(
+        resolver.resolve(&paragraph(2, 1, 2)),
+        Err(ListLabelError::StartOutOfRange { start: 0x8000 })
+    );
+}
+
+#[test]
+fn an_override_start_value_out_of_range_is_kept_and_refused_when_counted() {
+    use crate::leniency::{Defect, ListTableDefect};
+    // One LFO for list 9 with one LFOLVL: level 0, fStartAt, 0x8000.
+    let mut data = Vec::new();
+    data.extend_from_slice(&1u32.to_le_bytes());
+    data.extend_from_slice(&9u32.to_le_bytes());
+    data.extend_from_slice(&[0; 8]);
+    data.extend_from_slice(&[1, 0, 0, 0]);
+    data.extend_from_slice(&u32::MAX.to_le_bytes());
+    data.extend_from_slice(&0x8000u32.to_le_bytes());
+    data.extend_from_slice(&0x10u32.to_le_bytes());
+    let mut report = ToleranceReport::default();
+    let overrides = ListTables::parse_plflfo(&data, &mut report).unwrap();
+    assert_eq!(overrides[0].level_overrides[0].start_at, Some(0x8000));
+    assert_eq!(
+        report.defects()[0].defect,
+        Defect::ListTable(ListTableDefect::StartValue)
+    );
 }

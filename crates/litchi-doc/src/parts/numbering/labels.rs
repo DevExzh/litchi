@@ -7,6 +7,8 @@ use std::fmt;
 use super::model::{ListFollowCharacter, ListTables, NumberFormat};
 use crate::paragraph::Paragraph;
 
+mod legacy;
+
 /// The number of levels a list definition can have.
 const LEVELS: usize = 9;
 
@@ -140,6 +142,17 @@ pub enum ListLabelError {
         /// The language identifier, when the paragraph names one.
         language: Option<u16>,
     },
+    /// The level counts from a start value outside 0 through 32767
+    /// ([MS-DOC] 2.9.150 `LVLF.iStartAt`, 2.9.133 `LFOLVL.iStartAt`), for
+    /// which Word and LibreOffice show different numbers.
+    StartOutOfRange {
+        /// The stored start value.
+        start: u32,
+    },
+    /// A Word 6.0/95 auto-numbered paragraph whose level has no number
+    /// format: neither the paragraph nor an earlier paragraph of its
+    /// numbering, nor the section's outline numbering, gives a descriptor.
+    MissingLegacyDescriptor,
 }
 
 impl fmt::Display for ListLabelError {
@@ -169,6 +182,13 @@ impl fmt::Display for ListLabelError {
             Self::NumberOutOfRange { format, number } => write!(
                 formatter,
                 "list number {number} cannot be shown in format {format:?}"
+            ),
+            Self::StartOutOfRange { start } => write!(
+                formatter,
+                "the list level starts at {start}, outside 0 through 32767"
+            ),
+            Self::MissingLegacyDescriptor => formatter.write_str(
+                "the auto-numbered paragraph has no autonumbering descriptor for its level",
             ),
             Self::UnsupportedLanguage { format, language } => match language {
                 Some(language) => write!(
@@ -274,6 +294,30 @@ type Counters = [Option<u32>; LEVELS];
 /// - A legacy autonumbering descriptor (`sprmPAnld`) on a paragraph does not
 ///   number it: in a Word 97 or later document only `iLfo` and `iLvl` place
 ///   a paragraph in a list, as Word and LibreOffice show it.
+/// - A Word 6.0/95 document has no list tables: its paragraphs are numbered
+///   by their autonumbering level and descriptor
+///   ([`crate::parts::pap::ParagraphProperties::legacy_numbering`] and
+///   `legacy_autonumbering`) and by the section's outline numbering
+///   ([`crate::section::OutlineNumbering`]). Consecutive paragraphs with
+///   their own level form one numbering run, which a paragraph without one,
+///   the start or end of a table, or the end of a table cell (unless the
+///   descriptor numbers across cells) ends; level 12 keeps the run going
+///   unnumbered. Levels 10 and 11 number and bullet the first level; levels
+///   1 through 9 are outline levels formatted by the section's outline
+///   numbering when it has one. A level takes its format from the first
+///   paragraph of the run that uses it; in a table a run continues the
+///   numbering of its column. Paragraphs numbered by their style continue
+///   one document-wide sequence, or the heading numbering for outline
+///   levels; a section whose outline numbering restarts restarts the
+///   outline levels. A heading level that the paragraph's style gives
+///   without a descriptor counts but shows no label, as LibreOffice shows
+///   none; a level the paragraph gives itself without a descriptor, outside
+///   a section with outline numbering, is refused with
+///   [`ListLabelError::MissingLegacyDescriptor`]. These are the runs LibreOffice's Word 6 reader forms.
+///   A label shows the descriptor's text before and after the number; one
+///   that includes previous levels starts with the label of the level
+///   above it. A level without a number shows its text alone, as a bullet
+///   when the text is one symbol or the paragraph is bulleted.
 /// - Every story (main text, footnotes, headers and footers, comments,
 ///   endnotes, text boxes, header text boxes) keeps its own counters.
 ///
@@ -293,6 +337,9 @@ pub struct ListLabelResolver<'d> {
     counters: HashMap<u32, Counters>,
     /// The `LFO`s a paragraph of the current story has used.
     started: HashSet<usize>,
+    /// The Word 6.0/95 auto-numbering counters, for a document older than
+    /// Word 97.
+    legacy: Option<legacy::Legacy<'d>>,
 }
 
 impl fmt::Debug for ListLabelResolver<'_> {
@@ -310,6 +357,33 @@ impl<'d> ListLabelResolver<'d> {
     /// A resolver over `tables`, with one counter set per story range
     /// (`[start, end)` character positions).
     pub(crate) fn new(tables: Option<&'d ListTables>, stories: Vec<(u32, u32)>) -> Self {
+        Self::with_legacy(tables, stories, None)
+    }
+
+    /// A resolver over a Word 6.0/95 (or older) document's auto-numbering,
+    /// whose main story has `sections`.
+    pub(crate) fn legacy(
+        stories: Vec<(u32, u32)>,
+        sections: &'d [crate::section::Section],
+    ) -> Self {
+        let sections = sections
+            .iter()
+            .map(|section| {
+                (
+                    section.start_cp,
+                    section.end_cp,
+                    section.outline_numbering.as_ref(),
+                )
+            })
+            .collect();
+        Self::with_legacy(None, stories, Some(legacy::Legacy::new(sections)))
+    }
+
+    fn with_legacy(
+        tables: Option<&'d ListTables>,
+        stories: Vec<(u32, u32)>,
+        legacy: Option<legacy::Legacy<'d>>,
+    ) -> Self {
         let mut definitions = HashMap::new();
         for (index, structure) in tables
             .map_or(&[][..], ListTables::structures)
@@ -325,6 +399,7 @@ impl<'d> ListLabelResolver<'d> {
             definitions,
             counters: HashMap::new(),
             started: HashSet::new(),
+            legacy,
         }
     }
 
@@ -337,11 +412,14 @@ impl<'d> ListLabelResolver<'d> {
     /// # Errors
     ///
     /// Returns a [`ListLabelError`] when the paragraph's list definition or
-    /// level is missing, or when its label cannot be rendered. The counters
-    /// still advance for a label whose number cannot be rendered.
+    /// level is missing, or when its label cannot be rendered. A paragraph
+    /// whose label fails leaves the counters as they were.
     pub fn resolve(&mut self, paragraph: &Paragraph) -> Result<Option<ListLabel>, ListLabelError> {
         if let Some(range) = paragraph.cp_range() {
             self.enter_story(range.start());
+        }
+        if let Some(legacy) = &mut self.legacy {
+            return legacy.resolve(paragraph);
         }
         let properties = paragraph.properties();
         let Some(signed_lfo) = properties
@@ -374,16 +452,26 @@ impl<'d> ListLabelResolver<'d> {
         }
         let view = |index: u8| level_view(tables, lfo_index, definition_index, index);
         let own = view(level)?;
+        // Every level the paragraph touches must have a view before any
+        // counter or `LFO` state changes, so a paragraph whose label fails
+        // leaves the counters as they were.
+        let deeper_views = (level + 1..definition.levels.len() as u8)
+            .map(view)
+            .collect::<Result<Vec<_>, _>>()?;
+        let upper_views = (0..level).map(view).collect::<Result<Vec<_>, _>>()?;
         // The first paragraph that uses an `LFO`, at any level, applies the
         // `LFOLVL` start value of its own level ([MS-DOC] 2.4.6.4, step 10).
-        let first_use = self.started.insert(lfo_index);
+        let first_use = !self.started.contains(&lfo_index);
 
-        let counters = self
+        // The counters are worked out on a copy and kept only once the
+        // label is built, so a paragraph whose label fails changes nothing.
+        let mut counters = self
             .counters
-            .entry(definition.list_id)
-            .or_insert([None; LEVELS]);
-        for deeper in level + 1..definition.levels.len() as u8 {
-            if view(deeper)?.restarts_after(deeper, level) {
+            .get(&definition.list_id)
+            .copied()
+            .unwrap_or([None; LEVELS]);
+        for (deeper, shown) in (level + 1..).zip(&deeper_views) {
+            if shown.restarts_after(deeper, level) {
                 counters[usize::from(deeper)] = None;
             }
         }
@@ -391,16 +479,15 @@ impl<'d> ListLabelResolver<'d> {
         // A paragraph counts for each more significant level that has no
         // counted paragraph since it last restarted, as if a paragraph of
         // that level preceded it.
-        for upper in 0..level {
-            let shown = view(upper)?;
+        for (upper, shown) in (0..level).zip(upper_views) {
             if counters[usize::from(upper)].is_none() && shown.has_sequence() {
-                let number = next_number(counters, false, tables, lfo_index, upper, &shown);
+                let number = next_number(&counters, false, tables, lfo_index, upper, &shown)?;
                 counters[usize::from(upper)] = Some(number);
             }
         }
 
         let kind = if own.has_sequence() {
-            let number = next_number(counters, first_use, tables, lfo_index, level, &own);
+            let number = next_number(&counters, first_use, tables, lfo_index, level, &own)?;
             counters[usize::from(level)] = Some(number);
             ListLabelKind::Numbered {
                 number,
@@ -411,8 +498,6 @@ impl<'d> ListLabelResolver<'d> {
         } else {
             ListLabelKind::Unnumbered
         };
-        let counters = *counters;
-
         let text = match kind {
             ListLabelKind::Bullet => bullet_text(own.text),
             _ => {
@@ -456,6 +541,9 @@ impl<'d> ListLabelResolver<'d> {
                 text
             },
         };
+        // Only a label that resolved counts.
+        self.counters.insert(definition.list_id, counters);
+        self.started.insert(lfo_index);
         let own_number_suffix = own_number_suffix(&own, level);
         Ok(Some(ListLabel {
             level,
@@ -481,6 +569,9 @@ impl<'d> ListLabelResolver<'d> {
             self.story = story;
             self.counters.clear();
             self.started.clear();
+            if let Some(legacy) = &mut self.legacy {
+                legacy.reset();
+            }
         }
     }
 }
@@ -488,6 +579,7 @@ impl<'d> ListLabelResolver<'d> {
 /// The number the next paragraph of `level` gets: the `LFOLVL` start value
 /// when `first_use` and the override sets `fStartAt`, the level's start
 /// value after a restart, and one more than the current number otherwise.
+/// A start value above 0x7FFF is refused.
 fn next_number(
     counters: &Counters,
     first_use: bool,
@@ -495,7 +587,7 @@ fn next_number(
     lfo_index: usize,
     level: u8,
     view: &LevelView<'_>,
-) -> u32 {
+) -> Result<u32, ListLabelError> {
     let format_override = &tables.overrides()[lfo_index];
     let restart = first_use
         && format_override
@@ -510,13 +602,22 @@ fn next_number(
                     .get(position)
             })
             .is_some_and(|detail| detail.start_at_flag);
+    let start = |start: u32| {
+        if start > super::validation::MAX_START_AT {
+            Err(ListLabelError::StartOutOfRange { start })
+        } else {
+            Ok(start)
+        }
+    };
     match (counters[usize::from(level)], restart) {
-        (_, true) => format_override
-            .level_override(level)
-            .and_then(|item| item.start_at)
-            .unwrap_or(view.start_at),
-        (None, false) => view.start_at,
-        (Some(current), false) => current.saturating_add(1),
+        (_, true) => start(
+            format_override
+                .level_override(level)
+                .and_then(|item| item.start_at)
+                .unwrap_or(view.start_at),
+        ),
+        (None, false) => start(view.start_at),
+        (Some(current), false) => Ok(current.saturating_add(1)),
     }
 }
 
@@ -645,7 +746,9 @@ fn decode_units(units: &[u16]) -> impl Iterator<Item = (usize, Unit)> + '_ {
 
 /// The bullet character of a bullet level ([MS-DOC] 2.4.6.3, part 2,
 /// step 3): a symbol-font private-use code point (`U+F000..=U+F0FF`) shows
-/// as `U+0000..=U+00FF`; every other character shows as itself.
+/// as `U+0000..=U+00FF`; every other character shows as itself. A level
+/// text of more than one character shows its first one, as LibreOffice
+/// shows it; an empty text or a control character shows nothing.
 fn bullet_text(units: &[u16]) -> String {
     units
         .first()
@@ -657,6 +760,7 @@ fn bullet_text(units: &[u16]) -> String {
             }
         })
         .and_then(|unit| char::from_u32(u32::from(unit)))
+        .filter(|character| !character.is_control())
         .map(String::from)
         .unwrap_or_default()
 }

@@ -986,6 +986,60 @@ impl ChpDefect {
     }
 }
 
+/// The class of list-table (`PlfLst`/`PlfLfo`) value the reader reads past
+/// the way Word and LibreOffice read past it.
+///
+/// This enumeration is closed by design: it is the exhaustive contract of the
+/// list-table repairs a read applies under every [`Leniency`] variant,
+/// including [`Leniency::Strict`]. Each value is kept as stored; the repair
+/// is that the list tables are read instead of being discarded as a whole.
+/// The framing of the tables (counts, sizes, truncation, an undefined number
+/// format, alignment or follow character) stays an error that discards them
+/// ([`AuxiliaryTableDefect::ListTables`]). The recorded
+/// [`ToleratedDefect::context`] is the zero-based index of the list
+/// definition (`LSTF`) in `PlfLst`, or of the list format override (`LFO`)
+/// in `PlfLfo` for a value an override stores (saturating at `u16::MAX`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ListTableDefect {
+    /// A bullet level's text was not exactly one character, or held
+    /// placeholders ([MS-DOC] 2.9.149 `LVL.xst`). The level keeps its text;
+    /// its label is the text's first character, or nothing when the text is
+    /// empty, as LibreOffice shows it.
+    BulletText,
+    /// A placeholder named a level less significant than its own
+    /// ([MS-DOC] 2.9.149 `LVL.xst`). The level keeps its text; a label that
+    /// needs the placeholder resolves to
+    /// [`crate::parts::numbering::ListLabelError::InvalidPlaceholder`],
+    /// because Word and LibreOffice show such a label differently.
+    PlaceholderLevel,
+    /// A start value was negative or above 0x7FFF ([MS-DOC] 2.9.150
+    /// `LVLF.iStartAt`, 2.9.133 `LFOLVL.iStartAt`). The value is kept; a
+    /// label that counts from it resolves to
+    /// [`crate::parts::numbering::ListLabelError::StartOutOfRange`], because
+    /// Word and LibreOffice count from different substitutes.
+    StartValue,
+    /// A linked style index was neither a style index below 0x0FFF nor
+    /// 0x0FFF ([MS-DOC] 2.9.147 `LSTF.rgistdPara`). The level reads as linked
+    /// to no style; LibreOffice ignores the link too.
+    LinkedStyle,
+}
+
+impl ListTableDefect {
+    /// A short, stable description of what the repair did.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::BulletText => "kept the bullet level whose text is not one character",
+            Self::PlaceholderLevel => {
+                "kept the list level whose placeholder names a less significant level"
+            },
+            Self::StartValue => "kept the list level whose start value is out of range",
+            Self::LinkedStyle => "read the undefined linked style index as no linked style",
+        }
+    }
+}
+
 /// One class of defect repaired while a document was read.
 ///
 /// This enumeration is closed by design: it is the exhaustive contract of what
@@ -1038,6 +1092,8 @@ pub enum Defect {
     PropertySet(litchi_ole_common::leniency::Defect),
     /// An embedded equation that could not be decoded.
     Equation(EquationDefect),
+    /// A list-table value read the way Word and LibreOffice read it.
+    ListTable(ListTableDefect),
     /// A Word 6.0/95 deviation the reader repaired, or a Word 6.0/95
     /// feature the document model does not carry; see
     /// [`crate::word6::Defect`].
@@ -1072,6 +1128,7 @@ impl Defect {
             Self::Chp(defect) => defect.repair(),
             Self::PropertySet(defect) => defect.repair(),
             Self::Equation(defect) => defect.repair(),
+            Self::ListTable(defect) => defect.repair(),
             Self::Word6(defect) => defect.repair(),
             Self::Word2(defect) => defect.repair(),
             Self::Write(defect) => defect.repair(),
@@ -1094,6 +1151,12 @@ impl From<crate::word6::Defect> for Defect {
 impl From<crate::word6::Word2Defect> for Defect {
     fn from(defect: crate::word6::Word2Defect) -> Self {
         Self::Word2(defect)
+    }
+}
+
+impl From<ListTableDefect> for Defect {
+    fn from(defect: ListTableDefect) -> Self {
+        Self::ListTable(defect)
     }
 }
 
@@ -1494,6 +1557,10 @@ mod tests {
             Defect::from(ChpDefect::Hyphenation),
             Defect::from(ChpDefect::RevisionReason),
             Defect::from(ChpDefect::Run),
+            Defect::from(ListTableDefect::BulletText),
+            Defect::from(ListTableDefect::PlaceholderLevel),
+            Defect::from(ListTableDefect::StartValue),
+            Defect::from(ListTableDefect::LinkedStyle),
             Defect::from(litchi_cfb::Defect::Allocation(
                 litchi_cfb::AllocationDefect::ChainLongerThanSize,
             )),

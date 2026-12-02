@@ -10,6 +10,19 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_doc` reads Word 6.0/95 auto-numbering: paragraph levels and
+  descriptors (`ParagraphProperties::legacy_numbering`, `LegacyNumbering`)
+  and section outline numbering (`Section::outline_numbering`,
+  `OutlineNumbering`); `ListLabelResolver` shows their labels, so DOC to
+  Markdown keeps Word 6.0/95 numbers and bullets
+  (`ListLabelError::MissingLegacyDescriptor`, `word6::Defect::AutoNumbering`).
+- `litchi_doc::ListTableDefect` (`Defect::ListTable`): list tables with a
+  multi-character bullet, a placeholder for a deeper level, a start value
+  above 32767 or an undefined linked style are read instead of discarded;
+  a label counting from such a start is refused with
+  `ListLabelError::StartOutOfRange`, and DOC to DOCX conversion reports it
+  as a degraded numbering finding. A list label that fails to resolve no
+  longer advances the counters.
 - `litchi_doc::ListLabelResolver` (`Document::list_label_resolver`,
   `Document::elements_with_list_labels` returning `LabeledElement`s) resolves
   the list label Word displays per paragraph, with typed `ListLabelError`s;
@@ -233,6 +246,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - The `mathema` dependency moves to its current `main`; equation LaTeX
   output braces integral limits (`\int_{0}^{1}`) and drops redundant
   groups around single-atom bases.
+- **Breaking:** `litchi_doc::parts::pap::ParagraphProperties` gains
+  `legacy_numbering` and `litchi_doc::section::Section` gains
+  `outline_numbering`; struct literals add them (`..Default::default()`,
+  `outline_numbering: None`).
 - DOC Markdown writes list labels instead of refusing ordered lists: an arabic
   `N.`/`N)` label becomes an ordered-list marker with Word's number, nested only
   under Markdown list items; any other label (roman, letters, `1.2.3`, text) is

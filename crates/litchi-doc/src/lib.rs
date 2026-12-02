@@ -179,8 +179,9 @@ pub use image::{Image, ImageError};
 pub use legacy::LegacyVersion;
 pub use leniency::{
     AuxiliaryTableDefect, BookmarkDefect, ChpDefect, CommentDefect, Defect, EquationDefect,
-    Leniency, PapxDefect, PieceDefect, RsidDefect, SectionDefect, SprmDefect, StshifDefect,
-    StyleDefect, StylesheetDefect, TableDefinitionDefect, ToleranceReport, ToleratedDefect,
+    Leniency, ListTableDefect, PapxDefect, PieceDefect, RsidDefect, SectionDefect, SprmDefect,
+    StshifDefect, StyleDefect, StylesheetDefect, TableDefinitionDefect, ToleranceReport,
+    ToleratedDefect,
 };
 pub use package::{
     Commit, DeferredError, DeferredErrorKind, Diagnostics, Edit, EditOptions, EncryptionKind,

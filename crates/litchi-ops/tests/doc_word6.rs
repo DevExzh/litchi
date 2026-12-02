@@ -63,7 +63,7 @@ fn word6_documents_open_as_doc_and_read() {
         let ToleranceReport::Doc(report) = file.tolerance_report().unwrap() else {
             panic!("{name}: a DOC report");
         };
-        // 532241 uses auto-numbering, which is not carried.
+        // 532241 uses auto-numbering, which the list model does not carry.
         if name == "532241.doc" {
             assert!(
                 report.defects().iter().any(|defect| defect.defect
@@ -244,6 +244,25 @@ fn markdown_carries_no_control_characters() {
     }
     let markdown = open(fixture("621978.doc")).unwrap().to_markdown().unwrap();
     assert!(markdown.contains("\\*\u{f050}Fi, where,"), "{markdown}");
+}
+
+#[cfg(feature = "markdown")]
+#[test]
+fn word6_auto_numbering_becomes_markdown_lists() {
+    use litchi_markdown::ToMarkdown;
+
+    // 621978 bullets paragraphs; 381233 numbers them "3.1 " with text
+    // before and after the number. LibreOffice shows the same labels.
+    let markdown = open(fixture("621978.doc")).unwrap().to_markdown().unwrap();
+    assert!(
+        markdown.contains("\n- Understand the cost model used."),
+        "{markdown}"
+    );
+    let markdown = open(fixture("381233.doc")).unwrap().to_markdown().unwrap();
+    assert!(
+        markdown.contains("\n3.1  Any and all operators"),
+        "{markdown}"
+    );
 }
 
 /// Removing the signature of a signed Word 6.0 document would rewrite it,

@@ -12,6 +12,61 @@ use crate::sprm::{Sprm, parse_sprms};
 use crate::sprm_operations::{SPRM_P_CNF, get_sprm_type};
 use litchi_core::binary::{read_i16_le, read_u16_le};
 
+impl LegacyAutoNumbering {
+    /// The descriptor of one outline level of an `OLST`: its 16-byte `ANLV`
+    /// and its text. The `ANLD`-only fields keep their defaults. An
+    /// undefined number format reads as decimal and an out-of-range text
+    /// length as no text; `None` when `anlv` is shorter than an `ANLV`.
+    pub(crate) fn from_outline_level(anlv: &[u8], text: &[u16]) -> Option<Self> {
+        let anlv = anlv.get(..16)?;
+        let before = usize::from(anlv[1]);
+        let after = usize::from(anlv[2]);
+        let (prefix, suffix) = text
+            .get(..before + after)
+            .map(|text| {
+                (
+                    String::from_utf16_lossy(&text[..before]),
+                    String::from_utf16_lossy(&text[before..]),
+                )
+            })
+            .unwrap_or_default();
+        let word = |at: usize| u16::from_le_bytes([anlv[at], anlv[at + 1]]);
+        Some(Self {
+            number_format: NumberFormat::try_from(anlv[0]).unwrap_or(NumberFormat::Arabic),
+            alignment: match anlv[3] & 0x03 {
+                0 => AutoNumberAlignment::Left,
+                1 => AutoNumberAlignment::Center,
+                2 => AutoNumberAlignment::Right,
+                _ => AutoNumberAlignment::Justified,
+            },
+            include_previous_levels: anlv[3] & 0x04 != 0,
+            hanging_indent: anlv[3] & 0x08 != 0,
+            set_bold: anlv[3] & 0x10 != 0,
+            set_italic: anlv[3] & 0x20 != 0,
+            set_small_caps: anlv[3] & 0x40 != 0,
+            set_caps: anlv[3] & 0x80 != 0,
+            set_strike: anlv[4] & 0x01 != 0,
+            set_underline: anlv[4] & 0x02 != 0,
+            prefix_space: anlv[4] & 0x04 != 0,
+            bold: anlv[4] & 0x08 != 0,
+            italic: anlv[4] & 0x10 != 0,
+            small_caps: anlv[4] & 0x20 != 0,
+            caps: anlv[4] & 0x40 != 0,
+            strike: anlv[4] & 0x80 != 0,
+            underline: anlv[5] & 0x07,
+            color_index: anlv[5] >> 3,
+            font_index: word(6),
+            font_size_half_points: word(8),
+            start_at: word(10),
+            indent_twips: i16::from_le_bytes([anlv[12], anlv[13]]),
+            space_twips: word(14),
+            prefix,
+            suffix,
+            ..Self::default()
+        })
+    }
+}
+
 impl ParagraphProperties {
     pub(super) fn parse_legacy_autonumbering(sprm: &Sprm) -> Result<LegacyAutoNumbering> {
         let data = sprm.operand_bytes();

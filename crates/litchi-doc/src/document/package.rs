@@ -404,8 +404,9 @@ impl Document {
         });
 
         // Parse list/numbering tables
-        let list_tables = auxiliary_or_absent(
-            ListTables::parse(&fib, &table_stream).map(Some),
+        let list_tables = auxiliary_recorded(
+            ListTables::parse_recording(&fib, &table_stream)
+                .map(|(tables, repairs)| (Some(tables), repairs)),
             AuxiliaryTableDefect::ListTables,
             &mut tolerance,
         );
