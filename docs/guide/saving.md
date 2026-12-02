@@ -60,6 +60,8 @@ For an edited XLSX snapshot that needs more than the default per-part XML
 attribute audit ceiling, use `SaveOptions::xlsx_xml_attribute_limit` with a trusted, ordinary
 workbook. The default is unchanged; the option only affects authored XLSX
 publication and is not used to bypass signed or encrypted publication rules.
+An XLSX save or `to_bytes` past the default fails with `limit_exceeded` and a
+suggestion that names the option.
 
 ## Creating
 

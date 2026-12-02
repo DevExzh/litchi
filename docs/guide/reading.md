@@ -131,6 +131,16 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+Worksheet text follows the `SheetTextLayout` of the text options
+(`TextOutputOptions::with_sheet_layout`). `Dense` writes each worksheet from
+`A1` to its last used cell, one line per row and a tab between cells.
+`Sparse` writes one line per non-empty cell: its sheet-qualified reference,
+a tab and its text, such as `'Sheet1'!C7` followed by a tab and `42`. The
+default, `Automatic`, is dense while the used ranges fit the cell budget
+(`TextOutputOptions::max_cells`) and sparse otherwise, so a workbook whose
+used range is huge but nearly empty still reads as text; `File::text` uses
+it.
+
 [Spreadsheets](spreadsheets.md), [Presentations](presentations.md) and
 [Word-processing documents](word-documents.md) cover each view.
 
