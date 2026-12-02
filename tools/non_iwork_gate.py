@@ -299,7 +299,7 @@ REGISTRY_SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 ALLOWED_GIT_DEPENDENCIES: Mapping[tuple[str, str], str] = {
     ("litchi-equation", "mathema"): (
         "git+https://github.com/DevExzh/mathema"
-        "?rev=68ff6c5b44e6b65389442b6fc406f11c2e97b3ab"
+        "?rev=f09e675462b01ae500d6b45c7f1c2e64bf6bbdff"
     ),
 }
 TARGET_KINDS = frozenset(
