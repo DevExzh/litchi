@@ -1,7 +1,8 @@
 //! A worksheet whose used range reaches far past its few stored cells: the
-//! dense text projection is refused as a typed limit naming that range,
-//! before anything the size of the range is allocated, while the text view,
-//! which writes only stored cells, still works.
+//! automatic text layout writes it sparsely, one line per non-empty cell,
+//! the dense layout is refused as a typed limit before anything the size of
+//! the range is allocated, and the text view, which writes only stored
+//! cells, still works.
 #![cfg(all(
     feature = "xlsx",
     feature = "xlsb",
@@ -11,6 +12,7 @@
 
 use std::io::{Cursor, Write};
 
+use litchi_core::text_output::{SheetTextLayout, TextOutputLimitKind, TextOutputOptions};
 use litchi_ops::view::Mode;
 use litchi_ops::{Code, open_bytes};
 
@@ -82,39 +84,42 @@ fn far_ods() -> Vec<u8> {
     ])
 }
 
-fn assert_refused_as_a_limit(bytes: Vec<u8>, range: &str) {
+fn assert_sparse_and_dense_refused(bytes: Vec<u8>, sparse: &str) {
     let file = open_bytes(bytes).unwrap();
-    let error = file.text().unwrap_err();
-    assert_eq!(error.code(), Code::LimitExceeded, "{error}");
-    assert!(error.message().contains(range), "{error}");
-    assert!(error.message().contains("\"Far\""), "{error}");
-    assert!(
-        error
-            .suggestion()
-            .is_some_and(|suggestion| suggestion.contains("Worksheet::cells")),
+    assert_eq!(file.text().unwrap(), sparse);
+    let mut output = Vec::new();
+    let dense = TextOutputOptions::default().with_sheet_layout(SheetTextLayout::Dense);
+    let error = file.text_to(&mut output, dense).unwrap_err();
+    assert_eq!(
+        error.limit().map(|limit| limit.kind()),
+        Some(TextOutputLimitKind::Cells),
         "{error}"
     );
+    assert!(output.is_empty());
     let view = file.view(Mode::Text).unwrap();
     assert!(view.contains('z'), "{view}");
 }
 
 #[test]
-fn a_far_cell_refuses_dense_xlsx_text_as_a_typed_limit() {
-    assert_refused_as_a_limit(xlsx(&[("XFD1048576", 1_048_576, "z")]), "A1:XFD1048576");
-    assert_refused_as_a_limit(
+fn a_far_cell_reads_as_sparse_xlsx_text() {
+    assert_sparse_and_dense_refused(
+        xlsx(&[("XFD1048576", 1_048_576, "z")]),
+        "'Far'!XFD1048576\tz\n",
+    );
+    assert_sparse_and_dense_refused(
         xlsx(&[("A1", 1, "a"), ("XFD1048576", 1_048_576, "z")]),
-        "A1:XFD1048576",
+        "'Far'!A1\ta\n'Far'!XFD1048576\tz\n",
     );
 }
 
 #[test]
-fn a_far_cell_refuses_dense_xlsb_text_as_a_typed_limit() {
+fn a_far_cell_reads_as_sparse_xlsb_text() {
     let source = open_bytes(xlsx(&[("XFD1048576", 1_048_576, "z")])).unwrap();
     let xlsb = source
         .convert_to(litchi_core::FileFormat::Xlsb)
         .unwrap()
         .output;
-    assert_refused_as_a_limit(xlsb, "A1:XFD1048576");
+    assert_sparse_and_dense_refused(xlsb, "'Far'!XFD1048576\tz\n");
 }
 
 #[test]

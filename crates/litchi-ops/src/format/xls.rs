@@ -568,26 +568,29 @@ impl Xls {
     /// Returns the native source or semantic read error.
     pub fn text(&self) -> Result<String> {
         self.owner().workbook().text().map_err(|error| {
-            let maximum = match &error {
+            // The automatic layout is sparse past the cell budget, so a cell
+            // limit here counts the stored cells.
+            let exceeded = match &error {
                 litchi_xls::package::Error::TextOutput(limit)
                     if limit.kind() == litchi_core::text_output::TextOutputLimitKind::Cells =>
                 {
-                    Some(limit.limit())
+                    Some((limit.observed(), limit.limit()))
                 },
                 litchi_xls::package::Error::Source(
                     litchi_xls::SourceBackedError::ResourceLimit {
-                        resource: "text cells",
+                        resource: "sparse text cells",
+                        observed,
                         maximum,
-                        ..
                     },
-                ) => Some(*maximum),
+                ) => Some((*observed, *maximum)),
                 _ => None,
             };
-            maximum
-                .and_then(|maximum| {
-                    super::cell_text::locate_dense_text_limit(FileFormat::Xls, self, maximum)
-                })
-                .unwrap_or_else(|| error.into())
+            exceeded.map_or_else(
+                || error.into(),
+                |(observed, maximum)| {
+                    super::cell_text::stored_cells_limit(FileFormat::Xls, observed, maximum)
+                },
+            )
         })
     }
 

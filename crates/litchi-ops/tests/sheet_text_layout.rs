@@ -55,9 +55,24 @@ fn a_sparse_xls_used_range_past_the_cell_budget_reads_as_sparse_text() {
     std::fs::write(&path, file.to_bytes().unwrap()).unwrap();
     let opened = litchi_ops::open(&path).unwrap();
     assert_eq!(opened.text().unwrap(), sparse);
-    assert_eq!(
-        text_to(&opened, SheetTextLayout::Dense),
-        Err(TextOutputLimitKind::Cells)
+    assert_eq!(text_to(&opened, SheetTextLayout::Sparse).unwrap(), sparse);
+    // The source-backed scan reports its dense cell budget as a document
+    // error of the cell bound.
+    let mut output = Vec::new();
+    let error = opened
+        .text_to(
+            &mut output,
+            TextOutputOptions::default().with_sheet_layout(SheetTextLayout::Dense),
+        )
+        .unwrap_err();
+    assert!(output.is_empty());
+    assert!(
+        matches!(
+            &error,
+            litchi_core::TextOutputError::Document { source, .. }
+                if source.code() == Code::LimitExceeded
+        ),
+        "{error}"
     );
 }
 

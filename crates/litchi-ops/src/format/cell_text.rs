@@ -195,8 +195,8 @@ fn sparse_text_limit(format: FileFormat, sheet: &str, observed: u64, maximum: u6
 /// The error for a workbook whose dense text projection would lay out
 /// `observed` cells, more than `maximum`, once worksheet `sheet` and its
 /// `rows` by `columns` used range are reached.
-#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
-pub(crate) fn dense_text_limit(
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
+fn dense_text_limit(
     format: FileFormat,
     sheet: &str,
     rows: usize,
@@ -221,41 +221,18 @@ pub(crate) fn dense_text_limit(
     .with_suggestion(STORED_CELLS_SUGGESTION)
 }
 
-/// The dense-text limit error naming the first worksheet of `workbook` at
-/// which its used ranges lay out more than `maximum` cells, for a format
-/// whose own text projection reported only the totals. `None` when no
-/// worksheet crosses `maximum`, so the format's own error stands.
+/// The error for a workbook whose stored cells number `observed`, more
+/// than the `maximum` its sparse text output is limited to.
 #[cfg(feature = "xls")]
-pub(crate) fn locate_dense_text_limit<W>(
-    format: FileFormat,
-    workbook: &W,
-    maximum: u64,
-) -> Option<Error>
-where
-    W: litchi_core::sheet::WorkbookTrait,
-{
-    use litchi_core::sheet::Worksheet as _;
-    let mut total = 0_u64;
-    for index in 0..workbook.worksheet_count() {
-        let sheet = workbook.worksheet_by_index(index).ok()?;
-        let (rows, columns) = (sheet.row_count(), sheet.column_count());
-        total = total.saturating_add(
-            u64::try_from(rows)
-                .unwrap_or(u64::MAX)
-                .saturating_mul(u64::try_from(columns).unwrap_or(u64::MAX)),
-        );
-        if total > maximum {
-            return Some(dense_text_limit(
-                format,
-                sheet.name(),
-                rows,
-                columns,
-                total,
-                maximum,
-            ));
-        }
-    }
-    None
+pub(crate) fn stored_cells_limit(format: FileFormat, observed: u64, maximum: u64) -> Error {
+    Error::new(
+        Code::LimitExceeded,
+        format!(
+            "the workbook is too large for sparse text output: it stores {observed} cells, more than the {maximum} its text is limited to"
+        ),
+    )
+    .with_format(format)
+    .with_suggestion(STORED_CELLS_SUGGESTION)
 }
 
 /// The error for worksheet text whose projection would take `observed`
@@ -278,7 +255,7 @@ pub(crate) fn sheet_text_limit(
 }
 
 /// `A`, `B`, ..., `AA` for a zero-based column.
-#[cfg(any(feature = "xlsx", feature = "xlsb", feature = "xls"))]
+#[cfg(any(feature = "xlsx", feature = "xlsb"))]
 fn column_letters(mut column: u32) -> String {
     let mut letters = Vec::new();
     loop {
