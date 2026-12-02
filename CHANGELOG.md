@@ -213,9 +213,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 - `litchi_core::text_output::SheetTextLayout` (`Automatic`, `Dense`,
   `Sparse`), set with `TextOutputOptions::with_sheet_layout`: the sparse
   layout writes one line per non-empty cell, its sheet-qualified reference,
-  a tab and its text; the default `Automatic` stays dense while the used
-  ranges fit `max_cells` and is sparse beyond, so XLS, XLSX and XLSB text of
-  a huge but sparse used range no longer fails with `limit_exceeded`.
+  a tab and its text, with backslash, tab, line feed and carriage return
+  escaped (`push_sparse_cell_reference`, `push_sparse_cell_text`); the
+  default `Automatic` stays dense while the used ranges fit `max_cells` and
+  is sparse beyond, so XLS, XLSX and XLSB text of a huge but sparse used
+  range no longer fails with `limit_exceeded`. The streamed text of the
+  other workbook views follows the layout too; ODS `File::text` stays dense
+  and Numbers keeps its table text.
 - `litchi_xls::ExternalLinkLimits` and `ExternalLinkLimitKind` make the XLS
   external-link bounds (supporting books, sheets of one linked workbook,
   cached cells, external names and their bytes, DDE/OLE values) options with
@@ -227,13 +231,17 @@ The format is based on [Keep a Changelog], and this project adheres to
   with `Remedy::RaiseLimit` naming the setter. Cell, visibility and comment
   edits and conversions of the workbook keep the bounds it was opened with,
   and `litchi_convert::Options::xls_external_link_limits` selects them for a
-  conversion from bytes. In Python `open` and
+  conversion from bytes; `File::validate` of an XLS workbook applies them
+  as well. On the path route they apply when the records are first read. In
+  Python `open` and
   `open_bytes` take `xls_max_external_sheets` and `xls_max_cached_cells`; the
   command line takes `--xls-max-external-sheets` and `--xls-max-cached-cells`.
 - `litchi_ops::error::LimitOption`, returned by `Error::limit_option`, names
   the option that raises a `Remedy::RaiseLimit` bound. An XLSX save past the
   XML attribute audit now suggests `SaveOptions::xlsx_xml_attribute_limit`
-  (`RaiseLimit`); the command line takes `--xml-attribute-limit`.
+  (`RaiseLimit`), whose largest value is
+  `SaveOptions::MAX_XLSX_XML_ATTRIBUTE_LIMIT`; the command line takes
+  `--xml-attribute-limit`.
 
 ### Changed
 
