@@ -1,48 +1,5 @@
-//! The list labels Word displays in front of list paragraphs.
-//!
-//! [`ListLabelResolver`] walks the paragraphs of a document in story order
-//! and keeps the list counters [MS-DOC] 2.4.6.3 and 2.4.6.4 describe:
-//!
-//! - Counters belong to a list definition (`LSTF.lsid`), not to a list
-//!   format override, so paragraphs that reach one definition through
-//!   several `LFO`s continue one sequence, also across paragraphs of other
-//!   lists in between.
-//! - A level starts at `LVLF.iStartAt` and counts up by one for each
-//!   paragraph of that level.
-//! - A level restarts after a paragraph of a more significant level of the
-//!   same list, or, when `LVLF.fNoRestart` is set, only after a paragraph of a
-//!   level more significant than `LVLF.ilvlRestartLim`.
-//! - The first paragraph of an `LFO` at a level whose `LFOLVL` sets
-//!   `fStartAt` restarts that level at the override's start value (or at the
-//!   replacement `LVL`'s `iStartAt` when `fFormatting` is also set). A
-//!   replacement `LVL` without `fStartAt` keeps the definition's start
-//!   value.
-//! - The level text `LVL.xst` holds a placeholder at each position
-//!   `LVLF.rgbxchNums` names. A placeholder for the paragraph's own level
-//!   shows its number; one for a more significant level shows that level's
-//!   current number. With `LVLF.fLegal`,
-//!   the numbers of the more significant levels are shown in arabic digits
-//!   unless their format is `msonfcArabicLZ`.
-//! - A paragraph counts once for each more significant level of its list
-//!   that has no counted paragraph since that level last restarted, as if
-//!   a paragraph of that level preceded it: such a level shows its start
-//!   value, and its next paragraph continues from there (a list that
-//!   begins at its second level shows `1.1`, and its next first-level
-//!   paragraph shows `2.`).
-//! - A paragraph whose `iLvl` is 12 is skipped: it shows no label and does
-//!   not count. An `iLfo` of 0 or `0xF801` places a paragraph in no list.
-//! - A legacy autonumbering descriptor (`sprmPAnld`) on a paragraph does not
-//!   number it: in a Word 97 or later document only `iLfo` and `iLvl` place
-//!   a paragraph in a list, as Word and LibreOffice show it.
-//! - Every story (main text, footnotes, headers and footers, comments,
-//!   endnotes, text boxes, header text boxes) keeps its own counters.
-//!
-//! Number formats ([MS-OSHARED] 2.2.1.3 `MSONFC`) render as Word renders
-//! them for decimal, zero-padded decimal, upper and lower roman, upper and
-//! lower letters, full-width decimal, the enclosed decimal forms up to 20,
-//! number-in-dash, and, for English, ordinal (`1st`), cardinal text (`One`)
-//! and ordinal text (`First`). Any other format, or a number outside a
-//! format's range, is reported as a [`ListLabelError`] instead of a guess.
+//! The list labels Word displays in front of list paragraphs; see
+//! [`ListLabelResolver`].
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
@@ -262,8 +219,52 @@ type Counters = [Option<u32>; LEVELS];
 /// Feed every paragraph of the document, in the order
 /// [`crate::Document::paragraphs`] returns them, to
 /// [`Self::resolve`]: paragraphs that are not shown (for example the
-/// paragraphs of table cells) still advance the counters. The
-/// [module documentation](self) lists the rules.
+/// paragraphs of table cells) still advance the counters.
+///
+/// The resolver walks the paragraphs of a document in story order
+/// and keeps the list counters [MS-DOC] 2.4.6.3 and 2.4.6.4 describe:
+///
+/// - Counters belong to a list definition (`LSTF.lsid`), not to a list
+///   format override, so paragraphs that reach one definition through
+///   several `LFO`s continue one sequence, also across paragraphs of other
+///   lists in between.
+/// - A level starts at `LVLF.iStartAt` and counts up by one for each
+///   paragraph of that level.
+/// - A level restarts after a paragraph of a more significant level of the
+///   same list, or, when `LVLF.fNoRestart` is set, only after a paragraph of a
+///   level more significant than `LVLF.ilvlRestartLim`.
+/// - The first paragraph of an `LFO` at a level whose `LFOLVL` sets
+///   `fStartAt` restarts that level at the override's start value (or at the
+///   replacement `LVL`'s `iStartAt` when `fFormatting` is also set). A
+///   replacement `LVL` without `fStartAt` keeps the definition's start
+///   value.
+/// - The level text `LVL.xst` holds a placeholder at each position
+///   `LVLF.rgbxchNums` names. A placeholder for the paragraph's own level
+///   shows its number; one for a more significant level shows that level's
+///   current number. With `LVLF.fLegal`,
+///   the numbers of the more significant levels are shown in arabic digits
+///   unless their format is `msonfcArabicLZ`.
+/// - A paragraph counts once for each more significant level of its list
+///   that has no counted paragraph since that level last restarted, as if
+///   a paragraph of that level preceded it: such a level shows its start
+///   value, and its next paragraph continues from there (a list that
+///   begins at its second level shows `1.1`, and its next first-level
+///   paragraph shows `2.`).
+/// - A paragraph whose `iLvl` is 12 is skipped: it shows no label and does
+///   not count. An `iLfo` of 0 or `0xF801` places a paragraph in no list.
+/// - A legacy autonumbering descriptor (`sprmPAnld`) on a paragraph does not
+///   number it: in a Word 97 or later document only `iLfo` and `iLvl` place
+///   a paragraph in a list, as Word and LibreOffice show it.
+/// - Every story (main text, footnotes, headers and footers, comments,
+///   endnotes, text boxes, header text boxes) keeps its own counters.
+///
+/// Number formats ([MS-OSHARED] 2.2.1.3 `MSONFC`) render as Word renders
+/// them for decimal, zero-padded decimal, upper and lower roman, upper and
+/// lower letters, full-width decimal, the enclosed decimal forms up to 20,
+/// number-in-dash, and, when the paragraph's first run is in an English
+/// language, ordinal (`1st`), cardinal text (`One`) and ordinal text
+/// (`First`). Any other format, or a number outside a
+/// format's range, is reported as a [`ListLabelError`] instead of a guess.
 pub struct ListLabelResolver<'d> {
     tables: Option<&'d ListTables>,
     stories: Vec<(u32, u32)>,
