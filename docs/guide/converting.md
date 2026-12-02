@@ -43,6 +43,12 @@ audit's ceiling, so a workbook the reader accepts can be written; lower it to
 bound the audit of untrusted input. The setting applies to `convert_to_with`
 and `export_with`; it does not change source-backed exact publication.
 
+An XLS workbook opened with raised external-link bounds
+(`OpenOptions::xls_external_link_limits`) is read again under the same
+bounds when it converts. `litchi::ConversionOptions::xls_external_link_limits`
+selects other bounds; the converter also applies them to an XLS source given
+as bytes.
+
 The CLI exposes the same operation with `litchi convert INPUT OUTPUT` and
 `--fail-on-loss`.
 

@@ -109,7 +109,7 @@ fn main() {
 | `ooxml_encryption_limits` | Encrypted OOXML packages. |
 | `doc` | Legacy Word source limits and leniency (`DocOptions`). |
 | `ppt_source_limits` | Legacy PowerPoint. |
-| `xls_external_link_limits` | The external-link records a legacy Excel workbook keeps: linked workbooks, their sheet names and cached cell values (`litchi::xls::ExternalLinkLimits`). |
+| `xls_external_link_limits` | The external-link records a legacy Excel workbook keeps: linked workbooks, their sheet names and cached cell values (`litchi::xls::ExternalLinkLimits`). Edits and conversions of the workbook keep them. |
 | `rtf_options` | RTF source limits and repair policy. |
 | `odf_options` | Every OpenDocument format. |
 | `pages_options`, `keynote_options`, `numbers_options` | Apple iWork. |
