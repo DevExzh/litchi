@@ -2205,7 +2205,7 @@ fn eager_write_text_to<W: Write + ?Sized>(
                     cell.row().saturating_add(1),
                     cell.column().saturating_add(1),
                 );
-                line.push_str(&text);
+                litchi_core::text_output::push_sparse_cell_text(&mut line, &text);
                 writer.write_object(TextObjectKind::Paragraph, &line)?;
             }
         }

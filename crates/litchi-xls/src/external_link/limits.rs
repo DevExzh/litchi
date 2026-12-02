@@ -81,6 +81,14 @@ impl fmt::Display for ExternalLinkLimitKind {
 /// values (each a number, a Boolean, an error or a string of up to 255
 /// characters), so raise them only for trusted input.
 ///
+/// The bounds apply where the records are read: an eager open reads them
+/// while it opens the workbook, and a source-backed (path) open when a read
+/// first needs the eager workbook, such as a cell edit, a conversion or a
+/// trait read; the edits, conversions and validation of an opened workbook
+/// keep the bounds it was opened with. Records an edit authors (the sheet
+/// names of a linked workbook, a DDE or OLE value matrix) stay within the
+/// default bounds whatever these are.
+///
 /// ```
 /// use litchi_xls::{ExternalLinkLimits, OpenOptions};
 ///

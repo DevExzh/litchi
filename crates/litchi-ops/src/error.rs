@@ -874,6 +874,18 @@ impl Error {
                 Source::Xls(error) => Some(error),
                 Source::XlsSource(litchi_xls::SourceBackedError::Parse(error)) => Some(error),
                 Source::XlsPackage(litchi_xls::package::Error::Reader(error)) => Some(error),
+                // The path route reads the workbook through a source-backed
+                // owner, whose eager materialization may fail now or have
+                // failed on an earlier read.
+                Source::XlsPackage(litchi_xls::package::Error::Source(
+                    litchi_xls::SourceBackedError::Parse(error),
+                )) => Some(error),
+                Source::XlsPackage(litchi_xls::package::Error::CachedSource(error)) => {
+                    match error.as_ref() {
+                        litchi_xls::SourceBackedError::Parse(error) => Some(error),
+                        _ => None,
+                    }
+                },
                 _ => None,
             };
             if let Some(litchi_xls::Error::Limit {

@@ -1302,7 +1302,11 @@ impl SourceBackedWorkbook {
             // An automatic layout holds the worksheets read while their dense
             // rectangles fit, and writes them densely once every worksheet
             // fits, or sparsely from the first that does not.
+            // The held worksheets' cell text is charged against the output
+            // byte limit: whichever layout applies writes all of it, so a
+            // workbook past the limit fails before more is held.
             let mut held: Vec<(&str, SourceTextSheet)> = Vec::new();
+            let mut held_text_bytes = 0_u64;
             for sheet in owner
                 .sheets
                 .iter()
@@ -1339,6 +1343,18 @@ impl SourceBackedWorkbook {
                         write_sparse_text_sheet(&sheet.name, &collected, &mut writer, execution)?;
                     },
                     _ => {
+                        held_text_bytes =
+                            held_text_bytes.saturating_add(collected.retained_text_bytes);
+                        if held_text_bytes > options.max_output_bytes() {
+                            return Err(TextOutputError::Limit {
+                                limit: litchi_core::TextOutputLimit::new(
+                                    litchi_core::TextOutputLimitKind::OutputBytes,
+                                    held_text_bytes,
+                                    options.max_output_bytes(),
+                                ),
+                                progress: writer.progress(),
+                            });
+                        }
                         held.try_reserve(1).map_err(|_error| {
                             writer.document_error(SourceBackedError::Allocation {
                                 resource: "source-backed text worksheets",
@@ -4054,7 +4070,7 @@ fn write_sparse_text_sheet<'options, 'output, W: Write + ?Sized>(
             u32::from(position.0) + 1,
             u32::from(position.1) + 1,
         );
-        line.push_str(&text);
+        litchi_core::text_output::push_sparse_cell_text(&mut line, &text);
         writer.write_object(TextObjectKind::Paragraph, &line)?;
     }
     Ok(())

@@ -45,6 +45,14 @@ pub(crate) fn install(
             )
         })?;
     }
+    if let Some(value) = xml_attribute_limit
+        && (value == 0 || value > SaveOptions::MAX_XLSX_XML_ATTRIBUTE_LIMIT)
+    {
+        return Err(invalid(
+            "--xml-attribute-limit",
+            SaveOptions::MAX_XLSX_XML_ATTRIBUTE_LIMIT,
+        ));
+    }
     let _ = LIMITS.set(Limits {
         open: OpenOptions::new().xls_external_link_limits(external),
         xml_attribute_limit,

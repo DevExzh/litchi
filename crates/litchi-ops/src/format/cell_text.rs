@@ -141,23 +141,22 @@ where
         let mut stored = Vec::new();
         for cell in sheet.cells() {
             let cell = cell?;
+            // Charge each stored cell before it is retained.
+            self.stored_cells = self.stored_cells.saturating_add(1);
+            if self.stored_cells > self.budget.maximum {
+                return Err(sparse_text_limit(
+                    self.budget.format,
+                    sheet.name(),
+                    self.stored_cells,
+                    self.budget.maximum,
+                ));
+            }
             let text = {
                 let mut text = String::new();
                 append_cell_text(&mut text, cell.value());
                 text
             };
             stored.push((cell.row(), cell.column(), text));
-        }
-        self.stored_cells = self
-            .stored_cells
-            .saturating_add(u64::try_from(stored.len()).unwrap_or(u64::MAX));
-        if self.stored_cells > self.budget.maximum {
-            return Err(sparse_text_limit(
-                self.budget.format,
-                sheet.name(),
-                self.stored_cells,
-                self.budget.maximum,
-            ));
         }
         stored.sort_by_key(|(row, column, _)| (*row, *column));
         for (row, column, text) in stored {
@@ -170,7 +169,7 @@ where
                 row,
                 column,
             );
-            self.out.push_str(&text);
+            litchi_core::text_output::push_sparse_cell_text(&mut self.out, &text);
             self.out.push('\n');
         }
         Ok(())

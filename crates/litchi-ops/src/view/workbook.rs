@@ -302,12 +302,13 @@ fn write_sparse_cells<W: Write + ?Sized>(
     let mut stored = Vec::new();
     for cell in litchi_core::sheet::Worksheet::cells(worksheet) {
         let cell = cell.map_err(|error| writer.document_error(error))?;
+        // Charge each stored cell before it is retained.
+        *cells_seen = cells_seen.saturating_add(1);
+        writer.check_cells::<crate::Error>(*cells_seen, options.max_cells())?;
         let mut text = String::new();
         append_cell_value(&mut text, cell.value());
         stored.push((cell.row(), cell.column(), text));
     }
-    *cells_seen = cells_seen.saturating_add(u64::try_from(stored.len()).unwrap_or(u64::MAX));
-    writer.check_cells::<crate::Error>(*cells_seen, options.max_cells())?;
     stored.sort_by_key(|(row, column, _)| (*row, *column));
     let name = litchi_core::sheet::Worksheet::name(worksheet);
     let mut line = String::new();
@@ -317,7 +318,7 @@ fn write_sparse_cells<W: Write + ?Sized>(
         }
         line.clear();
         litchi_core::text_output::push_sparse_cell_reference(&mut line, name, row, column);
-        line.push_str(&text);
+        litchi_core::text_output::push_sparse_cell_text(&mut line, &text);
         writer.write_object(TextObjectKind::Paragraph, &line)?;
     }
     Ok(())

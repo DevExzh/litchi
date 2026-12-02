@@ -2259,7 +2259,7 @@ fn limit_options_raise_the_xls_and_xlsx_bounds() {
     assert_ne!(run.status, 0, "{}", run.stderr);
     assert!(
         run.stderr
-            .contains("suggestion: raise --xml-attribute-limit if the input is trusted\n"),
+            .contains("suggestion: raise --xml-attribute-limit if the output size is acceptable\n"),
         "{}",
         run.stderr
     );
@@ -2276,6 +2276,47 @@ fn limit_options_raise_the_xls_and_xlsx_bounds() {
         ],
     );
     assert_eq!(text_of(&path, "/Sheet1/A1"), "edited");
+
+    let run = expect(
+        4,
+        [
+            "--xml-attribute-limit",
+            "0",
+            "set",
+            file,
+            "/Sheet1/A1",
+            "--prop",
+            "value=x",
+        ],
+    );
+    assert!(
+        run.stderr
+            .contains("--xml-attribute-limit must be between 1 and 1000000"),
+        "{}",
+        run.stderr
+    );
+
+    // A path-opened workbook past an external-link bound names the option
+    // when a read first reaches those records.
+    let linked = fixture("govdocs1/xls/728515.xls");
+    let run = litchi(["view", arg(&linked), "text"]);
+    assert_ne!(run.status, 0, "{}", run.stdout);
+    assert!(
+        run.stderr
+            .contains("suggestion: raise --xls-max-external-sheets if the input is trusted\n"),
+        "{}",
+        run.stderr
+    );
+    expect(
+        0,
+        [
+            "--xls-max-external-sheets",
+            "342",
+            "view",
+            arg(&linked),
+            "text",
+        ],
+    );
 
     // The XLS external-link bounds are checked when the run starts.
     let run = expect(

@@ -32,6 +32,12 @@ pub const DEFAULT_MAX_TEXT_OUTPUT_CELLS: u64 = 4_000_000;
 /// litchi_core::text_output::push_sparse_cell_reference(&mut line, "Q1 '24", 7, 3);
 /// assert_eq!(line, "'Q1 ''24'!C7\t");
 /// ```
+///
+/// The layout applies to the worksheet text of XLS, XLSX and XLSB
+/// workbooks (their `File::text` and `File::text_to`), and to the streamed
+/// text of every workbook view other than Numbers. The `File::text` of an
+/// ODS spreadsheet stays dense, bounded by the output bytes, and Numbers
+/// tables are written by their own table text, which no layout changes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SheetTextLayout {
@@ -45,7 +51,9 @@ pub enum SheetTextLayout {
     /// A streaming writer holds the stored cells of the worksheets it has
     /// read until it knows which layout applies; they are at most
     /// `max_cells` cells, because the stored cells of a worksheet lie inside
-    /// its used range.
+    /// its used range, and the writer of a source-backed XLS workbook also
+    /// charges the held cells' text to `max_output_bytes`, which every
+    /// layout writes in full.
     #[default]
     Automatic,
     /// Every worksheet, in workbook order, from `A1` to the last cell of its
@@ -58,17 +66,22 @@ pub enum SheetTextLayout {
     /// Every worksheet, in workbook order, writes one line for each cell
     /// whose text is not empty, in row-major order, and nothing for empty
     /// cells, empty rows or a worksheet without text. A line is the cell's
-    /// sheet-qualified `A1` reference, a tab, and the cell's text exactly as
-    /// the dense layout writes it: the worksheet name in single quotes, with
-    /// each quote of the name doubled, then `!`, the column letters and the
-    /// one-based row number, as [`push_sparse_cell_reference`] writes it.
-    /// `Sheet1` cell `C7` holding `42` is the line `'Sheet1'!C7<TAB>42`.
+    /// sheet-qualified `A1` reference, a tab, and the cell's text as the
+    /// dense layout writes it, escaped: the reference is the worksheet name
+    /// in single quotes, with each quote of the name doubled, then `!`, the
+    /// column letters and the one-based row number, as
+    /// [`push_sparse_cell_reference`] writes it; [`push_sparse_cell_text`]
+    /// writes the text. `Sheet1` cell `C7` holding `42` is the line
+    /// `'Sheet1'!C7<TAB>42`.
     ///
-    /// The reference ends at the first tab, which no reference contains, so
-    /// the position of every line's text is unambiguous; as in the dense
-    /// layout, a cell text that itself holds a line break continues on the
-    /// next line. The stored cells of all worksheets together, empty or not,
-    /// are charged against [`TextOutputOptions::max_cells`].
+    /// In the sheet name and the cell text a backslash is written `\\`, a
+    /// tab `\t`, a line feed `\n` and a carriage return `\r`; every other
+    /// character is written as itself. A line therefore holds exactly one
+    /// tab, after the reference, and every record is exactly one line, so
+    /// the position of every cell's text is unambiguous. The dense layout
+    /// escapes nothing. The stored cells of all worksheets together, empty
+    /// or not, are charged against [`TextOutputOptions::max_cells`], one by
+    /// one as they are read.
     Sparse,
 }
 
@@ -87,14 +100,14 @@ impl SheetTextLayout {
 
 /// Append the sparse-layout prefix of a cell: its sheet-qualified `A1`
 /// reference and a tab, for the one-based `row` and `column` of worksheet
-/// `sheet`. See [`SheetTextLayout::Sparse`].
+/// `sheet`, with the name escaped as [`SheetTextLayout::Sparse`] defines.
 pub fn push_sparse_cell_reference(out: &mut String, sheet: &str, row: u32, column: u32) {
     out.push('\'');
     for character in sheet.chars() {
         if character == '\'' {
             out.push('\'');
         }
-        out.push(character);
+        push_sparse_escaped(out, character);
     }
     out.push_str("'!");
     let mut letters = [0_u8; 7];
@@ -111,6 +124,31 @@ pub fn push_sparse_cell_reference(out: &mut String, sheet: &str, row: u32, colum
     }
     out.push_str(&row.to_string());
     out.push('\t');
+}
+
+/// Append a cell's text in the sparse layout: a backslash, tab, line feed
+/// or carriage return escaped as `\\`, `\t`, `\n` or `\r`, every other
+/// character as itself. See [`SheetTextLayout::Sparse`].
+///
+/// ```
+/// let mut line = String::new();
+/// litchi_core::text_output::push_sparse_cell_text(&mut line, "a\tb\nc\\d");
+/// assert_eq!(line, "a\\tb\\nc\\\\d");
+/// ```
+pub fn push_sparse_cell_text(out: &mut String, text: &str) {
+    for character in text.chars() {
+        push_sparse_escaped(out, character);
+    }
+}
+
+fn push_sparse_escaped(out: &mut String, character: char) {
+    match character {
+        '\\' => out.push_str("\\\\"),
+        '\t' => out.push_str("\\t"),
+        '\n' => out.push_str("\\n"),
+        '\r' => out.push_str("\\r"),
+        other => out.push(other),
+    }
 }
 
 /// Separator used before each object after the first emitted object.
@@ -754,6 +792,17 @@ mod tests {
         assert_eq!(reference("", 2, 27), "''!AA2\t");
         assert_eq!(reference("S", 3, 256), "'S'!IV3\t");
         assert_eq!(reference("S", 1_048_576, 16_384), "'S'!XFD1048576\t");
+        assert_eq!(reference("a\tb\nc\\", 1, 1), "'a\\tb\\nc\\\\'!A1\t");
+    }
+
+    #[test]
+    fn sparse_text_escapes_the_line_structure() {
+        let mut out = String::new();
+        push_sparse_cell_text(&mut out, "x\r\ny\tz\\");
+        assert_eq!(out, "x\\r\\ny\\tz\\\\");
+        let mut plain = String::new();
+        push_sparse_cell_text(&mut plain, "plain 'text'");
+        assert_eq!(plain, "plain 'text'");
     }
 
     #[test]

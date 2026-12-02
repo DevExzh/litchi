@@ -459,7 +459,6 @@ impl Xls {
     }
 
     /// The external-link bounds the workbook was opened under.
-    #[cfg(feature = "conversion")]
     pub(crate) fn external_link_limits(&self) -> litchi_xls::ExternalLinkLimits {
         self.owner().external_link_limits()
     }

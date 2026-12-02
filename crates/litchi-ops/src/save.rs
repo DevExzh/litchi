@@ -88,6 +88,11 @@ pub struct SaveOptions {
 }
 
 impl SaveOptions {
+    /// The largest value [`Self::xlsx_xml_attribute_limit`] accepts; a save
+    /// with a larger one fails with `invalid_argument`.
+    #[cfg(feature = "xlsx")]
+    pub const MAX_XLSX_XML_ATTRIBUTE_LIMIT: usize = litchi_xlsx::XML_ATTRIBUTE_CEILING;
+
     /// Construct the default save policy.
     #[must_use]
     pub const fn new() -> Self {
