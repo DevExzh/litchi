@@ -2387,12 +2387,13 @@ dependencies = [
 [[package]]
 name = "mathema"
 version = "0.1.0"
-source = "git+https://github.com/DevExzh/mathema?rev=68ff6c5b44e6b65389442b6fc406f11c2e97b3ab#68ff6c5b44e6b65389442b6fc406f11c2e97b3ab"
+source = "git+https://github.com/DevExzh/mathema?rev=f09e675462b01ae500d6b45c7f1c2e64bf6bbdff#f09e675462b01ae500d6b45c7f1c2e64bf6bbdff"
 dependencies = [
  "fontdue",
  "jpeg-encoder",
  "nom",
  "phf",
+ "png",
  "quick-xml 0.42.0",
  "smallvec",
  "thiserror",
