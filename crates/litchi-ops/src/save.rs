@@ -371,7 +371,9 @@ impl File {
                 #[cfg(feature = "ppt")]
                 Self::Ppt(handle) => save_ppt(handle, &destination, options)?,
                 #[cfg(feature = "xlsx")]
-                Self::Xlsx(handle) => handle.save_to(&destination, options)?,
+                Self::Xlsx(handle) => handle
+                    .save_to(&destination, options)
+                    .map_err(Error::for_xlsx_save)?,
                 #[cfg(feature = "xlsb")]
                 Self::Xlsb(handle) => handle.save_to(&destination, options)?,
                 #[cfg(feature = "pptx")]

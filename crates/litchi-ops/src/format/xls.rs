@@ -113,7 +113,9 @@ fn leaf_open_options<'a>(
     options: &OpenOptions,
     password: Option<&'a str>,
 ) -> Result<litchi_xls::OpenOptions<'a>> {
-    let mut leaf_options = litchi_xls::OpenOptions::new().password(password);
+    let mut leaf_options = litchi_xls::OpenOptions::new()
+        .password(password)
+        .external_link_limits(options.xls_external_link_limits);
     if let Some(maximum) = options.max_input_bytes {
         let maximum = maximum.min(litchi_xls::SourceLimits::MAX_INPUT_BYTES as u64);
         let maximum = usize::try_from(maximum).unwrap_or(usize::MAX);

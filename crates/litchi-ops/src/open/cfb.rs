@@ -607,14 +607,18 @@ fn xls_source(
 
         let is_signed = signed(&&shared);
         let shared = Arc::new(shared);
-        match litchi_xls::raw::source_backed_workbook_from_shared_ole_file(
+        match litchi_xls::raw::source_backed_workbook_from_shared_ole_file_with_options(
             Arc::clone(&shared),
-            litchi_xls::SourceBackedLimits::default().with_max_input_bytes(
-                options
-                    .max_input_bytes
-                    .unwrap_or(super::NEUTRAL_MAX_INPUT_BYTES)
-                    .min(litchi_cfb::SharedOleFileLimits::MAX_INPUT_BYTES),
-            ),
+            litchi_xls::SourceBackedOptions::new()
+                .limits(
+                    litchi_xls::SourceBackedLimits::default().with_max_input_bytes(
+                        options
+                            .max_input_bytes
+                            .unwrap_or(super::NEUTRAL_MAX_INPUT_BYTES)
+                            .min(litchi_cfb::SharedOleFileLimits::MAX_INPUT_BYTES),
+                    ),
+                )
+                .external_link_limits(options.xls_external_link_limits),
         ) {
             Ok(workbook) => {
                 let observed = workbook.source_version()?;

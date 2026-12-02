@@ -575,6 +575,30 @@ pub enum Remedy {
     FixedLimit,
 }
 
+/// The option that raises the bound a [`Remedy::RaiseLimit`] error
+/// exceeded, as data, so a binding or a command-line front end can name its
+/// own spelling of it. [`Error::limit_option`] returns it for the bounds the
+/// bindings expose; the Rust suggestion names every option.
+///
+/// ```
+/// use litchi_ops::{Code, Error};
+///
+/// let error = Error::new(Code::LimitExceeded, "too many rows");
+/// assert_eq!(error.limit_option(), None);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum LimitOption {
+    /// A bound of [`crate::OpenOptions::xls_external_link_limits`]: the
+    /// setter of [`litchi_xls::ExternalLinkLimits`] the kind names.
+    #[cfg(feature = "xls")]
+    XlsExternalLink(litchi_xls::ExternalLinkLimitKind),
+    /// The aggregate XML attribute bound of an XLSX save,
+    /// [`crate::SaveOptions::xlsx_xml_attribute_limit`].
+    #[cfg(feature = "xlsx")]
+    XlsxXmlAttributes,
+}
+
 impl Remedy {
     /// The Rust suggestion of a conversion remedy.
     #[cfg(any(feature = "doc", feature = "xls", feature = "ppt"))]
@@ -752,6 +776,24 @@ impl Error {
         self
     }
 
+    /// The error of an XLSX save: a part whose XML attributes exceed the
+    /// authored-output bound names `SaveOptions::xlsx_xml_attribute_limit`,
+    /// which raises it, with [`Remedy::RaiseLimit`].
+    #[cfg(feature = "xlsx")]
+    pub(crate) fn for_xlsx_save(mut self) -> Self {
+        let attributes = match self.leaf() {
+            Source::Opc(error) | Source::Xlsx(litchi_xlsx::Error::Package(error)) => {
+                error.is_xml_attribute_limit()
+            },
+            _ => false,
+        };
+        if attributes {
+            self.0.suggestion = Some(Cow::Borrowed(XLSX_XML_ATTRIBUTE_SUGGESTION));
+            self.0.remedy = Some(Remedy::RaiseLimit);
+        }
+        self
+    }
+
     /// Sets the format of the document the failing operation worked on.
     #[must_use]
     pub fn with_format(mut self, format: FileFormat) -> Self {
@@ -816,6 +858,45 @@ impl Error {
     #[must_use]
     pub fn remedy(&self) -> Option<Remedy> {
         self.0.remedy
+    }
+
+    /// The option that raises the exceeded bound of a
+    /// [`Remedy::RaiseLimit`] error, for the bounds whose option a binding
+    /// may spell in its own terms; `None` for every other error.
+    #[must_use]
+    pub fn limit_option(&self) -> Option<LimitOption> {
+        if self.0.remedy != Some(Remedy::RaiseLimit) {
+            return None;
+        }
+        #[cfg(feature = "xls")]
+        {
+            let xls = match self.leaf() {
+                Source::Xls(error) => Some(error),
+                Source::XlsSource(litchi_xls::SourceBackedError::Parse(error)) => Some(error),
+                Source::XlsPackage(litchi_xls::package::Error::Reader(error)) => Some(error),
+                _ => None,
+            };
+            if let Some(litchi_xls::Error::Limit {
+                kind: litchi_xls::LimitKind::ExternalLink(kind),
+                ..
+            }) = xls
+            {
+                return Some(LimitOption::XlsExternalLink(*kind));
+            }
+        }
+        #[cfg(feature = "xlsx")]
+        {
+            let opc = match self.leaf() {
+                Source::Opc(error) | Source::Xlsx(litchi_xlsx::Error::Package(error)) => {
+                    Some(error)
+                },
+                _ => None,
+            };
+            if opc.is_some_and(litchi_opc::OpcError::is_xml_attribute_limit) {
+                return Some(LimitOption::XlsxXmlAttributes);
+            }
+        }
+        None
     }
 
     /// The format of the document the failing operation worked on, when known.
@@ -1118,6 +1199,39 @@ const CALC_LIMIT_SUGGESTION: &str =
     "raise `calc::Options::max_cells` or `calc::Options::max_depth`";
 #[cfg(feature = "conversion")]
 const CONVERSION_LIMIT_SUGGESTION: &str = "raise the matching bound in the `conversion::Limits` passed with `conversion::Options::limits` if the input is trusted";
+/// The suggestion naming the [`litchi_xls::ExternalLinkLimits`] setter that
+/// raises the external-link bound `kind`.
+#[cfg(feature = "xls")]
+const fn xls_external_link_suggestion(kind: litchi_xls::ExternalLinkLimitKind) -> &'static str {
+    use litchi_xls::ExternalLinkLimitKind as Kind;
+    match kind {
+        Kind::SupportingBooks => {
+            "raise `ExternalLinkLimits::with_max_supporting_books` in `OpenOptions::xls_external_link_limits` if the input is trusted"
+        },
+        Kind::ExternalSheets => {
+            "raise `ExternalLinkLimits::with_max_external_sheets` in `OpenOptions::xls_external_link_limits` if the input is trusted"
+        },
+        Kind::CachedCells => {
+            "raise `ExternalLinkLimits::with_max_cached_cells` in `OpenOptions::xls_external_link_limits` if the input is trusted"
+        },
+        Kind::ExternalNames => {
+            "raise `ExternalLinkLimits::with_max_external_names` in `OpenOptions::xls_external_link_limits` if the input is trusted"
+        },
+        Kind::ExternalNameBytes => {
+            "raise `ExternalLinkLimits::with_max_external_name_bytes` in `OpenOptions::xls_external_link_limits` if the input is trusted"
+        },
+        Kind::DdeOleValues => {
+            "raise `ExternalLinkLimits::with_max_dde_ole_values` in `OpenOptions::xls_external_link_limits` if the input is trusted"
+        },
+        _ => {
+            "raise the matching bound of `OpenOptions::xls_external_link_limits` if the input is trusted"
+        },
+    }
+}
+/// The suggestion for an XLSX save whose XML attributes exceed the
+/// authored-output bound.
+#[cfg(feature = "xlsx")]
+pub(crate) const XLSX_XML_ATTRIBUTE_SUGGESTION: &str = "raise `SaveOptions::xlsx_xml_attribute_limit` and save with `File::save_with` if the output size is acceptable";
 #[cfg(feature = "xls")]
 const READER_LIMIT_SUGGESTION: &str = "the reader's bound is fixed and no open option raises it; save a copy of the workbook with fewer of them, for example in Excel or LibreOffice";
 #[cfg(feature = "doc")]
@@ -2261,6 +2375,11 @@ impl Classify for litchi_xls::Error {
             Self::EncryptedMetadata => {
                 Class::suggest(Code::UnsupportedCapability, ENCRYPTED_METADATA_SUGGESTION)
             },
+            // The external-link bounds are `OpenOptions::xls_external_link_limits`.
+            Self::Limit {
+                kind: litchi_xls::LimitKind::ExternalLink(kind),
+                ..
+            } => Class::raise(xls_external_link_suggestion(*kind)),
             // The input bound is `OpenOptions::max_input_bytes`, up to the
             // reader's ceiling; the other workbook bounds are fixed.
             Self::Limit {

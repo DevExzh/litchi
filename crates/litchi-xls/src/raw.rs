@@ -55,6 +55,18 @@ pub fn source_backed_workbook_from_shared_ole_file(
     )
 }
 
+/// Adopt an already-indexed positional CFB file as a source-backed workbook
+/// under explicit `options`.
+///
+/// # Errors
+/// Returns the typed source-backed error if the workbook globals are refused.
+pub fn source_backed_workbook_from_shared_ole_file_with_options(
+    cfb: Arc<SharedOleFile>,
+    options: SourceBackedOptions,
+) -> Result<SourceBackedWorkbook, SourceBackedError> {
+    SourceBackedWorkbook::from_shared_ole_file_with_options(cfb, options)
+}
+
 /// Admit explicitly transformed source bytes under the original package's
 /// retained edit limits. The caller is responsible for authorizing and
 /// validating the transformation (for example, signature removal).
