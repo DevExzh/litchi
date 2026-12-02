@@ -480,3 +480,40 @@ fn combined_axis_fields_read_and_keep_their_bits_through_edits() {
         assert_eq!(table.fields[0].axis, axis);
     }
 }
+
+#[test]
+fn a_data_axis_field_without_a_data_item_is_unreadable_and_not_writable() {
+    // Point the only SXDI (0x00C5) at the hidden field: the combined-axis
+    // field is then on the data axis with no data item naming it.
+    let mut bytes = combined_axis_workbook(0x0009);
+    let sxdi = bytes
+        .windows(4)
+        .enumerate()
+        .filter(|(_, window)| window[..2] == [0xC5, 0x00] && window[3] == 0)
+        .map(|(offset, _)| offset)
+        .find(|&offset| bytes[offset + 4..offset + 6] == [0, 0])
+        .unwrap();
+    bytes[sxdi + 4] = 1;
+    let workbook = Reader::new(Cursor::new(bytes)).unwrap();
+    assert!(
+        workbook
+            .xls_worksheet(0)
+            .unwrap()
+            .pivot_table("CombinedPivot")
+            .is_none()
+    );
+    assert!(!workbook.tolerance_report().defects().is_empty());
+
+    // An edit that removes the data item is refused.
+    let original = combined_axis_workbook(0x0009);
+    let mut editor = litchi_xls::Package::from_bytes(&original)
+        .unwrap()
+        .edit_pivot_views()
+        .unwrap();
+    assert!(
+        editor
+            .update_by_name(0, "CombinedPivot", |table| table.data_items.clear())
+            .is_err()
+    );
+    assert_eq!(editor.commit().unwrap().patch().after().to_vec(), original);
+}

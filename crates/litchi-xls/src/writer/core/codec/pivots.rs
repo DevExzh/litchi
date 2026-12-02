@@ -1,4 +1,4 @@
-use super::super::model::validate_pivot_table_config;
+use super::super::model::{validate_pivot_table_axes, validate_pivot_table_config};
 use super::super::{
     Builder, CellPos, CellValue, PivotCacheValue, PivotCellXfRole, PivotFieldConfig,
     PivotTableConfig, WritableCell, WritablePivotDataItem, WritablePivotField, WritablePivotItem,
@@ -91,7 +91,10 @@ impl Builder {
     /// # Errors
     ///
     /// Refuses, before changing the writer, a configuration whose ranges,
-    /// fields or cache rows are inconsistent; a string longer than its
+    /// fields or cache rows are inconsistent, including a field axis that is
+    /// not a valid `SXAxis` value, a field on the data axis that no data item
+    /// uses, or a data axis other than none, row, column, page or data
+    /// ([`Error::InvalidData`]); a string longer than its
     /// record's `cch` allows, counted in UTF-16 code units
     /// ([`Error::StringTooLong`]: the table name 255, the data field name
     /// 254, a field name 255, an item name 254, a data item name 255, a
@@ -124,6 +127,7 @@ impl Builder {
             return Err(super::workbook::xfcrc_capacity_error());
         }
         check_reader_bounds(worksheet, &config)?;
+        validate_pivot_table_axes(&config)?;
 
         // Generate pivot output cells BEFORE consuming config.fields / config.data_items.
         // Excel validates that DIMENSIONS and cell content are consistent with the
@@ -252,9 +256,18 @@ impl Builder {
     /// ```
     fn generate_pivot_output_cells(cfg: &PivotTableConfig) -> Result<Vec<WritableCell>> {
         // Identify fields per axis.
-        let row_field = cfg.fields.iter().find(|f| f.axis & 0x0007 == 0x0001);
-        let col_field = cfg.fields.iter().find(|f| f.axis & 0x0007 == 0x0002);
-        let page_field = cfg.fields.iter().find(|f| f.axis & 0x0007 == 0x0004);
+        let row_field = cfg
+            .fields
+            .iter()
+            .find(|f| on_axis(f.axis, crate::PivotAxis::Row));
+        let col_field = cfg
+            .fields
+            .iter()
+            .find(|f| on_axis(f.axis, crate::PivotAxis::Column));
+        let page_field = cfg
+            .fields
+            .iter()
+            .find(|f| on_axis(f.axis, crate::PivotAxis::Page));
 
         let data_item = cfg.data_items.first();
 
@@ -478,4 +491,10 @@ impl Builder {
 
         (sorted_labels, cache_to_sorted)
     }
+}
+
+/// Whether a field's `SXAxis` bits place it on `placement`, with or without
+/// the data bit.
+fn on_axis(bits: u16, placement: crate::PivotAxis) -> bool {
+    crate::PivotAxis::from_u16(bits).is_ok_and(|axis| axis.placement() == placement)
 }

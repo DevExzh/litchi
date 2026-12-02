@@ -584,6 +584,18 @@ fn validate_tables(
                     return Err(invalid(SXIVD_TYPE, "axis field index is out of range"));
                 }
             }
+            for (index, field) in table.fields.iter().enumerate() {
+                // [MS-XLS] 2.4.309: a field with the data bit set has an
+                // SXDI record that names it.
+                if field.axis.is_data()
+                    && !table
+                        .data_items
+                        .iter()
+                        .any(|data| usize::from(data.source_field_index) == index)
+                {
+                    return Err(invalid(SXVD_TYPE, "data-axis pivot field has no data item"));
+                }
+            }
             for page in &table.page_entries {
                 if usize::from(page.field_index) >= table.fields.len() {
                     return Err(invalid(SXPI_TYPE, "page field index is out of range"));

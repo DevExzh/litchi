@@ -3,7 +3,7 @@
 //! This module owns semantic values, validation, and the public object model;
 //! BIFF record framing and parsing live in the sibling codec module.
 
-use super::codec::{SXVD_TYPE, cache_invalid};
+use super::codec::{SXVD_TYPE, SXVIEW_TYPE, cache_invalid};
 use crate::error::{Error, Result};
 
 /// A BIFF8 cell error stored in an `SXERROR` `PivotCache` item.
@@ -391,6 +391,13 @@ impl PivotCache {
 /// Use [`PivotAxis::placement`] for the row, column or page placement and
 /// [`PivotAxis::is_data`] for the data bit instead of matching every
 /// combination.
+///
+/// The combined variants occur only on pivot fields
+/// ([`PivotViewField::axis`]). The `SXView` default data axis
+/// ([`PivotViewDef::data_axis`]) is one of [`PivotAxis::None`],
+/// [`PivotAxis::Row`], [`PivotAxis::Column`], [`PivotAxis::Page`] or
+/// [`PivotAxis::Data`]: [MS-XLS] 2.4.313 asks for the row or column axis
+/// there, and the other single values are still read as before.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PivotAxis {
@@ -427,6 +434,22 @@ impl PivotAxis {
             _ => Err(cache_invalid(
                 SXVD_TYPE,
                 format!("invalid PivotTable axis 0x{val:04X}"),
+            )),
+        }
+    }
+
+    /// Reads the `SXView` default data axis ([MS-XLS] 2.4.313
+    /// `sxaxis4Data`), which never combines the data bit with another axis.
+    pub(crate) fn from_sxview_data_axis(val: u16) -> Result<Self> {
+        match val {
+            0x0000 => Ok(Self::None),
+            0x0001 => Ok(Self::Row),
+            0x0002 => Ok(Self::Column),
+            0x0004 => Ok(Self::Page),
+            0x0008 => Ok(Self::Data),
+            _ => Err(cache_invalid(
+                SXVIEW_TYPE,
+                format!("invalid PivotTable default data axis 0x{val:04X}"),
             )),
         }
     }
@@ -561,7 +584,8 @@ pub struct PivotViewDef {
     pub data_col_count: u16,
     /// Total number of fields (dimensions).
     pub field_count: u16,
-    /// Axis used for the data field header (when >1 data field).
+    /// Axis used for the data field header (when >1 data field): never one
+    /// of the combined `...AndData` variants (see [`PivotAxis`]).
     pub data_axis: PivotAxis,
     /// Position of data field label within the axis.
     pub data_position: u16,

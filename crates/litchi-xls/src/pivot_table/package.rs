@@ -559,6 +559,19 @@ pub(crate) fn validate_pivot_cache_links(
             validate_axis_fields(table, &table.row_fields, PivotAxis::Row)?;
             validate_axis_fields(table, &table.column_fields, PivotAxis::Column)?;
             for (index, field) in table.fields.iter().enumerate() {
+                // [MS-XLS] 2.4.309: a field with the data bit set has an
+                // SXDI record that names it.
+                if field.axis.is_data()
+                    && !table
+                        .data_items
+                        .iter()
+                        .any(|item| usize::from(item.source_field_index) == index)
+                {
+                    return Err(cache_invalid(
+                        SXVD_TYPE,
+                        "data-axis pivot field has no SXDI data item",
+                    ));
+                }
                 let cache_field = &cache.fields()[index];
                 let visible_items = cache_field
                     .grouping()
