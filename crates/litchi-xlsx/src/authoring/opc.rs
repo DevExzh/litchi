@@ -182,9 +182,17 @@ pub(super) fn app_xml(metadata: &litchi_core::Metadata) -> String {
     let mut xml = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Properties \
          xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\" \
-         xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">\
-         <Application>Microsoft Excel</Application>",
+         xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\">",
     );
+    // A new workbook names litchi as its producer unless the caller set one.
+    let application = metadata
+        .application
+        .as_deref()
+        .unwrap_or(litchi_core::producer::NAME);
+    xml.push_str(&format!(
+        "<Application>{}</Application>",
+        escape(application)
+    ));
     if let Some(manager) = metadata.manager.as_deref() {
         xml.push_str(&format!("<Manager>{}</Manager>", escape(manager)));
     }

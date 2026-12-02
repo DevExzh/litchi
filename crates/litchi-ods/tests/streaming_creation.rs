@@ -167,11 +167,11 @@ fn assert_unfinished_zip(bytes: &[u8]) {
     );
 }
 
-fn assert_three_member_archive(bytes: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+fn assert_four_member_archive(bytes: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut archive = ZipArchive::new(Cursor::new(bytes)).expect("valid ZIP");
     assert_eq!(
         archive.len(),
-        3,
+        4,
         "streaming output has the fixed package topology"
     );
     let names: BTreeSet<String> = (0..archive.len())
@@ -189,9 +189,15 @@ fn assert_three_member_archive(bytes: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
         BTreeSet::from([
             "META-INF/manifest.xml".to_owned(),
             "content.xml".to_owned(),
+            "meta.xml".to_owned(),
             "mimetype".to_owned(),
         ])
     );
+    let meta = String::from_utf8(read_member(bytes, "meta.xml")).expect("meta is UTF-8");
+    assert!(meta.contains(&format!(
+        "<meta:generator>{}</meta:generator>",
+        litchi_core::producer::NAME_AND_VERSION
+    )));
     let mimetype = read_member(bytes, "mimetype");
     let content = read_member(bytes, "content.xml");
     let manifest = read_member(bytes, "META-INF/manifest.xml");
@@ -331,11 +337,11 @@ fn assert_execution_limit(error: StreamingError, resource: Resource, output: &[u
 }
 
 #[test]
-fn streams_empty_and_variable_rows_and_reopens_fixed_three_member_package() {
+fn streams_empty_and_variable_rows_and_reopens_fixed_four_member_package() {
     let (empty_output, empty_report) = control(&Vec::new());
     assert_eq!(empty_report.rows(), 0);
     assert_eq!(empty_report.cells(), 0);
-    assert_three_member_archive(&empty_output);
+    assert_four_member_archive(&empty_output);
     let empty_spreadsheet = Package::from_bytes(&empty_output)
         .expect("empty ODS reopens")
         .workbook()
@@ -347,7 +353,7 @@ fn streams_empty_and_variable_rows_and_reopens_fixed_three_member_package() {
     let (output, report) = control(&rows);
     assert_eq!(report.rows(), 3);
     assert_eq!(report.cells(), 5);
-    let (_mimetype, content, _manifest) = assert_three_member_archive(&output);
+    let (_mimetype, content, _manifest) = assert_four_member_archive(&output);
     assert_eq!(report.authored_content_xml_bytes(), content.len());
     assert_reopens_with_expected_scalars(&output);
 }

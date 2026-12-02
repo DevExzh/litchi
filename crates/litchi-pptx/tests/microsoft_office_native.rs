@@ -23,7 +23,7 @@ fn native_equations_keep_shape_owners_latex_structure_and_fallback_parts() {
     // typographic superscripts, whereas m:t contains ordinary digits.
     let expected = [
         (r"x= \frac{- b\pm \sqrt{b^{2}- 4ac}}{2a}", "𝑥=−𝑏±𝑏2−4𝑎𝑐2𝑎"),
-        (r"\sum\limits_{k= 1}^4 {k^2}= 30", "𝑘=14𝑘2=30"),
+        (r"\sum\limits_{k= 1}^{4} {k^{2}}= 30", "𝑘=14𝑘2=30"),
         (r"A= \begin{array}{cc} 1 & 2 \\ 3 & 4 \end{array}", "𝐴=1234"),
     ];
     let reopened = Package::from_bytes(&package.to_bytes().unwrap()).unwrap();

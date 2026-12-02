@@ -1861,7 +1861,10 @@ impl MutablePresentation {
                 ))
             });
         }
-        Ok(r#"<?xml version="1.0" encoding="UTF-8"?><office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3"><office:meta><meta:generator>Litchi/0.0.1</meta:generator></office:meta></office:document-meta>"#.to_string())
+        Ok(format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?><office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3"><office:meta><meta:generator>{}</meta:generator></office:meta></office:document-meta>"#,
+            litchi_core::producer::NAME_AND_VERSION
+        ))
     }
 
     /// Convert the presentation to bytes.

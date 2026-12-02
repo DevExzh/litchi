@@ -55,33 +55,36 @@ impl Builder {
         Ok(())
     }
 
-    /// Serializes the document-property streams, or `None` when no property
-    /// is set (the builder then emits no property stream, as it always did).
+    /// Serializes the document-property streams. They name litchi as the
+    /// application unless the caller set one.
     ///
     /// The `CryptoAPI` RC4 header this builder emits declares the properties
     /// encrypted (`fDocProps` clear), and protecting them needs the encrypted
     /// summary stream ([MS-OFFCRYPTO] 2.3.5.4), which is not produced, so that
-    /// combination is refused instead of storing the properties in plaintext.
+    /// combination is refused instead of storing the properties in plaintext,
+    /// and such a document without properties gets no property stream.
     /// XOR obfuscation and Office binary RC4 have no encrypted form for the
     /// property streams; there they are written in plaintext.
     fn property_streams(&self) -> Result<Option<Streams>, WriteError> {
-        if self.properties.is_empty() {
-            return Ok(None);
-        }
         if self.encryption.as_ref().is_some_and(|encryption| {
             matches!(
                 encryption.profile,
                 crate::encryption::EncryptionProfile::CryptoApiRc4 { .. }
             )
         }) {
+            if self.properties.is_empty() {
+                return Ok(None);
+            }
             return Err(WriteError::EncryptedMetadata);
         }
         // A container failure stays an OLE error; a stream that would not
         // read back as written keeps its typed property-set refusal.
-        self.properties.to_streams().map_err(|error| match error {
-            litchi_ole_common::Error::Cfb(error) => WriteError::Ole(error),
-            error => WriteError::Properties(error),
-        })
+        self.properties
+            .to_authored_streams()
+            .map_err(|error| match error {
+                litchi_ole_common::Error::Cfb(error) => WriteError::Ole(error),
+                error => WriteError::Properties(error),
+            })
     }
 
     fn encryption_table_header_len(&self) -> Result<usize, WriteError> {

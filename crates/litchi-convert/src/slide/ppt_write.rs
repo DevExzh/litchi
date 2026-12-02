@@ -385,7 +385,13 @@ impl Writer<'_, '_, '_> {
             self.recorder.converted(Category::SlideShows, 1);
         }
         if let Some(metadata) = &deck.metadata {
-            match self.builder.set_metadata(metadata.clone()) {
+            // The converted deck is authored by litchi, not the source
+            // application.
+            let metadata = litchi_core::Metadata {
+                application: Some(litchi_core::producer::NAME.to_owned()),
+                ..metadata.clone()
+            };
+            match self.builder.set_metadata(metadata) {
                 Ok(()) => self.recorder.converted(Category::Metadata, 1),
                 Err(_) => self.recorder.dropped(
                     Category::Metadata,

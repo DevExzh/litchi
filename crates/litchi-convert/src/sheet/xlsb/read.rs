@@ -91,6 +91,8 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         active_sheet: source.active_catalog_position().unwrap_or(0),
         ..Workbook::default()
     };
+    // The converted workbook is authored by litchi.
+    workbook.properties.application = Some(litchi_core::producer::NAME.to_owned());
     let styles = source.styles();
     workbook.styles.fonts = styles.fonts.iter().map(font).collect();
     if workbook.styles.fonts.is_empty() {

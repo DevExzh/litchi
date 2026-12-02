@@ -409,8 +409,9 @@ pub struct Builder {
     pub(super) master_header_footers: Vec<Option<HeaderFooter>>,
     pub(super) master_content: Vec<Vec<crate::writer::master_drawing::MasterContent>>,
     /// Presentation properties for the `\x05SummaryInformation` and
-    /// `\x05DocumentSummaryInformation` streams; the fixed blank streams are
-    /// written while empty.
+    /// `\x05DocumentSummaryInformation` streams, which name litchi as the
+    /// application unless one is set (an encrypted presentation without
+    /// properties keeps the fixed blank streams).
     pub(super) properties: litchi_ole_common::property_set::SummaryProperties,
     /// Slide width in EMUs (default: Letter size)
     pub(super) slide_width: i32,

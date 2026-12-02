@@ -1882,9 +1882,10 @@ impl Builder {
     /// ([`SummaryProperties::merge_metadata`](litchi_ole_common::property_set::SummaryProperties::merge_metadata)
     /// lists the mapping). It replaces every property set earlier, including
     /// custom ones, so set custom properties through
-    /// [`Self::summary_properties_mut`] afterwards. Empty metadata writes no
-    /// property stream, exactly as a builder that never set one. Nothing
-    /// reads the clock: a creation or save time is written only when given.
+    /// [`Self::summary_properties_mut`] afterwards. Empty metadata writes only
+    /// the litchi application name, exactly as a builder that never set one.
+    /// Nothing reads the clock: a creation or save time is written only when
+    /// given.
     ///
     /// ```
     /// let mut builder = litchi_doc::Builder::new();

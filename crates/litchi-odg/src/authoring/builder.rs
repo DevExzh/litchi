@@ -128,6 +128,11 @@ impl Builder {
             writer.set_encryption(configured_password, profile)?;
         }
         writer.add_file("content.xml", self.content_xml.as_bytes())?;
+        // A fresh package names litchi as its generator.
+        writer.add_file(
+            "meta.xml",
+            litchi_odf_common::core::Structure::default_meta_xml().as_bytes(),
+        )?;
         writer.finish_to_bytes()
     }
 }

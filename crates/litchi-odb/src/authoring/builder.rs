@@ -42,6 +42,11 @@ impl Builder {
             PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
         writer.set_mimetype(crate::package::MIMETYPE)?;
         writer.add_file("content.xml", self.content_xml.as_bytes())?;
+        // A fresh package names litchi as its generator.
+        writer.add_file(
+            "meta.xml",
+            litchi_odf_common::core::Structure::default_meta_xml().as_bytes(),
+        )?;
         crate::Package::from_published(writer.finish_to_bytes()?)
     }
 }

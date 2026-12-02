@@ -262,6 +262,22 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Newly authored documents name litchi as their producer: new
+  documents, builders, streaming writers and conversions write `litchi`
+  as the OOXML `Application` (without `AppVersion`) and the OLE
+  `SummaryInformation` application name, and `litchi/<version>` as the
+  ODF `meta:generator` and the RTF `\generator`, from the new
+  `litchi_core::producer` constants (the legacy writers use the new
+  `SummaryProperties::to_authored_streams`). Fresh unencrypted DOC, XLS
+  and PPT files now always carry property streams, fresh ODF packages
+  always carry `meta.xml`, and converted PPTX decks carry
+  `docProps/app.xml`. Opened documents keep the producer fields they
+  already have. Because authored XLSX no longer claims to come from
+  Microsoft Excel, LibreOffice imports its row heights exactly instead of
+  rounding them down to 0.75pt.
+- The `mathema` dependency moves to its current `main`; equation LaTeX
+  output braces single-atom scripts (`\int_{0}^{1}`, `k^{2}`) and drops
+  redundant groups around single-atom bases (`\mathrm{e}^{i\pi}`).
 - **Breaking:** `litchi_doc::parts::pap::ParagraphProperties` gains
   `legacy_numbering` and `litchi_doc::section::Section` gains
   `outline_numbering`; struct literals add them (`..Default::default()`,

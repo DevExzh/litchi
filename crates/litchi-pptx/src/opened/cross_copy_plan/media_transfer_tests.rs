@@ -734,8 +734,9 @@ fn hex(bytes: &[u8]) -> String {
 
 /// Genuine `LPCP0003` patches, written by the legacy encoder
 /// for a copy whose closure carries one PNG, are refused by name in both
-/// directions. The test also rebuilds the inputs the legacy encoder planned over,
-/// proves they are the same bytes, and shows what the format change is about:
+/// directions. The test also rebuilds the inputs the legacy encoder planned over
+/// (with the extended-properties part the builder wrote then), proves they are
+/// the same bytes, and shows what the format change is about:
 /// the semantic and input physical revisions are unchanged, but the same copy
 /// planned today transfers the PNG and carries a different target physical
 /// revision, so a legacy header — which does not record its encoding — cannot
@@ -779,9 +780,9 @@ fn legacy_lpcp0003_patches_are_refused_by_name() -> Result<()> {
         )?;
         let commit = edit.commit()?;
         package = commit.into_package();
-        package.to_bytes()?
+        with_legacy_producer(&package.to_bytes()?)?
     };
-    let destination_bytes = authored("destination", 2)?;
+    let destination_bytes = with_legacy_producer(&authored("destination", 2)?)?;
     assert_eq!(
         hex(&source_bytes),
         "c4dee45f556b2533cbd2a274f2993be90b58da8703953ed8472517652cecf87e"
@@ -1521,4 +1522,19 @@ fn a_package_whose_limits_refuse_its_re_read_records_the_recompressing_route() -
     let expected = copy(&ineligible, &mut outgrown(&destination_bytes)?)?;
     assert_eq!(published, expected);
     Ok(())
+}
+
+/// The extended-properties part the builder wrote before new packages named
+/// litchi as their producer; the legacy encoder planned over packages that
+/// carried it.
+const LEGACY_APP_XML: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties" xmlns:vt="http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes"><TotalTime>1</TotalTime><Words>0</Words><Application>The Litchi Rust Library</Application><PresentationFormat>On-screen Show (4:3)</PresentationFormat><Paragraphs>0</Paragraphs><Slides>0</Slides><Notes>0</Notes><HiddenSlides>0</HiddenSlides><MMClips>0</MMClips><ScaleCrop>false</ScaleCrop><HeadingPairs><vt:vector size="4" baseType="variant"><vt:variant><vt:lpstr>Theme</vt:lpstr></vt:variant><vt:variant><vt:i4>1</vt:i4></vt:variant><vt:variant><vt:lpstr>Slide Titles</vt:lpstr></vt:variant><vt:variant><vt:i4>0</vt:i4></vt:variant></vt:vector></HeadingPairs><TitlesOfParts><vt:vector size="1" baseType="lpstr"><vt:lpstr>Office Theme</vt:lpstr></vt:vector></TitlesOfParts><Manager/><Company/><LinksUpToDate>false</LinksUpToDate><SharedDoc>false</SharedDoc><HyperlinkBase/><HyperlinksChanged>false</HyperlinksChanged><AppVersion>14.0000</AppVersion></Properties>"#;
+
+/// `bytes` with the extended-properties part the legacy builder wrote.
+fn with_legacy_producer(bytes: &[u8]) -> Result<Vec<u8>> {
+    let mut opc = litchi_opc::OpcPackage::from_bytes(bytes, litchi_opc::SourceLimits::default())?;
+    opc.get_part_mut(&PackURI::new("/docProps/app.xml")?)?
+        .set_blob(LEGACY_APP_XML.as_bytes().to_vec());
+    let mut out = Vec::new();
+    opc.write_to(&mut out)?;
+    Ok(out)
 }

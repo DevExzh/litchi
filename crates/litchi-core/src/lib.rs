@@ -28,6 +28,8 @@ pub mod metadata;
 pub mod mso_crc32;
 /// Format-neutral durable patch envelopes and undo history.
 pub mod patch;
+/// The producer identity written into newly authored documents.
+pub mod producer;
 pub mod selector;
 pub mod shapes;
 pub mod sheet;

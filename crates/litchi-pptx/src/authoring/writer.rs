@@ -68,7 +68,8 @@ impl PartDraft {
 ///
 /// Pictures whose [`PictureFormat`](super::PictureFormat) a PPTX package
 /// cannot hold are left out with the shapes showing them; convert them
-/// beforehand. Document properties are not written: set them with
+/// beforehand. The package's only document property is the extended
+/// `Application`, which names litchi as the producer; set the others with
 /// [`Package::edit_metadata`](crate::Package::edit_metadata).
 ///
 /// # Errors
@@ -107,6 +108,25 @@ pub fn write(deck: &Deck) -> Result<crate::Package> {
         rt::OFFICE_DOCUMENT.to_owned(),
         "ppt/presentation.xml".to_owned(),
         "rId1".to_owned(),
+        false,
+    );
+    // The written presentation names litchi as its producer.
+    let application = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Properties \
+         xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\">\
+         <Application>{}</Application></Properties>",
+        escape(litchi_core::producer::NAME)
+    );
+    opc.try_add_part(Box::new(BlobPart::new(
+        uri("/docProps/app.xml")?,
+        ct::OFC_EXTENDED_PROPERTIES.to_owned(),
+        application.into_bytes(),
+    )))
+    .map_err(|error| write_error(error.to_string()))?;
+    opc.rels_mut().add_relationship(
+        rt::EXTENDED_PROPERTIES.to_owned(),
+        "docProps/app.xml".to_owned(),
+        "rId2".to_owned(),
         false,
     );
     let mut bytes = Vec::new();

@@ -133,8 +133,13 @@ impl Builder {
                 ..Options::default()
             },
         );
+        // A fresh document names litchi as its generator.
+        let generator = crate::DocumentGenerator {
+            value: std::borrow::Cow::Borrowed(litchi_core::producer::NAME_AND_VERSION),
+        };
         let write_result = writer
             .write_document_header()
+            .and_then(|()| writer.write_generator(Some(&generator)))
             .and_then(|()| writer.write_text(&self.text))
             .and_then(|()| writer.write_str("}"))
             .and_then(|()| writer.flush());

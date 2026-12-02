@@ -62,8 +62,13 @@ pub(super) fn write(mut deck: Deck, recorder: &mut Recorder<'_>) -> Result<litch
         connector_text(&content.shapes, ShapeContainer::Slide(slide), recorder)?;
     }
     let package = authoring::write(&deck).map_err(|error| Error::write(FileFormat::Pptx, error))?;
-    let Some(metadata) = &deck.metadata else {
+    let Some(source_metadata) = &deck.metadata else {
         return Ok(package);
+    };
+    // The converted deck is authored by litchi, not the source application.
+    let metadata = &litchi_core::Metadata {
+        application: Some(litchi_core::producer::NAME.to_owned()),
+        ..source_metadata.clone()
     };
     let apply = |metadata: litchi_core::Metadata| -> Option<litchi_pptx::Package> {
         let mut edit = package.edit_metadata().ok()?;
@@ -86,6 +91,7 @@ pub(super) fn write(mut deck: Deck, recorder: &mut Recorder<'_>) -> Result<litch
         created: metadata.created,
         modified: metadata.modified,
         category: metadata.category.clone(),
+        application: metadata.application.clone(),
         ..litchi_core::Metadata::default()
     };
     match apply(core) {

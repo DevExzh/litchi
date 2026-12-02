@@ -398,7 +398,12 @@ impl Builder {
             PackageWriter::new(litchi_odf_common::core::StreamingArchiveLimits::default());
         writer.set_mimetype(crate::package::MIMETYPE)?;
         writer.add_file("content.xml", content_xml.as_bytes())?;
-        let typed_meta_xml = self.metadata.as_ref().map(render_metadata).transpose()?;
+        // A fresh package names litchi as its generator unless the caller
+        // supplied its own metadata.
+        let typed_meta_xml = match self.metadata.as_ref() {
+            Some(metadata) => render_metadata(metadata)?,
+            None => litchi_odf_common::core::Structure::default_meta_xml(),
+        };
         let typed_styles_xml = (!self.styles.is_empty())
             .then(|| render_styles(&self.styles))
             .transpose()?;
@@ -408,7 +413,7 @@ impl Builder {
             "META-INF/manifest.xml".to_string(),
         ];
         for (path, optional_xml) in [
-            ("meta.xml", self.meta_xml.or(typed_meta_xml)),
+            ("meta.xml", self.meta_xml.or(Some(typed_meta_xml))),
             ("settings.xml", self.settings_xml),
             ("styles.xml", self.styles_xml.or(typed_styles_xml)),
         ] {
@@ -888,7 +893,15 @@ pub(crate) fn render_metadata(metadata: &litchi_core::Metadata) -> Result<String
         .iter()
         .map(|keyword| ("meta:keyword", Some(keyword.as_str())));
     let trailing = [
-        ("meta:generator", metadata.application.as_deref()),
+        (
+            "meta:generator",
+            Some(
+                metadata
+                    .application
+                    .as_deref()
+                    .unwrap_or(litchi_core::producer::NAME_AND_VERSION),
+            ),
+        ),
         ("meta:category", metadata.category.as_deref()),
     ];
     for (tag, optional_text) in leading.into_iter().chain(keywords).chain(trailing) {
