@@ -303,11 +303,14 @@ impl Document {
     /// ```
     pub fn tables(&self) -> Result<Vec<Table>> {
         let mut tables = Vec::new();
-        self.group_elements(|_| {}, |element| {
-            if let Grouped::Table(table) = element {
-                tables.push(table);
-            }
-        })?;
+        self.group_elements(
+            |_| {},
+            |element| {
+                if let Grouped::Table(table) = element {
+                    tables.push(table);
+                }
+            },
+        )?;
         Ok(tables)
     }
 
@@ -351,9 +354,7 @@ impl Document {
             |_| {},
             |element| {
                 elements.push(match element {
-                    Grouped::Paragraph(paragraph) => {
-                        crate::Element::Paragraph(Box::new(paragraph))
-                    },
+                    Grouped::Paragraph(paragraph) => crate::Element::Paragraph(Box::new(paragraph)),
                     Grouped::Table(table) => crate::Element::Table(Box::new(table)),
                 });
             },
@@ -392,10 +393,9 @@ impl Document {
             |paragraph| label.set(resolver.resolve(paragraph).transpose()),
             |element| {
                 elements.push(match element {
-                    Grouped::Paragraph(paragraph) => (
-                        crate::Element::Paragraph(Box::new(paragraph)),
-                        label.take(),
-                    ),
+                    Grouped::Paragraph(paragraph) => {
+                        (crate::Element::Paragraph(Box::new(paragraph)), label.take())
+                    },
                     Grouped::Table(table) => (crate::Element::Table(Box::new(table)), None),
                 });
             },

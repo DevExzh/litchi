@@ -201,9 +201,15 @@ fn outline() -> Vec<Lvl> {
 
 #[test]
 fn levels_restart_after_a_more_significant_level() {
-    let tables = Tables::default().definition(7, outline()).lfo(7, vec![]).build();
+    let tables = Tables::default()
+        .definition(7, outline())
+        .lfo(7, vec![])
+        .build();
     assert_eq!(
-        labels(&tables, &[(1, 0), (1, 1), (1, 1), (1, 2), (1, 0), (1, 1), (1, 2)]),
+        labels(
+            &tables,
+            &[(1, 0), (1, 1), (1, 1), (1, 2), (1, 0), (1, 1), (1, 2)]
+        ),
         ["1.", "1.1.", "1.2.", "(a)", "2.", "2.1.", "(a)"]
     );
 }
@@ -213,9 +219,24 @@ fn no_restart_keeps_counting_up_to_the_restart_limit() {
     let mut levels = outline();
     levels[1].restart_limit = Some(0);
     levels[2].restart_limit = Some(1);
-    let tables = Tables::default().definition(7, levels).lfo(7, vec![]).build();
+    let tables = Tables::default()
+        .definition(7, levels)
+        .lfo(7, vec![])
+        .build();
     assert_eq!(
-        labels(&tables, &[(1, 0), (1, 1), (1, 2), (1, 0), (1, 1), (1, 2), (1, 1), (1, 2)]),
+        labels(
+            &tables,
+            &[
+                (1, 0),
+                (1, 1),
+                (1, 2),
+                (1, 0),
+                (1, 1),
+                (1, 2),
+                (1, 1),
+                (1, 2)
+            ]
+        ),
         ["1.", "1.1.", "(a)", "2.", "2.2.", "(a)", "2.3.", "(b)"]
     );
 }
@@ -320,15 +341,31 @@ fn number_formats_render_as_word_shows_them() {
     assert_eq!(
         labels(
             &tables,
-            &[(1, 0), (1, 0), (1, 0), (1, 0), (2, 0), (2, 0), (3, 0), (3, 0), (4, 0), (5, 0)]
+            &[
+                (1, 0),
+                (1, 0),
+                (1, 0),
+                (1, 0),
+                (2, 0),
+                (2, 0),
+                (3, 0),
+                (3, 0),
+                (4, 0),
+                (5, 0)
+            ]
         ),
-        ["I.", "II.", "III.", "IV.", "z)", "aa)", "09", "10", "- 1 -", "(iv)"]
+        [
+            "I.", "II.", "III.", "IV.", "z)", "aa)", "09", "10", "- 1 -", "(iv)"
+        ]
     );
 }
 
 #[test]
 fn a_list_that_starts_below_its_first_level_counts_the_upper_level() {
-    let tables = Tables::default().definition(7, outline()).lfo(7, vec![]).build();
+    let tables = Tables::default()
+        .definition(7, outline())
+        .lfo(7, vec![])
+        .build();
     assert_eq!(
         labels(&tables, &[(1, 1), (1, 1), (1, 0), (1, 2), (1, 1)]),
         ["1.1.", "1.2.", "2.", "(a)", "2.2."]
@@ -337,7 +374,10 @@ fn a_list_that_starts_below_its_first_level_counts_the_upper_level() {
 
 #[test]
 fn skipped_and_unlisted_paragraphs_show_no_label_and_do_not_count() {
-    let tables = Tables::default().definition(7, outline()).lfo(7, vec![]).build();
+    let tables = Tables::default()
+        .definition(7, outline())
+        .lfo(7, vec![])
+        .build();
     assert_eq!(
         labels(&tables, &[(1, 0), (1, 12), (-2047, 0), (0, 0), (1, 0)]),
         ["1.", "-", "-", "-", "2."]
@@ -346,7 +386,10 @@ fn skipped_and_unlisted_paragraphs_show_no_label_and_do_not_count() {
 
 #[test]
 fn legacy_autonumbering_does_not_number_a_paragraph() {
-    let tables = Tables::default().definition(7, outline()).lfo(7, vec![]).build();
+    let tables = Tables::default()
+        .definition(7, outline())
+        .lfo(7, vec![])
+        .build();
     let mut resolver = ListLabelResolver::new(Some(&tables), vec![(0, 10)]);
     let mut legacy = paragraph(0, 12, 0);
     let mut properties = legacy.properties().clone();
@@ -363,7 +406,10 @@ fn legacy_autonumbering_does_not_number_a_paragraph() {
 
 #[test]
 fn every_story_keeps_its_own_counters() {
-    let tables = Tables::default().definition(7, outline()).lfo(7, vec![]).build();
+    let tables = Tables::default()
+        .definition(7, outline())
+        .lfo(7, vec![])
+        .build();
     let mut resolver = ListLabelResolver::new(Some(&tables), vec![(0, 10), (10, 20)]);
     let texts: Vec<_> = [0, 1, 10, 11]
         .into_iter()

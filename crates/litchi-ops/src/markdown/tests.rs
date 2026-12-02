@@ -165,9 +165,8 @@ mod doc_lists {
         )
         .unwrap();
         assert!(
-            markdown.contains(
-                "3) first\n\n4) second\n\nplain\n\n5) third\n\n1) restarted\n\n2) next"
-            ),
+            markdown
+                .contains("3) first\n\n4) second\n\nplain\n\n5) third\n\n1) restarted\n\n2) next"),
             "{markdown:?}"
         );
     }
@@ -216,7 +215,12 @@ mod doc_lists {
         let markdown = list_markdown(
             vec![definition(7, &[(1, NumberFormat::Decimal, "%1.")])],
             &[(7, &[])],
-            &[("one", 1, 0), ("skipped", 1, 12), ("none", 0xF801, 0), ("two", 1, 0)],
+            &[
+                ("one", 1, 0),
+                ("skipped", 1, 12),
+                ("none", 0xF801, 0),
+                ("two", 1, 0),
+            ],
         )
         .unwrap();
         assert!(
@@ -234,7 +238,9 @@ mod doc_lists {
                 litchi_doc::ParagraphFormatting {
                     ilvl: Some(12),
                     ilfo: Some(0),
-                    legacy_autonumbering: Some(litchi_doc::parts::pap::LegacyAutoNumbering::default()),
+                    legacy_autonumbering: Some(
+                        litchi_doc::parts::pap::LegacyAutoNumbering::default(),
+                    ),
                     ..litchi_doc::ParagraphFormatting::default()
                 },
             )

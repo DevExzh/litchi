@@ -481,7 +481,9 @@ fn resolve_doc_lists(document: &litchi_doc::Document) -> Result<Vec<Option<ListI
             continue;
         };
         let label = label.map_err(|error| {
-            unrepresentable(format!("Markdown export cannot show a DOC list label: {error}"))
+            unrepresentable(format!(
+                "Markdown export cannot show a DOC list label: {error}"
+            ))
         })?;
         let level = usize::from(label.level());
         let info = if label.kind() == ListLabelKind::Bullet {

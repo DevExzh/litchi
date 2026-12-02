@@ -1,12 +1,12 @@
 //! Binary codecs for DOC list tables and their FIB routing.
 
+use super::model::LevelOverrideDetail;
 use super::model::{
     AutomaticNumberingField, HtmlCompatibilityFlags, ListFollowCharacter, ListFormatOverride,
     ListFormatOverrideMetadata, ListLevel, ListLevelMetadata, ListLevelOverride,
     ListLevelOverrideMetadata, ListStructure, ListStructureMetadata, ListStyleIndex, ListTables,
     ListTablesMetadata, NumberFormat, ParagraphListBinding,
 };
-use super::model::LevelOverrideDetail;
 use super::validation;
 use crate::package::{Error as PackageError, Result};
 use crate::parts::fib::FileInformationBlock;

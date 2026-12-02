@@ -328,7 +328,10 @@ impl<'d> ListLabelResolver<'d> {
         };
         let tables = self.tables.ok_or(ListLabelError::NoListTables)?;
         let lfo_index = usize::from(lfo) - 1;
-        let format_override = tables.overrides().get(lfo_index).ok_or_else(|| missing.clone())?;
+        let format_override = tables
+            .overrides()
+            .get(lfo_index)
+            .ok_or_else(|| missing.clone())?;
         let definition_index = tables
             .structures()
             .iter()
@@ -370,14 +373,7 @@ impl<'d> ListLabelResolver<'d> {
         }
 
         let kind = if own.has_sequence() {
-            let number = next_number(
-                counters,
-                &mut self.started,
-                tables,
-                lfo_index,
-                level,
-                &own,
-            );
+            let number = next_number(counters, &mut self.started, tables, lfo_index, level, &own);
             counters[usize::from(level)] = Some(number);
             ListLabelKind::Numbered {
                 number,
@@ -616,7 +612,13 @@ fn decode_units(units: &[u16]) -> impl Iterator<Item = (usize, Unit)> + '_ {
 fn bullet_text(units: &[u16]) -> String {
     units
         .first()
-        .map(|&unit| if unit & 0xF000 != 0 { unit & 0x0FFF } else { unit })
+        .map(|&unit| {
+            if unit & 0xF000 != 0 {
+                unit & 0x0FFF
+            } else {
+                unit
+            }
+        })
         .and_then(|unit| char::from_u32(u32::from(unit)))
         .map(String::from)
         .unwrap_or_default()
