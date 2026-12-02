@@ -426,16 +426,128 @@ fn every_story_keeps_its_own_counters() {
 }
 
 #[test]
-fn bullets_show_their_character_and_symbol_font_bullets_are_mapped() {
+fn bullets_show_their_character_and_only_symbol_font_bullets_are_mapped() {
+    let bullets = ["\u{F0B7}", "\u{2022}", "\u{25CF}", "\u{F0A7}"];
+    let mut tables = Tables::default();
+    for (index, bullet) in bullets.iter().enumerate() {
+        tables = tables
+            .definition(index as u32, vec![lvl(1, NumberFormat::Bullet, bullet)])
+            .lfo(index as u32, vec![]);
+    }
+    let tables = tables.build();
+    let mut resolver = ListLabelResolver::new(Some(&tables), vec![(0, 10)]);
+    let labels: Vec<_> = (1..=4)
+        .map(|lfo| {
+            let label = resolver
+                .resolve(&paragraph(lfo, 0, lfo as u32))
+                .unwrap()
+                .unwrap();
+            assert_eq!(label.kind(), ListLabelKind::Bullet);
+            assert_eq!(label.arabic_marker(), None);
+            label.text().to_owned()
+        })
+        .collect();
+    assert_eq!(labels, ["\u{B7}", "\u{2022}", "\u{25CF}", "\u{A7}"]);
+}
+
+#[test]
+fn a_start_override_applies_only_to_the_first_paragraph_of_its_lfo() {
     let tables = Tables::default()
-        .definition(7, vec![lvl(1, NumberFormat::Bullet, "\u{F0B7}")])
+        .definition(7, outline())
+        .lfo(7, vec![])
+        .lfo(
+            7,
+            vec![Override {
+                level: 1,
+                start_at: Some(5),
+                format: None,
+            }],
+        )
+        .lfo(
+            7,
+            vec![Override {
+                level: 1,
+                start_at: Some(5),
+                format: None,
+            }],
+        )
+        .build();
+    // LFO 2 is first used at level 0, so its level-1 start value never
+    // applies; LFO 3 is first used at level 1 and restarts it at 5.
+    assert_eq!(
+        labels(&tables, &[(1, 0), (1, 1), (2, 0), (2, 1), (3, 1), (3, 1)]),
+        ["1.", "1.1.", "2.", "2.1.", "2.5.", "2.6."]
+    );
+}
+
+#[test]
+fn control_characters_outside_placeholders_show_nothing() {
+    let tables = Tables::default()
+        .definition(7, vec![lvl(1, NumberFormat::Arabic, "%1")])
+        .lfo(7, vec![])
+        .build();
+    let mut tables = tables;
+    // `%1`, then a stray level-0 unit, a tab and `)` that `rgbxchNums`
+    // does not name as placeholders.
+    tables.metadata.level_texts[0][0] = vec![0, 0, 3, 0x09, 0x29];
+    let mut resolver = ListLabelResolver::new(Some(&tables), vec![(0, 10)]);
+    let label = resolver.resolve(&paragraph(1, 0, 0)).unwrap().unwrap();
+    assert_eq!(label.text(), "1 )");
+    assert!(!label.text().chars().any(|c| c.is_ascii_control()));
+}
+
+#[test]
+fn a_first_bullet_paragraph_below_the_first_level_counts_the_upper_level() {
+    // As LibreOffice shows it: a level-1 bullet before any level-0
+    // paragraph makes the next level-0 paragraph `2.`.
+    let tables = Tables::default()
+        .definition(
+            7,
+            vec![
+                lvl(1, NumberFormat::Arabic, "%1."),
+                lvl(1, NumberFormat::Bullet, "\u{2022}"),
+            ],
+        )
+        .lfo(7, vec![])
+        .build();
+    assert_eq!(
+        labels(&tables, &[(1, 1), (1, 0), (1, 0)]),
+        ["\u{2022}", "2.", "3."]
+    );
+}
+
+#[test]
+fn hidden_and_deleted_list_paragraphs_are_counted() {
+    use crate::parts::chp::CharacterProperties;
+    let tables = Tables::default()
+        .definition(7, outline())
         .lfo(7, vec![])
         .build();
     let mut resolver = ListLabelResolver::new(Some(&tables), vec![(0, 10)]);
-    let label = resolver.resolve(&paragraph(1, 0, 0)).unwrap().unwrap();
-    assert_eq!(label.kind(), ListLabelKind::Bullet);
-    assert_eq!(label.text(), "\u{B7}");
-    assert_eq!(label.arabic_marker(), None);
+    let mut texts = Vec::new();
+    for (cp, properties) in [
+        CharacterProperties::default(),
+        CharacterProperties {
+            is_vanish: Some(true),
+            ..CharacterProperties::default()
+        },
+        CharacterProperties {
+            is_revision_deleted: Some(true),
+            ..CharacterProperties::default()
+        },
+        CharacterProperties::default(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut item = paragraph(1, 0, cp as u32);
+        item.set_runs(vec![crate::paragraph::Run::new(
+            "text".to_owned(),
+            properties,
+        )]);
+        texts.push(resolver.resolve(&item).unwrap().unwrap().text().to_owned());
+    }
+    assert_eq!(texts, ["1.", "2.", "3.", "4."]);
 }
 
 #[test]

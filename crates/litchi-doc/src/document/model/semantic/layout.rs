@@ -374,18 +374,7 @@ impl Document {
     /// # Errors
     ///
     /// Returns the errors of [`Self::paragraphs`].
-    #[allow(
-        clippy::type_complexity,
-        reason = "the pairing mirrors elements() with one optional label outcome per element"
-    )]
-    pub fn elements_with_list_labels(
-        &self,
-    ) -> Result<
-        Vec<(
-            crate::Element,
-            Option<std::result::Result<ListLabel, ListLabelError>>,
-        )>,
-    > {
+    pub fn elements_with_list_labels(&self) -> Result<Vec<LabeledElement>> {
         let mut resolver = self.list_label_resolver();
         let label = std::cell::Cell::new(None);
         let mut elements = Vec::new();
@@ -393,10 +382,14 @@ impl Document {
             |paragraph| label.set(resolver.resolve(paragraph).transpose()),
             |element| {
                 elements.push(match element {
-                    Grouped::Paragraph(paragraph) => {
-                        (crate::Element::Paragraph(Box::new(paragraph)), label.take())
+                    Grouped::Paragraph(paragraph) => LabeledElement {
+                        element: crate::Element::Paragraph(Box::new(paragraph)),
+                        label: label.take(),
                     },
-                    Grouped::Table(table) => (crate::Element::Table(Box::new(table)), None),
+                    Grouped::Table(table) => LabeledElement {
+                        element: crate::Element::Table(Box::new(table)),
+                        label: None,
+                    },
                 });
             },
         )?;

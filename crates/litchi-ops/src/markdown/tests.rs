@@ -198,6 +198,85 @@ mod doc_lists {
         );
     }
 
+    /// The CommonMark HTML of `markdown`, from the workspace's reader.
+    fn commonmark_html(markdown: &str) -> String {
+        litchi_markdown::reader::Snapshot::read(markdown)
+            .unwrap()
+            .to_html()
+            .unwrap()
+    }
+
+    #[test]
+    fn items_below_literal_labels_are_never_indented_code() {
+        let markdown = list_markdown(
+            vec![definition(
+                7,
+                &[
+                    (1, NumberFormat::UpperRoman, "%1."),
+                    (1, NumberFormat::UpperLetter, "%2."),
+                    (1, NumberFormat::Decimal, "%3."),
+                    (1, NumberFormat::LowerLetter, "%4)"),
+                ],
+            )],
+            &[(7, &[])],
+            &[
+                ("Top", 1, 0),
+                ("Sub", 1, 1),
+                ("Item one", 1, 2),
+                ("Item two", 1, 2),
+                ("Deep", 1, 3),
+                ("Item three", 1, 2),
+            ],
+        )
+        .unwrap();
+        assert!(
+            markdown.contains(
+                "I. Top\n\nA. Sub\n\n1. Item one\n\n2. Item two\n\na) Deep\n\n3. Item three"
+            ),
+            "{markdown:?}"
+        );
+        let html = commonmark_html(&markdown);
+        assert!(!html.contains("<pre>"), "{html}");
+        assert!(
+            html.contains("<ol>\n<li>\n<p>Item one</p>\n</li>\n<li>\n<p>Item two</p>"),
+            "{html}"
+        );
+        assert!(html.contains("<ol start=\"3\">"), "{html}");
+        assert!(html.contains("<p>a) Deep</p>"), "{html}");
+    }
+
+    #[test]
+    fn arabic_items_nest_under_arabic_items() {
+        let markdown = list_markdown(
+            vec![definition(
+                7,
+                &[
+                    (1, NumberFormat::Decimal, "%1."),
+                    (1, NumberFormat::Decimal, "%2."),
+                ],
+            )],
+            &[(7, &[])],
+            &[
+                ("One", 1, 0),
+                ("Inner", 1, 1),
+                ("Two", 1, 0),
+                ("plain", 0, 0),
+                ("Orphan", 1, 1),
+            ],
+        )
+        .unwrap();
+        assert!(
+            markdown.contains("1. One\n\n   1. Inner\n\n2. Two\n\nplain\n\n1. Orphan"),
+            "{markdown:?}"
+        );
+        let html = commonmark_html(&markdown);
+        assert!(!html.contains("<pre>"), "{html}");
+        assert!(
+            html.contains("<p>One</p>\n<ol>\n<li>Inner</li>\n</ol>"),
+            "{html}"
+        );
+    }
+
     #[test]
     fn an_unsupported_number_format_is_refused_with_its_name() {
         let error = list_markdown(

@@ -186,6 +186,18 @@ impl fmt::Display for ListLabelError {
 
 impl std::error::Error for ListLabelError {}
 
+/// One top-level element of [`crate::Document::elements_with_list_labels`]
+/// with the list label Word displays in front of it.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct LabeledElement {
+    /// The paragraph or table.
+    pub element: crate::Element,
+    /// `None` for a table or a paragraph that is not in a list; otherwise
+    /// the paragraph's label, or why it cannot be resolved.
+    pub label: Option<Result<ListLabel, ListLabelError>>,
+}
+
 /// One effective level: the definition's `LVL`, or the `LFOLVL`
 /// replacement.
 #[derive(Debug, Clone, Copy)]
@@ -233,13 +245,15 @@ type Counters = [Option<u32>; LEVELS];
 /// - A level restarts after a paragraph of a more significant level of the
 ///   same list, or, when `LVLF.fNoRestart` is set, only after a paragraph of a
 ///   level more significant than `LVLF.ilvlRestartLim`.
-/// - The first paragraph of an `LFO` at a level whose `LFOLVL` sets
-///   `fStartAt` restarts that level at the override's start value (or at the
+/// - The first paragraph that uses an `LFO`, at whatever level, restarts
+///   its own level at the override's start value when that level's
+///   `LFOLVL` sets `fStartAt` (or at the
 ///   replacement `LVL`'s `iStartAt` when `fFormatting` is also set). A
 ///   replacement `LVL` without `fStartAt` keeps the definition's start
 ///   value.
 /// - The level text `LVL.xst` holds a placeholder at each position
-///   `LVLF.rgbxchNums` names. A placeholder for the paragraph's own level
+///   `LVLF.rgbxchNums` names. A control character at any other position
+///   shows nothing (a tab shows as a space). A placeholder for the paragraph's own level
 ///   shows its number; one for a more significant level shows that level's
 ///   current number. With `LVLF.fLegal`,
 ///   the numbers of the more significant levels are shown in arabic digits
@@ -250,6 +264,11 @@ type Counters = [Option<u32>; LEVELS];
 ///   value, and its next paragraph continues from there (a list that
 ///   begins at its second level shows `1.1`, and its next first-level
 ///   paragraph shows `2.`).
+///   This holds whatever the paragraph's own level shows, a bullet
+///   included.
+/// - Hidden paragraphs and paragraphs whose text is a tracked deletion are
+///   counted, as LibreOffice's text export shows them with tracked changes
+///   displayed.
 /// - A paragraph whose `iLvl` is 12 is skipped: it shows no label and does
 ///   not count. An `iLfo` of 0 or `0xF801` places a paragraph in no list.
 /// - A legacy autonumbering descriptor (`sprmPAnld`) on a paragraph does not
@@ -269,8 +288,11 @@ pub struct ListLabelResolver<'d> {
     tables: Option<&'d ListTables>,
     stories: Vec<(u32, u32)>,
     story: Option<usize>,
+    /// The index of the first definition of each `lsid`.
+    definitions: HashMap<u32, usize>,
     counters: HashMap<u32, Counters>,
-    started: HashSet<(usize, u8)>,
+    /// The `LFO`s a paragraph of the current story has used.
+    started: HashSet<usize>,
 }
 
 impl fmt::Debug for ListLabelResolver<'_> {
@@ -288,10 +310,19 @@ impl<'d> ListLabelResolver<'d> {
     /// A resolver over `tables`, with one counter set per story range
     /// (`[start, end)` character positions).
     pub(crate) fn new(tables: Option<&'d ListTables>, stories: Vec<(u32, u32)>) -> Self {
+        let mut definitions = HashMap::new();
+        for (index, structure) in tables
+            .map_or(&[][..], ListTables::structures)
+            .iter()
+            .enumerate()
+        {
+            definitions.entry(structure.list_id).or_insert(index);
+        }
         Self {
             tables,
             stories,
             story: None,
+            definitions,
             counters: HashMap::new(),
             started: HashSet::new(),
         }
@@ -333,10 +364,9 @@ impl<'d> ListLabelResolver<'d> {
             .overrides()
             .get(lfo_index)
             .ok_or_else(|| missing.clone())?;
-        let definition_index = tables
-            .structures()
-            .iter()
-            .position(|structure| structure.list_id == format_override.list_id)
+        let definition_index = *self
+            .definitions
+            .get(&format_override.list_id)
             .ok_or(missing)?;
         let definition = &tables.structures()[definition_index];
         if usize::from(level) >= definition.levels.len() {
@@ -344,6 +374,9 @@ impl<'d> ListLabelResolver<'d> {
         }
         let view = |index: u8| level_view(tables, lfo_index, definition_index, index);
         let own = view(level)?;
+        // The first paragraph that uses an `LFO`, at any level, applies the
+        // `LFOLVL` start value of its own level ([MS-DOC] 2.4.6.4, step 10).
+        let first_use = self.started.insert(lfo_index);
 
         let counters = self
             .counters
@@ -361,20 +394,13 @@ impl<'d> ListLabelResolver<'d> {
         for upper in 0..level {
             let shown = view(upper)?;
             if counters[usize::from(upper)].is_none() && shown.has_sequence() {
-                let number = next_number(
-                    counters,
-                    &mut self.started,
-                    tables,
-                    lfo_index,
-                    upper,
-                    &shown,
-                );
+                let number = next_number(counters, false, tables, lfo_index, upper, &shown);
                 counters[usize::from(upper)] = Some(number);
             }
         }
 
         let kind = if own.has_sequence() {
-            let number = next_number(counters, &mut self.started, tables, lfo_index, level, &own);
+            let number = next_number(counters, first_use, tables, lfo_index, level, &own);
             counters[usize::from(level)] = Some(number);
             ListLabelKind::Numbered {
                 number,
@@ -418,7 +444,13 @@ impl<'d> ListLabelResolver<'d> {
                         };
                         text.push_str(&render_number(format, number, paragraph)?);
                     } else if let Some(character) = unit.character {
-                        text.push(character);
+                        // A C0 control character outside a placeholder
+                        // position shows nothing; a tab shows as a space.
+                        match character {
+                            '\t' => text.push(' '),
+                            control if control.is_ascii_control() => {},
+                            character => text.push(character),
+                        }
                     }
                 }
                 text
@@ -436,10 +468,15 @@ impl<'d> ListLabelResolver<'d> {
 
     /// Reset the counters when `cp` lies in a different story.
     fn enter_story(&mut self, cp: u32) {
-        let story = self
-            .stories
-            .iter()
-            .position(|(start, end)| (*start..*end).contains(&cp));
+        let contains = |index: usize| {
+            self.stories
+                .get(index)
+                .is_some_and(|(start, end)| (*start..*end).contains(&cp))
+        };
+        if self.story.is_some_and(contains) {
+            return;
+        }
+        let story = (0..self.stories.len()).find(|index| contains(*index));
         if story.is_some() && story != self.story {
             self.story = story;
             self.counters.clear();
@@ -448,20 +485,18 @@ impl<'d> ListLabelResolver<'d> {
     }
 }
 
-/// The number the next paragraph of `level` gets: the start value of the
-/// `LFOLVL` on the first use of an `LFO` whose override sets `fStartAt`, the
-/// level's start value after a restart, and one more than the current
-/// number otherwise.
+/// The number the next paragraph of `level` gets: the `LFOLVL` start value
+/// when `first_use` and the override sets `fStartAt`, the level's start
+/// value after a restart, and one more than the current number otherwise.
 fn next_number(
     counters: &Counters,
-    started: &mut HashSet<(usize, u8)>,
+    first_use: bool,
     tables: &ListTables,
     lfo_index: usize,
     level: u8,
     view: &LevelView<'_>,
 ) -> u32 {
     let format_override = &tables.overrides()[lfo_index];
-    let first_use = started.insert((lfo_index, level));
     let restart = first_use
         && format_override
             .level_overrides
@@ -609,13 +644,14 @@ fn decode_units(units: &[u16]) -> impl Iterator<Item = (usize, Unit)> + '_ {
 }
 
 /// The bullet character of a bullet level ([MS-DOC] 2.4.6.3, part 2,
-/// step 3): a symbol-font code point (`0xF0xx`) shows as `0x00xx`.
+/// step 3): a symbol-font private-use code point (`U+F000..=U+F0FF`) shows
+/// as `U+0000..=U+00FF`; every other character shows as itself.
 fn bullet_text(units: &[u16]) -> String {
     units
         .first()
         .map(|&unit| {
-            if unit & 0xF000 != 0 {
-                unit & 0x0FFF
+            if (0xF000..=0xF0FF).contains(&unit) {
+                unit & 0x00FF
             } else {
                 unit
             }

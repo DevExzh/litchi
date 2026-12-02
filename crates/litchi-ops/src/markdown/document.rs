@@ -463,7 +463,11 @@ pub(super) fn doc_paragraph_in_list(
 /// ordered-list marker with that number. Every other label (roman numerals,
 /// letters, multi-level numbers such as `1.2.3`, text around the number) is
 /// written as escaped literal text at the start of the paragraph, because
-/// CommonMark ordered lists hold only arabic numbers. A level without a
+/// CommonMark ordered lists hold only arabic numbers. A bullet or ordered
+/// item is indented only under the Markdown list items that enclose it: a
+/// literal label, a plain paragraph or a table ends the enclosing list, so
+/// an item whose Word ancestors are literal labels starts a new top-level
+/// list instead of becoming an indented code block. A level without a
 /// number sequence shows its literal level text, or nothing. A label that
 /// cannot be resolved refuses the conversion.
 #[cfg(feature = "doc")]
@@ -475,8 +479,15 @@ fn resolve_doc_lists(document: &litchi_doc::Document) -> Result<Vec<Option<ListI
     resolved
         .try_reserve_exact(elements.len())
         .map_err(|source| allocation("Markdown DOC list metadata", source))?;
-    for (_, label) in elements {
-        let Some(label) = label else {
+    // The Word level and content column of each Markdown list item that
+    // encloses the next item. A Markdown item nests only under real
+    // Markdown list items, with its marker at its parent's content column,
+    // so it never forms an indented code block after a literal label or a
+    // plain paragraph.
+    let mut open: Vec<(u8, usize)> = Vec::new();
+    for element in elements {
+        let Some(label) = element.label else {
+            open.clear();
             resolved.push(None);
             continue;
         };
@@ -485,19 +496,40 @@ fn resolve_doc_lists(document: &litchi_doc::Document) -> Result<Vec<Option<ListI
                 "Markdown export cannot show a DOC list label: {error}"
             ))
         })?;
-        let level = usize::from(label.level());
-        let info = if label.kind() == ListLabelKind::Bullet {
-            ListItemInfo::bullet(level)
+        let marker = if label.kind() == ListLabelKind::Bullet {
+            Some(None)
         } else if let Some((number, suffix)) = label.arabic_marker()
             && number <= 999_999_999
         {
-            ListItemInfo::ordered(level, format!("{number}{suffix}"))
+            Some(Some(format!("{number}{suffix}")))
         } else {
-            let mut text = label.text().to_owned();
-            if !text.is_empty() && label.follow() != ListFollowCharacter::Nothing {
-                text.push(' ');
-            }
-            ListItemInfo::labeled(level, text)
+            None
+        };
+        let info = match marker {
+            Some(marker) => {
+                while open
+                    .last()
+                    .is_some_and(|(level, _)| *level >= label.level())
+                {
+                    open.pop();
+                }
+                let indent = open.last().map_or(0, |(_, column)| *column);
+                let info = match marker {
+                    None => ListItemInfo::bullet(open.len()),
+                    Some(marker) => ListItemInfo::ordered(open.len(), marker),
+                }
+                .indented(indent);
+                open.push((label.level(), indent + info.marker_text().len() + 1));
+                info
+            },
+            None => {
+                open.clear();
+                let mut text = label.text().to_owned();
+                if !text.is_empty() && label.follow() != ListFollowCharacter::Nothing {
+                    text.push(' ');
+                }
+                ListItemInfo::labeled(text)
+            },
         };
         resolved.push(Some(info));
     }

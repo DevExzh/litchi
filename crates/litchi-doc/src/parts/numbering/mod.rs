@@ -12,5 +12,5 @@ mod validation;
 #[cfg(test)]
 mod tests;
 
-pub use labels::{ListLabel, ListLabelError, ListLabelKind, ListLabelResolver};
+pub use labels::{LabeledElement, ListLabel, ListLabelError, ListLabelKind, ListLabelResolver};
 pub use model::*;

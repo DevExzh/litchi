@@ -36,7 +36,7 @@ pub(super) use crate::parts::list_names::ListNamesTable;
 pub(super) use crate::parts::list_templates::ListTemplateTable;
 pub(super) use crate::parts::mail_merge::DocumentMailMerge;
 pub(super) use crate::parts::numbering::{
-    ListLabel, ListLabelError, ListLabelResolver, ListTables, ParagraphListBinding,
+    LabeledElement, ListLabelResolver, ListTables, ParagraphListBinding,
 };
 pub(super) use crate::parts::ole_controls::RgxOcxInfo;
 pub(super) use crate::parts::paragraph_extractor::{
