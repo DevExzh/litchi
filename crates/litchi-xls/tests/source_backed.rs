@@ -2,8 +2,8 @@ use litchi_cfb::{OleWriter, SharedOleFile};
 use litchi_core::sheet::{Cell as CellTrait, CellValue, WorkbookTrait, Worksheet as _};
 use litchi_core::{
     Budget, CancellationSource, ExecutionContext, ExecutionError, ExecutionLimits, Limits,
-    OwnedSource, Position, ReadAt, SourceVersion, TextOutputError, TextOutputLimitKind,
-    TextOutputOptions,
+    OwnedSource, Position, ReadAt, SheetTextLayout, SourceVersion, TextOutputError,
+    TextOutputLimitKind, TextOutputOptions,
 };
 use litchi_xls::{
     CellFormatDefect, Defect, FormattingDefect, Leniency, SourceBackedCell, SourceBackedError,
@@ -3736,26 +3736,46 @@ fn dense_extent_and_tiny_output_limits_refuse_before_text_projection() {
     dimensions[10..12].copy_from_slice(&256_u16.to_le_bytes());
     let bytes = cfb_with_streams(&[("Workbook", &replace_dimensions(&original, &dimensions))]);
 
+    let dense = TextOutputOptions::default().with_sheet_layout(SheetTextLayout::Dense);
     let eager = Package::from_bytes(&bytes).unwrap();
     assert!(matches!(
-        eager.workbook().text(),
-        Err(PackageError::TextOutput(limit))
-            if limit.kind() == TextOutputLimitKind::Cells
-    ));
-    assert!(matches!(
-        eager.workbook().text_with_options(TextOutputOptions::default().with_max_cells(1)),
+        eager.workbook().text_with_options(dense),
         Err(TextOutputError::Limit { limit, .. })
             if limit.kind() == TextOutputLimitKind::Cells
     ));
+    assert!(matches!(
+        eager.workbook().text_with_options(dense.with_max_cells(1)),
+        Err(TextOutputError::Limit { limit, .. })
+            if limit.kind() == TextOutputLimitKind::Cells
+    ));
+    // The default automatic layout writes the A1:IV65536 range sparsely.
+    let sparse = eager.workbook().text().unwrap();
+    assert!(
+        sparse.starts_with('\'') && sparse.contains("'!A1\t"),
+        "{sparse:?}"
+    );
+    assert_eq!(
+        eager
+            .workbook()
+            .text_with_options(
+                TextOutputOptions::default().with_sheet_layout(SheetTextLayout::Sparse)
+            )
+            .unwrap(),
+        sparse
+    );
 
     let owner = SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(bytes))).unwrap();
     assert!(matches!(
-        owner.text(),
-        Err(SourceBackedError::ResourceLimit {
-            resource: "text cells",
+        owner.text_with_options(dense),
+        Err(TextOutputError::Document {
+            source: SourceBackedError::ResourceLimit {
+                resource: "text cells",
+                ..
+            },
             ..
         })
     ));
+    assert_eq!(owner.text().unwrap(), sparse);
 
     let ordinary = cfb_with_streams(&[("Workbook", &original)]);
     let eager = Package::from_bytes(&ordinary).unwrap();
@@ -3789,7 +3809,9 @@ fn text_cell_budget_is_workbook_wide_and_empty_sheets_have_zero_cells() {
     let owner = SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(bytes))).unwrap();
     assert_eq!(owner.text_with_options(options).unwrap(), eager_text);
 
-    let too_small = TextOutputOptions::default().with_max_cells(1);
+    let too_small = TextOutputOptions::default()
+        .with_max_cells(1)
+        .with_sheet_layout(SheetTextLayout::Dense);
     assert!(matches!(
         eager.workbook().text_with_options(too_small),
         Err(TextOutputError::Limit { limit, .. })
@@ -3807,10 +3829,11 @@ fn text_cell_budget_is_workbook_wide_and_empty_sheets_have_zero_cells() {
     ));
 
     let empty = Package::new().unwrap();
+    let none = TextOutputOptions::default()
+        .with_max_cells(0)
+        .with_sheet_layout(SheetTextLayout::Dense);
     assert!(matches!(
-        empty
-            .workbook()
-            .text_with_options(TextOutputOptions::default().with_max_cells(0)),
+        empty.workbook().text_with_options(none),
         Err(TextOutputError::Limit { limit, .. })
             if limit.kind() == TextOutputLimitKind::Cells
     ));
@@ -3819,7 +3842,7 @@ fn text_cell_budget_is_workbook_wide_and_empty_sheets_have_zero_cells() {
     )))
     .unwrap();
     assert!(matches!(
-        empty_source.text_with_options(TextOutputOptions::default().with_max_cells(0)),
+        empty_source.text_with_options(none),
         Err(TextOutputError::Document {
             source: SourceBackedError::ResourceLimit {
                 resource: "text cells",
@@ -3849,7 +3872,9 @@ fn repeated_dimensions_and_late_cells_charge_each_extent_growth_once() {
     let owner = SourceBackedWorkbook::from_read_at(Arc::new(CountingSource::new(bytes))).unwrap();
     assert!(owner.text_with_options(exact).is_ok());
 
-    let below = TextOutputOptions::default().with_max_cells(5);
+    let below = TextOutputOptions::default()
+        .with_max_cells(5)
+        .with_sheet_layout(SheetTextLayout::Dense);
     assert!(matches!(
         eager.workbook().text_with_options(below),
         Err(TextOutputError::Limit { limit, .. })
