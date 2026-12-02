@@ -241,10 +241,12 @@ enum RetainedPolicy {
         source_limits: SourceLimits,
         leniency: Leniency,
         compatibility_profile: CompatibilityProfile,
+        external_link_limits: crate::ExternalLinkLimits,
     },
     Source {
         limits: SourceBackedLimits,
         leniency: Leniency,
+        external_link_limits: crate::ExternalLinkLimits,
     },
 }
 
@@ -451,6 +453,7 @@ impl Package {
         let signed = has_shared_signature(&cfb);
         let source_limits = workbook.retained_limits();
         let leniency = workbook.retained_leniency();
+        let external_link_limits = workbook.retained_external_link_limits();
         let unreadable = unreadable_property_set(
             unreadable_stream(|path| cfb.check_stream_readable(path)),
             || cfb.readable_metadata(),
@@ -466,6 +469,7 @@ impl Package {
                 policy: RetainedPolicy::Source {
                     limits: source_limits,
                     leniency,
+                    external_link_limits,
                 },
                 signed,
                 metadata: OnceLock::new(),
@@ -586,7 +590,8 @@ impl Package {
         let copy_options = OpenOptions::default()
             .source_limits(options.source_limits_value())
             .leniency(options.leniency_value())
-            .compatibility_profile(options.compatibility_profile_value());
+            .compatibility_profile(options.compatibility_profile_value())
+            .external_link_limits(options.external_link_limits_value());
         let written =
             crate::writer::book::write_with_options(&book, copy_options).map_err(|error| {
                 match error {
@@ -629,6 +634,7 @@ impl Package {
                     source_limits: options.source_limits_value(),
                     leniency: options.leniency_value(),
                     compatibility_profile: options.compatibility_profile_value(),
+                    external_link_limits: options.external_link_limits_value(),
                 },
                 signed,
                 metadata: metadata_cache,
@@ -697,6 +703,7 @@ impl Package {
                     source_limits: options.source_limits_value(),
                     leniency: options.leniency_value(),
                     compatibility_profile: options.compatibility_profile_value(),
+                    external_link_limits: options.external_link_limits_value(),
                 },
                 signed,
                 metadata: metadata_cache,
@@ -747,6 +754,21 @@ impl Package {
             RetainedPolicy::Eager { leniency, .. } | RetainedPolicy::Source { leniency, .. } => {
                 leniency
             },
+        }
+    }
+
+    /// The retained bounds on the external-link records a reader keeps.
+    #[must_use]
+    pub fn external_link_limits(&self) -> crate::ExternalLinkLimits {
+        match self.inner.policy {
+            RetainedPolicy::Eager {
+                external_link_limits,
+                ..
+            }
+            | RetainedPolicy::Source {
+                external_link_limits,
+                ..
+            } => external_link_limits,
         }
     }
 
@@ -925,14 +947,20 @@ impl Package {
                     source_limits,
                     leniency,
                     compatibility_profile,
+                    external_link_limits,
                 } => Self::from_owned_bytes(
                     bytes,
                     OpenOptions::default()
                         .source_limits(source_limits)
                         .leniency(leniency)
-                        .compatibility_profile(compatibility_profile),
+                        .compatibility_profile(compatibility_profile)
+                        .external_link_limits(external_link_limits),
                 ),
-                RetainedPolicy::Source { limits, leniency } => {
+                RetainedPolicy::Source {
+                    limits,
+                    leniency,
+                    external_link_limits,
+                } => {
                     let cfb_limits = self
                         .source()
                         .map(SharedOleFile::limits)
@@ -945,7 +973,8 @@ impl Package {
                         cfb,
                         crate::SourceBackedOptions::default()
                             .limits(limits)
-                            .leniency(leniency),
+                            .leniency(leniency)
+                            .external_link_limits(external_link_limits),
                     )?;
                     Self::from_source(workbook)
                 },

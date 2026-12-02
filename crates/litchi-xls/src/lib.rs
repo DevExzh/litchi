@@ -432,8 +432,9 @@ pub use ent_ex_u2::EntExU2;
 pub use environment::{LinkUpdateMode, ObjectDisplayMode, WorkbookEnvironment};
 pub use error::{EncryptionKind, Error, Result};
 pub use external_link::{
-    CacheRow, CachedValue, ClipboardFormat, ErrorValue, Links, Name, NameBody, Sheet,
-    SheetReference, SupportingBook, ValueMatrix, Workbook as ExternalWorkbook,
+    CacheRow, CachedValue, ClipboardFormat, ErrorValue, ExternalLinkLimitKind, ExternalLinkLimits,
+    Links, Name, NameBody, Sheet, SheetReference, SupportingBook, ValueMatrix,
+    Workbook as ExternalWorkbook,
 };
 pub use fbi::{Fbi, FontScaleBasis};
 pub use font::{Font, FontCharset, FontEscapement, FontFamily, FontUnderline};

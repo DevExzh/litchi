@@ -123,6 +123,8 @@ pub struct OpenOptions<'a> {
     /// profile never relaxes low-level codecs or writer validation, and every
     /// accepted quirk remains available as a typed worksheet diagnostic.
     compatibility_profile: crate::CompatibilityProfile,
+    /// Bounds on the external-link records the reader keeps.
+    external_link_limits: crate::ExternalLinkLimits,
 }
 
 impl<'a> OpenOptions<'a> {
@@ -134,7 +136,21 @@ impl<'a> OpenOptions<'a> {
             password: None,
             leniency: Leniency::Strict,
             compatibility_profile: crate::CompatibilityProfile::Strict,
+            external_link_limits: crate::ExternalLinkLimits::new(),
         }
+    }
+
+    /// Select the bounds on the external-link records the reader keeps.
+    #[must_use]
+    pub const fn external_link_limits(mut self, limits: crate::ExternalLinkLimits) -> Self {
+        self.external_link_limits = limits;
+        self
+    }
+
+    /// The selected external-link bounds.
+    #[must_use]
+    pub const fn external_link_limits_value(&self) -> crate::ExternalLinkLimits {
+        self.external_link_limits
     }
 
     /// Select checked physical input and declared-stream limits.
@@ -199,6 +215,7 @@ impl std::fmt::Debug for OpenOptions<'_> {
             .field("password", &self.password.map(|_| "[REDACTED]"))
             .field("leniency", &self.leniency)
             .field("compatibility_profile", &self.compatibility_profile)
+            .field("external_link_limits", &self.external_link_limits)
             .finish()
     }
 }

@@ -257,6 +257,7 @@ impl SourceBackedLimits {
 pub struct SourceBackedOptions {
     limits: SourceBackedLimits,
     leniency: Leniency,
+    external_link_limits: crate::ExternalLinkLimits,
 }
 
 impl SourceBackedOptions {
@@ -266,6 +267,7 @@ impl SourceBackedOptions {
         Self {
             limits: SourceBackedLimits::DEFAULT,
             leniency: Leniency::Strict,
+            external_link_limits: crate::ExternalLinkLimits::new(),
         }
     }
 
@@ -292,6 +294,21 @@ impl SourceBackedOptions {
     #[must_use]
     pub const fn leniency(mut self, leniency: Leniency) -> Self {
         self.leniency = leniency;
+        self
+    }
+
+    /// The bounds on the external-link records an eager materialization of
+    /// the workbook keeps.
+    #[must_use]
+    pub const fn external_link_limits_value(&self) -> crate::ExternalLinkLimits {
+        self.external_link_limits
+    }
+
+    /// Sets the bounds on the external-link records an eager
+    /// materialization of the workbook keeps.
+    #[must_use]
+    pub const fn external_link_limits(mut self, limits: crate::ExternalLinkLimits) -> Self {
+        self.external_link_limits = limits;
         self
     }
 }
@@ -500,6 +517,7 @@ struct SourceInner {
     encoding: Encoding,
     limits: SourceBackedLimits,
     leniency: Leniency,
+    external_link_limits: crate::ExternalLinkLimits,
     query_cache: Arc<QueryIndexCache>,
     /// Repairs applied so far: the globals repairs the open made, plus the
     /// cell-XF repairs lazy worksheet scans record as queries run.
@@ -1020,6 +1038,12 @@ impl SourceBackedWorkbook {
         self.inner.leniency
     }
 
+    /// Returns the external-link bounds retained when this source owner was
+    /// opened.
+    pub(crate) fn retained_external_link_limits(&self) -> crate::ExternalLinkLimits {
+        self.inner.external_link_limits
+    }
+
     /// Opens a positional source with default finite limits.
     pub fn from_read_at(source: Arc<dyn ReadAt>) -> Result<Self> {
         Self::from_read_at_with_options(source, SourceBackedOptions::default())
@@ -1416,7 +1440,8 @@ impl SourceBackedWorkbook {
                     ole,
                     crate::OpenOptions::default()
                         .source_limits(source_limits)
-                        .leniency(owner.leniency),
+                        .leniency(owner.leniency)
+                        .external_link_limits(owner.external_link_limits),
                 )
             });
         let workbook = match parsed {
@@ -1501,6 +1526,7 @@ impl SourceBackedWorkbook {
             encoding: parsed.encoding,
             limits,
             leniency: options.leniency_value(),
+            external_link_limits: options.external_link_limits_value(),
             query_cache: Arc::new(QueryIndexCache::new(
                 limits.max_query_index_bytes,
                 cache_sheet_count,
@@ -2169,6 +2195,7 @@ impl SourceInner {
             encoding: self.encoding.clone(),
             limits: self.limits,
             leniency: self.leniency,
+            external_link_limits: self.external_link_limits,
             query_cache: Arc::clone(&self.query_cache),
             tolerance: Mutex::new(tolerance),
             cursor_checks: Vec::new().into_boxed_slice(),
@@ -2199,6 +2226,7 @@ impl SourceInner {
             encoding: self.encoding.clone(),
             limits: self.limits,
             leniency: self.leniency,
+            external_link_limits: self.external_link_limits,
             query_cache: Arc::clone(&self.query_cache),
             tolerance: Mutex::new(tolerance),
             cursor_checks: Vec::new().into_boxed_slice(),

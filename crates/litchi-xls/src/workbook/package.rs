@@ -234,6 +234,7 @@ impl<R: Read + Seek> Reader<R> {
                 string_properties: &mut string_properties,
                 defined_name_slots: &mut defined_name_slots,
                 tolerance: &mut tolerance,
+                external_link_limits: options.external_link_limits_value(),
             },
         )?;
 

@@ -37,6 +37,9 @@ pub enum LimitKind {
     Records,
     /// Bytes of one BIFF record stream.
     StreamBytes,
+    /// A bound of the external-link records the reader keeps, which
+    /// [`crate::ExternalLinkLimits`] selects.
+    ExternalLink(crate::ExternalLinkLimitKind),
 }
 
 impl LimitKind {
@@ -49,6 +52,7 @@ impl LimitKind {
             Self::OleObject(kind) => kind.description(),
             Self::Records => "BIFF records",
             Self::StreamBytes => "BIFF stream bytes",
+            Self::ExternalLink(kind) => kind.description(),
         }
     }
 }
@@ -511,12 +515,28 @@ impl fmt::Display for Error {
                 kind.description()
             ),
             Error::InvalidLimit {
+                kind: LimitKind::ExternalLink(kind),
+                value,
+                maximum,
+            } => write!(
+                f,
+                "invalid XLS external-link limit for {kind}: {value} (maximum {maximum})"
+            ),
+            Error::InvalidLimit {
                 kind,
                 value,
                 maximum,
             } => write!(
                 f,
                 "invalid XLS source limit for {kind}: {value} (maximum {maximum})"
+            ),
+            Error::Limit {
+                kind: LimitKind::ExternalLink(kind),
+                observed,
+                maximum,
+            } => write!(
+                f,
+                "{kind} exceed the external-link limit: {observed} > {maximum}"
             ),
             Error::Limit {
                 kind,
