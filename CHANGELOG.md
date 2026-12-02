@@ -206,6 +206,19 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Newly authored documents name litchi as their producer: new
+  documents, builders, streaming writers and conversions write `litchi`
+  as the OOXML `Application` (without `AppVersion`) and the OLE
+  `SummaryInformation` application name, and `litchi/<version>` as the
+  ODF `meta:generator` and the RTF `\generator`, from the new
+  `litchi_core::producer` constants (the legacy writers use the new
+  `SummaryProperties::to_authored_streams`). Fresh unencrypted DOC, XLS
+  and PPT files now always carry property streams, fresh ODF packages always carry `meta.xml`, and
+  converted PPTX decks carry `docProps/app.xml`. Opened documents keep the
+  producer fields they already have.
+- The `mathema` dependency moves to its current `main`; equation LaTeX
+  output braces integral limits (`\int_{0}^{1}`) and drops redundant
+  groups around single-atom bases.
 - **Breaking:** `litchi_xls::PivotAxis` (also `litchi::xls::PivotAxis`) has
   three more variants and is `#[non_exhaustive]`, so an exhaustive `match`
   no longer compiles. Match on `axis.placement()` and `axis.is_data()`, or
