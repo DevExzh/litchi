@@ -140,8 +140,11 @@ impl ListLabel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ListLabelError {
-    /// The document has no list tables, or the paragraph's `iLfo` names no
-    /// `LFO` or an `LFO` whose list definition is missing.
+    /// The document has no list tables: it stores none, or they could not
+    /// be read (recorded as an auxiliary-table defect when it was opened).
+    NoListTables,
+    /// The paragraph's `iLfo` names no `LFO`, or an `LFO` whose list
+    /// definition is missing.
     MissingDefinition {
         /// The paragraph's one-based `iLfo`, sign removed.
         list_format_override: u16,
@@ -185,6 +188,9 @@ pub enum ListLabelError {
 impl fmt::Display for ListLabelError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::NoListTables => formatter.write_str(
+                "the paragraph is in a list, but the document's list tables are missing or could not be read",
+            ),
             Self::MissingDefinition {
                 list_format_override,
             } => write!(
@@ -320,7 +326,7 @@ impl<'d> ListLabelResolver<'d> {
         let missing = ListLabelError::MissingDefinition {
             list_format_override: lfo,
         };
-        let tables = self.tables.ok_or_else(|| missing.clone())?;
+        let tables = self.tables.ok_or(ListLabelError::NoListTables)?;
         let lfo_index = usize::from(lfo) - 1;
         let format_override = tables.overrides().get(lfo_index).ok_or_else(|| missing.clone())?;
         let definition_index = tables

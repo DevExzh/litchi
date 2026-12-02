@@ -404,7 +404,11 @@ impl Document {
         });
 
         // Parse list/numbering tables
-        let list_tables = ListTables::parse(&fib, &table_stream).ok();
+        let list_tables = auxiliary_or_absent(
+            ListTables::parse(&fib, &table_stream).map(Some),
+            AuxiliaryTableDefect::ListTables,
+            &mut tolerance,
+        );
 
         // Word 97+ files are required to carry a stylesheet; a lowered
         // Word 6.0/95 document carries the lowered one.

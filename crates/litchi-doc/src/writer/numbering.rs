@@ -80,18 +80,22 @@ impl ListLevel {
         // Convert user-facing number_text to internal xst format.
         // "%1" → char 0x0000 (level 0 placeholder), "%2" → 0x0001, etc.
         let mut xst_chars: Vec<u16> = Vec::new();
-        let mut rgbxch_nums = [0u8; 9]; // 1-based positions of level placeholders in xst
+        // rgbxchNums: the 1-based xst positions of the placeholders, in
+        // ascending order and zero-terminated ([MS-DOC] 2.9.150 LVLF).
+        let mut rgbxch_nums = [0u8; 9];
+        let mut placeholder_count = 0usize;
         let src: Vec<char> = self.number_text.chars().collect();
         let mut i = 0;
         while i < src.len() {
-            if src[i] == '%' && i + 1 < src.len() && src[i + 1].is_ascii_digit() {
-                let level_1based = (src[i + 1] as u8) - b'0'; // 1-based level number
-                if (1..=9).contains(&level_1based) {
-                    let level_idx = (level_1based - 1) as usize; // 0-based
-                    // Record 1-based position in xst for this level placeholder
-                    rgbxch_nums[level_idx] = (xst_chars.len() + 1) as u8;
-                    xst_chars.push(level_idx as u16); // placeholder char = 0-based level
-                }
+            if src[i] == '%'
+                && i + 1 < src.len()
+                && ('1'..='9').contains(&src[i + 1])
+                && placeholder_count < rgbxch_nums.len()
+            {
+                let level_idx = (src[i + 1] as u8 - b'1') as usize; // 0-based
+                rgbxch_nums[placeholder_count] = (xst_chars.len() + 1) as u8;
+                placeholder_count += 1;
+                xst_chars.push(level_idx as u16); // placeholder char = 0-based level
                 i += 2;
             } else {
                 let mut encoded = [0u16; 2];
