@@ -70,7 +70,8 @@ pub struct PivotTableConfig {
 /// A single pivot field definition.
 #[derive(Debug, Clone)]
 pub struct PivotFieldConfig {
-    /// Axis: 0=none, 1=row, 2=col, 4=page, 8=data.
+    /// Axis bits ([MS-XLS] 2.5.254 SXAxis): 0=none, 1=row, 2=col, 4=page,
+    /// 8=data; the data bit may combine with one of row, col or page.
     pub axis: u16,
     /// Number of subtotals.
     pub subtotal_count: u16,
@@ -1393,4 +1394,36 @@ impl Default for Builder {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Refuses axis bits the reader would refuse: a field axis that is not a
+/// valid [MS-XLS] 2.5.254 `SXAxis` value, a field on the data axis that no
+/// data item uses ([MS-XLS] 2.4.309), or a combined default data axis.
+pub(super) fn validate_pivot_table_axes(config: &PivotTableConfig) -> Result<()> {
+    crate::PivotAxis::from_sxview_data_axis(config.data_axis).map_err(|_error| {
+        Error::InvalidData(format!(
+            "PivotTable data axis 0x{:04X} is not none, row, column, page or data",
+            config.data_axis
+        ))
+    })?;
+    for (index, field) in config.fields.iter().enumerate() {
+        let axis = crate::PivotAxis::from_u16(field.axis).map_err(|_error| {
+            Error::InvalidData(format!(
+                "PivotTable field {index} axis 0x{:04X} is not a valid SXAxis: \
+                 the data bit combines with at most one of row, column or page",
+                field.axis
+            ))
+        })?;
+        if axis.is_data()
+            && !config
+                .data_items
+                .iter()
+                .any(|item| usize::from(item.source_field_index) == index)
+        {
+            return Err(Error::InvalidData(format!(
+                "PivotTable field {index} is on the data axis but no data item uses it"
+            )));
+        }
+    }
+    Ok(())
 }

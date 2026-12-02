@@ -1542,3 +1542,46 @@ fn pivot_tables_the_reader_would_refuse_are_refused_when_added() {
     );
     assert_eq!(written(&mut writer), before);
 }
+
+#[test]
+fn pivot_field_axes_the_reader_would_refuse_are_refused_when_added() {
+    let (mut writer, sheet) = pivot_writer();
+    let before = written(&mut writer);
+    // Two placements, reserved bits, or a data axis no data item uses.
+    for (field, bits) in [
+        (0, 0x3),
+        (0, 0xB),
+        (0, 0x11),
+        (0, 0x8000),
+        (0, 0x9),
+        (1, 0x7),
+    ] {
+        let mut config = pivot_config("Sales", "Values");
+        config.data_items[0].source_field_index = 1;
+        config.fields[field].axis = bits;
+        if field == 0 && bits == 0x9 {
+            // Field 0 carries the data bit, but the only data item uses field 1.
+            invalid_data(writer.add_pivot_table(sheet, config));
+            continue;
+        }
+        let message = invalid_data(writer.add_pivot_table(sheet, config));
+        assert!(message.contains("SXAxis"), "{bits:#x}: {message}");
+    }
+    let mut config = pivot_config("Sales", "Values");
+    config.data_axis = 0x9;
+    invalid_data(writer.add_pivot_table(sheet, config));
+    assert_eq!(written(&mut writer), before);
+
+    // A combined axis whose field a data item uses is written as given.
+    let mut config = pivot_config("Sales", "Values");
+    config.fields[1].axis = 0xA;
+    writer.add_pivot_table(sheet, config).unwrap();
+    let workbook = read(written(&mut writer));
+    let table = workbook
+        .xls_worksheet(sheet)
+        .unwrap()
+        .pivot_table("Sales")
+        .unwrap();
+    assert_eq!(table.fields[1].axis, litchi_xls::PivotAxis::ColumnAndData);
+    assert_eq!(table.column_fields, [litchi_xls::PivotAxisField::Field(1)]);
+}

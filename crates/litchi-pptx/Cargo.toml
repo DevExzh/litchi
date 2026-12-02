@@ -30,10 +30,10 @@ encryption = ["dep:litchi-crypto", "litchi-ooxml-common/encryption"]
 # `opened::Edit::add_ole_equation`, `set_ole_equation`,
 # `remove_ole_equation`).
 equation = [
-  "dep:litchi-equation",
-  "litchi-equation/render",
-  "litchi-equation/ole",
-  "litchi-drawingml/equation",
+    "dep:litchi-equation",
+    "litchi-equation/render",
+    "litchi-equation/ole",
+    "litchi-drawingml/equation",
 ]
 
 [dependencies]

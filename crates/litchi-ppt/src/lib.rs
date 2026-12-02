@@ -68,6 +68,7 @@ pub use consts::RecordType;
 /// Canonical PPT authoring and immutable-package builder.
 pub mod builder;
 pub mod package;
+pub mod powerpoint40;
 pub mod powerpoint95;
 pub mod presentation;
 pub mod presentation_advisor;
@@ -274,9 +275,9 @@ pub use hyperlink::{
 };
 pub use kinsoku::{BaseKinsokuSettings, Kinsoku, KinsokuLanguage, KinsokuLevel, KinsokuSettings9};
 pub use leniency::{
-    Defect, DefectLocation, ExternalObjectDefect, Leniency, PersistDefect, PowerPoint95Defect,
-    RecordFramingDefect, ShapeDefect, SlideListDefect, TextPropDefect, ToleranceReport,
-    ToleratedDefect, UserEditChainDefect,
+    Defect, DefectLocation, ExternalObjectDefect, Leniency, PersistDefect, PowerPoint40Defect,
+    PowerPoint95Defect, RecordFramingDefect, ShapeDefect, SlideListDefect, TextPropDefect,
+    ToleranceReport, ToleratedDefect, UserEditChainDefect,
 };
 pub use main_master::{
     ContentMasterInfo, MainMasterMetadata12, MainMasterTextStyles, MainMasterTextStylesSource,

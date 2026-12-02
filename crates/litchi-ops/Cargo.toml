@@ -206,12 +206,12 @@ eval = ["dep:litchi-eval"]
 test-support = []
 
 [dependencies]
-litchi-convert = { workspace = true, optional = true }
 base64              = { workspace = true, optional = true } # Markdown, DOCX, PPTX, XLSX, XLSB, XLS, ODS and Keynote picture image data URIs; PPT equation MTEF
 caseless = { workspace = true }
 chrono              = { workspace = true, optional = true } # RTF metadata timestamps; PPTX comment dates
 litchi-biff         = { workspace = true, optional = true } # Typed Graph framing errors
 litchi-cfb          = { workspace = true, optional = true }
+litchi-convert = { workspace = true, optional = true }
 litchi-core         = { workspace = true }
 litchi-crypto       = { workspace = true, optional = true, features = ["ooxml"] }
 litchi-doc          = { workspace = true, optional = true }

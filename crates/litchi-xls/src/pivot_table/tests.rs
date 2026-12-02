@@ -63,6 +63,26 @@ mod worksheet_view_record_tests {
     }
 
     #[test]
+    fn sxview_default_data_axis_never_combines_the_data_bit() {
+        for (bits, axis) in [
+            (0x0u16, PivotAxis::None),
+            (0x1, PivotAxis::Row),
+            (0x2, PivotAxis::Column),
+            (0x4, PivotAxis::Page),
+            (0x8, PivotAxis::Data),
+        ] {
+            let mut payload = view_payload();
+            payload[18..20].copy_from_slice(&bits.to_le_bytes());
+            assert_eq!(parse_sxview(&payload).unwrap().data_axis, axis);
+        }
+        for bits in [0x3u16, 0x9, 0xA, 0xC, 0x10] {
+            let mut payload = view_payload();
+            payload[18..20].copy_from_slice(&bits.to_le_bytes());
+            assert!(parse_sxview(&payload).is_err(), "{bits:#x}");
+        }
+    }
+
+    #[test]
     fn a_query_tables_sxaddl_is_not_a_pivottable_record() {
         let mut collector = PivotTableCollector::new();
         for class in [0x05, 0x06] {
@@ -183,6 +203,36 @@ mod parse_tests {
         for code in [0x000f, 0x00fe, 0x00ff, 0xffff] {
             assert_eq!(PivotItemType::from_u16(code), Unknown(code));
             assert_eq!(Unknown(code).code(), code);
+        }
+    }
+
+    #[test]
+    fn sxvd_axis_reads_the_data_bit_combined_with_one_placement() {
+        let sxvd = |bits: u16| {
+            let mut data = bits.to_le_bytes().to_vec();
+            data.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0xff, 0xff]);
+            parse_sxvd(&data)
+        };
+        for (bits, axis, placement, data) in [
+            (0x0, PivotAxis::None, PivotAxis::None, false),
+            (0x1, PivotAxis::Row, PivotAxis::Row, false),
+            (0x2, PivotAxis::Column, PivotAxis::Column, false),
+            (0x4, PivotAxis::Page, PivotAxis::Page, false),
+            (0x8, PivotAxis::Data, PivotAxis::None, true),
+            (0x9, PivotAxis::RowAndData, PivotAxis::Row, true),
+            (0xA, PivotAxis::ColumnAndData, PivotAxis::Column, true),
+            (0xC, PivotAxis::PageAndData, PivotAxis::Page, true),
+        ] {
+            let field = sxvd(bits).unwrap();
+            assert_eq!(field.axis, axis);
+            assert_eq!(axis.code(), bits);
+            assert_eq!(axis.placement(), placement);
+            assert_eq!(axis.is_data(), data);
+        }
+        // A field is on at most one of the row, column and page axes, and
+        // the reserved bits are zero.
+        for bits in [0x3, 0x5, 0x6, 0x7, 0xB, 0xD, 0xE, 0xF, 0x10, 0x18, 0x8001] {
+            assert!(sxvd(bits).is_err(), "{bits:#x}");
         }
     }
 }
