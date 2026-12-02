@@ -651,7 +651,7 @@ fn render_number(
         NumberFormat::NumberInDash => format!("- {number} -"),
         NumberFormat::Ordinal | NumberFormat::CardinalText | NumberFormat::OrdinalText => {
             let language = label_language(paragraph);
-            if !language.is_some_and(|language| language & 0x03FF == 0x09) {
+            if language.is_none_or(|language| language & 0x03FF != 0x09) {
                 return Err(ListLabelError::UnsupportedLanguage { format, language });
             }
             match format {
