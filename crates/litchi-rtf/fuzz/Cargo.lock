@@ -313,14 +313,14 @@ dependencies = [
 
 [[package]]
 name = "litchi-codepage"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "encoding_rs",
 ]
 
 [[package]]
 name = "litchi-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64",
  "chrono",
@@ -338,7 +338,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-rtf"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bumpalo",
  "crc-fast",

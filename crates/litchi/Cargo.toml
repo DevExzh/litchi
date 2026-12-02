@@ -1,6 +1,6 @@
 [package]
 name = "litchi"
-version = "0.0.1"
+version = "0.1.0"
 edition = "2024"
 description = "Read and write Microsoft Office, OpenDocument, RTF and Apple iWork files through one API"
 authors = ["Ryker Zhu <ryker.zhu@outlook.com>"]

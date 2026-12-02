@@ -499,7 +499,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-cfb"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-core",
  "rayon",
@@ -512,14 +512,14 @@ dependencies = [
 
 [[package]]
 name = "litchi-codepage"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "encoding_rs",
 ]
 
 [[package]]
 name = "litchi-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64",
  "chrono",
@@ -537,7 +537,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-crypto"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bitflags",
  "litchi-cfb",
@@ -553,7 +553,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-doc"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bitflags",
  "bumpalo",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-odraw"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "bitflags",
  "litchi-core",
@@ -595,7 +595,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-ole-common"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "litchi-cfb",
@@ -606,7 +606,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-sign"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64",
  "chrono",
@@ -625,7 +625,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-vba"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-cfb",
  "litchi-codepage",

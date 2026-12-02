@@ -12,7 +12,7 @@ publish     = false
 [dependencies]
 calamine = "0.38.0"
 criterion = { workspace = true }
-litchi = { path = "../litchi", version = "0.0.1", features = ["docx", "xlsx"] }
+litchi = { path = "../litchi", version = "0.1.0", features = ["docx", "xlsx"] }
 litchi-docx = { workspace = true }
 
 [[bench]]

@@ -398,7 +398,7 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "litchi-iwa-common"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "chrono",
  "thiserror",
@@ -406,7 +406,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-iwa-protos"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "buffa",
  "buffa-build",
@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-iwa-text"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-iwa-common",
  "thiserror",
@@ -436,7 +436,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-iwa-text-wire"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "litchi-iwa-common",
  "litchi-iwa-protos",

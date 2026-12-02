@@ -1,6 +1,6 @@
 [package]
 name = "soapberry-zip"
-version = "0.0.1"
+version = "0.1.0"
 authors = ["Ryker Zhu <ryker.zhu@outlook.com>"]
 edition = "2021"
 description = "High-performance ZIP reader and writer for Office document formats (OOXML, ODF, iWork)"

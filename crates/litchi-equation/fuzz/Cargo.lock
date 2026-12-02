@@ -77,7 +77,7 @@ dependencies = [
 
 [[package]]
 name = "litchi-equation"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "mathema",
  "thiserror",
