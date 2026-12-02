@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_doc::ListLabelResolver` (`Document::list_label_resolver`,
+  `Document::elements_with_list_labels` returning `LabeledElement`s) resolves
+  the list label Word displays per paragraph, with typed `ListLabelError`s;
+  unreadable list tables are recorded as `AuxiliaryTableDefect::ListTables`.
 - `litchi_doc::Document::image_description` reads a picture's alternative
   text (`wzDescription`) from its OfficeArt shape, inline or floating.
 - `litchi_doc::Run::displayed_text` and
@@ -197,6 +201,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOC Markdown writes list labels instead of refusing ordered lists: an arabic
+  `N.`/`N)` label becomes an ordered-list marker with Word's number, nested only
+  under Markdown list items; any other label (roman, letters, `1.2.3`, text) is
+  escaped literal text before the paragraph. Legacy `sprmPAnld` on Word 97+
+  paragraphs and `iLfo` `0xF801` are no list.
 - DOC: paragraph properties and table membership follow the paragraph
   mark (see Fixed), so in fast-saved documents tables can regroup: rows move
   into or out of a table and adjacent tables can merge or split. The
@@ -378,6 +387,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- The DOC writer stores a list level's `rgbxchNums` in placeholder order, so a
+  level text such as `(%3)` keeps its number.
 - Python and command-line suggestions name their own API. An edit of a
   read-only legacy DOC, XLS or PPT file suggests
   `File.export or File.convert_to(FileFormat.Docx)` (or `Xlsx`, `Pptx`) in
