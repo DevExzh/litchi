@@ -722,8 +722,8 @@ pub enum Error {
     /// streams beside a document stream without any `UserEditAtom` and a
     /// Current User stream that is not a `CurrentUserAtom`; read its text
     /// with [`crate::powerpoint95::Presentation`] instead. `PowerPoint` 4.0
-    /// keeps its presentation in a `PP40` stream, which no reader here
-    /// decodes.
+    /// keeps its presentation in a `PP40` stream, which the same reader
+    /// reads (see [`crate::powerpoint40`]).
     UnsupportedVersion {
         /// Human-readable name of the originating `PowerPoint` release.
         name: &'static str,
