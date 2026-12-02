@@ -1134,6 +1134,18 @@ fn copy_char(output: &mut [u8; 32], character: char) -> usize {
 
 #[cfg(test)]
 mod tests {
+    /// The header every streamed document starts with: the default
+    /// Windows-1252 and `\deff0` options, then the litchi generator.
+    macro_rules! header {
+        () => {
+            concat!(
+                r"{\rtf1\ansi\ansicpg1252\uc1\deff0 {\*\generator litchi/",
+                env!("CARGO_PKG_VERSION"),
+                ";}"
+            )
+        };
+    }
+
     use super::*;
     use crate::Package;
     use litchi_core::{Budget, CancellationSource, ExecutionLimits, Limits as CoreLimits};
@@ -1216,8 +1228,9 @@ mod tests {
     }
 
     fn legacy_write_calls(text: &str) -> usize {
-        // Header emission for the default Windows-1252/\deff0 options.
-        let mut calls = 9usize;
+        // Header emission for the default Windows-1252/\deff0 options and
+        // the generator group.
+        let mut calls = 12usize;
         // start_paragraph, start_run, finish_run, and finish_paragraph.
         calls = calls.saturating_add(4);
         let mut pending_cr = false;
@@ -1291,22 +1304,19 @@ mod tests {
         let cases = [
             (
                 "ASCII",
-                br"{\rtf1\ansi\ansicpg1252\uc1\deff0 \pard {\plain ASCII}\par }".as_slice(),
+                concat!(header!(), r"\pard {\plain ASCII}\par }").as_bytes(),
             ),
             (
                 r"slashes \ braces { }",
-                br"{\rtf1\ansi\ansicpg1252\uc1\deff0 \pard {\plain slashes \\ braces \{ \}}\par }"
-                    .as_slice(),
+                concat!(header!(), r"\pard {\plain slashes \\ braces \{ \}}\par }").as_bytes(),
             ),
             (
                 "CP1252 é €",
-                br"{\rtf1\ansi\ansicpg1252\uc1\deff0 \pard {\plain CP1252 \'e9 \'80}\par }"
-                    .as_slice(),
+                concat!(header!(), r"\pard {\plain CP1252 \'e9 \'80}\par }").as_bytes(),
             ),
             (
                 "line\r\nnext\rlast",
-                br"{\rtf1\ansi\ansicpg1252\uc1\deff0 \pard {\plain line\line next\line last}\par }"
-                    .as_slice(),
+                concat!(header!(), r"\pard {\plain line\line next\line last}\par }").as_bytes(),
             ),
         ];
         for (text, expected) in cases {
@@ -1359,12 +1369,8 @@ mod tests {
     #[test]
     fn hierarchical_output_one_under_falls_back_to_scalar_progress() {
         let span = b"abcdefgh";
-        let prefix = u64::try_from(
-            b"{\\rtf1\\ansi\\ansicpg1252\\uc1\\deff0 ".len()
-                + b"\\pard ".len()
-                + b"{\\plain ".len(),
-        )
-        .expect("prefix length");
+        let prefix = u64::try_from(header!().len() + b"\\pard ".len() + b"{\\plain ".len())
+            .expect("prefix length");
         let output_limit = prefix + span.len() as u64 - 1;
         let (parent, context) = hierarchical_context(
             CoreLimits::new(1_048_576, 1024, output_limit, 16, 64, 1024),
@@ -1396,7 +1402,7 @@ mod tests {
         let first = writer().finish().expect("finish");
         let second = writer().finish().expect("finish");
         assert_eq!(first, second);
-        assert_eq!(first, b"{\\rtf1\\ansi\\ansicpg1252\\uc1\\deff0 }");
+        assert_eq!(first, concat!(header!(), "}").as_bytes());
         let document = Package::from_bytes(&first).expect("parse");
         assert!(document.is_empty());
     }
@@ -1771,7 +1777,7 @@ mod tests {
         let mut failing = Writer::new(
             Partial {
                 bytes: Vec::new(),
-                remaining: 60,
+                remaining: header!().len() + 26,
             },
             context(4096),
             Limits::default(),
@@ -2003,12 +2009,8 @@ mod tests {
     }
 
     fn default_body_prefix_bytes() -> u64 {
-        u64::try_from(
-            b"{\\rtf1\\ansi\\ansicpg1252\\uc1\\deff0 ".len()
-                + b"\\pard ".len()
-                + b"{\\plain ".len(),
-        )
-        .expect("prefix length")
+        u64::try_from(header!().len() + b"\\pard ".len() + b"{\\plain ".len())
+            .expect("prefix length")
     }
 
     fn batched_limits() -> Limits {
