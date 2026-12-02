@@ -6,7 +6,7 @@
 
 use litchi_core::FileFormat;
 use litchi_core::text_output::{SheetTextLayout, TextOutputLimitKind, TextOutputOptions};
-use litchi_ops::{Code, File, create, props};
+use litchi_ops::{File, create, props};
 
 /// A workbook of `format` holding `first` in `A1` and `last` in `corner`.
 fn two_corners(format: FileFormat, corner: &str) -> File {
@@ -70,7 +70,7 @@ fn a_sparse_xls_used_range_past_the_cell_budget_reads_as_sparse_text() {
         matches!(
             &error,
             litchi_core::TextOutputError::Document { source, .. }
-                if source.code() == Code::LimitExceeded
+                if source.code() == litchi_ops::Code::LimitExceeded
         ),
         "{error}"
     );
@@ -131,7 +131,7 @@ fn an_xls_external_workbook_past_the_sheet_bound_opens_when_raised() {
     ))
     .unwrap();
     let error = litchi_ops::open_bytes(bytes.clone()).unwrap_err();
-    assert_eq!(error.code(), Code::LimitExceeded, "{error:?}");
+    assert_eq!(error.code(), litchi_ops::Code::LimitExceeded, "{error:?}");
     assert_eq!(
         error.remedy(),
         Some(litchi_ops::error::Remedy::RaiseLimit),
