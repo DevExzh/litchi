@@ -79,8 +79,8 @@ bytes         = { version = "1.12.2", features = ["serde"] }
 caseless      = "0.2.2"
 cbc           = { version = "0.2.1", features = ["alloc"] }
 chrono        = { version = "0.4.45", features = ["serde"] }
-criterion     = "0.8.2"
 crc-fast      = { version = "1.10.0", features = ["optimize_crc32_auto"] }
+criterion     = "0.8.2"
 encoding_rs   = "0.8.44"
 fast-float2   = "0.2.4"
 # flate2 1.1.10 makes zlib-rs CPU dispatch opt-in when defaults are disabled.
@@ -144,8 +144,8 @@ litchi-pptx         = { version = "0.0.1", path = "crates/litchi-pptx" }
 litchi-rtf          = { version = "0.0.1", path = "crates/litchi-rtf" }
 litchi-sheet        = { version = "0.0.1", path = "crates/litchi-sheet" }
 litchi-sheet-text   = { version = "0.0.1", path = "crates/litchi-sheet-text" }
-litchi-slide        = { version = "0.0.1", path = "crates/litchi-slide" }
 litchi-sign         = { version = "0.0.1", path = "crates/litchi-sign" }
+litchi-slide        = { version = "0.0.1", path = "crates/litchi-slide" }
 litchi-spreadsheet-drawing = { version = "0.0.1", path = "crates/litchi-spreadsheet-drawing" }
 litchi-vba          = { version = "0.0.1", path = "crates/litchi-vba" }
 litchi-xldm         = { version = "0.0.1", path = "crates/litchi-xldm" }
