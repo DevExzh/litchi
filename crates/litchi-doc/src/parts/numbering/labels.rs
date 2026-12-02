@@ -1,0 +1,877 @@
+//! The list labels Word displays in front of list paragraphs; see
+//! [`ListLabelResolver`].
+
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+
+use super::model::{ListFollowCharacter, ListTables, NumberFormat};
+use crate::paragraph::Paragraph;
+
+/// The number of levels a list definition can have.
+const LEVELS: usize = 9;
+
+/// `sprmPIlfo` value `0xF801`, which places a paragraph in no list
+/// ([MS-DOC] 2.6.2).
+const NOT_IN_LIST: i16 = -2047;
+
+/// `sprmPIlvl` value that excludes a paragraph from list numbering.
+const SKIPPED_LEVEL: u8 = 12;
+
+/// The largest letter-format number rendered (thirty repetitions of `Z`).
+const MAX_LETTER_NUMBER: u32 = 26 * 30;
+
+/// What a list label shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ListLabelKind {
+    /// A bullet level (`MSONFC` `0x17`); the label text is the bullet
+    /// character.
+    Bullet,
+    /// A level with a number sequence.
+    Numbered {
+        /// The paragraph's own level number.
+        number: u32,
+        /// The format of that number.
+        format: NumberFormat,
+    },
+    /// A level without a number sequence (`MSONFC` `0xFF`); the label text
+    /// is the level text with the numbers of more significant levels filled
+    /// in, and may be empty.
+    Unnumbered,
+}
+
+/// The label Word displays in front of one list paragraph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListLabel {
+    level: u8,
+    kind: ListLabelKind,
+    text: String,
+    follow: ListFollowCharacter,
+    own_number_suffix: Option<char>,
+}
+
+impl ListLabel {
+    /// The zero-based list level of the paragraph.
+    #[must_use]
+    pub fn level(&self) -> u8 {
+        self.level
+    }
+
+    /// What the label shows.
+    #[must_use]
+    pub fn kind(&self) -> ListLabelKind {
+        self.kind
+    }
+
+    /// The label text, without the character that follows it.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The character Word puts between the label and the paragraph text.
+    #[must_use]
+    pub fn follow(&self) -> ListFollowCharacter {
+        self.follow
+    }
+
+    /// The label as a plain ordered-list marker: `Some((number, suffix))`
+    /// when the label is exactly the paragraph's own level number in arabic
+    /// digits followed by `.` or `)`.
+    #[must_use]
+    pub fn arabic_marker(&self) -> Option<(u32, char)> {
+        match (self.kind, self.own_number_suffix) {
+            (
+                ListLabelKind::Numbered {
+                    number,
+                    format: NumberFormat::Arabic,
+                },
+                Some(suffix),
+            ) => Some((number, suffix)),
+            _ => None,
+        }
+    }
+}
+
+/// Why a list paragraph's label cannot be resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ListLabelError {
+    /// The document has no list tables: it stores none, or they could not
+    /// be read (recorded as an auxiliary-table defect when it was opened).
+    NoListTables,
+    /// The paragraph's `iLfo` names no `LFO`, or an `LFO` whose list
+    /// definition is missing.
+    MissingDefinition {
+        /// The paragraph's one-based `iLfo`, sign removed.
+        list_format_override: u16,
+    },
+    /// The paragraph's level is beyond the levels of its list definition.
+    MissingLevel {
+        /// The paragraph's zero-based level.
+        level: u8,
+    },
+    /// The level text of the list definition was not read.
+    MissingLevelText,
+    /// A placeholder in the level text names a level less significant than
+    /// the paragraph's own level ([MS-DOC] 2.4.6.3, part 2, step 4).
+    InvalidPlaceholder {
+        /// The paragraph's zero-based level.
+        level: u8,
+        /// The level the placeholder names.
+        placeholder: u16,
+    },
+    /// The number format has no rendering this resolver can reproduce.
+    UnsupportedFormat {
+        /// The number format.
+        format: NumberFormat,
+    },
+    /// The number is outside the range the format can show.
+    NumberOutOfRange {
+        /// The number format.
+        format: NumberFormat,
+        /// The number.
+        number: u32,
+    },
+    /// A spelled-out or ordinal format whose label language is not English.
+    UnsupportedLanguage {
+        /// The number format.
+        format: NumberFormat,
+        /// The language identifier, when the paragraph names one.
+        language: Option<u16>,
+    },
+}
+
+impl fmt::Display for ListLabelError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoListTables => formatter.write_str(
+                "the paragraph is in a list, but the document's list tables are missing or could not be read",
+            ),
+            Self::MissingDefinition {
+                list_format_override,
+            } => write!(
+                formatter,
+                "list format override {list_format_override} has no list definition"
+            ),
+            Self::MissingLevel { level } => write!(
+                formatter,
+                "list level {level} is not defined by the paragraph's list"
+            ),
+            Self::MissingLevelText => formatter.write_str("the list level text was not read"),
+            Self::InvalidPlaceholder { level, placeholder } => write!(
+                formatter,
+                "the text of list level {level} refers to the less significant level {placeholder}"
+            ),
+            Self::UnsupportedFormat { format } => {
+                write!(formatter, "list number format {format:?} is not supported")
+            },
+            Self::NumberOutOfRange { format, number } => write!(
+                formatter,
+                "list number {number} cannot be shown in format {format:?}"
+            ),
+            Self::UnsupportedLanguage { format, language } => match language {
+                Some(language) => write!(
+                    formatter,
+                    "list number format {format:?} is only supported for English, not language {language:#06x}"
+                ),
+                None => write!(
+                    formatter,
+                    "list number format {format:?} is only supported for English, and the paragraph names no language"
+                ),
+            },
+        }
+    }
+}
+
+impl std::error::Error for ListLabelError {}
+
+/// One top-level element of [`crate::Document::elements_with_list_labels`]
+/// with the list label Word displays in front of it.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct LabeledElement {
+    /// The paragraph or table.
+    pub element: crate::Element,
+    /// `None` for a table or a paragraph that is not in a list; otherwise
+    /// the paragraph's label, or why it cannot be resolved.
+    pub label: Option<Result<ListLabel, ListLabelError>>,
+}
+
+/// One effective level: the definition's `LVL`, or the `LFOLVL`
+/// replacement.
+#[derive(Debug, Clone, Copy)]
+struct LevelView<'a> {
+    start_at: u32,
+    format: NumberFormat,
+    legal: bool,
+    /// `Some(ilvlRestartLim)` when `fNoRestart` is set.
+    restart_limit: Option<u8>,
+    placeholders: [u8; LEVELS],
+    text: &'a [u16],
+    follow: ListFollowCharacter,
+}
+
+impl LevelView<'_> {
+    fn has_sequence(&self) -> bool {
+        !matches!(self.format, NumberFormat::Bullet | NumberFormat::None)
+    }
+
+    /// Whether a paragraph of `level` restarts this level `own`.
+    fn restarts_after(&self, own: u8, level: u8) -> bool {
+        level < self.restart_limit.unwrap_or(own)
+    }
+}
+
+/// The counters of one list definition within one story.
+type Counters = [Option<u32>; LEVELS];
+
+/// Resolves the labels of list paragraphs fed to it in story order.
+///
+/// Feed every paragraph of the document, in the order
+/// [`crate::Document::paragraphs`] returns them, to
+/// [`Self::resolve`]: paragraphs that are not shown (for example the
+/// paragraphs of table cells) still advance the counters.
+///
+/// The resolver walks the paragraphs of a document in story order
+/// and keeps the list counters [MS-DOC] 2.4.6.3 and 2.4.6.4 describe:
+///
+/// - Counters belong to a list definition (`LSTF.lsid`), not to a list
+///   format override, so paragraphs that reach one definition through
+///   several `LFO`s continue one sequence, also across paragraphs of other
+///   lists in between.
+/// - A level starts at `LVLF.iStartAt` and counts up by one for each
+///   paragraph of that level.
+/// - A level restarts after a paragraph of a more significant level of the
+///   same list, or, when `LVLF.fNoRestart` is set, only after a paragraph of a
+///   level more significant than `LVLF.ilvlRestartLim`.
+/// - The first paragraph that uses an `LFO`, at whatever level, restarts
+///   its own level at the override's start value when that level's
+///   `LFOLVL` sets `fStartAt` (or at the
+///   replacement `LVL`'s `iStartAt` when `fFormatting` is also set). A
+///   replacement `LVL` without `fStartAt` keeps the definition's start
+///   value.
+/// - The level text `LVL.xst` holds a placeholder at each position
+///   `LVLF.rgbxchNums` names. A control character at any other position
+///   shows nothing (a tab shows as a space). A placeholder for the paragraph's own level
+///   shows its number; one for a more significant level shows that level's
+///   current number. With `LVLF.fLegal`,
+///   the numbers of the more significant levels are shown in arabic digits
+///   unless their format is `msonfcArabicLZ`.
+/// - A paragraph counts once for each more significant level of its list
+///   that has no counted paragraph since that level last restarted, as if
+///   a paragraph of that level preceded it: such a level shows its start
+///   value, and its next paragraph continues from there (a list that
+///   begins at its second level shows `1.1`, and its next first-level
+///   paragraph shows `2.`).
+///   This holds whatever the paragraph's own level shows, a bullet
+///   included.
+/// - Hidden paragraphs and paragraphs whose text is a tracked deletion are
+///   counted, as LibreOffice's text export shows them with tracked changes
+///   displayed.
+/// - A paragraph whose `iLvl` is 12 is skipped: it shows no label and does
+///   not count. An `iLfo` of 0 or `0xF801` places a paragraph in no list.
+/// - A legacy autonumbering descriptor (`sprmPAnld`) on a paragraph does not
+///   number it: in a Word 97 or later document only `iLfo` and `iLvl` place
+///   a paragraph in a list, as Word and LibreOffice show it.
+/// - Every story (main text, footnotes, headers and footers, comments,
+///   endnotes, text boxes, header text boxes) keeps its own counters.
+///
+/// Number formats ([MS-OSHARED] 2.2.1.3 `MSONFC`) render as Word renders
+/// them for decimal, zero-padded decimal, upper and lower roman, upper and
+/// lower letters, full-width decimal, the enclosed decimal forms up to 20,
+/// number-in-dash, and, when the paragraph's first run is in an English
+/// language, ordinal (`1st`), cardinal text (`One`) and ordinal text
+/// (`First`). Any other format, or a number outside a
+/// format's range, is reported as a [`ListLabelError`] instead of a guess.
+pub struct ListLabelResolver<'d> {
+    tables: Option<&'d ListTables>,
+    stories: Vec<(u32, u32)>,
+    story: Option<usize>,
+    /// The index of the first definition of each `lsid`.
+    definitions: HashMap<u32, usize>,
+    counters: HashMap<u32, Counters>,
+    /// The `LFO`s a paragraph of the current story has used.
+    started: HashSet<usize>,
+}
+
+impl fmt::Debug for ListLabelResolver<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ListLabelResolver")
+            .field("stories", &self.stories)
+            .field("story", &self.story)
+            .field("lists", &self.counters.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<'d> ListLabelResolver<'d> {
+    /// A resolver over `tables`, with one counter set per story range
+    /// (`[start, end)` character positions).
+    pub(crate) fn new(tables: Option<&'d ListTables>, stories: Vec<(u32, u32)>) -> Self {
+        let mut definitions = HashMap::new();
+        for (index, structure) in tables
+            .map_or(&[][..], ListTables::structures)
+            .iter()
+            .enumerate()
+        {
+            definitions.entry(structure.list_id).or_insert(index);
+        }
+        Self {
+            tables,
+            stories,
+            story: None,
+            definitions,
+            counters: HashMap::new(),
+            started: HashSet::new(),
+        }
+    }
+
+    /// The label of `paragraph`, which must follow the paragraphs given
+    /// before it in story order.
+    ///
+    /// Returns `Ok(None)` for a paragraph that is not in a list or that
+    /// list numbering skips.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ListLabelError`] when the paragraph's list definition or
+    /// level is missing, or when its label cannot be rendered. The counters
+    /// still advance for a label whose number cannot be rendered.
+    pub fn resolve(&mut self, paragraph: &Paragraph) -> Result<Option<ListLabel>, ListLabelError> {
+        if let Some(range) = paragraph.cp_range() {
+            self.enter_story(range.start());
+        }
+        let properties = paragraph.properties();
+        let Some(signed_lfo) = properties
+            .list_format_override
+            .filter(|value| !matches!(*value, 0 | NOT_IN_LIST))
+        else {
+            return Ok(None);
+        };
+        let level = properties.list_level.unwrap_or(0);
+        if level == SKIPPED_LEVEL {
+            return Ok(None);
+        }
+        let lfo = signed_lfo.unsigned_abs();
+        let missing = ListLabelError::MissingDefinition {
+            list_format_override: lfo,
+        };
+        let tables = self.tables.ok_or(ListLabelError::NoListTables)?;
+        let lfo_index = usize::from(lfo) - 1;
+        let format_override = tables
+            .overrides()
+            .get(lfo_index)
+            .ok_or_else(|| missing.clone())?;
+        let definition_index = *self
+            .definitions
+            .get(&format_override.list_id)
+            .ok_or(missing)?;
+        let definition = &tables.structures()[definition_index];
+        if usize::from(level) >= definition.levels.len() {
+            return Err(ListLabelError::MissingLevel { level });
+        }
+        let view = |index: u8| level_view(tables, lfo_index, definition_index, index);
+        let own = view(level)?;
+        // The first paragraph that uses an `LFO`, at any level, applies the
+        // `LFOLVL` start value of its own level ([MS-DOC] 2.4.6.4, step 10).
+        let first_use = self.started.insert(lfo_index);
+
+        let counters = self
+            .counters
+            .entry(definition.list_id)
+            .or_insert([None; LEVELS]);
+        for deeper in level + 1..definition.levels.len() as u8 {
+            if view(deeper)?.restarts_after(deeper, level) {
+                counters[usize::from(deeper)] = None;
+            }
+        }
+
+        // A paragraph counts for each more significant level that has no
+        // counted paragraph since it last restarted, as if a paragraph of
+        // that level preceded it.
+        for upper in 0..level {
+            let shown = view(upper)?;
+            if counters[usize::from(upper)].is_none() && shown.has_sequence() {
+                let number = next_number(counters, false, tables, lfo_index, upper, &shown);
+                counters[usize::from(upper)] = Some(number);
+            }
+        }
+
+        let kind = if own.has_sequence() {
+            let number = next_number(counters, first_use, tables, lfo_index, level, &own);
+            counters[usize::from(level)] = Some(number);
+            ListLabelKind::Numbered {
+                number,
+                format: own.format,
+            }
+        } else if own.format == NumberFormat::Bullet {
+            ListLabelKind::Bullet
+        } else {
+            ListLabelKind::Unnumbered
+        };
+        let counters = *counters;
+
+        let text = match kind {
+            ListLabelKind::Bullet => bullet_text(own.text),
+            _ => {
+                let mut text = String::new();
+                let positions = own
+                    .placeholders
+                    .iter()
+                    .take_while(|position| **position != 0)
+                    .map(|position| usize::from(*position));
+                for (offset, unit) in decode_units(own.text) {
+                    if positions.clone().any(|position| position == offset + 1) {
+                        let placeholder = unit.placeholder;
+                        if placeholder > u16::from(level) {
+                            return Err(ListLabelError::InvalidPlaceholder { level, placeholder });
+                        }
+                        let index = placeholder as u8;
+                        let shown = if index == level { own } else { view(index)? };
+                        if !shown.has_sequence() {
+                            continue;
+                        }
+                        let number = counters[usize::from(index)].unwrap_or(shown.start_at);
+                        let format = if own.legal
+                            && index != level
+                            && shown.format != NumberFormat::DecimalZero
+                        {
+                            NumberFormat::Arabic
+                        } else {
+                            shown.format
+                        };
+                        text.push_str(&render_number(format, number, paragraph)?);
+                    } else if let Some(character) = unit.character {
+                        // A C0 control character outside a placeholder
+                        // position shows nothing; a tab shows as a space.
+                        match character {
+                            '\t' => text.push(' '),
+                            control if control.is_ascii_control() => {},
+                            character => text.push(character),
+                        }
+                    }
+                }
+                text
+            },
+        };
+        let own_number_suffix = own_number_suffix(&own, level);
+        Ok(Some(ListLabel {
+            level,
+            kind,
+            text,
+            follow: own.follow,
+            own_number_suffix,
+        }))
+    }
+
+    /// Reset the counters when `cp` lies in a different story.
+    fn enter_story(&mut self, cp: u32) {
+        let contains = |index: usize| {
+            self.stories
+                .get(index)
+                .is_some_and(|(start, end)| (*start..*end).contains(&cp))
+        };
+        if self.story.is_some_and(contains) {
+            return;
+        }
+        let story = (0..self.stories.len()).find(|index| contains(*index));
+        if story.is_some() && story != self.story {
+            self.story = story;
+            self.counters.clear();
+            self.started.clear();
+        }
+    }
+}
+
+/// The number the next paragraph of `level` gets: the `LFOLVL` start value
+/// when `first_use` and the override sets `fStartAt`, the level's start
+/// value after a restart, and one more than the current number otherwise.
+fn next_number(
+    counters: &Counters,
+    first_use: bool,
+    tables: &ListTables,
+    lfo_index: usize,
+    level: u8,
+    view: &LevelView<'_>,
+) -> u32 {
+    let format_override = &tables.overrides()[lfo_index];
+    let restart = first_use
+        && format_override
+            .level_overrides
+            .iter()
+            .position(|item| item.level == level)
+            .and_then(|position| {
+                tables
+                    .metadata()
+                    .override_details
+                    .get(lfo_index)?
+                    .get(position)
+            })
+            .is_some_and(|detail| detail.start_at_flag);
+    match (counters[usize::from(level)], restart) {
+        (_, true) => format_override
+            .level_override(level)
+            .and_then(|item| item.start_at)
+            .unwrap_or(view.start_at),
+        (None, false) => view.start_at,
+        (Some(current), false) => current.saturating_add(1),
+    }
+}
+
+/// The effective level `level` of `LFO` `lfo_index` over definition
+/// `definition_index`.
+fn level_view(
+    tables: &ListTables,
+    lfo_index: usize,
+    definition_index: usize,
+    level: u8,
+) -> Result<LevelView<'_>, ListLabelError> {
+    let metadata = tables.metadata();
+    let format_override = &tables.overrides()[lfo_index];
+    if let Some(position) = format_override
+        .level_overrides
+        .iter()
+        .position(|item| item.level == level)
+        && let Some(replacement) = format_override.level_overrides[position].format.as_ref()
+    {
+        let formatting = metadata
+            .format_override(lfo_index)
+            .and_then(|item| item.levels.get(position))
+            .and_then(|item| item.formatting.as_ref())
+            .ok_or(ListLabelError::MissingLevelText)?;
+        let detail = metadata
+            .override_details
+            .get(lfo_index)
+            .and_then(|details| details.get(position))
+            .ok_or(ListLabelError::MissingLevelText)?;
+        let text = detail
+            .text
+            .as_deref()
+            .ok_or(ListLabelError::MissingLevelText)?;
+        // The replacement's start value counts only when `fStartAt` is set
+        // too; otherwise the sequence keeps the definition's start value,
+        // as Word and LibreOffice show it.
+        let start_at = if detail.start_at_flag {
+            replacement.start_at
+        } else {
+            tables.structures()[definition_index]
+                .level(level)
+                .map_or(replacement.start_at, |base| base.start_at)
+        };
+        return Ok(LevelView {
+            start_at,
+            format: replacement.number_format,
+            legal: formatting.legal_numbering,
+            restart_limit: formatting.restart_limit,
+            placeholders: formatting.placeholder_positions,
+            text,
+            follow: formatting.follow_character,
+        });
+    }
+    let definition = &tables.structures()[definition_index];
+    let base = definition
+        .level(level)
+        .ok_or(ListLabelError::MissingLevel { level })?;
+    let formatting = metadata
+        .level(definition_index, level)
+        .ok_or(ListLabelError::MissingLevelText)?;
+    let text = metadata
+        .level_texts
+        .get(definition_index)
+        .and_then(|levels| levels.get(usize::from(level)))
+        .ok_or(ListLabelError::MissingLevelText)?;
+    Ok(LevelView {
+        start_at: base.start_at,
+        format: base.number_format,
+        legal: formatting.legal_numbering,
+        restart_limit: formatting.restart_limit,
+        placeholders: formatting.placeholder_positions,
+        text,
+        follow: formatting.follow_character,
+    })
+}
+
+/// `Some(suffix)` when the level text is exactly the level's own
+/// placeholder followed by `.` or `)`.
+fn own_number_suffix(view: &LevelView<'_>, level: u8) -> Option<char> {
+    match (view.text, view.placeholders) {
+        ([placeholder, suffix @ (0x2E | 0x29)], [1, 0, ..]) if *placeholder == u16::from(level) => {
+            char::from_u32(u32::from(*suffix))
+        },
+        _ => None,
+    }
+}
+
+/// One UTF-16 position of a level text: its raw value as a placeholder and
+/// the character it stands for when it is not one.
+struct Unit {
+    placeholder: u16,
+    character: Option<char>,
+}
+
+/// Decode `units`, keeping each zero-based UTF-16 offset so placeholder
+/// positions can be matched. A lone surrogate becomes U+FFFD; the low half
+/// of a pair produces no character of its own.
+fn decode_units(units: &[u16]) -> impl Iterator<Item = (usize, Unit)> + '_ {
+    let mut pending_high = None;
+    units.iter().enumerate().map(move |(offset, &unit)| {
+        let character = match unit {
+            0xD800..=0xDBFF => {
+                let next = units.get(offset + 1).copied();
+                if next.is_some_and(|next| (0xDC00..=0xDFFF).contains(&next)) {
+                    pending_high = Some(unit);
+                    None
+                } else {
+                    Some(char::REPLACEMENT_CHARACTER)
+                }
+            },
+            0xDC00..=0xDFFF => match pending_high.take() {
+                Some(high) => char::decode_utf16([high, unit]).next().and_then(Result::ok),
+                None => Some(char::REPLACEMENT_CHARACTER),
+            },
+            _ => char::from_u32(u32::from(unit)),
+        };
+        (
+            offset,
+            Unit {
+                placeholder: unit,
+                character,
+            },
+        )
+    })
+}
+
+/// The bullet character of a bullet level ([MS-DOC] 2.4.6.3, part 2,
+/// step 3): a symbol-font private-use code point (`U+F000..=U+F0FF`) shows
+/// as `U+0000..=U+00FF`; every other character shows as itself.
+fn bullet_text(units: &[u16]) -> String {
+    units
+        .first()
+        .map(|&unit| {
+            if (0xF000..=0xF0FF).contains(&unit) {
+                unit & 0x00FF
+            } else {
+                unit
+            }
+        })
+        .and_then(|unit| char::from_u32(u32::from(unit)))
+        .map(String::from)
+        .unwrap_or_default()
+}
+
+/// `number` in `format`, as Word renders it.
+fn render_number(
+    format: NumberFormat,
+    number: u32,
+    paragraph: &Paragraph,
+) -> Result<String, ListLabelError> {
+    let out_of_range = || ListLabelError::NumberOutOfRange { format, number };
+    Ok(match format {
+        NumberFormat::Arabic => number.to_string(),
+        NumberFormat::DecimalZero => format!("{number:02}"),
+        NumberFormat::UpperRoman => roman(number).ok_or_else(out_of_range)?,
+        NumberFormat::LowerRoman => roman(number).ok_or_else(out_of_range)?.to_ascii_lowercase(),
+        NumberFormat::UpperLetter => letters(number, b'A').ok_or_else(out_of_range)?,
+        NumberFormat::LowerLetter => letters(number, b'a').ok_or_else(out_of_range)?,
+        NumberFormat::DecimalFullWidth => number
+            .to_string()
+            .chars()
+            .map(|digit| char::from_u32(u32::from(digit) - 0x30 + 0xFF10).unwrap_or(digit))
+            .collect(),
+        NumberFormat::DecimalEnclosedCircle => enclosed(number, 0x2460).ok_or_else(out_of_range)?,
+        NumberFormat::DecimalEnclosedFullstop => {
+            enclosed(number, 0x2488).ok_or_else(out_of_range)?
+        },
+        NumberFormat::DecimalEnclosedParen => enclosed(number, 0x2474).ok_or_else(out_of_range)?,
+        NumberFormat::NumberInDash => format!("- {number} -"),
+        NumberFormat::Ordinal | NumberFormat::CardinalText | NumberFormat::OrdinalText => {
+            let language = label_language(paragraph);
+            if language.is_none_or(|language| language & 0x03FF != 0x09) {
+                return Err(ListLabelError::UnsupportedLanguage { format, language });
+            }
+            match format {
+                NumberFormat::Ordinal => format!("{number}{}", ordinal_suffix(number)),
+                NumberFormat::CardinalText => {
+                    capitalized(english_cardinal(number).ok_or_else(out_of_range)?)
+                },
+                _ => capitalized(english_ordinal(number).ok_or_else(out_of_range)?),
+            }
+        },
+        _ => return Err(ListLabelError::UnsupportedFormat { format }),
+    })
+}
+
+/// The language of the paragraph's first run, which carries the label's
+/// character formatting.
+fn label_language(paragraph: &Paragraph) -> Option<u16> {
+    paragraph
+        .runs()
+        .ok()?
+        .first()
+        .and_then(|run| run.properties().language_id)
+}
+
+/// Upper-case roman numerals for 1..=3999.
+fn roman(number: u32) -> Option<String> {
+    const TABLE: [(u32, &str); 13] = [
+        (1000, "M"),
+        (900, "CM"),
+        (500, "D"),
+        (400, "CD"),
+        (100, "C"),
+        (90, "XC"),
+        (50, "L"),
+        (40, "XL"),
+        (10, "X"),
+        (9, "IX"),
+        (5, "V"),
+        (4, "IV"),
+        (1, "I"),
+    ];
+    if !(1..=3999).contains(&number) {
+        return None;
+    }
+    let mut rest = number;
+    let mut text = String::new();
+    for (value, symbol) in TABLE {
+        while rest >= value {
+            text.push_str(symbol);
+            rest -= value;
+        }
+    }
+    Some(text)
+}
+
+/// Word's letter numbering: `A`..`Z`, then `AA`..`ZZ`, `AAA`, and so on.
+fn letters(number: u32, first: u8) -> Option<String> {
+    if !(1..=MAX_LETTER_NUMBER).contains(&number) {
+        return None;
+    }
+    let letter = char::from(first + ((number - 1) % 26) as u8);
+    let count = (number - 1) / 26 + 1;
+    Some(std::iter::repeat_n(letter, count as usize).collect())
+}
+
+/// The enclosed form of 1..=20 starting at code point `base`.
+fn enclosed(number: u32, base: u32) -> Option<String> {
+    if !(1..=20).contains(&number) {
+        return None;
+    }
+    char::from_u32(base + number - 1).map(String::from)
+}
+
+fn ordinal_suffix(number: u32) -> &'static str {
+    match (number % 10, number % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    }
+}
+
+const ONES: [&str; 20] = [
+    "zero",
+    "one",
+    "two",
+    "three",
+    "four",
+    "five",
+    "six",
+    "seven",
+    "eight",
+    "nine",
+    "ten",
+    "eleven",
+    "twelve",
+    "thirteen",
+    "fourteen",
+    "fifteen",
+    "sixteen",
+    "seventeen",
+    "eighteen",
+    "nineteen",
+];
+const TENS: [&str; 10] = [
+    "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
+];
+
+/// English cardinal words for 0..=999,999.
+fn english_cardinal(number: u32) -> Option<String> {
+    fn below_thousand(number: u32) -> String {
+        let hundreds = number / 100;
+        let rest = number % 100;
+        let mut text = String::new();
+        if hundreds > 0 {
+            text.push_str(ONES[hundreds as usize]);
+            text.push_str(" hundred");
+            if rest > 0 {
+                text.push(' ');
+            }
+        }
+        if rest > 0 || hundreds == 0 {
+            if rest < 20 {
+                text.push_str(ONES[rest as usize]);
+            } else {
+                text.push_str(TENS[(rest / 10) as usize]);
+                if rest % 10 > 0 {
+                    text.push('-');
+                    text.push_str(ONES[(rest % 10) as usize]);
+                }
+            }
+        }
+        text
+    }
+    if number >= 1_000_000 {
+        return None;
+    }
+    let thousands = number / 1000;
+    let rest = number % 1000;
+    let mut text = String::new();
+    if thousands > 0 {
+        text.push_str(&below_thousand(thousands));
+        text.push_str(" thousand");
+        if rest > 0 {
+            text.push(' ');
+            text.push_str(&below_thousand(rest));
+        }
+    } else {
+        text = below_thousand(rest);
+    }
+    Some(text)
+}
+
+/// English ordinal words for 1..=999,999.
+fn english_ordinal(number: u32) -> Option<String> {
+    if number == 0 {
+        return None;
+    }
+    let cardinal = english_cardinal(number)?;
+    let split = cardinal.rfind([' ', '-']).map_or(0, |index| index + 1);
+    let (head, last) = cardinal.split_at(split);
+    let ordinal = match last {
+        "one" => "first".to_owned(),
+        "two" => "second".to_owned(),
+        "three" => "third".to_owned(),
+        "five" => "fifth".to_owned(),
+        "eight" => "eighth".to_owned(),
+        "nine" => "ninth".to_owned(),
+        "twelve" => "twelfth".to_owned(),
+        word if word.ends_with('y') => format!("{}ieth", &word[..word.len() - 1]),
+        word => format!("{word}th"),
+    };
+    Some(format!("{head}{ordinal}"))
+}
+
+fn capitalized(text: String) -> String {
+    let mut characters = text.chars();
+    match characters.next() {
+        Some(first) => first.to_uppercase().chain(characters).collect(),
+        None => text,
+    }
+}
+
+#[cfg(test)]
+mod tests;

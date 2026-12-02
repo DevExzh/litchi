@@ -31,6 +31,9 @@ pub(crate) struct ListItemInfo {
     content_start: usize,
     /// Whether owner metadata or literal text identified the list.
     origin: ListOrigin,
+    /// Spaces before the marker when the owner computed them; otherwise
+    /// `level` times the configured list indent.
+    indent: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +49,9 @@ enum ListType {
     Ordered,
     /// Unordered list (bulleted)
     Unordered,
+    /// A label CommonMark has no list marker for, written as literal text
+    #[cfg(feature = "doc")]
+    Label,
 }
 
 /// Block semantics that CommonMark can represent without inferring content.
@@ -66,10 +72,11 @@ impl ListItemInfo {
             content: String::new(),
             content_start: 0,
             origin: ListOrigin::Semantic,
+            indent: None,
         }
     }
 
-    #[cfg(feature = "docx")]
+    #[cfg(any(feature = "doc", feature = "docx"))]
     pub(crate) fn ordered(level: usize, marker: String) -> Self {
         Self {
             list_type: ListType::Ordered,
@@ -78,6 +85,40 @@ impl ListItemInfo {
             content: String::new(),
             content_start: 0,
             origin: ListOrigin::Semantic,
+            indent: None,
+        }
+    }
+}
+
+impl ListItemInfo {
+    /// The item with its marker `spaces` columns in from the margin.
+    #[cfg(feature = "doc")]
+    pub(crate) fn indented(mut self, spaces: usize) -> Self {
+        self.indent = Some(spaces);
+        self
+    }
+
+    /// The text of the item's Markdown marker.
+    #[cfg(feature = "doc")]
+    pub(crate) fn marker_text(&self) -> &str {
+        match self.list_type {
+            ListType::Unordered => "-",
+            _ => &self.marker,
+        }
+    }
+
+    /// A list item whose label is written as literal text in front of the
+    /// paragraph, without list indentation.
+    #[cfg(feature = "doc")]
+    pub(crate) fn labeled(label: String) -> Self {
+        Self {
+            list_type: ListType::Label,
+            level: 0,
+            marker: label,
+            content: String::new(),
+            content_start: 0,
+            origin: ListOrigin::Semantic,
+            indent: None,
         }
     }
 }
@@ -568,13 +609,31 @@ impl MarkdownWriter {
     }
 
     fn write_list_prefix(&mut self, list_info: &ListItemInfo) -> Result<()> {
-        let spaces = list_info
-            .level
-            .checked_mul(self.options.list_indent)
-            .ok_or_else(|| unrepresentable("Markdown list indentation exceeds limits"))?;
+        #[cfg(feature = "doc")]
+        if list_info.list_type == ListType::Label {
+            self.write_literal(&list_info.marker);
+            return Ok(());
+        }
+        let spaces = match list_info.indent {
+            Some(spaces) => spaces,
+            None => list_info
+                .level
+                .checked_mul(self.options.list_indent)
+                .ok_or_else(|| unrepresentable("Markdown list indentation exceeds limits"))?,
+        };
         let marker = match list_info.list_type {
             ListType::Unordered => "-".to_owned(),
-            ListType::Ordered if list_info.marker.ends_with('.') => list_info.marker.clone(),
+            // A semantic marker keeps the `)` delimiter Word shows; a marker
+            // recognised in literal text is normalised to `.`.
+            ListType::Ordered
+                if list_info.marker.ends_with('.')
+                    || (list_info.origin == ListOrigin::Semantic
+                        && list_info.marker.ends_with(')')) =>
+            {
+                list_info.marker.clone()
+            },
+            #[cfg(feature = "doc")]
+            ListType::Label => String::new(),
             ListType::Ordered => format!(
                 "{}.",
                 list_info
@@ -1768,6 +1827,7 @@ impl MarkdownWriter {
                 content: content.to_string(),
                 content_start: text.len().saturating_sub(content.len()),
                 origin: ListOrigin::Text,
+                indent: None,
             });
         }
 
@@ -1783,6 +1843,7 @@ impl MarkdownWriter {
                 content: content.to_string(),
                 content_start: text.len().saturating_sub(content.len()),
                 origin: ListOrigin::Text,
+                indent: None,
             });
         }
 
@@ -2057,6 +2118,7 @@ mod tests {
             content: "item".to_owned(),
             content_start: 0,
             origin: ListOrigin::Text,
+            indent: None,
         };
         writer.write_list_prefix(&item)?;
         writer.write_literal(&item.content);

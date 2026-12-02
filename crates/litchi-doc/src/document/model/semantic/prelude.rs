@@ -35,7 +35,9 @@ pub(super) use crate::parts::grammar_cookies::GrammarCookieTables;
 pub(super) use crate::parts::list_names::ListNamesTable;
 pub(super) use crate::parts::list_templates::ListTemplateTable;
 pub(super) use crate::parts::mail_merge::DocumentMailMerge;
-pub(super) use crate::parts::numbering::{ListTables, ParagraphListBinding};
+pub(super) use crate::parts::numbering::{
+    LabeledElement, ListLabelResolver, ListTables, ParagraphListBinding,
+};
 pub(super) use crate::parts::ole_controls::RgxOcxInfo;
 pub(super) use crate::parts::paragraph_extractor::{
     ExtractedParagraph, ParagraphCursor, ParagraphExtractor,

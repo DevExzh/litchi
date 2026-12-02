@@ -3,6 +3,12 @@
 PPT, PPTX and ODP files read through the presentation view. Keynote files
 are covered in [Apple iWork](iwork.md).
 
+PPT covers PowerPoint 97 and later, and PowerPoint 95 and PowerPoint 4.0
+(Windows and Macintosh) read-only: their slide and notes text, metadata,
+Markdown and text view are read, their edits return
+`unsupported_capability`, a save writes the original bytes unchanged, and
+`File::export` converts them to PPTX.
+
 ## The presentation view
 
 ```rust

@@ -340,6 +340,18 @@ pub struct ListTablesMetadata {
     pub(super) definitions: Vec<ListStructureMetadata>,
     pub(super) levels: Vec<Vec<ListLevelMetadata>>,
     pub(super) overrides: Vec<ListFormatOverrideMetadata>,
+    /// Raw `xst.rgtchar` of each definition level, aligned with `levels`.
+    pub(super) level_texts: Vec<Vec<Vec<u16>>>,
+    /// Per-`LFOLVL` details aligned with `overrides[i].levels`.
+    pub(super) override_details: Vec<Vec<LevelOverrideDetail>>,
+}
+
+/// `LFOLVL` facts the convenience model does not keep: the `fStartAt` bit
+/// (also when `fFormatting` is set) and the raw text of a replacement `LVL`.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) struct LevelOverrideDetail {
+    pub(super) start_at_flag: bool,
+    pub(super) text: Option<Vec<u16>>,
 }
 
 impl ListTablesMetadata {

@@ -35,6 +35,10 @@
 # bookmarkStart/bookmarkEnd that made it refused only marks a position between blocks.
 # Reviewed behaviour change: govdocs1/doc/532241.doc, whose property-set FMTIDs are
 # byte-swapped as Macintosh Word 6 writes them, gains metadata+html front matter.
+# Reviewed behaviour change: DOC Markdown writes the list labels Word displays instead
+# of refusing ordered lists. ole/doc/Lists.doc and ole/doc/lists-margins.doc convert with
+# the numbers LibreOffice shows (1.-3., 2.1.-2.2.3., 1.-4.); bookmark-delete-redline.doc
+# converts, its two list headings having a level without a number sequence or label.
 govdocs1/doc/381233.doc	3218:be9520b87b40da73	=	3145:4b7577f9b53dc63c	=	3609:77e660fffbd5b938	=
 govdocs1/doc/387660.doc	10984:19949a0c32799296	=	10767:a8c83ba135d1140b	=	14110:1e6c2a5e66596943	=
 govdocs1/doc/532241.doc	926:db7bd8625c7063a5	=	915:dbf9628a31ae109c	=	1304:eabfb3a95fad6c63	=
@@ -60,7 +64,7 @@ libreoffice-core/sw/qa/core/data/rtf/pass/forcepoint-1.rtf	!ParseError	=	=	=	=	=
 libreoffice-core/sw/qa/core/data/rtf/pass/forcepoint-3.rtf	!ParseError	=	=	=	=	=
 libreoffice-core/sw/qa/core/data/rtf/pass/tdf116851.rtf	6:74eff9f05f0dbc35	=	=	=	187:109b85c4e8cb32be	=
 libreoffice-core/sw/qa/core/data/ww8/fail/redline-1.doc	!NotOfficeFile	=	=	=	=	=
-libreoffice-core/sw/qa/core/doc/data/bookmark-delete-redline.doc	!Unsupported	=	=	=	=	=
+libreoffice-core/sw/qa/core/doc/data/bookmark-delete-redline.doc	15697:7b6010eae1a45006	=	15675:e11deef7a3f8c3b6	=	16124:cdcf395496ccbf8a	=
 libreoffice-core/sw/qa/core/header_footer/data/first-header-footer.odt	12:3a3f17aca65e10c5	=	=	=	219:ae9e5afad8c7cefc	=
 libreoffice-core/sw/qa/core/objectpositioning/data/do-not-capture-draw-objs-on-page-draw-wrap-none.docx	!Unsupported	=	=	=	=	=
 libreoffice-core/sw/qa/core/text/data/A011-charheight.rtf	8:9c5f3ca046d7a8e5	=	=	=	=	=
@@ -237,7 +241,7 @@ ole/doc/FancyFoot.doc	345:e72d647a3f1e9882	=	341:12c8d2625f9ef65e	=	665:350a3f33
 ole/doc/FloatingPictures.doc	!Unsupported	=	=	=	=	=
 ole/doc/HeaderFooterProblematic.doc	16068:fd3e67be13b71c43	=	=	=	20467:f5a727d66969f52a	=
 ole/doc/HeaderFooterUnicode.doc	583:f06fe766b313c978	=	577:5a96e0e8bf307676	=	903:24e975d456fce0b4	=
-ole/doc/Lists.doc	!Unsupported	=	=	=	=	=
+ole/doc/Lists.doc	707:34dff69a983558e7	=	703:139e6a137cebe9a3	=	988:1a6ab843900ba164	=
 ole/doc/NoHeadFoot.doc	196:c796ebcbc260b7a0	=	192:4afe264259871cb4	=	516:c612c127e54595d9	=
 ole/doc/PasswordProtected.doc	!InvalidFormat	=	=	=	=	=
 ole/doc/PngPicture.doc	!unsupported_element	=	=	=	=	=
@@ -261,7 +265,7 @@ ole/doc/footnote.doc	!CorruptedFile	=	=	=	=	=
 ole/doc/hyperlink.doc	!Unsupported	=	=	=	=	=
 ole/doc/image-comment-at-char.doc	!unsupported_element	=	=	=	=	=
 ole/doc/inline-endnote-and-footnote.doc	!Unsupported	=	=	=	=	=
-ole/doc/lists-margins.doc	!CorruptedFile	=	=	=	=	=
+ole/doc/lists-margins.doc	197:b9ec5daa4421f06f	=	=	=	294:0ab75a595d4e820d	=
 ole/doc/picture.doc	!CorruptedFile	=	=	=	=	=
 ole/doc/pictures_escher.doc	!CorruptedFile	=	=	=	=	=
 ole/doc/table-merged-cells.doc	299:2d70d5e35e676113	=	=	=	1281:b339e7d42daadf66	=

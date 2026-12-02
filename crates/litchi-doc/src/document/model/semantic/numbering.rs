@@ -72,4 +72,21 @@ impl Document {
             .as_ref()?
             .bind_paragraph(signed_lfo, level)
     }
+
+    /// A resolver for the labels Word displays in front of list paragraphs,
+    /// with one counter set per story.
+    ///
+    /// Feed it every paragraph of [`Self::paragraphs`] in order; see
+    /// [`ListLabelResolver`] for the numbering rules.
+    #[must_use]
+    pub fn list_label_resolver(&self) -> ListLabelResolver<'_> {
+        let stories = self
+            .0
+            .fib
+            .get_all_subdoc_ranges()
+            .into_iter()
+            .map(|(_, start, end)| (start, end))
+            .collect();
+        ListLabelResolver::new(self.0.list_tables.as_ref(), stories)
+    }
 }

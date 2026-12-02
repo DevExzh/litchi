@@ -124,6 +124,12 @@
 //!   cut short at the end of the sequence.
 //! - [`PowerPoint95Defect::MalformedText`] — `PowerPoint` 95 text its
 //!   code page cannot decode reads as U+FFFD.
+//! - [`PowerPoint40Defect::MalformedText`] — `PowerPoint` 4.0 text its
+//!   code page cannot decode reads as U+FFFD.
+//! - [`PowerPoint40Defect::UnreadablePage`] — a `PowerPoint` 4.0 slide or
+//!   notes page whose drawing or text object does not decode as the
+//!   [`crate::powerpoint40`] layout describes it keeps no text; the
+//!   presentation and its other pages are still read.
 //! - Opt-in: [`UserEditChainDefect::Cycle`] — under
 //!   [`Leniency::TolerateUserEditChainDefects`] a `UserEdit` chain that
 //!   revisits an edit offset is cut at the repeat, keeping the newer
@@ -846,6 +852,39 @@ impl PowerPoint95Defect {
     }
 }
 
+/// A defect of a `PowerPoint` 4.0 presentation, read by
+/// [`crate::powerpoint40`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum PowerPoint40Defect {
+    /// A shape's text held a byte sequence its code page cannot decode;
+    /// the sequence reads as U+FFFD (REPLACEMENT CHARACTER), as Windows
+    /// decodes it. The context is the code page.
+    MalformedText,
+    /// A slide's or notes page's drawing or text object did not decode as
+    /// the documented layout: the drawing object was too short, or a text
+    /// block, its run tables or its placeholder offsets did not frame inside
+    /// the object. The page keeps no text and its other content is still
+    /// counted; nothing is invented in its place. The context is the
+    /// object's identifier in the object table.
+    UnreadablePage,
+}
+
+impl PowerPoint40Defect {
+    /// A short, stable description of what the repair did.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::MalformedText => {
+                "read a PowerPoint 4.0 text byte sequence its code page cannot decode as U+FFFD"
+            },
+            Self::UnreadablePage => {
+                "left out the text of a PowerPoint 4.0 page whose drawing or text object did not decode"
+            },
+        }
+    }
+}
+
 /// One class of defect repaired while a presentation was read.
 ///
 /// This enumeration is closed by design: it is the exhaustive contract of
@@ -873,6 +912,8 @@ pub enum Defect {
     RecordFraming(RecordFramingDefect),
     /// A defect of a `PowerPoint` 95 presentation, repaired at open time.
     PowerPoint95(PowerPoint95Defect),
+    /// A defect of a `PowerPoint` 4.0 presentation, repaired at open time.
+    PowerPoint40(PowerPoint40Defect),
     /// An external-object list defect, repaired when the list is read.
     ExternalObject(ExternalObjectDefect),
     /// A compound-file (CFB) repair the container reader applied while the
@@ -901,6 +942,7 @@ impl Defect {
             Self::UserEditChain(defect) => defect.repair(),
             Self::RecordFraming(defect) => defect.repair(),
             Self::PowerPoint95(defect) => defect.repair(),
+            Self::PowerPoint40(defect) => defect.repair(),
             Self::ExternalObject(defect) => defect.repair(),
             Self::Container(defect) => defect.repair(),
             Self::PropertySet(defect) => defect.repair(),
@@ -941,6 +983,12 @@ impl From<ShapeDefect> for Defect {
 impl From<PowerPoint95Defect> for Defect {
     fn from(defect: PowerPoint95Defect) -> Self {
         Self::PowerPoint95(defect)
+    }
+}
+
+impl From<PowerPoint40Defect> for Defect {
+    fn from(defect: PowerPoint40Defect) -> Self {
+        Self::PowerPoint40(defect)
     }
 }
 

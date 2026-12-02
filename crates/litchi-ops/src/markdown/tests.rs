@@ -96,6 +96,243 @@ mod doc_lists {
         assert_eq!(paragraph.to_markdown().unwrap(), "first");
     }
 
+    use litchi_doc::writer::numbering::{
+        ListFormatOverride, ListLevel, ListStructure, NumberFormat,
+    };
+
+    /// A list definition with one level per `(start, format, text)`, where
+    /// `%N` in the text stands for the number of level `N`.
+    fn definition(id: u32, levels: &[(u32, NumberFormat, &str)]) -> ListStructure {
+        let mut list = ListStructure::new(id);
+        for &(start, format, text) in levels {
+            let mut level = ListLevel::new(start, format);
+            level.number_text = text.to_owned();
+            list.add_level(level);
+        }
+        list
+    }
+
+    /// Markdown of a DOC with `lists`, plain overrides for `overrides`
+    /// (one per list identifier, in order, with optional start values), and
+    /// paragraphs given as `(text, ilfo, ilvl)`.
+    fn list_markdown(
+        lists: Vec<ListStructure>,
+        overrides: &[(u32, &[(u8, u32)])],
+        paragraphs: &[(&str, u16, u8)],
+    ) -> crate::Result<String> {
+        let mut builder = litchi_doc::Builder::new();
+        for list in lists {
+            builder.add_list(list);
+        }
+        for (index, &(list_id, starts)) in overrides.iter().enumerate() {
+            let lfo = ListFormatOverride::new(list_id, index as u32 + 1);
+            if starts.is_empty() {
+                builder.add_list_override(lfo);
+            } else {
+                builder.add_list_override_start_values(lfo, starts).unwrap();
+            }
+        }
+        for &(text, ilfo, ilvl) in paragraphs {
+            builder
+                .add_formatted_paragraph(
+                    text,
+                    litchi_doc::ParagraphFormatting {
+                        ilvl: Some(ilvl),
+                        ilfo: Some(ilfo),
+                        ..litchi_doc::ParagraphFormatting::default()
+                    },
+                )
+                .unwrap();
+        }
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        builder.build().unwrap().write_to(&mut bytes).unwrap();
+        crate::open_bytes(bytes.into_inner())?.to_markdown()
+    }
+
+    #[test]
+    fn arabic_labels_become_ordered_markers_with_word_numbers() {
+        let markdown = list_markdown(
+            vec![definition(7, &[(3, NumberFormat::Decimal, "%1)")])],
+            &[(7, &[]), (7, &[(0, 1)])],
+            &[
+                ("first", 1, 0),
+                ("second", 1, 0),
+                ("plain", 0, 0),
+                ("third", 1, 0),
+                ("restarted", 2, 0),
+                ("next", 2, 0),
+            ],
+        )
+        .unwrap();
+        assert!(
+            markdown
+                .contains("3) first\n\n4) second\n\nplain\n\n5) third\n\n1) restarted\n\n2) next"),
+            "{markdown:?}"
+        );
+    }
+
+    #[test]
+    fn other_labels_are_written_as_escaped_text() {
+        let markdown = list_markdown(
+            vec![definition(
+                7,
+                &[
+                    (1, NumberFormat::UpperRoman, "%1."),
+                    (1, NumberFormat::Decimal, "%1.%2"),
+                    (1, NumberFormat::LowerLetter, "(%3)"),
+                ],
+            )],
+            &[(7, &[])],
+            &[
+                ("Scope", 1, 0),
+                ("Terms", 1, 1),
+                ("Detail", 1, 2),
+                ("Usage", 1, 0),
+                ("More", 1, 1),
+            ],
+        )
+        .unwrap();
+        assert!(
+            markdown.contains("I. Scope\n\nI.1 Terms\n\n(a) Detail\n\nII. Usage\n\nII.1 More"),
+            "{markdown:?}"
+        );
+    }
+
+    /// The CommonMark HTML of `markdown`, from the workspace's reader.
+    fn commonmark_html(markdown: &str) -> String {
+        litchi_markdown::reader::Snapshot::read(markdown)
+            .unwrap()
+            .to_html()
+            .unwrap()
+    }
+
+    #[test]
+    fn items_below_literal_labels_are_never_indented_code() {
+        let markdown = list_markdown(
+            vec![definition(
+                7,
+                &[
+                    (1, NumberFormat::UpperRoman, "%1."),
+                    (1, NumberFormat::UpperLetter, "%2."),
+                    (1, NumberFormat::Decimal, "%3."),
+                    (1, NumberFormat::LowerLetter, "%4)"),
+                ],
+            )],
+            &[(7, &[])],
+            &[
+                ("Top", 1, 0),
+                ("Sub", 1, 1),
+                ("Item one", 1, 2),
+                ("Item two", 1, 2),
+                ("Deep", 1, 3),
+                ("Item three", 1, 2),
+            ],
+        )
+        .unwrap();
+        assert!(
+            markdown.contains(
+                "I. Top\n\nA. Sub\n\n1. Item one\n\n2. Item two\n\na) Deep\n\n3. Item three"
+            ),
+            "{markdown:?}"
+        );
+        let html = commonmark_html(&markdown);
+        assert!(!html.contains("<pre>"), "{html}");
+        assert!(
+            html.contains("<ol>\n<li>\n<p>Item one</p>\n</li>\n<li>\n<p>Item two</p>"),
+            "{html}"
+        );
+        assert!(html.contains("<ol start=\"3\">"), "{html}");
+        assert!(html.contains("<p>a) Deep</p>"), "{html}");
+    }
+
+    #[test]
+    fn arabic_items_nest_under_arabic_items() {
+        let markdown = list_markdown(
+            vec![definition(
+                7,
+                &[
+                    (1, NumberFormat::Decimal, "%1."),
+                    (1, NumberFormat::Decimal, "%2."),
+                ],
+            )],
+            &[(7, &[])],
+            &[
+                ("One", 1, 0),
+                ("Inner", 1, 1),
+                ("Two", 1, 0),
+                ("plain", 0, 0),
+                ("Orphan", 1, 1),
+            ],
+        )
+        .unwrap();
+        assert!(
+            markdown.contains("1. One\n\n   1. Inner\n\n2. Two\n\nplain\n\n1. Orphan"),
+            "{markdown:?}"
+        );
+        let html = commonmark_html(&markdown);
+        assert!(!html.contains("<pre>"), "{html}");
+        assert!(
+            html.contains("<p>One</p>\n<ol>\n<li>Inner</li>\n</ol>"),
+            "{html}"
+        );
+    }
+
+    #[test]
+    fn an_unsupported_number_format_is_refused_with_its_name() {
+        let error = list_markdown(
+            vec![definition(7, &[(1, NumberFormat::Ganada, "%1.")])],
+            &[(7, &[])],
+            &[("item", 1, 0)],
+        )
+        .expect_err("Ganada numbering has no rendering");
+        assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
+        assert!(error.message().contains("Ganada"), "{error:?}");
+    }
+
+    #[test]
+    fn skipped_and_unlisted_paragraphs_stay_plain() {
+        let markdown = list_markdown(
+            vec![definition(7, &[(1, NumberFormat::Decimal, "%1.")])],
+            &[(7, &[])],
+            &[
+                ("one", 1, 0),
+                ("skipped", 1, 12),
+                ("none", 0xF801, 0),
+                ("two", 1, 0),
+            ],
+        )
+        .unwrap();
+        assert!(
+            markdown.contains("1. one\n\nskipped\n\nnone\n\n2. two"),
+            "{markdown:?}"
+        );
+    }
+
+    #[test]
+    fn legacy_autonumbering_on_an_unlisted_paragraph_is_not_a_list() {
+        let mut builder = litchi_doc::Builder::new();
+        builder
+            .add_formatted_paragraph(
+                "kept",
+                litchi_doc::ParagraphFormatting {
+                    ilvl: Some(12),
+                    ilfo: Some(0),
+                    legacy_autonumbering: Some(
+                        litchi_doc::parts::pap::LegacyAutoNumbering::default(),
+                    ),
+                    ..litchi_doc::ParagraphFormatting::default()
+                },
+            )
+            .unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        builder.build().unwrap().write_to(&mut bytes).unwrap();
+        let markdown = crate::open_bytes(bytes.into_inner())
+            .unwrap()
+            .to_markdown()
+            .unwrap();
+        assert!(markdown.contains("kept"), "{markdown:?}");
+    }
+
     #[test]
     fn a_list_paragraph_without_its_document_is_refused() {
         let paragraphs = doc_paragraphs(&doc_with_overrides(&[("item", Some(1))]));

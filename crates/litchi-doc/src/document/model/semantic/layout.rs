@@ -303,11 +303,14 @@ impl Document {
     /// ```
     pub fn tables(&self) -> Result<Vec<Table>> {
         let mut tables = Vec::new();
-        self.group_elements(|element| {
-            if let Grouped::Table(table) = element {
-                tables.push(table);
-            }
-        })?;
+        self.group_elements(
+            |_| {},
+            |element| {
+                if let Grouped::Table(table) = element {
+                    tables.push(table);
+                }
+            },
+        )?;
         Ok(tables)
     }
 
@@ -347,12 +350,49 @@ impl Document {
     /// `paragraphs()` and `tables()` separately.
     pub fn elements(&self) -> Result<Vec<crate::Element>> {
         let mut elements = Vec::new();
-        self.group_elements(|element| {
-            elements.push(match element {
-                Grouped::Paragraph(paragraph) => crate::Element::Paragraph(Box::new(paragraph)),
-                Grouped::Table(table) => crate::Element::Table(Box::new(table)),
-            });
-        })?;
+        self.group_elements(
+            |_| {},
+            |element| {
+                elements.push(match element {
+                    Grouped::Paragraph(paragraph) => crate::Element::Paragraph(Box::new(paragraph)),
+                    Grouped::Table(table) => crate::Element::Table(Box::new(table)),
+                });
+            },
+        )?;
+        Ok(elements)
+    }
+
+    /// [`Self::elements`], each top-level paragraph paired with the list
+    /// label Word displays in front of it.
+    ///
+    /// The labels come from [`Self::list_label_resolver`] fed with every
+    /// paragraph, so the paragraphs of tables advance the counters too.
+    /// A table, and a paragraph that is not in a list, pairs with `None`;
+    /// a list paragraph pairs with its label or with the reason it cannot
+    /// be resolved.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::paragraphs`].
+    pub fn elements_with_list_labels(&self) -> Result<Vec<LabeledElement>> {
+        let mut resolver = self.list_label_resolver();
+        let label = std::cell::Cell::new(None);
+        let mut elements = Vec::new();
+        self.group_elements(
+            |paragraph| label.set(resolver.resolve(paragraph).transpose()),
+            |element| {
+                elements.push(match element {
+                    Grouped::Paragraph(paragraph) => LabeledElement {
+                        element: crate::Element::Paragraph(Box::new(paragraph)),
+                        label: label.take(),
+                    },
+                    Grouped::Table(table) => LabeledElement {
+                        element: crate::Element::Table(Box::new(table)),
+                        label: None,
+                    },
+                });
+            },
+        )?;
         Ok(elements)
     }
 
@@ -362,12 +402,20 @@ impl Document {
     /// of depth 1 or more ([`crate::parts::pap::ParagraphProperties::table_depth`]);
     /// paragraphs of nested tables stay inside it, and a nested-table
     /// paragraph no top-level table encloses forms no element.
-    fn group_elements(&self, mut emit: impl FnMut(Grouped)) -> Result<()> {
+    ///
+    /// `inspect` sees every paragraph in order before it is placed, so a
+    /// paragraph element is emitted right after its own inspection.
+    fn group_elements(
+        &self,
+        mut inspect: impl FnMut(&Paragraph),
+        mut emit: impl FnMut(Grouped),
+    ) -> Result<()> {
         use super::super::validation::{BlockGrouper, Placement};
 
         let mut grouper = BlockGrouper::default();
         let mut table = Vec::new();
         for paragraph in self.paragraphs()? {
+            inspect(&paragraph);
             match grouper.place(paragraph.properties().table_depth()) {
                 Placement::TableContinue => table.push(paragraph),
                 Placement::TableStart => {
