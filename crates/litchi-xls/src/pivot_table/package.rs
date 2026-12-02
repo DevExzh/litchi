@@ -597,7 +597,7 @@ pub(crate) fn validate_pivot_cache_links(
                     .ok_or_else(|| {
                         cache_invalid(SXPI_TYPE, "SXPI field ordinal is out of range")
                     })?;
-                if field.axis != PivotAxis::Page
+                if field.axis.placement() != PivotAxis::Page
                     || !matches!(page.selection(), PivotPageSelection::All)
                         && usize::from(page.item_index) >= field.items.len()
                 {
@@ -646,7 +646,7 @@ fn validate_axis_fields(
                 let field = table.fields.get(usize::from(index)).ok_or_else(|| {
                     cache_invalid(SXIVD_TYPE, "SXIVD field ordinal is out of range")
                 })?;
-                if field.axis != axis {
+                if field.axis.placement() != axis {
                     return Err(cache_invalid(
                         SXIVD_TYPE,
                         "SXIVD field ordinal references the wrong axis",

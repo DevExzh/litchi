@@ -70,7 +70,8 @@ pub struct PivotTableConfig {
 /// A single pivot field definition.
 #[derive(Debug, Clone)]
 pub struct PivotFieldConfig {
-    /// Axis: 0=none, 1=row, 2=col, 4=page, 8=data.
+    /// Axis bits ([MS-XLS] 2.5.254 SXAxis): 0=none, 1=row, 2=col, 4=page,
+    /// 8=data; the data bit may combine with one of row, col or page.
     pub axis: u16,
     /// Number of subtotals.
     pub subtotal_count: u16,

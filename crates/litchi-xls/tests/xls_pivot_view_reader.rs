@@ -284,3 +284,199 @@ fn pivot_view_editor_regenerates_grouping_cache_and_preserves_fixture_noops() {
         bytes
     );
 }
+
+/// A workbook whose `Region` field carries `region_axis` and is also the
+/// source of the only data item (Count of Region), as Excel writes a field
+/// that is on an axis and summarized at the same time.
+fn combined_axis_workbook(region_axis: u16) -> Vec<u8> {
+    let item = |cache_index| PivotItemConfig {
+        item_type: 0,
+        flags: 0,
+        cache_index,
+        name: None,
+    };
+    let mut writer = Builder::new();
+    let sheet = writer.add_worksheet("Source").unwrap();
+    writer
+        .add_pivot_table(
+            sheet,
+            PivotTableConfig {
+                name: "CombinedPivot".to_string(),
+                source_type: 1,
+                source_sheet_name: "Source".to_string(),
+                source_first_row: 0,
+                source_last_row: 2,
+                source_first_col: 0,
+                source_last_col: 1,
+                first_row: 8,
+                last_row: 10,
+                first_col: 0,
+                last_col: 1,
+                first_header_row: 8,
+                first_data_row: 9,
+                first_data_col: 1,
+                data_field_name: "Values".to_string(),
+                data_axis: 0,
+                data_position: 0,
+                fields: vec![
+                    PivotFieldConfig {
+                        axis: region_axis,
+                        subtotal_count: 0,
+                        subtotal_flags: 0,
+                        items: vec![item(0), item(1)],
+                        name: None,
+                        cache_name: "Region".to_string(),
+                        cache_items: vec![
+                            PivotCacheItem::from("East"),
+                            PivotCacheItem::from("West"),
+                        ],
+                        is_numeric: false,
+                        grouping: None,
+                    },
+                    PivotFieldConfig {
+                        axis: 0,
+                        subtotal_count: 0,
+                        subtotal_flags: 0,
+                        items: Vec::new(),
+                        name: None,
+                        cache_name: "Amount".to_string(),
+                        cache_items: Vec::new(),
+                        is_numeric: true,
+                        grouping: None,
+                    },
+                ],
+                data_items: vec![PivotDataItemConfig {
+                    source_field_index: 0,
+                    function: 1,
+                    display_format: 0,
+                    base_field_index: 0,
+                    base_item_index: 0,
+                    num_format_index: 0,
+                    name: "Count of Region".to_string(),
+                }],
+                page_entries: if region_axis & 0x4 == 0 {
+                    Vec::new()
+                } else {
+                    vec![(0x7FFD, 0, 0)]
+                },
+                source_data: vec![
+                    vec![
+                        PivotCacheValue::StringIndex(0),
+                        PivotCacheValue::Number(10.0),
+                    ],
+                    vec![
+                        PivotCacheValue::StringIndex(1),
+                        PivotCacheValue::Number(20.0),
+                    ],
+                ],
+            },
+        )
+        .unwrap();
+    let mut output = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut output).unwrap();
+    output.into_inner()
+}
+
+/// The `sxaxis` field of every SXVD record (0x00B1) in a BIFF8 Workbook
+/// stream.
+fn sxvd_axis_bits(workbook: &[u8]) -> Vec<u16> {
+    let mut ole =
+        litchi_cfb::OleFile::open(Cursor::new(workbook), litchi_cfb::OleFileLimits::default())
+            .unwrap();
+    let stream = ole.open_stream(&["Workbook"]).unwrap();
+    let mut bits = Vec::new();
+    let mut offset = 0;
+    while offset + 4 <= stream.len() {
+        let kind = u16::from_le_bytes([stream[offset], stream[offset + 1]]);
+        let len = usize::from(u16::from_le_bytes([stream[offset + 2], stream[offset + 3]]));
+        if kind == 0x00B1 {
+            bits.push(u16::from_le_bytes([stream[offset + 4], stream[offset + 5]]));
+        }
+        offset += 4 + len;
+    }
+    bits
+}
+
+#[test]
+fn combined_axis_fields_read_and_keep_their_bits_through_edits() {
+    for (bits, axis, placement) in [
+        (0x0009, PivotAxis::RowAndData, PivotAxis::Row),
+        (0x000A, PivotAxis::ColumnAndData, PivotAxis::Column),
+        (0x000C, PivotAxis::PageAndData, PivotAxis::Page),
+    ] {
+        let original = combined_axis_workbook(bits);
+        assert_eq!(sxvd_axis_bits(&original), [bits, 0]);
+        let workbook = Reader::new(Cursor::new(original.clone())).unwrap();
+        assert!(
+            workbook.tolerance_report().defects().is_empty(),
+            "{bits:#x}"
+        );
+        let table = workbook
+            .xls_worksheet(0)
+            .unwrap()
+            .pivot_table("CombinedPivot")
+            .unwrap();
+        let field = &table.fields[0];
+        assert_eq!(field.axis, axis);
+        assert_eq!(field.axis.code(), bits);
+        assert_eq!(field.axis.placement(), placement);
+        assert!(field.axis.is_data());
+        assert_eq!(table.fields[1].axis, PivotAxis::None);
+        let on_row = placement == PivotAxis::Row;
+        let on_column = placement == PivotAxis::Column;
+        assert_eq!(
+            table.row_fields,
+            if on_row {
+                vec![PivotAxisField::Field(0)]
+            } else {
+                Vec::new()
+            }
+        );
+        assert_eq!(
+            table.column_fields,
+            if on_column {
+                vec![PivotAxisField::Field(0)]
+            } else {
+                Vec::new()
+            }
+        );
+        assert_eq!(
+            table.page_entries.len(),
+            usize::from(placement == PivotAxis::Page)
+        );
+        assert_eq!(table.data_items[0].source_field_index, 0);
+
+        // A no-op save is byte-identical.
+        let noop = litchi_xls::Package::from_bytes(&original)
+            .unwrap()
+            .edit_pivot_views()
+            .unwrap()
+            .commit()
+            .unwrap()
+            .patch()
+            .after()
+            .to_vec();
+        assert_eq!(noop, original, "{bits:#x}");
+
+        // An edited table keeps the combined bits.
+        let mut editor = litchi_xls::Package::from_bytes(&original)
+            .unwrap()
+            .edit_pivot_views()
+            .unwrap();
+        editor
+            .update_by_name(0, "CombinedPivot", |table| {
+                table.view.name = "RenamedPivot".to_string();
+            })
+            .unwrap();
+        let rewritten = editor.commit().unwrap().patch().after().to_vec();
+        assert_ne!(rewritten, original);
+        assert_eq!(sxvd_axis_bits(&rewritten), [bits, 0]);
+        let reopened = Reader::new(Cursor::new(rewritten)).unwrap();
+        let table = reopened
+            .xls_worksheet(0)
+            .unwrap()
+            .pivot_table("RenamedPivot")
+            .unwrap();
+        assert_eq!(table.fields[0].axis, axis);
+    }
+}

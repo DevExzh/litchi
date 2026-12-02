@@ -252,9 +252,9 @@ impl Builder {
     /// ```
     fn generate_pivot_output_cells(cfg: &PivotTableConfig) -> Result<Vec<WritableCell>> {
         // Identify fields per axis.
-        let row_field = cfg.fields.iter().find(|f| f.axis == 0x0001);
-        let col_field = cfg.fields.iter().find(|f| f.axis == 0x0002);
-        let page_field = cfg.fields.iter().find(|f| f.axis == 0x0004);
+        let row_field = cfg.fields.iter().find(|f| f.axis & 0x0007 == 0x0001);
+        let col_field = cfg.fields.iter().find(|f| f.axis & 0x0007 == 0x0002);
+        let page_field = cfg.fields.iter().find(|f| f.axis & 0x0007 == 0x0004);
 
         let data_item = cfg.data_items.first();
 

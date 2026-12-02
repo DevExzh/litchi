@@ -380,19 +380,37 @@ impl PivotCache {
     }
 }
 
-/// Pivot field axis placement.
+/// Pivot field axis placement: the [MS-XLS] 2.5.254 `SXAxis` bit field.
+///
+/// `SXAxis` holds one bit per axis (row 0x1, column 0x2, page 0x4, data
+/// 0x8). A field sits on at most one of the row, column and page axes, and
+/// may also be summarized as a data field, so the data bit combines with
+/// any one of the other three. Combinations of the row, column and page
+/// bits, and the reserved bits, are rejected as invalid records.
+///
+/// Use [`PivotAxis::placement`] for the row, column or page placement and
+/// [`PivotAxis::is_data`] for the data bit instead of matching every
+/// combination.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum PivotAxis {
-    /// No axis (hidden / unused).
+    /// No axis (hidden / unused); `sxaxis` 0x0.
     None,
-    /// Row axis.
+    /// Row axis; `sxaxis` 0x1.
     Row,
-    /// Column axis.
+    /// Column axis; `sxaxis` 0x2.
     Column,
-    /// Page (filter) axis.
+    /// Page (filter) axis; `sxaxis` 0x4.
     Page,
-    /// Data (values) axis.
+    /// Data (values) axis only; `sxaxis` 0x8.
     Data,
+    /// Row axis, and also summarized as a data field; `sxaxis` 0x9.
+    RowAndData,
+    /// Column axis, and also summarized as a data field; `sxaxis` 0xA.
+    ColumnAndData,
+    /// Page (filter) axis, and also summarized as a data field; `sxaxis`
+    /// 0xC.
+    PageAndData,
 }
 
 impl PivotAxis {
@@ -403,21 +421,53 @@ impl PivotAxis {
             0x0002 => Ok(Self::Column),
             0x0004 => Ok(Self::Page),
             0x0008 => Ok(Self::Data),
+            0x0009 => Ok(Self::RowAndData),
+            0x000A => Ok(Self::ColumnAndData),
+            0x000C => Ok(Self::PageAndData),
             _ => Err(cache_invalid(
                 SXVD_TYPE,
                 format!("invalid PivotTable axis 0x{val:04X}"),
             )),
         }
     }
+
+    /// The `SXAxis` bits this placement is stored as.
     #[must_use]
     pub const fn code(self) -> u16 {
         match self {
-            Self::None => 0,
-            Self::Row => 1,
-            Self::Column => 2,
-            Self::Page => 4,
-            Self::Data => 8,
+            Self::None => 0x0,
+            Self::Row => 0x1,
+            Self::Column => 0x2,
+            Self::Page => 0x4,
+            Self::Data => 0x8,
+            Self::RowAndData => 0x9,
+            Self::ColumnAndData => 0xA,
+            Self::PageAndData => 0xC,
         }
+    }
+
+    /// The row, column or page axis the field sits on, without the data
+    /// bit: [`PivotAxis::Row`], [`PivotAxis::Column`], [`PivotAxis::Page`],
+    /// or [`PivotAxis::None`] for a field on no such axis (hidden, or a data
+    /// field only).
+    #[must_use]
+    pub const fn placement(self) -> Self {
+        match self {
+            Self::Row | Self::RowAndData => Self::Row,
+            Self::Column | Self::ColumnAndData => Self::Column,
+            Self::Page | Self::PageAndData => Self::Page,
+            Self::None | Self::Data => Self::None,
+        }
+    }
+
+    /// Whether the field is also summarized as a data field (the `SXAxis`
+    /// data bit is set).
+    #[must_use]
+    pub const fn is_data(self) -> bool {
+        matches!(
+            self,
+            Self::Data | Self::RowAndData | Self::ColumnAndData | Self::PageAndData
+        )
     }
 }
 

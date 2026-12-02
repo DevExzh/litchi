@@ -1199,7 +1199,9 @@ pub(crate) fn write_pivot_table_view<W: std::io::Write>(
     let mut col_field_indices: Vec<u16> = Vec::new();
     let mut page_field_count: u16 = 0;
     for (i, f) in pt.fields.iter().enumerate() {
-        match f.axis {
+        // The data bit (0x8) combines with one placement bit ([MS-XLS]
+        // 2.5.254 SXAxis); only the placement decides the SXIVD axis.
+        match f.axis & 0x0007 {
             0x0001 => row_field_indices.push(count(i, "field")?),
             0x0002 => col_field_indices.push(count(i, "field")?),
             // At most `field_count` fields, so this cannot overflow.
