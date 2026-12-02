@@ -7,7 +7,7 @@ use litchi_ops::batch::{BatchItem, ItemResult, Options, SourceLimits, Unsupporte
 use litchi_ops::capabilities::Capabilities;
 use litchi_ops::node::ViewOptions;
 use litchi_ops::view::Mode;
-use litchi_ops::{BatchMode, Code, Error, File, Overwrite, Props, Result, SaveOptions, SaveTo};
+use litchi_ops::{BatchMode, Code, Error, File, Overwrite, Props, Result, SaveTo};
 
 use crate::cli::{self, Cli, Command};
 use crate::render::{self, ItemJson, Report, Summary};
@@ -119,7 +119,7 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
 }
 
 fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> {
-    let file = litchi_ops::open(&args.input)?;
+    let file = crate::limits::open(&args.input)?;
     let options = litchi_ops::conversion::Options::new().on_loss(if args.fail_on_loss {
         litchi_ops::conversion::OnLoss::Fail
     } else {
@@ -204,7 +204,7 @@ fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
     };
     let saved = litchi_ops::create(format)?.save_with(
         SaveTo::Path(&path),
-        &SaveOptions::new().overwrite(overwrite),
+        &crate::limits::save_options().overwrite(overwrite),
     )?;
     if json {
         render::json(
@@ -222,7 +222,7 @@ fn create(args: &cli::Create, json: bool, out: &mut impl Write) -> Result<u8> {
 }
 
 fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
-    let file = litchi_ops::open(&args.file)?;
+    let file = crate::limits::open(&args.file)?;
     let node = file.get(args.path.as_str())?;
     let view = node.view_with(ViewOptions::default().depth(args.depth));
     if json {
@@ -234,7 +234,7 @@ fn get(args: &cli::Get, json: bool, out: &mut impl Write) -> Result<u8> {
 }
 
 fn query(args: &cli::Query, json: bool, out: &mut impl Write) -> Result<u8> {
-    let file = litchi_ops::open(&args.file)?;
+    let file = crate::limits::open(&args.file)?;
     let mut matches = file.query(args.selector.as_str())?;
     if let Some(limit) = args.limit {
         matches = matches.limit(limit);
@@ -262,7 +262,7 @@ fn view(args: &cli::View, json: bool, out: &mut impl Write) -> Result<u8> {
         Error::new(Code::InvalidArgument, format!("unknown view mode `{name}`"))
             .with_suggestion("use text, annotated, outline, stats or issues")
     })?;
-    let file = litchi_ops::open(&args.file)?;
+    let file = crate::limits::open(&args.file)?;
     if json {
         render::json(out, &file.view_json(mode)?)?;
     } else {
@@ -278,7 +278,7 @@ fn view(args: &cli::View, json: bool, out: &mut impl Write) -> Result<u8> {
 
 fn capabilities(args: &cli::Capabilities, json: bool, out: &mut impl Write) -> Result<u8> {
     let capabilities = match (&args.file, &args.format) {
-        (Some(path), _) => litchi_ops::open(path)?.capabilities(),
+        (Some(path), _) => crate::limits::open(path)?.capabilities(),
         (None, Some(format)) => Capabilities::of(formats::parse(format)?),
         (None, None) => {
             return Err(Error::new(
@@ -371,8 +371,15 @@ fn support_line(name: &str, support: litchi_ops::capabilities::Support) -> Strin
 /// Publishes `file`: to `--out` when given, else in place when it changed.
 fn publish(file: &File, changed: bool, output: &cli::Output) -> Result<Option<PathBuf>> {
     match &output.out {
-        Some(path) => file.save_as(path).map(|saved| Some(saved.path)),
-        None if changed => file.save().map(|saved| Some(saved.path)),
+        Some(path) => file
+            .save_with(
+                SaveTo::Path(Path::new(path)),
+                &crate::limits::save_options(),
+            )
+            .map(|saved| Some(saved.path)),
+        None if changed => file
+            .save_with(SaveTo::Origin, &crate::limits::save_options())
+            .map(|saved| Some(saved.path)),
         None => Ok(None),
     }
 }
@@ -387,7 +394,7 @@ fn write(
     json: bool,
     out: &mut impl Write,
 ) -> Result<u8> {
-    let file = litchi_ops::open(path)?;
+    let file = crate::limits::open(path)?;
     let commit = file.apply_with(item, options)?;
     let warned = !commit.value().warnings.is_empty();
     if !json {
@@ -453,7 +460,7 @@ fn batch(args: &cli::Batch, json: bool, out: &mut impl Write) -> Result<u8> {
         BatchMode::Atomic
     };
     let options = options(&args.policy).mode(mode);
-    let file = litchi_ops::open(&args.file)?;
+    let file = crate::limits::open(&args.file)?;
     let total = items.len();
     let commit = match file.batch_with(&items, &options) {
         Ok(commit) => commit,

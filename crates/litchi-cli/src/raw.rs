@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::Path;
 
 use litchi_ops::raw::{Action, NewPart, PartType};
-use litchi_ops::{Code, Error, File, Overwrite, Result, SaveOptions, SaveTo};
+use litchi_ops::{Code, Error, File, Overwrite, Result, SaveTo};
 
 use crate::{cli, exit, render};
 
@@ -20,7 +20,7 @@ pub(crate) fn dump(args: &cli::Dump, json: bool, out: &mut impl Write) -> Result
                 .with_suggestion("dump `/` (the default); subtree dumps are not supported yet"),
         );
     }
-    let file = litchi_ops::open(&args.file)?;
+    let file = crate::limits::open(&args.file)?;
     let dump = file.dump()?;
     // Warnings go to stderr, so a dump piped into `batch --input -` stays
     // a JSON array.
@@ -52,7 +52,7 @@ pub(crate) fn dump(args: &cli::Dump, json: bool, out: &mut impl Write) -> Result
 }
 
 pub(crate) fn raw(args: &cli::Raw, json: bool, out: &mut impl Write) -> Result<u8> {
-    let file = litchi_ops::open(&args.file)?;
+    let file = crate::limits::open(&args.file)?;
     let Some(part) = &args.part else {
         let parts = file.parts()?;
         if json {
@@ -107,7 +107,7 @@ pub(crate) fn raw(args: &cli::Raw, json: bool, out: &mut impl Write) -> Result<u
 
 pub(crate) fn raw_set(args: &cli::RawSet, json: bool, out: &mut impl Write) -> Result<u8> {
     let action: Action = args.action.parse()?;
-    let file = litchi_ops::open(&args.file)?;
+    let file = crate::limits::open(&args.file)?;
     let edited = file.raw_set(&args.part, &args.xpath, action, args.xml.as_deref())?;
     let saved = save(&edited.file, &args.file, &args.output)?;
     if json {
@@ -172,7 +172,7 @@ pub(crate) fn add_part(args: &cli::AddPart, json: bool, out: &mut impl Write) ->
             None => part,
         }
     };
-    let file = litchi_ops::open(&args.file)?;
+    let file = crate::limits::open(&args.file)?;
     let added = file.add_part_wire(&args.parent, part)?;
     let saved = save(&added.file, &args.file, &args.output)?;
     if json {
@@ -197,7 +197,7 @@ pub(crate) fn add_part(args: &cli::AddPart, json: bool, out: &mut impl Write) ->
 }
 
 pub(crate) fn validate(args: &cli::Validate, json: bool, out: &mut impl Write) -> Result<u8> {
-    let file = litchi_ops::open(&args.file)?;
+    let file = crate::limits::open(&args.file)?;
     let validation = file.validate()?;
     if json {
         render::json(out, &validation)?;
@@ -237,7 +237,7 @@ fn save(file: &File, input: &Path, output: &cli::Output) -> Result<String> {
     let destination = output.out.as_deref().unwrap_or(input);
     let saved = file.save_with(
         SaveTo::Path(destination),
-        &SaveOptions::new().overwrite(Overwrite::Replace),
+        &crate::limits::save_options().overwrite(Overwrite::Replace),
     )?;
     Ok(saved.path.display().to_string())
 }

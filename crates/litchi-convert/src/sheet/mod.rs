@@ -52,7 +52,9 @@ fn xls_open_options(options: &Options) -> Result<litchi_xls::OpenOptions<'static
         .map_err(|error| Error::read(FileFormat::Xls, error))?
         .build()
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
-    Ok(litchi_xls::OpenOptions::new().source_limits(source_limits))
+    Ok(litchi_xls::OpenOptions::new()
+        .source_limits(source_limits)
+        .external_link_limits(options.xls_external_link_limits))
 }
 
 fn xlsx_open_options(options: &Options) -> Result<litchi_xlsx::OpenOptions> {

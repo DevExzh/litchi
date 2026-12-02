@@ -670,7 +670,12 @@ class Selector:
 
 # Unified API
 
-def open(path: StrPath) -> File:
+def open(
+    path: StrPath,
+    *,
+    xls_max_external_sheets: Optional[int] = None,
+    xls_max_cached_cells: Optional[int] = None,
+) -> File:
     """Open the file at ``path`` through the unified API.
 
     The format is detected from the file's content, not from its name, in
@@ -680,20 +685,37 @@ def open(path: StrPath) -> File:
     form, and ``save()`` writes it back as a directory. The GIL is released
     while the file is opened.
 
+    ``xls_max_external_sheets`` (default 256, at most 65,535) bounds the
+    sheet names one workbook an .xls file links to may declare, and
+    ``xls_max_cached_cells`` (default 65,536, at most 16,777,216) the cached
+    cell values of the workbooks it links to. Raise them only for trusted
+    input.
+
     Raises:
         IoError: (an OSError) If the file cannot be read
         UnsupportedError: (a ValueError) If the file is not an Office file
         CorruptFileError: (a ValueError) If the file is malformed
+        LitchiError: If the file exceeds a limit ("limit_exceeded")
+        PropertyError: (a ValueError) If a limit is zero or above its
+            maximum
     """
     ...
 
-def open_bytes(data: bytes) -> File:
+def open_bytes(
+    data: bytes,
+    *,
+    xls_max_external_sheets: Optional[int] = None,
+    xls_max_cached_cells: Optional[int] = None,
+) -> File:
     """Open an in-memory file through the unified API: as ``open``, from the
     file's bytes, which are copied once.
 
     Raises:
         UnsupportedError: (a ValueError) If the bytes are not an Office file
         CorruptFileError: (a ValueError) If the file is malformed
+        LitchiError: If the file exceeds a limit ("limit_exceeded")
+        PropertyError: (a ValueError) If a limit is zero or above its
+            maximum
     """
     ...
 

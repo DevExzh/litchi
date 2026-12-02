@@ -149,3 +149,9 @@
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
 - Upstream path: `by_type/ppt-part4.zip`, member `922/922301.ppt`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`xls/728515.xls` is copied byte-for-byte from the GovDocs1 corpus: a workbook linking an external workbook of more than 256 sheets, for external-link limit coverage.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/xls.zip`, member `728/728515.xls`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.

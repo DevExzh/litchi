@@ -65,6 +65,19 @@ when `--clock` gives a date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM[:SS]`).
 `--max-changes` and `--max-bytes` limits; the defaults are 65,536 items and
 16 MiB.
 
+## Limits
+
+Three global options raise resource bounds for one run. Raise them only for
+trusted input.
+
+| Option | Bound | Default | Maximum |
+|---|---|---|---|
+| `--xls-max-external-sheets N` | Sheet names of one workbook an .xls file links to | 256 | 65535 |
+| `--xls-max-cached-cells N` | Cached cell values of the workbooks an .xls file links to | 65536 | 16777216 |
+| `--xml-attribute-limit N` | XML attributes of one part of a saved .xlsx file | 250000 | 1000000 |
+
+A `limit_exceeded` error that one of them raises names it in its suggestion.
+
 ## Output
 
 Text output is for people. With the global `--json` flag, reads print the

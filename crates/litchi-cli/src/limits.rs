@@ -1,0 +1,78 @@
+//! The resource limits the global options raise: the XLS external-link
+//! bounds every open applies, and the XML attribute bound of XLSX saves.
+
+use std::path::Path;
+use std::sync::OnceLock;
+
+use litchi_ops::{Code, Error, File, OpenOptions, Result, SaveOptions};
+use litchi_xls::ExternalLinkLimits;
+
+/// The limits of this run, set once from the command line.
+struct Limits {
+    open: OpenOptions,
+    xml_attribute_limit: Option<usize>,
+}
+
+static LIMITS: OnceLock<Limits> = OnceLock::new();
+
+/// Record the limits the global options select, refusing a value outside
+/// its bound as an invalid argument.
+pub(crate) fn install(
+    xls_max_external_sheets: Option<usize>,
+    xls_max_cached_cells: Option<usize>,
+    xml_attribute_limit: Option<usize>,
+) -> Result<()> {
+    let invalid = |flag: &str, maximum: usize| {
+        Error::new(
+            Code::InvalidArgument,
+            format!("{flag} must be between 1 and {maximum}"),
+        )
+    };
+    let mut external = ExternalLinkLimits::new();
+    if let Some(value) = xls_max_external_sheets {
+        external = external.with_max_external_sheets(value).map_err(|_| {
+            invalid(
+                "--xls-max-external-sheets",
+                ExternalLinkLimits::MAX_EXTERNAL_SHEETS,
+            )
+        })?;
+    }
+    if let Some(value) = xls_max_cached_cells {
+        external = external.with_max_cached_cells(value).map_err(|_| {
+            invalid(
+                "--xls-max-cached-cells",
+                ExternalLinkLimits::MAX_CACHED_CELLS,
+            )
+        })?;
+    }
+    if let Some(value) = xml_attribute_limit
+        && (value == 0 || value > SaveOptions::MAX_XLSX_XML_ATTRIBUTE_LIMIT)
+    {
+        return Err(invalid(
+            "--xml-attribute-limit",
+            SaveOptions::MAX_XLSX_XML_ATTRIBUTE_LIMIT,
+        ));
+    }
+    let _ = LIMITS.set(Limits {
+        open: OpenOptions::new().xls_external_link_limits(external),
+        xml_attribute_limit,
+    });
+    Ok(())
+}
+
+/// Open `path` under the limits of this run.
+pub(crate) fn open(path: impl AsRef<Path>) -> Result<File> {
+    match LIMITS.get() {
+        Some(limits) => litchi_ops::open_with(path, &limits.open),
+        None => litchi_ops::open(path),
+    }
+}
+
+/// The save options of this run: the defaults, with the XML attribute bound
+/// of XLSX saves when `--xml-attribute-limit` raised it.
+pub(crate) fn save_options() -> SaveOptions {
+    match LIMITS.get().and_then(|limits| limits.xml_attribute_limit) {
+        Some(attributes) => SaveOptions::new().xlsx_xml_attribute_limit(attributes),
+        None => SaveOptions::new(),
+    }
+}

@@ -603,28 +603,35 @@ impl Xlsb {
     pub fn text(&self) -> Result<String> {
         match &self.0.owner {
             XlsbOwner::Source(workbook) => {
-                workbook.workbook().text().map_err(|error| match &error {
+                workbook.workbook().text().or_else(|error| match &error {
+                    // The native projection is dense only: a workbook whose
+                    // used ranges do not fit is laid out again over the
+                    // worksheet cells, sparse unless it fits after all.
                     xlsb::package::PackageError::TextOutput(limit)
                         if limit.kind() == litchi_core::text_output::TextOutputLimitKind::Cells =>
                     {
-                        cell_text::locate_dense_text_limit(FileFormat::Xlsb, self, limit.limit())
-                            .unwrap_or_else(|| error.into())
+                        let mut text = cell_text::SheetText::new(
+                            FileFormat::Xlsb,
+                            litchi_core::text_output::TextOutputOptions::default(),
+                        );
+                        for index in 0..WorkbookTrait::worksheet_count(self) {
+                            text.push(WorkbookTrait::worksheet_by_index(self, index)?)?;
+                        }
+                        text.finish()
                     },
-                    _ => error.into(),
+                    _ => Err(error.into()),
                 })
             },
             XlsbOwner::Eager(package) => {
                 let workbook = projection(package)?;
-                let mut budget = cell_text::DenseTextBudget::new(
+                let mut text = cell_text::SheetText::new(
                     FileFormat::Xlsb,
                     litchi_core::text_output::TextOutputOptions::default(),
                 );
-                let mut out = String::new();
                 for index in 0..WorkbookTrait::worksheet_count(workbook) {
-                    let worksheet = workbook.worksheet(index)?;
-                    cell_text::append_dense_sheet(&mut out, &mut budget, &worksheet)?;
+                    text.push(workbook.worksheet(index)?)?;
                 }
-                Ok(out)
+                text.finish()
             },
         }
     }

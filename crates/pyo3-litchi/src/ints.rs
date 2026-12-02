@@ -99,4 +99,6 @@ int_arguments! {
     max_findings: usize,
     max_xml_attributes: usize,
     xlsx_xml_attribute_limit: usize,
+    xls_max_external_sheets: usize,
+    xls_max_cached_cells: usize,
 }

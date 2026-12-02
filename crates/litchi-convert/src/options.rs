@@ -201,6 +201,11 @@ pub struct Options {
     /// A shared budget the conversion charges its input and output bytes to,
     /// in addition to [`Self::limits`].
     pub budget: Option<Budget>,
+    /// The bounds on the external-link records an XLS source (or an XLS
+    /// output reopened for verification) may keep; the reader's defaults
+    /// unless the caller raised them when it opened the source.
+    #[cfg(feature = "sheet")]
+    pub xls_external_link_limits: litchi_xls::ExternalLinkLimits,
 }
 
 impl Options {
@@ -250,6 +255,14 @@ impl Options {
     #[must_use]
     pub fn equation_limits(mut self, limits: litchi_equation::Limits) -> Self {
         self.equation_limits = limits;
+        self
+    }
+
+    /// Sets [`Self::xls_external_link_limits`].
+    #[cfg(feature = "sheet")]
+    #[must_use]
+    pub fn xls_external_link_limits(mut self, limits: litchi_xls::ExternalLinkLimits) -> Self {
+        self.xls_external_link_limits = limits;
         self
     }
 

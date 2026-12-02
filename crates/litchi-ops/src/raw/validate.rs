@@ -171,10 +171,21 @@ pub(super) fn validate(file: &File) -> Result<Validation> {
         },
         #[cfg(feature = "xls")]
         FileFormat::Xls => {
+            // The external-link records are checked under the bounds the
+            // workbook was opened with.
+            let external_link_limits = match file {
+                File::Xls(handle) => handle.external_link_limits(),
+                File::Signed(signed) => match signed.file() {
+                    File::Xls(handle) => handle.external_link_limits(),
+                    _ => litchi_xls::ExternalLinkLimits::new(),
+                },
+                _ => litchi_xls::ExternalLinkLimits::new(),
+            };
             let bytes = file.to_bytes()?;
             litchi_xls::validation::validate_source(
                 Arc::new(litchi_core::OwnedSource::new(bytes)),
-                litchi_xls::validation::Limits::default(),
+                litchi_xls::validation::Limits::default()
+                    .with_external_link_limits(external_link_limits),
             )
             .map_err(Error::Xls)?
         },

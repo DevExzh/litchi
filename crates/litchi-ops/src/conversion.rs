@@ -181,6 +181,14 @@ impl File {
         // resulting output below.
         let mut conversion_options = options.clone();
         conversion_options.budget = None;
+        // A workbook opened under raised external-link bounds is read again
+        // under them, unless the caller chose bounds of its own.
+        #[cfg(feature = "xls")]
+        if let Self::Xls(handle) = self
+            && conversion_options.xls_external_link_limits == litchi_xls::ExternalLinkLimits::new()
+        {
+            conversion_options.xls_external_link_limits = handle.external_link_limits();
+        }
         let converted = litchi_convert::convert(&input, target, &conversion_options)
             .map_err(Error::from_conversion)?;
         charge_output(options, &converted.output)?;

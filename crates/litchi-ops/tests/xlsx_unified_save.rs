@@ -44,6 +44,13 @@ fn zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
 }
 
 fn package(signed: bool) -> Vec<u8> {
+    let worksheet = format!(
+        r#"<worksheet xmlns="{MAIN}"><dimension ref="A1:B2"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>Score</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Ada</t></is></c><c r="B2"><v>42</v></c></row></sheetData></worksheet>"#
+    );
+    package_with(signed, &worksheet)
+}
+
+fn package_with(signed: bool, worksheet: &str) -> Vec<u8> {
     let signature_content_types = if signed {
         r#"<Override PartName="/_xmlsignatures/origin.sigs" ContentType="application/vnd.openxmlformats-package.digital-signature-origin"/><Override PartName="/_xmlsignatures/sig1.xml" ContentType="application/vnd.openxmlformats-package.digital-signature-xmlsignature+xml"/>"#
     } else {
@@ -74,9 +81,6 @@ fn package(signed: bool) -> Vec<u8> {
     );
     let workbook_relationships = format!(
         r#"<Relationships xmlns="{PACKAGE_REL}"><Relationship Id="rId1" Type="{REL}/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="{REL}/styles" Target="styles.xml"/></Relationships>"#
-    );
-    let worksheet = format!(
-        r#"<worksheet xmlns="{MAIN}"><dimension ref="A1:B2"/><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>Name</t></is></c><c r="B1" t="inlineStr"><is><t>Score</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Ada</t></is></c><c r="B2"><v>42</v></c></row></sheetData></worksheet>"#
     );
     let styles = format!(
         r#"<styleSheet xmlns="{MAIN}"><numFmts count="0"/><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>"#
@@ -233,6 +237,78 @@ fn authored_xlsx_xml_attribute_limit_is_typed_and_reopens() {
     assert_eq!(
         reopened
             .get("/Sheet1/A1")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("edited")
+    );
+}
+
+/// A worksheet of `rows` one-cell rows: two XML attributes per row.
+fn tall_worksheet(rows: u32) -> String {
+    let mut worksheet = format!(r#"<worksheet xmlns="{MAIN}"><sheetData>"#);
+    for row in 1..=rows {
+        worksheet.push_str(&format!(
+            r#"<row r="{row}"><c r="A{row}"><v>{row}</v></c></row>"#
+        ));
+    }
+    worksheet.push_str("</sheetData></worksheet>");
+    worksheet
+}
+
+#[test]
+fn an_edited_xlsx_past_the_default_attribute_bound_names_the_save_option() {
+    // 130,000 rows of one cell carry 260,000 attributes, past the default
+    // 250,000 of the authored-output audit.
+    let bytes = package_with(false, &tall_worksheet(130_000));
+    let edited = litchi_ops::open_bytes(bytes)
+        .expect("open tall XLSX")
+        .set(
+            "/Data/A1",
+            props! { litchi_ops::Key::wire("value") => "edited" },
+        )
+        .expect("edit tall XLSX");
+    let error = edited
+        .to_bytes()
+        .expect_err("the default attribute bound refuses the edited worksheet");
+    assert_eq!(error.code(), Code::LimitExceeded, "{error:?}");
+    assert_eq!(
+        error.remedy(),
+        Some(litchi_ops::error::Remedy::RaiseLimit),
+        "{error:?}"
+    );
+    assert_eq!(
+        error.limit_option(),
+        Some(litchi_ops::error::LimitOption::XlsxXmlAttributes)
+    );
+    assert_eq!(
+        error.suggestion(),
+        Some(
+            "raise `SaveOptions::xlsx_xml_attribute_limit` and save with `File::save_with` if the output size is acceptable"
+        )
+    );
+
+    let directory = tempfile::tempdir().expect("limit directory");
+    let destination = directory.path().join("tall.xlsx");
+    let error = edited
+        .save_with(SaveTo::Path(&destination), &SaveOptions::new())
+        .expect_err("a default save refuses too");
+    assert_eq!(
+        error.limit_option(),
+        Some(litchi_ops::error::LimitOption::XlsxXmlAttributes)
+    );
+    edited
+        .save_with(
+            SaveTo::Path(&destination),
+            &SaveOptions::new().xlsx_xml_attribute_limit(300_000),
+        )
+        .expect("a raised attribute bound saves the edit");
+    let reopened = litchi_ops::open(&destination).expect("reopen tall XLSX");
+    assert_eq!(
+        reopened
+            .get("/Data/A1")
             .unwrap()
             .view()
             .text()

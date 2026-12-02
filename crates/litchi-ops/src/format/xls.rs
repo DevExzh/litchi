@@ -113,7 +113,9 @@ fn leaf_open_options<'a>(
     options: &OpenOptions,
     password: Option<&'a str>,
 ) -> Result<litchi_xls::OpenOptions<'a>> {
-    let mut leaf_options = litchi_xls::OpenOptions::new().password(password);
+    let mut leaf_options = litchi_xls::OpenOptions::new()
+        .password(password)
+        .external_link_limits(options.xls_external_link_limits);
     if let Some(maximum) = options.max_input_bytes {
         let maximum = maximum.min(litchi_xls::SourceLimits::MAX_INPUT_BYTES as u64);
         let maximum = usize::try_from(maximum).unwrap_or(usize::MAX);
@@ -456,6 +458,11 @@ impl Xls {
         }
     }
 
+    /// The external-link bounds the workbook was opened under.
+    pub(crate) fn external_link_limits(&self) -> litchi_xls::ExternalLinkLimits {
+        self.owner().external_link_limits()
+    }
+
     /// The same workbook, marked signed by the opener.
     pub(crate) fn signed(&self) -> Self {
         Self(self.0.signed())
@@ -566,26 +573,29 @@ impl Xls {
     /// Returns the native source or semantic read error.
     pub fn text(&self) -> Result<String> {
         self.owner().workbook().text().map_err(|error| {
-            let maximum = match &error {
+            // The automatic layout is sparse past the cell budget, so a cell
+            // limit here counts the stored cells.
+            let exceeded = match &error {
                 litchi_xls::package::Error::TextOutput(limit)
                     if limit.kind() == litchi_core::text_output::TextOutputLimitKind::Cells =>
                 {
-                    Some(limit.limit())
+                    Some((limit.observed(), limit.limit()))
                 },
                 litchi_xls::package::Error::Source(
                     litchi_xls::SourceBackedError::ResourceLimit {
-                        resource: "text cells",
+                        resource: "sparse text cells",
+                        observed,
                         maximum,
-                        ..
                     },
-                ) => Some(*maximum),
+                ) => Some((*observed, *maximum)),
                 _ => None,
             };
-            maximum
-                .and_then(|maximum| {
-                    super::cell_text::locate_dense_text_limit(FileFormat::Xls, self, maximum)
-                })
-                .unwrap_or_else(|| error.into())
+            exceeded.map_or_else(
+                || error.into(),
+                |(observed, maximum)| {
+                    super::cell_text::stored_cells_limit(FileFormat::Xls, observed, maximum)
+                },
+            )
         })
     }
 

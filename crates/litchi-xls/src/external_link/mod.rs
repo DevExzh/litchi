@@ -6,6 +6,7 @@
 
 mod codec;
 mod edit;
+mod limits;
 mod model;
 mod package;
 mod validation;
@@ -20,13 +21,11 @@ pub(crate) const SUP_BOOK_RECORD_TYPE: u16 = 0x01ae;
 pub(crate) const EXTERN_NAME_RECORD_TYPE: u16 = 0x0023;
 pub(crate) const CONTINUE_RECORD_TYPE: u16 = 0x003c;
 
-pub(super) const MAX_SUPPORTING_BOOKS: usize = 1024;
-pub(super) const MAX_EXTERNAL_SHEETS: usize = 256;
 pub(crate) const MAX_EXTERNAL_REFERENCES: usize = 1370;
-pub(super) const MAX_CACHED_CELLS: usize = 65_536;
-pub(super) const MAX_EXTERNAL_NAMES: usize = 4096;
-pub(super) const MAX_EXTERNAL_NAME_BYTES: usize = 1_048_576;
-pub(super) const MAX_DDE_OLE_VALUES: usize = 65_536;
+/// The external-link bounds an edit or a writer validates authored content
+/// against: the defaults a reader applies.
+pub(super) const MAX_EXTERNAL_SHEETS: usize = ExternalLinkLimits::DEFAULT_MAX_EXTERNAL_SHEETS;
+pub(super) const MAX_DDE_OLE_VALUES: usize = ExternalLinkLimits::DEFAULT_MAX_DDE_OLE_VALUES;
 
 #[allow(
     unused_imports,
@@ -34,6 +33,7 @@ pub(super) const MAX_DDE_OLE_VALUES: usize = 65_536;
     reason = "re-exports stage this feature module API"
 )]
 pub use edit::{Commit, Diagnostics, Edit, Patch, Snapshot};
+pub use limits::{ExternalLinkLimitKind, ExternalLinkLimits};
 pub use model::{
     CacheRow, CachedValue, ClipboardFormat, ErrorValue, Links, Name, NameBody, Sheet,
     SheetReference, SupportingBook, ValueMatrix, Workbook,

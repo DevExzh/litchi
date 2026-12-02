@@ -43,4 +43,6 @@ pub(crate) struct WorkbookGlobalsSink<'a> {
     pub(super) defined_name_slots: &'a mut Vec<DefinedNameSlot>,
     /// Formatting-defect policy and the repairs it recorded.
     pub(super) tolerance: &'a mut ToleranceLog,
+    /// Bounds on the external-link records kept.
+    pub(super) external_link_limits: crate::ExternalLinkLimits,
 }

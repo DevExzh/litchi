@@ -14,8 +14,8 @@ use super::model::{Links, Name, NameBody, SheetReference, SupportingBook};
 use super::validation::{RecordSpan, replace_record, scan_records};
 use super::{
     CONTINUE_RECORD_TYPE, CRN_RECORD_TYPE, EXTERN_NAME_RECORD_TYPE, EXTERN_SHEET_RECORD_TYPE,
-    MAX_CACHED_CELLS, MAX_EXTERNAL_NAME_BYTES, MAX_EXTERNAL_NAMES, MAX_EXTERNAL_REFERENCES,
-    MAX_SUPPORTING_BOOKS, SUP_BOOK_RECORD_TYPE, XCT_RECORD_TYPE,
+    ExternalLinkLimitKind, ExternalLinkLimits, MAX_EXTERNAL_REFERENCES, SUP_BOOK_RECORD_TYPE,
+    XCT_RECORD_TYPE,
 };
 use crate::leniency::{RecordRepairs, WorkbookDefect};
 use crate::{Error, Result};
@@ -75,6 +75,8 @@ pub(crate) struct ExternalLinkCollector {
     external_name_bytes: usize,
     /// The longest overlong sheet name of the last SupBook fed, if any.
     overlong_sheet_name: Option<u16>,
+    /// The bounds on what the collector keeps.
+    limits: ExternalLinkLimits,
 }
 
 /// A validated workbook-global BIFF8 stream with contextual external-link
@@ -301,6 +303,14 @@ impl ExternalLinkCollector {
         Self::default()
     }
 
+    /// A collector that keeps external links within `limits`.
+    pub(crate) fn with_limits(limits: ExternalLinkLimits) -> Self {
+        Self {
+            limits,
+            ..Self::default()
+        }
+    }
+
     /// Feed one globals record, recording the repairs it needs.
     pub(crate) fn feed_record_with(
         &mut self,
@@ -349,11 +359,11 @@ impl ExternalLinkCollector {
                         record_type: CONTINUE_RECORD_TYPE,
                         message: "ExternName continuation size overflows".to_string(),
                     })?;
-                if self.external_name_bytes > MAX_EXTERNAL_NAME_BYTES {
-                    return Err(Error::ReaderLimit {
-                        collection: "external name bytes",
-                        limit: MAX_EXTERNAL_NAME_BYTES,
-                    });
+                if self.external_name_bytes > self.limits.max_external_name_bytes() {
+                    return Err(self.limits.exceeded(
+                        ExternalLinkLimitKind::ExternalNameBytes,
+                        self.external_name_bytes,
+                    ));
                 }
                 let NameBody::DdeOrOle {
                     matrix: Some(matrix),
@@ -413,13 +423,12 @@ impl ExternalLinkCollector {
                 if self.extern_sheet_seen {
                     return invalid(record_type, "SupBook must precede ExternSheet");
                 }
-                if self.books.len() >= MAX_SUPPORTING_BOOKS {
-                    return Err(Error::ReaderLimit {
-                        collection: "supporting books",
-                        limit: MAX_SUPPORTING_BOOKS,
-                    });
+                if self.books.len() >= self.limits.max_supporting_books() {
+                    return Err(self
+                        .limits
+                        .exceeded(ExternalLinkLimitKind::SupportingBooks, self.books.len() + 1));
                 }
-                let (book, overlong_sheet_name) = parse_sup_book(data)?;
+                let (book, overlong_sheet_name) = parse_sup_book(data, self.limits)?;
                 self.overlong_sheet_name = overlong_sheet_name;
                 self.books.push(book);
                 self.block = SupBookBlockState::Open;
@@ -432,11 +441,11 @@ impl ExternalLinkCollector {
                         "ExternName must directly follow its active SupBook name collection",
                     );
                 }
-                if self.external_names.len() >= MAX_EXTERNAL_NAMES {
-                    return Err(Error::ReaderLimit {
-                        collection: "external names",
-                        limit: MAX_EXTERNAL_NAMES,
-                    });
+                if self.external_names.len() >= self.limits.max_external_names() {
+                    return Err(self.limits.exceeded(
+                        ExternalLinkLimitKind::ExternalNames,
+                        self.external_names.len() + 1,
+                    ));
                 }
                 let book_index =
                     self.books
@@ -446,7 +455,8 @@ impl ExternalLinkCollector {
                             record_type,
                             message: "ExternName appears without a preceding SupBook".to_string(),
                         })?;
-                let name = parse_external_name(data, book_index, &self.books[book_index])?;
+                let name =
+                    parse_external_name(data, book_index, &self.books[book_index], self.limits)?;
                 self.external_name_bytes = self
                     .external_name_bytes
                     .checked_add(data.len())
@@ -454,11 +464,11 @@ impl ExternalLinkCollector {
                         record_type,
                         message: "external name size overflows".to_string(),
                     })?;
-                if self.external_name_bytes > MAX_EXTERNAL_NAME_BYTES {
-                    return Err(Error::ReaderLimit {
-                        collection: "external name bytes",
-                        limit: MAX_EXTERNAL_NAME_BYTES,
-                    });
+                if self.external_name_bytes > self.limits.max_external_name_bytes() {
+                    return Err(self.limits.exceeded(
+                        ExternalLinkLimitKind::ExternalNameBytes,
+                        self.external_name_bytes,
+                    ));
                 }
                 self.external_names.push(name);
                 if let NameBody::DdeOrOle {
@@ -582,11 +592,10 @@ impl ExternalLinkCollector {
                 record_type: CRN_RECORD_TYPE,
                 message: "cached cell count overflows".to_string(),
             })?;
-        if self.cached_cells > MAX_CACHED_CELLS {
-            return Err(Error::ReaderLimit {
-                collection: "external cached cells",
-                limit: MAX_CACHED_CELLS,
-            });
+        if self.cached_cells > self.limits.max_cached_cells() {
+            return Err(self
+                .limits
+                .exceeded(ExternalLinkLimitKind::CachedCells, self.cached_cells));
         }
         if let SupportingBook::ExternalWorkbook(book) = &mut self.books[pending.book] {
             book.sheets[pending.sheet].cache_rows.push(row);

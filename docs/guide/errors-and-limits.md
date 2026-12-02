@@ -109,6 +109,7 @@ fn main() {
 | `ooxml_encryption_limits` | Encrypted OOXML packages. |
 | `doc` | Legacy Word source limits and leniency (`DocOptions`). |
 | `ppt_source_limits` | Legacy PowerPoint. |
+| `xls_external_link_limits` | The external-link records a legacy Excel workbook keeps: linked workbooks, their sheet names and cached cell values (`litchi::xls::ExternalLinkLimits`). Edits, conversions and validation of the workbook keep them. A file opened from a path reads those records, and applies the bounds, when a read first needs them rather than at open. |
 | `rtf_options` | RTF source limits and repair policy. |
 | `odf_options` | Every OpenDocument format. |
 | `pages_options`, `keynote_options`, `numbers_options` | Apple iWork. |
@@ -116,7 +117,10 @@ fn main() {
 | `execution` | A caller-owned execution context whose cancellation token stops the open with `cancelled`. |
 
 Each limits type has a checked builder; a profile whose ceilings contradict
-each other is refused when it is built.
+each other is refused when it is built. When an option raises the exceeded
+bound, the error's `remedy()` is `Remedy::RaiseLimit`, its suggestion names
+the option, and `limit_option()` returns it as a `LimitOption` for the bounds
+the Python bindings and the command line spell in their own terms.
 
 ```rust
 use litchi::OpenOptions;

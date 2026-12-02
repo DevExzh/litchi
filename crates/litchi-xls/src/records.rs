@@ -2386,7 +2386,7 @@ mod sst_measure_tests {
     fn the_sst_index_over_the_corpus_is_pinned() {
         // Includes the native corpus under `test-data/microsoft-office`, and
         // POI's two date-windowing workbooks, whose container now opens.
-        const CORPUS_DIGEST: u64 = 0x7421_38a3_a458_3d41;
+        const CORPUS_DIGEST: u64 = 0x9c47_622d_ef27_1d51;
 
         let root = test_data_root();
         let mut fixtures = Vec::new();

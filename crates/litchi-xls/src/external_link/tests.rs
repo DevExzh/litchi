@@ -8,10 +8,11 @@ use super::{
     CONTINUE_RECORD_TYPE, EXTERN_NAME_RECORD_TYPE, EXTERN_SHEET_RECORD_TYPE, SUP_BOOK_RECORD_TYPE,
     XCT_RECORD_TYPE,
 };
+use super::{ExternalLinkLimitKind, ExternalLinkLimits};
 
 #[test]
 fn malformed_supbook_xct_and_crn_are_rejected() {
-    assert!(parse_sup_book(&[1, 0, 2, 4]).is_err());
+    assert!(parse_sup_book(&[1, 0, 2, 4], ExternalLinkLimits::new()).is_err());
     assert!(parse_cache_row(&[0, 1, 0, 0]).is_err());
     assert!(parse_cache_row(&[0, 0, 0, 0, 4, 2, 0, 0, 0, 0, 0, 0, 0]).is_err());
 
@@ -469,8 +470,15 @@ fn reader_bounds_on_external_sheets_and_cached_cells_are_typed_limits() {
     let names: Vec<String> = (0..257).map(|index| format!("S{index}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     assert!(matches!(
-        parse_sup_book(&external_supbook("book.xls", &names)),
-        Err(crate::Error::ReaderLimit { limit: 256, .. })
+        parse_sup_book(
+            &external_supbook("book.xls", &names),
+            ExternalLinkLimits::new()
+        ),
+        Err(crate::Error::Limit {
+            kind: crate::error::LimitKind::ExternalLink(ExternalLinkLimitKind::ExternalSheets),
+            observed: 257,
+            maximum: 256,
+        })
     ));
 
     let mut collector = ExternalLinkCollector::new();
@@ -493,7 +501,11 @@ fn reader_bounds_on_external_sheets_and_cached_cells_are_typed_limits() {
     assert!(
         matches!(
             outcome,
-            Err(crate::Error::ReaderLimit { limit: 65_536, .. })
+            Err(crate::Error::Limit {
+                kind: crate::error::LimitKind::ExternalLink(ExternalLinkLimitKind::CachedCells),
+                maximum: 65_536,
+                ..
+            })
         ),
         "{outcome:?}"
     );
@@ -502,7 +514,11 @@ fn reader_bounds_on_external_sheets_and_cached_cells_are_typed_limits() {
 #[test]
 fn an_external_sheet_name_longer_than_31_characters_is_read_as_stored() {
     let long = "Labor and Indirect Rates (NSF)+C88";
-    let (book, overlong) = parse_sup_book(&external_supbook("book.xls", &["S", long])).unwrap();
+    let (book, overlong) = parse_sup_book(
+        &external_supbook("book.xls", &["S", long]),
+        ExternalLinkLimits::new(),
+    )
+    .unwrap();
     assert_eq!(overlong, Some(34));
     let super::model::SupportingBook::ExternalWorkbook(book) = book else {
         panic!("expected an external workbook");
@@ -557,4 +573,33 @@ fn a_dde_link_scoped_to_no_sheet_reads_as_workbook_scoped() {
         .feed_record(EXTERN_SHEET_RECORD_TYPE, &extern_sheet)
         .unwrap();
     assert!(collector.finish(1).is_err());
+}
+
+#[test]
+fn raised_external_link_limits_admit_what_the_defaults_refuse() {
+    let names: Vec<String> = (0..257).map(|index| format!("S{index}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let raised = ExternalLinkLimits::new()
+        .with_max_external_sheets(257)
+        .unwrap()
+        .with_max_cached_cells(257 * 256)
+        .unwrap();
+    let (book, _) = parse_sup_book(&external_supbook("book.xls", &names), raised).unwrap();
+    assert!(
+        matches!(book, super::model::SupportingBook::ExternalWorkbook(book) if book.sheets.len() == 257)
+    );
+
+    let mut collector = ExternalLinkCollector::with_limits(raised);
+    collector
+        .feed_record(SUP_BOOK_RECORD_TYPE, &external_supbook("book.xls", &["S"]))
+        .unwrap();
+    collector
+        .feed_record(XCT_RECORD_TYPE, &[1, 1, 0, 0])
+        .unwrap();
+    for row in 0..257u16 {
+        let mut crn = vec![255, 0];
+        crn.extend_from_slice(&row.to_le_bytes());
+        crn.extend(std::iter::repeat_n(0, 256 * 9));
+        collector.feed_record(super::CRN_RECORD_TYPE, &crn).unwrap();
+    }
 }
