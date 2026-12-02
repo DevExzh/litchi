@@ -81,8 +81,13 @@ pub(crate) fn cell_values_snapshot_from_bytes(
         litchi_ole_common::object::Limits::default(),
         litchi_cfb::OleFileLimits::default(),
     )?;
-    crate::cell_values::Snapshot::from_bytes_with_cfb(bytes, limits, cfb_limits)
-        .map_err(crate::package::Error::Reader)
+    crate::cell_values::Snapshot::from_bytes_with_cfb(
+        bytes,
+        limits,
+        cfb_limits,
+        package.external_link_limits(),
+    )
+    .map_err(crate::package::Error::Reader)
 }
 
 /// Reopen explicitly transformed bytes as a primary package under the source's

@@ -136,6 +136,8 @@ struct Inner {
     workbook_path: Vec<String>,
     workbook_stream: Arc<[u8]>,
     sheets: Vec<Sheet>,
+    /// The external-link bounds every re-read of this workbook applies.
+    external_link_limits: crate::ExternalLinkLimits,
 }
 
 /// Immutable inventory of existing, safely updatable BIFF8 comments.
@@ -152,21 +154,29 @@ impl Snapshot {
     /// Returns a package, workbook, comment-linkage, drawing-ambiguity, or
     /// finite-bound error before publishing the snapshot.
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
+        Self::from_bytes_with_external_link_limits(bytes, crate::ExternalLinkLimits::new())
+    }
+
+    /// Opens a package under the external-link bounds it was admitted
+    /// under.
+    pub(crate) fn from_bytes_with_external_link_limits(
+        bytes: Vec<u8>,
+        external_link_limits: crate::ExternalLinkLimits,
+    ) -> Result<Self> {
         let package = ObjectPackage::open_with_options(
             bytes,
             OpenOptions::new()
                 .targets(Targets::default())
                 .limits(Limits::default()),
         )?;
-        Self::from_package(package)
-    }
-
-    fn from_package(package: ObjectPackage) -> Result<Self> {
-        Self::open_package(package)
+        Self::open_package(package, external_link_limits)
     }
 
     /// Opens a captured, already-published package.
-    fn open_package(package: ObjectPackage) -> Result<Self> {
+    fn open_package(
+        package: ObjectPackage,
+        external_link_limits: crate::ExternalLinkLimits,
+    ) -> Result<Self> {
         let workbook_path = [vec!["Workbook".to_string()], vec!["Book".to_string()]]
             .into_iter()
             .find(|path| package.stream(path).is_some())
@@ -180,7 +190,12 @@ impl Snapshot {
         // The complete reader's validation-only mode: every record is
         // validated as `Reader::new` validates it; no cell is decoded, and
         // no cell is read here.
-        let workbook = Reader::validation_only(Cursor::new(bytes.as_slice()), KeptCells::none())?;
+        let workbook = Reader::validation_only_with_limits(
+            Cursor::new(bytes.as_slice()),
+            KeptCells::none(),
+            litchi_cfb::OleFileLimits::default(),
+            external_link_limits,
+        )?;
         let sheets = parse_inventory(&workbook_stream, &workbook)?;
         Ok(Self {
             inner: Arc::new(Inner {
@@ -188,6 +203,7 @@ impl Snapshot {
                 workbook_path,
                 workbook_stream,
                 sheets,
+                external_link_limits,
             }),
         })
     }
@@ -346,7 +362,10 @@ impl Edit {
                 .clone()
                 .ok_or_else(|| Error::InvalidData("comment edit lost its source package".into()))?;
             let (_, bytes) = crate::scoped::capture(&package)?;
-            self.source = Some(Snapshot::from_bytes(bytes)?);
+            self.source = Some(Snapshot::from_bytes_with_external_link_limits(
+                bytes,
+                package.external_link_limits(),
+            )?);
         }
         self.source
             .as_ref()
@@ -599,7 +618,10 @@ impl Edit {
         )?;
         let mut editor = package.edit()?;
         editor.put_stream_shared(&source.inner.workbook_path, Arc::from(workbook))?;
-        let snapshot = Snapshot::open_package(editor.commit()?.into_package())?;
+        let snapshot = Snapshot::open_package(
+            editor.commit()?.into_package(),
+            source.inner.external_link_limits,
+        )?;
         verify_readback(&snapshot, &source, &effective)?;
         let mut operations = Vec::new();
         operations
@@ -900,7 +922,10 @@ impl Patch {
         if self.is_noop() {
             return Ok(source.clone());
         }
-        Snapshot::from_bytes(self.after.to_vec())
+        Snapshot::from_bytes_with_external_link_limits(
+            self.after.to_vec(),
+            source.inner.external_link_limits,
+        )
     }
 
     #[must_use]
@@ -1010,7 +1035,7 @@ impl crate::Package {
     /// Returns an error when the package is not a supported BIFF8 workbook.
     pub fn comments(&self) -> Result<Snapshot> {
         let (_, bytes) = crate::scoped::capture(self)?;
-        Snapshot::from_bytes(bytes)
+        Snapshot::from_bytes_with_external_link_limits(bytes, self.external_link_limits())
     }
 
     /// Start a comment edit of this package.
@@ -1044,7 +1069,8 @@ impl crate::Package {
     pub fn apply_comments(&self, patch: &Patch) -> Result<Commit> {
         self.refuse_read_only("apply a comment patch")?;
         let before = crate::scoped::replay_source(self, patch.before(), "edit comments")?;
-        let source = Snapshot::from_bytes(before)?;
+        let source =
+            Snapshot::from_bytes_with_external_link_limits(before, self.external_link_limits())?;
         let target = patch.apply(&source)?;
         let package = crate::scoped::publish(Some(self.clone()), patch.before(), target.bytes())?;
         Ok(Commit::new(
@@ -1403,7 +1429,12 @@ fn verify_source_backed_candidate(
     source: &Snapshot,
     changes: &[&Change],
 ) -> Result<()> {
-    let workbook = Reader::validation_only(PositionalReader::new(candidate), KeptCells::none())?;
+    let workbook = Reader::validation_only_with_limits(
+        PositionalReader::new(candidate),
+        KeptCells::none(),
+        litchi_cfb::OleFileLimits::default(),
+        source.inner.external_link_limits,
+    )?;
     let worksheet_count = workbook
         .sheets()
         .iter()

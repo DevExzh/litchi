@@ -458,6 +458,12 @@ impl Xls {
         }
     }
 
+    /// The external-link bounds the workbook was opened under.
+    #[cfg(feature = "conversion")]
+    pub(crate) fn external_link_limits(&self) -> litchi_xls::ExternalLinkLimits {
+        self.owner().external_link_limits()
+    }
+
     /// The same workbook, marked signed by the opener.
     pub(crate) fn signed(&self) -> Self {
         Self(self.0.signed())

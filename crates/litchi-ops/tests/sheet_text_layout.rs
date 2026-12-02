@@ -160,11 +160,70 @@ fn an_xls_external_workbook_past_the_sheet_bound_opens_when_raised() {
     .unwrap();
     assert_eq!(file.format(), Some(FileFormat::Xls));
     assert!(!file.text().unwrap().is_empty());
+    let raised = litchi_ops::OpenOptions::new().xls_external_link_limits(limits);
     // A no-op save reopens under the same raised bound.
     let saved = file.to_bytes().unwrap();
-    litchi_ops::open_bytes_with(
-        saved,
-        &litchi_ops::OpenOptions::new().xls_external_link_limits(limits),
-    )
-    .unwrap();
+    litchi_ops::open_bytes_with(saved, &raised).unwrap();
+
+    // A cell edit re-reads the workbook under the bound it was opened with,
+    // and the edited workbook saves and reopens under it too.
+    let edited = file
+        .set(
+            "/sheet[1]/A1",
+            props! { litchi_ops::Key::wire("value") => "edited" },
+        )
+        .unwrap();
+    let reopened = litchi_ops::open_bytes_with(edited.to_bytes().unwrap(), &raised).unwrap();
+    assert_eq!(
+        reopened
+            .get("/sheet[1]/A1")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("edited")
+    );
+    let refused = litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap_err();
+    assert_eq!(
+        refused.remedy(),
+        Some(litchi_ops::error::Remedy::RaiseLimit)
+    );
+
+    // The path route keeps the bound for edits as well.
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("linked.xls");
+    std::fs::write(&path, &bytes_of(&file)).unwrap();
+    let from_path = litchi_ops::open_with(&path, &raised).unwrap();
+    let edited = from_path
+        .set(
+            "/sheet[1]/A1",
+            props! { litchi_ops::Key::wire("value") => "path" },
+        )
+        .unwrap();
+    litchi_ops::open_bytes_with(edited.to_bytes().unwrap(), &raised).unwrap();
+
+    // Conversion reads the source again under the bound it was opened with.
+    #[cfg(feature = "conversion")]
+    {
+        let converted = file.convert_to(FileFormat::Xlsx).unwrap();
+        let xlsx = litchi_ops::open_bytes(converted.output).unwrap();
+        assert_eq!(xlsx.format(), Some(FileFormat::Xlsx));
+        let error = file
+            .convert_to_with(
+                FileFormat::Xlsx,
+                &litchi_ops::conversion::Options::new().xls_external_link_limits(
+                    litchi_xls::ExternalLinkLimits::new()
+                        .with_max_external_sheets(300)
+                        .unwrap(),
+                ),
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), litchi_ops::Code::LimitExceeded, "{error:?}");
+    }
+}
+
+#[cfg(feature = "xls")]
+fn bytes_of(file: &File) -> Vec<u8> {
+    file.to_bytes().unwrap()
 }

@@ -1263,13 +1263,15 @@ impl Package {
                                 .cfb_limits(cfb_limits),
                         )
                         .map_err(Error::Object)?;
-                        crate::cell_values::Snapshot::from_probe(probe).map_err(Error::Reader)
+                        crate::cell_values::Snapshot::from_probe(probe, self.external_link_limits())
+                            .map_err(Error::Reader)
                     } else {
                         let snapshot =
                             crate::cell_values::Snapshot::from_slice_with_limits_and_cfb(
                                 reader.get_ref().get_ref(),
                                 limits,
                                 cfb_limits,
+                                self.external_link_limits(),
                             )
                             .map_err(Error::Reader)?;
                         match &self.inner.legacy {
@@ -1285,11 +1287,21 @@ impl Package {
                 },
                 PackageState::Source { cfb, .. } => {
                     if self.inner.signed {
-                        crate::cell_values::Snapshot::from_shared_probe(cfb, limits, cfb_limits)
-                            .map_err(Error::Reader)
+                        crate::cell_values::Snapshot::from_shared_probe(
+                            cfb,
+                            limits,
+                            cfb_limits,
+                            self.external_link_limits(),
+                        )
+                        .map_err(Error::Reader)
                     } else {
-                        crate::cell_values::Snapshot::from_shared_ole_file(cfb, limits, cfb_limits)
-                            .map_err(Error::Reader)
+                        crate::cell_values::Snapshot::from_shared_ole_file(
+                            cfb,
+                            limits,
+                            cfb_limits,
+                            self.external_link_limits(),
+                        )
+                        .map_err(Error::Reader)
                     }
                 },
             }

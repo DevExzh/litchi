@@ -528,3 +528,35 @@ fn with_empty_first_name(bytes: &[u8]) -> Vec<u8> {
     writer.write_to(&mut output).unwrap();
     output.into_inner()
 }
+
+/// An XLS source past a default external-link bound converts only under
+/// the bound the caller raises.
+#[test]
+fn xls_external_link_limits_reach_the_source_read() {
+    let source = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/govdocs1/xls/728515.xls"
+    ))
+    .unwrap();
+    let error = convert(&source, FileFormat::Xlsx, &Options::new()).unwrap_err();
+    assert!(
+        matches!(
+            &error,
+            Error::Read {
+                format: FileFormat::Xls,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    let limits = litchi_xls::ExternalLinkLimits::new()
+        .with_max_external_sheets(342)
+        .unwrap();
+    let converted = convert(
+        &source,
+        FileFormat::Xlsx,
+        &Options::new().xls_external_link_limits(limits),
+    )
+    .unwrap();
+    assert!(!converted.output.is_empty());
+}
