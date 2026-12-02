@@ -440,58 +440,64 @@ fn resolve_docx_lists(document: &litchi_docx::Document) -> Result<Vec<Option<Lis
 
 /// Whether DOC paragraph properties place the paragraph in a list.
 ///
-/// An `iLfo` of zero means the paragraph is not part of a list ([MS-DOC]
-/// 2.4.6.3, `sprmPIlfo`), and an `iLvl` of 12 means the list skips the
-/// paragraph (`sprmPIlvl`); either leaves it a plain paragraph.
+/// An `iLfo` of zero or `0xF801` means the paragraph is not part of a list
+/// ([MS-DOC] 2.6.2, `sprmPIlfo`), and an `iLvl` of 12 means the list skips
+/// the paragraph (`sprmPIlvl`); either leaves it a plain paragraph.
 #[cfg(feature = "doc")]
 pub(super) fn doc_paragraph_in_list(
     properties: &litchi_doc::parts::pap::ParagraphProperties,
 ) -> bool {
+    /// `sprmPIlfo` value `0xF801`: the paragraph is in no list.
+    const NOT_IN_LIST: i16 = -2047;
     properties.list_level != Some(12)
         && properties
             .list_format_override
-            .is_some_and(|value| value != 0)
+            .is_some_and(|value| !matches!(value, 0 | NOT_IN_LIST))
 }
 
+/// The list marker of each DOC element: the label Word displays, resolved
+/// by [`litchi_doc::Document::elements_with_list_labels`].
+///
+/// A bullet becomes a `-` item. A label that is exactly the paragraph's own
+/// number in arabic digits followed by `.` or `)` becomes a CommonMark
+/// ordered-list marker with that number. Every other label (roman numerals,
+/// letters, multi-level numbers such as `1.2.3`, text around the number) is
+/// written as escaped literal text at the start of the paragraph, because
+/// CommonMark ordered lists hold only arabic numbers. A level without a
+/// number sequence shows its literal level text, or nothing. A label that
+/// cannot be resolved refuses the conversion.
 #[cfg(feature = "doc")]
 fn resolve_doc_lists(document: &litchi_doc::Document) -> Result<Vec<Option<ListItemInfo>>> {
-    use litchi_doc::Element;
+    use litchi_doc::parts::numbering::{ListFollowCharacter, ListLabelKind};
 
-    let elements = document.elements()?;
+    let elements = document.elements_with_list_labels()?;
     let mut resolved = Vec::new();
     resolved
         .try_reserve_exact(elements.len())
         .map_err(|source| allocation("Markdown DOC list metadata", source))?;
-    for element in elements {
-        let Element::Paragraph(paragraph) = element else {
+    for (_, label) in elements {
+        let Some(label) = label else {
             resolved.push(None);
             continue;
         };
-        let properties = paragraph.properties();
-        if properties.legacy_autonumbering.is_some() {
-            return Err(unrepresentable(
-                "Markdown export cannot preserve legacy DOC autonumber counters and restarts",
-            ));
-        }
-        if !doc_paragraph_in_list(properties) {
-            resolved.push(None);
-            continue;
-        }
-        let binding = document.paragraph_list_binding(&paragraph).ok_or_else(|| {
-            unrepresentable("a DOC paragraph references a missing or ambiguous list definition")
+        let label = label.map_err(|error| {
+            unrepresentable(format!("Markdown export cannot show a DOC list label: {error}"))
         })?;
-        let level = binding.effective_level();
-        if level.is_bullet() {
-            resolved.push(Some(ListItemInfo::bullet(usize::from(binding.level))));
-        } else if level.is_numbered() {
-            return Err(unrepresentable(
-                "Markdown export cannot preserve DOC ordered-list counters and restarts",
-            ));
+        let level = usize::from(label.level());
+        let info = if label.kind() == ListLabelKind::Bullet {
+            ListItemInfo::bullet(level)
+        } else if let Some((number, suffix)) = label.arabic_marker()
+            && number <= 999_999_999
+        {
+            ListItemInfo::ordered(level, format!("{number}{suffix}"))
         } else {
-            return Err(unrepresentable(
-                "the DOC list definition has no representable bullet or ordered format",
-            ));
-        }
+            let mut text = label.text().to_owned();
+            if !text.is_empty() && label.follow() != ListFollowCharacter::Nothing {
+                text.push(' ');
+            }
+            ListItemInfo::labeled(level, text)
+        };
+        resolved.push(Some(info));
     }
     Ok(resolved)
 }

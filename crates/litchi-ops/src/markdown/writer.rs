@@ -46,6 +46,9 @@ enum ListType {
     Ordered,
     /// Unordered list (bulleted)
     Unordered,
+    /// A label CommonMark has no list marker for, written as literal text
+    #[cfg(feature = "doc")]
+    Label,
 }
 
 /// Block semantics that CommonMark can represent without inferring content.
@@ -69,12 +72,28 @@ impl ListItemInfo {
         }
     }
 
-    #[cfg(feature = "docx")]
+    #[cfg(any(feature = "doc", feature = "docx"))]
     pub(crate) fn ordered(level: usize, marker: String) -> Self {
         Self {
             list_type: ListType::Ordered,
             level,
             marker,
+            content: String::new(),
+            content_start: 0,
+            origin: ListOrigin::Semantic,
+        }
+    }
+}
+
+impl ListItemInfo {
+    /// A list item whose label is written as literal text in front of the
+    /// paragraph, without list indentation.
+    #[cfg(feature = "doc")]
+    pub(crate) fn labeled(level: usize, label: String) -> Self {
+        Self {
+            list_type: ListType::Label,
+            level,
+            marker: label,
             content: String::new(),
             content_start: 0,
             origin: ListOrigin::Semantic,
@@ -568,13 +587,28 @@ impl MarkdownWriter {
     }
 
     fn write_list_prefix(&mut self, list_info: &ListItemInfo) -> Result<()> {
+        #[cfg(feature = "doc")]
+        if list_info.list_type == ListType::Label {
+            self.write_literal(&list_info.marker);
+            return Ok(());
+        }
         let spaces = list_info
             .level
             .checked_mul(self.options.list_indent)
             .ok_or_else(|| unrepresentable("Markdown list indentation exceeds limits"))?;
         let marker = match list_info.list_type {
             ListType::Unordered => "-".to_owned(),
-            ListType::Ordered if list_info.marker.ends_with('.') => list_info.marker.clone(),
+            // A semantic marker keeps the `)` delimiter Word shows; a marker
+            // recognised in literal text is normalised to `.`.
+            ListType::Ordered
+                if list_info.marker.ends_with('.')
+                    || (list_info.origin == ListOrigin::Semantic
+                        && list_info.marker.ends_with(')')) =>
+            {
+                list_info.marker.clone()
+            },
+            #[cfg(feature = "doc")]
+            ListType::Label => String::new(),
             ListType::Ordered => format!(
                 "{}.",
                 list_info

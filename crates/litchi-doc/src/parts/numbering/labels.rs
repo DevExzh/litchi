@@ -30,7 +30,10 @@
 //!   begins at its second level shows `1.1`, and its next first-level
 //!   paragraph shows `2.`).
 //! - A paragraph whose `iLvl` is 12 is skipped: it shows no label and does
-//!   not count.
+//!   not count. An `iLfo` of 0 or `0xF801` places a paragraph in no list.
+//! - A legacy autonumbering descriptor (`sprmPAnld`) on a paragraph does not
+//!   number it: in a Word 97 or later document only `iLfo` and `iLvl` place
+//!   a paragraph in a list, as Word and LibreOffice show it.
 //! - Every story (main text, footnotes, headers and footers, comments,
 //!   endnotes, text boxes, header text boxes) keeps its own counters.
 //!
@@ -49,6 +52,10 @@ use crate::paragraph::Paragraph;
 
 /// The number of levels a list definition can have.
 const LEVELS: usize = 9;
+
+/// `sprmPIlfo` value `0xF801`, which places a paragraph in no list
+/// ([MS-DOC] 2.6.2).
+const NOT_IN_LIST: i16 = -2047;
 
 /// `sprmPIlvl` value that excludes a paragraph from list numbering.
 const SKIPPED_LEVEL: u8 = 12;
@@ -299,7 +306,10 @@ impl<'d> ListLabelResolver<'d> {
             self.enter_story(range.start());
         }
         let properties = paragraph.properties();
-        let Some(signed_lfo) = properties.list_format_override.filter(|value| *value != 0) else {
+        let Some(signed_lfo) = properties
+            .list_format_override
+            .filter(|value| !matches!(*value, 0 | NOT_IN_LIST))
+        else {
             return Ok(None);
         };
         let level = properties.list_level.unwrap_or(0);
