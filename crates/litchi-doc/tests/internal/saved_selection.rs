@@ -89,6 +89,11 @@ fn signed_document_with_selsf(source: &[u8]) -> Vec<u8> {
         .add(DIGITAL_SIGNATURE, Value::Blob(signature_blob()))
         .expect("signature property");
     let stream = Stream::new(section).to_bytes().expect("signature stream");
+    // The fresh document already carries a `DocumentSummaryInformation`
+    // stream naming its producer; the signed one replaces it.
+    package
+        .remove_stream(&["\u{0005}DocumentSummaryInformation".to_string()])
+        .expect("producer stream removal");
     package
         .add_stream(
             vec!["\u{0005}DocumentSummaryInformation".to_string()],

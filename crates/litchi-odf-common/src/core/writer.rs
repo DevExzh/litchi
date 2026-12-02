@@ -2443,7 +2443,8 @@ impl Structure {
         }
         format!(
             r#"<?xml version="1.0" encoding="UTF-8"?><office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" xmlns:ooo="http://openoffice.org/2004/office" xmlns:grddl="http://www.w3.org/2003/g/data-view#" office:version="1.3"><office:meta><meta:generator>{}</meta:generator>{}</office:meta></office:document-meta>"#,
-            "Litchi/0.0.1", dates,
+            litchi_core::producer::NAME_AND_VERSION,
+            dates,
         )
     }
 
@@ -2936,7 +2937,10 @@ mod tests {
     fn test_odf_structure_default_meta_xml() {
         let meta = Structure::default_meta_xml();
         assert!(meta.contains("office:document-meta"));
-        assert!(meta.contains("Litchi"));
+        assert!(meta.contains(&format!(
+            "<meta:generator>{}</meta:generator>",
+            litchi_core::producer::NAME_AND_VERSION
+        )));
         assert!(!meta.contains("meta:creation-date"));
         assert!(!meta.contains("<dc:date>"));
     }
@@ -2974,7 +2978,10 @@ mod tests {
             Some("2024-06-07T08:09:10+02:00"),
         )
         .unwrap();
-        assert!(meta.contains("<meta:generator>Litchi/0.0.1</meta:generator>"));
+        assert!(meta.contains(&format!(
+            "<meta:generator>{}</meta:generator>",
+            litchi_core::producer::NAME_AND_VERSION
+        )));
         assert!(
             meta.contains("<meta:creation-date>2024-01-02T03:04:05.123456Z</meta:creation-date>")
         );

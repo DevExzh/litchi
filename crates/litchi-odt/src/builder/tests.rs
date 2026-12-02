@@ -330,7 +330,7 @@ fn test_generate_meta_xml() {
     )
     .unwrap();
     assert!(meta_xml.contains("office:document-meta"));
-    assert!(meta_xml.contains("Litchi/"));
+    assert!(meta_xml.contains(litchi_core::producer::NAME_AND_VERSION));
     assert!(meta_xml.contains("My Title"));
     assert!(meta_xml.contains("My Author"));
     assert!(meta_xml.contains("My Subject"));

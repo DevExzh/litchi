@@ -298,47 +298,47 @@ fn fresh_doc_writer_text_paths_match_the_pinned_goldens() {
         (
             "ascii_paragraphs",
             ascii_paragraphs,
-            "58b9629b950db82db1a5308fc59b554a3be9787da2a75135f648ff6e5e55eeb8",
+            "062c389dacf5a782e6006d377afd791e34d94c38ced2a3a7029f8af26d603936",
         ),
         (
             "unicode_paragraphs",
             unicode_paragraphs,
-            "3fa35bde40e720d44d1dbee9606d060861e37cce9539323557b5d1ecbd5c6902",
+            "8109e4c5117c43bcb3dbb35599072f2c2633e3ad2012bf9b7620a6402dd563d6",
         ),
         (
             "main_story_fields",
             main_story_fields,
-            "334c5d34bb9867e7de7ce30af3df42e9720af253bad326f48a2e3d99293fd804",
+            "0933d19a141c12a4a7d9a250db27b76ee42e946ad1f34437e30bc39742592be7",
         ),
         (
             "tables",
             tables,
-            "99afe8472e2b8e307a6d9ac65de02aa080c7d4a7de4bc1c285699c7df849cf50",
+            "8601869709fbf59f88f0ea3a8d7737260c5b2f83877fd94fd74a75b5a6b6df1c",
         ),
         (
             "headers_and_footers",
             headers_and_footers,
-            "dbab0eb895eea7746d932317c6712e361c137f1047b16756dbfcaa86a20a6dd3",
+            "d84b24f48df82b986a8ab8ea177bcb3fe2b95f688cf9f2235117b3a8923227cf",
         ),
         (
             "notes_and_comments",
             notes_and_comments,
-            "afb3710a7ff70360066a052b2a74e479e600fbf56c7f26d4be55ae4e49ed485c",
+            "d99b4f686b478eebe419fe3261a89aab885bd1eb2a44808d19987d46cc35809e",
         ),
         (
             "text_boxes",
             text_boxes,
-            "036e87699851642b1ea9d6d4b0bbd75d79de710203c25edfc8876b98f7f3cadf",
+            "50a1ac365dd5a086eb59ae1e377a77c2817552e0237ec50cec8b6a2b8522bd3e",
         ),
         (
             "glossary_document",
             glossary_document,
-            "c10486928dcf16349a76dbe1be6d087f4ad18ddd84fec188ad2291285c0d9057",
+            "379ce51c03d28b3d79184f472c6757311cb30a4aa523e9274f9d061fb4ba4831",
         ),
         (
             "attached_glossary_template",
             attached_glossary_template,
-            "ce07cb5ceb0d3e2021b2c7d6b4df566c6ec052909faa91887d6bcb09153ca2bf",
+            "797d3462735bb1bc1095b9f5dd41244a221bb2838008d34290db1ca539f46991",
         ),
     ];
     let mut mismatches = Vec::new();

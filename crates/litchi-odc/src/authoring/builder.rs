@@ -141,6 +141,11 @@ fn package_content(
     if let Some(styles) = styles_xml {
         writer.add_file("styles.xml", styles.as_bytes())?;
     }
+    // A fresh package names litchi as its generator.
+    writer.add_file(
+        "meta.xml",
+        litchi_odf_common::core::Structure::default_meta_xml().as_bytes(),
+    )?;
     for resource in resources {
         validate_media_type(&resource.media_type)?;
         crate::package::validate_authored_resource(

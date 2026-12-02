@@ -834,11 +834,18 @@ impl Builder {
         #[cfg(not(feature = "encryption"))]
         let encrypted = false;
         let current_user = build_current_user_stream(user_edit_offset, encrypted);
-        // A presentation without properties keeps the fixed blank streams
-        // byte for byte; one with properties carries the serialized sections.
+        // The property streams name litchi as the application unless the
+        // caller set one. An encrypted presentation without properties keeps
+        // the fixed blank streams byte for byte, so nothing is added in
+        // plaintext beside the encrypted document.
         // A container failure stays an OLE error; a stream that would not
         // read back as written keeps its typed property-set refusal.
-        let streams = self.properties.to_streams().map_err(|error| match error {
+        let streams = if encrypted {
+            self.properties.to_streams()
+        } else {
+            self.properties.to_authored_streams()
+        };
+        let streams = streams.map_err(|error| match error {
             litchi_ole_common::Error::Cfb(error) => WriteError::Ole(error),
             error => WriteError::Properties(error),
         })?;

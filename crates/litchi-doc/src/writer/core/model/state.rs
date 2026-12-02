@@ -90,7 +90,8 @@ pub struct Builder {
     /// Complete inert MS-OVBA project written under the MS-DOC `Macros` storage.
     pub(in crate::writer::core) vba_project: Option<litchi_vba::Payload>,
     /// Document properties for the `\x05SummaryInformation` and
-    /// `\x05DocumentSummaryInformation` streams; none are written while empty.
+    /// `\x05DocumentSummaryInformation` streams, which name litchi as the
+    /// application unless one is set.
     pub(in crate::writer::core) properties: litchi_ole_common::property_set::SummaryProperties,
     /// Typed document-editing protection flags written to the DOP.
     pub(in crate::writer::core) protection:

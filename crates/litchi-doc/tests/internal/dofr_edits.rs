@@ -241,6 +241,11 @@ fn doc_with_dofr_and_stw_user(
             .add(DIGITAL_SIGNATURE, Value::Blob(signature_blob()))
             .expect("signature property");
         let stream = Stream::new(section).to_bytes().expect("signature stream");
+        // The fresh document already carries a `DocumentSummaryInformation`
+        // stream naming its producer; the signed one replaces it.
+        package
+            .remove_stream(&["\u{0005}DocumentSummaryInformation".to_string()])
+            .expect("producer stream removal");
         package
             .add_stream(vec![signature_name.to_string()], stream)
             .expect("signature stream insertion");

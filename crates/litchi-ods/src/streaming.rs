@@ -565,7 +565,7 @@ where
         .ok_or_else(|| invalid("package total byte limit overflow"))?;
     let common_xml_limits = limits.xml_audit.into_common()?;
     let archive_limits = StreamingArchiveLimits::new(
-        3,
+        4,
         member_name_bytes,
         // This is a provider-side upper bound for the generated manifest
         // bookkeeping.  The common writer still performs its own exact
@@ -607,6 +607,28 @@ where
     let authored_content_xml_bytes = generated.bytes();
     let rows = producer.rows;
     let cells = producer.cells;
+
+    // The fresh package names litchi as its generator.
+    let meta_xml = litchi_odf_common::core::Structure::default_meta_xml();
+    if let Err(error) = context.check() {
+        drop(package);
+        return Err(execution(error, budgeted.accepted()));
+    }
+    let meta_work = u64::try_from(meta_xml.len()).unwrap_or(u64::MAX);
+    if let Err(error) = context.consume(Resource::Work, meta_work) {
+        drop(package);
+        return Err(execution(error, budgeted.accepted()));
+    }
+    if let Err(error) =
+        package.add_authored_xml("meta.xml", meta_xml.as_bytes(), CONTENT_MEDIA_TYPE)
+    {
+        drop(package);
+        return Err(map_package_error(
+            error,
+            PublicationFailureKind::Archive,
+            &budgeted,
+        ));
+    }
 
     // `finish_to_writer` consumes the package only after the generated member
     // has closed successfully.  It writes the manifest and central directory

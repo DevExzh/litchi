@@ -486,15 +486,19 @@ fn exact_noop_edit_is_source_checked_and_atomic() {
         source.as_bytes()
     );
     assert!(alternate.apply(commit.patch()).is_err());
-    let mut absent_removal_edit = source.edit();
+    // A fresh package carries a generator-only `meta.xml`; drop it first so
+    // both removals below target absent parts.
+    let mut metadata_removal_edit = source.edit();
+    metadata_removal_edit.remove_metadata();
+    let metadata_removal_commit = metadata_removal_edit.commit().unwrap();
+    assert!(metadata_removal_commit.diagnostics().changed());
+    let bare = metadata_removal_commit.package().clone();
+    let mut absent_removal_edit = bare.edit();
     absent_removal_edit.remove_metadata();
     absent_removal_edit.remove_styles();
     let absent_removal_commit = absent_removal_edit.commit().unwrap();
     assert!(!absent_removal_commit.diagnostics().changed());
-    assert_eq!(
-        absent_removal_commit.package().as_bytes(),
-        source.as_bytes()
-    );
+    assert_eq!(absent_removal_commit.package().as_bytes(), bare.as_bytes());
     assert_eq!(
         commit
             .package()

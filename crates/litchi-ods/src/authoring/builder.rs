@@ -407,6 +407,12 @@ impl Builder {
             if let Some(metadata_xml) = transaction.commit()?.into_owned_xml() {
                 writer.add_file("meta.xml", metadata_xml.as_bytes())?;
             }
+        } else {
+            // A fresh package names litchi as its generator.
+            writer.add_file(
+                "meta.xml",
+                litchi_odf_common::core::Structure::default_meta_xml().as_bytes(),
+            )?;
         }
         if !self.table_templates.is_empty() {
             let styles_xml =

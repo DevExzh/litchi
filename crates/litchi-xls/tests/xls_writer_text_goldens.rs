@@ -139,32 +139,32 @@ fn fresh_xls_writer_shared_strings_match_the_pinned_goldens() {
         (
             "one_string_per_sheet",
             one_string_per_sheet,
-            "b0a320ef492656a75b63b9370bebdeabab790e6214ba3579500b491bf0cce659",
+            "ebb80bdcae29dbb054246695d27ddb30f4b48ed7a065ab87ad8ddc6f15b3e15a",
         ),
         (
             "repeated_string",
             repeated_string,
-            "d22cc2603fa5ffbbc1de564ff0de8ab045eb7932ec8ecf44bb3e97965147c6a6",
+            "f5a39def912d1b0d3facf56f8a76db9bbf9edb040bc3911450ab6adaef6a57c6",
         ),
         (
             "harness_tiny",
             harness_tiny,
-            "8d4126a4d314fa94b354a0726f7129af7f392e5332ab109a4d36883a06e44156",
+            "4da7ae842e948b462c7e8302b965783584a909ab6fbe2539fe9d1a4fe374b2dc",
         ),
         (
             "harness_large",
             harness_large,
-            "8c587227aa877938cf7ab511f00b305ca48b5b086ae48442c15902c6371423fe",
+            "8077a1649cdb33a17c90953f9e2f85430a7a68395029d4bd8a7a00e26c23ac96",
         ),
         (
             "harness_payload_heavy",
             harness_payload_heavy,
-            "da477b87352c9fd4723b40b9d4164177aa5b6b0bc16d1915bc99232c8e7b10f1",
+            "dd0c7cab4bda90b95a377279399b9e7a9c5e6bca8713989b34ae3f8e4177f0b5",
         ),
         (
             "empty_worksheet",
             empty_worksheet,
-            "2aae8c06a6bcdc36cd4b9243ef3a1a331e3efe3c03b319302482602d335fb0d5",
+            "401597c2b8a72384e4ec931117cc28ef3c79e2c43fa5d0c36dea6a3815077a75",
         ),
     ];
     let mut mismatches = Vec::new();
@@ -279,12 +279,12 @@ fn multi_string_worksheets_are_pinned_across_processes() {
         (
             "many_strings",
             many_strings_workbook,
-            "6bedf7a593ec0c4b46a4a298d4d8fe33130556a8a180b16e220a1e910e123369",
+            "7af9a4fa2731ca269158acdce06613380698dbd70b71d1e56184924bcb50c32d",
         ),
         (
             "scrambled_strings",
             scrambled_strings_workbook,
-            "a69085aad60b52ce90c92a4feed666f616cfbe877be34f9315c6062628d3a919",
+            "c87df8ba4b7f7b69f0f44456b0f92981e99c66bc9cfdca190a1a70e4332c4664",
         ),
     ];
     let mut mismatches = Vec::new();

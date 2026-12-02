@@ -51,6 +51,9 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         .readable_metadata()
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
     workbook.properties.codepage = None;
+    // The converted workbook is authored by litchi, not the source
+    // application.
+    workbook.properties.application = Some(litchi_core::producer::NAME.to_owned());
 
     let palette = reader.palette();
     if palette.is_custom() {

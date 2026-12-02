@@ -43,15 +43,6 @@ fn signed_package() -> Package {
     Package::from_bytes(&output.into_inner()).unwrap()
 }
 
-fn stream_names(bytes: &[u8]) -> Vec<String> {
-    OleFile::open(Cursor::new(bytes), litchi_cfb::OleFileLimits::default())
-        .unwrap()
-        .list_streams()
-        .into_iter()
-        .map(|path| path.join("/"))
-        .collect()
-}
-
 fn root_clsid(bytes: &[u8]) -> String {
     OleFile::open(Cursor::new(bytes), litchi_cfb::OleFileLimits::default())
         .unwrap()
@@ -89,11 +80,18 @@ fn builder_metadata_reads_back() {
 #[test]
 fn output_without_metadata_is_byte_identical() {
     let plain = fresh().build().unwrap().to_bytes().unwrap();
-    assert!(
-        !stream_names(&plain)
-            .iter()
-            .any(|name| name.starts_with('\u{5}'))
+    // Without metadata the property streams name only the producer.
+    let mut ole = OleFile::open(
+        Cursor::new(plain.clone()),
+        litchi_cfb::OleFileLimits::default(),
+    )
+    .unwrap();
+    let properties = ole.get_metadata().unwrap();
+    assert_eq!(
+        properties.creating_application.as_deref(),
+        Some(litchi_core::producer::NAME)
     );
+    assert_eq!(properties.title, None);
     let mut cleared = fresh();
     cleared.set_metadata(metadata()).unwrap();
     cleared.set_metadata(Metadata::default()).unwrap();

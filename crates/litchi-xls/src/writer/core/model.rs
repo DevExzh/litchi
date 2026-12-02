@@ -1386,7 +1386,8 @@ pub struct Builder {
     /// One-use caller-supplied salt and verifier for RC4 authoring.
     pub(super) encryption_entropy: Option<EncryptionEntropy>,
     /// Workbook properties for the `\x05SummaryInformation` and
-    /// `\x05DocumentSummaryInformation` streams; none are written while empty.
+    /// `\x05DocumentSummaryInformation` streams, which name litchi as the
+    /// application unless one is set.
     pub(super) properties: litchi_ole_common::property_set::SummaryProperties,
 }
 

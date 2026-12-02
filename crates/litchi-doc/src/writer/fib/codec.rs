@@ -5,6 +5,21 @@ use super::flags::{BaseFlags, FIB_BASE_VERSION, PRODUCT_VERSION};
 use super::header::FibBuilder;
 use super::validation::validate_layout;
 
+/// The creator tag in `FibRgW97` reserved1..reserved4: the producer name,
+/// zero-padded to the four 16-bit fields.
+const CREATOR_TAG: [u8; 8] = creator_tag(litchi_core::producer::NAME);
+
+const fn creator_tag(name: &str) -> [u8; 8] {
+    let bytes = name.as_bytes();
+    let mut tag = [0u8; 8];
+    let mut index = 0;
+    while index < bytes.len() && index < tag.len() {
+        tag[index] = bytes[index];
+        index += 1;
+    }
+    tag
+}
+
 /// Word 2002 FIB size: 136 fc/lcb pairs and two new shorts.
 pub(super) const FIB_SIZE: usize = 32 + 2 + 28 + 2 + 88 + 2 + (136 * 8) + 2 + 2 + 2;
 
@@ -78,11 +93,10 @@ impl FibBuilder {
     }
 
     fn write_fibrgw(&self, buf: &mut [u8]) -> Result<(), IoError> {
-        // Microsoft Word magic signature "jb" in all four magic fields.
-        buf[0..2].copy_from_slice(&0x6A62u16.to_le_bytes());
-        buf[2..4].copy_from_slice(&0x6A62u16.to_le_bytes());
-        buf[4..6].copy_from_slice(&0x6A62u16.to_le_bytes());
-        buf[6..8].copy_from_slice(&0x6A62u16.to_le_bytes());
+        // reserved1..reserved4 ([MS-DOC] 2.5.3) are undefined and ignored by
+        // readers; producers stamp their own creator tag there (Word's
+        // build tag, LibreOffice's ASCII tag). litchi stamps its name.
+        buf[0..8].copy_from_slice(&CREATOR_TAG);
         buf[8..28].fill(0);
         Ok(())
     }

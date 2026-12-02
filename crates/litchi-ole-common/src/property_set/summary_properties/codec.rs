@@ -92,6 +92,27 @@ impl SummaryProperties {
             document_summary_information: serialize(document_summary, user_defined)?,
         }))
     }
+
+    /// Serializes the property-set streams of a newly authored document.
+    ///
+    /// The streams are those of [`Self::to_streams`], with the
+    /// `SummaryInformation` application name (`PIDSI_APPNAME`, [MS-OLEPS]
+    /// 2.25.1) set to litchi ([`litchi_core::producer::NAME`]) when the
+    /// properties carry none, so the document names its producer. An
+    /// application name the caller set is kept. The result is therefore
+    /// never `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::to_streams`].
+    pub fn to_authored_streams(&self) -> Result<Option<Streams>, Error> {
+        if self.summary_information().app_name().is_some() {
+            return self.to_streams();
+        }
+        let mut authored = self.clone();
+        authored.edit_summary_information(|edit| edit.set_app_name(litchi_core::producer::NAME))?;
+        authored.to_streams()
+    }
 }
 
 fn serialize(first: &Section, second: Option<&Section>) -> Result<Vec<u8>, Error> {

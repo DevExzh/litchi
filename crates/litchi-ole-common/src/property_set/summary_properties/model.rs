@@ -24,9 +24,10 @@ const LAST_USER_DEFINED_IDENTIFIER: u32 = 0x00FF_FFFF;
 /// new compound file.
 ///
 /// A new value has no property. [`Self::is_empty`] stays true until a
-/// property is set, and a writer emits no property stream for an empty value
-/// (the PPT writer keeps its fixed blank streams), so a document whose
-/// properties were never set is written exactly as before. See the
+/// property is set, and [`Self::to_streams`] serializes no stream for an
+/// empty value. The legacy writers serialize a new document with
+/// [`Self::to_authored_streams`], which names litchi as the application
+/// unless one is set. See the
 /// [module documentation](super) for the names [`Self::set`] accepts and the
 /// code-page rules.
 ///
@@ -142,7 +143,7 @@ impl SummaryProperties {
 
     /// Whether no property besides the sections' code pages is set.
     ///
-    /// The writers write no property stream for empty properties.
+    /// [`Self::to_streams`] serializes no stream for empty properties.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         holds_no_property(self.summary.section())

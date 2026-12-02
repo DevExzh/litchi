@@ -29,6 +29,9 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
         ..Workbook::default()
     };
     workbook.properties = package.metadata().unwrap_or_default();
+    // The converted workbook is authored by litchi, not the source
+    // application.
+    workbook.properties.application = Some(litchi_core::producer::NAME.to_owned());
     if let Ok(app) = package.app_props()
         && let Some(app) = app
     {

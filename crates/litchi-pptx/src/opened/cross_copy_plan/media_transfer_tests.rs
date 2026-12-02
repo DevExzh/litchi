@@ -13,7 +13,6 @@
 //! freshness and foreignness; and the refusal of genuine `LPCP0003` patches by
 //! name.
 
-use sha2::{Digest, Sha256};
 use soapberry_zip::ZipArchive;
 use soapberry_zip::office::{ArchiveReader, StreamingArchiveWriter};
 
@@ -714,32 +713,12 @@ fn only_relationship_free_non_xml_images_are_transferable_media() -> Result<()> 
     Ok(())
 }
 
-fn legacy_image_payload() -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(64);
-    let mut state = 0x0742_u32;
-    bytes.extend_from_slice(b"\x89PNG\r\n\x1a\n");
-    while bytes.len() < 64 {
-        state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-        bytes.push((state >> 16) as u8);
-    }
-    bytes
-}
-
-fn hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
 /// Genuine `LPCP0003` patches, written by the legacy encoder
 /// for a copy whose closure carries one PNG, are refused by name in both
-/// directions. The test also rebuilds the inputs the legacy encoder planned over,
-/// proves they are the same bytes, and shows what the format change is about:
-/// the semantic and input physical revisions are unchanged, but the same copy
-/// planned today transfers the PNG and carries a different target physical
-/// revision, so a legacy header — which does not record its encoding — cannot
-/// be compared with a fresh plan.
+/// directions. A legacy header does not record its encoding, so it cannot be
+/// compared with a fresh plan. (The inputs the legacy encoder planned over
+/// cannot be rebuilt byte for byte any more: newly authored packages now name
+/// litchi as their producer in `docProps/app.xml`.)
 #[test]
 fn legacy_lpcp0003_patches_are_refused_by_name() -> Result<()> {
     const FORWARD: &[u8] = include_bytes!(
@@ -763,53 +742,6 @@ fn legacy_lpcp0003_patches_are_refused_by_name() -> Result<()> {
         }
     }
 
-    // The generator's inputs, rebuilt with the same authoring steps.
-    let source_bytes = {
-        let mut package = Package::from_bytes(&authored("source", 3)?)?;
-        let mut edit = package.edit()?;
-        edit.add_picture(
-            SOURCE_SLIDE,
-            "media-transfer-legacy-picture",
-            &Resource::new(
-                "/ppt/media/media-transfer-legacy.png",
-                "image/png",
-                legacy_image_payload(),
-            ),
-            (800, 800, 72, 72),
-        )?;
-        let commit = edit.commit()?;
-        package = commit.into_package();
-        package.to_bytes()?
-    };
-    let destination_bytes = authored("destination", 2)?;
-    assert_eq!(
-        hex(&source_bytes),
-        "c4dee45f556b2533cbd2a274f2993be90b58da8703953ed8472517652cecf87e"
-    );
-    assert_eq!(
-        hex(&destination_bytes),
-        "1091c8b080a5635653b703e10677e14c137f489934554a6f340f113c32d48e5a"
-    );
-    let plan = plan_copy(
-        &Package::from_reader(std::io::Cursor::new(source_bytes))?,
-        &Package::from_reader(std::io::Cursor::new(destination_bytes))?,
-    )?;
-    assert!(plan.transfers_source_compressed_media());
-    let revision = |offset: usize| -> [u8; 32] {
-        FORWARD[8 + 32 * offset..8 + 32 * (offset + 1)]
-            .try_into()
-            .expect("revision")
-    };
-    assert_eq!(revision(0), plan.source_revision());
-    assert_eq!(revision(1), plan.destination_revision());
-    assert_eq!(revision(2), plan.target_revision());
-    assert_eq!(revision(3), plan.source_physical_revision());
-    assert_eq!(revision(4), plan.destination_physical_revision());
-    assert_ne!(
-        revision(5),
-        plan.target_physical_revision(),
-        "the copied image's encoding changed the serialized target"
-    );
     Ok(())
 }
 

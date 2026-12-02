@@ -1628,12 +1628,13 @@ mod damaged_containers {
                 );
                 let parts = doc_props(&converted.output);
                 // DOC keeps `core.xml` for the category; XLSX always writes
-                // both parts; PPTX writes only `core.xml`, and has nothing to
-                // put in it without the summary properties.
+                // both parts; PPTX always writes `app.xml`, which names
+                // litchi as the producer, and has nothing to put in
+                // `core.xml` without the summary properties.
                 let expected_parts: &[&str] = match (format, name == SUMMARY) {
                     (FileFormat::Doc, true) => &["app.xml", "core.xml", "custom.xml"],
-                    (FileFormat::Ppt, true) => &[],
-                    (FileFormat::Ppt, false) => &["core.xml"],
+                    (FileFormat::Ppt, true) => &["app.xml"],
+                    (FileFormat::Ppt, false) => &["app.xml", "core.xml"],
                     _ => &["app.xml", "core.xml"],
                 };
                 assert_eq!(

@@ -15,8 +15,8 @@ impl Builder {
     /// ([`SummaryProperties::merge_metadata`] lists the mapping). It replaces
     /// every property set earlier, including custom ones, so set custom
     /// properties through [`Self::summary_properties_mut`] afterwards. Empty
-    /// metadata writes no property stream, exactly as a builder that never
-    /// set one. Nothing reads the clock: a creation or save time is written
+    /// metadata writes only the litchi application name, exactly as a builder
+    /// that never set one. Nothing reads the clock: a creation or save time is written
     /// only when given.
     ///
     /// ```
@@ -53,26 +53,27 @@ impl Builder {
         &mut self.properties
     }
 
-    /// Serializes the property streams, or `None` when no property is set
-    /// (the builder then writes no property stream, as it always did).
+    /// Serializes the property streams. They name litchi as the application
+    /// unless the caller set one.
     ///
     /// `CryptoAPI` RC4 would need the encrypted summary stream
     /// ([MS-OFFCRYPTO] 2.3.5.4), which is not produced, so that combination
-    /// is refused instead of storing the properties in plaintext. XOR
-    /// obfuscation and Office binary RC4 have no encrypted form for the
-    /// property streams; there they are written in plaintext.
+    /// is refused instead of storing the properties in plaintext, and such a
+    /// workbook without properties gets no property stream. XOR obfuscation
+    /// and Office binary RC4 have no encrypted form for the property
+    /// streams; there they are written in plaintext.
     pub(in crate::writer::core) fn property_streams(&self) -> Result<Option<Streams>> {
-        if self.properties.is_empty() {
-            return Ok(None);
-        }
         if self.encryption.as_ref().is_some_and(|encryption| {
             matches!(
                 encryption.profile,
                 crate::EncryptionProfile::CryptoApiRc4 { .. }
             )
         }) {
+            if self.properties.is_empty() {
+                return Ok(None);
+            }
             return Err(Error::EncryptedMetadata);
         }
-        Ok(self.properties.to_streams()?)
+        Ok(self.properties.to_authored_streams()?)
     }
 }

@@ -109,6 +109,25 @@ pub fn write(deck: &Deck) -> Result<crate::Package> {
         "rId1".to_owned(),
         false,
     );
+    // The written presentation names litchi as its producer.
+    let application = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Properties \
+         xmlns=\"http://schemas.openxmlformats.org/officeDocument/2006/extended-properties\">\
+         <Application>{}</Application></Properties>",
+        escape(litchi_core::producer::NAME)
+    );
+    opc.try_add_part(Box::new(BlobPart::new(
+        uri("/docProps/app.xml")?,
+        ct::OFC_EXTENDED_PROPERTIES.to_owned(),
+        application.into_bytes(),
+    )))
+    .map_err(|error| write_error(error.to_string()))?;
+    opc.rels_mut().add_relationship(
+        rt::EXTENDED_PROPERTIES.to_owned(),
+        "docProps/app.xml".to_owned(),
+        "rId2".to_owned(),
+        false,
+    );
     let mut bytes = Vec::new();
     opc.write_to(&mut bytes)
         .map_err(|error| write_error(error.to_string()))?;

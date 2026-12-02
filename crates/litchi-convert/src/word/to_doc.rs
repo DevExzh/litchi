@@ -67,9 +67,13 @@ pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<lit
     writer.body()?;
     writer.headers_footers()?;
     writer.settings()?;
-    if model.metadata != litchi_core::Metadata::default()
-        && writer.builder.set_metadata(model.metadata.clone()).is_err()
-    {
+    // The converted document is authored by litchi, not the source
+    // application.
+    let metadata = litchi_core::Metadata {
+        application: Some(litchi_core::producer::NAME.to_owned()),
+        ..model.metadata.clone()
+    };
+    if writer.builder.set_metadata(metadata).is_err() {
         writer.recorder.degraded(
             Category::Metadata,
             Location::Document,

@@ -118,9 +118,12 @@ impl Builder {
         if let Some(styles_xml) = self.styles_xml {
             writer.add_file("styles.xml", styles_xml.as_bytes())?;
         }
-        if let Some(meta_xml) = self.meta_xml {
-            writer.add_file("meta.xml", meta_xml.as_bytes())?;
-        }
+        // A fresh package names litchi as its generator unless the caller
+        // supplied its own `meta.xml`.
+        let meta_xml = self
+            .meta_xml
+            .unwrap_or_else(litchi_odf_common::core::Structure::default_meta_xml);
+        writer.add_file("meta.xml", meta_xml.as_bytes())?;
         for resource in self.resources {
             writer.add_file_with_media_type(
                 &resource.path,

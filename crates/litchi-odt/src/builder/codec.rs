@@ -184,7 +184,9 @@ impl Builder {
 
     /// Generate meta.xml with metadata
     pub(super) fn generate_meta_xml(&self) -> String {
-        let mut meta = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3"><office:meta><meta:generator>Litchi/0.0.1</meta:generator>"#.to_string();
+        let mut meta = r#"<?xml version="1.0" encoding="UTF-8"?><office:document-meta xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0" office:version="1.3"><office:meta><meta:generator>"#.to_string();
+        meta.push_str(litchi_core::producer::NAME_AND_VERSION);
+        meta.push_str("</meta:generator>");
 
         // Add optional metadata fields
         if let Some(ref title) = self.metadata.title {
