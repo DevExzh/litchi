@@ -1434,7 +1434,7 @@ fn file_coverage(file: &File, format: Option<FileFormat>) -> Coverage {
         if let File::Ppt(handle) = file
             && let Some(presentation) = handle.powerpoint95()
         {
-            return Coverage::Refused(if presentation.version().major() == 4 {
+            return Coverage::Refused(if presentation.version().is_powerpoint40() {
                 POWERPOINT_40
             } else {
                 POWERPOINT_95

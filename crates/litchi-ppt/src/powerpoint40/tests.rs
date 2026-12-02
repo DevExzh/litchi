@@ -209,6 +209,30 @@ fn sample_stream(order: Order) -> Vec<u8> {
     builder.finish(&[first, second], 2)
 }
 
+/// A `SummaryInformation` property set holding only the code page.
+fn summary_information(code_page: u16) -> Vec<u8> {
+    let mut out = Vec::new();
+    out.extend_from_slice(&0xFFFE_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0x0002_0006_u32.to_le_bytes());
+    out.extend_from_slice(&[0; 16]);
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&[
+        0xE0, 0x85, 0x9F, 0xF2, 0xF9, 0x4F, 0x68, 0x10, 0xAB, 0x91, 0x08, 0x00, 0x2B, 0x27, 0xB3,
+        0xD9,
+    ]);
+    out.extend_from_slice(&48_u32.to_le_bytes());
+    out.extend_from_slice(&24_u32.to_le_bytes());
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&1_u32.to_le_bytes());
+    out.extend_from_slice(&16_u32.to_le_bytes());
+    out.extend_from_slice(&2_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&code_page.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out
+}
+
 fn compound_file(streams: &[(&[&str], &[u8])]) -> Vec<u8> {
     let mut writer = litchi_cfb::OleWriter::new();
     for (path, data) in streams {
@@ -496,5 +520,38 @@ fn a_text_object_two_pages_name_is_corrupt() {
     assert!(
         matches!(&error, Error::Corrupted(message) if message.contains("more than one page")),
         "{error}"
+    );
+}
+
+#[test]
+fn macintosh_text_keeps_a_mac_code_page_and_ignores_a_windows_one() {
+    let stream = sample_stream(Order::Big);
+    // Mac OS Roman named, a Windows code page named, and a Mac code page the
+    // decoder does not support: all read the notes as Mac OS Roman.
+    for code_page in [10000_u16, 1252, 10001] {
+        let bytes = compound_file(&[
+            (&["PP40"], &stream),
+            (
+                &["\u{5}SummaryInformation"],
+                &summary_information(code_page),
+            ),
+        ]);
+        let presentation = Presentation::from_bytes(&bytes).unwrap();
+        assert_eq!(
+            presentation.slides()[0].notes()[0].text(),
+            "Speaker \u{ec}notes\u{ee}",
+            "{code_page}"
+        );
+        assert!(presentation.version().is_powerpoint40());
+    }
+    // A Windows file honours its Windows code page.
+    let bytes = compound_file(&[
+        (&["PP40"], &sample_stream(Order::Little)),
+        (&["\u{5}SummaryInformation"], &summary_information(1252)),
+    ]);
+    let presentation = Presentation::from_bytes(&bytes).unwrap();
+    assert_eq!(
+        presentation.slides()[0].notes()[0].text(),
+        "Speaker \u{201c}notes\u{201d}"
     );
 }

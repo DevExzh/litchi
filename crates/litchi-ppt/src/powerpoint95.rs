@@ -92,6 +92,7 @@ const HEADER_VERSION_OFFSET: usize = 0x27;
 pub struct Version {
     major: u8,
     minor: u8,
+    powerpoint40: bool,
 }
 
 impl Version {
@@ -107,15 +108,25 @@ impl Version {
         self.minor
     }
 
-    /// The release name: `"PowerPoint 95"`, `"PowerPoint 4.0"`, or
-    /// `"PowerPoint 95 or earlier"` for a `PowerPoint` 95 `Header` stream
-    /// that names another major version.
+    /// Whether the presentation was read from a `PowerPoint` 4.0 `PP40`
+    /// stream, whatever version byte a `PowerPoint` 95 `Header` stream
+    /// would carry.
+    #[must_use]
+    pub const fn is_powerpoint40(self) -> bool {
+        self.powerpoint40
+    }
+
+    /// The release name: `"PowerPoint 4.0"` for a presentation read from a
+    /// `PP40` stream; otherwise `"PowerPoint 95"`, or `"PowerPoint 95 or
+    /// earlier"` for a `Header` stream that names another major version.
     #[must_use]
     pub const fn name(self) -> &'static str {
-        match self.major {
-            7 => "PowerPoint 95",
-            4 => "PowerPoint 4.0",
-            _ => "PowerPoint 95 or earlier",
+        if self.powerpoint40 {
+            "PowerPoint 4.0"
+        } else if self.major == 7 {
+            "PowerPoint 95"
+        } else {
+            "PowerPoint 95 or earlier"
         }
     }
 }
@@ -553,15 +564,26 @@ impl Presentation {
             (version, deck, decoder)
         } else if Self::is_powerpoint40(&shared) {
             let stream = shared.open_stream(crate::powerpoint40::STREAM)?;
-            // A Macintosh file stores its text in Mac OS Roman, whatever
-            // its property set says.
+            // A Macintosh file stores its text in a Mac code page: the
+            // property set's when it names one, Mac OS Roman otherwise.
             let code_page = match crate::powerpoint40::Order::sniff(&stream) {
-                Some(crate::powerpoint40::Order::Big) => litchi_codepage::Mbcs::MACINTOSH,
+                Some(crate::powerpoint40::Order::Big) => property_set_code_page(&shared)
+                    .filter(|id| MAC_CODE_PAGES.contains(id))
+                    .and_then(litchi_codepage::Mbcs::new)
+                    .unwrap_or(litchi_codepage::Mbcs::MACINTOSH),
                 _ => text_code_page(&shared).mbcs(),
             };
             let mut decoder = Decoder::new(code_page, PowerPoint40Defect::MalformedText);
             let deck = crate::powerpoint40::read_deck(&stream, limits, &mut decoder)?;
-            (Version { major: 4, minor: 0 }, deck, decoder)
+            (
+                Version {
+                    major: 4,
+                    minor: 0,
+                    powerpoint40: true,
+                },
+                deck,
+                decoder,
+            )
         } else {
             return Err(Error::InvalidFormat(
                 "the file is not a PowerPoint 95 or PowerPoint 4.0 presentation".to_owned(),
@@ -775,6 +797,7 @@ fn read_version(header: &[u8]) -> Result<Version> {
         Some([major, minor]) => Ok(Version {
             major: *major,
             minor: *minor,
+            powerpoint40: false,
         }),
         _ => Err(Error::Corrupted(
             "the PowerPoint 95 Header stream ends before its version".to_owned(),
@@ -785,6 +808,18 @@ fn read_version(header: &[u8]) -> Result<Version> {
 /// The code page of the `SummaryInformation` property set, Windows-1252
 /// when there is none or it is not an ANSI code page.
 fn text_code_page(shared: &SharedOleFile) -> litchi_codepage::Ansi {
+    property_set_code_page(shared)
+        .and_then(litchi_codepage::Ansi::new)
+        .unwrap_or(litchi_codepage::Ansi::WINDOWS_1252)
+}
+
+/// The Macintosh code pages (Windows identifiers 10000 to 10082: Roman,
+/// Japanese, Chinese, Korean, Arabic, Hebrew, Greek, Cyrillic and the
+/// others), of which the decoder supports those it can validate.
+const MAC_CODE_PAGES: std::ops::RangeInclusive<u32> = 10000..=10082;
+
+/// The code page the `SummaryInformation` property set names, if any.
+fn property_set_code_page(shared: &SharedOleFile) -> Option<u32> {
     shared
         .property_set_stream(SUMMARY_INFORMATION)
         .ok()
@@ -793,8 +828,7 @@ fn text_code_page(shared: &SharedOleFile) -> litchi_codepage::Ansi {
                 .ok()
         })
         .and_then(|summary| summary.codepage())
-        .and_then(|page| litchi_codepage::Ansi::new(u32::from(page.id())))
-        .unwrap_or(litchi_codepage::Ansi::WINDOWS_1252)
+        .map(|page| u32::from(page.id()))
 }
 
 /// The storages directly under the root: the embedded and linked objects.

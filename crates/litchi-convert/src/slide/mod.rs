@@ -145,22 +145,16 @@ pub(crate) fn convert_bytes(
                 // PowerPoint 4.0 presentation has its own reader; any other
                 // keeps the native reader's refusal.
                 Err(error @ litchi_ppt::Error::UnsupportedVersion { .. }) => {
-                    let legacy =
-                        litchi_ppt::powerpoint95::Presentation::from_bytes_if_powerpoint95(
-                            input, open,
-                        )
-                        .and_then(|found| match found {
-                            Some(presentation) => Ok(Some(presentation)),
-                            None => {
-                                litchi_ppt::powerpoint95::Presentation::from_bytes_if_powerpoint40(
-                                    input, open,
-                                )
-                            },
-                        })
-                        .map_err(|failure| Error::read(source, failure))?;
-                    match legacy {
-                        Some(presentation) => powerpoint95_to_pptx(&presentation, options)?,
-                        None => return Err(Error::read(source, error)),
+                    // One parse serves both legacy releases; a file that is
+                    // neither keeps the native reader's refusal.
+                    match litchi_ppt::powerpoint95::Presentation::from_bytes_with_options(
+                        input, open,
+                    ) {
+                        Ok(presentation) => powerpoint95_to_pptx(&presentation, options)?,
+                        Err(litchi_ppt::Error::InvalidFormat(_)) => {
+                            return Err(Error::read(source, error));
+                        },
+                        Err(failure) => return Err(Error::read(source, failure)),
                     }
                 },
                 Err(error) => return Err(Error::read(source, error)),
