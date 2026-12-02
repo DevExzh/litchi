@@ -301,6 +301,10 @@ pub enum AuxiliaryTableDefect {
     /// The list-level template table (`SttbRgtplc`, FIB index 96) failed to
     /// parse. The document reports no list templates.
     ListTemplates,
+    /// The list tables (`PlfLst` and `PlfLfo`, primary FIB index 73) failed
+    /// to parse. The document reports no list tables, so list paragraphs
+    /// resolve no list definition.
+    ListTables,
     /// The section table (`PlcfSed`, FIB index 6) failed to parse. The
     /// document reports no section layout; text and property extraction are
     /// unaffected because section ranges feed only layout queries.
@@ -403,6 +407,9 @@ impl AuxiliaryTableDefect {
             Self::ListTemplates => {
                 "discarded the malformed SttbRgtplc table; the document reports no list templates"
             },
+            Self::ListTables => {
+                "discarded the malformed PlfLst/PlfLfo list tables; the document reports no list tables"
+            },
             Self::Sections => {
                 "discarded the malformed PlcfSed table; the document reports no section layout"
             },
@@ -451,6 +458,7 @@ impl AuxiliaryTableDefect {
             Self::AssociatedStrings => 32,
             Self::ListNames => 91,
             Self::ListTemplates => 96,
+            Self::ListTables => 73,
             Self::Sections => 6,
             Self::SavedSelection => 30,
             Self::TableCharacterCache => 93,
@@ -1453,6 +1461,7 @@ mod tests {
             Defect::from(AuxiliaryTableDefect::AssociatedStrings),
             Defect::from(AuxiliaryTableDefect::ListNames),
             Defect::from(AuxiliaryTableDefect::ListTemplates),
+            Defect::from(AuxiliaryTableDefect::ListTables),
             Defect::from(AuxiliaryTableDefect::Sections),
             Defect::from(AuxiliaryTableDefect::RevisionAuthorResolution),
             Defect::from(StyleDefect::ReservedStyleFlags),
@@ -1537,6 +1546,7 @@ mod tests {
             (AuxiliaryTableDefect::AssociatedStrings, 32),
             (AuxiliaryTableDefect::ListNames, 91),
             (AuxiliaryTableDefect::ListTemplates, 96),
+            (AuxiliaryTableDefect::ListTables, 73),
             (AuxiliaryTableDefect::Sections, 6),
         ];
         for (defect, index) in indexes {

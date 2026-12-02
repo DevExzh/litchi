@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_doc::ListLabelResolver` (`Document::list_label_resolver`,
+  `Document::elements_with_list_labels` returning `LabeledElement`s) resolves
+  the list label Word displays per paragraph, with typed `ListLabelError`s;
+  unreadable list tables are recorded as `AuxiliaryTableDefect::ListTables`.
 - `litchi_xls::PivotAxis::RowAndData`, `ColumnAndData` and `PageAndData`:
   an XLS PivotTable field on the row, column or page axis that is also
   summarized as a data field (`SXAxis` 0x9, 0xA or 0xC) now reads, instead of
@@ -213,6 +217,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOC Markdown writes list labels instead of refusing ordered lists: an arabic
+  `N.`/`N)` label becomes an ordered-list marker with Word's number, nested only
+  under Markdown list items; any other label (roman, letters, `1.2.3`, text) is
+  escaped literal text before the paragraph. Legacy `sprmPAnld` on Word 97+
+  paragraphs and `iLfo` `0xF801` are no list.
 - **Breaking:** `litchi_xls::PivotAxis` (also `litchi::xls::PivotAxis`) has
   three more variants and is `#[non_exhaustive]`, so an exhaustive `match`
   no longer compiles. Match on `axis.placement()` and `axis.is_data()`, or
@@ -402,6 +411,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- The DOC writer stores a list level's `rgbxchNums` in placeholder order, so a
+  level text such as `(%3)` keeps its number.
 - Python and command-line suggestions name their own API. An edit of a
   read-only legacy DOC, XLS or PPT file suggests
   `File.export or File.convert_to(FileFormat.Docx)` (or `Xlsx`, `Pptx`) in

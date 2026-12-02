@@ -1,5 +1,6 @@
 //! Binary codecs for DOC list tables and their FIB routing.
 
+use super::model::LevelOverrideDetail;
 use super::model::{
     AutomaticNumberingField, HtmlCompatibilityFlags, ListFollowCharacter, ListFormatOverride,
     ListFormatOverrideMetadata, ListLevel, ListLevelMetadata, ListLevelOverride,
@@ -122,8 +123,9 @@ impl ListTables {
                 metadata.definitions.push(definition);
 
                 let mut level_metadata = Vec::with_capacity(structure.levels.len());
+                let mut level_texts = Vec::with_capacity(structure.levels.len());
                 for level in &structure.levels {
-                    let (parsed, size) = Self::parse_level_metadata(
+                    let (parsed, size, text) = Self::parse_level_metadata(
                         levels.get(level_offset..).ok_or_else(|| {
                             PackageError::InvalidFormat(
                                 "LVL metadata offset is invalid".to_string(),
@@ -136,8 +138,10 @@ impl ListTables {
                         PackageError::InvalidFormat("LVL metadata size overflows".to_string())
                     })?;
                     level_metadata.push(parsed);
+                    level_texts.push(text);
                 }
                 metadata.levels.push(level_metadata);
+                metadata.level_texts.push(level_texts);
             }
         }
 
@@ -175,22 +179,29 @@ impl ListTables {
                     first_paragraph_cp: (first_cp != u32::MAX).then_some(first_cp),
                     levels: Vec::with_capacity(lfo.level_overrides.len()),
                 };
+                let mut override_details = Vec::with_capacity(lfo.level_overrides.len());
                 for level_override in &lfo.level_overrides {
                     let flags = binary::read_u32_le(data, data_offset + 4).map_err(|e| {
                         PackageError::InvalidFormat(format!("Failed to read LFOLVL flags: {e}"))
                     })?;
                     data_offset += 8;
+                    let mut text = None;
                     let formatting = if let Some(level) = level_override.format.as_ref() {
-                        let (metadata, size) = Self::parse_level_metadata(
+                        let (metadata, size, units) = Self::parse_level_metadata(
                             &data[data_offset..],
                             level.level,
                             level.number_format,
                         )?;
                         data_offset += size;
+                        text = Some(units);
                         Some(metadata)
                     } else {
                         None
                     };
+                    override_details.push(LevelOverrideDetail {
+                        start_at_flag: flags & 0x10 != 0,
+                        text,
+                    });
                     parsed.levels.push(ListLevelOverrideMetadata {
                         unused_start_at: if flags & 0x10 == 0 {
                             binary::read_u32_le(data, data_offset - 8).map_err(|e| {
@@ -209,6 +220,7 @@ impl ListTables {
                     });
                 }
                 metadata.overrides.push(parsed);
+                metadata.override_details.push(override_details);
             }
         }
         Ok(metadata)
@@ -218,7 +230,7 @@ impl ListTables {
         data: &[u8],
         level: u8,
         number_format: NumberFormat,
-    ) -> Result<(ListLevelMetadata, usize)> {
+    ) -> Result<(ListLevelMetadata, usize, Vec<u16>)> {
         if data.len() < 30 {
             return Err(PackageError::InvalidFormat(
                 "LVL metadata is truncated".to_string(),
@@ -245,6 +257,12 @@ impl ListTables {
                 "LVL metadata XST is truncated".to_string(),
             ));
         }
+        let text_units: Vec<u16> = data[text_offset + 2..total]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_le_bytes(*pair))
+            .collect();
         let placeholders: [u8; 9] = data[6..15].try_into().expect("LVLF placeholders");
         for position in placeholders.into_iter().filter(|position| *position != 0) {
             if usize::from(position) > text_len {
@@ -303,6 +321,7 @@ impl ListTables {
                 number_properties: data[28 + cb_papx..text_offset].to_vec(),
             },
             total,
+            text_units,
         ))
     }
 
