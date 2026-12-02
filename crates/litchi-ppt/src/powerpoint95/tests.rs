@@ -405,3 +405,18 @@ fn text_its_code_page_cannot_decode_is_replaced_and_recorded() {
     assert_eq!(defects.len(), 1);
     assert_eq!(defects[0].context, 932);
 }
+
+#[test]
+fn a_header_naming_version_4_is_not_powerpoint_40() {
+    let mut header = header_stream();
+    header[0x27] = 4;
+    let bytes = compound_file(&[
+        (&["PowerPoint Document"], &document_stream(&[], 0)),
+        (&["Header"], &header),
+        (&["PersistentStorage Directory"], &[0; 62]),
+    ]);
+    let version = Presentation::from_bytes(&bytes).unwrap().version();
+    assert_eq!(version.major(), 4);
+    assert!(!version.is_powerpoint40());
+    assert_eq!(version.name(), "PowerPoint 95 or earlier");
+}

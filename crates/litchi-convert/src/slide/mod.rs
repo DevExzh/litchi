@@ -93,7 +93,8 @@ pub fn ppt_to_pptx(
     Ok(recorder.finish(output))
 }
 
-/// Converts a `PowerPoint` 95 presentation into a PPTX package: the text
+/// Converts a `PowerPoint` 95 or `PowerPoint` 4.0 presentation into a PPTX
+/// package: the text
 /// of each slide and its notes; formatting, pictures, embedded objects,
 /// drawings without text, the masters, backgrounds and transitions are
 /// recorded as findings.
@@ -140,17 +141,20 @@ pub(crate) fn convert_bytes(
             let open = ppt_open_options(options)?;
             let converted = match litchi_ppt::Package::from_bytes_with_options(input, open) {
                 Ok(package) => ppt_to_pptx(&package, options)?,
-                // A release older than PowerPoint 97: a PowerPoint 95
-                // presentation has its own reader; any other keeps the
-                // native reader's refusal.
+                // A release older than PowerPoint 97: a PowerPoint 95 or
+                // PowerPoint 4.0 presentation has its own reader; any other
+                // keeps the native reader's refusal.
                 Err(error @ litchi_ppt::Error::UnsupportedVersion { .. }) => {
-                    match litchi_ppt::powerpoint95::Presentation::from_bytes_if_powerpoint95(
+                    // One parse serves both legacy releases; a file that is
+                    // neither keeps the native reader's refusal.
+                    match litchi_ppt::powerpoint95::Presentation::from_bytes_with_options(
                         input, open,
-                    )
-                    .map_err(|failure| Error::read(source, failure))?
-                    {
-                        Some(presentation) => powerpoint95_to_pptx(&presentation, options)?,
-                        None => return Err(Error::read(source, error)),
+                    ) {
+                        Ok(presentation) => powerpoint95_to_pptx(&presentation, options)?,
+                        Err(litchi_ppt::Error::InvalidFormat(_)) => {
+                            return Err(Error::read(source, error));
+                        },
+                        Err(failure) => return Err(Error::read(source, failure)),
                     }
                 },
                 Err(error) => return Err(Error::read(source, error)),

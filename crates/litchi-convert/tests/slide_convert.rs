@@ -1014,9 +1014,17 @@ fn powerpoint95_fixture(name: &str) -> Vec<u8> {
     )
 }
 
+/// `PowerPoint` 95 presentations, then `PowerPoint` 4.0 ones saved on
+/// Windows and on the Macintosh, which the same reader reads.
 #[test]
 fn powerpoint95_text_reaches_pptx_slide_by_slide() {
-    for name in ["312138.ppt", "549571.ppt", "666436.ppt"] {
+    for name in [
+        "312138.ppt",
+        "549571.ppt",
+        "666436.ppt",
+        "164517.ppt",
+        "922301.ppt",
+    ] {
         let bytes = powerpoint95_fixture(name);
         let source = litchi_ppt::powerpoint95::Presentation::from_bytes(&bytes).unwrap();
         let converted = convert_ok(&bytes, FileFormat::Pptx, name);
