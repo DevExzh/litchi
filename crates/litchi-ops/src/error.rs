@@ -868,45 +868,28 @@ impl Error {
         if self.0.remedy != Some(Remedy::RaiseLimit) {
             return None;
         }
-        #[cfg(feature = "xls")]
-        {
-            let xls = match self.leaf() {
-                Source::Xls(error) => Some(error),
-                Source::XlsSource(litchi_xls::SourceBackedError::Parse(error)) => Some(error),
-                Source::XlsPackage(litchi_xls::package::Error::Reader(error)) => Some(error),
-                // The path route reads the workbook through a source-backed
-                // owner, whose eager materialization may fail now or have
-                // failed on an earlier read.
-                Source::XlsPackage(litchi_xls::package::Error::Source(
-                    litchi_xls::SourceBackedError::Parse(error),
-                )) => Some(error),
-                Source::XlsPackage(litchi_xls::package::Error::CachedSource(error)) => {
-                    match error.as_ref() {
-                        litchi_xls::SourceBackedError::Parse(error) => Some(error),
-                        _ => None,
-                    }
-                },
-                _ => None,
-            };
+        // Walk the whole source chain: a package, edit, source-backed or
+        // conversion error wraps the leaf limit error at different depths
+        // on the eager and the path routes.
+        let mut current: Option<&(dyn std::error::Error + 'static)> =
+            std::error::Error::source(self);
+        while let Some(error) = current {
+            #[cfg(feature = "xls")]
             if let Some(litchi_xls::Error::Limit {
                 kind: litchi_xls::LimitKind::ExternalLink(kind),
                 ..
-            }) = xls
+            }) = error.downcast_ref::<litchi_xls::Error>()
             {
                 return Some(LimitOption::XlsExternalLink(*kind));
             }
-        }
-        #[cfg(feature = "xlsx")]
-        {
-            let opc = match self.leaf() {
-                Source::Opc(error) | Source::Xlsx(litchi_xlsx::Error::Package(error)) => {
-                    Some(error)
-                },
-                _ => None,
-            };
-            if opc.is_some_and(litchi_opc::OpcError::is_xml_attribute_limit) {
+            #[cfg(feature = "xlsx")]
+            if error
+                .downcast_ref::<litchi_opc::OpcError>()
+                .is_some_and(litchi_opc::OpcError::is_xml_attribute_limit)
+            {
                 return Some(LimitOption::XlsxXmlAttributes);
             }
+            current = error.source();
         }
         None
     }

@@ -544,12 +544,13 @@ class XlsReadTests(unittest.TestCase):
         self.assertTrue(L.open_bytes(data, xls_max_external_sheets=342).text())
         self.assertTrue(L.open(path, xls_max_external_sheets=342).text())
         # A path open reads the external links when a read first needs them,
-        # and the error then names the same keyword.
+        # such as an edit, and the error then names the same keyword.
         with self.assertRaises(L.LitchiError) as caught:
-            L.open(path).view(L.ViewMode.Text)
+            L.open(path).set("/sheet[1]/A1", {"value": "x"})
         self.assertEqual(caught.exception.code.value, "limit_exceeded")
         self.assertIn("xls_max_external_sheets", caught.exception.suggestion or "")
-        self.assertTrue(L.open(path, xls_max_external_sheets=342).view(L.ViewMode.Text))
+        edited = L.open(path, xls_max_external_sheets=342).set("/sheet[1]/A1", {"value": "x"})
+        self.assertTrue(edited.to_bytes())
         for value in (0, 65_536, True):
             with self.subTest(value=value), self.assertRaises(L.PropertyError):
                 L.open_bytes(data, xls_max_external_sheets=value)
