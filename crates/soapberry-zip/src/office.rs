@@ -3772,7 +3772,7 @@ impl<'data> ArchiveReader<'data> {
     /// [`ParallelReadSession`] and call [`Self::read_many_with_session`] to
     /// request bounded local parallelism.
     #[deprecated(
-        since = "0.0.1",
+        since = "0.1.0",
         note = "this compatibility method is serial; use ParallelReadSession with read_many_with_session"
     )]
     pub fn read_many_parallel<'a, S: AsRef<str> + Sync>(
@@ -3791,7 +3791,7 @@ impl<'data> ArchiveReader<'data> {
     /// [`ParallelReadSession`] and call [`Self::read_all_with_session`] to
     /// request bounded local parallelism.
     #[deprecated(
-        since = "0.0.1",
+        since = "0.1.0",
         note = "this compatibility method is serial; use ParallelReadSession with read_all_with_session"
     )]
     pub fn read_all_parallel(&self) -> Vec<(String, Result<Vec<u8>, Error>)> {
@@ -9221,7 +9221,7 @@ impl<'data> LazyArchiveReader<'data> {
     /// [`ParallelReadSession`] and call [`Self::read_many_with_session`] to
     /// request bounded local parallelism.
     #[deprecated(
-        since = "0.0.1",
+        since = "0.1.0",
         note = "this compatibility method is serial; use ParallelReadSession with read_many_with_session"
     )]
     pub fn read_many_parallel<'a>(
@@ -9240,7 +9240,7 @@ impl<'data> LazyArchiveReader<'data> {
     /// [`ParallelReadSession`] and call [`Self::read_many_with_session`] to
     /// request bounded local parallelism.
     #[deprecated(
-        since = "0.0.1",
+        since = "0.1.0",
         note = "this compatibility method is serial; use ParallelReadSession with read_many_with_session"
     )]
     pub fn read_many_parallel_results<'a>(
@@ -9259,7 +9259,7 @@ impl<'data> LazyArchiveReader<'data> {
     /// session reads intentionally bypass the cache so cancellation cannot
     /// publish a partial cache population.
     #[deprecated(
-        since = "0.0.1",
+        since = "0.1.0",
         note = "this compatibility method is serial; explicit session reads bypass the cache"
     )]
     pub fn read_many_parallel_cached<'a>(
@@ -9275,7 +9275,7 @@ impl<'data> LazyArchiveReader<'data> {
     /// session reads intentionally bypass the cache so cancellation cannot
     /// publish a partial cache population.
     #[deprecated(
-        since = "0.0.1",
+        since = "0.1.0",
         note = "this compatibility method is serial; explicit session reads bypass the cache"
     )]
     pub fn read_all_parallel(&self) -> Vec<(String, Result<Vec<u8>, Error>)> {
