@@ -11,6 +11,10 @@
 //! and slide-show settings are not read. Nothing here writes: the exact
 //! source bytes are the only output ([`Presentation::to_bytes`]).
 //!
+//! The same [`Presentation`] also reads `PowerPoint` 4.0 presentations;
+//! [`crate::powerpoint40`] describes their `PP40` stream, and
+//! [`Presentation::version`] tells the two releases apart.
+//!
 //! No published specification describes the format, so this reader decodes
 //! only the structure every `PowerPoint` 95 file shares:
 //!
@@ -63,7 +67,7 @@ use litchi_core::FileSource;
 use litchi_core::{Metadata, ReadAt, SourceVersion};
 use litchi_ole_common::property_set::SharedPropertySetReader as _;
 
-use crate::leniency::{PowerPoint95Defect, ToleranceReport};
+use crate::leniency::{Defect, PowerPoint40Defect, PowerPoint95Defect, ToleranceReport};
 use crate::package::{Error, OpenOptions, Result, SourceBackedPackage};
 use records::{Record, Walk};
 
@@ -91,7 +95,7 @@ pub struct Version {
 }
 
 impl Version {
-    /// The major version: 7 for `PowerPoint` 95.
+    /// The major version: 7 for `PowerPoint` 95, 4 for `PowerPoint` 4.0.
     #[must_use]
     pub const fn major(self) -> u8 {
         self.major
@@ -103,14 +107,15 @@ impl Version {
         self.minor
     }
 
-    /// The release name, `"PowerPoint 95"`; `"PowerPoint 95 or earlier"`
-    /// for a header that names another major version.
+    /// The release name: `"PowerPoint 95"`, `"PowerPoint 4.0"`, or
+    /// `"PowerPoint 95 or earlier"` for a `PowerPoint` 95 `Header` stream
+    /// that names another major version.
     #[must_use]
     pub const fn name(self) -> &'static str {
-        if self.major == 7 {
-            "PowerPoint 95"
-        } else {
-            "PowerPoint 95 or earlier"
+        match self.major {
+            7 => "PowerPoint 95",
+            4 => "PowerPoint 4.0",
+            _ => "PowerPoint 95 or earlier",
         }
     }
 }
@@ -166,10 +171,10 @@ pub struct SlideSize {
 /// The text of one shape.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShapeText {
-    role: TextRole,
-    placement: Option<u8>,
-    bounds: Option<Bounds>,
-    text: String,
+    pub(crate) role: TextRole,
+    pub(crate) placement: Option<u8>,
+    pub(crate) bounds: Option<Bounds>,
+    pub(crate) text: String,
 }
 
 impl ShapeText {
@@ -179,7 +184,8 @@ impl ShapeText {
         self.role
     }
 
-    /// The placeholder's placement identifier, for a placeholder.
+    /// The placeholder's placement identifier, for a `PowerPoint` 95
+    /// placeholder; `PowerPoint` 4.0 text carries none.
     #[must_use]
     pub const fn placement(&self) -> Option<u8> {
         self.placement
@@ -207,10 +213,10 @@ impl ShapeText {
 /// One slide, with the text of its shapes and of its notes page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slide {
-    number: usize,
-    texts: Vec<ShapeText>,
-    notes: Vec<ShapeText>,
-    shape_count: usize,
+    pub(crate) number: usize,
+    pub(crate) texts: Vec<ShapeText>,
+    pub(crate) notes: Vec<ShapeText>,
+    pub(crate) shape_count: usize,
 }
 
 impl Slide {
@@ -220,8 +226,10 @@ impl Slide {
         self.number
     }
 
-    /// The text of the slide's shapes, in drawing order, groups flattened.
-    /// Shapes without text are not listed.
+    /// The text of the slide's shapes: for `PowerPoint` 95 in drawing
+    /// order, groups flattened; for `PowerPoint` 4.0 the title, the body,
+    /// then the other text shapes in stored order. Shapes without text are
+    /// not listed.
     #[must_use]
     pub fn texts(&self) -> &[ShapeText] {
         &self.texts
@@ -236,8 +244,8 @@ impl Slide {
             .map(ShapeText::text)
     }
 
-    /// The text of the notes page's shapes, in drawing order; empty for a
-    /// slide without notes.
+    /// The text of the notes page's shapes, in the order of
+    /// [`Self::texts`]; empty for a slide without notes.
     #[must_use]
     pub fn notes(&self) -> &[ShapeText] {
         &self.notes
@@ -295,7 +303,8 @@ struct Inner {
     tolerance: ToleranceReport,
 }
 
-/// An opened `PowerPoint` 95 presentation; cloning shares it.
+/// An opened `PowerPoint` 95 or `PowerPoint` 4.0 presentation; cloning
+/// shares it.
 #[derive(Clone)]
 pub struct Presentation {
     inner: Arc<Inner>,
@@ -363,9 +372,15 @@ impl Presentation {
     /// As [`Self::from_shared`]; also [`Error::Limit`] for an input above the
     /// selected input limit.
     pub fn from_bytes_with_options(bytes: &[u8], options: OpenOptions<'_>) -> Result<Self> {
-        Self::from_bytes_if_powerpoint95(bytes, options)?.ok_or_else(|| {
-            Error::InvalidFormat("the file is not a PowerPoint 95 presentation".to_owned())
-        })
+        let ole = Self::ole_from_bytes(bytes, options)?;
+        match Self::from_ole_file_if_powerpoint95(ole, options)? {
+            Ok(presentation) => Ok(presentation),
+            Err(ole) => Self::from_ole_file_if_powerpoint40(ole, options)?.map_err(|_| {
+                Error::InvalidFormat(
+                    "the file is not a PowerPoint 95 or PowerPoint 4.0 presentation".to_owned(),
+                )
+            }),
+        }
     }
 
     /// Read the presentation in `bytes` when it is a `PowerPoint` 95
@@ -380,6 +395,28 @@ impl Presentation {
         bytes: &[u8],
         options: OpenOptions<'_>,
     ) -> Result<Option<Self>> {
+        let ole = Self::ole_from_bytes(bytes, options)?;
+        Ok(Self::from_ole_file_if_powerpoint95(ole, options)?.ok())
+    }
+
+    /// Read the presentation in `bytes` when it is a `PowerPoint` 4.0
+    /// presentation ([`Self::is_powerpoint40`]), and `None` when it is a
+    /// compound file holding something else.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_bytes_with_options`], except that a compound file
+    /// that is not a `PowerPoint` 4.0 presentation is `Ok(None)`.
+    pub fn from_bytes_if_powerpoint40(
+        bytes: &[u8],
+        options: OpenOptions<'_>,
+    ) -> Result<Option<Self>> {
+        let ole = Self::ole_from_bytes(bytes, options)?;
+        Ok(Self::from_ole_file_if_powerpoint40(ole, options)?.ok())
+    }
+
+    /// Parse a copy of `bytes` as a compound file, within the input limit.
+    fn ole_from_bytes(bytes: &[u8], options: OpenOptions<'_>) -> Result<OleFile<Cursor<Vec<u8>>>> {
         let limits = options.source_limits_value();
         if bytes.len() > limits.max_input_bytes() {
             return Err(Error::Limit {
@@ -393,8 +430,10 @@ impl Presentation {
             .try_reserve_exact(bytes.len())
             .map_err(|_| Error::AllocationFailed("PowerPoint 95 input"))?;
         owned.extend_from_slice(bytes);
-        let ole = OleFile::open(Cursor::new(owned), litchi_cfb::OleFileLimits::default())?;
-        Ok(Self::from_ole_file_if_powerpoint95(ole, options)?.ok())
+        Ok(OleFile::open(
+            Cursor::new(owned),
+            litchi_cfb::OleFileLimits::default(),
+        )?)
     }
 
     /// Adopt an already-parsed in-memory compound file under explicit
@@ -419,6 +458,22 @@ impl Presentation {
         options: OpenOptions<'_>,
     ) -> Result<std::result::Result<Self, OleFile<Cursor<Vec<u8>>>>> {
         if !ole_is_powerpoint95(&mut ole) {
+            return Ok(Err(ole));
+        }
+        Self::from_ole_file(ole, options).map(Ok)
+    }
+
+    /// Read the presentation `ole` holds when it is a `PowerPoint` 4.0
+    /// presentation, and hand `ole` back unchanged when it is not.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::from_shared`], for a `PowerPoint` 4.0 presentation.
+    pub fn from_ole_file_if_powerpoint40(
+        mut ole: OleFile<Cursor<Vec<u8>>>,
+        options: OpenOptions<'_>,
+    ) -> Result<std::result::Result<Self, OleFile<Cursor<Vec<u8>>>>> {
+        if !ole_is_powerpoint40(&mut ole) {
             return Ok(Err(ole));
         }
         Self::from_ole_file(ole, options).map(Ok)
@@ -450,14 +505,35 @@ impl Presentation {
             && opens_with_root(&header, length)
     }
 
+    /// Whether `shared` holds a `PowerPoint` 4.0 presentation: a root `PP40`
+    /// stream that opens with the `PowerPoint` 4.0 signature and version 4,
+    /// and no `PowerPoint Document` stream.
+    #[must_use]
+    pub fn is_powerpoint40(shared: &SharedOleFile) -> bool {
+        if shared.stream_len(DOCUMENT_STREAM).is_ok() {
+            return false;
+        }
+        let mut prefix = [0_u8; 8];
+        shared
+            .stream_len(crate::powerpoint40::STREAM)
+            .is_ok_and(|length| length >= prefix.len() as u64)
+            && shared
+                .read_stream_range(crate::powerpoint40::STREAM, 0, &mut prefix)
+                .is_ok()
+            && crate::powerpoint40::Order::sniff(&prefix).is_some()
+    }
+
     /// Read the presentation of an already-indexed compound file under
-    /// explicit policies.
+    /// explicit policies: a `PowerPoint` 95 presentation
+    /// ([`Self::is_powerpoint95`]) or a `PowerPoint` 4.0 one
+    /// ([`Self::is_powerpoint40`]).
     ///
     /// # Errors
     ///
-    /// [`Error::InvalidFormat`] when `shared` does not hold a `PowerPoint` 95
-    /// presentation, [`Error::Corrupted`] for a document stream whose
-    /// records do not frame or whose slide list is missing or inconsistent,
+    /// [`Error::InvalidFormat`] when `shared` holds neither,
+    /// [`Error::Corrupted`] for a document stream whose records do not frame
+    /// or whose slide list is missing or inconsistent (see
+    /// [`crate::powerpoint40`] for a `PowerPoint` 4.0 stream),
     /// [`Error::Limit`] when a stream, the record count or the nesting depth
     /// exceeds the selected source limits, and the compound-file or
     /// property-set error of a stream that cannot be read.
@@ -465,19 +541,32 @@ impl Presentation {
         let limits = options.source_limits_value();
         let expected_source = shared.source_version()?;
         crate::package::preflight_shared_ole_file(&shared, limits)?;
-        if !Self::is_powerpoint95(&shared) {
+        let (version, deck, decoder) = if Self::is_powerpoint95(&shared) {
+            let version = read_version(&shared.open_stream(HEADER_STREAM)?)?;
+            let mut decoder = Decoder::new(
+                text_code_page(&shared).mbcs(),
+                PowerPoint95Defect::MalformedText,
+            );
+            let document = shared.open_stream(DOCUMENT_STREAM)?;
+            let mut walk = Walk::new(&document, limits);
+            let deck = read_deck(&mut walk, &mut decoder)?;
+            (version, deck, decoder)
+        } else if Self::is_powerpoint40(&shared) {
+            let stream = shared.open_stream(crate::powerpoint40::STREAM)?;
+            // A Macintosh file stores its text in Mac OS Roman, whatever
+            // its property set says.
+            let code_page = match crate::powerpoint40::Order::sniff(&stream) {
+                Some(crate::powerpoint40::Order::Big) => litchi_codepage::Mbcs::MACINTOSH,
+                _ => text_code_page(&shared).mbcs(),
+            };
+            let mut decoder = Decoder::new(code_page, PowerPoint40Defect::MalformedText);
+            let deck = crate::powerpoint40::read_deck(&stream, limits, &mut decoder)?;
+            (Version { major: 4, minor: 0 }, deck, decoder)
+        } else {
             return Err(Error::InvalidFormat(
-                "the file is not a PowerPoint 95 presentation".to_owned(),
+                "the file is not a PowerPoint 95 or PowerPoint 4.0 presentation".to_owned(),
             ));
-        }
-        let version = read_version(&shared.open_stream(HEADER_STREAM)?)?;
-        let mut decoder = Decoder {
-            ansi: text_code_page(&shared),
-            report: ToleranceReport::default(),
         };
-        let document = shared.open_stream(DOCUMENT_STREAM)?;
-        let mut walk = Walk::new(&document, limits);
-        let deck = read_deck(&mut walk, &mut decoder)?;
         let mut tolerance = ToleranceReport::default();
         tolerance.append_container(shared.tolerance_report());
         tolerance.append(&decoder.report);
@@ -530,8 +619,9 @@ impl Presentation {
         self.inner.slides.len()
     }
 
-    /// The number of pictures in the presentation's picture collection;
-    /// this reader does not read them.
+    /// The number of pictures in the presentation's picture collection (for
+    /// `PowerPoint` 4.0, the picture objects of its `PP40` stream); this
+    /// reader does not read them.
     #[must_use]
     pub fn picture_count(&self) -> usize {
         self.inner.pictures
@@ -617,6 +707,21 @@ impl Presentation {
     pub fn write_to<W: Write>(&self, sink: &mut W) -> Result<()> {
         sink.write_all(&self.to_bytes()?).map_err(Error::Io)
     }
+}
+
+/// Whether a parsed compound file holds a `PowerPoint` 4.0 presentation, as
+/// [`Presentation::is_powerpoint40`] decides it.
+fn ole_is_powerpoint40(ole: &mut OleFile<Cursor<Vec<u8>>>) -> bool {
+    if ole.stream_len(DOCUMENT_STREAM).is_ok() {
+        return false;
+    }
+    let mut prefix = [0_u8; 8];
+    ole.stream_len(crate::powerpoint40::STREAM)
+        .is_ok_and(|length| length >= prefix.len() as u64)
+        && ole
+            .read_stream_range(crate::powerpoint40::STREAM, 0, &mut prefix)
+            .is_ok()
+        && crate::powerpoint40::Order::sniff(&prefix).is_some()
 }
 
 /// Whether a parsed compound file holds a `PowerPoint` 95 presentation, as
@@ -708,30 +813,38 @@ fn count_root_storages(shared: &SharedOleFile) -> usize {
     count
 }
 
-/// The text decoder of one read: the code page, and the repairs its
-/// decoding records.
-struct Decoder {
-    ansi: litchi_codepage::Ansi,
-    report: ToleranceReport,
+/// The text decoder of one read: the code page, and the repairs the read
+/// records.
+pub(crate) struct Decoder {
+    code_page: litchi_codepage::Mbcs,
+    malformed: Defect,
+    pub(crate) report: ToleranceReport,
 }
 
 impl Decoder {
+    fn new(code_page: litchi_codepage::Mbcs, malformed: impl Into<Defect>) -> Self {
+        Self {
+            code_page,
+            malformed: malformed.into(),
+            report: ToleranceReport::default(),
+        }
+    }
+
     /// Decode `bytes`, a malformed sequence as U+FFFD, recorded.
-    fn decode<'b>(&mut self, bytes: &'b [u8]) -> std::borrow::Cow<'b, str> {
-        let (text, malformed) = self.ansi.mbcs().recover(bytes);
+    pub(crate) fn decode<'b>(&mut self, bytes: &'b [u8]) -> std::borrow::Cow<'b, str> {
+        let (text, malformed) = self.code_page.recover(bytes);
         if malformed {
-            self.report
-                .record(PowerPoint95Defect::MalformedText, self.ansi.id());
+            self.report.record(self.malformed, self.code_page.id());
         }
         text
     }
 }
 
 /// The decoded slides and the slide size.
-struct Deck {
-    slide_size: SlideSize,
-    slides: Vec<Slide>,
-    pictures: usize,
+pub(crate) struct Deck {
+    pub(crate) slide_size: SlideSize,
+    pub(crate) slides: Vec<Slide>,
+    pub(crate) pictures: usize,
 }
 
 fn read_deck(walk: &mut Walk<'_>, text: &mut Decoder) -> Result<Deck> {
