@@ -56,7 +56,7 @@ cargo run -q --locked --release --manifest-path crates/litchi-ops/fuzz/Cargo.tom
 
 ROWS=()   # "name<TAB>command" (command is run with bash -c)
 row() { ROWS+=("$1"$'\t'"$2"); }
-row fmt "cargo fmt --all --check"
+row fmt "cargo fmt --all --check && cargo sort --workspace --check"
 row clippy-all-features "cargo clippy -q ${GATE_EXTRA:-} -p litchi-cli -p litchi-ops -p litchi -p litchi-py --all-targets --all-features -- -D warnings"
 row clippy-ops-no-encryption "cargo clippy -q -p litchi-ops --features '$FEATURES' --all-targets -- -D warnings"
 for f in "${SUBS[@]}"; do

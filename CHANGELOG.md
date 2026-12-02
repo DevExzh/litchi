@@ -10,6 +10,15 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi_xls::PivotAxis::RowAndData`, `ColumnAndData` and `PageAndData`:
+  an XLS PivotTable field on the row, column or page axis that is also
+  summarized as a data field (`SXAxis` 0x9, 0xA or 0xC) now reads, instead of
+  the sheet's PivotTables being left out as unreadable. Edits keep the
+  field's stored axis bits. `PivotAxis::placement` and `PivotAxis::is_data`
+  split a value into its row, column or page placement and its data bit.
+  A field with the data bit and no data item naming it is unreadable, and
+  `Builder::add_pivot_table` refuses such a field and any axis value the
+  reader would refuse.
 - `litchi_doc::Document::image_description` reads a picture's alternative
   text (`wzDescription`) from its OfficeArt shape, inline or floating.
 - `litchi_doc::Run::displayed_text` and
@@ -204,6 +213,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking:** `litchi_xls::PivotAxis` (also `litchi::xls::PivotAxis`) has
+  three more variants and is `#[non_exhaustive]`, so an exhaustive `match`
+  no longer compiles. Match on `axis.placement()` and `axis.is_data()`, or
+  add a wildcard arm.
 - `litchi::open` opens a PowerPoint 4.0 presentation read-only instead of
   refusing it as `unsupported_format`; a `PP40` stream that does not frame is
   `corrupt_file`. `litchi_ppt::Package` still refuses it as

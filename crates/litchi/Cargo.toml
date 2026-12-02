@@ -251,8 +251,8 @@ all = [
 
 [dependencies]
 litchi-cfb = { workspace = true, optional = true } # Compound File Binary substrate
-litchi-core = { workspace = true } # Common types, traits, and utilities
 litchi-convert = { workspace = true, optional = true } # Cross-format family conversion
+litchi-core = { workspace = true } # Common types, traits, and utilities
 litchi-crypto = { workspace = true, features = ["ooxml"], optional = true } # Office encryption support
 litchi-doc = { workspace = true, optional = true } # Legacy Word binary support
 litchi-docx = { workspace = true, optional = true } # WordprocessingML support
@@ -265,9 +265,9 @@ litchi-iwa-detect = { workspace = true, optional = true } # Bounded iWork packag
 litchi-keynote = { workspace = true, optional = true } # Apple Keynote support
 litchi-markdown = { workspace = true, optional = true } # Markdown emission
 litchi-numbers = { workspace = true, optional = true } # Apple Numbers support
-litchi-odf-common = { workspace = true, optional = true } # Shared OpenDocument vocabulary
 litchi-odb = { workspace = true, optional = true } # OpenDocument Database support
 litchi-odc = { workspace = true, optional = true } # OpenDocument Chart support
+litchi-odf-common = { workspace = true, optional = true } # Shared OpenDocument vocabulary
 litchi-odg = { workspace = true, optional = true } # OpenDocument Drawing support
 litchi-odi = { workspace = true, optional = true } # OpenDocument Image support
 litchi-odm = { workspace = true, optional = true } # OpenDocument Master support
@@ -275,11 +275,11 @@ litchi-odp = { workspace = true, optional = true } # OpenDocument Presentation s
 litchi-odraw = { workspace = true, optional = true } # OfficeArt image grammar
 litchi-ods = { workspace = true, optional = true } # OpenDocument Spreadsheet support
 litchi-odt = { workspace = true, optional = true } # OpenDocument Text support
-litchi-oth = { workspace = true, optional = true } # OpenDocument HTML template support
 litchi-ole-common = { workspace = true, optional = true } # Shared OLE2 vocabulary
 litchi-ooxml-common = { workspace = true, optional = true } # Shared OOXML vocabulary
 litchi-opc = { workspace = true, optional = true } # Open Packaging Conventions support
 litchi-ops = { workspace = true, optional = true } # Unified operations layer; owns format detection
+litchi-oth = { workspace = true, optional = true } # OpenDocument HTML template support
 litchi-pages = { workspace = true, optional = true } # Apple Pages support
 litchi-ppt = { workspace = true, optional = true } # Legacy PowerPoint binary support
 litchi-pptx = { workspace = true, optional = true } # PresentationML support
