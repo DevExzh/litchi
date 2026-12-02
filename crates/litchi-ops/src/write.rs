@@ -722,7 +722,9 @@ impl File {
             #[cfg(feature = "xlsx")]
             Self::Xlsx(handle) => {
                 let mut counted = Counted { sink, bytes: 0 };
-                handle.write_to(&mut counted)?;
+                handle
+                    .write_to(&mut counted)
+                    .map_err(Error::for_xlsx_save)?;
                 Ok(counted.bytes)
             },
             #[cfg(feature = "pptx")]

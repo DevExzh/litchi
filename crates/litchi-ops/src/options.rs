@@ -83,6 +83,9 @@ pub struct OpenOptions {
     /// Legacy `PowerPoint` source limits.
     #[cfg(feature = "ppt")]
     pub(crate) ppt_source_limits: Option<litchi_ppt::SourceLimits>,
+    /// Bounds on the external-link records a legacy Excel reader keeps.
+    #[cfg(feature = "xls")]
+    pub(crate) xls_external_link_limits: litchi_xls::ExternalLinkLimits,
     /// Native RTF source limits and explicit repair policy.
     #[cfg(feature = "rtf")]
     pub(crate) rtf_options: Option<litchi_rtf::OpenOptions>,
@@ -125,6 +128,8 @@ impl OpenOptions {
             doc: None,
             #[cfg(feature = "ppt")]
             ppt_source_limits: None,
+            #[cfg(feature = "xls")]
+            xls_external_link_limits: litchi_xls::ExternalLinkLimits::new(),
             #[cfg(feature = "rtf")]
             rtf_options: None,
             #[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]
@@ -278,6 +283,28 @@ impl OpenOptions {
     #[must_use]
     pub const fn ppt_source_limits(mut self, limits: litchi_ppt::SourceLimits) -> Self {
         self.ppt_source_limits = Some(limits);
+        self
+    }
+
+    /// Replace the bounds on the external-link records (linked workbooks,
+    /// their sheet names and cached cell values) a legacy Excel (`.xls`)
+    /// reader keeps. The defaults are [`litchi_xls::ExternalLinkLimits::new`].
+    ///
+    /// ```
+    /// let limits = litchi_xls::ExternalLinkLimits::new()
+    ///     .with_max_external_sheets(1024)?
+    ///     .with_max_cached_cells(1 << 20)?;
+    /// let options = litchi_ops::OpenOptions::new().xls_external_link_limits(limits);
+    /// # let _ = options;
+    /// # Ok::<(), litchi_xls::Error>(())
+    /// ```
+    #[cfg(feature = "xls")]
+    #[must_use]
+    pub const fn xls_external_link_limits(
+        mut self,
+        limits: litchi_xls::ExternalLinkLimits,
+    ) -> Self {
+        self.xls_external_link_limits = limits;
         self
     }
 
@@ -516,6 +543,11 @@ mod tests {
         assert_eq!(options.doc, None);
         #[cfg(feature = "ppt")]
         assert_eq!(options.ppt_source_limits, None);
+        #[cfg(feature = "xls")]
+        assert_eq!(
+            options.xls_external_link_limits,
+            litchi_xls::ExternalLinkLimits::new()
+        );
         #[cfg(feature = "rtf")]
         assert_eq!(options.rtf_options, None);
         #[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]

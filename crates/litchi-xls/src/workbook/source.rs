@@ -28,8 +28,8 @@ use litchi_cfb::{
 use litchi_core::FileSource;
 use litchi_core::sheet::Cell as CellTrait;
 use litchi_core::{
-    ExecutionContext, ExecutionError, ReadAt, SequentialTextWriter, SourceVersion, TextObjectKind,
-    TextOutputError, TextOutputOptions, TextOutputReport,
+    ExecutionContext, ExecutionError, ReadAt, SequentialTextWriter, SheetTextLayout, SourceVersion,
+    TextObjectKind, TextOutputError, TextOutputOptions, TextOutputReport,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -257,6 +257,7 @@ impl SourceBackedLimits {
 pub struct SourceBackedOptions {
     limits: SourceBackedLimits,
     leniency: Leniency,
+    external_link_limits: crate::ExternalLinkLimits,
 }
 
 impl SourceBackedOptions {
@@ -266,6 +267,7 @@ impl SourceBackedOptions {
         Self {
             limits: SourceBackedLimits::DEFAULT,
             leniency: Leniency::Strict,
+            external_link_limits: crate::ExternalLinkLimits::new(),
         }
     }
 
@@ -292,6 +294,21 @@ impl SourceBackedOptions {
     #[must_use]
     pub const fn leniency(mut self, leniency: Leniency) -> Self {
         self.leniency = leniency;
+        self
+    }
+
+    /// The bounds on the external-link records an eager materialization of
+    /// the workbook keeps.
+    #[must_use]
+    pub const fn external_link_limits_value(&self) -> crate::ExternalLinkLimits {
+        self.external_link_limits
+    }
+
+    /// Sets the bounds on the external-link records an eager
+    /// materialization of the workbook keeps.
+    #[must_use]
+    pub const fn external_link_limits(mut self, limits: crate::ExternalLinkLimits) -> Self {
+        self.external_link_limits = limits;
         self
     }
 }
@@ -500,6 +517,7 @@ struct SourceInner {
     encoding: Encoding,
     limits: SourceBackedLimits,
     leniency: Leniency,
+    external_link_limits: crate::ExternalLinkLimits,
     query_cache: Arc<QueryIndexCache>,
     /// Repairs applied so far: the globals repairs the open made, plus the
     /// cell-XF repairs lazy worksheet scans record as queries run.
@@ -830,18 +848,61 @@ struct SourceTextSheet {
     retained_text_bytes: u64,
 }
 
+/// The cells one text projection charges against
+/// [`TextOutputOptions::max_cells`]: the dense rectangles, and the stored
+/// cells a sparse layout writes.
 #[derive(Debug, Clone, Copy)]
 struct TextCellBudget {
     used: u64,
+    stored: u64,
     maximum: u64,
+    layout: SheetTextLayout,
+    /// Whether the dense rectangles charged so far exceed `maximum`, which
+    /// makes an automatic layout sparse.
+    dense_exceeded: bool,
 }
 
 impl TextCellBudget {
-    const fn new(maximum: u64) -> Self {
-        Self { used: 0, maximum }
+    const fn new(maximum: u64, layout: SheetTextLayout) -> Self {
+        Self {
+            used: 0,
+            stored: 0,
+            maximum,
+            layout,
+            dense_exceeded: false,
+        }
+    }
+
+    /// Whether the workbook is written in the sparse layout, as far as the
+    /// worksheets read so far decide.
+    const fn sparse(&self) -> bool {
+        match self.layout {
+            SheetTextLayout::Dense => false,
+            SheetTextLayout::Sparse => true,
+            _ => self.dense_exceeded,
+        }
+    }
+
+    /// Charge one newly stored cell; only a layout that may be sparse
+    /// refuses here, because a dense layout already charged its rectangle.
+    fn charge_stored(&mut self) -> Result<()> {
+        self.stored = self.stored.saturating_add(1);
+        if self.layout != SheetTextLayout::Dense && self.stored > self.maximum {
+            return Err(SourceBackedError::ResourceLimit {
+                resource: "sparse text cells",
+                observed: self.stored,
+                maximum: self.maximum,
+            });
+        }
+        Ok(())
     }
 
     fn charge_additional(&mut self, cells: u64) -> Result<()> {
+        if self.layout != SheetTextLayout::Dense {
+            self.used = self.used.saturating_add(cells);
+            self.dense_exceeded |= self.used > self.maximum;
+            return Ok(());
+        }
         let next = self
             .used
             .checked_add(cells)
@@ -945,6 +1006,7 @@ impl SourceTextSheet {
 
         let is_new = !self.cells.contains_key(&(row, column));
         if is_new {
+            cell_budget.charge_stored()?;
             let Some(observed) = self.cells.len().checked_add(1) else {
                 return Err(SourceBackedError::ResourceLimit {
                     resource: "text cells",
@@ -1018,6 +1080,12 @@ impl SourceBackedWorkbook {
     /// was opened.
     pub(crate) fn retained_leniency(&self) -> Leniency {
         self.inner.leniency
+    }
+
+    /// Returns the external-link bounds retained when this source owner was
+    /// opened.
+    pub(crate) fn retained_external_link_limits(&self) -> crate::ExternalLinkLimits {
+        self.inner.external_link_limits
     }
 
     /// Opens a positional source with default finite limits.
@@ -1230,7 +1298,15 @@ impl SourceBackedWorkbook {
             // a position that does not apply is discarded by the reader, which
             // then walks cold exactly as before.
             let mut sheet_chain = owner.cfb.chain_hint();
-            let mut cell_budget = TextCellBudget::new(options.max_cells());
+            let mut cell_budget = TextCellBudget::new(options.max_cells(), options.sheet_layout());
+            // An automatic layout holds the worksheets read while their dense
+            // rectangles fit, and writes them densely once every worksheet
+            // fits, or sparsely from the first that does not.
+            // The held worksheets' cell text is charged against the output
+            // byte limit: whichever layout applies writes all of it, so a
+            // workbook past the limit fails before more is held.
+            let mut held: Vec<(&str, SourceTextSheet)> = Vec::new();
+            let mut held_text_bytes = 0_u64;
             for sheet in owner
                 .sheets
                 .iter()
@@ -1255,7 +1331,42 @@ impl SourceBackedWorkbook {
                 }
                 check_text_state(&owner, execution)
                     .map_err(|source| writer.document_error(source))?;
-                write_text_sheet(&collected, &mut writer, execution)?;
+                match options.sheet_layout() {
+                    SheetTextLayout::Dense => write_text_sheet(&collected, &mut writer, execution)?,
+                    SheetTextLayout::Sparse => {
+                        write_sparse_text_sheet(&sheet.name, &collected, &mut writer, execution)?;
+                    },
+                    _ if cell_budget.sparse() => {
+                        for (name, held) in held.drain(..) {
+                            write_sparse_text_sheet(name, &held, &mut writer, execution)?;
+                        }
+                        write_sparse_text_sheet(&sheet.name, &collected, &mut writer, execution)?;
+                    },
+                    _ => {
+                        held_text_bytes =
+                            held_text_bytes.saturating_add(collected.retained_text_bytes);
+                        if held_text_bytes > options.max_output_bytes() {
+                            return Err(TextOutputError::Limit {
+                                limit: litchi_core::TextOutputLimit::new(
+                                    litchi_core::TextOutputLimitKind::OutputBytes,
+                                    held_text_bytes,
+                                    options.max_output_bytes(),
+                                ),
+                                progress: writer.progress(),
+                            });
+                        }
+                        held.try_reserve(1).map_err(|_error| {
+                            writer.document_error(SourceBackedError::Allocation {
+                                resource: "source-backed text worksheets",
+                                requested: 1,
+                            })
+                        })?;
+                        held.push((&sheet.name, collected));
+                    },
+                }
+            }
+            for (_, held) in held.drain(..) {
+                write_text_sheet(&held, &mut writer, execution)?;
             }
             if append_terminal_newline {
                 writer.write_terminal_newline()?;
@@ -1416,7 +1527,8 @@ impl SourceBackedWorkbook {
                     ole,
                     crate::OpenOptions::default()
                         .source_limits(source_limits)
-                        .leniency(owner.leniency),
+                        .leniency(owner.leniency)
+                        .external_link_limits(owner.external_link_limits),
                 )
             });
         let workbook = match parsed {
@@ -1501,6 +1613,7 @@ impl SourceBackedWorkbook {
             encoding: parsed.encoding,
             limits,
             leniency: options.leniency_value(),
+            external_link_limits: options.external_link_limits_value(),
             query_cache: Arc::new(QueryIndexCache::new(
                 limits.max_query_index_bytes,
                 cache_sheet_count,
@@ -2169,6 +2282,7 @@ impl SourceInner {
             encoding: self.encoding.clone(),
             limits: self.limits,
             leniency: self.leniency,
+            external_link_limits: self.external_link_limits,
             query_cache: Arc::clone(&self.query_cache),
             tolerance: Mutex::new(tolerance),
             cursor_checks: Vec::new().into_boxed_slice(),
@@ -2199,6 +2313,7 @@ impl SourceInner {
             encoding: self.encoding.clone(),
             limits: self.limits,
             leniency: self.leniency,
+            external_link_limits: self.external_link_limits,
             query_cache: Arc::clone(&self.query_cache),
             tolerance: Mutex::new(tolerance),
             cursor_checks: Vec::new().into_boxed_slice(),
@@ -3912,6 +4027,51 @@ fn write_text_sheet<'options, 'output, W: Write + ?Sized>(
                 "source-backed XLS text row overflow".into(),
             ))
         })?;
+    }
+    Ok(())
+}
+
+/// Write one worksheet in the sparse layout: a line for each cell whose
+/// text is not empty, in row-major order, as [`SheetTextLayout::Sparse`]
+/// defines it.
+fn write_sparse_text_sheet<'options, 'output, W: Write + ?Sized>(
+    name: &str,
+    sheet: &SourceTextSheet,
+    writer: &mut SequentialTextWriter<'options, 'output, W>,
+    execution: Option<&ExecutionContext>,
+) -> std::result::Result<(), TextOutputError<SourceBackedError>> {
+    let mut positions = Vec::new();
+    positions
+        .try_reserve_exact(sheet.cells.len())
+        .map_err(|_error| {
+            writer.document_error(SourceBackedError::Allocation {
+                resource: "source-backed sparse text cells",
+                requested: u64::try_from(sheet.cells.len()).unwrap_or(u64::MAX),
+            })
+        })?;
+    positions.extend(sheet.cells.keys().copied());
+    positions.sort_unstable();
+    let mut text = String::new();
+    let mut line = String::new();
+    for position in positions {
+        check_text_cancellation(execution).map_err(|source| writer.document_error(source))?;
+        let Some(cell) = sheet.cells.get(&position) else {
+            continue;
+        };
+        text.clear();
+        append_source_cell_text(&mut text, cell).map_err(|source| writer.document_error(source))?;
+        if text.is_empty() {
+            continue;
+        }
+        line.clear();
+        litchi_core::text_output::push_sparse_cell_reference(
+            &mut line,
+            name,
+            u32::from(position.0) + 1,
+            u32::from(position.1) + 1,
+        );
+        litchi_core::text_output::push_sparse_cell_text(&mut line, &text);
+        writer.write_object(TextObjectKind::Paragraph, &line)?;
     }
     Ok(())
 }

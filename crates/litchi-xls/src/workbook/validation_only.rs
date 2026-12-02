@@ -118,22 +118,33 @@ impl<R: Read + Seek> Reader<R> {
     /// infallible cell map would abort the process. The package walk propagates
     /// worksheet errors instead of publishing an incomplete catalog, so the
     /// validation owner receives the original allocation or parse failure.
+    #[cfg(test)]
     pub(crate) fn validation_only(reader: R, kept: KeptCells) -> Result<ValidationWorkbook<R>> {
-        Self::validation_only_with_cfb_limits(reader, kept, OleFileLimits::default())
+        Self::validation_only_with_limits(
+            reader,
+            kept,
+            OleFileLimits::default(),
+            crate::ExternalLinkLimits::new(),
+        )
     }
 
     /// Runs validation over a CFB source under the caller's retained CFB
-    /// admission profile. Format owners that reopen a candidate after an
-    /// immutable package edit use this path so the semantic reader cannot
-    /// silently widen the low-level source budget back to its defaults.
-    pub(crate) fn validation_only_with_cfb_limits(
+    /// admission profile and external-link bounds. Format owners that reopen
+    /// a candidate after an immutable package edit use this path so the
+    /// semantic reader cannot silently move the source budgets the package
+    /// was admitted under back to their defaults.
+    pub(crate) fn validation_only_with_limits(
         reader: R,
         kept: KeptCells,
         cfb_limits: OleFileLimits,
+        external_link_limits: crate::ExternalLinkLimits,
     ) -> Result<ValidationWorkbook<R>> {
         let mut workbook = Self::empty(OleFile::open(reader, cfb_limits)?, SourceLimits::default());
         workbook.xml_map = crate::xml_map::parse_stream_if_present(&mut workbook.ole_file)?;
-        workbook.parse_workbook(&OpenOptions::default(), CellDecoding::Kept(&kept))?;
+        workbook.parse_workbook(
+            &OpenOptions::default().external_link_limits(external_link_limits),
+            CellDecoding::Kept(&kept),
+        )?;
         Ok(ValidationWorkbook { workbook, kept })
     }
 

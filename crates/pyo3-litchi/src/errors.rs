@@ -131,6 +131,28 @@ fn conversion_limit(source: &Source) -> Option<Cow<'static, str>> {
     }
 }
 
+/// The keyword that raises the bound a [`Remedy::RaiseLimit`] error names,
+/// when `litchi_py` takes one.
+fn limit_keyword(error: &litchi::Error) -> Option<Cow<'static, str>> {
+    use litchi::error::LimitOption;
+    use litchi::xls::ExternalLinkLimitKind;
+    match error.limit_option()? {
+        LimitOption::XlsExternalLink(ExternalLinkLimitKind::ExternalSheets) => Some(
+            "raise xls_max_external_sheets of litchi_py.open or open_bytes if the input is trusted"
+                .into(),
+        ),
+        LimitOption::XlsExternalLink(ExternalLinkLimitKind::CachedCells) => Some(
+            "raise xls_max_cached_cells of litchi_py.open or open_bytes if the input is trusted"
+                .into(),
+        ),
+        LimitOption::XlsxXmlAttributes => Some(
+            "pass a larger xlsx_xml_attribute_limit to File.save or File.save_as if the output size is acceptable"
+                .into(),
+        ),
+        _ => None,
+    }
+}
+
 impl Failure {
     /// A failure with `code` and `message` and no suggestion.
     pub(crate) fn new(code: Code, message: impl Into<Cow<'static, str>>) -> Self {
@@ -163,9 +185,13 @@ impl Failure {
                 error.suggestion().map(|text| text.to_owned().into())
             },
             // A conversion bound is a keyword of `File.convert_to` and
-            // `File.export`. Every other limit is raised by a Rust option
-            // `litchi_py` does not take, so its default stands.
-            (Code::LimitExceeded, Some(Remedy::RaiseLimit)) => conversion_limit(error.leaf()),
+            // `File.export`, and the bounds `limit_keyword` names are
+            // keywords of the opener or of `File.save`. Every other limit
+            // is raised by a Rust option `litchi_py` does not take, so its
+            // default stands.
+            (Code::LimitExceeded, Some(Remedy::RaiseLimit)) => {
+                limit_keyword(error).or_else(|| conversion_limit(error.leaf()))
+            },
             (Code::LimitExceeded, _) => None,
             _ => error.suggestion().map(|text| text.to_owned().into()),
         };

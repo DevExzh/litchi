@@ -1415,6 +1415,15 @@ class SaveTests(WriteAssertions):
                 self.assertIs(caught.exception.code, E.InvalidArgument)
                 self.assertIn("xlsx_xml_attribute_limit", caught.exception.message)
 
+    def test_xlsx_xml_attribute_limit_error_names_the_save_keyword(self) -> None:
+        file = L.create(F.Xlsx).set("/Sheet1/A1", {"value": 1})
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "limited.xlsx")
+            with self.assertRaises(L.LitchiError) as caught:
+                file.save_as(path, xlsx_xml_attribute_limit=1)
+            self.assertIs(caught.exception.code, E.LimitExceeded)
+            self.assertIn("xlsx_xml_attribute_limit", caught.exception.suggestion or "")
+
     def test_save_as_and_save_round_trip_every_format(self) -> None:
         builders: Dict[str, Callable[[], File]] = {
             "docx": lambda: docx_with("saved"),

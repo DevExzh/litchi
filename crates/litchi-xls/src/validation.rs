@@ -68,10 +68,6 @@ const WORKSHEET_BOF_TYPE: u16 = 0x0010;
 const CHART_BOF_TYPE: u16 = 0x0020;
 const MACRO_SHEET_BOF_TYPE: u16 = 0x0040;
 const VB_MODULE_BOF_TYPE: u16 = 0x0100;
-const MAX_EXTERNAL_BOOKS: usize = 1024;
-const MAX_EXTERNAL_SHEETS: usize = 256;
-const MAX_CACHED_CELLS: usize = 65_536;
-const MAX_DDE_OLE_VALUES: usize = 65_536;
 const MAX_RETAINED_ISSUES: usize = 12;
 
 /// Finite input, BIFF, directory, semantic, and report bounds for one XLS
@@ -85,6 +81,7 @@ pub struct Limits {
     max_external_records: usize,
     max_directory_entries: usize,
     max_directory_bytes: u64,
+    external_links: crate::ExternalLinkLimits,
     report: ValidationLimits,
 }
 
@@ -108,6 +105,7 @@ impl Limits {
             max_external_records,
             max_directory_entries,
             max_directory_bytes: SharedOleFileLimits::DEFAULT_MAX_DIRECTORY_BYTES,
+            external_links: crate::ExternalLinkLimits::new(),
             report,
         }
     }
@@ -169,6 +167,23 @@ impl Limits {
         Ok(self)
     }
 
+    /// Bounds on the external-link records whose ownership is checked: the
+    /// supporting books, the sheets of one external workbook, the cached
+    /// cells and the values of one DDE or OLE matrix. Records past them leave
+    /// the external-link check incomplete.
+    #[must_use]
+    pub const fn external_link_limits(self) -> crate::ExternalLinkLimits {
+        self.external_links
+    }
+
+    /// Selects the external-link bounds, as [`crate::OpenOptions::external_link_limits`]
+    /// does for a reader.
+    #[must_use]
+    pub const fn with_external_link_limits(mut self, limits: crate::ExternalLinkLimits) -> Self {
+        self.external_links = limits;
+        self
+    }
+
     /// Bounds for the retained format-neutral report.
     #[must_use]
     pub const fn report(self) -> ValidationLimits {
@@ -186,6 +201,7 @@ impl Default for Limits {
             max_external_records: 65_536,
             max_directory_entries: 100_000,
             max_directory_bytes: SharedOleFileLimits::DEFAULT_MAX_DIRECTORY_BYTES,
+            external_links: crate::ExternalLinkLimits::new(),
             report: ValidationLimits::default(),
         }
     }
@@ -1188,8 +1204,9 @@ enum ContinuationState {
 
 #[derive(Debug)]
 struct ExternalPresenceState {
-    books: [ExternalBookKind; MAX_EXTERNAL_BOOKS],
+    books: Vec<ExternalBookKind>,
     book_count: usize,
+    limits: crate::ExternalLinkLimits,
     block: ExternalBlockState,
     extern_sheet_seen: bool,
     continuation: ContinuationState,
@@ -1204,9 +1221,16 @@ struct ExternalPresenceState {
 
 impl Default for ExternalPresenceState {
     fn default() -> Self {
+        Self::new(crate::ExternalLinkLimits::new())
+    }
+}
+
+impl ExternalPresenceState {
+    fn new(limits: crate::ExternalLinkLimits) -> Self {
         Self {
-            books: [ExternalBookKind::SelfReference; MAX_EXTERNAL_BOOKS],
+            books: Vec::new(),
             book_count: 0,
+            limits,
             block: ExternalBlockState::Before,
             extern_sheet_seen: false,
             continuation: ContinuationState::Idle,
@@ -1272,7 +1296,7 @@ impl ExternalPresenceState {
         }
 
         match record_type {
-            SUP_BOOK_RECORD_TYPE => Ok(self.feed_sup_book(data)),
+            SUP_BOOK_RECORD_TYPE => self.feed_sup_book(data),
             EXTERN_NAME_RECORD_TYPE => Ok(self.feed_extern_name(data)),
             XCT_RECORD_TYPE => self.feed_xct(data),
             CRN_RECORD_TYPE => self.feed_crn(data),
@@ -1282,15 +1306,18 @@ impl ExternalPresenceState {
         }
     }
 
-    fn feed_sup_book(&mut self, data: &[u8]) -> bool {
-        if self.extern_sheet_seen || self.book_count >= MAX_EXTERNAL_BOOKS {
-            return false;
+    fn feed_sup_book(&mut self, data: &[u8]) -> Result<bool, Error> {
+        if self.extern_sheet_seen || self.book_count >= self.limits.max_supporting_books() {
+            return Ok(false);
         }
-        let Some(kind) = parse_external_book(data) else {
-            return false;
+        let Some(kind) = parse_external_book(data, self.limits.max_external_sheets()) else {
+            return Ok(false);
         };
         let index = self.book_count;
-        self.books[index] = kind;
+        self.books
+            .try_reserve(1)
+            .map_err(|_error| Error::Allocation("external-link supporting books"))?;
+        self.books.push(kind);
         self.book_count += 1;
         self.block = ExternalBlockState::Open {
             current_book: index,
@@ -1302,7 +1329,7 @@ impl ExternalPresenceState {
                 | ExternalBookKind::AddIn
                 | ExternalBookKind::DdeOrOle
         );
-        true
+        Ok(true)
     }
 
     fn feed_extern_name(&mut self, data: &[u8]) -> bool {
@@ -1316,7 +1343,11 @@ impl ExternalPresenceState {
         if !names_allowed || book_index >= self.book_count {
             return false;
         }
-        let Some(next_pending) = parse_external_name_presence(data, self.books[book_index]) else {
+        let Some(next_pending) = parse_external_name_presence(
+            data,
+            self.books[book_index],
+            self.limits.max_dde_ole_values(),
+        ) else {
             return false;
         };
         self.continuation = if next_pending == 0 {
@@ -1356,7 +1387,7 @@ impl ExternalPresenceState {
             return Ok(false);
         }
         let owner = (book_index, sheet_index);
-        if self.seen_xct.len() >= MAX_CACHED_CELLS || self.seen_xct.contains(&owner) {
+        if self.seen_xct.len() >= self.limits.max_cached_cells() || self.seen_xct.contains(&owner) {
             return Ok(false);
         }
         try_hash_set_reserve(&mut self.seen_xct, 1, "external-link XCT ownership")?;
@@ -1398,7 +1429,7 @@ impl ExternalPresenceState {
         let Some(next_cached_cells) = self.cached_cells.checked_add(count) else {
             return Ok(false);
         };
-        if next_cached_cells > MAX_CACHED_CELLS {
+        if next_cached_cells > self.limits.max_cached_cells() {
             return Ok(false);
         }
         let row = u16::from_le_bytes([data[2], data[3]]);
@@ -1601,7 +1632,7 @@ fn unicode_equals_ascii(data: &[u8], offset: usize, text: &[u8]) -> bool {
     data.get(offset + 2..end) == Some(text)
 }
 
-fn parse_external_book(data: &[u8]) -> Option<ExternalBookKind> {
+fn parse_external_book(data: &[u8], max_sheets: usize) -> Option<ExternalBookKind> {
     if !(4..=MAX_RECORD_BYTES).contains(&data.len()) {
         return None;
     }
@@ -1624,7 +1655,7 @@ fn parse_external_book(data: &[u8]) -> Option<ExternalBookKind> {
     if sheet_count == 0 {
         return (offset == data.len()).then_some(ExternalBookKind::DdeOrOle);
     }
-    if sheet_count > MAX_EXTERNAL_SHEETS {
+    if sheet_count > max_sheets {
         return None;
     }
     let mut all_sheet_placeholders = true;
@@ -1660,7 +1691,11 @@ fn parse_external_book(data: &[u8]) -> Option<ExternalBookKind> {
     }
 }
 
-fn parse_external_name_presence(data: &[u8], book: ExternalBookKind) -> Option<usize> {
+fn parse_external_name_presence(
+    data: &[u8],
+    book: ExternalBookKind,
+    max_dde_ole_values: usize,
+) -> Option<usize> {
     if !(8..=MAX_RECORD_BYTES).contains(&data.len()) {
         return None;
     }
@@ -1724,7 +1759,7 @@ fn parse_external_name_presence(data: &[u8], book: ExternalBookKind) -> Option<u
             let last_column = *data.get(offset)?;
             let last_row = usize::from(read_u16(data, offset.checked_add(1)?)?);
             let expected = (usize::from(last_column) + 1).checked_mul(last_row + 1)?;
-            if expected > MAX_DDE_OLE_VALUES {
+            if expected > max_dde_ole_values {
                 return None;
             }
             let values_start = offset.checked_add(3)?;
@@ -2045,7 +2080,7 @@ fn analyze_workbook(
     )?;
     let mut targets = HashMap::<u64, usize>::new();
     let mut protection_collector = WorkbookProtectionState::default();
-    let mut external_collector = ExternalPresenceState::default();
+    let mut external_collector = ExternalPresenceState::new(limits.external_links);
     let mut protection_seen = false;
     let mut protection_feed_failed = false;
     let mut external_feed_failed = false;

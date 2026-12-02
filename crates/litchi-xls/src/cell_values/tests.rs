@@ -495,7 +495,9 @@ fn edits_only_one_number_field_and_round_trips_patch() {
 fn retained_limits_survive_noop_changed_and_inverse_publication() {
     let bytes = package();
     let (limits, cfb_limits) = retained_edit_limits(&bytes);
-    let source = Snapshot::from_bytes_with_cfb(bytes, limits, cfb_limits).unwrap();
+    let source =
+        Snapshot::from_bytes_with_cfb(bytes, limits, cfb_limits, crate::ExternalLinkLimits::new())
+            .unwrap();
 
     let noop = source.edit().commit().unwrap();
     assert!(Arc::ptr_eq(
@@ -545,7 +547,9 @@ fn retained_patch_bytes_charge_artifacts_and_semantic_data() {
 fn retained_limits_survive_source_backed_and_plan_publication() {
     let bytes = package();
     let (limits, cfb_limits) = retained_edit_limits(&bytes);
-    let source = Snapshot::from_bytes_with_cfb(bytes, limits, cfb_limits).unwrap();
+    let source =
+        Snapshot::from_bytes_with_cfb(bytes, limits, cfb_limits, crate::ExternalLinkLimits::new())
+            .unwrap();
     let reference = Reference::new(3, 2).unwrap();
 
     let mut edit = source.edit();
@@ -569,7 +573,9 @@ fn retained_limits_survive_source_backed_and_plan_publication() {
 fn retained_stream_limit_rejects_a_growing_candidate() {
     let bytes = package();
     let (limits, cfb_limits) = retained_edit_limits(&bytes);
-    let source = Snapshot::from_bytes_with_cfb(bytes, limits, cfb_limits).unwrap();
+    let source =
+        Snapshot::from_bytes_with_cfb(bytes, limits, cfb_limits, crate::ExternalLinkLimits::new())
+            .unwrap();
     let before = source.bytes().to_vec();
 
     let mut edit = source.edit();
@@ -589,7 +595,9 @@ fn broad_patch_cannot_widen_a_narrow_same_bytes_destination() {
     let bytes = package();
     let broad = Snapshot::from_bytes(bytes.clone(), Limits::default()).unwrap();
     let (limits, cfb_limits) = retained_edit_limits(&bytes);
-    let narrow = Snapshot::from_bytes_with_cfb(bytes, limits, cfb_limits).unwrap();
+    let narrow =
+        Snapshot::from_bytes_with_cfb(bytes, limits, cfb_limits, crate::ExternalLinkLimits::new())
+            .unwrap();
     let before = narrow.bytes().to_vec();
 
     let mut edit = broad.edit();
@@ -2548,7 +2556,9 @@ fn joins_refuse_equal_bytes_with_different_retained_limits_in_both_orders() {
     let bytes = package();
     let broad = Snapshot::from_bytes(bytes.clone(), Limits::default()).unwrap();
     let (limits, cfb_limits) = retained_edit_limits(&bytes);
-    let narrow = Snapshot::from_bytes_with_cfb(bytes, limits, cfb_limits).unwrap();
+    let narrow =
+        Snapshot::from_bytes_with_cfb(bytes, limits, cfb_limits, crate::ExternalLinkLimits::new())
+            .unwrap();
     let reference = Reference::new(3, 2).unwrap();
 
     let mut left = broad.edit();
@@ -3420,9 +3430,13 @@ fn shared_ole_file_editor_matches_an_owned_byte_open() {
         SharedOleFileLimits::default(),
     )
     .unwrap();
-    let adopted =
-        Snapshot::from_shared_ole_file(&shared, Limits::default(), OleFileLimits::default())
-            .unwrap();
+    let adopted = Snapshot::from_shared_ole_file(
+        &shared,
+        Limits::default(),
+        OleFileLimits::default(),
+        crate::ExternalLinkLimits::new(),
+    )
+    .unwrap();
     assert_eq!(adopted.bytes(), owned.bytes());
     assert_eq!(adopted.worksheet_count(), owned.worksheet_count());
     assert_eq!(adopted.workbook_stream(), owned.workbook_stream());
@@ -3430,7 +3444,7 @@ fn shared_ole_file_editor_matches_an_owned_byte_open() {
     let length = u64::try_from(bytes.len()).unwrap();
     let tight = OleFileLimits::new(length - 1).unwrap();
     assert!(matches!(
-        Snapshot::from_shared_ole_file(&shared, Limits::default(), tight),
+        Snapshot::from_shared_ole_file(&shared, Limits::default(), tight, crate::ExternalLinkLimits::new()),
         Err(Error::Cfb(litchi_cfb::OleError::LimitExceeded { observed, .. })) if observed == length
     ));
 }

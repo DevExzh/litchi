@@ -66,6 +66,8 @@ struct Inner {
     workbook_path: Vec<String>,
     workbook_stream: Arc<[u8]>,
     sheets: Vec<SheetEntry>,
+    /// The external-link bounds every re-read of this workbook applies.
+    external_link_limits: crate::ExternalLinkLimits,
 }
 
 /// Immutable, cheaply cloned source-backed XLS visibility snapshot.
@@ -82,17 +84,29 @@ impl Snapshot {
     /// Returns a typed CFB, BIFF, protection, duplicate-owner, allocation, or
     /// complete-workbook validation error before publishing a snapshot.
     pub fn from_bytes(bytes: Vec<u8>) -> Result<Self> {
+        Self::from_bytes_with_external_link_limits(bytes, crate::ExternalLinkLimits::new())
+    }
+
+    /// Opens a package under the external-link bounds it was admitted
+    /// under.
+    pub(crate) fn from_bytes_with_external_link_limits(
+        bytes: Vec<u8>,
+        external_link_limits: crate::ExternalLinkLimits,
+    ) -> Result<Self> {
         let package = ObjectPackage::open_with_options(
             bytes,
             OpenOptions::new()
                 .targets(Targets::default())
                 .limits(Limits::default()),
         )?;
-        Self::open_package(package)
+        Self::open_package(package, external_link_limits)
     }
 
     /// Opens a captured, already-published package.
-    fn open_package(package: ObjectPackage) -> Result<Self> {
+    fn open_package(
+        package: ObjectPackage,
+        external_link_limits: crate::ExternalLinkLimits,
+    ) -> Result<Self> {
         let workbook_path = select_workbook_path(&package)?;
         let workbook_stream = package
             .stream_shared(&workbook_path)
@@ -103,7 +117,12 @@ impl Snapshot {
         // The complete reader's validation-only mode: every record is
         // validated as `Reader::new` validates it; no cell is decoded, and
         // no cell is read here.
-        let workbook = Reader::validation_only(Cursor::new(bytes.as_slice()), KeptCells::none())?;
+        let workbook = Reader::validation_only_with_limits(
+            Cursor::new(bytes.as_slice()),
+            KeptCells::none(),
+            litchi_cfb::OleFileLimits::default(),
+            external_link_limits,
+        )?;
         require_unprotected(&workbook)?;
         require_public_readback(&workbook, &sheets)?;
         Ok(Self {
@@ -112,6 +131,7 @@ impl Snapshot {
                 workbook_path,
                 workbook_stream,
                 sheets,
+                external_link_limits,
             }),
         })
     }
@@ -311,7 +331,10 @@ impl Edit {
                 Error::InvalidData("worksheet visibility edit lost its source package".into())
             })?;
             let (_, bytes) = crate::scoped::capture(&package)?;
-            self.source = Some(Snapshot::from_bytes(bytes)?);
+            self.source = Some(Snapshot::from_bytes_with_external_link_limits(
+                bytes,
+                package.external_link_limits(),
+            )?);
         }
         self.source.as_ref().ok_or_else(|| {
             Error::InvalidData("worksheet visibility edit source was not retained".into())
@@ -457,7 +480,10 @@ impl Edit {
         )?;
         let mut editor = package.edit()?;
         editor.put_stream_shared(&source.inner.workbook_path, Arc::from(workbook))?;
-        let snapshot = Snapshot::open_package(editor.commit()?.into_package())?;
+        let snapshot = Snapshot::open_package(
+            editor.commit()?.into_package(),
+            source.inner.external_link_limits,
+        )?;
         for change in &self.changes {
             if snapshot
                 .inner
@@ -684,7 +710,7 @@ impl crate::Package {
     /// Returns an error when the package is not a supported BIFF8 workbook.
     pub fn sheet_visibility(&self) -> Result<Snapshot> {
         let (_, bytes) = crate::scoped::capture(self)?;
-        Snapshot::from_bytes(bytes)
+        Snapshot::from_bytes_with_external_link_limits(bytes, self.external_link_limits())
     }
 
     /// Start a worksheet-visibility edit of this package.
@@ -719,7 +745,8 @@ impl crate::Package {
     pub fn apply_sheet_visibility(&self, patch: &Patch) -> Result<Commit> {
         self.refuse_read_only("apply a sheet-visibility patch")?;
         let before = crate::scoped::replay_source(self, patch.before(), "edit sheet visibility")?;
-        let source = Snapshot::from_bytes(before)?;
+        let source =
+            Snapshot::from_bytes_with_external_link_limits(before, self.external_link_limits())?;
         let target = patch.apply(&source)?;
         let package = crate::scoped::publish(Some(self.clone()), patch.before(), target.bytes())?;
         let diagnostics = Diagnostics {
@@ -1038,7 +1065,10 @@ impl Patch {
         if self.is_noop() {
             return Ok(source.clone());
         }
-        let target = Snapshot::from_bytes(self.after.to_vec())?;
+        let target = Snapshot::from_bytes_with_external_link_limits(
+            self.after.to_vec(),
+            source.inner.external_link_limits,
+        )?;
         certify_workbook_transition(source, &target)?;
         Ok(target)
     }
@@ -1529,7 +1559,12 @@ fn verify_source_backed_candidate(
     source: &Snapshot,
     changes: &[&Change],
 ) -> Result<()> {
-    let workbook = Reader::validation_only(PositionalReader::new(candidate), KeptCells::none())?;
+    let workbook = Reader::validation_only_with_limits(
+        PositionalReader::new(candidate),
+        KeptCells::none(),
+        litchi_cfb::OleFileLimits::default(),
+        source.inner.external_link_limits,
+    )?;
     require_unprotected(&workbook)?;
 
     let mut sheets = Vec::new();

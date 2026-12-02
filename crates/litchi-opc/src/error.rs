@@ -360,6 +360,26 @@ impl std::fmt::Display for SpliceResource {
     }
 }
 
+impl OpcError {
+    /// Whether this is an XML publication refused because a part's XML
+    /// attributes exceed the aggregate attribute bound of the authored-output
+    /// audit (250,000 by default; an XLSX save raises it with its XML
+    /// attribute limit).
+    #[must_use]
+    pub const fn is_xml_attribute_limit(&self) -> bool {
+        matches!(
+            self,
+            Self::XmlPublication {
+                source: xml_minifier::audit::Error::Limit {
+                    resource: xml_minifier::audit::Resource::Attributes,
+                    ..
+                },
+                ..
+            }
+        )
+    }
+}
+
 impl From<soapberry_zip::Error> for OpcError {
     fn from(err: soapberry_zip::Error) -> Self {
         match err.into_kind() {

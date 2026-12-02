@@ -680,6 +680,9 @@ struct Inner {
     source_version: SourceVersion,
     limits: Limits,
     cfb_limits: OleFileLimits,
+    /// The external-link bounds the package was admitted under; every
+    /// re-read of an edit candidate applies them.
+    external_link_limits: crate::ExternalLinkLimits,
     workbook_path: Vec<String>,
     workbook_stream: Arc<[u8]>,
     shared_strings: Arc<Vec<String>>,
@@ -754,7 +757,7 @@ impl Snapshot {
                 .limits(limits)
                 .cfb_limits(OleFileLimits::default()),
         )?;
-        Self::open_package(package, None)
+        Self::open_package(package, None, crate::ExternalLinkLimits::new())
     }
 
     /// Opens an unencrypted XLS package under explicit object and CFB
@@ -763,6 +766,7 @@ impl Snapshot {
         bytes: Vec<u8>,
         limits: Limits,
         cfb_limits: OleFileLimits,
+        external_link_limits: crate::ExternalLinkLimits,
     ) -> Result<Self> {
         let package = ObjectPackage::open_with_options(
             bytes,
@@ -771,7 +775,7 @@ impl Snapshot {
                 .limits(limits)
                 .cfb_limits(cfb_limits),
         )?;
-        Self::open_package(package, None)
+        Self::open_package(package, None, external_link_limits)
     }
 
     /// Opens the editable snapshot over a positional CFB owner that is
@@ -794,9 +798,10 @@ impl Snapshot {
         cfb: &litchi_cfb::SharedOleFile,
         limits: Limits,
         cfb_limits: OleFileLimits,
+        external_link_limits: crate::ExternalLinkLimits,
     ) -> Result<Self> {
         let bytes = Self::copy_shared_source(cfb, cfb_limits)?;
-        Self::from_bytes_with_cfb(bytes, limits, cfb_limits)
+        Self::from_bytes_with_cfb(bytes, limits, cfb_limits, external_link_limits)
     }
 
     /// Opens a source-backed signed image through the read-only probe while
@@ -805,6 +810,7 @@ impl Snapshot {
         cfb: &litchi_cfb::SharedOleFile,
         limits: Limits,
         cfb_limits: OleFileLimits,
+        external_link_limits: crate::ExternalLinkLimits,
     ) -> Result<Self> {
         let bytes = Self::copy_shared_source(cfb, cfb_limits)?;
         let probe = Probe::open_with_options(
@@ -812,7 +818,7 @@ impl Snapshot {
             OpenOptions::new().limits(limits).cfb_limits(cfb_limits),
         )
         .map_err(Error::Object)?;
-        Self::from_probe(probe)
+        Self::from_probe(probe, external_link_limits)
     }
 
     fn copy_shared_source(
@@ -862,8 +868,11 @@ impl Snapshot {
     /// Build a private signed read snapshot from a bounded, read-only probe.
     /// The returned owner retains the original CFB bytes and signature state;
     /// changed publication is still refused by [`Edit::commit`].
-    pub(crate) fn from_probe(probe: Probe) -> Result<Self> {
-        Self::open_probe(probe)
+    pub(crate) fn from_probe(
+        probe: Probe,
+        external_link_limits: crate::ExternalLinkLimits,
+    ) -> Result<Self> {
+        Self::open_probe(probe, external_link_limits)
     }
 
     /// Opens a captured package, optionally verifying a source-backed numeric
@@ -879,6 +888,7 @@ impl Snapshot {
     fn open_package(
         package: ObjectPackage,
         verification: Option<NumericTargetVerification<'_>>,
+        external_link_limits: crate::ExternalLinkLimits,
     ) -> Result<Self> {
         let limits = package.limits_value();
         let cfb_limits = package.cfb_limits_value();
@@ -905,6 +915,7 @@ impl Snapshot {
             workbook_stream,
             limits,
             cfb_limits,
+            external_link_limits,
             false,
             verification,
         )
@@ -913,7 +924,7 @@ impl Snapshot {
     /// Opens a signed source captured by the read-only OLE probe.  The probe
     /// retains the original signature streams, while this owner indexes only
     /// the Workbook stream needed for semantic no-op comparison.
-    fn open_probe(probe: Probe) -> Result<Self> {
+    fn open_probe(probe: Probe, external_link_limits: crate::ExternalLinkLimits) -> Result<Self> {
         let workbook_path = [vec!["Workbook".to_string()], vec!["Book".to_string()]]
             .into_iter()
             .find(|path| probe.stream(path).is_some())
@@ -931,6 +942,7 @@ impl Snapshot {
             workbook_stream,
             limits,
             cfb_limits,
+            external_link_limits,
             probe.is_signed(),
             None,
         )
@@ -942,6 +954,7 @@ impl Snapshot {
         workbook_stream: Arc<[u8]>,
         limits: Limits,
         cfb_limits: OleFileLimits,
+        external_link_limits: crate::ExternalLinkLimits,
         signed: bool,
         verification: Option<NumericTargetVerification<'_>>,
     ) -> Result<Self> {
@@ -960,10 +973,11 @@ impl Snapshot {
             Some(verification) => verification.kept_cells()?,
             None => KeptCells::none(),
         };
-        let workbook = Reader::validation_only_with_cfb_limits(
+        let workbook = Reader::validation_only_with_limits(
             Cursor::new(source.as_ref()),
             kept,
             cfb_limits,
+            external_link_limits,
         )?;
         let source_policy = SourcePolicyFacts::from_workbook(&workbook, &sheets)?;
         let shared_strings = workbook.shared_strings_shared();
@@ -987,6 +1001,7 @@ impl Snapshot {
                 source_version,
                 limits,
                 cfb_limits,
+                external_link_limits,
                 workbook_path,
                 workbook_stream,
                 shared_strings,
@@ -1018,10 +1033,11 @@ impl Snapshot {
         // Only the private offset inventory is carried forward after proving
         // that every other Workbook-stream byte is unchanged. Its
         // validation-only mode decodes just the cells the readback reads.
-        let workbook = Reader::validation_only_with_cfb_limits(
+        let workbook = Reader::validation_only_with_limits(
             Cursor::new(source.as_slice()),
             numeric_readback_cells(source_snapshot, changes)?,
             source_snapshot.inner.cfb_limits,
+            source_snapshot.inner.external_link_limits,
         )?;
         let source_policy = SourcePolicyFacts::from_workbook(&workbook, &sheets)?;
         verify_public_numeric_readback(&workbook, source_snapshot, changes)?;
@@ -1032,6 +1048,7 @@ impl Snapshot {
                 source_version: fresh_snapshot_source_version(),
                 limits: package.limits_value(),
                 cfb_limits: package.cfb_limits_value(),
+                external_link_limits: source_snapshot.inner.external_link_limits,
                 workbook_path: source_snapshot.inner.workbook_path.clone(),
                 workbook_stream,
                 shared_strings: Arc::clone(&source_snapshot.inner.shared_strings),
@@ -1070,6 +1087,7 @@ impl Snapshot {
                 source_version,
                 limits: inner.limits,
                 cfb_limits: inner.cfb_limits,
+                external_link_limits: inner.external_link_limits,
                 workbook_path: inner.workbook_path.clone(),
                 workbook_stream: Arc::clone(&inner.workbook_stream),
                 shared_strings: Arc::clone(&inner.shared_strings),
@@ -1152,9 +1170,14 @@ impl Snapshot {
                 OpenOptions::new().limits(limits).cfb_limits(cfb_limits),
             )
             .map_err(Error::Object)?;
-            return Self::from_probe(probe);
+            return Self::from_probe(probe, self.inner.external_link_limits);
         }
-        Self::from_slice_with_limits_and_cfb(&self.inner.bytes, limits, cfb_limits)
+        Self::from_slice_with_limits_and_cfb(
+            &self.inner.bytes,
+            limits,
+            cfb_limits,
+            self.inner.external_link_limits,
+        )
     }
 
     /// Copy an immutable image only after the selected physical input bound.
@@ -1162,6 +1185,7 @@ impl Snapshot {
         bytes: &[u8],
         limits: Limits,
         cfb_limits: OleFileLimits,
+        external_link_limits: crate::ExternalLinkLimits,
     ) -> Result<Self> {
         let observed = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         if observed > cfb_limits.max_input_bytes() {
@@ -1176,7 +1200,7 @@ impl Snapshot {
             .try_reserve_exact(bytes.len())
             .map_err(|_| Error::Allocation("XLS primary edit source"))?;
         owned.extend_from_slice(bytes);
-        Self::from_bytes_with_cfb(owned, limits, cfb_limits)
+        Self::from_bytes_with_cfb(owned, limits, cfb_limits, external_link_limits)
     }
 
     /// Intersect selected profiles without reparsing the immutable image.
@@ -4940,7 +4964,7 @@ impl Edit {
         {
             Snapshot::from_fixed_numeric_package_editor(package, &self.source, &self.changes)?
         } else {
-            Snapshot::open_package(package, None)?
+            Snapshot::open_package(package, None, self.source.inner.external_link_limits)?
         };
         verify_readback(&snapshot, &self.changes)?;
         verify_structural_readback(
@@ -5040,7 +5064,11 @@ fn commit_tab_change(source: Snapshot, change: tabs::TabChange) -> Result<Commit
     )?;
     let mut editor = package.edit()?;
     editor.put_stream_shared(&source.inner.workbook_path, workbook)?;
-    let snapshot = Snapshot::open_package(editor.commit()?.into_package(), None)?;
+    let snapshot = Snapshot::open_package(
+        editor.commit()?.into_package(),
+        None,
+        source.inner.external_link_limits,
+    )?;
     let observed = tabs::catalog(&snapshot.inner.workbook_stream)?;
     if observed.len() != target_names.len()
         || observed
@@ -8140,6 +8168,7 @@ impl Patch {
             &self.after,
             source.inner.limits,
             source.inner.cfb_limits,
+            source.inner.external_link_limits,
         )
     }
 
@@ -8337,10 +8366,11 @@ fn verify_source_backed_numeric_plan_target(
     source: &Snapshot,
     changes: &[Change],
 ) -> Result<SourceVersion> {
-    let workbook = Reader::validation_only_with_cfb_limits(
+    let workbook = Reader::validation_only_with_limits(
         ComposedPositionalReader::new(candidate.clone()),
         numeric_readback_cells(source, changes)?,
         source.inner.cfb_limits,
+        source.inner.external_link_limits,
     )?;
     require_public_worksheet_coverage(&workbook, &source.inner.sheets)?;
     require_unprotected_workbook(&workbook)?;
@@ -8464,6 +8494,7 @@ fn commit_source_backed_numeric(transaction: Edit) -> Result<SourceBackedCommit>
                 source: &source,
                 changes: &changes,
             }),
+            source.inner.external_link_limits,
         )?;
         target.retag_source_version(target_version)
     };

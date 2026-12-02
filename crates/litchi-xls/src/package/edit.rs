@@ -1235,7 +1235,12 @@ pub(crate) fn package_from_replacement_bytes(source: &Package, bytes: Vec<u8>) -
 }
 
 fn package_from_snapshot(source: &Package, snapshot: cell_values::Snapshot) -> Result<Package> {
-    if let super::RetainedPolicy::Source { limits, leniency } = source.inner.policy {
+    if let super::RetainedPolicy::Source {
+        limits,
+        leniency,
+        external_link_limits,
+    } = source.inner.policy
+    {
         let selected = snapshot.cfb_limits();
         let cfb_limits = litchi_cfb::SharedOleFileLimits::new(selected.max_input_bytes())
             .and_then(|limits| limits.with_max_directory_bytes(selected.max_directory_bytes()))
@@ -1255,7 +1260,8 @@ fn package_from_snapshot(source: &Package, snapshot: cell_values::Snapshot) -> R
             cfb,
             crate::SourceBackedOptions::default()
                 .limits(limits)
-                .leniency(leniency),
+                .leniency(leniency)
+                .external_link_limits(external_link_limits),
         )
         .map_err(PackageError::Source)?;
         let mut package = Package::from_source(workbook)?;
@@ -1279,7 +1285,8 @@ fn package_from_snapshot(source: &Package, snapshot: cell_values::Snapshot) -> R
     )?;
     let options = OpenOptions::default()
         .leniency(source.leniency())
-        .compatibility_profile(source.compatibility_profile().unwrap_or_default());
+        .compatibility_profile(source.compatibility_profile().unwrap_or_default())
+        .external_link_limits(source.external_link_limits());
     let reader = crate::raw::Reader::from_admitted_ole_file(ole, options)?;
     let encryption = reader.encryption();
     Ok(Package {
@@ -1400,6 +1407,7 @@ mod tests {
         let deferred = original.committed_deferred(plan).unwrap();
         let limits = deferred.retained_limits();
         let leniency = deferred.retained_leniency();
+        let external_link_limits = deferred.retained_external_link_limits();
         let package = Package {
             inner: Arc::new(super::super::PackageInner {
                 state: PackageState::Source {
@@ -1408,7 +1416,11 @@ mod tests {
                     encryption: None,
                     materialized: OnceLock::new(),
                 },
-                policy: super::super::RetainedPolicy::Source { limits, leniency },
+                policy: super::super::RetainedPolicy::Source {
+                    limits,
+                    leniency,
+                    external_link_limits,
+                },
                 signed: false,
                 metadata: OnceLock::new(),
                 unreadable_property_set: None,

@@ -2238,3 +2238,114 @@ fn dump_and_raw_layer_verbs() {
     // PPT has no dump plan: unsupported_capability.
     expect(5, ["dump", arg(&fixture("ole/ppt/SampleShow.ppt"))]);
 }
+
+#[test]
+fn limit_options_raise_the_xls_and_xlsx_bounds() {
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    // The XML attribute bound of an XLSX save is a global option; a bound
+    // below what the workbook needs refuses the save and names it.
+    let path = scratch(dir.path(), "limited.xlsx", None);
+    let file = arg(&path);
+    let run = litchi([
+        "--xml-attribute-limit",
+        "1",
+        "set",
+        file,
+        "/Sheet1/A1",
+        "--prop",
+        "value=edited",
+    ]);
+    assert_ne!(run.status, 0, "{}", run.stderr);
+    assert!(
+        run.stderr
+            .contains("suggestion: raise --xml-attribute-limit if the output size is acceptable\n"),
+        "{}",
+        run.stderr
+    );
+    expect(
+        0,
+        [
+            "--xml-attribute-limit",
+            "300000",
+            "set",
+            file,
+            "/Sheet1/A1",
+            "--prop",
+            "value=edited",
+        ],
+    );
+    assert_eq!(text_of(&path, "/Sheet1/A1"), "edited");
+
+    let run = expect(
+        4,
+        [
+            "--xml-attribute-limit",
+            "0",
+            "set",
+            file,
+            "/Sheet1/A1",
+            "--prop",
+            "value=x",
+        ],
+    );
+    assert!(
+        run.stderr
+            .contains("--xml-attribute-limit must be between 1 and 1000000"),
+        "{}",
+        run.stderr
+    );
+
+    // A path-opened workbook reads its external links when a read first
+    // needs them, such as an edit or a conversion; the error then names the
+    // option.
+    let linked = dir.path().join("linked.xls");
+    std::fs::copy(fixture("govdocs1/xls/728515.xls"), &linked).expect("copy fixture");
+    let converted = dir.path().join("linked.xlsx");
+    for args in [
+        vec!["set", arg(&linked), "/sheet[1]/A1", "--prop", "value=x"],
+        vec!["convert", arg(&linked), arg(&converted)],
+    ] {
+        let run = litchi(&args);
+        assert_ne!(run.status, 0, "{args:?}: {}", run.stdout);
+        assert!(
+            run.stderr
+                .contains("suggestion: raise --xls-max-external-sheets if the input is trusted\n"),
+            "{args:?}: {}",
+            run.stderr
+        );
+        let mut raised = vec!["--xls-max-external-sheets", "342"];
+        raised.extend(args);
+        expect(0, raised);
+    }
+
+    // The XLS external-link bounds are checked when the run starts.
+    let run = expect(
+        4,
+        [
+            "--xls-max-external-sheets",
+            "0",
+            "get",
+            arg(&fixture("govdocs1/xls/728515.xls")),
+            "/",
+        ],
+    );
+    assert!(
+        run.stderr
+            .contains("--xls-max-external-sheets must be between 1 and 65535"),
+        "{}",
+        run.stderr
+    );
+    expect(
+        0,
+        [
+            "--xls-max-external-sheets",
+            "342",
+            "--xls-max-cached-cells",
+            "1048576",
+            "get",
+            arg(&fixture("govdocs1/xls/728515.xls")),
+            "/",
+        ],
+    );
+}

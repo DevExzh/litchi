@@ -18,8 +18,8 @@ use crate::{
 use litchi_cfb::{OleError, OleFile, SharedOleFile, SharedOleFileLimits};
 use litchi_core::sheet::{Cell as CellTrait, CellValue, Worksheet as WorksheetTrait};
 use litchi_core::{
-    Durability, Metadata, ReadAt, SequentialTextWriter, TextObjectKind, TextOutputError,
-    TextOutputLimit, TextOutputLimitKind, TextOutputOptions, TextOutputReport,
+    Durability, Metadata, ReadAt, SequentialTextWriter, SheetTextLayout, TextObjectKind,
+    TextOutputError, TextOutputLimit, TextOutputLimitKind, TextOutputOptions, TextOutputReport,
 };
 use litchi_ole_common::property_set::{PropertySetReader, SharedPropertySetReader};
 use std::fmt;
@@ -241,10 +241,12 @@ enum RetainedPolicy {
         source_limits: SourceLimits,
         leniency: Leniency,
         compatibility_profile: CompatibilityProfile,
+        external_link_limits: crate::ExternalLinkLimits,
     },
     Source {
         limits: SourceBackedLimits,
         leniency: Leniency,
+        external_link_limits: crate::ExternalLinkLimits,
     },
 }
 
@@ -451,6 +453,7 @@ impl Package {
         let signed = has_shared_signature(&cfb);
         let source_limits = workbook.retained_limits();
         let leniency = workbook.retained_leniency();
+        let external_link_limits = workbook.retained_external_link_limits();
         let unreadable = unreadable_property_set(
             unreadable_stream(|path| cfb.check_stream_readable(path)),
             || cfb.readable_metadata(),
@@ -466,6 +469,7 @@ impl Package {
                 policy: RetainedPolicy::Source {
                     limits: source_limits,
                     leniency,
+                    external_link_limits,
                 },
                 signed,
                 metadata: OnceLock::new(),
@@ -586,7 +590,8 @@ impl Package {
         let copy_options = OpenOptions::default()
             .source_limits(options.source_limits_value())
             .leniency(options.leniency_value())
-            .compatibility_profile(options.compatibility_profile_value());
+            .compatibility_profile(options.compatibility_profile_value())
+            .external_link_limits(options.external_link_limits_value());
         let written =
             crate::writer::book::write_with_options(&book, copy_options).map_err(|error| {
                 match error {
@@ -629,6 +634,7 @@ impl Package {
                     source_limits: options.source_limits_value(),
                     leniency: options.leniency_value(),
                     compatibility_profile: options.compatibility_profile_value(),
+                    external_link_limits: options.external_link_limits_value(),
                 },
                 signed,
                 metadata: metadata_cache,
@@ -697,6 +703,7 @@ impl Package {
                     source_limits: options.source_limits_value(),
                     leniency: options.leniency_value(),
                     compatibility_profile: options.compatibility_profile_value(),
+                    external_link_limits: options.external_link_limits_value(),
                 },
                 signed,
                 metadata: metadata_cache,
@@ -747,6 +754,21 @@ impl Package {
             RetainedPolicy::Eager { leniency, .. } | RetainedPolicy::Source { leniency, .. } => {
                 leniency
             },
+        }
+    }
+
+    /// The retained bounds on the external-link records a reader keeps.
+    #[must_use]
+    pub fn external_link_limits(&self) -> crate::ExternalLinkLimits {
+        match self.inner.policy {
+            RetainedPolicy::Eager {
+                external_link_limits,
+                ..
+            }
+            | RetainedPolicy::Source {
+                external_link_limits,
+                ..
+            } => external_link_limits,
         }
     }
 
@@ -925,14 +947,20 @@ impl Package {
                     source_limits,
                     leniency,
                     compatibility_profile,
+                    external_link_limits,
                 } => Self::from_owned_bytes(
                     bytes,
                     OpenOptions::default()
                         .source_limits(source_limits)
                         .leniency(leniency)
-                        .compatibility_profile(compatibility_profile),
+                        .compatibility_profile(compatibility_profile)
+                        .external_link_limits(external_link_limits),
                 ),
-                RetainedPolicy::Source { limits, leniency } => {
+                RetainedPolicy::Source {
+                    limits,
+                    leniency,
+                    external_link_limits,
+                } => {
                     let cfb_limits = self
                         .source()
                         .map(SharedOleFile::limits)
@@ -945,7 +973,8 @@ impl Package {
                         cfb,
                         crate::SourceBackedOptions::default()
                             .limits(limits)
-                            .leniency(leniency),
+                            .leniency(leniency)
+                            .external_link_limits(external_link_limits),
                     )?;
                     Self::from_source(workbook)
                 },
@@ -1234,13 +1263,15 @@ impl Package {
                                 .cfb_limits(cfb_limits),
                         )
                         .map_err(Error::Object)?;
-                        crate::cell_values::Snapshot::from_probe(probe).map_err(Error::Reader)
+                        crate::cell_values::Snapshot::from_probe(probe, self.external_link_limits())
+                            .map_err(Error::Reader)
                     } else {
                         let snapshot =
                             crate::cell_values::Snapshot::from_slice_with_limits_and_cfb(
                                 reader.get_ref().get_ref(),
                                 limits,
                                 cfb_limits,
+                                self.external_link_limits(),
                             )
                             .map_err(Error::Reader)?;
                         match &self.inner.legacy {
@@ -1256,11 +1287,21 @@ impl Package {
                 },
                 PackageState::Source { cfb, .. } => {
                     if self.inner.signed {
-                        crate::cell_values::Snapshot::from_shared_probe(cfb, limits, cfb_limits)
-                            .map_err(Error::Reader)
+                        crate::cell_values::Snapshot::from_shared_probe(
+                            cfb,
+                            limits,
+                            cfb_limits,
+                            self.external_link_limits(),
+                        )
+                        .map_err(Error::Reader)
                     } else {
-                        crate::cell_values::Snapshot::from_shared_ole_file(cfb, limits, cfb_limits)
-                            .map_err(Error::Reader)
+                        crate::cell_values::Snapshot::from_shared_ole_file(
+                            cfb,
+                            limits,
+                            cfb_limits,
+                            self.external_link_limits(),
+                        )
+                        .map_err(Error::Reader)
                     }
                 },
             }
@@ -2116,20 +2157,65 @@ fn eager_write_text_to<W: Write + ?Sized>(
     options: TextOutputOptions<'_>,
 ) -> std::result::Result<TextOutputReport, TextOutputError<Error>> {
     let mut writer = SequentialTextWriter::new(output, options);
+    let count = litchi_core::sheet::WorkbookTrait::worksheet_count(reader);
+    let worksheet = |index: usize, writer: &SequentialTextWriter<'_, '_, W>| {
+        reader
+            .xls_worksheet(index)
+            .map_err(|source| TextOutputError::Document {
+                source: Error::Reader(source),
+                progress: writer.progress(),
+            })
+    };
+    let layout = options.sheet_layout();
+    let sparse = if layout == SheetTextLayout::Dense {
+        false
+    } else {
+        let mut dense_cells = 0_u64;
+        for index in 0..count {
+            let (rows, columns) = eager_text_extent(worksheet(index, &writer)?);
+            dense_cells = dense_cells.saturating_add(
+                u64::try_from(rows)
+                    .unwrap_or(u64::MAX)
+                    .saturating_mul(u64::try_from(columns).unwrap_or(u64::MAX)),
+            );
+        }
+        layout.is_sparse(dense_cells, options.max_cells())
+    };
+    if sparse {
+        let mut stored_cells = 0_u64;
+        for index in 0..count {
+            let worksheet = worksheet(index, &writer)?;
+            stored_cells = stored_cells.saturating_add(
+                u64::try_from(worksheet.stored_cells().count()).unwrap_or(u64::MAX),
+            );
+            writer.check_cells::<Error>(stored_cells, options.max_cells())?;
+            let name = litchi_core::sheet::Worksheet::name(worksheet);
+            let mut text = String::new();
+            let mut line = String::new();
+            for cell in worksheet.stored_cells() {
+                text.clear();
+                append_cell_text(&mut text, cell.value());
+                if text.is_empty() {
+                    continue;
+                }
+                line.clear();
+                litchi_core::text_output::push_sparse_cell_reference(
+                    &mut line,
+                    name,
+                    cell.row().saturating_add(1),
+                    cell.column().saturating_add(1),
+                );
+                litchi_core::text_output::push_sparse_cell_text(&mut line, &text);
+                writer.write_object(TextObjectKind::Paragraph, &line)?;
+            }
+        }
+        writer.write_terminal_newline()?;
+        return Ok(writer.finish());
+    }
     let mut used_cells = 0_u64;
-    for index in 0..litchi_core::sheet::WorkbookTrait::worksheet_count(reader) {
-        let worksheet =
-            reader
-                .xls_worksheet(index)
-                .map_err(|source| TextOutputError::Document {
-                    source: Error::Reader(source),
-                    progress: writer.progress(),
-                })?;
-        let extent = if worksheet.has_declared_dimensions() || worksheet.dimensions().is_some() {
-            (worksheet.row_count(), worksheet.column_count())
-        } else {
-            (1, 1)
-        };
+    for index in 0..count {
+        let worksheet = worksheet(index, &writer)?;
+        let extent = eager_text_extent(worksheet);
         check_eager_text_extent(extent.0, extent.1, options, &mut used_cells)?;
         for row in 0..worksheet.row_count() {
             let mut value = String::new();
@@ -2149,6 +2235,16 @@ fn eager_write_text_to<W: Write + ?Sized>(
     }
     writer.write_terminal_newline()?;
     Ok(writer.finish())
+}
+
+/// The rows and columns a worksheet's dense text lays out: its used range,
+/// or one empty cell for a worksheet that declares none.
+fn eager_text_extent(worksheet: &crate::Worksheet) -> (usize, usize) {
+    if worksheet.has_declared_dimensions() || worksheet.dimensions().is_some() {
+        (worksheet.row_count(), worksheet.column_count())
+    } else {
+        (1, 1)
+    }
 }
 
 fn append_cell_text(output: &mut String, cell: &CellValue) {

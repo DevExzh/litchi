@@ -29,6 +29,7 @@ impl<R: Read + Seek> Reader<R> {
             string_properties,
             defined_name_slots,
             tolerance,
+            external_link_limits,
         } = sink;
         // Collect all records first for easier processing
         let mut records = Vec::new();
@@ -60,7 +61,8 @@ impl<R: Read + Seek> Reader<R> {
             crate::shared_string_index::SharedStringIndexCollector::new();
         let mut workbook_view_collector = crate::workbook_view::WorkbookViewCollector::new();
         let mut function_group_collector = crate::function_group::FunctionGroupCollector::new();
-        let mut external_link_collector = crate::external_link::ExternalLinkCollector::new();
+        let mut external_link_collector =
+            crate::external_link::ExternalLinkCollector::with_limits(external_link_limits);
         let mut name_optional_target: Option<(usize, u8)> = None;
         let mut i = 0;
         while i < records.len() {

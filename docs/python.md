@@ -305,8 +305,8 @@ with open("presentation.pptx", "rb") as f:
 
 ### Unified API
 
-- **`open(path)`**: Open a file through the unified API
-- **`open_bytes(data)`**: Open in-memory bytes through the unified API
+- **`open(path, xls_max_external_sheets=None, xls_max_cached_cells=None)`**: Open a file through the unified API. The keywords raise the bounds on the external links of an .xls workbook: the sheet names of one linked workbook (default 256, at most 65,535) and the cached cell values of the linked workbooks (default 65,536, at most 16,777,216). A `limit_exceeded` error past one names its keyword in its suggestion.
+- **`open_bytes(data, xls_max_external_sheets=None, xls_max_cached_cells=None)`**: Open in-memory bytes through the unified API, with the keywords of `open`
 - **`File.get(path, depth=1)`**: The node view of the element at a path (`PathError` when nothing is there)
 - **`File.find(path, depth=1)`**: The node view at a path, or `None`
 - **`File.query(selector, limit=None, depth=0)`**: The node views of every match, in document order
@@ -355,7 +355,7 @@ with open("presentation.pptx", "rb") as f:
 - **`File.dump(strict=False)`**: The document as batch items that rebuild it
 - **`File.parts()`**, **`File.raw(part)`**, **`File.raw_set(part, xpath, action, xml=None)`**, **`File.add_part(parent, type=None, ...)`**: Package parts (`PartInfo`), their bytes, XPath edits (`RawAction`) and new parts (`PartType`)
 - **`File.validate()`**: The structural validation report, as a typed dict
-- **`File.save(path=None, overwrite=True, xlsx_xml_attribute_limit=None)`**, **`File.save_as(path, xlsx_xml_attribute_limit=None)`**, **`File.to_bytes()`**: Publish in the file's own format, atomically. The optional ceiling applies only to the authored XLSX per-part XML attribute audit. Omission keeps the default.
+- **`File.save(path=None, overwrite=True, xlsx_xml_attribute_limit=None)`**, **`File.save_as(path, xlsx_xml_attribute_limit=None)`**, **`File.to_bytes()`**: Publish in the file's own format, atomically. The optional ceiling applies only to the authored XLSX per-part XML attribute audit. Omission keeps the default (250,000); a save past it fails with `limit_exceeded` and a suggestion naming the keyword.
 - **`File.unsign()`**: A `File` that may edit a signed document
 - **`Edit.set(...)`**, **`Edit.add(...)`**, **`Edit.remove(...)`**, **`Edit.move(...)`**, **`Edit.swap(...)`**, **`Edit.get(...)`**, **`Edit.query(...)`**, **`Edit.commit()`**: The transaction's verbs
 - `Commit.file`, `Commit.changed`, `Commit.operations`, `Commit.results`, `Commit.value`: A write's result; `Commit[T]` types `value`

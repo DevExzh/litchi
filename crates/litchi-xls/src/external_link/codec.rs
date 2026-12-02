@@ -5,7 +5,7 @@ use super::model::{
     SupportingBook, ValueMatrix, Workbook,
 };
 use super::{
-    CRN_RECORD_TYPE, EXTERN_NAME_RECORD_TYPE, EXTERN_SHEET_RECORD_TYPE, MAX_DDE_OLE_VALUES,
+    CRN_RECORD_TYPE, EXTERN_NAME_RECORD_TYPE, EXTERN_SHEET_RECORD_TYPE, ExternalLinkLimits,
     MAX_EXTERNAL_SHEETS, SUP_BOOK_RECORD_TYPE,
 };
 use crate::{Error, Result};
@@ -58,6 +58,7 @@ pub(super) fn parse_external_name(
     data: &[u8],
     book_index: usize,
     book: &SupportingBook,
+    limits: ExternalLinkLimits,
 ) -> Result<Name> {
     if data.len() < 8 || data.len() > 8224 {
         return invalid(
@@ -212,11 +213,10 @@ pub(super) fn parse_external_name(
                             record_type: EXTERN_NAME_RECORD_TYPE,
                             message: "DDE/OLE matrix size overflows".to_string(),
                         })?;
-                    if expected > MAX_DDE_OLE_VALUES {
-                        return Err(Error::ReaderLimit {
-                            collection: "DDE/OLE matrix values",
-                            limit: MAX_DDE_OLE_VALUES,
-                        });
+                    if expected > limits.max_dde_ole_values() {
+                        return Err(
+                            limits.exceeded(super::ExternalLinkLimitKind::DdeOleValues, expected)
+                        );
                     }
                     let values =
                         parse_ser_ar_values(&remaining[3..], expected, EXTERN_NAME_RECORD_TYPE)?;
@@ -361,13 +361,20 @@ fn read_u16_checked(data: &[u8], offset: usize, record_type: u16) -> Result<u16>
 ///
 /// Excel writes such names for some links and LibreOffice reads them, so
 /// they are read as stored, up to the 255 characters their count allows.
-pub(super) fn parse_sup_book(data: &[u8]) -> Result<(SupportingBook, Option<u16>)> {
+pub(super) fn parse_sup_book(
+    data: &[u8],
+    limits: ExternalLinkLimits,
+) -> Result<(SupportingBook, Option<u16>)> {
     let mut longest_overlong = None;
-    let book = parse_sup_book_names(data, &mut longest_overlong)?;
+    let book = parse_sup_book_names(data, limits, &mut longest_overlong)?;
     Ok((book, longest_overlong))
 }
 
-fn parse_sup_book_names(data: &[u8], longest_overlong: &mut Option<u16>) -> Result<SupportingBook> {
+fn parse_sup_book_names(
+    data: &[u8],
+    limits: ExternalLinkLimits,
+    longest_overlong: &mut Option<u16>,
+) -> Result<SupportingBook> {
     if data.len() < 4 || data.len() > 8224 {
         return invalid(
             SUP_BOOK_RECORD_TYPE,
@@ -414,11 +421,8 @@ fn parse_sup_book_names(data: &[u8], longest_overlong: &mut Option<u16>) -> Resu
             encoded_virtual_path: path,
         });
     }
-    if sheet_count > MAX_EXTERNAL_SHEETS {
-        return Err(Error::ReaderLimit {
-            collection: "sheets of one external workbook",
-            limit: MAX_EXTERNAL_SHEETS,
-        });
+    if sheet_count > limits.max_external_sheets() {
+        return Err(limits.exceeded(super::ExternalLinkLimitKind::ExternalSheets, sheet_count));
     }
     let mut names = Vec::with_capacity(sheet_count);
     for _ in 0..sheet_count {

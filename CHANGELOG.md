@@ -227,6 +227,38 @@ The format is based on [Keep a Changelog], and this project adheres to
 - VBA project inspection (`vba-inspection`).
 - User guide under `docs/`, feature checklists for every format, examples,
   fuzz targets and a licensed test corpus.
+- `litchi_core::text_output::SheetTextLayout` (`Automatic`, `Dense`,
+  `Sparse`), set with `TextOutputOptions::with_sheet_layout`: the sparse
+  layout writes one line per non-empty cell, its sheet-qualified reference,
+  a tab and its text, with backslash, tab, line feed and carriage return
+  escaped (`push_sparse_cell_reference`, `push_sparse_cell_text`); the
+  default `Automatic` stays dense while the used ranges fit `max_cells` and
+  is sparse beyond, so XLS, XLSX and XLSB text of a huge but sparse used
+  range no longer fails with `limit_exceeded`. The streamed text of the
+  other workbook views follows the layout too; ODS `File::text` stays dense
+  and Numbers keeps its table text.
+- `litchi_xls::ExternalLinkLimits` and `ExternalLinkLimitKind` make the XLS
+  external-link bounds (supporting books, sheets of one linked workbook,
+  cached cells, external names and their bytes, DDE/OLE values) options with
+  the former fixed values as defaults, through
+  `litchi_ops::OpenOptions::xls_external_link_limits`,
+  `litchi_xls::OpenOptions::external_link_limits`,
+  `SourceBackedOptions::external_link_limits` and
+  `validation::Limits::with_external_link_limits`; a workbook past one fails
+  with `Remedy::RaiseLimit` naming the setter. Cell, visibility and comment
+  edits and conversions of the workbook keep the bounds it was opened with,
+  and `litchi_convert::Options::xls_external_link_limits` selects them for a
+  conversion from bytes; `File::validate` of an XLS workbook applies them
+  as well. On the path route they apply when the records are first read. In
+  Python `open` and
+  `open_bytes` take `xls_max_external_sheets` and `xls_max_cached_cells`; the
+  command line takes `--xls-max-external-sheets` and `--xls-max-cached-cells`.
+- `litchi_ops::error::LimitOption`, returned by `Error::limit_option`, names
+  the option that raises a `Remedy::RaiseLimit` bound. An XLSX save past the
+  XML attribute audit now suggests `SaveOptions::xlsx_xml_attribute_limit`
+  (`RaiseLimit`), whose largest value is
+  `SaveOptions::MAX_XLSX_XML_ATTRIBUTE_LIMIT`; the command line takes
+  `--xml-attribute-limit`.
 
 ### Changed
 
@@ -420,6 +452,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Release engineering: docs.rs metadata on every published crate, an
   ordered crate publish script with a pre-upload version check, MSRV and
   Python-binding CI, Python wheels on tags and a weekly fuzz run.
+- The XLS external-link bounds report `litchi_xls::Error::Limit` with
+  `LimitKind::ExternalLink` instead of `Error::ReaderLimit`; File text of a
+  workbook whose used ranges exceed the cell budget is now sparse instead of
+  a `limit_exceeded` error (force `SheetTextLayout::Dense` through
+  `File::text_to` for the former refusal).
 
 ### Deprecated
 

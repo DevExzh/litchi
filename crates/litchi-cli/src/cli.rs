@@ -23,6 +23,19 @@ pub(crate) struct Cli {
     /// Print JSON: the node view for reads, the batch result for writes.
     #[arg(long, global = true)]
     json: bool,
+    /// Accept .xls files that link a workbook of up to N sheets (default
+    /// 256, at most 65535). Raise it only for trusted input.
+    #[arg(long, global = true, value_name = "N")]
+    xls_max_external_sheets: Option<usize>,
+    /// Accept .xls files that cache up to N cell values of the workbooks
+    /// they link to (default 65536, at most 16777216). Raise it only for
+    /// trusted input.
+    #[arg(long, global = true, value_name = "N")]
+    xls_max_cached_cells: Option<usize>,
+    /// Save .xlsx files whose parts hold up to N XML attributes each
+    /// (default 250000, at most 1000000).
+    #[arg(long, global = true, value_name = "N")]
+    xml_attribute_limit: Option<usize>,
     #[command(subcommand)]
     pub(crate) command: Command,
 }
@@ -31,6 +44,16 @@ impl Cli {
     /// Whether `--json` was given.
     pub(crate) const fn json(&self) -> bool {
         self.json
+    }
+
+    /// Record the limits `--xls-max-external-sheets`,
+    /// `--xls-max-cached-cells` and `--xml-attribute-limit` select.
+    pub(crate) fn install_limits(&self) -> litchi_ops::Result<()> {
+        crate::limits::install(
+            self.xls_max_external_sheets,
+            self.xls_max_cached_cells,
+            self.xml_attribute_limit,
+        )
     }
 }
 
