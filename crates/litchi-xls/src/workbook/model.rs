@@ -73,6 +73,7 @@ pub struct Reader<R: Read + Seek> {
     pub(super) pivot_caches: Vec<crate::PivotCache>,
     /// `SXStreamID` values in global `PivotCache` ordinal order.
     pub(super) pivot_cache_stream_ids: Vec<u16>,
+    pub(super) pivot_cache_sources: Vec<Result<crate::PivotCacheSource>>,
     /// Typed, inert workbook XML maps from the root-level `XML` stream.
     pub(super) xml_map: Option<crate::xml_map::MapInfo>,
     /// Defects repaired while opening. Always empty of opt-in
@@ -360,6 +361,22 @@ impl<R: Read + Seek> Reader<R> {
     /// Global `PivotCache` ordinal-to-storage-stream map from `SXStreamID` records.
     pub fn pivot_cache_stream_ids(&self) -> &[u16] {
         &self.pivot_cache_stream_ids
+    }
+
+    /// The source descriptor at a view's global cache index. An absent index
+    /// returns `Ok(None)`. External references are inert metadata.
+    ///
+    /// # Errors
+    ///
+    /// Returns the source decoding error for a malformed SXVS or DREF.
+    pub fn pivot_cache_source(
+        &self,
+        index: u16,
+    ) -> std::result::Result<Option<&crate::PivotCacheSource>, &Error> {
+        self.pivot_cache_sources
+            .get(usize::from(index))
+            .map(Result::as_ref)
+            .transpose()
     }
 
     /// The workbook's optional legacy XML-map definition.

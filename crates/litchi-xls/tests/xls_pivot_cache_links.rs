@@ -170,6 +170,276 @@ fn pivot_cache_links_progress_from_same_sheet_to_later_sheet() {
 
     let workbook = Reader::new(Cursor::new(bytes)).unwrap();
     assert_eq!(workbook.sheets().len(), 2);
+    for (index, expected_sheet) in ["Source1", "Source1", "Source2"].into_iter().enumerate() {
+        let source = workbook.pivot_cache_source(index as u16).unwrap().unwrap();
+        assert_eq!(source.source_type, litchi_xls::PivotSourceType::Worksheet);
+        let Some(litchi_xls::ConsolidationSource::CellRange { range, file }) = &source.reference
+        else {
+            panic!("expected a worksheet source range");
+        };
+        assert_eq!(
+            file,
+            &litchi_xls::ConsolidationFile::self_reference(expected_sheet).unwrap()
+        );
+        assert_eq!(
+            (
+                range.first_row(),
+                range.last_row(),
+                range.first_column(),
+                range.last_column()
+            ),
+            (0, 1, 0, 0)
+        );
+    }
+    assert!(workbook.pivot_cache_source(3).unwrap().is_none());
     assert!(workbook.xls_worksheet(0).is_ok());
     assert!(workbook.xls_worksheet(1).is_ok());
+}
+
+fn cache_header_offset(bytes: &[u8], id: u16) -> usize {
+    let cache = cache_streams(bytes, id).pop().unwrap();
+    bytes.windows(24).position(|s| s == &cache[..24]).unwrap()
+}
+
+#[test]
+fn an_invalid_cache_link_leaves_independent_views_and_caches_available() {
+    let mut bytes = generated_bytes(&[1, 1]);
+    let first = cache_header_offset(&bytes, 1);
+    bytes[first + 8..first + 10].copy_from_slice(&3u16.to_le_bytes());
+    let workbook = Reader::new(Cursor::new(bytes)).unwrap();
+    assert!(workbook.worksheet_pivot_tables(0).unwrap().is_empty());
+    assert_eq!(
+        workbook
+            .xls_worksheet(0)
+            .unwrap()
+            .unreadable_pivot_cache_links(),
+        1
+    );
+    assert_eq!(workbook.worksheet_pivot_tables(1).unwrap().len(), 1);
+    assert_eq!(workbook.pivot_caches().len(), 1);
+    assert_eq!(
+        workbook
+            .tolerance_report()
+            .count(litchi_xls::WorkbookDefect::PivotCacheUnreadable),
+        1
+    );
+}
+
+#[test]
+fn renaming_a_view_preserves_the_omitted_view_in_its_original_slot() {
+    for damaged in [1, 2] {
+        let mut bytes = change_stream(&generated_bytes(&[2]), &["Workbook"], |stream| {
+            // Inactive automatic-sort ordinals may retain arbitrary values in
+            // the source. Re-encoding this untouched SXVDEx would erase them.
+            let mut offset = 0;
+            while offset < stream.len() {
+                let kind = u16::from_le_bytes(stream[offset..offset + 2].try_into().unwrap());
+                let length = u16::from_le_bytes(stream[offset + 2..offset + 4].try_into().unwrap());
+                if kind == 0x100 {
+                    stream[offset + 8..offset + 10].copy_from_slice(&123u16.to_le_bytes());
+                }
+                offset += 4 + usize::from(length);
+            }
+        });
+        let start = cache_header_offset(&bytes, damaged);
+        bytes[start + 8..start + 10].copy_from_slice(&3u16.to_le_bytes());
+        let package = litchi_xls::Package::from_bytes(&bytes).unwrap();
+        let mut edit = package.edit_pivot_views().unwrap();
+        assert_eq!(edit.pivot_tables(0).unwrap().len(), 1);
+        edit.update_by_index(0, 0, |view| view.view.name = "Renamed".into())
+            .unwrap();
+        let mut saved = Vec::new();
+        let commit = edit.commit().unwrap();
+        commit.package().write_to(&mut saved).unwrap();
+        let replay = package.apply_pivot_views(commit.patch()).unwrap();
+        let mut replayed = Vec::new();
+        replay.package().write_to(&mut replayed).unwrap();
+        assert_eq!(replayed, saved);
+
+        let reopened = litchi_xls::Package::from_bytes(&saved).unwrap();
+        let sheet = reopened.reader_ref().unwrap().xls_worksheet(0).unwrap();
+        assert_eq!(sheet.source_pivot_table_count(), 2);
+        assert_eq!(sheet.unreadable_pivot_cache_links(), 1);
+        assert_eq!(sheet.pivot_tables()[0].view.name, "Renamed");
+        let before = workbook_records(&bytes);
+        let after = workbook_records(&saved);
+        fn omitted(records: &[(u16, Vec<u8>)], damaged: u16) -> &[(u16, Vec<u8>)] {
+            let start = records
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.0 == SXVIEW)
+                .nth(usize::from(damaged - 1))
+                .unwrap()
+                .0;
+            let count = records[start + 1..]
+                .iter()
+                .take_while(|r| r.0 != SXVIEW && r.0 != 0xa)
+                .count();
+            &records[start..=start + count]
+        }
+        assert_eq!(omitted(&after, damaged), omitted(&before, damaged));
+        let untouched = |record: &&(u16, Vec<u8>)| !matches!(record.0, SXVIEW | 0x0802);
+        assert!(
+            before
+                .iter()
+                .filter(untouched)
+                .eq(after.iter().filter(untouched))
+        );
+
+        assert_eq!(cache_streams(&bytes, 2), cache_streams(&saved, 2));
+    }
+}
+
+fn change_stream(bytes: &[u8], target: &[&str], change: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
+    let mut ole = litchi_cfb::OleFile::open(Cursor::new(bytes), Default::default()).unwrap();
+    let mut writer = litchi_cfb::OleWriter::new();
+    for path in ole.list_streams() {
+        let parts: Vec<_> = path.iter().map(String::as_str).collect();
+        let mut stream = ole.open_stream(&parts).unwrap();
+        if parts == target {
+            change(&mut stream);
+        }
+        writer.create_stream(&parts, &stream).unwrap();
+    }
+    let mut out = Cursor::new(Vec::new());
+    writer.write_to(&mut out).unwrap();
+    out.into_inner()
+}
+
+#[test]
+fn adding_a_view_after_an_omitted_view_uses_the_worksheet_eof() {
+    let mut bytes = change_stream(&generated_bytes(&[2]), &["Workbook"], |stream| {
+        let bof_len = usize::from(u16::from_le_bytes([stream[2], stream[3]]));
+        let mut chart = stream[..4 + bof_len].to_vec();
+        chart[6..8].copy_from_slice(&0x0020u16.to_le_bytes());
+        chart.extend([0x0a, 0, 0, 0]);
+        let mut pos = 0;
+        while u16::from_le_bytes(stream[pos..pos + 2].try_into().unwrap()) != SXVIEW {
+            pos += 4 + usize::from(u16::from_le_bytes([stream[pos + 2], stream[pos + 3]]));
+        }
+        stream.splice(pos..pos, chart);
+    });
+    let start = cache_header_offset(&bytes, 2);
+    bytes[start + 8..start + 10].copy_from_slice(&3u16.to_le_bytes());
+    let source = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let mut edit = source.edit_pivot_views().unwrap();
+    let mut added = edit.pivot_tables(0).unwrap()[0].clone();
+    added.view.name = "Appended".into();
+    added.view.first_row += 30;
+    added.view.last_row += 30;
+    added.view.first_header_row += 30;
+    added.view.first_data_row += 30;
+    edit.add(0, added).unwrap();
+    let saved = edit.commit().unwrap();
+    let sheet = saved
+        .package()
+        .reader_ref()
+        .unwrap()
+        .xls_worksheet(0)
+        .unwrap();
+    assert_eq!(sheet.source_pivot_table_count(), 3);
+    assert_eq!(sheet.unreadable_pivot_cache_links(), 1);
+    assert_eq!(sheet.pivot_tables()[1].view.name, "Appended");
+}
+
+#[test]
+fn a_broken_physical_cache_frame_is_isolated_to_its_dependent_view() {
+    let source = generated_bytes(&[2]);
+    let corruptions: [fn(&mut Vec<u8>); 5] = [
+        |s| s[2..4].copy_from_slice(&u16::MAX.to_le_bytes()),
+        |s| {
+            s.pop();
+        }, // partial EOF header
+        |s| {
+            s.truncate(s.len() - 4);
+            s.extend([0xa, 0, 1, 0, 0]);
+        },
+        |s| s.extend([0xa, 0, 0, 0]), // records after EOF
+        |s| {
+            s.truncate(s.len() - 4);
+            s[4..8].copy_from_slice(&2u32.to_le_bytes());
+        },
+    ];
+    for corrupt in corruptions {
+        let bytes = change_stream(&source, &["_SX_DB_CUR", "0001"], corrupt);
+        let package = litchi_xls::Package::from_bytes(&bytes).unwrap();
+        let reader = package.reader_ref().unwrap();
+        let sheet = reader.xls_worksheet(0).unwrap();
+        assert_eq!(sheet.source_pivot_table_count(), 2);
+        assert_eq!(sheet.unreadable_pivot_cache_links(), 1);
+        assert_eq!(sheet.pivot_tables()[0].view.name, "Pivot2");
+        assert_eq!(
+            reader
+                .tolerance_report()
+                .count(litchi_xls::WorkbookDefect::PivotCacheUnreadable),
+            1
+        );
+        assert_eq!(
+            reader
+                .tolerance_report()
+                .count(litchi_xls::WorkbookDefect::PivotCacheEofMissing),
+            0
+        );
+        let mut saved = Vec::new();
+        package.write_to(&mut saved).unwrap();
+        assert_eq!(saved, bytes);
+    }
+}
+
+#[test]
+fn a_complete_cache_can_end_at_its_stream_boundary() {
+    let source = generated_bytes(&[2]);
+    let bytes = change_stream(&source, &["_SX_DB_CUR", "0001"], |s| {
+        s.truncate(s.len() - 4)
+    });
+    let package = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let reader = package.reader_ref().unwrap();
+    assert_eq!(reader.xls_worksheet(0).unwrap().pivot_tables().len(), 2);
+    let original = litchi_xls::Package::from_bytes(&source).unwrap();
+    assert_eq!(
+        reader.pivot_caches(),
+        original.reader_ref().unwrap().pivot_caches()
+    );
+    assert_eq!(
+        reader
+            .tolerance_report()
+            .count(litchi_xls::WorkbookDefect::PivotCacheEofMissing),
+        1
+    );
+    assert_eq!(
+        reader
+            .tolerance_report()
+            .count(litchi_xls::WorkbookDefect::PivotCacheUnreadable),
+        0
+    );
+    let mut saved = Vec::new();
+    package.write_to(&mut saved).unwrap();
+    assert_eq!(saved, bytes);
+}
+
+#[test]
+fn missing_invalid_records_are_reported_on_a_strict_package_open() {
+    let mut w = Builder::new();
+    let sheet = w.add_worksheet("Source").unwrap();
+    let mut cfg = pivot_config("Summary", "Source", 4, 10.);
+    cfg.source_data.clear();
+    w.add_pivot_table(sheet, cfg).unwrap();
+    let mut bytes = Vec::new();
+    w.build().unwrap().write_to(&mut bytes).unwrap();
+    let first = cache_header_offset(&bytes, 1);
+    bytes[first + 4..first + 8].copy_from_slice(&1u32.to_le_bytes());
+    bytes[first + 10..first + 12].copy_from_slice(&0x23u16.to_le_bytes());
+    let package = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let reader = package.reader_ref().unwrap();
+    assert_eq!(
+        reader
+            .tolerance_report()
+            .count(litchi_xls::WorkbookDefect::PivotCacheRecordsMissing),
+        1
+    );
+    assert_eq!(reader.worksheet_pivot_tables(0).unwrap().len(), 1);
+    assert!(!reader.pivot_caches()[0].has_saved_records());
+    let mut saved = Vec::new();
+    package.write_to(&mut saved).unwrap();
+    assert_eq!(saved, bytes);
 }

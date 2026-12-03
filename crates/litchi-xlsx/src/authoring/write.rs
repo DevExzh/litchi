@@ -82,6 +82,29 @@ pub fn write_to<W: Write>(
     options: &Options,
     output: &mut W,
 ) -> std::io::Result<()> {
+    write_to_with_pivots(workbook, options, super::PivotParts::default(), output)
+}
+
+/// Streams a workbook with registered PivotTable views and caches.
+///
+/// # Errors
+///
+/// Returns an error when a table refers to a missing worksheet or the package
+/// exceeds the authoring limits or cannot be written.
+pub fn write_to_with_pivots<W: Write>(
+    workbook: &Workbook,
+    options: &Options,
+    mut pivots: super::PivotParts,
+    output: &mut W,
+) -> std::io::Result<()> {
+    let audit_limits =
+        crate::writer::authored_xml_limits(options.max_xml_attributes).map_err(|error| {
+            std::io::Error::other(crate::Error::InvalidLimit {
+                kind: crate::error::LimitKind::XmlAttributes,
+                value: u64::try_from(error.requested()).unwrap_or(u64::MAX),
+                maximum: u64::try_from(error.ceiling()).unwrap_or(u64::MAX),
+            })
+        })?;
     let mut recorder = Recorder;
     let mut parts = Vec::new();
     let mut strings = SharedStrings::default();
@@ -127,6 +150,7 @@ pub fn write_to<W: Write>(
                 external: false,
             });
         }
+        pivots.take_tables(index, &mut parts, &mut sheet_rels);
         parts.push(PartSpec {
             name: format!("/xl/worksheets/sheet{number}.xml"),
             content_type: CT_WORKSHEET,
@@ -192,10 +216,11 @@ pub fn write_to<W: Write>(
             external: false,
         });
     }
+    let pivot_caches = pivots.finish(workbook, &mut parts, &mut workbook_rels)?;
     parts.push(PartSpec {
         name: "/xl/workbook.xml".to_owned(),
         content_type: CT_WORKBOOK,
-        data: workbook_xml(workbook, &external_ids).into_bytes(),
+        data: workbook_xml(workbook, &external_ids, &pivot_caches).into_bytes(),
         rels: workbook_rels,
     });
     parts.push(PartSpec {
@@ -230,14 +255,6 @@ pub fn write_to<W: Write>(
             external: false,
         },
     ];
-    let audit_limits =
-        crate::writer::authored_xml_limits(options.max_xml_attributes).map_err(|error| {
-            std::io::Error::other(litchi_opc::OpcError::InvalidLimit {
-                kind: litchi_opc::SourceLimitKind::XmlAttributeBytes,
-                value: u64::try_from(error.requested()).unwrap_or(u64::MAX),
-                maximum: u64::try_from(error.ceiling()).unwrap_or(u64::MAX),
-            })
-        })?;
     opc::build_to(output, parts, &package_rels, audit_limits).map_err(std::io::Error::other)
 }
 
@@ -337,7 +354,7 @@ fn push_t(xml: &mut String, text: &str) {
     xml.push_str("</t>");
 }
 
-fn workbook_xml(workbook: &Workbook, external_ids: &[String]) -> String {
+fn workbook_xml(workbook: &Workbook, external_ids: &[String], pivot_caches: &str) -> String {
     let mut xml = format!("{HEADER}<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">");
     if workbook.date1904 {
         xml.push_str("<workbookPr date1904=\"1\"/>");
@@ -419,7 +436,9 @@ fn workbook_xml(workbook: &Workbook, external_ids: &[String]) -> String {
         }
         xml.push_str("</definedNames>");
     }
-    xml.push_str("<calcPr calcId=\"191029\"/></workbook>");
+    xml.push_str("<calcPr calcId=\"191029\"/>");
+    xml.push_str(pivot_caches);
+    xml.push_str("</workbook>");
     xml
 }
 

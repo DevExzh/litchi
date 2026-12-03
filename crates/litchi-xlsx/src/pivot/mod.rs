@@ -74,6 +74,18 @@ pub enum PivotValueFunction {
     Average,
     Min,
     Max,
+    /// Count of numeric values.
+    CountNums,
+    /// Product of the values.
+    Product,
+    /// Sample standard deviation.
+    StdDev,
+    /// Population standard deviation.
+    StdDevP,
+    /// Sample variance.
+    Var,
+    /// Population variance.
+    VarP,
     Custom,
 }
 
@@ -107,12 +119,18 @@ pub struct PivotCacheDefinition {
 #[derive(Debug, Clone)]
 pub struct PivotTable {
     pub name: String,
+    /// External source workbook URI, when the cache is linked to another workbook.
+    pub source_workbook: Option<String>,
+    /// Defined name used as the worksheet source, when the cache uses a named range.
+    pub source_name: Option<String>,
     pub source_sheet: Option<String>,
     pub source_ref: Option<String>,
     pub field_names: Vec<String>,
     pub sheet_name: String,
     pub cache_id: u32,
     pub location_ref: String,
+    /// Axis and zero-based position of the values pseudo-field when present.
+    pub data_layout: Option<(PivotAxis, usize)>,
     pub row_fields: Vec<PivotFieldRole>,
     pub column_fields: Vec<PivotFieldRole>,
     pub filter_fields: Vec<PivotFieldRole>,

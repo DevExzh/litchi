@@ -168,15 +168,12 @@ impl PivotCacheDateTime {
             2 => 28,
             _ => 0,
         };
-        let sentinel = self.year == 1900
-            && self.month == 1
-            && self.day == 0
-            && self.hour == 0
-            && self.minute == 0
-            && self.second == 0;
+        // [MS-XLS] 2.4.279: day zero fixes the year and month only.
+        // An SXDtr with that date can carry any valid time of day.
+        let time_only = self.year == 1900 && self.month == 1 && self.day == 0;
         if !(1900..=9999).contains(&self.year)
             || max_day == 0
-            || (!sentinel && !(1..=max_day).contains(&self.day))
+            || (!time_only && !(1..=max_day).contains(&self.day))
             || self.hour > 23
             || self.minute > 59
             || self.second > 59
@@ -304,12 +301,37 @@ pub(crate) fn pivot_cache_data_flags(items: &[PivotCacheItem]) -> u16 {
 pub struct PivotCacheField {
     pub(crate) name: String,
     pub(crate) flags: u16,
+    pub(crate) formula_records: Vec<u8>,
     pub(crate) group_parent: Option<u16>,
     pub(crate) group_base: Option<u16>,
     pub(crate) items: Vec<PivotCacheItem>,
     pub(crate) grouping: Option<PivotCacheGrouping>,
 }
 impl PivotCacheField {
+    /// Decode a calculated field formula with references to fields in its cache.
+    /// Ordinary database fields return `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a decoding error for an unsupported token or unresolved operand.
+    pub fn formula_expression(
+        &self,
+        cache: &PivotCache,
+    ) -> std::result::Result<Option<litchi_sheet::formula::Expr>, crate::formula_expr::DecodeError>
+    {
+        if self.formula_records.is_empty() {
+            return Ok(None);
+        }
+        super::formula::expression(&self.formula_records, cache).map(Some)
+    }
+
+    /// The framed SxFmla and its SxName/SXPair operands for a calculated field.
+    /// An ordinary field returns an empty slice.
+    #[must_use]
+    pub fn formula_records(&self) -> &[u8] {
+        &self.formula_records
+    }
+
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
@@ -351,10 +373,19 @@ pub struct PivotCache {
     pub(crate) stream_id: u16,
     pub(crate) flags: u16,
     pub(crate) record_count: u32,
+    pub(crate) calculated_items: Vec<Vec<u8>>,
     pub(crate) fields: Vec<PivotCacheField>,
     pub(crate) rows: Vec<Vec<PivotCacheItem>>,
+    pub(crate) shared_indices: Vec<u16>,
+    pub(crate) indices_per_row: usize,
 }
 impl PivotCache {
+    /// One complete framed SXFORMULA production per calculated item, in source order.
+    #[must_use]
+    pub fn calculated_items(&self) -> &[Vec<u8>] {
+        &self.calculated_items
+    }
+
     #[must_use]
     pub const fn stream_id(&self) -> u16 {
         self.stream_id
@@ -367,6 +398,12 @@ impl PivotCache {
     pub const fn record_count(&self) -> u32 {
         self.record_count
     }
+    /// Whether the source contains saved records, including a saved empty cache.
+    /// A producer-declared invalid cache with a missing record body has none.
+    #[must_use]
+    pub fn has_saved_records(&self) -> bool {
+        !self.rows.is_empty() || (self.flags & 1 != 0 && self.record_count == 0)
+    }
     #[must_use]
     pub fn fields(&self) -> &[PivotCacheField] {
         &self.fields
@@ -374,6 +411,15 @@ impl PivotCache {
     #[must_use]
     pub fn rows(&self) -> &[Vec<PivotCacheItem>] {
         &self.rows
+    }
+    /// Original shared-item ordinals from one SXDBB row, in source field order.
+    /// Inline fields have no ordinal. An out-of-range row returns `None`.
+    #[must_use]
+    pub fn row_shared_indices(&self, row: usize) -> Option<&[u16]> {
+        self.rows.get(row)?;
+        let start = row.checked_mul(self.indices_per_row)?;
+        self.shared_indices
+            .get(start..start.checked_add(self.indices_per_row)?)
     }
     pub(crate) fn fields_mut(&mut self) -> &mut [PivotCacheField] {
         &mut self.fields
@@ -745,6 +791,31 @@ impl PivotSourceType {
     }
 }
 
+/// Source of a workbook PivotCache, from the SXVS and optional DREF following
+/// its SXStreamID in the globals substream ([MS-XLS] 2.1.7.20.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PivotCacheSource {
+    /// The source kind declared by SXVS.
+    pub source_type: PivotSourceType,
+    /// The worksheet range or name when the cache has a DREF.
+    pub reference: Option<crate::ConsolidationSource>,
+}
+
+impl PivotCacheSource {
+    /// Construct the source descriptor for an SXVS kind and its optional DREF.
+    #[must_use]
+    pub const fn new(
+        source_type: PivotSourceType,
+        reference: Option<crate::ConsolidationSource>,
+    ) -> Self {
+        Self {
+            source_type,
+            reference,
+        }
+    }
+}
+
 /// A single page field entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageFieldEntry {
@@ -798,6 +869,8 @@ pub struct PivotViewFieldExtension {
 pub struct PivotLayoutLine {
     pub repeated_item_count: u16,
     pub item_type: u16,
+    /// Number of entries of the item-index array displayed on this line (isxviMac).
+    pub displayed_item_count: u16,
     pub custom_name_flags: u16,
     pub item_indices: Vec<u16>,
 }

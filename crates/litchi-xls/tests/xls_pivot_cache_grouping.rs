@@ -210,7 +210,7 @@ fn emits_and_reopens_exact_numeric_date_and_discrete_grouping_records() {
     let discrete = cache_records(&bytes, 3);
     assert_eq!(
         numeric.iter().find(|record| record.0 == 0x00D8).unwrap().1,
-        0x0021u16.to_le_bytes()
+        0x0001u16.to_le_bytes()
     );
     assert_eq!(
         date.iter().find(|record| record.0 == 0x00D8).unwrap().1,
@@ -296,6 +296,10 @@ fn invalid_grouping_is_rejected_without_mutating_writer() {
         .windows(4)
         .position(|window| window == [0xD8, 0x00, 0x02, 0x00])
         .unwrap();
-    malformed[d8 + 4..d8 + 6].copy_from_slice(&0u16.to_le_bytes());
+    // Bits 5..15 are unused. Only the three iByType bits distinguish
+    // numeric bounds from calendar bounds.
+    malformed[d8 + 4..d8 + 6].copy_from_slice(&0xffe0u16.to_le_bytes());
+    assert!(litchi_xls::pivot_table::parse_pivot_cache_stream(&malformed).is_ok());
+    malformed[d8 + 4..d8 + 6].copy_from_slice(&(1u16 << 2).to_le_bytes());
     assert!(litchi_xls::pivot_table::parse_pivot_cache_stream(&malformed).is_err());
 }

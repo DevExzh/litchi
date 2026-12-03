@@ -208,9 +208,10 @@ fn builder_input(defect: crate::Defect) -> &'static str {
     use crate::{Defect, WorkbookDefect as B, WorksheetDefect as S};
     match defect {
         Defect::Worksheet(S::ObjectIdentifier | S::CommentGuid | S::NoteAuthor) => "comment",
-        Defect::Worksheet(S::PivotTableUnreadable) | Defect::Workbook(B::PivotCacheUnreadable) => {
-            "PivotTable"
-        },
+        Defect::Worksheet(S::PivotTableUnreadable)
+        | Defect::Workbook(
+            B::PivotCacheUnreadable | B::PivotCacheRecordsMissing | B::PivotCacheEofMissing,
+        ) => "PivotTable",
         Defect::Worksheet(S::HyperlinkTarget | S::HyperlinkStringTerminator) => "hyperlink",
         Defect::Worksheet(S::ValidationSecondFormula | S::ValidationAnyValueFormula) => {
             "data validation"

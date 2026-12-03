@@ -8,7 +8,9 @@ pub mod model;
 )]
 mod numfmt;
 mod opc;
+mod pivots;
 mod write;
 
 pub use model::*;
-pub use write::{Options, write, write_to};
+pub use pivots::PivotParts;
+pub use write::{Options, write, write_to, write_to_with_pivots};

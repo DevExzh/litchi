@@ -300,6 +300,7 @@ impl<R: Read + Seek> Reader<R> {
                         });
                     }
                     self.pivot_cache_stream_ids.push(stream_id);
+                    self.pivot_cache_sources.push(pivot_cache_source(&records[i + 1..]));
                 },
                 0x01AE => {
                     // SUPBOOK: retain its position and whether it references
@@ -423,4 +424,29 @@ impl<R: Read + Seek> Reader<R> {
 /// the `u32` the tolerance report stores.
 fn record_offset(record: &litchi_biff::RecordRef<'_>) -> u32 {
     u32::try_from(record.offset()).unwrap_or(u32::MAX)
+}
+
+fn pivot_cache_source(records: &[litchi_biff::RecordRef<'_>]) -> Result<crate::PivotCacheSource> {
+    use crate::consolidation::{DCON_BIN_RECORD_TYPE, DCON_NAME_RECORD_TYPE, DCON_REF_RECORD_TYPE};
+    use crate::pivot_table::{SXVS_TYPE, parse_sxvs};
+
+    let sxvs = records
+        .first()
+        .filter(|record| record.kind().get() == SXVS_TYPE)
+        .ok_or_else(|| Error::InvalidRecord {
+            record_type: SXVS_TYPE,
+            message: "missing PivotCache source type".into(),
+        })?;
+    let source_type = parse_sxvs(sxvs.payload())?;
+    let reference = records
+        .get(1)
+        .filter(|record| {
+            matches!(
+                record.kind().get(),
+                DCON_REF_RECORD_TYPE | DCON_NAME_RECORD_TYPE | DCON_BIN_RECORD_TYPE
+            )
+        })
+        .map(|record| crate::consolidation::parse_source(record.kind().get(), record.payload()))
+        .transpose()?;
+    Ok(crate::PivotCacheSource::new(source_type, reference))
 }

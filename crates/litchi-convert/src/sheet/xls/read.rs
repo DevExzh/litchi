@@ -23,7 +23,11 @@ use litchi_core::FileFormat;
 type Reader = litchi_xls::raw::Reader<std::io::Cursor<Vec<u8>>>;
 
 /// Reads `package` into a workbook.
-pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Workbook> {
+pub(crate) fn read(
+    package: &Package,
+    target: FileFormat,
+    recorder: &mut Recorder<'_>,
+) -> Result<Workbook> {
     let reader = package
         .reader_ref()
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
@@ -84,6 +88,7 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
             && let Ok(worksheet) = reader.xls_worksheet(index)
         {
             read_sheet(
+                target,
                 reader,
                 worksheet,
                 &context,
@@ -808,6 +813,7 @@ pub(crate) fn builtin_style_name(id: u8, level: u8) -> String {
     reason = "the sheet reader threads the workbook-wide tables it fills"
 )]
 fn read_sheet(
+    target: FileFormat,
     reader: &Reader,
     worksheet: &litchi_xls::Worksheet,
     context: &Context,
@@ -928,7 +934,7 @@ fn read_sheet(
         sheet.view = read_view(view);
     }
     let location = Location::Sheet { sheet: sheet_index };
-    if !worksheet.pivot_tables().is_empty() {
+    if target == FileFormat::Xlsb && !worksheet.pivot_tables().is_empty() {
         recorder.dropped(Category::Pivots, location, Reason::NotYetSupported)?;
     }
     if !worksheet.list_objects().is_empty() {

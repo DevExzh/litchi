@@ -1260,8 +1260,7 @@ pub(crate) fn generate_pivot_cache_stream(info: &PivotCacheStreamInfo<'_>) -> Re
                     }
                 },
                 crate::PivotCacheGrouping::Numeric(value) => {
-                    let flags =
-                        0x0020 | u16::from(value.auto_start) | (u16::from(value.auto_end) << 1);
+                    let flags = u16::from(value.auto_start) | (u16::from(value.auto_end) << 1);
                     write_record_header(&mut buf, 0x00D8, 2)?;
                     buf.extend_from_slice(&flags.to_le_bytes());
                     write_sxnum(&mut buf, value.start)?;

@@ -1,11 +1,15 @@
+mod output;
+
 use crate::Result as SheetResult;
 use crate::error::{fmt_error, invalid};
 use litchi_core::xml::escape_xml;
+use output::PivotXml;
 use std::fmt::Write as FmtWrite;
 
 use super::cache::{Definition, Field as CacheField, Item, Records};
 use super::fields::{AxisField, AxisItem, DataField, Field, FieldItem, PageField};
 use super::filters::Filter;
+pub use super::styles::TableLayout;
 use super::styles::{Location, Style};
 
 const XML_HEADER: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>"#;
@@ -27,6 +31,22 @@ pub struct TableDefinition<'a> {
 }
 
 pub fn write_pivot_table(def: &TableDefinition<'_>) -> SheetResult<String> {
+    write_pivot_table_with_layout(def, &TableLayout::default(), None)
+}
+
+pub(crate) fn write_pivot_table_with_layout(
+    def: &TableDefinition<'_>,
+    layout: &TableLayout<'_>,
+    maximum: Option<usize>,
+) -> SheetResult<String> {
+    PivotXml::render(8192, maximum, |xml| emit_table(xml, def, layout))
+}
+
+fn emit_table(
+    xml: &mut PivotXml,
+    def: &TableDefinition<'_>,
+    layout: &TableLayout<'_>,
+) -> SheetResult<()> {
     let name = def.name;
     let cache_id = def.cache_id;
     let location = def.location;
@@ -39,69 +59,147 @@ pub fn write_pivot_table(def: &TableDefinition<'_>) -> SheetResult<String> {
     let col_items = def.col_items;
     let filters = def.filters;
     let style = def.style;
-    let mut xml = String::with_capacity(8192);
 
     xml.push_str(XML_HEADER);
     write!(
-        &mut xml,
-        r#"<pivotTableDefinition xmlns="{}" name="{}" cacheId="{}" dataOnRows="0" dataCaption="Values" updatedVersion="3" minRefreshableVersion="3" showCalcMbrs="0" useAutoFormatting="1" itemPrintTitles="1" createdVersion="3" indent="0" compact="0" compactData="0" gridDropZones="1">"#,
-        SPREADSHEET_NS,
-        escape_xml(name),
-        cache_id
+        xml,
+        r#"<pivotTableDefinition xmlns="{SPREADSHEET_NS}" name="{}" cacheId="{cache_id}" dataCaption="{}" updatedVersion="3" minRefreshableVersion="3" showCalcMbrs="0" createdVersion="3""#,
+        xstring(name)?, xstring(layout.data_caption)?
     ).map_err(fmt_error)?;
+    write_table_layout(xml, layout)?;
+    xml.push('>');
 
-    write_location(&mut xml, location)?;
+    write_location(xml, location)?;
 
     if !pivot_fields.is_empty() {
-        write_pivot_fields(&mut xml, pivot_fields)?;
+        write_pivot_fields(xml, pivot_fields)?;
     }
 
     if !row_fields.is_empty() {
-        write!(&mut xml, r#"<rowFields count="{}">"#, row_fields.len()).map_err(fmt_error)?;
+        write!(xml, r#"<rowFields count="{}">"#, row_fields.len()).map_err(fmt_error)?;
         for field in row_fields {
-            write!(&mut xml, r#"<field x="{}"/>"#, field.x).map_err(fmt_error)?;
+            write!(xml, r#"<field x="{}"/>"#, field.xml_index()?).map_err(fmt_error)?;
         }
         xml.push_str("</rowFields>");
     }
 
     if !row_items.is_empty() {
-        write_row_col_items(&mut xml, "rowItems", row_items)?;
+        write_row_col_items(xml, "rowItems", row_items)?;
     }
 
     if !col_fields.is_empty() {
-        write!(&mut xml, r#"<colFields count="{}">"#, col_fields.len()).map_err(fmt_error)?;
+        write!(xml, r#"<colFields count="{}">"#, col_fields.len()).map_err(fmt_error)?;
         for field in col_fields {
-            write!(&mut xml, r#"<field x="{}"/>"#, field.x).map_err(fmt_error)?;
+            write!(xml, r#"<field x="{}"/>"#, field.xml_index()?).map_err(fmt_error)?;
         }
         xml.push_str("</colFields>");
     }
 
     if !col_items.is_empty() {
-        write_row_col_items(&mut xml, "colItems", col_items)?;
+        write_row_col_items(xml, "colItems", col_items)?;
     }
 
     if !page_fields.is_empty() {
-        write_page_fields(&mut xml, page_fields)?;
+        write_page_fields(xml, page_fields)?;
     }
 
     if !data_fields.is_empty() {
-        write_data_fields(&mut xml, data_fields)?;
-    }
-
-    if !filters.is_empty() {
-        write_filters(&mut xml, filters)?;
+        write_data_fields(xml, data_fields)?;
     }
 
     if let Some(style) = style {
-        write_pivot_table_style(&mut xml, style)?;
+        write_pivot_table_style(xml, style)?;
+    }
+    if !filters.is_empty() {
+        write_filters(xml, filters)?;
     }
 
     xml.push_str("</pivotTableDefinition>");
 
-    Ok(xml)
+    Ok(())
 }
 
-fn write_location(xml: &mut String, location: &Location) -> SheetResult<()> {
+fn xstring(value: &str) -> SheetResult<String> {
+    String::from_utf8(crate::source_attributes::try_escaped_xstring(value)?)
+        .map_err(crate::error::malformed)
+}
+
+fn write_table_layout(xml: &mut PivotXml, layout: &TableLayout<'_>) -> SheetResult<()> {
+    for (name, value) in [
+        ("dataOnRows", layout.data_on_rows),
+        ("rowGrandTotals", layout.row_grand_totals),
+        ("colGrandTotals", layout.col_grand_totals),
+        ("showError", layout.show_error),
+        ("showMissing", layout.show_missing),
+        ("pageOverThenDown", layout.page_over_then_down),
+        ("mergeItem", layout.merge_item),
+        ("subtotalHiddenItems", layout.subtotal_hidden_items),
+        ("compact", layout.compact),
+        ("outline", layout.outline),
+        ("compactData", layout.compact_data),
+        ("outlineData", layout.outline_data),
+        ("gridDropZones", layout.grid_drop_zones),
+        ("showHeaders", layout.show_headers),
+        ("useAutoFormatting", layout.use_auto_formatting),
+        ("fieldPrintTitles", layout.field_print_titles),
+        ("itemPrintTitles", layout.item_print_titles),
+        ("preserveFormatting", layout.preserve_formatting),
+        ("enableDrill", layout.enable_drill),
+        ("enableWizard", layout.enable_wizard),
+        ("enableFieldProperties", layout.enable_field_properties),
+        ("showItems", layout.show_items),
+        ("editData", layout.edit_data),
+        ("disableFieldList", layout.disable_field_list),
+        ("showMultipleLabel", layout.show_multiple_label),
+        ("showDataDropDown", layout.show_data_dropdown),
+        ("showDrill", layout.show_drill),
+        ("printDrill", layout.print_drill),
+        ("showDataTips", layout.show_data_tips),
+        ("multipleFieldFilters", layout.multiple_field_filters),
+        ("customListSort", layout.custom_list_sort),
+        ("fieldListSortAscending", layout.field_list_sort_ascending),
+    ] {
+        write_bool_attribute(xml, name, value)?;
+    }
+    for (name, value) in [
+        ("grandTotalCaption", layout.grand_total_caption),
+        ("tag", layout.tag),
+        ("errorCaption", layout.error_caption),
+        ("missingCaption", layout.missing_caption),
+    ] {
+        if let Some(value) = value {
+            write!(xml, r#" {name}="{}""#, xstring(value)?).map_err(fmt_error)?;
+        }
+    }
+    for (name, value) in [
+        ("applyNumberFormats", layout.apply_number_formats),
+        ("applyFontFormats", layout.apply_font_formats),
+        ("applyAlignmentFormats", layout.apply_alignment_formats),
+        ("applyBorderFormats", layout.apply_border_formats),
+        ("applyPatternFormats", layout.apply_pattern_formats),
+        ("applyWidthHeightFormats", layout.apply_width_height_formats),
+    ] {
+        if let Some(value) = value {
+            write_bool_attribute(xml, name, value)?;
+        }
+    }
+    for (name, value) in [
+        ("autoFormatId", layout.auto_format_id),
+        ("dataPosition", layout.data_position),
+    ] {
+        if let Some(value) = value {
+            write!(xml, r#" {name}="{value}""#).map_err(fmt_error)?;
+        }
+    }
+    write!(
+        xml,
+        r#" pageWrap="{}" indent="{}""#,
+        layout.page_wrap, layout.indent
+    )
+    .map_err(fmt_error)
+}
+
+fn write_location(xml: &mut PivotXml, location: &Location) -> SheetResult<()> {
     write!(
         xml,
         r#"<location ref="{}" firstHeaderRow="{}" firstDataRow="{}" firstDataCol="{}""#,
@@ -123,14 +221,14 @@ fn write_location(xml: &mut String, location: &Location) -> SheetResult<()> {
     Ok(())
 }
 
-fn write_pivot_fields(xml: &mut String, fields: &[Field]) -> SheetResult<()> {
+fn write_pivot_fields(xml: &mut PivotXml, fields: &[Field]) -> SheetResult<()> {
     write!(xml, r#"<pivotFields count="{}">"#, fields.len()).map_err(fmt_error)?;
 
     for field in fields {
         xml.push_str("<pivotField");
 
         if let Some(name) = &field.name {
-            write!(xml, r#" name="{}""#, escape_xml(name)).map_err(fmt_error)?;
+            write!(xml, r#" name="{}""#, xstring(name)?).map_err(fmt_error)?;
         }
         if let Some(axis) = &field.axis {
             write!(xml, r#" axis="{}""#, axis.as_str()).map_err(fmt_error)?;
@@ -187,52 +285,54 @@ fn write_pivot_fields(xml: &mut String, fields: &[Field]) -> SheetResult<()> {
             xml.push_str(r#" defaultSubtotal="0""#);
         }
 
-        if let Some(sum_subtotal) = field.sum_subtotal {
-            write!(
-                xml,
-                r#" sumSubtotal="{}""#,
-                if sum_subtotal { "1" } else { "0" }
-            )
-            .map_err(fmt_error)?;
+        if let Some(caption) = &field.subtotal_caption {
+            write!(xml, r#" subtotalCaption="{}""#, xstring(caption)?).map_err(fmt_error)?;
         }
-        if let Some(count_a_subtotal) = field.count_a_subtotal {
-            write!(
-                xml,
-                r#" countASubtotal="{}""#,
-                if count_a_subtotal { "1" } else { "0" }
-            )
-            .map_err(fmt_error)?;
+        for (name, value) in [("numFmtId", field.num_fmt_id), ("rankBy", field.rank_by)] {
+            if let Some(value) = value {
+                write!(xml, r#" {name}="{value}""#).map_err(fmt_error)?;
+            }
         }
-        if let Some(avg_subtotal) = field.avg_subtotal {
-            write!(
-                xml,
-                r#" avgSubtotal="{}""#,
-                if avg_subtotal { "1" } else { "0" }
-            )
-            .map_err(fmt_error)?;
-        }
-        if let Some(max_subtotal) = field.max_subtotal {
-            write!(
-                xml,
-                r#" maxSubtotal="{}""#,
-                if max_subtotal { "1" } else { "0" }
-            )
-            .map_err(fmt_error)?;
-        }
-        if let Some(min_subtotal) = field.min_subtotal {
-            write!(
-                xml,
-                r#" minSubtotal="{}""#,
-                if min_subtotal { "1" } else { "0" }
-            )
-            .map_err(fmt_error)?;
+        for (name, value) in [
+            ("sumSubtotal", field.sum_subtotal),
+            ("countASubtotal", field.count_a_subtotal),
+            ("avgSubtotal", field.avg_subtotal),
+            ("maxSubtotal", field.max_subtotal),
+            ("minSubtotal", field.min_subtotal),
+            ("productSubtotal", field.product_subtotal),
+            ("countSubtotal", field.count_subtotal),
+            ("stdDevSubtotal", field.std_dev_subtotal),
+            ("stdDevPSubtotal", field.std_dev_p_subtotal),
+            ("varSubtotal", field.var_subtotal),
+            ("varPSubtotal", field.var_p_subtotal),
+            ("autoShow", field.auto_show),
+            (
+                "multipleItemSelectionAllowed",
+                field.multiple_item_selection_allowed,
+            ),
+            ("insertBlankRow", field.insert_blank_row),
+            ("insertPageBreak", field.insert_page_break),
+            ("hideNewItems", field.hide_new_items),
+            ("nonAutoSortDefault", field.non_auto_sort_default),
+            ("includeNewItemsInFilter", field.include_new_items_in_filter),
+        ] {
+            if let Some(value) = value {
+                write_bool_attribute(xml, name, value)?;
+            }
         }
 
-        if field.items.is_empty() {
+        if field.items.is_empty() && field.auto_sort_data_field.is_none() {
             xml.push_str("/>");
         } else {
             xml.push('>');
-            write_field_items(xml, &field.items)?;
+            if !field.items.is_empty() {
+                write_field_items(xml, &field.items)?;
+            }
+            if let Some(data) = field.auto_sort_data_field {
+                // ECMA-376 Part 1 §18.10.1.69: the values-field reference
+                // selects which measure supplies the sort key.
+                write!(xml, r#"<autoSortScope><pivotArea dataOnly="0" outline="0"><references count="1"><reference field="4294967294" count="1" selected="0"><x v="{data}"/></reference></references></pivotArea></autoSortScope>"#).map_err(fmt_error)?;
+            }
             xml.push_str("</pivotField>");
         }
     }
@@ -241,14 +341,14 @@ fn write_pivot_fields(xml: &mut String, fields: &[Field]) -> SheetResult<()> {
     Ok(())
 }
 
-fn write_field_items(xml: &mut String, items: &[FieldItem]) -> SheetResult<()> {
+fn write_field_items(xml: &mut PivotXml, items: &[FieldItem]) -> SheetResult<()> {
     write!(xml, r#"<items count="{}">"#, items.len()).map_err(fmt_error)?;
 
     for item in items {
         xml.push_str("<item");
 
         if let Some(name) = &item.name {
-            write!(xml, r#" n="{}""#, escape_xml(name)).map_err(fmt_error)?;
+            write!(xml, r#" n="{}""#, xstring(name)?).map_err(fmt_error)?;
         }
 
         let item_type_str = item.item_type.as_str();
@@ -262,6 +362,12 @@ fn write_field_items(xml: &mut String, items: &[FieldItem]) -> SheetResult<()> {
         if let Some(selected) = item.selected {
             write!(xml, r#" s="{}""#, if selected { "1" } else { "0" }).map_err(fmt_error)?;
         }
+        if let Some(index) = item.index {
+            write!(xml, r#" x="{index}""#).map_err(fmt_error)?;
+        }
+        if let Some(missing) = item.missing {
+            write_bool_attribute(xml, "m", missing)?;
+        }
         if !item.show_detail {
             xml.push_str(r#" sd="0""#);
         }
@@ -273,7 +379,7 @@ fn write_field_items(xml: &mut String, items: &[FieldItem]) -> SheetResult<()> {
     Ok(())
 }
 
-fn write_row_col_items(xml: &mut String, tag_name: &str, items: &[AxisItem]) -> SheetResult<()> {
+fn write_row_col_items(xml: &mut PivotXml, tag_name: &str, items: &[AxisItem]) -> SheetResult<()> {
     write!(xml, r#"<{} count="{}">"#, tag_name, items.len()).map_err(fmt_error)?;
 
     for item in items {
@@ -290,12 +396,25 @@ fn write_row_col_items(xml: &mut String, tag_name: &str, items: &[AxisItem]) -> 
             write!(xml, r#" i="{}""#, item.i).map_err(fmt_error)?;
         }
 
-        if item.x.is_empty() {
+        if item.item_type == super::ItemType::Grand {
+            // ECMA-376 §18.10.1.44 uses the default zero index on grand totals.
+            xml.push_str("><x/></i>");
+        } else if item.x.is_empty() {
             xml.push_str("/>");
         } else {
             xml.push('>');
             for &x_val in &item.x {
-                write!(xml, r#"<x v="{x_val}"/>"#).map_err(fmt_error)?;
+                if x_val == AxisItem::EMPTY_MEMBER {
+                    // [MS-OI29500] 2.1.766 specifies this index for a position with no item.
+                    xml.push_str(r#"<x v="1048832"/>"#);
+                } else if x_val == 0 {
+                    xml.push_str("<x/>");
+                } else {
+                    let index = i32::try_from(x_val).map_err(|_| {
+                        invalid("pivot line member exceeds the signed field index range")
+                    })?;
+                    write!(xml, r#"<x v="{index}"/>"#).map_err(fmt_error)?;
+                }
             }
             xml.push_str("</i>");
         }
@@ -305,7 +424,7 @@ fn write_row_col_items(xml: &mut String, tag_name: &str, items: &[AxisItem]) -> 
     Ok(())
 }
 
-fn write_page_fields(xml: &mut String, page_fields: &[PageField]) -> SheetResult<()> {
+fn write_page_fields(xml: &mut PivotXml, page_fields: &[PageField]) -> SheetResult<()> {
     write!(xml, r#"<pageFields count="{}">"#, page_fields.len()).map_err(fmt_error)?;
 
     for field in page_fields {
@@ -318,10 +437,10 @@ fn write_page_fields(xml: &mut String, page_fields: &[PageField]) -> SheetResult
             write!(xml, r#" hier="{hier}""#).map_err(fmt_error)?;
         }
         if let Some(name) = &field.name {
-            write!(xml, r#" name="{}""#, escape_xml(name)).map_err(fmt_error)?;
+            write!(xml, r#" name="{}""#, xstring(name)?).map_err(fmt_error)?;
         }
         if let Some(cap) = &field.cap {
-            write!(xml, r#" cap="{}""#, escape_xml(cap)).map_err(fmt_error)?;
+            write!(xml, r#" cap="{}""#, xstring(cap)?).map_err(fmt_error)?;
         }
 
         xml.push_str("/>");
@@ -331,14 +450,14 @@ fn write_page_fields(xml: &mut String, page_fields: &[PageField]) -> SheetResult
     Ok(())
 }
 
-fn write_data_fields(xml: &mut String, data_fields: &[DataField]) -> SheetResult<()> {
+fn write_data_fields(xml: &mut PivotXml, data_fields: &[DataField]) -> SheetResult<()> {
     write!(xml, r#"<dataFields count="{}">"#, data_fields.len()).map_err(fmt_error)?;
 
     for field in data_fields {
         write!(xml, r"<dataField").map_err(fmt_error)?;
 
         if let Some(name) = &field.name {
-            write!(xml, r#" name="{}""#, escape_xml(name)).map_err(fmt_error)?;
+            write!(xml, r#" name="{}""#, xstring(name)?).map_err(fmt_error)?;
         }
 
         write!(xml, r#" fld="{}""#, field.fld).map_err(fmt_error)?;
@@ -369,7 +488,7 @@ fn write_data_fields(xml: &mut String, data_fields: &[DataField]) -> SheetResult
     Ok(())
 }
 
-fn write_filters(xml: &mut String, filters: &[Filter]) -> SheetResult<()> {
+fn write_filters(xml: &mut PivotXml, filters: &[Filter]) -> SheetResult<()> {
     write!(xml, r#"<filters count="{}">"#, filters.len()).map_err(fmt_error)?;
 
     for filter in filters {
@@ -389,16 +508,16 @@ fn write_filters(xml: &mut String, filters: &[Filter]) -> SheetResult<()> {
             write!(xml, r#" evalOrder="{eval_order}""#).map_err(fmt_error)?;
         }
         if let Some(name) = &filter.name {
-            write!(xml, r#" name="{}""#, escape_xml(name)).map_err(fmt_error)?;
+            write!(xml, r#" name="{}""#, xstring(name)?).map_err(fmt_error)?;
         }
         if let Some(desc) = &filter.description {
-            write!(xml, r#" description="{}""#, escape_xml(desc)).map_err(fmt_error)?;
+            write!(xml, r#" description="{}""#, xstring(desc)?).map_err(fmt_error)?;
         }
         if let Some(sv1) = &filter.string_value1 {
-            write!(xml, r#" stringValue1="{}""#, escape_xml(sv1)).map_err(fmt_error)?;
+            write!(xml, r#" stringValue1="{}""#, xstring(sv1)?).map_err(fmt_error)?;
         }
         if let Some(sv2) = &filter.string_value2 {
-            write!(xml, r#" stringValue2="{}""#, escape_xml(sv2)).map_err(fmt_error)?;
+            write!(xml, r#" stringValue2="{}""#, xstring(sv2)?).map_err(fmt_error)?;
         }
 
         xml.push_str("/>");
@@ -408,11 +527,11 @@ fn write_filters(xml: &mut String, filters: &[Filter]) -> SheetResult<()> {
     Ok(())
 }
 
-fn write_pivot_table_style(xml: &mut String, style: &Style) -> SheetResult<()> {
+fn write_pivot_table_style(xml: &mut PivotXml, style: &Style) -> SheetResult<()> {
     xml.push_str("<pivotTableStyleInfo");
 
     if let Some(name) = &style.name {
-        write!(xml, r#" name="{}""#, escape_xml(name)).map_err(fmt_error)?;
+        write!(xml, r#" name="{}""#, xstring(name)?).map_err(fmt_error)?;
     }
     if let Some(show_row_headers) = style.show_row_headers {
         write!(
@@ -459,7 +578,7 @@ fn write_pivot_table_style(xml: &mut String, style: &Style) -> SheetResult<()> {
     Ok(())
 }
 
-fn write_bool_attribute(xml: &mut String, name: &str, value: bool) -> SheetResult<()> {
+fn write_bool_attribute(xml: &mut PivotXml, name: &str, value: bool) -> SheetResult<()> {
     write!(xml, r#" {name}="{}""#, if value { "1" } else { "0" }).map_err(fmt_error)?;
     Ok(())
 }
@@ -534,9 +653,18 @@ fn validate_pivot_cache_definition(cache_def: &Definition) -> SheetResult<()> {
 }
 
 pub fn write_pivot_cache_definition(cache_def: &Definition) -> SheetResult<String> {
-    validate_pivot_cache_definition(cache_def)?;
-    let mut xml = String::with_capacity(4096);
+    write_pivot_cache_definition_with_limit(cache_def, None)
+}
 
+pub(crate) fn write_pivot_cache_definition_with_limit(
+    cache_def: &Definition,
+    maximum: Option<usize>,
+) -> SheetResult<String> {
+    validate_pivot_cache_definition(cache_def)?;
+    PivotXml::render(4096, maximum, |xml| emit_cache_definition(xml, cache_def))
+}
+
+fn emit_cache_definition(xml: &mut PivotXml, cache_def: &Definition) -> SheetResult<()> {
     xml.push_str(XML_HEADER);
     write!(
         xml,
@@ -557,13 +685,13 @@ pub fn write_pivot_cache_definition(cache_def: &Definition) -> SheetResult<Strin
         xml.push_str(r#" refreshOnLoad="1""#);
     }
     if let Some(value) = cache_def.optimize_memory {
-        write_bool_attribute(&mut xml, "optimizeMemory", value)?;
+        write_bool_attribute(xml, "optimizeMemory", value)?;
     }
     if !cache_def.enable_refresh {
         xml.push_str(r#" enableRefresh="0""#);
     }
     if let Some(value) = &cache_def.refreshed_by {
-        write!(xml, r#" refreshedBy="{}""#, escape_xml(value)).map_err(fmt_error)?;
+        write!(xml, r#" refreshedBy="{}""#, xstring(value)?).map_err(fmt_error)?;
     }
     if let Some(value) = cache_def.refreshed_date {
         write!(xml, r#" refreshedDate="{value}""#).map_err(fmt_error)?;
@@ -588,16 +716,16 @@ pub fn write_pivot_cache_definition(cache_def: &Definition) -> SheetResult<Strin
         write!(xml, r#" recordCount="{value}""#).map_err(fmt_error)?;
     }
     if let Some(value) = cache_def.upgrade_on_refresh {
-        write_bool_attribute(&mut xml, "upgradeOnRefresh", value)?;
+        write_bool_attribute(xml, "upgradeOnRefresh", value)?;
     }
     if let Some(value) = cache_def.tuples_cache {
-        write_bool_attribute(&mut xml, "tupleCache", value)?;
+        write_bool_attribute(xml, "tupleCache", value)?;
     }
     if let Some(value) = cache_def.supports_subquery {
-        write_bool_attribute(&mut xml, "supportSubquery", value)?;
+        write_bool_attribute(xml, "supportSubquery", value)?;
     }
     if let Some(value) = cache_def.supports_advanced_drill {
-        write_bool_attribute(&mut xml, "supportAdvancedDrill", value)?;
+        write_bool_attribute(xml, "supportAdvancedDrill", value)?;
     }
     xml.push('>');
 
@@ -610,13 +738,13 @@ pub fn write_pivot_cache_definition(cache_def: &Definition) -> SheetResult<Strin
         xml.push_str("<worksheetSource");
 
         if let Some(sheet) = &cache_def.source_worksheet {
-            write!(xml, r#" sheet="{}""#, escape_xml(sheet)).map_err(fmt_error)?;
+            write!(xml, r#" sheet="{}""#, xstring(sheet)?).map_err(fmt_error)?;
         }
         if let Some(ref_str) = &cache_def.source_ref {
             write!(xml, r#" ref="{}""#, escape_xml(ref_str)).map_err(fmt_error)?;
         }
         if let Some(name) = &cache_def.source_name {
-            write!(xml, r#" name="{}""#, escape_xml(name)).map_err(fmt_error)?;
+            write!(xml, r#" name="{}""#, xstring(name)?).map_err(fmt_error)?;
         }
         if let Some(relationship_id) = &cache_def.source_relationship_id {
             write!(xml, r#" r:id="{}""#, escape_xml(relationship_id)).map_err(fmt_error)?;
@@ -628,18 +756,18 @@ pub fn write_pivot_cache_definition(cache_def: &Definition) -> SheetResult<Strin
         xml.push_str("/>");
     }
 
-    write_cache_fields(&mut xml, &cache_def.cache_fields)?;
+    write_cache_fields(xml, &cache_def.cache_fields)?;
 
     xml.push_str("</pivotCacheDefinition>");
 
-    Ok(xml)
+    Ok(())
 }
 
-fn write_cache_fields(xml: &mut String, fields: &[CacheField]) -> SheetResult<()> {
+fn write_cache_fields(xml: &mut PivotXml, fields: &[CacheField]) -> SheetResult<()> {
     write!(xml, r#"<cacheFields count="{}">"#, fields.len()).map_err(fmt_error)?;
 
     for field in fields {
-        write!(xml, r#"<cacheField name="{}""#, escape_xml(&field.name)).map_err(fmt_error)?;
+        write!(xml, r#"<cacheField name="{}""#, xstring(&field.name)?).map_err(fmt_error)?;
 
         if let Some(num_fmt_id) = field.num_fmt_id {
             write!(xml, r#" numFmtId="{num_fmt_id}""#).map_err(fmt_error)?;
@@ -648,10 +776,10 @@ fn write_cache_fields(xml: &mut String, fields: &[CacheField]) -> SheetResult<()
             xml.push_str(r#" databaseField="0""#);
         }
         if let Some(caption) = &field.caption {
-            write!(xml, r#" caption="{}""#, escape_xml(caption)).map_err(fmt_error)?;
+            write!(xml, r#" caption="{}""#, xstring(caption)?).map_err(fmt_error)?;
         }
         if let Some(property_name) = &field.property_name {
-            write!(xml, r#" propertyName="{}""#, escape_xml(property_name)).map_err(fmt_error)?;
+            write!(xml, r#" propertyName="{}""#, xstring(property_name)?).map_err(fmt_error)?;
         }
         if let Some(server_field) = field.server_field {
             write_bool_attribute(xml, "serverField", server_field)?;
@@ -660,7 +788,7 @@ fn write_cache_fields(xml: &mut String, fields: &[CacheField]) -> SheetResult<()
             xml.push_str(r#" uniqueList="0""#);
         }
         if let Some(formula) = &field.formula {
-            write!(xml, r#" formula="{}""#, escape_xml(formula)).map_err(fmt_error)?;
+            write!(xml, r#" formula="{}""#, xstring(formula)?).map_err(fmt_error)?;
         }
         if let Some(sql_type) = field.sql_type {
             write!(xml, r#" sqlType="{sql_type}""#).map_err(fmt_error)?;
@@ -678,12 +806,12 @@ fn write_cache_fields(xml: &mut String, fields: &[CacheField]) -> SheetResult<()
             write_bool_attribute(xml, "memberPropertyField", member_property_field)?;
         }
 
-        if field.shared_items.is_empty() {
-            xml.push_str("/>");
-        } else {
+        if field.database_field || !field.shared_items.is_empty() {
             xml.push('>');
-            write_shared_items(xml, &field.shared_items)?;
+            write_shared_items(xml, field)?;
             xml.push_str("</cacheField>");
+        } else {
+            xml.push_str("/>");
         }
     }
 
@@ -691,8 +819,53 @@ fn write_cache_fields(xml: &mut String, fields: &[CacheField]) -> SheetResult<()
     Ok(())
 }
 
-fn write_shared_items(xml: &mut String, items: &[Item]) -> SheetResult<()> {
-    write!(xml, r#"<sharedItems count="{}">"#, items.len()).map_err(fmt_error)?;
+fn write_shared_items(xml: &mut PivotXml, field: &CacheField) -> SheetResult<()> {
+    let items = &field.shared_items;
+    xml.push_str("<sharedItems");
+    let types = if items.is_empty() {
+        let Some(types) = field.inline_value_types else {
+            xml.push_str("/>");
+            return Ok(());
+        };
+        types
+    } else {
+        write!(xml, r#" count="{}""#, items.len()).map_err(fmt_error)?;
+        let mut types = super::cache::SharedItemTypes::default();
+        for item in items {
+            types.include(item);
+        }
+        types
+    };
+    // [MS-OI29500] 2.1.797 counts Boolean/error values as text and excludes
+    // blanks from the mixed-types count, including for inline fields.
+    if (types.integer && !types.number) || (types.long_text && !types.text) {
+        return Err(invalid("inconsistent inline PivotCache value types"));
+    }
+    let mixed = u8::from(types.text) + u8::from(types.number) + u8::from(types.date) > 1;
+    for (name, value, default) in [
+        ("containsString", types.text, true),
+        (
+            "containsNonDate",
+            types.text || types.number || !types.date,
+            true,
+        ),
+        ("containsSemiMixedTypes", types.text || types.blank, true),
+        ("containsMixedTypes", mixed, false),
+        ("containsNumber", types.number, false),
+        ("containsInteger", types.integer, false),
+        ("containsDate", types.date, false),
+        ("containsBlank", types.blank, false),
+        ("longText", types.long_text, false),
+    ] {
+        if value != default {
+            write_bool_attribute(xml, name, value)?;
+        }
+    }
+    if items.is_empty() {
+        xml.push_str("/>");
+        return Ok(());
+    }
+    xml.push('>');
 
     for item in items {
         match item {
@@ -707,7 +880,7 @@ fn write_shared_items(xml: &mut String, items: &[Item]) -> SheetResult<()> {
                 write!(xml, r#"<b v="{}"/>"#, if *b { "1" } else { "0" }).map_err(fmt_error)?
             },
             Item::Error(e) => write!(xml, r#"<e v="{}"/>"#, escape_xml(e)).map_err(fmt_error)?,
-            Item::String(s) => write!(xml, r#"<s v="{}"/>"#, escape_xml(s)).map_err(fmt_error)?,
+            Item::String(s) => write!(xml, r#"<s v="{}"/>"#, xstring(s)?).map_err(fmt_error)?,
             Item::DateTime(d) => write!(xml, r#"<d v="{}"/>"#, escape_xml(d)).map_err(fmt_error)?,
         }
     }
@@ -750,9 +923,7 @@ pub fn write_pivot_cache_records(records: &Records) -> SheetResult<String> {
                 Item::Error(e) => {
                     write!(xml, r#"<e v="{}"/>"#, escape_xml(e)).map_err(fmt_error)?
                 },
-                Item::String(s) => {
-                    write!(xml, r#"<s v="{}"/>"#, escape_xml(s)).map_err(fmt_error)?
-                },
+                Item::String(s) => write!(xml, r#"<s v="{}"/>"#, xstring(s)?).map_err(fmt_error)?,
                 Item::DateTime(d) => {
                     write!(xml, r#"<d v="{}"/>"#, escape_xml(d)).map_err(fmt_error)?
                 },
@@ -779,6 +950,31 @@ mod tests {
                 .any(|byte| matches!(byte, b'\n' | b'\r' | b'\t'))
         );
         assert!(!xml.contains("> <"));
+    }
+
+    #[test]
+    fn excel_axis_members_distinguish_zero_blank_and_grand_total() {
+        let members = [
+            AxisItem {
+                x: vec![0, AxisItem::EMPTY_MEMBER, 3],
+                ..Default::default()
+            },
+            AxisItem {
+                item_type: crate::pivot::ItemType::Grand,
+                ..Default::default()
+            },
+        ];
+        for tag in ["rowItems", "colItems"] {
+            let xml =
+                PivotXml::render(128, Some(10), |xml| write_row_col_items(xml, tag, &members))
+                    .unwrap();
+            assert_eq!(
+                xml,
+                format!(
+                    r#"<{tag} count="2"><i><x/><x v="1048832"/><x v="3"/></i><i t="grand"><x/></i></{tag}>"#
+                )
+            );
+        }
     }
 
     #[test]
@@ -851,6 +1047,7 @@ mod tests {
             mapping_count: Some(1),
             member_property_field: Some(true),
             shared_items: vec![Item::String("North & West".to_string()), Item::Number(2.5)],
+            inline_value_types: None,
         });
 
         let xml = write_pivot_cache_definition(&definition).unwrap();

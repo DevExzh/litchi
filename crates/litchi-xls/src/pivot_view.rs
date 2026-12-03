@@ -5,7 +5,7 @@
 //! publishes a new package with an exact whole-package [`Patch`] and
 //! [`Diagnostics`]; [`crate::Package::apply_pivot_views`] replays the patch.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Cursor;
 
 use litchi_cfb::{OleFile, OleWriter};
@@ -15,7 +15,7 @@ use super::pivot_table::{
     PivotLayoutLine, PivotQueryTag, PivotTable, PivotViewEx9, PivotViewExtension,
     PivotViewFieldExtension, QSI_SX_TAG_TYPE, SXADDL_TYPE, SXDI_TYPE, SXEX_TYPE, SXIVD_TYPE,
     SXLI_TYPE, SXPI_TYPE, SXVD_TYPE, SXVDEX_TYPE, SXVIEW_TYPE, SXVIEWEX9_TYPE,
-    is_worksheet_view_record, parse_qsi_sx_tag,
+    is_query_table_sxaddl, is_worksheet_view_record, parse_qsi_sx_tag, parse_sxview,
 };
 use super::raw::Reader;
 use super::writer::biff;
@@ -66,6 +66,8 @@ pub struct Edit {
     original: Vec<u8>,
     original_tables: Vec<Vec<PivotTable>>,
     tables: Vec<Vec<PivotTable>>,
+    // A moved or added view has no slot in the original worksheet stream.
+    source_slots: Vec<Vec<Option<usize>>>,
     original_caches: Vec<PivotCache>,
     caches: Vec<PivotCache>,
     cache_stream_ids: Vec<u16>,
@@ -94,6 +96,10 @@ impl Edit {
         Ok(Self {
             base,
             original: bytes,
+            source_slots: tables
+                .iter()
+                .map(|sheet| (0..sheet.len()).map(Some).collect())
+                .collect(),
             original_tables: tables.clone(),
             tables,
             original_caches: caches.clone(),
@@ -114,6 +120,7 @@ impl Edit {
         Ok(Self {
             base,
             original: Vec::new(),
+            source_slots: Vec::new(),
             original_tables: Vec::new(),
             tables: Vec::new(),
             original_caches: Vec::new(),
@@ -147,6 +154,7 @@ impl Edit {
         self.original = eager.original;
         self.original_tables = eager.original_tables;
         self.tables = eager.tables;
+        self.source_slots = eager.source_slots;
         self.original_caches = eager.original_caches;
         self.caches = eager.caches;
         self.cache_stream_ids = eager.cache_stream_ids;
@@ -172,7 +180,7 @@ impl Edit {
     /// # Errors
     ///
     /// Returns an error if validation, decoding, encoding, or the requested operation fails.
-    pub fn add(&mut self, worksheet: usize, table: PivotTable) -> Result<()> {
+    pub fn add(&mut self, worksheet: usize, mut table: PivotTable) -> Result<()> {
         self.transaction(|tables, _| {
             let target = tables
                 .get_mut(worksheet)
@@ -186,9 +194,12 @@ impl Edit {
                     "duplicate PivotTable name on worksheet",
                 ));
             }
+            normalize_table(&mut table)?;
             target.push(table);
             Ok(())
-        })
+        })?;
+        self.source_slots[worksheet].push(None);
+        Ok(())
     }
 
     /// # Errors
@@ -201,11 +212,14 @@ impl Edit {
         &mut self,
         worksheet: usize,
         index: usize,
-        table: PivotTable,
+        mut table: PivotTable,
     ) -> Result<PivotTable> {
         let mut removed = None;
         self.transaction(|tables, _| {
             let target = table_at_mut(tables, worksheet, index)?;
+            if *target != table {
+                normalize_table(&mut table)?;
+            }
             removed = Some(std::mem::replace(target, table));
             Ok(())
         })?;
@@ -233,7 +247,12 @@ impl Edit {
         F: FnOnce(&mut PivotTable),
     {
         self.transaction(|tables, _| {
-            update(table_at_mut(tables, worksheet, index)?);
+            let table = table_at_mut(tables, worksheet, index)?;
+            let previous = table.clone();
+            update(table);
+            if *table != previous {
+                normalize_table(table)?;
+            }
             Ok(())
         })
     }
@@ -267,6 +286,7 @@ impl Edit {
             removed = Some(target.remove(index));
             Ok(())
         })?;
+        self.source_slots[worksheet].remove(index);
         Ok(removed.expect("transaction ran"))
     }
 
@@ -288,6 +308,11 @@ impl Edit {
         to_sheet: usize,
         to_index: usize,
     ) -> Result<()> {
+        let adjusted = if from_sheet == to_sheet && to_index > index {
+            to_index - 1
+        } else {
+            to_index
+        };
         self.transaction(|tables, _| {
             if from_sheet >= tables.len() || to_sheet >= tables.len() {
                 return Err(Error::WorksheetNotFound(
@@ -301,14 +326,14 @@ impl Edit {
                 ));
             }
             let table = tables[from_sheet].remove(index);
-            let adjusted = if from_sheet == to_sheet && to_index > index {
-                to_index - 1
-            } else {
-                to_index
-            };
             tables[to_sheet].insert(adjusted, table);
             Ok(())
-        })
+        })?;
+        if from_sheet != to_sheet || index != adjusted {
+            self.source_slots[from_sheet].remove(index);
+            self.source_slots[to_sheet].insert(adjusted, None);
+        }
+        Ok(())
     }
 
     /// # Errors
@@ -449,8 +474,13 @@ impl Edit {
             .ok_or_else(|| Error::InvalidData("Workbook stream not found".to_string()))?;
         let refs = workbook_path.iter().map(String::as_str).collect::<Vec<_>>();
         let workbook_stream = input.open_stream(&refs)?;
-        let rewritten_workbook =
-            rewrite_workbook_stream(&workbook_stream, &self.tables, &dirty_sheets)?;
+        let rewritten_workbook = rewrite_workbook_stream(
+            &workbook_stream,
+            &self.original_tables,
+            &self.tables,
+            &self.source_slots,
+            &dirty_sheets,
+        )?;
         let regenerated = regenerate_caches(&self.caches, &dirty_caches)?;
         let mut writer = OleWriter::new();
         for path in paths {
@@ -487,7 +517,6 @@ impl Edit {
         let mut tables = self.tables.clone();
         let mut caches = self.caches.clone();
         edit(&mut tables, &mut caches)?;
-        normalize_tables(&mut tables)?;
         validate_tables(&tables, &caches, &self.cache_stream_ids)?;
         self.tables = tables;
         self.caches = caches;
@@ -506,36 +535,32 @@ fn table_at_mut(
         .ok_or_else(|| invalid(SXVIEW_TYPE, "PivotTable index is out of range"))
 }
 
-fn normalize_tables(sheets: &mut [Vec<PivotTable>]) -> Result<()> {
-    for tables in sheets {
-        for table in tables {
-            table.view.field_count = u16::try_from(table.fields.len())
-                .map_err(|_error| invalid(SXVIEW_TYPE, "field count overflow"))?;
-            for field in &mut table.fields {
-                field.item_count = u16::try_from(field.items.len())
-                    .map_err(|_error| invalid(SXVD_TYPE, "item count overflow"))?;
-            }
-            table.items = table
-                .fields
-                .iter()
-                .flat_map(|field| field.items.iter().cloned())
-                .collect();
-            table.view.row_field_count = u16::try_from(table.row_fields.len())
-                .map_err(|_error| invalid(SXIVD_TYPE, "row axis count overflow"))?;
-            table.view.col_field_count = u16::try_from(table.column_fields.len())
-                .map_err(|_error| invalid(SXIVD_TYPE, "column axis count overflow"))?;
-            table.view.page_field_count = u16::try_from(table.page_entries.len())
-                .map_err(|_error| invalid(SXPI_TYPE, "page count overflow"))?;
-            table.view.data_field_count = u16::try_from(table.data_items.len())
-                .map_err(|_error| invalid(SXDI_TYPE, "data count overflow"))?;
-            table.view.data_row_count = u16::try_from(table.row_lines.len())
-                .map_err(|_error| invalid(SXLI_TYPE, "row line count overflow"))?;
-            table.view.data_col_count = u16::try_from(table.column_lines.len())
-                .map_err(|_error| invalid(SXLI_TYPE, "column line count overflow"))?;
-            if let Some(tag) = &mut table.query_tag {
-                tag.table_name.clone_from(&table.view.name);
-            }
-        }
+fn normalize_table(table: &mut PivotTable) -> Result<()> {
+    table.view.field_count = u16::try_from(table.fields.len())
+        .map_err(|_error| invalid(SXVIEW_TYPE, "field count overflow"))?;
+    for field in &mut table.fields {
+        field.item_count = u16::try_from(field.items.len())
+            .map_err(|_error| invalid(SXVD_TYPE, "item count overflow"))?;
+    }
+    table.items = table
+        .fields
+        .iter()
+        .flat_map(|field| field.items.iter().cloned())
+        .collect();
+    table.view.row_field_count = u16::try_from(table.row_fields.len())
+        .map_err(|_error| invalid(SXIVD_TYPE, "row axis count overflow"))?;
+    table.view.col_field_count = u16::try_from(table.column_fields.len())
+        .map_err(|_error| invalid(SXIVD_TYPE, "column axis count overflow"))?;
+    table.view.page_field_count = u16::try_from(table.page_entries.len())
+        .map_err(|_error| invalid(SXPI_TYPE, "page count overflow"))?;
+    table.view.data_field_count = u16::try_from(table.data_items.len())
+        .map_err(|_error| invalid(SXDI_TYPE, "data count overflow"))?;
+    table.view.data_row_count = u16::try_from(table.row_lines.len())
+        .map_err(|_error| invalid(SXLI_TYPE, "row line count overflow"))?;
+    table.view.data_col_count = u16::try_from(table.column_lines.len())
+        .map_err(|_error| invalid(SXLI_TYPE, "column line count overflow"))?;
+    if let Some(tag) = &mut table.query_tag {
+        tag.table_name.clone_from(&table.view.name);
     }
     Ok(())
 }
@@ -616,7 +641,9 @@ fn validate_tables(
 
 fn rewrite_workbook_stream(
     input: &[u8],
+    original: &[Vec<PivotTable>],
     tables: &[Vec<PivotTable>],
+    source_slots: &[Vec<Option<usize>>],
     dirty: &HashSet<usize>,
 ) -> Result<Vec<u8>> {
     let records = record_ranges(input)?;
@@ -692,7 +719,12 @@ fn rewrite_workbook_stream(
         }
         new_positions.insert(*start, output.len());
         if let Some(sheet) = parsed.filter(|sheet| dirty.contains(sheet)) {
-            output.extend_from_slice(&rewrite_worksheet(source, &tables[sheet])?);
+            output.extend_from_slice(&rewrite_worksheet(
+                source,
+                &original[sheet],
+                &tables[sheet],
+                &source_slots[sheet],
+            )?);
         } else {
             output.extend_from_slice(source);
         }
@@ -716,28 +748,143 @@ fn rewrite_workbook_stream(
     Ok(output)
 }
 
-fn rewrite_worksheet(input: &[u8], tables: &[PivotTable]) -> Result<Vec<u8>> {
-    let mut output = Vec::with_capacity(input.len());
-    let mut inserted = false;
-    for (start, end, kind, body_start, body_end) in record_ranges(input)? {
-        let remove = is_worksheet_view_record(kind)
-            && (kind != QSI_SX_TAG_TYPE
-                || parse_qsi_sx_tag(&input[body_start..body_end])
-                    .is_ok_and(|tag| tag.table_type == 1));
-        if kind == EOF && !inserted {
-            for table in tables {
-                output.extend_from_slice(&serialize_table(table)?);
-            }
-            inserted = true;
+fn rewrite_worksheet(
+    input: &[u8],
+    original: &[PivotTable],
+    tables: &[PivotTable],
+    source_slots: &[Option<usize>],
+) -> Result<Vec<u8>> {
+    // Additions precede their next surviving source view, or the worksheet EOF.
+    let mut slots = vec![None; original.len()];
+    let mut additions = Vec::new();
+    for (table, slot) in tables.iter().zip(source_slots) {
+        if let Some(slot) = slot {
+            slots[*slot] = Some((std::mem::take(&mut additions), table));
+        } else {
+            additions.push(table);
         }
-        if !remove {
+    }
+    let mut output = Vec::with_capacity(input.len());
+    let mut source_index = 0;
+    let mut depth = 0usize;
+    let mut replacing = false;
+    let mut patches = HashMap::new();
+    let mut layout = false;
+    for (start, end, kind, body_start, body_end) in record_ranges(input)? {
+        if kind == BOF {
+            depth += 1;
+            layout = false;
+        }
+        let worksheet_record = depth == 1;
+        if kind == EOF {
+            depth = depth.saturating_sub(1);
+        }
+        // Embedded chart substreams have their own EOF and record vocabulary.
+        if !worksheet_record {
+            output.extend_from_slice(&input[start..end]);
+            continue;
+        }
+        let body = &input[body_start..body_end];
+        if kind == SXVIEW_TYPE || kind == EOF {
+            if patches
+                .values()
+                .any(|records: &VecDeque<_>| !records.is_empty())
+            {
+                return Err(invalid(
+                    SXVIEW_TYPE,
+                    "worksheet view does not contain all edited records",
+                ));
+            }
+            patches.clear();
+        }
+        if kind == SXVIEW_TYPE {
+            replacing = false;
+            // Omitted views have no entry in the editor. Copy their entire record
+            // sequence in place, including records and continuations we cannot model.
+            if let Some(old) = original.get(source_index)
+                && parse_sxview(body).is_ok_and(|header| header == old.view)
+            {
+                replacing = true;
+                if let Some((before, table)) = slots[source_index].take() {
+                    for added in before {
+                        output.extend(serialize_table(added)?);
+                    }
+                    replacing = table != old;
+                    if replacing {
+                        let encoded = serialize_table(table)?;
+                        if let Some(changes) = record_edits(old, &encoded)? {
+                            patches = changes;
+                            replacing = false;
+                        } else {
+                            output.extend(encoded);
+                        }
+                    }
+                }
+                source_index += 1;
+            }
+        }
+        layout = kind == SXLI_TYPE || (layout && kind == 0x003c);
+        let view_record = is_worksheet_view_record(kind)
+            && (kind != QSI_SX_TAG_TYPE
+                || parse_qsi_sx_tag(body).is_ok_and(|tag| tag.table_type == 1))
+            && (kind != SXADDL_TYPE || !is_query_table_sxaddl(body));
+        if kind == EOF {
+            for table in additions.drain(..) {
+                output.extend(serialize_table(table)?);
+            }
+        }
+        if view_record
+            && let Some(Some(bytes)) = patches.get_mut(&kind).and_then(VecDeque::pop_front)
+        {
+            output.extend(bytes);
+            continue;
+        }
+        if !(replacing && (layout || view_record)) {
             output.extend_from_slice(&input[start..end]);
         }
     }
-    if !inserted {
-        return Err(invalid(EOF, "worksheet has no EOF"));
+    if source_index != original.len() {
+        return Err(invalid(
+            SXVIEW_TYPE,
+            "could not locate all editable PivotTables in the worksheet",
+        ));
     }
     Ok(output)
+}
+
+type RecordEdits = HashMap<u16, VecDeque<Option<Vec<u8>>>>;
+
+// For edits that retain the record layout, patch only the changed records.
+// The source may use a different string encoding or SXLI continuation split
+// from the writer. Untouched physical records stay in their original positions.
+fn record_edits(old: &PivotTable, edited: &[u8]) -> Result<Option<RecordEdits>> {
+    let Ok(original) = serialize_table(old) else {
+        return Ok(None);
+    };
+    let before = record_ranges(&original)?;
+    let after = record_ranges(edited)?;
+    if before.len() != after.len() {
+        return Ok(None);
+    }
+    let mut patches = RecordEdits::new();
+    for (&(start, end, kind, _, _), &(new_start, new_end, new_kind, _, _)) in
+        before.iter().zip(&after)
+    {
+        if kind != new_kind {
+            return Ok(None);
+        }
+        let replacement = &edited[new_start..new_end];
+        let changed = &original[start..end] != replacement;
+        if changed && matches!(kind, SXLI_TYPE | 0x003c | SXADDL_TYPE) {
+            return Ok(None);
+        }
+        patches
+            .entry(kind)
+            .or_default()
+            .push_back(changed.then(|| replacement.to_vec()));
+    }
+    patches.retain(|_, entries| entries.iter().any(Option::is_some));
+    Ok(Some(patches))
 }
 
 fn serialize_table(table: &PivotTable) -> Result<Vec<u8>> {
@@ -875,17 +1022,24 @@ fn write_lines(out: &mut Vec<u8>, lines: &[PivotLayoutLine]) -> Result<()> {
     }
     let mut body = Vec::new();
     for line in lines {
+        if usize::from(line.displayed_item_count) > line.item_indices.len() {
+            return Err(invalid(
+                SXLI_TYPE,
+                "displayed layout item count exceeds the line width",
+            ));
+        }
         body.extend_from_slice(&line.repeated_item_count.to_le_bytes());
         body.extend_from_slice(&line.item_type.to_le_bytes());
-        body.extend_from_slice(
-            &crate::utils::truncate_usize_to_u16(line.item_indices.len()).to_le_bytes(),
-        );
+        body.extend_from_slice(&line.displayed_item_count.to_le_bytes());
         body.extend_from_slice(&line.custom_name_flags.to_le_bytes());
         for value in &line.item_indices {
             body.extend_from_slice(&value.to_le_bytes());
         }
     }
-    record(out, SXLI_TYPE, &body)
+    for (index, chunk) in body.chunks(MAX_RECORD).enumerate() {
+        record(out, if index == 0 { SXLI_TYPE } else { 0x003c }, chunk)?;
+    }
+    Ok(())
 }
 fn write_field_extension(out: &mut Vec<u8>, value: &PivotViewFieldExtension) -> Result<()> {
     let mut body = Vec::new();
@@ -1021,6 +1175,16 @@ fn record(out: &mut Vec<u8>, kind: u16, body: &[u8]) -> Result<()> {
 fn regenerate_caches(caches: &[PivotCache], dirty: &HashSet<u16>) -> Result<HashMap<u16, Vec<u8>>> {
     let mut result = HashMap::new();
     for cache in caches.iter().filter(|c| dirty.contains(&c.stream_id())) {
+        if !cache.calculated_items().is_empty()
+            || cache
+                .fields()
+                .iter()
+                .any(|f| !f.formula_records().is_empty())
+        {
+            return Err(Error::UnsupportedFeature(
+                "regenerating a PivotCache with calculated items or fields".into(),
+            ));
+        }
         let source = cache
             .fields()
             .iter()
@@ -1163,7 +1327,7 @@ mod tests {
         let mut out_of_range = raw_record(BOF, &[]);
         out_of_range.extend(bound_sheet(u32::MAX));
         out_of_range.extend(raw_record(EOF, &[]));
-        assert!(rewrite_workbook_stream(&out_of_range, &[], &HashSet::new()).is_err());
+        assert!(rewrite_workbook_stream(&out_of_range, &[], &[], &[], &HashSet::new()).is_err());
 
         let mut duplicate = raw_record(BOF, &[]);
         duplicate.extend(bound_sheet(28));
@@ -1171,13 +1335,13 @@ mod tests {
         duplicate.extend(raw_record(EOF, &[]));
         duplicate.extend(raw_record(BOF, &[]));
         duplicate.extend(raw_record(EOF, &[]));
-        assert!(rewrite_workbook_stream(&duplicate, &[], &HashSet::new()).is_err());
+        assert!(rewrite_workbook_stream(&duplicate, &[], &[], &[], &HashSet::new()).is_err());
 
         let mut inside_record = raw_record(BOF, &[]);
         inside_record.extend(bound_sheet(19));
         inside_record.extend(raw_record(EOF, &[]));
         inside_record.extend(raw_record(BOF, &[]));
         inside_record.extend(raw_record(EOF, &[]));
-        assert!(rewrite_workbook_stream(&inside_record, &[], &HashSet::new()).is_err());
+        assert!(rewrite_workbook_stream(&inside_record, &[], &[], &[], &HashSet::new()).is_err());
     }
 }

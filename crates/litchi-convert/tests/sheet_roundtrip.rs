@@ -260,6 +260,19 @@ fn xml_attribute_budget_is_applied_to_generated_xlsx() {
     let options = Options::new().limits(litchi_convert::Limits::new().max_xml_attributes(1));
     let error = convert(&fixture.source_bytes(), FileFormat::Xlsx, &options).unwrap_err();
     assert!(matches!(error, Error::Write { .. }), "{error}");
+
+    let maximum = litchi_xlsx::XML_ATTRIBUTE_CEILING;
+    assert_eq!(Options::new().limits.max_xml_attributes, maximum);
+    let options = litchi_xlsx::authoring::Options::new().max_xml_attributes(maximum + 1);
+    let error = litchi_xlsx::authoring::write(&Default::default(), &options).unwrap_err();
+    let detail = error
+        .into_inner()
+        .unwrap()
+        .downcast::<litchi_xlsx::Error>()
+        .unwrap();
+    assert!(
+        matches!(*detail, litchi_xlsx::Error::InvalidLimit {kind: litchi_xlsx::LimitKind::XmlAttributes, value, maximum: cap} if value == maximum as u64 + 1 && cap == maximum as u64)
+    );
 }
 
 #[test]

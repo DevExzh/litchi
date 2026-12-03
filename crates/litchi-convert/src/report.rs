@@ -401,6 +401,10 @@ pub enum ImageKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum TargetLimit {
+    /// XML attributes in a PivotCache definition part.
+    PivotCacheDefinitionAttributes,
+    /// XML attributes in a PivotTable definition part.
+    PivotTableAttributes,
     /// Rows per worksheet.
     Rows,
     /// Columns per worksheet.
@@ -519,6 +523,36 @@ pub enum Reason {
         stream: &'static str,
         /// The properties not carried.
         dropped: PropertyGroup,
+    },
+    /// A saved PivotCache records part would exceed the target XML attribute budget.
+    /// A degraded finding refreshes the local cache on load. A dropped finding
+    /// identifies a view whose external source cannot refresh from this workbook.
+    PivotCacheRecordsAttributeLimit {
+        /// Zero-based cache index in the source workbook.
+        cache_index: u16,
+        /// Exact number of XML attributes needed to store the saved rows.
+        required: usize,
+        /// Per-part attribute budget selected for this conversion.
+        maximum: usize,
+    },
+    /// Pivot-specific differential formatting was omitted from a retained PivotTable.
+    PivotFormattingRules {
+        /// Number of SXFORMAT rules in the source view.
+        count: u16,
+    },
+    /// A retained PivotTable has selection rules that the target cannot apply.
+    PivotSelectionRules {
+        /// Number of SXSELECT rules in the source view.
+        count: u16,
+    },
+    /// Named cell styles for the page, body or vacated cells of a retained PivotTable were omitted.
+    PivotCellStyles,
+    /// The source PivotTable style could not be applied to its retained view.
+    PivotTableStyle,
+    /// A source PivotTable could not be carried to the target.
+    PivotTable {
+        /// The cache, view or layout feature that prevented conversion.
+        detail: &'static str,
     },
     /// The conversion invalidates the construct (for example a signature).
     Invalidated,

@@ -236,3 +236,119 @@ mod parse_tests {
         }
     }
 }
+
+#[test]
+fn continued_layout_preserves_a_split_item_and_the_following_record() {
+    let line = [0, 0, 0, 0, 1, 0, 0, 0, 7, 0];
+    let tail = [0x3c, 0, 1, 0, 0, 0xf1, 0, 0, 0];
+    let mut records = litchi_biff::Records::new(&tail, litchi_biff::Limits::default()).unwrap();
+    let joined = layout_payload(&line[..9], &mut records).unwrap();
+    assert_eq!(parse_sxli(&joined, 1, 1).unwrap()[0].item_indices, [7]);
+    assert_eq!(records.next().unwrap().unwrap().kind().get(), 0xf1);
+}
+
+fn cache_record(bytes: &mut Vec<u8>, kind: u16, payload: &[u8]) {
+    bytes.extend_from_slice(&kind.to_le_bytes());
+    bytes.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+    bytes.extend_from_slice(payload);
+}
+
+fn inline_cache(flags: u16, row_count: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut header = [0u8; 20];
+    header[..4].copy_from_slice(&row_count.to_le_bytes());
+    header[4..6].copy_from_slice(&1u16.to_le_bytes());
+    header[6..8].copy_from_slice(&flags.to_le_bytes());
+    header[10..12].copy_from_slice(&1u16.to_le_bytes());
+    header[12..14].copy_from_slice(&1u16.to_le_bytes());
+    cache_record(&mut bytes, 0xc6, &header);
+    let mut field = vec![0; 14];
+    field.extend_from_slice(&[1, 0, 0, b'X']);
+    cache_record(&mut bytes, 0xc7, &field);
+    cache_record(&mut bytes, 0x1bb, &[0, 0]);
+    bytes
+}
+
+#[test]
+fn all_inline_cache_rows_can_omit_sxdbb() {
+    let mut bytes = inline_cache(1, 2);
+    cache_record(&mut bytes, 0xc9, &3.5f64.to_le_bytes());
+    cache_record(&mut bytes, 0xcd, &[1, 0, 0, b'Y']);
+    cache_record(&mut bytes, 0xa, &[]);
+    let cache = parse_pivot_cache_stream(&bytes).unwrap();
+    assert_eq!(
+        cache.rows(),
+        [
+            vec![PivotCacheItem::Number(3.5)],
+            vec![PivotCacheItem::from("Y")]
+        ]
+    );
+}
+
+#[test]
+fn a_missing_invalid_cache_body_is_unsaved_but_a_partial_rowset_is_rejected() {
+    let mut bytes = inline_cache(3, 2);
+    let mut missing = bytes.clone();
+    cache_record(&mut missing, 0xa, &[]);
+    assert!(
+        !parse_pivot_cache_stream(&missing)
+            .unwrap()
+            .has_saved_records()
+    );
+    cache_record(&mut bytes, 0xc9, &1.0f64.to_le_bytes());
+    cache_record(&mut bytes, 0xa, &[]);
+    assert!(parse_pivot_cache_stream(&bytes).is_err());
+}
+
+#[test]
+fn calculated_cache_formulas_keep_their_operands_and_item_rules() {
+    let mut field = inline_cache(0, 0);
+    let mut formula = Vec::new();
+    cache_record(&mut formula, 0xf9, &[6, 0, 1, 0, 0x18, 0x1d, 0, 0, 0, 0]);
+    cache_record(&mut formula, 0xf6, &[0, 0, 0, 0, 0xff, 0xff, 0, 0]);
+    field.extend_from_slice(&formula);
+    cache_record(&mut field, 0xa, &[]);
+    assert_eq!(
+        parse_pivot_cache_stream(&field).unwrap().fields()[0].formula_records(),
+        formula
+    );
+
+    let decoded = parse_pivot_cache_stream(&field).unwrap();
+    let expr = decoded.fields()[0]
+        .formula_expression(&decoded)
+        .unwrap()
+        .unwrap();
+    assert!(matches!(expr, litchi_sheet::formula::Expr::Name(n) if n.name == "X"));
+    let mut item = inline_cache(0, 0);
+    let directory = item.split_off(24);
+    let mut ext = [0; 12];
+    ext[8] = 1;
+    cache_record(&mut item, 0x122, &ext);
+    let mut rule = Vec::new();
+    cache_record(&mut rule, 0xf9, &[3, 0, 0, 0, 0x1e, 1, 0]);
+    cache_record(&mut rule, 0xf0, &[0, 0, 0, 0, 0, 0, 1, 0]);
+    cache_record(&mut rule, 0xf2, &[0, 0, 0, 0, 0, 0, 1, 0]);
+    cache_record(&mut rule, 0xf5, &[0, 0]);
+    cache_record(&mut rule, 0x103, &[0, 0, 0xff, 0xff]);
+    item.extend_from_slice(&rule);
+    item.extend_from_slice(&directory);
+    cache_record(&mut item, 0xa, &[]);
+    assert_eq!(
+        parse_pivot_cache_stream(&item).unwrap().calculated_items(),
+        [rule]
+    );
+    // The formula declares a named operand but its next record is SxRule.
+    item[44 + 2] = 1;
+    assert!(parse_pivot_cache_stream(&item).is_err());
+}
+
+#[test]
+fn sxdtr_day_zero_can_have_a_time_of_day() {
+    let time = PivotCacheDateTime::try_new(1900, 1, 0, 7, 30, 15).unwrap();
+    assert_eq!(
+        (time.day(), time.hour(), time.minute(), time.second()),
+        (0, 7, 30, 15)
+    );
+    assert!(PivotCacheDateTime::try_new(1900, 2, 0, 7, 30, 15).is_err());
+    assert!(PivotCacheDateTime::try_new(1900, 1, 0, 24, 0, 0).is_err());
+}

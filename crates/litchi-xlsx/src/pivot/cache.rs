@@ -24,6 +24,49 @@ impl Item {
     }
 }
 
+/// Value types present in an inline PivotCache field (ECMA-376 §18.10.1.90).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct SharedItemTypes {
+    /// The field contains text, Boolean or error values.
+    pub text: bool,
+    /// The field contains at least one number.
+    pub number: bool,
+    /// All numeric values are integers and at least one is present.
+    pub integer: bool,
+    /// The field contains a date or time.
+    pub date: bool,
+    /// The field contains a missing value.
+    pub blank: bool,
+    /// A string exceeds 255 UTF-16 code units.
+    pub long_text: bool,
+}
+
+impl SharedItemTypes {
+    /// Include a numeric value in the field's number and integer flags.
+    pub fn include_number(&mut self, number: f64) {
+        self.integer = (!self.number || self.integer) && number.fract() == 0.0;
+        self.number = true;
+    }
+
+    /// Include a string in the field's text and long-text flags.
+    pub fn include_string(&mut self, value: &str) {
+        self.text = true;
+        self.long_text |= value.encode_utf16().take(256).count() > 255;
+    }
+
+    pub(crate) fn include(&mut self, item: &Item) {
+        match item {
+            Item::Number(n) => self.include_number(*n),
+            Item::String(s) => self.include_string(s),
+            Item::Boolean(_) | Item::Error(_) => self.text = true,
+            Item::DateTime(_) => self.date = true,
+            Item::Missing => self.blank = true,
+            Item::Index(_) => {},
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Field {
     pub name: String,
@@ -40,6 +83,8 @@ pub struct Field {
     pub mapping_count: Option<u32>,
     pub member_property_field: Option<bool>,
     pub shared_items: Vec<Item>,
+    /// The types of values stored directly in cache records when this field has no shared items.
+    pub inline_value_types: Option<SharedItemTypes>,
 }
 
 impl Default for Field {
@@ -59,6 +104,7 @@ impl Default for Field {
             mapping_count: None,
             member_property_field: None,
             shared_items: Vec::new(),
+            inline_value_types: None,
         }
     }
 }

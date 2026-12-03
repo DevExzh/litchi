@@ -39,6 +39,9 @@ fn cache_records(data: &[u8]) -> Result<Vec<(u16, &[u8])>> {
             expected: end,
             found: data.len(),
         })?;
+        if kind == 0x000a && (!body.is_empty() || end != data.len()) {
+            return Err(cache_invalid(kind, "PivotCache EOF must end its stream"));
+        }
         records.push((kind, body));
         offset = end;
     }
@@ -180,6 +183,27 @@ fn parse_cache_item(record_type: u16, data: &[u8]) -> Result<PivotCacheItem> {
 /// Panics only if an internal BIFF invariant has been violated.
 pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
     let records = cache_records(data)?;
+    if !matches!(records.last(), Some((0x000a, _))) {
+        return Err(cache_invalid(
+            0x000a,
+            "PivotCache stream has no terminal EOF",
+        ));
+    }
+    parse_cache_records(&records)
+}
+
+/// Read a workbook's independent PivotCache stream. Only a complete cache
+/// can use its physical stream boundary for the missing EOF ([MS-XLS] 2.1.7.12).
+pub(crate) fn read_workbook_cache(data: &[u8]) -> Result<(PivotCache, bool)> {
+    let records = cache_records(data)?;
+    let missing_eof = !matches!(records.last(), Some((0x000a, _)));
+    // With no EOF, the missing-saved-rows substitute is unavailable. The
+    // directory and all declared saved rows must parse to the stream boundary.
+    let cache = parse_cache_records(&records)?;
+    Ok((cache, missing_eof))
+}
+
+fn parse_cache_records(records: &[(u16, &[u8])]) -> Result<PivotCache> {
     let (sxdb_type, sxdb) = records
         .first()
         .ok_or_else(|| cache_invalid(0x00C6, "empty PivotCache stream"))?;
@@ -204,11 +228,16 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
         ));
     }
     let mut position = 1usize;
-    if records
-        .get(position)
-        .is_some_and(|(kind, _)| *kind == 0x0122)
-    {
+    let mut calculated_items = Vec::new();
+    if let Some((0x0122, ext)) = records.get(position) {
+        if ext.len() != 12 {
+            return Err(cache_invalid(0x0122, "invalid SXDBEx length"));
+        }
+        let count = binary::read_u32_le_at(ext, 8)?;
         position += 1;
+        for _ in 0..count {
+            calculated_items.push(super::formula::item(records, &mut position)?);
+        }
     }
     let mut fields = Vec::with_capacity(field_count);
     for _ in 0..field_count {
@@ -239,6 +268,11 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
             return Err(cache_invalid(*kind, "invalid SXFDBTYPE"));
         }
         position += 1;
+        let formula_records = if records.get(position).is_some_and(|r| r.0 == 0xf9) {
+            super::formula::field(records, &mut position)?
+        } else {
+            Vec::new()
+        };
         let mut group_items = Vec::with_capacity(group_count);
         for _ in 0..group_count {
             let (kind, body) = records
@@ -283,7 +317,8 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
                 });
             }
             let group_flags = u16::from_le_bytes((*body).try_into().unwrap());
-            let group_type = (group_flags >> 2) & 0xF;
+            // [MS-XLS] 2.4.300: iByType is three bits. The upper eleven bits are unused.
+            let group_type = (group_flags >> 2) & 7;
             position += 1;
             let mut limits = Vec::with_capacity(3);
             for _ in 0..3 {
@@ -293,7 +328,7 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
                 limits.push(parse_cache_item(*kind, body)?);
                 position += 1;
             }
-            if group_type == 8 {
+            if group_type == 0 {
                 let numbers = limits
                     .iter()
                     .map(|item| match item {
@@ -379,6 +414,7 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
             ));
         }
         fields.push(PivotCacheField {
+            formula_records,
             name,
             flags,
             group_parent: (flags & 0x0008 != 0).then_some(raw_parent),
@@ -389,17 +425,29 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
         });
     }
     let mut rows = Vec::new();
+    let indices_per_row = fields
+        .iter()
+        .take(standard_field_count)
+        .filter(|field| !field.items.is_empty())
+        .count();
+    let mut shared_indices = Vec::new();
     while let Some((kind, body)) = records.get(position) {
         if *kind == 0x000A {
             position += 1;
             break;
         }
-        if *kind != 0x00C8 {
-            return Err(cache_invalid(*kind, "expected SXINDEXLIST or EOF"));
-        }
+        // [MS-XLS] 2.1.7.12: DBB = [SXDBB] *SXOPER. When all source
+        // fields are inline the first scalar is itself the start of the row.
+        let index_bytes = if *kind == 0x00C8 {
+            position += 1;
+            *body
+        } else if indices_per_row == 0 && standard_field_count > 0 {
+            &[][..]
+        } else {
+            return Err(cache_invalid(*kind, "expected SXDBB or EOF"));
+        };
         let mut body_offset = 0usize;
-        let mut row = Vec::with_capacity(fields.len());
-        position += 1;
+        let mut row = Vec::with_capacity(standard_field_count);
         for field in fields.iter().take(standard_field_count) {
             if field.items.is_empty() {
                 let (item_type, item_body) = records
@@ -409,21 +457,22 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
                 position += 1;
             } else {
                 let width = if field.flags & 0x0200 != 0 { 2 } else { 1 };
-                let encoded =
-                    body.get(body_offset..body_offset + width)
-                        .ok_or(Error::InvalidLength {
-                            expected: body_offset + width,
-                            found: body.len(),
-                        })?;
+                let encoded = index_bytes.get(body_offset..body_offset + width).ok_or(
+                    Error::InvalidLength {
+                        expected: body_offset + width,
+                        found: index_bytes.len(),
+                    },
+                )?;
                 let index = if width == 2 {
-                    usize::from(u16::from_le_bytes(encoded.try_into().unwrap()))
+                    u16::from_le_bytes(encoded.try_into().unwrap())
                 } else {
-                    usize::from(encoded[0])
+                    u16::from(encoded[0])
                 };
+                shared_indices.push(index);
                 row.push(
                     field
                         .items
-                        .get(index)
+                        .get(usize::from(index))
                         .ok_or_else(|| {
                             cache_invalid(0x00C8, "SXINDEXLIST item index out of range")
                         })?
@@ -432,7 +481,7 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
                 body_offset += width;
             }
         }
-        if body_offset != body.len() {
+        if body_offset != index_bytes.len() {
             return Err(cache_invalid(
                 0x00C8,
                 "SXINDEXLIST payload size does not match fields",
@@ -446,15 +495,27 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
             "trailing PivotCache records after EOF",
         ));
     }
-    if cache_flags & 1 != 0 && rows.len() != record_count as usize {
+    // A complete field directory followed immediately by EOF is an empty
+    // cache body. Some producers mark these missing rows as both saved and
+    // invalid. The workbook reports the missing saved records and a consumer
+    // can refresh from the original source. A partial body is ambiguous.
+    let missing_invalid_rows = cache_flags & 3 == 3
+        && rows.is_empty()
+        && records
+            .last()
+            .is_some_and(|&(kind, body)| kind == 0x000a && body.is_empty());
+    if cache_flags & 1 != 0 && rows.len() != record_count as usize && !missing_invalid_rows {
         return Err(cache_invalid(0x00C6, "saved PivotCache row count mismatch"));
     }
     Ok(PivotCache {
         stream_id,
         flags: cache_flags,
         record_count,
+        calculated_items,
         fields,
         rows,
+        shared_indices,
+        indices_per_row,
     })
 }
 
@@ -884,6 +945,28 @@ pub fn parse_sxvdex(data: &[u8]) -> Result<PivotViewFieldExtension> {
     })
 }
 
+/// [MS-XLS] 2.1.7.20.6: PIVOTLI is an SXLI followed by zero or more
+/// Continue records. A physical boundary can fall inside a layout line.
+pub(crate) fn layout_payload<'a>(
+    first: &'a [u8],
+    remaining: &mut litchi_biff::Records<'a>,
+) -> Result<std::borrow::Cow<'a, [u8]>> {
+    let mut payload = std::borrow::Cow::Borrowed(first);
+    let mut lookahead = remaining.clone();
+    while let Some(record) = lookahead.next().transpose()? {
+        if record.kind().get() != 0x003c {
+            break;
+        }
+        let bytes = payload.to_mut();
+        bytes
+            .try_reserve(record.payload().len())
+            .map_err(|_| Error::Allocation("PivotTable layout lines"))?;
+        bytes.extend_from_slice(record.payload());
+        *remaining = lookahead.clone();
+    }
+    Ok(payload)
+}
+
 pub(crate) fn parse_sxli(
     data: &[u8],
     expected_lines: usize,
@@ -927,6 +1010,7 @@ pub(crate) fn parse_sxli(
         lines.push(PivotLayoutLine {
             repeated_item_count: u16::from_le_bytes([line[0], line[1]]),
             item_type: u16::from_le_bytes([line[2], line[3]]),
+            displayed_item_count: u16::from_le_bytes([line[4], line[5]]),
             custom_name_flags: u16::from_le_bytes([line[6], line[7]]),
             item_indices: indices,
         });

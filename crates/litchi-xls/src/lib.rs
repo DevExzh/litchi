@@ -347,9 +347,10 @@ pub use pivot_table::{
     PageFieldEntry, PivotAdditionalExtension, PivotAxis, PivotAxisField, PivotCache,
     PivotCacheDateGroupUnit, PivotCacheDateGrouping, PivotCacheDateTime,
     PivotCacheDiscreteGrouping, PivotCacheError, PivotCacheField, PivotCacheGrouping,
-    PivotCacheItem, PivotCacheNumericGrouping, PivotDataItem, PivotFunction, PivotItemType,
-    PivotLayoutLine, PivotPageSelection, PivotQueryTag, PivotSourceType, PivotTable, PivotViewDef,
-    PivotViewEx9, PivotViewExtension, PivotViewField, PivotViewFieldExtension, PivotViewItem,
+    PivotCacheItem, PivotCacheNumericGrouping, PivotCacheSource, PivotDataItem, PivotFunction,
+    PivotItemType, PivotLayoutLine, PivotPageSelection, PivotQueryTag, PivotSourceType, PivotTable,
+    PivotViewDef, PivotViewEx9, PivotViewExtension, PivotViewField, PivotViewFieldExtension,
+    PivotViewItem,
 };
 
 /// Sheet protection parsing (PROTECT, OBJECTPROTECT, SCENPROTECT, PASSWORD)

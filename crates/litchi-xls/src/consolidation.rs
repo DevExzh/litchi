@@ -188,7 +188,9 @@ impl ConsolidationBuiltInName {
             _ => return invalid(DCON_BIN_RECORD_TYPE, "DConBin built-in name must be 0..=13"),
         })
     }
-    pub(crate) const fn code(self) -> u8 {
+    /// BIFF built-in defined-name ordinal in the DConBin record.
+    #[must_use]
+    pub const fn code(self) -> u8 {
         match self {
             Self::ConsolidateArea => 0,
             Self::AutoOpen => 1,
@@ -464,11 +466,7 @@ impl ConsolidationCollector {
                         "data-consolidation source is detached from DCon",
                     );
                 };
-                let source = match record_type {
-                    DCON_REF_RECORD_TYPE => parse_ref(data)?,
-                    DCON_NAME_RECORD_TYPE => parse_name(data)?,
-                    _ => parse_bin(data)?,
-                };
+                let source = parse_source(record_type, data)?;
                 value.add_source(source)?;
             },
             _ => self.state.close(),
@@ -497,6 +495,16 @@ fn parse_dcon(data: &[u8]) -> Result<Consolidation> {
     value.create_links = boolean(&data[6..8], DCON_RECORD_TYPE)?;
     Ok(value)
 }
+/// Decode a DREF in either a consolidation directory or a PivotCache source.
+pub(crate) fn parse_source(kind: u16, data: &[u8]) -> Result<ConsolidationSource> {
+    match kind {
+        DCON_REF_RECORD_TYPE => parse_ref(data),
+        DCON_NAME_RECORD_TYPE => parse_name(data),
+        DCON_BIN_RECORD_TYPE => parse_bin(data),
+        _ => invalid(kind, "expected a data source reference"),
+    }
+}
+
 fn parse_ref(data: &[u8]) -> Result<ConsolidationSource> {
     let mut c = Cursor::new(data, DCON_REF_RECORD_TYPE);
     let range = ConsolidationRange::new(c.u16()?, c.u16()?, c.u8()?, c.u8()?)?;

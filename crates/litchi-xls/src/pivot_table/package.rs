@@ -529,118 +529,116 @@ fn ranges_overlap(left: &PivotViewDef, right: &PivotViewDef) -> bool {
         && right.first_col <= left.last_col
 }
 
-pub(crate) fn validate_pivot_cache_links(
-    worksheets: &[crate::worksheet::Worksheet],
+pub(crate) fn validate_pivot_cache_link(
+    table: &PivotTable,
     caches: &[PivotCache],
     cache_stream_ids: &[u16],
 ) -> Result<()> {
-    for worksheet in worksheets {
-        for table in worksheet.pivot_tables() {
-            let stream_id = *cache_stream_ids
-                .get(usize::from(table.view.cache_index))
-                .ok_or_else(|| {
-                    cache_invalid(SXVIEW_TYPE, "SXVIEW global cache index is out of range")
-                })?;
-            let cache = caches
+    let stream_id = *cache_stream_ids
+        .get(usize::from(table.view.cache_index))
+        .ok_or_else(|| cache_invalid(SXVIEW_TYPE, "SXVIEW global cache index is out of range"))?;
+    let cache = caches
+        .iter()
+        .find(|cache| cache.stream_id() == stream_id)
+        .ok_or_else(|| {
+            cache_invalid(
+                SXVIEW_TYPE,
+                "SXStreamID has no matching PivotCache storage stream",
+            )
+        })?;
+    if table.fields.len() != cache.fields().len() {
+        return Err(cache_invalid(
+            SXVIEW_TYPE,
+            "SXVIEW field count does not match linked PivotCache",
+        ));
+    }
+    validate_axis_fields(table, &table.row_fields, PivotAxis::Row)?;
+    validate_axis_fields(table, &table.column_fields, PivotAxis::Column)?;
+    for (index, field) in table.fields.iter().enumerate() {
+        // [MS-XLS] 2.4.309: a field with the data bit set has an
+        // SXDI record that names it.
+        if field.axis.is_data()
+            && !table
+                .data_items
                 .iter()
-                .find(|cache| cache.stream_id() == stream_id)
-                .ok_or_else(|| {
-                    cache_invalid(
-                        SXVIEW_TYPE,
-                        "SXStreamID has no matching PivotCache storage stream",
-                    )
-                })?;
-            if table.fields.len() != cache.fields().len() {
+                .any(|item| usize::from(item.source_field_index) == index)
+        {
+            return Err(cache_invalid(
+                SXVD_TYPE,
+                "data-axis pivot field has no SXDI data item",
+            ));
+        }
+        let cache_field = &cache.fields()[index];
+        let visible_items = cache_field
+            .grouping()
+            .map_or(cache_field.items(), PivotCacheGrouping::group_items);
+        for item in &field.items {
+            if item.item_type.code() == 0 && usize::from(item.cache_index) >= visible_items.len() {
                 return Err(cache_invalid(
-                    SXVIEW_TYPE,
-                    "SXVIEW field count does not match linked PivotCache",
+                    SXVI_TYPE,
+                    "SXVI cache item ordinal is out of range",
                 ));
             }
-            validate_axis_fields(table, &table.row_fields, PivotAxis::Row)?;
-            validate_axis_fields(table, &table.column_fields, PivotAxis::Column)?;
-            for (index, field) in table.fields.iter().enumerate() {
-                // [MS-XLS] 2.4.309: a field with the data bit set has an
-                // SXDI record that names it.
-                if field.axis.is_data()
-                    && !table
-                        .data_items
-                        .iter()
-                        .any(|item| usize::from(item.source_field_index) == index)
-                {
+        }
+        if let Some(extension) = &field.extension {
+            // [MS-XLS] 2.4.310: these ordinals select a data item
+            // only when AutoSort or AutoShow is enabled.
+            for (enabled, ordinal) in [
+                (
+                    extension.flags & (1 << 9) != 0,
+                    extension.auto_sort_data_index,
+                ),
+                (
+                    extension.flags & (1 << 11) != 0,
+                    extension.auto_show_data_index,
+                ),
+            ] {
+                if enabled && ordinal.is_some_and(|i| usize::from(i) >= table.data_items.len()) {
                     return Err(cache_invalid(
-                        SXVD_TYPE,
-                        "data-axis pivot field has no SXDI data item",
-                    ));
-                }
-                let cache_field = &cache.fields()[index];
-                let visible_items = cache_field
-                    .grouping()
-                    .map_or(cache_field.items(), PivotCacheGrouping::group_items);
-                for item in &field.items {
-                    if item.item_type.code() == 0
-                        && usize::from(item.cache_index) >= visible_items.len()
-                    {
-                        return Err(cache_invalid(
-                            SXVI_TYPE,
-                            "SXVI cache item ordinal is out of range",
-                        ));
-                    }
-                }
-                if let Some(extension) = &field.extension {
-                    for ordinal in [
-                        extension.auto_sort_data_index,
-                        extension.auto_show_data_index,
-                    ]
-                    .into_iter()
-                    .flatten()
-                    {
-                        if usize::from(ordinal) >= table.data_items.len() {
-                            return Err(cache_invalid(
-                                SXVDEX_TYPE,
-                                "SXVDEx data-item ordinal is out of range",
-                            ));
-                        }
-                    }
-                }
-            }
-            for page in &table.page_entries {
-                let field = table
-                    .fields
-                    .get(usize::from(page.field_index))
-                    .ok_or_else(|| {
-                        cache_invalid(SXPI_TYPE, "SXPI field ordinal is out of range")
-                    })?;
-                if field.axis.placement() != PivotAxis::Page
-                    || !matches!(page.selection(), PivotPageSelection::All)
-                        && usize::from(page.item_index) >= field.items.len()
-                {
-                    return Err(cache_invalid(
-                        SXPI_TYPE,
-                        "SXPI item ordinal or axis is invalid",
+                        SXVDEX_TYPE,
+                        "SXVDEx data-item ordinal is out of range",
                     ));
                 }
             }
-            for item in &table.data_items {
-                if usize::from(item.source_field_index) >= cache.fields().len() {
-                    return Err(cache_invalid(
-                        SXDI_TYPE,
-                        "SXDI source field ordinal is out of range",
-                    ));
-                }
-                if item.display_format != 0 {
-                    let base = table
-                        .fields
-                        .get(usize::from(item.base_field_index))
-                        .ok_or_else(|| {
-                            cache_invalid(SXDI_TYPE, "SXDI base field ordinal is out of range")
-                        })?;
-                    if usize::from(item.base_item_index) >= base.items.len() {
-                        return Err(cache_invalid(
-                            SXDI_TYPE,
-                            "SXDI base item ordinal is out of range",
-                        ));
-                    }
-                }
+        }
+    }
+    for page in &table.page_entries {
+        let field = table
+            .fields
+            .get(usize::from(page.field_index))
+            .ok_or_else(|| cache_invalid(SXPI_TYPE, "SXPI field ordinal is out of range"))?;
+        if field.axis.placement() != PivotAxis::Page
+            || !matches!(page.selection(), PivotPageSelection::All)
+                && usize::from(page.item_index) >= field.items.len()
+        {
+            return Err(cache_invalid(
+                SXPI_TYPE,
+                "SXPI item ordinal or axis is invalid",
+            ));
+        }
+    }
+    for item in &table.data_items {
+        if usize::from(item.source_field_index) >= cache.fields().len() {
+            return Err(cache_invalid(
+                SXDI_TYPE,
+                "SXDI source field ordinal is out of range",
+            ));
+        }
+        if (1..=4).contains(&item.display_format) {
+            let base = table
+                .fields
+                .get(usize::from(item.base_field_index))
+                .ok_or_else(|| {
+                    cache_invalid(SXDI_TYPE, "SXDI base field ordinal is out of range")
+                })?;
+            if item.display_format != 4
+                && !matches!(item.base_item_index, 0x7ffb | 0x7ffc)
+                && usize::from(item.base_item_index) >= base.items.len()
+            {
+                return Err(cache_invalid(
+                    SXDI_TYPE,
+                    "SXDI base item ordinal is out of range",
+                ));
             }
         }
     }
@@ -685,7 +683,7 @@ fn validate_axis_fields(
 
 /// Whether an `SXAddl` payload is of a query-table class (`sxcQsi` 0x05 or
 /// `sxcQuery` 0x06), which follows `FrtHeaderOld`.
-fn is_query_table_sxaddl(data: &[u8]) -> bool {
+pub(crate) fn is_query_table_sxaddl(data: &[u8]) -> bool {
     data.get(4)
         .is_some_and(|class| matches!(class, 0x05 | 0x06))
 }

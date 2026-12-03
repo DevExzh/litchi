@@ -143,6 +143,14 @@ fn typed_cache_items_emit_exact_flags_payloads_and_rows() {
 
     let workbook = Reader::new(Cursor::new(bytes)).unwrap();
     assert_eq!(workbook.pivot_caches().len(), 1);
+    let cache = &workbook.pivot_caches()[0];
+    for ordinal in 0..5u16 {
+        assert_eq!(
+            cache.row_shared_indices(usize::from(ordinal)),
+            Some([ordinal].as_slice())
+        );
+    }
+    assert_eq!(cache.row_shared_indices(5), None);
     assert_eq!(
         workbook.pivot_caches()[0].fields()[0].items(),
         typed_items()

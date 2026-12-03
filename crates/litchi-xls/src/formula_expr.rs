@@ -122,9 +122,81 @@ pub fn decode(
         extra_position: 0,
         stack: Vec::new(),
         origin,
-        context,
+        context: Some(context),
     };
     decoder.run()
+}
+
+/// Decode the scalar grammar of a PivotParsedFormula ([MS-XLS] 2.5.198.24).
+/// PtgSxName addresses the following SxName records, not workbook NAMEs.
+pub(crate) fn decode_pivot(tokens: &[u8], names: &[Option<&str>]) -> Result<Expr, DecodeError> {
+    let mut decoder = Decoder {
+        data: tokens,
+        position: 0,
+        extra: &[],
+        extra_position: 0,
+        stack: Vec::new(),
+        origin: (0, 0),
+        context: None,
+    };
+    let mut depths = Vec::new();
+    while decoder.position < tokens.len() {
+        let op = decoder.byte()?;
+        match op {
+            0x18 if decoder.byte()? == 0x1d => {
+                let index = decoder.u32()? as usize;
+                let name = names
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .ok_or(DecodeError::Invalid)?;
+                decoder.push(Expr::Name(NameRef {
+                    scope: SheetScope::Local,
+                    name: name.into(),
+                }))?;
+            },
+            0x03..=0x0e | 0x12..=0x17 | 0x1c..=0x1f => decoder.base(op)?,
+            0x19 => {
+                let flags = *tokens.get(decoder.position).ok_or(DecodeError::Invalid)?;
+                if !matches!(flags, 0x02 | 0x04 | 0x08 | 0x10 | 0x40) {
+                    return Err(DecodeError::Invalid);
+                }
+                decoder.attribute()?;
+                if flags != 0x10 {
+                    continue;
+                }
+            },
+            0x21 | 0x41 | 0x61 | 0x22 | 0x42 | 0x62 => {
+                let variable = op & 0x1f == 2;
+                let pos = decoder.position + usize::from(variable);
+                let bytes = tokens.get(pos..pos + 2).ok_or(DecodeError::Invalid)?;
+                let func = u16::from_le_bytes([bytes[0], bytes[1]]);
+                if (variable && (func & 0x8000 != 0 || matches!(func, 0xff | 0x166)))
+                    || (!variable && matches!(func, 0x28..=0x2d | 0x2f | 0xbd | 0xc3 | 0xc4 | 0xc7))
+                {
+                    return Err(DecodeError::Invalid);
+                }
+                decoder.classified(op)?;
+            },
+            _ => return Err(DecodeError::Invalid),
+        }
+        // Bound the tree before it reaches recursive expression consumers.
+        // Every admitted token replaces its consumed operands with one node.
+        let kept = decoder
+            .stack
+            .len()
+            .checked_sub(1)
+            .ok_or(DecodeError::Invalid)?;
+        let depth = 1 + depths.drain(kept..).max().unwrap_or(0);
+        if depth > 256 {
+            return Err(DecodeError::Invalid);
+        }
+        depths.push(depth);
+    }
+    if decoder.stack.len() != 1 {
+        return Err(DecodeError::Invalid);
+    }
+    decoder.pop()
 }
 
 struct Decoder<'a> {
@@ -134,7 +206,7 @@ struct Decoder<'a> {
     extra_position: usize,
     stack: Vec<Expr>,
     origin: (u32, u32),
-    context: &'a dyn DecodeContext,
+    context: Option<&'a dyn DecodeContext>,
 }
 
 const STACK_LIMIT: usize = 4096;
@@ -410,7 +482,7 @@ impl Decoder<'_> {
                 let index = self.u32()?;
                 let target = u16::try_from(index)
                     .ok()
-                    .and_then(|index| self.context.name(index))
+                    .and_then(|index| self.context?.name(index))
                     .ok_or(DecodeError::Invalid)?;
                 self.push_name(target)
             },
@@ -453,13 +525,18 @@ impl Decoder<'_> {
                 self.skip(2)?;
                 let target = self
                     .context
+                    .ok_or(DecodeError::Invalid)?
                     .extern_name(ixti, index)
                     .ok_or(DecodeError::Invalid)?;
                 self.push_name(target)
             },
             0x3A..=0x3D => {
                 let ixti = self.u16()?;
-                let scope = self.context.scope(ixti).ok_or(DecodeError::Invalid)?;
+                let scope = self
+                    .context
+                    .ok_or(DecodeError::Invalid)?
+                    .scope(ixti)
+                    .ok_or(DecodeError::Invalid)?;
                 let target = match base {
                     0x3A => self.cell(false)?,
                     0x3B => self.area(false)?,

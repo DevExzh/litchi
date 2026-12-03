@@ -141,6 +141,8 @@ pub(crate) fn read_pivot_tables_limited(
             table
                 .source_sheet
                 .clone_from(&cache.definition.source_worksheet);
+            table.source_name.clone_from(&cache.definition.source_name);
+            table.source_workbook.clone_from(&cache.source_workbook);
             table.source_ref.clone_from(&cache.definition.source_ref);
             tables.push(table);
         }
@@ -150,6 +152,7 @@ pub(crate) fn read_pivot_tables_limited(
 }
 
 struct ResolvedPivotCache {
+    source_workbook: Option<String>,
     definition: Definition,
 }
 
@@ -203,7 +206,7 @@ fn resolve_workbook_pivot_caches(
                 "pivot-cache part '{cache_uri}' has no pivotCacheDefinition root"
             ))
         })?;
-        validate_pivot_cache_relationships(
+        let source_workbook = validate_pivot_cache_relationships(
             package,
             cache_part,
             &cache_uri,
@@ -219,7 +222,13 @@ fn resolve_workbook_pivot_caches(
                 "multiple workbook pivot cache IDs target part '{cache_uri}'"
             )));
         }
-        caches.insert(cache_reference.cache_id, ResolvedPivotCache { definition });
+        caches.insert(
+            cache_reference.cache_id,
+            ResolvedPivotCache {
+                definition,
+                source_workbook,
+            },
+        );
     }
     Ok((caches, ids_by_uri))
 }
@@ -231,7 +240,7 @@ fn validate_pivot_cache_relationships(
     definition: &mut Definition,
     worksheet_names_by_uri: &HashMap<PackURI, String>,
     limits: &SourceLimits,
-) -> SheetResult<()> {
+) -> SheetResult<Option<String>> {
     if let Some(relationship_id) = definition.id.as_deref() {
         let rel = cache_part.rels().get(relationship_id).ok_or_else(|| { invalid(format!(
                 "pivot-cache part '{cache_uri}' references missing records relationship '{relationship_id}'"
@@ -272,6 +281,17 @@ fn validate_pivot_cache_relationships(
         let rel = cache_part.rels().get(relationship_id).ok_or_else(|| { invalid(format!(
                 "pivot-cache part '{cache_uri}' references missing source worksheet relationship '{relationship_id}'"
             )) })?;
+        if matches!(
+            rel.reltype(),
+            rt::EXTERNAL_LINK_PATH | rt::STRICT_EXTERNAL_LINK_PATH
+        ) {
+            if !rel.is_external() || rel.target_ref().is_empty() {
+                return Err(invalid(
+                    "external PivotCache source must target an external workbook URI",
+                ));
+            }
+            return Ok(Some(rel.target_ref().into()));
+        }
         if !matches!(rel.reltype(), rt::WORKSHEET | rt::STRICT_WORKSHEET) {
             return Err(invalid(format!(
                 "pivot-cache part '{cache_uri}' source worksheet relationship has invalid type '{}'",
@@ -303,7 +323,7 @@ fn validate_pivot_cache_relationships(
             definition.source_worksheet = Some(workbook_name.clone());
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 fn resolve_pivot_table_cache_uri(table_part: &dyn litchi_opc::Part) -> SheetResult<PackURI> {
