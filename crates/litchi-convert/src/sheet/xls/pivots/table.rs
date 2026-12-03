@@ -55,31 +55,28 @@ impl<'a> Table<'a> {
             row_page_count: ext.map(|e| e.page_rows.into()),
             col_page_count: ext.map(|e| e.page_cols.into()),
         };
-        let mut layout = TableLayout {
-            data_caption: &view.data_field_name,
-            data_on_rows: view.data_axis == PivotAxis::Row,
-            data_position: (view.data_position != u16::MAX).then(|| view.data_position.into()),
-            row_grand_totals: view.flags & 1 != 0,
-            col_grand_totals: view.flags & 2 != 0,
-            use_auto_formatting: view.flags & 8 != 0,
-            apply_number_formats: Some(view.flags & 0x10 != 0),
-            apply_font_formats: Some(view.flags & 0x20 != 0),
-            apply_alignment_formats: Some(view.flags & 0x40 != 0),
-            apply_border_formats: Some(view.flags & 0x80 != 0),
-            apply_pattern_formats: Some(view.flags & 0x100 != 0),
-            apply_width_height_formats: Some(view.flags & 0x200 != 0),
-            auto_format_id: Some(
-                ex9.filter(|e| e.auto_format_index != 1)
-                    .map_or(view.auto_format_index, |e| e.auto_format_index)
-                    .into(),
-            ),
-            grand_total_caption: ex9
-                .map(|e| e.grand_total_name.as_str())
-                .filter(|s| !s.is_empty()),
-            field_print_titles: ex9.is_some_and(|e| e.view_flags & 2 != 0),
-            item_print_titles: ex9.is_some_and(|e| e.view_flags & 32 != 0),
-            ..TableLayout::default()
-        };
+        let mut layout = TableLayout::new(&view.data_field_name);
+        layout.data_on_rows = view.data_axis == PivotAxis::Row;
+        layout.data_position = (view.data_position != u16::MAX).then(|| view.data_position.into());
+        layout.row_grand_totals = view.flags & 1 != 0;
+        layout.col_grand_totals = view.flags & 2 != 0;
+        layout.use_auto_formatting = view.flags & 8 != 0;
+        layout.apply_number_formats = Some(view.flags & 0x10 != 0);
+        layout.apply_font_formats = Some(view.flags & 0x20 != 0);
+        layout.apply_alignment_formats = Some(view.flags & 0x40 != 0);
+        layout.apply_border_formats = Some(view.flags & 0x80 != 0);
+        layout.apply_pattern_formats = Some(view.flags & 0x100 != 0);
+        layout.apply_width_height_formats = Some(view.flags & 0x200 != 0);
+        layout.auto_format_id = Some(
+            ex9.filter(|e| e.auto_format_index != 1)
+                .map_or(view.auto_format_index, |e| e.auto_format_index)
+                .into(),
+        );
+        layout.grand_total_caption = ex9
+            .map(|e| e.grand_total_name.as_str())
+            .filter(|s| !s.is_empty());
+        layout.field_print_titles = ex9.is_some_and(|e| e.view_flags & 2 != 0);
+        layout.item_print_titles = ex9.is_some_and(|e| e.view_flags & 32 != 0);
         if let Some(e) = ext {
             layout.tag = e.tag.as_deref();
             layout.enable_wizard = e.flags & (1 << 16) != 0;

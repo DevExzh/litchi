@@ -794,11 +794,26 @@ impl PivotSourceType {
 /// Source of a workbook PivotCache, from the SXVS and optional DREF following
 /// its SXStreamID in the globals substream ([MS-XLS] 2.1.7.20.3).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PivotCacheSource {
     /// The source kind declared by SXVS.
     pub source_type: PivotSourceType,
     /// The worksheet range or name when the cache has a DREF.
     pub reference: Option<crate::ConsolidationSource>,
+}
+
+impl PivotCacheSource {
+    /// Construct the source descriptor for an SXVS kind and its optional DREF.
+    #[must_use]
+    pub const fn new(
+        source_type: PivotSourceType,
+        reference: Option<crate::ConsolidationSource>,
+    ) -> Self {
+        Self {
+            source_type,
+            reference,
+        }
+    }
 }
 
 /// A single page field entry.

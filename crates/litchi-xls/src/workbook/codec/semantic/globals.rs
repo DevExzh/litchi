@@ -448,8 +448,5 @@ fn pivot_cache_source(records: &[litchi_biff::RecordRef<'_>]) -> Result<crate::P
         })
         .map(|record| crate::consolidation::parse_source(record.kind().get(), record.payload()))
         .transpose()?;
-    Ok(crate::PivotCacheSource {
-        source_type,
-        reference,
-    })
+    Ok(crate::PivotCacheSource::new(source_type, reference))
 }

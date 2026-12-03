@@ -33,6 +33,7 @@ pub struct Style {
 
 /// Placement, captions and layout of an authored PivotTable.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct TableLayout<'a> {
     /// Application tag associated with the view.
     pub tag: Option<&'a str>,
@@ -128,6 +129,17 @@ pub struct TableLayout<'a> {
     pub preserve_formatting: bool,
     /// Allow drilldown into source records.
     pub enable_drill: bool,
+}
+
+impl<'a> TableLayout<'a> {
+    /// Use the default worksheet layout with the supplied caption for the values axis.
+    #[must_use]
+    pub fn new(data_caption: &'a str) -> Self {
+        Self {
+            data_caption,
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for TableLayout<'_> {
