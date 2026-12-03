@@ -185,7 +185,7 @@ impl File {
         // under them, unless the caller chose bounds of its own.
         #[cfg(feature = "xls")]
         if let Self::Xls(handle) = self
-            && conversion_options.xls_external_link_limits == litchi_xls::ExternalLinkLimits::new()
+            && conversion_options.xls_external_link_limits == crate::ExternalLinkLimits::new()
         {
             conversion_options.xls_external_link_limits = handle.external_link_limits();
         }

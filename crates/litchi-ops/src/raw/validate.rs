@@ -177,9 +177,9 @@ pub(super) fn validate(file: &File) -> Result<Validation> {
                 File::Xls(handle) => handle.external_link_limits(),
                 File::Signed(signed) => match signed.file() {
                     File::Xls(handle) => handle.external_link_limits(),
-                    _ => litchi_xls::ExternalLinkLimits::new(),
+                    _ => crate::ExternalLinkLimits::new(),
                 },
-                _ => litchi_xls::ExternalLinkLimits::new(),
+                _ => crate::ExternalLinkLimits::new(),
             };
             let bytes = file.to_bytes()?;
             litchi_xls::validation::validate_source(

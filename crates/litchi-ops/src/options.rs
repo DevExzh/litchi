@@ -85,7 +85,7 @@ pub struct OpenOptions {
     pub(crate) ppt_source_limits: Option<litchi_ppt::SourceLimits>,
     /// Bounds on the external-link records a legacy Excel reader keeps.
     #[cfg(feature = "xls")]
-    pub(crate) xls_external_link_limits: litchi_xls::ExternalLinkLimits,
+    pub(crate) xls_external_link_limits: crate::ExternalLinkLimits,
     /// Native RTF source limits and explicit repair policy.
     #[cfg(feature = "rtf")]
     pub(crate) rtf_options: Option<litchi_rtf::OpenOptions>,
@@ -129,7 +129,7 @@ impl OpenOptions {
             #[cfg(feature = "ppt")]
             ppt_source_limits: None,
             #[cfg(feature = "xls")]
-            xls_external_link_limits: litchi_xls::ExternalLinkLimits::new(),
+            xls_external_link_limits: crate::ExternalLinkLimits::new(),
             #[cfg(feature = "rtf")]
             rtf_options: None,
             #[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]
@@ -296,13 +296,13 @@ impl OpenOptions {
     ///     .with_max_cached_cells(1 << 20)?;
     /// let options = litchi_ops::OpenOptions::new().xls_external_link_limits(limits);
     /// # let _ = options;
-    /// # Ok::<(), litchi_xls::Error>(())
+    /// # Ok::<(), litchi_ops::Error>(())
     /// ```
     #[cfg(feature = "xls")]
     #[must_use]
     pub const fn xls_external_link_limits(
         mut self,
-        limits: litchi_xls::ExternalLinkLimits,
+        limits: crate::ExternalLinkLimits,
     ) -> Self {
         self.xls_external_link_limits = limits;
         self
@@ -546,7 +546,7 @@ mod tests {
         #[cfg(feature = "xls")]
         assert_eq!(
             options.xls_external_link_limits,
-            litchi_xls::ExternalLinkLimits::new()
+            crate::ExternalLinkLimits::new()
         );
         #[cfg(feature = "rtf")]
         assert_eq!(options.rtf_options, None);

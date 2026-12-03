@@ -125,11 +125,11 @@ fn an_xlsx_within_the_cell_budget_keeps_the_dense_text() {
 #[cfg(feature = "xls")]
 #[test]
 fn an_xls_external_workbook_past_the_sheet_bound_opens_when_raised() {
-    let bytes = std::fs::read(concat!(
+    let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../test-data/govdocs1/xls/728515.xls"
-    ))
-    .unwrap();
+    );
+    let bytes = std::fs::read(fixture).unwrap();
     let error = litchi_ops::open_bytes(bytes.clone()).unwrap_err();
     assert_eq!(error.code(), litchi_ops::Code::LimitExceeded, "{error:?}");
     assert_eq!(
@@ -140,7 +140,7 @@ fn an_xls_external_workbook_past_the_sheet_bound_opens_when_raised() {
     assert_eq!(
         error.limit_option(),
         Some(litchi_ops::error::LimitOption::XlsExternalLink(
-            litchi_xls::ExternalLinkLimitKind::ExternalSheets
+            litchi_ops::ExternalLinkLimitKind::ExternalSheets
         ))
     );
     assert_eq!(
@@ -150,8 +150,8 @@ fn an_xls_external_workbook_past_the_sheet_bound_opens_when_raised() {
         )
     );
 
-    let limits = litchi_xls::ExternalLinkLimits::new()
-        .with_max_external_sheets(litchi_xls::ExternalLinkLimits::MAX_EXTERNAL_SHEETS)
+    let limits = litchi_ops::ExternalLinkLimits::new()
+        .with_max_external_sheets(litchi_ops::ExternalLinkLimits::MAX_EXTERNAL_SHEETS)
         .unwrap();
     let file = litchi_ops::open_bytes_with(
         bytes,
@@ -161,6 +161,15 @@ fn an_xls_external_workbook_past_the_sheet_bound_opens_when_raised() {
     assert_eq!(file.format(), Some(FileFormat::Xls));
     assert!(!file.text().unwrap().is_empty());
     let raised = litchi_ops::OpenOptions::new().xls_external_link_limits(limits);
+    // An open from the path refuses and admits the workbook exactly as an
+    // open of its bytes does.
+    let from_path = litchi_ops::open(fixture).unwrap_err();
+    assert_eq!(from_path.code(), error.code(), "{from_path:?}");
+    assert_eq!(from_path.remedy(), error.remedy(), "{from_path:?}");
+    assert_eq!(from_path.limit_option(), error.limit_option());
+    assert_eq!(from_path.suggestion(), error.suggestion());
+    let from_path = litchi_ops::open_with(fixture, &raised).unwrap();
+    assert_eq!(from_path.text().unwrap(), file.text().unwrap());
     // A no-op save reopens under the same raised bound.
     let saved = file.to_bytes().unwrap();
     litchi_ops::open_bytes_with(saved, &raised).unwrap();
@@ -213,7 +222,7 @@ fn an_xls_external_workbook_past_the_sheet_bound_opens_when_raised() {
             .convert_to_with(
                 FileFormat::Xlsx,
                 &litchi_ops::conversion::Options::new().xls_external_link_limits(
-                    litchi_xls::ExternalLinkLimits::new()
+                    litchi_ops::ExternalLinkLimits::new()
                         .with_max_external_sheets(300)
                         .unwrap(),
                 ),
