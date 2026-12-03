@@ -10,6 +10,15 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOC exposes table list labels through `Paragraph::list_label` and nested
+  cell content through `Cell::paragraphs_including_nested`. Markdown renders
+  the visible numbers and bullets.
+- `LegacyNumbering::word2_sequence_format` and
+  `LegacyNumbering::word2_sequence_number` expose the WinWord 2 sequence
+  properties. DOC resolves decimal body and outline labels, including
+  continuation of the first two outline levels after a pause. It records
+  uncertain WinWord 2 and Mac Word 4/5 sequences as
+  `word6::Word2Defect::UnresolvedSequenceNumbering`.
 - `litchi_doc` reads Word 6.0/95 auto-numbering: paragraph levels and
   descriptors (`ParagraphProperties::legacy_numbering`, `LegacyNumbering`)
   and section outline numbering (`Section::outline_numbering`,
@@ -266,6 +275,13 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOC Markdown renders covered merged cells empty and flattens nested-table
+  paragraphs into the enclosing cell in document order.
+- The WinWord 2 numbered-run flag (`fNumRun`) now reports
+  `Word2Defect::UnresolvedSequenceNumbering` (formerly
+  `Word2Defect::CharacterFlag`). `litchi-convert` maps this defect to
+  `word6::Defect::Omitted(word6::Omission::AutoNumbering)` and reports
+  dropped numbering.
 - Crate versions are 0.1.0.
 - Newly authored documents name litchi as their producer: new
   documents, builders, streaming writers and conversions write `litchi`
@@ -486,6 +502,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOC list counters skip covered cells in merged ranges and row-end marks.
+  Word 6/95 lists numbered down a table resume each column's counter in the
+  next row.
 - The DOC writer stores a list level's `rgbxchNums` in placeholder order, so a
   level text such as `(%3)` keeps its number.
 - Python and command-line suggestions name their own API. An edit of a
