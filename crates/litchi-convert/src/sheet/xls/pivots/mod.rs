@@ -114,6 +114,9 @@ pub(in crate::sheet) fn read(
             parts
                 .add_table(sheet, &table.definition(id), &table.layout)
                 .map_err(|e| Error::write(FileFormat::Xlsx, e))?;
+            if table.omitted_style {
+                recorder.dropped(Category::CellStyles, location, Reason::PivotTableStyle)?;
+            }
             if let Some(ext) = &pivot.extension {
                 if ext.format_count > 0 {
                     recorder.dropped(

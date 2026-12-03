@@ -532,6 +532,8 @@ pub enum Reason {
     },
     /// Named cell styles for the page, body or vacated cells of a retained PivotTable were omitted.
     PivotCellStyles,
+    /// The source PivotTable style could not be applied to its retained view.
+    PivotTableStyle,
     /// A source PivotTable could not be carried to the target.
     PivotTable {
         /// The cache, view or layout feature that prevented conversion.

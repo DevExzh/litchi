@@ -24,6 +24,7 @@ pub(super) struct Table<'a> {
     row_items: Vec<AxisItem>,
     col_items: Vec<AxisItem>,
     style: Option<Style>,
+    pub(super) omitted_style: bool,
 }
 
 impl<'a> Table<'a> {
@@ -95,6 +96,7 @@ impl<'a> Table<'a> {
             layout.subtotal_hidden_items = e.flags & (1 << 23) != 0;
         }
         let mut style = None;
+        let mut omitted_style = false;
         for e in &source.additional_extensions {
             match (e.class, e.kind) {
                 // Identity, version stamps and end of the view.
@@ -124,7 +126,10 @@ impl<'a> Table<'a> {
                     layout.indent = bits >> 24 & 0x7f;
                     layout.show_headers = bits & (1 << 31) == 0;
                 },
-                (0, 0x1e) => style = Some(table_style(&e.payload)?),
+                (0, 0x1e) => match table_style(&e.payload) {
+                    Ok(parsed) => style = Some(parsed),
+                    Err(_) => omitted_style = true,
+                },
                 _ => return Err(unsupported("unsupported PivotTable view extension")),
             }
         }
@@ -144,6 +149,7 @@ impl<'a> Table<'a> {
             location,
             layout,
             style,
+            omitted_style,
             fields: source.fields.iter().map(field).collect::<Mapped<_>>()?,
             rows: axis(&source.row_fields),
             columns: axis(&source.column_fields),
