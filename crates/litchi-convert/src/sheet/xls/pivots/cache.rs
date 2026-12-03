@@ -189,3 +189,53 @@ fn item(value: &PivotCacheItem) -> Mapped<Item> {
         PivotCacheItem::Empty => Item::Missing,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sheet::model::Sheet;
+    use litchi_sheet::formula::{CellRef, Reference};
+
+    #[test]
+    fn named_cache_ranges_require_an_internal_worksheet() {
+        let mut workbook = Workbook::default();
+        workbook.sheets.push(Sheet::new("Data"));
+        let start = CellRef::new(0, 0, true, true);
+        let end = CellRef::new(4, 2, true, true);
+        let name = |sheet_scope, name_scope| DefinedName {
+            name: "Source".into(),
+            builtin: None,
+            scope: name_scope,
+            hidden: false,
+            function: false,
+            comment: None,
+            formula: Some(Expr::Reference(Reference {
+                scope: sheet_scope,
+                target: Target::Area(start, end),
+            })),
+        };
+        assert!(is_internal_range(
+            &workbook,
+            &name(SheetScope::Sheet("Data".into()), NameScope::Workbook)
+        ));
+        assert!(is_internal_range(
+            &workbook,
+            &name(SheetScope::Local, NameScope::Sheet(0))
+        ));
+        assert!(!is_internal_range(
+            &workbook,
+            &name(SheetScope::Local, NameScope::Workbook)
+        ));
+        assert!(!is_internal_range(
+            &workbook,
+            &name(
+                SheetScope::External {
+                    book: 1,
+                    first: Some("Data".into()),
+                    last: None
+                },
+                NameScope::Workbook
+            )
+        ));
+    }
+}
