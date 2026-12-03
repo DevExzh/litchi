@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 
 use super::opc::{PartSpec, Rel};
@@ -350,7 +351,7 @@ fn checked_part(xml: String, maximum: Option<usize>) -> Result<Vec<u8>> {
                 .map_err(|e| invalid(format!("invalid PivotTable part XML: {e}")))?
             {
                 quick_xml::events::Event::Start(tag) | quick_xml::events::Event::Empty(tag) => {
-                    attributes += tag.attributes().with_checks(false).count();
+                    attributes += tag.unchecked_attributes().count();
                 },
                 quick_xml::events::Event::Eof => break,
                 _ => {},

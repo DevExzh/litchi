@@ -815,6 +815,9 @@ fn write_shared_items(xml: &mut String, field: &CacheField) -> SheetResult<()> {
     };
     // [MS-OI29500] 2.1.797 counts Boolean/error values as text and excludes
     // blanks from the mixed-types count, including for inline fields.
+    if (types.integer && !types.number) || (types.long_text && !types.text) {
+        return Err(invalid("inconsistent inline PivotCache value types"));
+    }
     let mixed = u8::from(types.text) + u8::from(types.number) + u8::from(types.date) > 1;
     for (name, value, default) in [
         ("containsString", types.text, true),
@@ -1020,6 +1023,7 @@ mod tests {
             mapping_count: Some(1),
             member_property_field: Some(true),
             shared_items: vec![Item::String("North & West".to_string()), Item::Number(2.5)],
+            inline_value_types: None,
         });
 
         let xml = write_pivot_cache_definition(&definition).unwrap();
