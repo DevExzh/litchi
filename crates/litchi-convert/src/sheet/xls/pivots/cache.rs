@@ -3,7 +3,7 @@ use litchi_xlsx::pivot::cache::{CacheRecord, Definition, Field, Item, Records};
 
 use super::{Mapped, Reader, unsupported};
 use crate::sheet::formula::{Expr, SheetScope, Target};
-use crate::sheet::model::{DefinedName, NameScope, Range, SheetKind, Workbook};
+use crate::sheet::model::{BuiltinName, DefinedName, NameScope, Range, SheetKind, Workbook};
 
 pub(super) fn source(
     reader: &Reader,
@@ -26,17 +26,6 @@ pub(super) fn source(
         ..Definition::default()
     };
     let mut external_target = None;
-    let sheet = |file: &litchi_xls::ConsolidationFile| {
-        let name = file
-            .encoded_path()
-            .strip_prefix('\u{2}')
-            .ok_or_else(|| unsupported("source range belongs to another workbook"))?;
-        workbook
-            .sheets
-            .iter()
-            .position(|s| s.kind == SheetKind::Worksheet && s.name.eq_ignore_ascii_case(name))
-            .ok_or_else(|| unsupported("source worksheet is missing"))
-    };
     match &source.reference {
         Some(ConsolidationSource::CellRange { range, file }) => {
             definition.source_worksheet = Some(if file.is_external() {
@@ -44,7 +33,7 @@ pub(super) fn source(
                 external_target = Some(target);
                 sheet_name.to_owned()
             } else {
-                workbook.sheets[sheet(file)?].name.clone()
+                workbook.sheets[local_sheet(workbook, file)?].name.clone()
             });
             definition.source_ref = Some(
                 Range::new(
@@ -56,48 +45,86 @@ pub(super) fn source(
                 .text(),
             );
         },
-        Some(ConsolidationSource::DefinedName {
-            name,
-            file: Some(file),
-        }) if file.is_external() => {
-            let (target, sheet_name) = super::external::source(file.encoded_path())?;
-            external_target = Some(target);
-            definition.source_worksheet = sheet_name.map(str::to_owned);
-            definition.source_name = Some(name.clone());
-        },
         Some(ConsolidationSource::DefinedName { name, file }) => {
-            let index = file.as_ref().map(sheet).transpose()?;
-            let scope = index.map_or(NameScope::Workbook, NameScope::Sheet);
-            let name = workbook
-                .names
-                .iter()
-                .find(|n| {
-                    n.scope == scope && n.name.eq_ignore_ascii_case(name) && n.formula.is_some()
-                })
-                .ok_or_else(|| {
-                    unsupported("cache source defined name is missing from the target workbook")
-                })?;
-            if !is_internal_range(workbook, name) {
-                return Err(unsupported(
-                    "cache source name does not resolve to a single internal worksheet range",
-                ));
-            }
-            definition.source_worksheet = index.map(|i| workbook.sheets[i].name.clone());
-            definition.source_name = Some(name.name.clone());
+            external_target = use_name(&mut definition, workbook, name, None, file.as_ref())?;
         },
-        Some(ConsolidationSource::BuiltInName { .. }) => {
-            return Err(unsupported("cache source uses a built-in defined name"));
+        Some(ConsolidationSource::BuiltInName { name, file }) => {
+            let builtin = BuiltinName::ALL
+                .get(usize::from(name.code()))
+                .copied()
+                .ok_or_else(|| unsupported("unknown built-in pivot source name"))?;
+            let spelling = format!("_xlnm.{}", builtin.name());
+            external_target = use_name(
+                &mut definition,
+                workbook,
+                &spelling,
+                Some(builtin),
+                file.as_ref(),
+            )?;
         },
         None => return Err(unsupported("worksheet cache has no source reference")),
     }
     Ok((definition, external_target))
 }
 
+fn local_sheet(workbook: &Workbook, file: &litchi_xls::ConsolidationFile) -> Mapped<usize> {
+    let name = file
+        .encoded_path()
+        .strip_prefix('\u{2}')
+        .ok_or_else(|| unsupported("invalid local cache worksheet reference"))?;
+    workbook
+        .sheets
+        .iter()
+        .position(|s| s.kind == SheetKind::Worksheet && s.name.eq_ignore_ascii_case(name))
+        .ok_or_else(|| unsupported("source worksheet is missing"))
+}
+
+fn use_name(
+    definition: &mut Definition,
+    workbook: &Workbook,
+    spelling: &str,
+    builtin: Option<BuiltinName>,
+    file: Option<&litchi_xls::ConsolidationFile>,
+) -> Mapped<Option<String>> {
+    if let Some(file) = file.filter(|f| f.is_external()) {
+        let (target, sheet_name) = super::external::source(file.encoded_path())?;
+        definition.source_worksheet = sheet_name.map(str::to_owned);
+        definition.source_name = Some(spelling.to_owned());
+        return Ok(Some(target));
+    }
+    let index = file.map(|file| local_sheet(workbook, file)).transpose()?;
+    let scope = index.map_or(NameScope::Workbook, NameScope::Sheet);
+    let resolved = workbook
+        .names
+        .iter()
+        .find(|n| {
+            n.scope == scope
+                && n.builtin == builtin
+                && (builtin.is_some() || n.name.eq_ignore_ascii_case(spelling))
+                && n.formula.is_some()
+        })
+        .ok_or_else(|| {
+            unsupported("cache source defined name is missing from the target workbook")
+        })?;
+    if !is_internal_range(workbook, resolved) {
+        return Err(unsupported(
+            "cache source name does not resolve to a single internal worksheet range",
+        ));
+    }
+    definition.source_worksheet = index.map(|i| workbook.sheets[i].name.clone());
+    definition.source_name = Some(if builtin.is_some() {
+        spelling.to_owned()
+    } else {
+        resolved.name.clone()
+    });
+    Ok(None)
+}
+
 fn is_internal_range(workbook: &Workbook, name: &DefinedName) -> bool {
     let Some(Expr::Reference(reference)) = &name.formula else {
         return false;
     };
-    if name.function || name.builtin.is_some() || reference.target == Target::Error {
+    if name.function || reference.target == Target::Error {
         return false;
     }
     match &reference.scope {

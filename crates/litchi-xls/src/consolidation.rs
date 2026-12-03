@@ -188,7 +188,9 @@ impl ConsolidationBuiltInName {
             _ => return invalid(DCON_BIN_RECORD_TYPE, "DConBin built-in name must be 0..=13"),
         })
     }
-    pub(crate) const fn code(self) -> u8 {
+    /// BIFF built-in defined-name ordinal in the DConBin record.
+    #[must_use]
+    pub const fn code(self) -> u8 {
         match self {
             Self::ConsolidateArea => 0,
             Self::AutoOpen => 1,
