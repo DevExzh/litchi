@@ -226,6 +226,50 @@ fn an_invalid_cache_link_leaves_independent_views_and_caches_available() {
 }
 
 #[test]
+fn renaming_a_view_preserves_the_omitted_view_in_its_original_slot() {
+    for damaged in [1, 2] {
+        let mut bytes = generated_bytes(&[2]);
+        let start = cache_header_offset(&bytes, damaged);
+        bytes[start + 8..start + 10].copy_from_slice(&3u16.to_le_bytes());
+        let package = litchi_xls::Package::from_bytes(&bytes).unwrap();
+        let mut edit = package.edit_pivot_views().unwrap();
+        assert_eq!(edit.pivot_tables(0).unwrap().len(), 1);
+        edit.update_by_index(0, 0, |view| view.view.name = "Renamed".into())
+            .unwrap();
+        let mut saved = Vec::new();
+        edit.commit()
+            .unwrap()
+            .package()
+            .write_to(&mut saved)
+            .unwrap();
+
+        let reopened = litchi_xls::Package::from_bytes(&saved).unwrap();
+        let sheet = reopened.reader_ref().unwrap().xls_worksheet(0).unwrap();
+        assert_eq!(sheet.source_pivot_table_count(), 2);
+        assert_eq!(sheet.unreadable_pivot_cache_links(), 1);
+        assert_eq!(sheet.pivot_tables()[0].view.name, "Renamed");
+        let before = workbook_records(&bytes);
+        let after = workbook_records(&saved);
+        fn omitted(records: &[(u16, Vec<u8>)], damaged: u16) -> &[(u16, Vec<u8>)] {
+            let start = records
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.0 == SXVIEW)
+                .nth(usize::from(damaged - 1))
+                .unwrap()
+                .0;
+            let count = records[start + 1..]
+                .iter()
+                .take_while(|r| r.0 != SXVIEW && r.0 != 0xa)
+                .count();
+            &records[start..=start + count]
+        }
+        assert_eq!(omitted(&after, damaged), omitted(&before, damaged));
+        assert_eq!(cache_streams(&bytes, 2), cache_streams(&saved, 2));
+    }
+}
+
+#[test]
 fn a_broken_physical_cache_frame_is_a_hard_error() {
     let mut bytes = generated_bytes(&[1]);
     let first = cache_header_offset(&bytes, 1);

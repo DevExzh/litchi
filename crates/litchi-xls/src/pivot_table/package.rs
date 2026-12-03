@@ -683,7 +683,7 @@ fn validate_axis_fields(
 
 /// Whether an `SXAddl` payload is of a query-table class (`sxcQsi` 0x05 or
 /// `sxcQuery` 0x06), which follows `FrtHeaderOld`.
-fn is_query_table_sxaddl(data: &[u8]) -> bool {
+pub(crate) fn is_query_table_sxaddl(data: &[u8]) -> bool {
     data.get(4)
         .is_some_and(|class| matches!(class, 0x05 | 0x06))
 }
