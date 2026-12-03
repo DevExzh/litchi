@@ -341,3 +341,14 @@ fn calculated_cache_formulas_keep_their_operands_and_item_rules() {
     item[44 + 2] = 1;
     assert!(parse_pivot_cache_stream(&item).is_err());
 }
+
+#[test]
+fn sxdtr_day_zero_can_have_a_time_of_day() {
+    let time = PivotCacheDateTime::try_new(1900, 1, 0, 7, 30, 15).unwrap();
+    assert_eq!(
+        (time.day(), time.hour(), time.minute(), time.second()),
+        (0, 7, 30, 15)
+    );
+    assert!(PivotCacheDateTime::try_new(1900, 2, 0, 7, 30, 15).is_err());
+    assert!(PivotCacheDateTime::try_new(1900, 1, 0, 24, 0, 0).is_err());
+}

@@ -168,15 +168,12 @@ impl PivotCacheDateTime {
             2 => 28,
             _ => 0,
         };
-        let sentinel = self.year == 1900
-            && self.month == 1
-            && self.day == 0
-            && self.hour == 0
-            && self.minute == 0
-            && self.second == 0;
+        // [MS-XLS] 2.4.279: day zero fixes the year and month only.
+        // An SXDtr with that date can carry any valid time of day.
+        let time_only = self.year == 1900 && self.month == 1 && self.day == 0;
         if !(1900..=9999).contains(&self.year)
             || max_day == 0
-            || (!sentinel && !(1..=max_day).contains(&self.day))
+            || (!time_only && !(1..=max_day).contains(&self.day))
             || self.hour > 23
             || self.minute > 59
             || self.second > 59
