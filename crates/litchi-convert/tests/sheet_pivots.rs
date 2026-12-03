@@ -370,3 +370,37 @@ fn sorting_by_a_measure_keeps_the_data_field_ordinal() {
     assert!(view.contains(r#"sortType="ascending""#));
     assert!(view.contains(r#"<reference field="4294967294" count="1" selected="0"><x v="3"/>"#));
 }
+
+#[test]
+fn an_external_defined_name_keeps_its_workbook_scope() {
+    let source = workbook(vec![config(true)]);
+    let mut bytes = Vec::new();
+    source.write_to(&mut bytes).unwrap();
+    let old = b"\x02Sales & costs";
+    let at = bytes.windows(old.len()).position(|v| v == old).unwrap() - 9;
+    let path = b"\x01[List.xls]";
+    let name = b"Range";
+    let mut dref = Vec::new();
+    dref.extend_from_slice(&(name.len() as u16).to_le_bytes());
+    dref.push(0);
+    dref.extend_from_slice(name);
+    dref.extend_from_slice(&(path.len() as u16).to_le_bytes());
+    dref.push(0);
+    dref.extend_from_slice(path);
+    assert_eq!(
+        dref.len(),
+        usize::from(u16::from_le_bytes([bytes[at - 2], bytes[at - 1]]))
+    );
+    assert_eq!(&bytes[at - 4..at - 2], &0x51u16.to_le_bytes());
+    bytes[at - 4..at - 2].copy_from_slice(&0x52u16.to_le_bytes());
+    bytes[at..at + dref.len()].copy_from_slice(&dref);
+    let converted = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    let opc = litchi_xlsx::Package::from_bytes(&converted.output)
+        .unwrap()
+        .into_plain_opc();
+    let views = pivot::read_pivot_tables(&opc).unwrap();
+    assert_eq!(views[0].source_workbook.as_deref(), Some("List.xls"));
+    assert_eq!(views[0].source_name.as_deref(), Some("Range"));
+    assert_eq!(views[0].source_sheet, None);
+    assert_eq!(views[0].source_ref, None);
+}
