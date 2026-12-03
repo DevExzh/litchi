@@ -2020,7 +2020,9 @@ fn buffa_currency_format_parity(
     let view: currency_projection::FormatStructArchiveLazyView<'_> = BuffaDecodeOptions::new()
         .with_max_message_size(options.max_message_bytes)
         .with_unknown_field_limit(options.max_fields)
-        .with_element_memory_limit(0)
+        .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+            options.max_message_bytes,
+        ))
         .with_recursion_limit(options.recursion_limit)
         .decode_lazy_view(source)
         .map_err(|_| DecodeError::invalid())?;
@@ -2758,7 +2760,7 @@ fn buffa_fraction_format_parity(
     let view: crate::buffa_numbers_table_cell_fraction_format_generated::LitchiIwaNumbersTableCellFractionFormatProjection::FormatStructArchiveLazyView<'_> = BuffaDecodeOptions::new()
         .with_max_message_size(options.max_message_bytes)
         .with_unknown_field_limit(options.max_fields)
-        .with_element_memory_limit(0)
+        .with_element_memory_limit(crate::lazy_view_element_memory_limit(options.max_message_bytes))
         .with_recursion_limit(options.recursion_limit)
         .decode_lazy_view(source)
         .map_err(|_| DecodeError::invalid())?;
@@ -3002,7 +3004,9 @@ fn buffa_text_format_parity(
     let view: text_projection::FormatStructArchiveLazyView<'_> = BuffaDecodeOptions::new()
         .with_max_message_size(options.max_message_bytes)
         .with_unknown_field_limit(options.max_fields)
-        .with_element_memory_limit(0)
+        .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+            options.max_message_bytes,
+        ))
         .with_recursion_limit(options.recursion_limit)
         .decode_lazy_view(source)
         .map_err(|_| DecodeError::invalid())?;
@@ -3845,7 +3849,9 @@ fn buffa_date_time_format_parity(
     let view: date_time_projection::FormatStructArchiveLazyView<'_> = BuffaDecodeOptions::new()
         .with_max_message_size(options.max_message_bytes)
         .with_unknown_field_limit(options.max_fields)
-        .with_element_memory_limit(0)
+        .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+            options.max_message_bytes,
+        ))
         .with_recursion_limit(options.recursion_limit)
         .decode_lazy_view(source)
         .map_err(|_| DecodeError::invalid())?;
@@ -4092,7 +4098,9 @@ fn buffa_duration_format_parity(
     let view: duration_projection::FormatStructArchiveLazyView<'_> = BuffaDecodeOptions::new()
         .with_max_message_size(options.max_message_bytes)
         .with_unknown_field_limit(options.max_fields)
-        .with_element_memory_limit(0)
+        .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+            options.max_message_bytes,
+        ))
         .with_recursion_limit(options.recursion_limit)
         .decode_lazy_view(source)
         .map_err(|_| DecodeError::invalid())?;
@@ -4414,7 +4422,9 @@ fn buffa_number_format_parity(
     let view: projection::FormatStructArchiveLazyView<'_> = BuffaDecodeOptions::new()
         .with_max_message_size(options.max_message_bytes)
         .with_unknown_field_limit(options.max_fields)
-        .with_element_memory_limit(0)
+        .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+            options.max_message_bytes,
+        ))
         .with_recursion_limit(options.recursion_limit)
         .decode_lazy_view(source)
         .map_err(|_| DecodeError::invalid())?;
@@ -4780,7 +4790,9 @@ fn buffa_cell_spec_parity(source: &[u8], budget: &mut Budget) -> Result<(), Deco
     let _: projection::CellSpecArchiveLazyView<'_> = BuffaDecodeOptions::new()
         .with_max_message_size(options.max_message_bytes)
         .with_unknown_field_limit(options.max_fields)
-        .with_element_memory_limit(0)
+        .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+            options.max_message_bytes,
+        ))
         .with_recursion_limit(options.recursion_limit)
         .decode_lazy_view(source)
         .map_err(|_| DecodeError::invalid())?;
@@ -4793,7 +4805,9 @@ fn buffa_cell_value_parity(source: &[u8], budget: &mut Budget) -> Result<(), Dec
     let _: projection::CellValueArchiveLazyView<'_> = BuffaDecodeOptions::new()
         .with_max_message_size(options.max_message_bytes)
         .with_unknown_field_limit(options.max_fields)
-        .with_element_memory_limit(0)
+        .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+            options.max_message_bytes,
+        ))
         .with_recursion_limit(options.recursion_limit)
         .decode_lazy_view(source)
         .map_err(|_| DecodeError::invalid())?;
@@ -4806,7 +4820,9 @@ fn buffa_string_value_parity(source: &[u8], budget: &mut Budget) -> Result<(), D
     let _: projection::StringCellValueArchiveLazyView<'_> = BuffaDecodeOptions::new()
         .with_max_message_size(options.max_message_bytes)
         .with_unknown_field_limit(options.max_fields)
-        .with_element_memory_limit(0)
+        .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+            options.max_message_bytes,
+        ))
         .with_recursion_limit(options.recursion_limit)
         .decode_lazy_view(source)
         .map_err(|_| DecodeError::invalid())?;

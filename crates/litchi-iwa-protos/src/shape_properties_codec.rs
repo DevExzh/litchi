@@ -186,7 +186,7 @@ impl DecodeOptions {
             // Unknown fields remain source-owned. Buffa skips them without
             // retaining a second unknown-field buffer under this setting.
             .with_unknown_field_limit(0)
-            .with_element_memory_limit(0)
+            .with_element_memory_limit(crate::lazy_view_element_memory_limit(self.max_input_bytes))
             .with_recursion_limit(self.recursion_limit)
     }
 }

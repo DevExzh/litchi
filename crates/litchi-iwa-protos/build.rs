@@ -1638,7 +1638,162 @@ fn main() -> Result<(), Box<dyn Error>> {
         .idiomatic_field_names(true)
         .compile()?;
     enforce_number_attachment_projection_budget(&buffa_number_attachment_out_directory)?;
+    enforce_lazy_view_fragment_charges(&PathBuf::from(env::var("OUT_DIR")?))?;
 
+    Ok(())
+}
+
+/// Buffa output directories whose codecs decode under
+/// `lazy_view_element_memory_limit`. That allowance is sized for deferred
+/// fragment slots only, so these lazy views may charge nothing else.
+const LAZY_FRAGMENT_ONLY_PROJECTIONS: &[&str] = &[
+    "buffa-chart-arrangement",
+    "buffa-chart-data",
+    "buffa-chart-metadata",
+    "buffa-data-reference",
+    "buffa-drawable-container",
+    "buffa-drawable-parent",
+    "buffa-formula",
+    "buffa-group-node-category",
+    "buffa-image-adjustments",
+    "buffa-keynote-chart-axis-title",
+    "buffa-keynote-chart-caption",
+    "buffa-keynote-chart-legend",
+    "buffa-keynote-chart-title",
+    "buffa-keynote-document",
+    "buffa-keynote-media-creation",
+    "buffa-keynote-media-lifecycle",
+    "buffa-keynote-media-properties",
+    "buffa-keynote-movie-caption",
+    "buffa-keynote-movie-geometry",
+    "buffa-keynote-placeholder-text",
+    "buffa-keynote-show",
+    "buffa-keynote-slide-background",
+    "buffa-keynote-slide-drawables",
+    "buffa-keynote-slide-number",
+    "buffa-keynote-slide-transition",
+    "buffa-keynote-soundtrack-settings",
+    "buffa-keynote-speaker-notes",
+    "buffa-keynote-theme",
+    "buffa-movie-playback",
+    "buffa-number-attachment",
+    "buffa-numbers-comment-storage",
+    "buffa-numbers-names",
+    "buffa-numbers-sheet-order",
+    "buffa-numbers-table-cell-currency-format",
+    "buffa-numbers-table-cell-date-time-format",
+    "buffa-numbers-table-cell-dependency",
+    "buffa-numbers-table-cell-duration-format",
+    "buffa-numbers-table-cell-fraction-format",
+    "buffa-numbers-table-cell-pop-up-menu",
+    "buffa-numbers-table-cell-storage",
+    "buffa-numbers-table-cell-text-format",
+    "buffa-numbers-table-header-settings",
+    "buffa-numbers-table-sort-order",
+    "buffa-numbers-table-title",
+    "buffa-package-metadata",
+    "buffa-package-metadata-media",
+    "buffa-pages-body",
+    "buffa-pages-drawable-order",
+    "buffa-pages-footnote",
+    "buffa-pages-footnote-marker",
+    "buffa-pages-hidden-state",
+    "buffa-pages-media",
+    "buffa-pages-movie-caption",
+    "buffa-pages-section",
+    "buffa-pages-section-background",
+    "buffa-table-info",
+    "buffa-table-physical-sort",
+    "buffa-theme-archive",
+];
+
+/// Buffa output directories whose codecs set their own element-memory budget
+/// (or decode no lazy view), so their generated charges are not restricted.
+const SELF_BUDGETED_PROJECTIONS: &[&str] = &[
+    "buffa-annotation-author",
+    "buffa-archive-header",
+    "buffa-keynote-build-creation",
+    "buffa-keynote-chart-axis-value-settings",
+    "buffa-keynote-shape-creation",
+    "buffa-numbers-table-cell-custom-format",
+    "buffa-text-storage",
+];
+
+/// The only element-memory charge a fragment-only lazy view may make: the
+/// borrowed slot of one deferred message fragment.
+const LAZY_FRAGMENT_CHARGE: &str = "::core::mem::size_of::<&'a [u8]>())";
+
+/// Fail the build unless every lazy view decoded under
+/// `lazy_view_element_memory_limit` charges deferred fragment slots only.
+///
+/// The allowance admits at most one slot per two input bytes. A generated
+/// repeated element view, or any other new charge, would let a decode retain
+/// memory the allowance was never sized for, so it must fail here and be
+/// reviewed rather than be admitted at run time.
+fn enforce_lazy_view_fragment_charges(out_directory: &Path) -> Result<(), Box<dyn Error>> {
+    let mut generated_directories = Vec::new();
+    for entry_result in fs::read_dir(out_directory)? {
+        let entry = entry_result?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_name| "Buffa output directory name is not UTF-8")?;
+        if entry.file_type()?.is_dir() && name.starts_with("buffa-") {
+            generated_directories.push(name);
+        }
+    }
+    generated_directories.sort_unstable();
+    let mut classified = LAZY_FRAGMENT_ONLY_PROJECTIONS
+        .iter()
+        .chain(SELF_BUDGETED_PROJECTIONS)
+        .map(|name| (*name).to_owned())
+        .collect::<Vec<_>>();
+    classified.sort_unstable();
+    if generated_directories != classified {
+        return Err(format!(
+            "Buffa output directories {generated_directories:?} differ from the classified projections {classified:?}; classify every projection by the element-memory budget its codec uses"
+        )
+        .into());
+    }
+
+    for projection in LAZY_FRAGMENT_ONLY_PROJECTIONS {
+        let directory = out_directory.join(projection);
+        let mut lazy_views = 0usize;
+        for entry_result in fs::read_dir(&directory)? {
+            let entry = entry_result?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                return Err(format!("{projection} generated a non-UTF-8 filename").into());
+            };
+            if !name.ends_with(".__lazy_view.rs") {
+                continue;
+            }
+            lazy_views = lazy_views
+                .checked_add(1)
+                .ok_or("lazy view count overflow")?;
+            let generated = fs::read_to_string(entry.path())?;
+            if let Some(offset) = generated.find("decode_view_ctx") {
+                let line = generated[..offset].lines().count();
+                return Err(format!(
+                    "{projection}/{name}:{line} decodes an eager view, whose element charges its codec's lazy_view_element_memory_limit allowance does not cover"
+                )
+                .into());
+            }
+            for (offset, _call) in generated.match_indices("register_element_memory(") {
+                let argument = generated[offset + "register_element_memory(".len()..].trim_start();
+                if !argument.starts_with(LAZY_FRAGMENT_CHARGE) {
+                    let line = generated[..offset].lines().count();
+                    return Err(format!(
+                        "{projection}/{name}:{line} charges element memory for more than a deferred fragment slot; its codec's lazy_view_element_memory_limit allowance does not cover that charge"
+                    )
+                    .into());
+                }
+            }
+        }
+        if lazy_views == 0 {
+            return Err(format!("{projection} generated no lazy view to check").into());
+        }
+    }
     Ok(())
 }
 
@@ -9815,10 +9970,10 @@ fn enforce_archive_header_projection_budget(directory: &Path) -> Result<(), Box<
         directory,
         "archive-header Buffa projection",
         EXPECTED_FILES,
-        214394,
+        215977,
         36,
         3,
-        "a08cdb89cdcbe05fac17b3e8f89555d142b249162b3d951e6c255f9dcec23fec",
+        "f23b43c0202c4f82f172c8c303cbb4be5b410f7b2f4791c007e9d7bb0fce9564",
     )
 }
 
@@ -9835,10 +9990,10 @@ fn enforce_data_reference_projection_budget(directory: &Path) -> Result<(), Box<
         directory,
         "DataReference Buffa projection",
         EXPECTED_FILES,
-        25985,
+        26247,
         0,
         0,
-        "fd45b5589fe353985488d575b1dbe5f2e0267bcd9781966a21915feea37bd60f",
+        "a0c0253d2bee533881b008ca25a985f5d1891b1e8022afe93127f536f2a171a5",
     )
 }
 
@@ -9913,7 +10068,7 @@ fn enforce_comment_storage_projection_budget(directory: &Path) -> Result<(), Box
         "TSDCommentStorageArchive.rs",
         "iwa_comment_storage_buffa_protos.rs",
     ];
-    const MAX_GENERATED_BYTES: u64 = 122_000;
+    const MAX_GENERATED_BYTES: u64 = 123_300;
 
     let mut files = Vec::new();
     let mut bytes = 0u64;
@@ -10030,7 +10185,7 @@ fn enforce_group_node_category_projection_budget(directory: &Path) -> Result<(),
 
 fn enforce_keynote_document_projection_budget(directory: &Path) -> Result<(), Box<dyn Error>> {
     const EXPECTED_FILES: usize = 5;
-    // Buffa 0.9.1 emits 58,630 bytes for the singular show-reference path.
+    // Buffa 0.9.2 emits 59,240 bytes for the singular show-reference path.
     // Keep the allowance narrow so an unreviewed closure cannot enter the
     // root projection.
     const MAX_GENERATED_BYTES: u64 = 60 * 1024;
@@ -10152,9 +10307,9 @@ fn enforce_movie_playback_projection_budget(directory: &Path) -> Result<(), Box<
         "TSDMoviePlaybackArchive.rs",
         "iwa_movie_playback_buffa_protos.rs",
     ];
-    const EXPECTED_GENERATED_BYTES: u64 = 41_472;
+    const EXPECTED_GENERATED_BYTES: u64 = 41_734;
     const EXPECTED_DIGEST: &str =
-        "2f56eff9ac98cbe17057abc7144873df14958ea2d6c8c038bddd8bfd9f0880ec";
+        "89c272197f79f352b5400e3e915fb93e666a5da5baffea89761e6cdf4959a4d2";
 
     let mut entries = fs::read_dir(directory)?
         .map(|result| result.map(|entry| (entry.file_name(), entry.path(), entry.file_type())))
@@ -10583,7 +10738,7 @@ fn enforce_keynote_chart_axis_value_settings_projection_budget(
 
 fn enforce_table_info_projection_budget(directory: &Path) -> Result<(), Box<dyn Error>> {
     const EXPECTED_FILES: usize = 5;
-    // Buffa 0.9.1 emits 83,529 bytes for the table-model reference, required
+    // Buffa 0.9.2 emits 84,487 bytes for the table-model reference, required
     // drawable envelope, and scalar lock. Keep a narrow codegen allowance
     // without permitting an unreviewed schema closure.
     const MAX_GENERATED_BYTES: u64 = 84 * 1024;
@@ -10632,23 +10787,23 @@ fn enforce_pages_hidden_state_projection_budget(directory: &Path) -> Result<(), 
         "iwa_pages_hidden_state_buffa_protos.rs",
     ];
 
-    // Buffa 0.9.1 emits this exact five-file scalar/envelope closure. The
+    // Buffa 0.9.2 emits this exact five-file scalar/envelope closure. The
     // repeated hidden-state records remain handwritten, so an exact aggregate
     // digest catches both schema widening and generator drift.
     enforce_exact_buffa_projection_budget(
         directory,
         "Pages hidden-state projection",
         EXPECTED_FILES,
-        427_026,
+        430_432,
         0,
         0,
-        "72c30b51bacf13de1e5948b6d2f7bf986e7a90131e93bc6bd63030d1d558d92a",
+        "0b37b70f730c6d4eae37fdbea1ba34831849eea2dca8bcb84ce2fbdbffe1dcf7",
     )
 }
 
 fn enforce_numbers_names_projection_budget(directory: &Path) -> Result<(), Box<dyn Error>> {
     const EXPECTED_FILES: usize = 5;
-    // Buffa 0.9.1 emits 82,641 bytes for the three singular name shells.
+    // Buffa 0.9.2 emits 83,513 bytes for the three singular name shells.
     // Leave only a narrow generator/formatter allowance so another schema
     // closure cannot enter this read-only projection unnoticed.
     const MAX_GENERATED_BYTES: u64 = 84 * 1024;
@@ -10699,12 +10854,12 @@ fn enforce_numbers_sheet_order_projection_budget(directory: &Path) -> Result<(),
         "TNNumbersSheetReferenceArchive.rs",
         "iwa_numbers_sheet_order_buffa_protos.rs",
     ];
-    // Buffa 0.9.1 emits 32,579 bytes for the isolated three-scalar reference.
+    // Buffa 0.9.2 emits 32,841 bytes for the isolated three-scalar reference.
     // Retain only a small formatter/codegen allowance without admitting a
     // second message or generated repeated-field machinery.
     const MAX_GENERATED_BYTES: u64 = 33 * 1024;
     const EXPECTED_DIGEST: &str =
-        "2a0850fd82cfbf337ed48e582d4a998bd27e5046eb63c61f6939fa5ff1a09854";
+        "0178dc45ed49d4bfbc001b28dc696f8029ae6f23f096b9ae8411e5d9846ff274";
 
     let mut entries = fs::read_dir(directory)?
         .map(|entry| entry.map(|value| value.path()))
@@ -10761,7 +10916,7 @@ fn enforce_numbers_sheet_order_projection_budget(directory: &Path) -> Result<(),
 
 fn enforce_table_header_settings_projection_budget(directory: &Path) -> Result<(), Box<dyn Error>> {
     const EXPECTED_FILES: usize = 5;
-    // Buffa 0.9.1 emits 51,480 bytes for the nine scalar settings. Leave only
+    // Buffa 0.9.2 emits 51,742 bytes for the nine scalar settings. Leave only
     // a narrow codegen/formatter allowance without admitting table data.
     const MAX_GENERATED_BYTES: u64 = 52 * 1024;
 
@@ -10810,12 +10965,12 @@ fn enforce_table_title_projection_budget(directory: &Path) -> Result<(), Box<dyn
         "TSTTableTitleSettingsArchive.rs",
         "iwa_numbers_table_title_buffa_protos.rs",
     ];
-    // Buffa 0.9.1 emits 32,332 bytes for the three scalar fields. Keep less
+    // Buffa 0.9.2 emits 32,594 bytes for the three scalar fields. Keep less
     // than 1.5 KiB of formatter/generator headroom; the digest below detects
     // even a within-cap change.
     const MAX_GENERATED_BYTES: u64 = 33 * 1024;
     const EXPECTED_DIGEST: &str =
-        "56cfd70666ffa6079175bdab0a63a4ddd055099edf3c771ed3ad8b3051596ee1";
+        "b936429df078db89d6a8db7fd8e4bd87278359e59e3e7801654d130d0c77d408";
 
     let mut entries = fs::read_dir(directory)?
         .map(|result| result.map(|entry| (entry.file_name(), entry.path(), entry.file_type())))
@@ -10914,8 +11069,8 @@ fn enforce_table_cell_storage_projection_budget(directory: &Path) -> Result<(), 
         directory,
         "Numbers table-cell storage",
         EXPECTED_FILES,
-        469_001,
-        "a4ad92afd34f6f276ad8fcd34e249a0738b8adc1b0477aa3e86fc447cf074776",
+        471_883,
+        "d592734eade10cc79469a54356e2b5e0c4dbfba2b909dec0f9d9c68383e9c441",
     )
 }
 
@@ -11055,8 +11210,8 @@ fn enforce_table_cell_dependency_projection_budget(directory: &Path) -> Result<(
         directory,
         "Numbers table-cell dependency",
         EXPECTED_FILES,
-        544_538,
-        "2fba7c22aef58ed3cfe6eba1f77e5eaf79d2597dd79966e05d20e50c0e2b33b3",
+        548_730,
+        "3dbd04826961d169af886b9736ce839e6880a7b3b5ec6464ee648c8bfe1a2cf4",
     )
 }
 
@@ -11072,8 +11227,8 @@ fn enforce_package_metadata_projection_budget(directory: &Path) -> Result<(), Bo
         directory,
         "PackageMetadata",
         EXPECTED_FILES,
-        150_715,
-        "0354d6eaac80302d68dd7ff3ef7e3ea5ee7aefef337107ddab88dd5a8b7f7fca",
+        152_025,
+        "63818f61efe57503a685d4f3dfc24be27a254fdaf2bf0fa0dde2ba19c021cbb5",
     )
 }
 
@@ -11217,8 +11372,8 @@ fn enforce_formula_projection_budget(directory: &Path) -> Result<(), Box<dyn Err
         directory,
         "FormulaArchive",
         EXPECTED_FILES,
-        381_650,
-        "ad289602872a90f970b98c5573ec793c2515c84de46cb814a8c3bc8c83277a43",
+        384_270,
+        "c80f75763c35f4b03e34e4f7eec0948da1e498469358aed742ca83f94278f3f1",
     )
 }
 
@@ -11280,7 +11435,7 @@ fn enforce_table_cell_exact_budget(
 
 fn enforce_keynote_show_projection_budget(directory: &Path) -> Result<(), Box<dyn Error>> {
     const EXPECTED_FILES: usize = 5;
-    // The current Buffa 0.9.1 output is 138,661 bytes. Keep only a small
+    // The current Buffa 0.9.2 output is 140,049 bytes. Keep only a small
     // formatter/codegen patch allowance so an accidental schema expansion
     // fails at build time.
     const MAX_GENERATED_BYTES: u64 = 140 * 1024;
@@ -11369,7 +11524,7 @@ fn enforce_keynote_placeholder_text_projection_budget(
 
 fn enforce_keynote_speaker_notes_projection_budget(directory: &Path) -> Result<(), Box<dyn Error>> {
     const EXPECTED_FILES: usize = 5;
-    // Buffa 0.9.1 emits 162,241 bytes with the semantic placeholder refs. The
+    // Buffa 0.9.2 emits 169,750 bytes with the semantic placeholder refs. The
     // 168-KiB ceiling leaves modest codegen/formatter headroom.
     const MAX_GENERATED_BYTES: u64 = 168 * 1024;
 
@@ -11455,8 +11610,8 @@ fn enforce_keynote_slide_number_projection_budget(directory: &Path) -> Result<()
     const EXPECTED_FILES: usize = 5;
     // Measured after the first deterministic generation; the small cushion
     // detects accidental closure growth while permitting codegen metadata.
-    // Buffa 0.9.1 deterministically emits 112,101 bytes for this five-file
-    // closure. The 116-KiB cap preserves a narrow 4.3-KiB ratchet margin.
+    // Buffa 0.9.2 deterministically emits 113,235 bytes for this five-file
+    // closure. The 116-KiB cap preserves a narrow 5.4-KiB ratchet margin.
     const MAX_GENERATED_BYTES: u64 = 116 * 1024;
     let mut files = 0usize;
     let mut bytes = 0u64;
@@ -11536,8 +11691,8 @@ fn enforce_keynote_soundtrack_settings_projection_budget(
         directory,
         "Keynote soundtrack-settings",
         EXPECTED_FILES,
-        27_753,
-        "ae5fcc212efd42eca31ff2bafba83032a599cd5f5846009c712996cd8c3ab7e5",
+        28_015,
+        "11caab15dc0c14f5e2018092f13ca9e91e69e1153ae7ec031eee5c7c8205e47c",
     )
 }
 
@@ -11545,7 +11700,7 @@ fn enforce_keynote_slide_transition_projection_budget(
     directory: &Path,
 ) -> Result<(), Box<dyn Error>> {
     const EXPECTED_FILES: usize = 5;
-    // Buffa 0.9.1 emits 208,052 bytes for the five scalar-only message
+    // Buffa 0.9.2 emits 209,620 bytes for the five scalar-only message
     // shells. Leave a small codegen/formatter allowance without permitting a
     // second schema closure to slip in unnoticed.
     const MAX_GENERATED_BYTES: u64 = 224 * 1024;
@@ -11626,7 +11781,7 @@ fn enforce_keynote_slide_background_projection_budget(
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     const EXPECTED_DIGEST: &str =
-        "74c65ba143ca7bba098268575790c214858447cf215634b1279e1eb30d5b45e6";
+        "5f2f8acc91c555c3f82eb9af389b842632ebd3a88cc7304284be3c83e5e152e2";
     if names.as_slice() != EXPECTED_FILES
         || bytes > MAX_GENERATED_BYTES
         || repeated_views != 0
@@ -11648,12 +11803,12 @@ fn enforce_pages_section_projection_budget(directory: &Path) -> Result<(), Box<d
         "TPSectionArchive.rs",
         "iwa_pages_section_buffa_protos.rs",
     ];
-    // Buffa 0.9.1 emits 132,318 bytes for the retained pagination projection
+    // Buffa 0.9.2 emits 133,448 bytes for the retained pagination projection
     // and the reference-aware aggregate projection. Keep a narrow allowance
     // for generator/formatter drift; the digest catches any within-cap drift.
     const MAX_GENERATED_BYTES: u64 = 136 * 1024;
     const EXPECTED_DIGEST: &str =
-        "245050c1428bf926619ca05f01a5e83ef2b0edbaa0b880a3c050663556ab9440";
+        "90989c145ff969ef89aa6bb67ec3df54cf144d29d175315960332d01451db315";
 
     let mut entries = fs::read_dir(directory)?
         .map(|result| result.map(|entry| (entry.file_name(), entry.path(), entry.file_type())))
@@ -11714,9 +11869,9 @@ fn enforce_pages_section_background_projection_budget(
         "TPSectionBackgroundArchive.rs",
         "iwa_pages_section_background_buffa_protos.rs",
     ];
-    const EXPECTED_GENERATED_BYTES: u64 = 99_593;
+    const EXPECTED_GENERATED_BYTES: u64 = 100_551;
     const EXPECTED_DIGEST: &str =
-        "9abd261dfe79866b0718411e0da75e1001a1eeeda50770037400c9e309cbb9ca";
+        "f93be3968a669cbe75f1637fa32a9b98f334f60891ec658cc27f8596288b2c01";
     let mut entries = fs::read_dir(directory)?
         .map(|result| result.map(|entry| (entry.file_name(), entry.path(), entry.file_type())))
         .collect::<Result<Vec<_>, _>>()?;
@@ -11768,7 +11923,7 @@ fn enforce_pages_section_background_projection_budget(
 
 fn enforce_pages_body_projection_budget(directory: &Path) -> Result<(), Box<dyn Error>> {
     const EXPECTED_FILES: usize = 5;
-    // Buffa 0.9.1 emits 174,682 bytes for body/settings references, the
+    // Buffa 0.9.2 emits 176,074 bytes for body/settings references, the
     // streamed section-boundary entry, and selected scalar settings/layout.
     // Leave only a small generator/formatter allowance so another schema
     // closure cannot enter this focused projection unnoticed.

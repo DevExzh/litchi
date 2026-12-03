@@ -580,7 +580,7 @@ fn verify_generated_shape(
         .with_recursion_limit(8)
         .with_max_message_size(source.len())
         .with_unknown_field_limit(MERGE_FORMULA_FIELD_COUNT)
-        .with_element_memory_limit(0);
+        .with_element_memory_limit(crate::lazy_view_element_memory_limit(source.len()));
     let root: projection::FormulaArchiveLazyView<'_> = options
         .decode_lazy_view(source)
         .map_err(|_| EncodeError::GeneratedOracle)?;

@@ -740,7 +740,7 @@ impl DecodeOptions {
             // finite field ceiling so accepted canonical unknown framing is
             // not rejected merely because the parity view sees it.
             .with_unknown_field_limit(self.max_fields)
-            .with_element_memory_limit(0)
+            .with_element_memory_limit(crate::lazy_view_element_memory_limit(self.max_input_bytes))
             .with_recursion_limit(self.recursion_limit)
     }
 }

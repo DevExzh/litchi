@@ -193,10 +193,13 @@ impl DecodeOptions {
             .with_unknown_field_limit(self.max_fields)
             // The projection below contains borrowed scalar fields only;
             // repeated PackageMetadata records remain in the handwritten
-            // streaming scanner.  Keep generated repeated-view allocation
-            // disabled so a future schema change fails closed at the
-            // Buffa boundary instead of retaining an unbounded collection.
-            .with_element_memory_limit(0)
+            // streaming scanner.  The build script pins the generated
+            // projection, so a schema change that adds a generated repeated
+            // view fails the build; the allowance only covers the lazy
+            // view's deferred fragment slots.
+            .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+                self.max_message_bytes,
+            ))
             .with_recursion_limit(self.max_depth)
     }
 }
