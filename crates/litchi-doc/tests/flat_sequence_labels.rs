@@ -113,6 +113,7 @@ fn word2_pauses_continue_the_first_two_outline_levels() {
         ("G", &[13, 10]),
         ("Plain", &[]),
         ("H", &[13, 10]),
+        // LibreOffice leaves "H" unlabeled if it follows "Plain" as the final paragraph.
         ("End", &[]),
     ]);
     let package = Package::from_bytes(&bytes).unwrap();
@@ -156,6 +157,19 @@ fn word2_pauses_continue_the_first_two_outline_levels() {
             .any(|d| d.defect == Defect::Word2(Word2Defect::UnresolvedSequenceNumbering))
     );
     assert_eq!(package.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn word2_labels_a_numbered_run_that_starts_in_the_final_paragraph() {
+    let numbered = ("Last", &[13, 10][..]);
+    for paragraphs in [vec![numbered], vec![("Plain", &[]), numbered]] {
+        let bytes = Dialect::Windows.document(&paragraphs);
+        let package = Package::from_bytes(&bytes).unwrap();
+        let mut elements = package.document().elements_with_list_labels().unwrap();
+        assert_eq!(elements.len(), paragraphs.len());
+        let last = elements.pop().unwrap();
+        assert_eq!(last.label.unwrap().unwrap().text(), "1.");
+    }
 }
 
 #[test]
