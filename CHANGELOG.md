@@ -512,6 +512,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- XLS PivotTable edits return an error if a worksheet lacks its own EOF and an added view
+  would be lost.
 - An XLS workbook opened from a path is checked against its external-link
   bounds at open, so path and byte opens refuse the same workbooks.
 - `litchi-ops` documentation builds without default features and with the

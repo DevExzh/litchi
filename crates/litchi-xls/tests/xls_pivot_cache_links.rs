@@ -202,6 +202,38 @@ fn cache_header_offset(bytes: &[u8], id: u16) -> usize {
 }
 
 #[test]
+fn a_zero_named_cache_is_reported_and_omitted() {
+    let source = generated_bytes(&[1]);
+    let mut cache = cache_streams(&source, 1).pop().unwrap();
+    let container = litchi_ole_common::object::Package::open(source).unwrap();
+    for stored_id in [0u16, 1] {
+        cache[8..10].copy_from_slice(&stored_id.to_le_bytes()); // SXDB stream ID
+        let mut edit = container.edit().unwrap();
+        edit.add_stream(vec!["_SX_DB_CUR".into(), "0000".into()], cache.clone())
+            .unwrap();
+        let commit = edit.commit().unwrap();
+        let bytes = commit.patch().after();
+        let package = litchi_xls::Package::from_bytes(bytes).unwrap();
+        let reader = package.reader_ref().unwrap();
+        let [valid_cache] = reader.pivot_caches() else {
+            panic!("expected only the cache linked to the worksheet");
+        };
+        assert_eq!(valid_cache.stream_id(), 1);
+        assert_eq!(reader.worksheet_pivot_tables(0).unwrap().len(), 1);
+        let unreadable = litchi_xls::WorkbookDefect::PivotCacheUnreadable.into();
+        let failures: Vec<_> = reader
+            .tolerance_report()
+            .defects()
+            .iter()
+            .filter(|entry| entry.defect() == unreadable)
+            .map(|entry| (entry.ordinal(), entry.observed()))
+            .collect();
+        assert_eq!(failures, [(0, 0x00c6)]);
+        assert_eq!(package.to_bytes().unwrap(), bytes);
+    }
+}
+
+#[test]
 fn an_invalid_cache_link_leaves_independent_views_and_caches_available() {
     let mut bytes = generated_bytes(&[1, 1]);
     let first = cache_header_offset(&bytes, 1);
@@ -306,13 +338,18 @@ fn change_stream(bytes: &[u8], target: &[&str], change: impl Fn(&mut Vec<u8>)) -
     out.into_inner()
 }
 
+fn empty_chart_substream(workbook: &[u8]) -> Vec<u8> {
+    let bof_len = usize::from(u16::from_le_bytes([workbook[2], workbook[3]]));
+    let mut chart = workbook[..4 + bof_len].to_vec();
+    chart[6..8].copy_from_slice(&0x0020u16.to_le_bytes());
+    chart.extend([0x0a, 0, 0, 0]);
+    chart
+}
+
 #[test]
 fn adding_a_view_after_an_omitted_view_uses_the_worksheet_eof() {
     let mut bytes = change_stream(&generated_bytes(&[2]), &["Workbook"], |stream| {
-        let bof_len = usize::from(u16::from_le_bytes([stream[2], stream[3]]));
-        let mut chart = stream[..4 + bof_len].to_vec();
-        chart[6..8].copy_from_slice(&0x0020u16.to_le_bytes());
-        chart.extend([0x0a, 0, 0, 0]);
+        let chart = empty_chart_substream(stream);
         let mut pos = 0;
         while u16::from_le_bytes(stream[pos..pos + 2].try_into().unwrap()) != SXVIEW {
             pos += 4 + usize::from(u16::from_le_bytes([stream[pos + 2], stream[pos + 3]]));
@@ -340,6 +377,26 @@ fn adding_a_view_after_an_omitted_view_uses_the_worksheet_eof() {
     assert_eq!(sheet.source_pivot_table_count(), 3);
     assert_eq!(sheet.unreadable_pivot_cache_links(), 1);
     assert_eq!(sheet.pivot_tables()[1].view.name, "Appended");
+}
+
+#[test]
+fn adding_a_view_requires_the_worksheets_own_eof() {
+    let bytes = change_stream(&generated_bytes(&[1, 0]), &["Workbook"], |stream| {
+        assert!(stream.ends_with(&[0x0a, 0, 0, 0]));
+        stream.truncate(stream.len() - 4);
+        stream.extend(empty_chart_substream(stream));
+    });
+    let source = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let mut edit = source.edit_pivot_views().unwrap();
+    let added = edit.pivot_tables(0).unwrap()[0].clone();
+    edit.add(1, added).unwrap();
+    assert!(matches!(
+        edit.commit(),
+        Err(litchi_xls::Error::InvalidRecord {
+            record_type: 0x000a,
+            ..
+        })
+    ));
 }
 
 #[test]
