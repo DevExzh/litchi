@@ -849,6 +849,12 @@ fn rewrite_worksheet(
             "could not locate all editable PivotTables in the worksheet",
         ));
     }
+    if !additions.is_empty() {
+        return Err(invalid(
+            EOF,
+            "cannot append PivotTables without a worksheet EOF",
+        ));
+    }
     Ok(output)
 }
 
