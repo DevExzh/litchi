@@ -878,6 +878,12 @@ fn write_lines(out: &mut Vec<u8>, lines: &[PivotLayoutLine]) -> Result<()> {
     }
     let mut body = Vec::new();
     for line in lines {
+        if usize::from(line.displayed_item_count) > line.item_indices.len() {
+            return Err(invalid(
+                SXLI_TYPE,
+                "displayed layout item count exceeds the line width",
+            ));
+        }
         body.extend_from_slice(&line.repeated_item_count.to_le_bytes());
         body.extend_from_slice(&line.item_type.to_le_bytes());
         body.extend_from_slice(&line.displayed_item_count.to_le_bytes());
