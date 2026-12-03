@@ -404,7 +404,10 @@ fn write_row_col_items(xml: &mut PivotXml, tag_name: &str, items: &[AxisItem]) -
         } else {
             xml.push('>');
             for &x_val in &item.x {
-                if x_val == 0 {
+                if x_val == AxisItem::EMPTY_MEMBER {
+                    // [MS-OI29500] 2.1.766 specifies this index for a position with no item.
+                    xml.push_str(r#"<x v="1048832"/>"#);
+                } else if x_val == 0 {
                     xml.push_str("<x/>");
                 } else {
                     let index = i32::try_from(x_val).map_err(|_| {

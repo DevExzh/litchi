@@ -258,8 +258,8 @@ pub struct AxisItem {
 }
 
 impl AxisItem {
-    /// The Office index for a blank member position ([MS-OI29500] 2.1.766).
-    pub const EMPTY_MEMBER: u32 = 1_048_832;
+    /// A blank member position. The writer emits Office's no-item index ([MS-OI29500] 2.1.766).
+    pub const EMPTY_MEMBER: u32 = u32::MAX;
 }
 
 impl Default for AxisItem {
