@@ -520,6 +520,17 @@ pub enum Reason {
         /// The properties not carried.
         dropped: PropertyGroup,
     },
+    /// A saved PivotCache records part would exceed the target XML attribute budget.
+    /// A degraded finding refreshes the local cache on load. A dropped finding
+    /// identifies a view whose external source cannot refresh from this workbook.
+    PivotCacheRecordsAttributeLimit {
+        /// Zero-based cache index in the source workbook.
+        cache_index: u16,
+        /// Exact number of XML attributes needed to store the saved rows.
+        required: usize,
+        /// Per-part attribute budget selected for this conversion.
+        maximum: usize,
+    },
     /// Pivot-specific differential formatting was omitted from a retained PivotTable.
     PivotFormattingRules {
         /// Number of SXFORMAT rules in the source view.

@@ -87,25 +87,14 @@ pub(in crate::sheet) fn read(
             let id = u32::from(cache_index) + 1;
             let status = match caches.entry(cache_index) {
                 Entry::Occupied(entry) => entry.into_mut(),
-                Entry::Vacant(entry) => {
-                    let mapped = cache::from_xls(reader, pivot, source);
-                    entry.insert(match mapped {
-                        Ok((definition, records)) => {
-                            match external_target {
-                                Some(target) => parts.add_external_cache(
-                                    id,
-                                    definition,
-                                    records.as_ref(),
-                                    &target,
-                                ),
-                                None => parts.add_cache(id, definition, records.as_ref()),
-                            }
-                            .map_err(|e| Error::write(FileFormat::Xlsx, e))?;
-                            Ok(())
-                        },
-                        Err(reason) => Err(reason),
-                    })
-                },
+                Entry::Vacant(entry) => entry.insert(cache::add(
+                    reader,
+                    pivot,
+                    source,
+                    external_target.as_deref(),
+                    &mut parts,
+                    recorder,
+                )?),
             };
             if let Err(reason) = status {
                 recorder.dropped(Category::Pivots, location, reason.clone())?;

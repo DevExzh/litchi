@@ -1,7 +1,11 @@
-use litchi_xls::{ConsolidationSource, PivotCacheItem, PivotSourceType};
+use litchi_core::FileFormat;
+use litchi_xls::{ConsolidationSource, PivotCache, PivotCacheItem, PivotSourceType};
+use litchi_xlsx::authoring::PivotParts;
 use litchi_xlsx::pivot::cache::{CacheRecord, Definition, Field, Item, Records};
 
 use super::{Mapped, Reader, unsupported};
+use crate::error::{Error, Result};
+use crate::report::{Category, Location, Reason, Recorder};
 use crate::sheet::formula::{Expr, SheetScope, Target};
 use crate::sheet::model::{BuiltinName, DefinedName, NameScope, Range, SheetKind, Workbook};
 
@@ -137,14 +141,44 @@ fn is_internal_range(workbook: &Workbook, name: &DefinedName) -> bool {
     }
 }
 
-pub(super) fn from_xls(
+pub(super) fn add(
     reader: &Reader,
     table: &litchi_xls::PivotTable,
+    source: Definition,
+    external: Option<&str>,
+    parts: &mut PivotParts,
+    recorder: &mut Recorder<'_>,
+) -> Result<Mapped<()>> {
+    let Ok(cache) = reader.pivot_cache_for_table(table) else {
+        return Ok(Err(unsupported("unreadable linked PivotCache")));
+    };
+    let definition = match definition(cache, table, source) {
+        Ok(definition) => definition,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    let index = table.cache_index();
+    let records = match saved_records(cache, index, recorder.options().limits.max_xml_attributes) {
+        Ok(records) => records,
+        Err(reason @ Reason::PivotCacheRecordsAttributeLimit { .. }) if external.is_none() => {
+            recorder.degraded(Category::Pivots, Location::Document, reason)?;
+            None
+        },
+        Err(reason) => return Ok(Err(reason)),
+    };
+    let id = u32::from(index) + 1;
+    match external {
+        Some(target) => parts.add_external_cache(id, definition, records.as_ref(), target),
+        None => parts.add_cache(id, definition, records.as_ref()),
+    }
+    .map_err(|error| Error::write(FileFormat::Xlsx, error))?;
+    Ok(Ok(()))
+}
+
+fn definition(
+    cache: &PivotCache,
+    table: &litchi_xls::PivotTable,
     mut definition: Definition,
-) -> Mapped<(Definition, Option<Records>)> {
-    let cache = reader
-        .pivot_cache_for_table(table)
-        .map_err(|_| unsupported("unreadable linked PivotCache"))?;
+) -> Mapped<Definition> {
     if !cache.calculated_items().is_empty() {
         return Err(unsupported("calculated PivotCache items"));
     }
@@ -188,37 +222,58 @@ pub(super) fn from_xls(
     if definition.cache_fields.is_empty() {
         return Err(unsupported("cache has no fields"));
     }
-    let saved = cache.has_saved_records();
-    let records = if saved {
-        let mut records = Records::default();
-        let database_fields: Vec<_> = cache
-            .fields()
-            .iter()
-            .filter(|f| f.formula_records().is_empty())
-            .collect();
-        for (index, row) in cache.rows().iter().enumerate() {
-            if row.len() != database_fields.len() {
-                return Err(unsupported("cache row width differs from field count"));
-            }
-            let mut ordinals = cache.row_shared_indices(index).unwrap_or_default().iter();
-            let mut values = Vec::with_capacity(row.len());
-            for (value, field) in row.iter().zip(&database_fields) {
-                values.push(if field.items().is_empty() {
-                    item(value)?
-                } else {
-                    let ordinal = ordinals
-                        .next()
-                        .ok_or_else(|| unsupported("incomplete cache record indices"))?;
-                    Item::Index(u32::from(*ordinal))
-                });
-            }
-            records.records.push(CacheRecord { values });
+    Ok(definition)
+}
+
+fn saved_records(cache: &PivotCache, cache_index: u16, maximum: usize) -> Mapped<Option<Records>> {
+    if !cache.has_saved_records() {
+        return Ok(None);
+    }
+    let database_fields: Vec<_> = cache
+        .fields()
+        .iter()
+        .filter(|field| field.formula_records().is_empty())
+        .collect();
+    // The records writer emits xmlns and count on the root, no row attributes,
+    // and one v per value except an inline <m/>. A shared blank is an <x v="…"/>.
+    let mut required = 2;
+    for row in cache.rows() {
+        if row.len() != database_fields.len() {
+            return Err(unsupported("cache row width differs from field count"));
         }
-        Some(records)
-    } else {
-        None
-    };
-    Ok((definition, records))
+        required += row
+            .iter()
+            .zip(&database_fields)
+            .filter(|(value, field)| {
+                !field.items().is_empty() || !matches!(value, PivotCacheItem::Empty)
+            })
+            .count();
+    }
+    if required > maximum {
+        return Err(Reason::PivotCacheRecordsAttributeLimit {
+            cache_index,
+            required,
+            maximum,
+        });
+    }
+
+    let mut records = Records::default();
+    for (index, row) in cache.rows().iter().enumerate() {
+        let mut ordinals = cache.row_shared_indices(index).unwrap_or_default().iter();
+        let mut values = Vec::with_capacity(row.len());
+        for (value, field) in row.iter().zip(&database_fields) {
+            values.push(if field.items().is_empty() {
+                item(value)?
+            } else {
+                let ordinal = ordinals
+                    .next()
+                    .ok_or_else(|| unsupported("incomplete cache record indices"))?;
+                Item::Index(u32::from(*ordinal))
+            });
+        }
+        records.records.push(CacheRecord { values });
+    }
+    Ok(Some(records))
 }
 
 fn item(value: &PivotCacheItem) -> Mapped<Item> {
