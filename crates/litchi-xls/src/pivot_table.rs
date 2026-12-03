@@ -27,4 +27,4 @@ pub use package::PivotTable;
 
 pub(crate) use codec::is_worksheet_view_record;
 pub(crate) use model::pivot_cache_data_flags;
-pub(crate) use package::{PivotTableCollector, validate_pivot_cache_links};
+pub(crate) use package::{PivotTableCollector, validate_pivot_cache_link};

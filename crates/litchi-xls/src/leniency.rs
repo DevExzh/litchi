@@ -1303,11 +1303,10 @@ pub enum WorkbookDefect {
     /// A PivotCache storage stream (MS-XLS 2.1.7.2) could not be read, or a
     /// PivotTable view did not match its cache.
     ///
-    /// Every PivotTable and PivotCache is left out; the output cells read
-    /// as stored, as Excel keeps them when it removes an unreadable
-    /// PivotTable. A PivotTable resource limit stays an error. The ordinal
-    /// is zero; the observed value is the record type the failure names, or
-    /// zero.
+    /// Omit the unreadable cache and its dependent views, or a view with an
+    /// invalid link. Its output cells read as stored. The ordinal is the
+    /// cache stream ID when known. The observed value is the record type
+    /// the failure names, or zero. Physical framing and resource limits stay errors.
     PivotCacheUnreadable,
     /// The SXDB declares saved, invalid cache rows ([MS-XLS] 2.4.275),
     /// but the complete cache field directory is followed immediately by EOF.

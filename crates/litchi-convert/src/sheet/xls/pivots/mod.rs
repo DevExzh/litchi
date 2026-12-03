@@ -38,15 +38,6 @@ pub(in crate::sheet) fn read(
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
     let mut parts = PivotParts::default();
     let mut caches = HashMap::new();
-    let unreadable = if reader
-        .tolerance_report()
-        .count(litchi_xls::WorkbookDefect::PivotCacheUnreadable)
-        > 0
-    {
-        "unreadable BIFF PivotCache or cache-to-view reference"
-    } else {
-        "unreadable BIFF worksheet PivotTable records"
-    };
     for (sheet, tab) in reader.sheets().iter().enumerate() {
         let Some(index) = tab.parsed_worksheet_index() else {
             continue;
@@ -54,12 +45,25 @@ pub(in crate::sheet) fn read(
         let ws = reader
             .xls_worksheet(index)
             .map_err(|error| Error::read(FileFormat::Xls, error))?;
-        for _ in ws.pivot_tables().len()..ws.source_pivot_table_count() {
-            recorder.dropped(
-                Category::Pivots,
-                Location::Sheet { sheet },
-                unsupported(unreadable),
-            )?;
+        let cache_losses = ws.unreadable_pivot_cache_links();
+        for (count, reason) in [
+            (
+                cache_losses,
+                "unreadable BIFF PivotCache or cache-to-view reference",
+            ),
+            (
+                ws.source_pivot_table_count()
+                    .saturating_sub(ws.pivot_tables().len() + cache_losses),
+                "unreadable BIFF worksheet PivotTable records",
+            ),
+        ] {
+            for _ in 0..count {
+                recorder.dropped(
+                    Category::Pivots,
+                    Location::Sheet { sheet },
+                    unsupported(reason),
+                )?;
+            }
         }
         for pivot in ws.pivot_tables() {
             let view = &pivot.view;

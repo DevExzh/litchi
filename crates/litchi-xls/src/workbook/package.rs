@@ -310,25 +310,7 @@ impl<R: Read + Seek> Reader<R> {
 
         crate::xml_map::validate_list_columns(self.xml_map.as_ref(), &self.worksheets)?;
 
-        // An unreadable PivotCache, or PivotTables that do not match their
-        // caches, leave every PivotTable and cache out, recorded; the
-        // output cells read as stored, as Excel keeps them when it removes
-        // an unreadable PivotTable. Resource limits stay errors.
-        match self.read_pivot_caches() {
-            Ok(()) => {},
-            Err(error) if is_unreadable_pivot(&error) => {
-                self.tolerance.record(
-                    WorkbookDefect::PivotCacheUnreadable,
-                    0,
-                    pivot_error_record(&error),
-                );
-                self.pivot_caches = Vec::new();
-                for worksheet in &mut self.worksheets {
-                    worksheet.clear_pivot_tables();
-                }
-            },
-            Err(error) => return Err(error),
-        }
+        self.read_pivot_caches()?;
 
         let visible_tabs = bound_sheets
             .iter()
@@ -359,6 +341,7 @@ impl<R: Read + Seek> Reader<R> {
     fn read_pivot_caches(&mut self) -> Result<()> {
         let cache_paths = pivot_cache_stream_paths(self.ole_file.list_streams());
         let mut pivot_caches = Vec::with_capacity(cache_paths.len());
+        let mut invalid_caches = std::collections::HashSet::new();
         for (expected_stream_id, path) in cache_paths {
             if expected_stream_id == 0 {
                 return Err(Error::InvalidRecord {
@@ -368,17 +351,30 @@ impl<R: Read + Seek> Reader<R> {
             }
             let refs = path.iter().map(String::as_str).collect::<Vec<_>>();
             let data = self.ole_file.open_stream(&refs)?;
-            let cache = pivot_table::parse_pivot_cache_stream(&data)?;
-            if cache.stream_id() != expected_stream_id {
-                return Err(Error::InvalidRecord {
-                    record_type: 0x00C6,
-                    message: format!(
-                        "PivotCache storage stream {:04X} contains stream ID {:04X}",
-                        expected_stream_id,
-                        cache.stream_id()
-                    ),
-                });
-            }
+            // Physical frame boundaries and the terminal EOF are mandatory.
+            let records = pivot_table::cache_records(&data)?;
+            let cache = match pivot_table::parse_cache_records(&records) {
+                Ok(cache) if cache.stream_id() == expected_stream_id => cache,
+                Ok(_) => {
+                    self.tolerance.record(
+                        WorkbookDefect::PivotCacheUnreadable,
+                        u32::from(expected_stream_id),
+                        0x00c6,
+                    );
+                    invalid_caches.insert(expected_stream_id);
+                    continue;
+                },
+                Err(error) if is_unreadable_pivot(&error) => {
+                    self.tolerance.record(
+                        WorkbookDefect::PivotCacheUnreadable,
+                        u32::from(expected_stream_id),
+                        pivot_error_record(&error),
+                    );
+                    invalid_caches.insert(expected_stream_id);
+                    continue;
+                },
+                Err(error) => return Err(error),
+            };
             if cache.flags() & 1 != 0 && !cache.has_saved_records() {
                 self.tolerance.record(
                     WorkbookDefect::PivotCacheRecordsMissing,
@@ -389,11 +385,33 @@ impl<R: Read + Seek> Reader<R> {
             pivot_caches.push(cache);
         }
         self.pivot_caches = pivot_caches;
-        pivot_table::validate_pivot_cache_links(
-            &self.worksheets,
-            &self.pivot_caches,
-            &self.pivot_cache_stream_ids,
-        )?;
+        for worksheet in &mut self.worksheets {
+            worksheet.check_pivot_cache_links(|table| {
+                let stream = self
+                    .pivot_cache_stream_ids
+                    .get(usize::from(table.cache_index()))
+                    .copied();
+                if stream.is_some_and(|id| invalid_caches.contains(&id)) {
+                    return Ok(false);
+                }
+                match pivot_table::validate_pivot_cache_link(
+                    table,
+                    &self.pivot_caches,
+                    &self.pivot_cache_stream_ids,
+                ) {
+                    Ok(()) => Ok(true),
+                    Err(error) if is_unreadable_pivot(&error) => {
+                        self.tolerance.record(
+                            WorkbookDefect::PivotCacheUnreadable,
+                            u32::from(stream.unwrap_or(0)),
+                            pivot_error_record(&error),
+                        );
+                        Ok(false)
+                    },
+                    Err(error) => Err(error),
+                }
+            })?;
+        }
         Ok(())
     }
 

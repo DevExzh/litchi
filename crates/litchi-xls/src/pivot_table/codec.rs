@@ -21,7 +21,7 @@ pub(crate) fn cache_invalid(record_type: u16, message: impl Into<String>) -> Err
     }
 }
 
-fn cache_records(data: &[u8]) -> Result<Vec<(u16, &[u8])>> {
+pub(crate) fn cache_records(data: &[u8]) -> Result<Vec<(u16, &[u8])>> {
     let mut records = Vec::new();
     let mut offset = 0usize;
     while offset < data.len() {
@@ -39,8 +39,17 @@ fn cache_records(data: &[u8]) -> Result<Vec<(u16, &[u8])>> {
             expected: end,
             found: data.len(),
         })?;
+        if kind == 0x000a && (!body.is_empty() || end != data.len()) {
+            return Err(cache_invalid(kind, "PivotCache EOF must end its stream"));
+        }
         records.push((kind, body));
         offset = end;
+    }
+    if !matches!(records.last(), Some((0x000a, _))) {
+        return Err(cache_invalid(
+            0x000a,
+            "PivotCache stream has no terminal EOF",
+        ));
     }
     Ok(records)
 }
@@ -179,7 +188,10 @@ fn parse_cache_item(record_type: u16, data: &[u8]) -> Result<PivotCacheItem> {
 ///
 /// Panics only if an internal BIFF invariant has been violated.
 pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
-    let records = cache_records(data)?;
+    parse_cache_records(&cache_records(data)?)
+}
+
+pub(crate) fn parse_cache_records(records: &[(u16, &[u8])]) -> Result<PivotCache> {
     let (sxdb_type, sxdb) = records
         .first()
         .ok_or_else(|| cache_invalid(0x00C6, "empty PivotCache stream"))?;
@@ -212,7 +224,7 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
         let count = binary::read_u32_le_at(ext, 8)?;
         position += 1;
         for _ in 0..count {
-            calculated_items.push(super::formula::item(&records, &mut position)?);
+            calculated_items.push(super::formula::item(records, &mut position)?);
         }
     }
     let mut fields = Vec::with_capacity(field_count);
@@ -245,7 +257,7 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
         }
         position += 1;
         let formula_records = if records.get(position).is_some_and(|r| r.0 == 0xf9) {
-            super::formula::field(&records, &mut position)?
+            super::formula::field(records, &mut position)?
         } else {
             Vec::new()
         };

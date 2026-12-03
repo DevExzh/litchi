@@ -195,3 +195,70 @@ fn pivot_cache_links_progress_from_same_sheet_to_later_sheet() {
     assert!(workbook.xls_worksheet(0).is_ok());
     assert!(workbook.xls_worksheet(1).is_ok());
 }
+
+fn cache_header_offset(bytes: &[u8], id: u16) -> usize {
+    let cache = cache_streams(bytes, id).pop().unwrap();
+    bytes.windows(24).position(|s| s == &cache[..24]).unwrap()
+}
+
+#[test]
+fn an_invalid_cache_link_leaves_independent_views_and_caches_available() {
+    let mut bytes = generated_bytes(&[1, 1]);
+    let first = cache_header_offset(&bytes, 1);
+    bytes[first + 8..first + 10].copy_from_slice(&3u16.to_le_bytes());
+    let workbook = Reader::new(Cursor::new(bytes)).unwrap();
+    assert!(workbook.worksheet_pivot_tables(0).unwrap().is_empty());
+    assert_eq!(
+        workbook
+            .xls_worksheet(0)
+            .unwrap()
+            .unreadable_pivot_cache_links(),
+        1
+    );
+    assert_eq!(workbook.worksheet_pivot_tables(1).unwrap().len(), 1);
+    assert_eq!(workbook.pivot_caches().len(), 1);
+    assert_eq!(
+        workbook
+            .tolerance_report()
+            .count(litchi_xls::WorkbookDefect::PivotCacheUnreadable),
+        1
+    );
+}
+
+#[test]
+fn a_broken_physical_cache_frame_is_a_hard_error() {
+    let mut bytes = generated_bytes(&[1]);
+    let first = cache_header_offset(&bytes, 1);
+    bytes[first + 2..first + 4].copy_from_slice(&u16::MAX.to_le_bytes());
+    assert!(matches!(
+        Reader::new(Cursor::new(bytes)),
+        Err(litchi_xls::Error::InvalidLength { .. })
+    ));
+}
+
+#[test]
+fn missing_invalid_records_are_reported_on_a_strict_package_open() {
+    let mut w = Builder::new();
+    let sheet = w.add_worksheet("Source").unwrap();
+    let mut cfg = pivot_config("Summary", "Source", 4, 10.);
+    cfg.source_data.clear();
+    w.add_pivot_table(sheet, cfg).unwrap();
+    let mut bytes = Vec::new();
+    w.build().unwrap().write_to(&mut bytes).unwrap();
+    let first = cache_header_offset(&bytes, 1);
+    bytes[first + 4..first + 8].copy_from_slice(&1u32.to_le_bytes());
+    bytes[first + 10..first + 12].copy_from_slice(&0x23u16.to_le_bytes());
+    let package = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let reader = package.reader_ref().unwrap();
+    assert_eq!(
+        reader
+            .tolerance_report()
+            .count(litchi_xls::WorkbookDefect::PivotCacheRecordsMissing),
+        1
+    );
+    assert_eq!(reader.worksheet_pivot_tables(0).unwrap().len(), 1);
+    assert!(!reader.pivot_caches()[0].has_saved_records());
+    let mut saved = Vec::new();
+    package.write_to(&mut saved).unwrap();
+    assert_eq!(saved, bytes);
+}

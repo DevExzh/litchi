@@ -60,6 +60,7 @@ pub struct Worksheet {
     /// Pivot tables (aggregated SX* records)
     pivot_tables: Vec<PivotTable>,
     pub(crate) source_pivot_table_count: usize,
+    unreadable_pivot_cache_links: usize,
     /// Sheet protection state (PROTECT/OBJECTPROTECT/SCENPROTECT/PASSWORD)
     protection: SheetProtection,
     formatting: Arc<Formatting>,
@@ -119,6 +120,7 @@ impl Worksheet {
             filter_mode: false,
             pivot_tables: Vec::new(),
             source_pivot_table_count: 0,
+            unreadable_pivot_cache_links: 0,
             protection: SheetProtection::default(),
             formatting: Arc::new(Formatting::default()),
             data_validation_settings: None,
@@ -171,6 +173,7 @@ impl Worksheet {
             filter_mode: false,
             pivot_tables: Vec::new(),
             source_pivot_table_count: 0,
+            unreadable_pivot_cache_links: 0,
             protection: SheetProtection::default(),
             formatting: Arc::new(Formatting::default()),
             data_validation_settings: None,
@@ -592,9 +595,24 @@ impl Worksheet {
         Ok(())
     }
 
-    /// Leave out the sheet's pivot tables, which could not be read.
-    pub(crate) fn clear_pivot_tables(&mut self) {
-        self.pivot_tables.clear();
+    pub(crate) fn check_pivot_cache_links(
+        &mut self,
+        mut keep: impl FnMut(&PivotTable) -> Result<bool>,
+    ) -> Result<()> {
+        for table in std::mem::take(&mut self.pivot_tables) {
+            if keep(&table)? {
+                self.pivot_tables.push(table);
+            } else {
+                self.unreadable_pivot_cache_links += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Number of parsed views omitted because their own cache or link was unreadable.
+    #[must_use]
+    pub fn unreadable_pivot_cache_links(&self) -> usize {
+        self.unreadable_pivot_cache_links
     }
 
     /// Number of SXVIEW headers read on this worksheet, including views the
