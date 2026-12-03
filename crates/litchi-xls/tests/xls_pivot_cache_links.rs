@@ -307,6 +307,42 @@ fn change_stream(bytes: &[u8], target: &[&str], change: impl Fn(&mut Vec<u8>)) -
 }
 
 #[test]
+fn adding_a_view_after_an_omitted_view_uses_the_worksheet_eof() {
+    let mut bytes = change_stream(&generated_bytes(&[2]), &["Workbook"], |stream| {
+        let bof_len = usize::from(u16::from_le_bytes([stream[2], stream[3]]));
+        let mut chart = stream[..4 + bof_len].to_vec();
+        chart[6..8].copy_from_slice(&0x0020u16.to_le_bytes());
+        chart.extend([0x0a, 0, 0, 0]);
+        let mut pos = 0;
+        while u16::from_le_bytes(stream[pos..pos + 2].try_into().unwrap()) != SXVIEW {
+            pos += 4 + usize::from(u16::from_le_bytes([stream[pos + 2], stream[pos + 3]]));
+        }
+        stream.splice(pos..pos, chart);
+    });
+    let start = cache_header_offset(&bytes, 2);
+    bytes[start + 8..start + 10].copy_from_slice(&3u16.to_le_bytes());
+    let source = litchi_xls::Package::from_bytes(&bytes).unwrap();
+    let mut edit = source.edit_pivot_views().unwrap();
+    let mut added = edit.pivot_tables(0).unwrap()[0].clone();
+    added.view.name = "Appended".into();
+    added.view.first_row += 30;
+    added.view.last_row += 30;
+    added.view.first_header_row += 30;
+    added.view.first_data_row += 30;
+    edit.add(0, added).unwrap();
+    let saved = edit.commit().unwrap();
+    let sheet = saved
+        .package()
+        .reader_ref()
+        .unwrap()
+        .xls_worksheet(0)
+        .unwrap();
+    assert_eq!(sheet.source_pivot_table_count(), 3);
+    assert_eq!(sheet.unreadable_pivot_cache_links(), 1);
+    assert_eq!(sheet.pivot_tables()[1].view.name, "Appended");
+}
+
+#[test]
 fn a_broken_physical_cache_frame_is_isolated_to_its_dependent_view() {
     let source = generated_bytes(&[2]);
     let corruptions: [fn(&mut Vec<u8>); 5] = [

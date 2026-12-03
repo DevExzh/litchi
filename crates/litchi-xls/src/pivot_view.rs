@@ -766,10 +766,24 @@ fn rewrite_worksheet(
     }
     let mut output = Vec::with_capacity(input.len());
     let mut source_index = 0;
+    let mut depth = 0usize;
     let mut replacing = false;
     let mut patches = HashMap::new();
     let mut layout = false;
     for (start, end, kind, body_start, body_end) in record_ranges(input)? {
+        if kind == BOF {
+            depth += 1;
+            layout = false;
+        }
+        let worksheet_record = depth == 1;
+        if kind == EOF {
+            depth = depth.saturating_sub(1);
+        }
+        // Embedded chart substreams have their own EOF and record vocabulary.
+        if !worksheet_record {
+            output.extend_from_slice(&input[start..end]);
+            continue;
+        }
         let body = &input[body_start..body_end];
         if kind == SXVIEW_TYPE || kind == EOF {
             if patches
