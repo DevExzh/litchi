@@ -343,18 +343,12 @@ impl<R: Read + Seek> Reader<R> {
         let mut pivot_caches = Vec::with_capacity(cache_paths.len());
         let mut invalid_caches = std::collections::HashSet::new();
         for (expected_stream_id, path) in cache_paths {
-            if expected_stream_id == 0 {
-                return Err(Error::InvalidRecord {
-                    record_type: 0x00C6,
-                    message: "PivotCache storage stream ID must be nonzero".to_string(),
-                });
-            }
             let refs = path.iter().map(String::as_str).collect::<Vec<_>>();
             let data = self.ole_file.open_stream(&refs)?;
-            // Physical frame boundaries and the terminal EOF are mandatory.
-            let records = pivot_table::cache_records(&data)?;
-            let cache = match pivot_table::parse_cache_records(&records) {
-                Ok(cache) if cache.stream_id() == expected_stream_id => cache,
+            let (cache, missing_eof) = match pivot_table::read_workbook_cache(&data) {
+                Ok((cache, missing_eof)) if cache.stream_id() == expected_stream_id => {
+                    (cache, missing_eof)
+                },
                 Ok(_) => {
                     self.tolerance.record(
                         WorkbookDefect::PivotCacheUnreadable,
@@ -375,6 +369,13 @@ impl<R: Read + Seek> Reader<R> {
                 },
                 Err(error) => return Err(error),
             };
+            if missing_eof {
+                self.tolerance.record(
+                    WorkbookDefect::PivotCacheEofMissing,
+                    u32::from(expected_stream_id),
+                    0,
+                );
+            }
             if cache.flags() & 1 != 0 && !cache.has_saved_records() {
                 self.tolerance.record(
                     WorkbookDefect::PivotCacheRecordsMissing,

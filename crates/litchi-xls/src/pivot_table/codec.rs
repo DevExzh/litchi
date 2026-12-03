@@ -21,7 +21,7 @@ pub(crate) fn cache_invalid(record_type: u16, message: impl Into<String>) -> Err
     }
 }
 
-pub(crate) fn cache_records(data: &[u8]) -> Result<Vec<(u16, &[u8])>> {
+fn cache_records(data: &[u8]) -> Result<Vec<(u16, &[u8])>> {
     let mut records = Vec::new();
     let mut offset = 0usize;
     while offset < data.len() {
@@ -44,12 +44,6 @@ pub(crate) fn cache_records(data: &[u8]) -> Result<Vec<(u16, &[u8])>> {
         }
         records.push((kind, body));
         offset = end;
-    }
-    if !matches!(records.last(), Some((0x000a, _))) {
-        return Err(cache_invalid(
-            0x000a,
-            "PivotCache stream has no terminal EOF",
-        ));
     }
     Ok(records)
 }
@@ -188,10 +182,28 @@ fn parse_cache_item(record_type: u16, data: &[u8]) -> Result<PivotCacheItem> {
 ///
 /// Panics only if an internal BIFF invariant has been violated.
 pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
-    parse_cache_records(&cache_records(data)?)
+    let records = cache_records(data)?;
+    if !matches!(records.last(), Some((0x000a, _))) {
+        return Err(cache_invalid(
+            0x000a,
+            "PivotCache stream has no terminal EOF",
+        ));
+    }
+    parse_cache_records(&records)
 }
 
-pub(crate) fn parse_cache_records(records: &[(u16, &[u8])]) -> Result<PivotCache> {
+/// Read a workbook's independent PivotCache stream. Only a complete cache
+/// can use its physical stream boundary for the missing EOF ([MS-XLS] 2.1.7.12).
+pub(crate) fn read_workbook_cache(data: &[u8]) -> Result<(PivotCache, bool)> {
+    let records = cache_records(data)?;
+    let missing_eof = !matches!(records.last(), Some((0x000a, _)));
+    // With no EOF, the missing-saved-rows substitute is unavailable. The
+    // directory and all declared saved rows must parse to the stream boundary.
+    let cache = parse_cache_records(&records)?;
+    Ok((cache, missing_eof))
+}
+
+fn parse_cache_records(records: &[(u16, &[u8])]) -> Result<PivotCache> {
     let (sxdb_type, sxdb) = records
         .first()
         .ok_or_else(|| cache_invalid(0x00C6, "empty PivotCache stream"))?;

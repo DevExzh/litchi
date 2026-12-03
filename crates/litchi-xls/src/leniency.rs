@@ -1306,8 +1306,13 @@ pub enum WorkbookDefect {
     /// Omit the unreadable cache and its dependent views, or a view with an
     /// invalid link. Its output cells read as stored. The ordinal is the
     /// cache stream ID when known. The observed value is the record type
-    /// the failure names, or zero. Physical framing and resource limits stay errors.
+    /// the failure names, or zero. Container errors and resource limits stay errors.
     PivotCacheUnreadable,
+    /// The complete PivotCache stream lacks its final EOF ([MS-XLS] 2.1.7.12).
+    /// Use the end of the independent OLE stream after validating the directory
+    /// and all declared saved rows. The ordinal is the stream ID and the
+    /// observed value is zero.
+    PivotCacheEofMissing,
     /// The SXDB declares saved, invalid cache rows ([MS-XLS] 2.4.275),
     /// but the complete cache field directory is followed immediately by EOF.
     /// Treat the cache as unsaved so the worksheet source can refresh it,
@@ -1371,6 +1376,7 @@ impl WorkbookDefect {
             WorkbookDefect::DefinedNameShortcut => Some(0x0018),
             WorkbookDefect::SheetSelection => Some(WINDOW1_RECORD),
             WorkbookDefect::PivotCacheUnreadable => None,
+            WorkbookDefect::PivotCacheEofMissing => Some(0x000a),
             WorkbookDefect::PivotCacheRecordsMissing => Some(0x00c6),
             WorkbookDefect::DefinedNameText => Some(0x0018),
             WorkbookDefect::BookExtUnreadable => Some(0x0863),
@@ -1403,6 +1409,9 @@ impl WorkbookDefect {
             },
             WorkbookDefect::SheetSelection => {
                 "Window1 active sheet or selected count disagrees with Window2"
+            },
+            WorkbookDefect::PivotCacheEofMissing => {
+                "a complete PivotCache stream lacks its final EOF"
             },
             WorkbookDefect::PivotCacheRecordsMissing => {
                 "SXDB marks missing invalid cache rows as saved"
