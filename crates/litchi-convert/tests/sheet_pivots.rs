@@ -308,3 +308,46 @@ fn view_survives_omitted_differential_formats_and_selections() {
         1
     );
 }
+
+#[test]
+fn an_external_range_is_linked_from_its_cache_definition() {
+    let source = workbook(vec![config(true)]);
+    let mut bytes = Vec::new();
+    source.write_to(&mut bytes).unwrap();
+    let old = b"\x02Sales & costs";
+    let external = b"\x01[Src.xls]Data";
+    assert_eq!(old.len(), external.len());
+    let offsets: Vec<_> = bytes
+        .windows(old.len())
+        .enumerate()
+        .filter_map(|(i, s)| (s == old).then_some(i))
+        .collect();
+    assert_eq!(offsets.len(), 1);
+    bytes[offsets[0]..offsets[0] + old.len()].copy_from_slice(external);
+    let converted = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    let opc = litchi_xlsx::Package::from_bytes(&converted.output)
+        .unwrap()
+        .into_plain_opc();
+    let views = pivot::read_pivot_tables(&opc).unwrap();
+    assert_eq!(views.len(), 1);
+    assert_eq!(views[0].source_workbook.as_deref(), Some("Src.xls"));
+    assert_eq!(views[0].source_sheet.as_deref(), Some("Data"));
+    assert_eq!(views[0].source_ref.as_deref(), Some("A2:D3"));
+    let cache = opc
+        .get_part(&PackURI::new("/xl/pivotCache/pivotCacheDefinition1.xml").unwrap())
+        .unwrap();
+    let definition = pivot::read_pivot_cache_definition(std::str::from_utf8(cache.blob()).unwrap())
+        .unwrap()
+        .unwrap();
+    let link = cache
+        .rels()
+        .get(definition.source_relationship_id.as_deref().unwrap())
+        .unwrap();
+    assert!(link.is_external());
+    assert_eq!(
+        link.reltype(),
+        litchi_opc::constants::relationship_type::EXTERNAL_LINK_PATH
+    );
+    assert_eq!(link.target_ref(), "Src.xls");
+    assert!(definition.save_data);
+}

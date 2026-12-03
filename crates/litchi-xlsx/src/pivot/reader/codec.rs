@@ -401,6 +401,7 @@ impl PivotTableParser {
             .collect();
         Ok(PivotTable {
             name: self.name,
+            source_workbook: None,
             source_sheet: None,
             source_ref: None,
             field_names: self.field_names,

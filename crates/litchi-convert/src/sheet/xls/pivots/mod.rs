@@ -1,6 +1,7 @@
 //! Translate BIFF8 worksheet caches and their dependent views together.
 
 mod cache;
+mod external;
 mod table;
 
 use std::collections::{HashMap, hash_map::Entry};
@@ -69,7 +70,7 @@ pub(in crate::sheet) fn read(
                 first_column: view.first_col.into(),
                 last_column: view.last_col.into(),
             };
-            let (source, table) = match cache::source(reader, workbook, pivot)
+            let ((source, external_target), table) = match cache::source(reader, workbook, pivot)
                 .and_then(|source| Ok((source, table::Table::from_xls(pivot)?)))
             {
                 Ok(mapped) => mapped,
@@ -86,9 +87,16 @@ pub(in crate::sheet) fn read(
                     let mapped = cache::from_xls(reader, pivot, source);
                     entry.insert(match mapped {
                         Ok((definition, records)) => {
-                            parts
-                                .add_cache(id, definition, records.as_ref())
-                                .map_err(|e| Error::write(FileFormat::Xlsx, e))?;
+                            match external_target {
+                                Some(target) => parts.add_external_cache(
+                                    id,
+                                    definition,
+                                    records.as_ref(),
+                                    &target,
+                                ),
+                                None => parts.add_cache(id, definition, records.as_ref()),
+                            }
+                            .map_err(|e| Error::write(FileFormat::Xlsx, e))?;
                             Ok(())
                         },
                         Err(reason) => Err(reason),

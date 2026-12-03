@@ -39,8 +39,39 @@ impl PivotParts {
     pub fn add_cache(
         &mut self,
         id: u32,
+        definition: Definition,
+        records: Option<&Records>,
+    ) -> Result<()> {
+        self.add_worksheet_cache(id, definition, records, None)
+    }
+
+    /// Register a worksheet cache whose source belongs to another workbook.
+    /// The target is an external URI reference, retained without resolving it.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an empty target, an invalid cache definition or inconsistent records.
+    pub fn add_external_cache(
+        &mut self,
+        id: u32,
+        definition: Definition,
+        records: Option<&Records>,
+        target: &str,
+    ) -> Result<()> {
+        if target.is_empty() || target.chars().any(|c| c.is_control() || c == ' ') {
+            return Err(invalid(
+                "external PivotCache requires an encoded workbook URI",
+            ));
+        }
+        self.add_worksheet_cache(id, definition, records, Some(target))
+    }
+
+    fn add_worksheet_cache(
+        &mut self,
+        id: u32,
         mut definition: Definition,
         records: Option<&Records>,
+        target: Option<&str>,
     ) -> Result<()> {
         if self.caches.contains_key(&id) {
             return Err(invalid("duplicate workbook PivotCache ID"));
@@ -50,7 +81,7 @@ impl PivotParts {
             || definition.source_connection_id.is_some()
         {
             return Err(invalid(
-                "authored PivotCaches require an in-workbook worksheet source",
+                "PivotCache requires a worksheet source with writer-assigned relationships",
             ));
         }
         if definition.source_name.as_deref().is_none_or(str::is_empty)
@@ -103,6 +134,17 @@ impl PivotParts {
             definition.enable_refresh = true;
             definition.record_count = None;
         }
+        if let Some(target) = target {
+            // [MS-OI29500] 2.1.800: Office resolves worksheetSource/@r:id
+            // to the external source workbook from the cache definition.
+            definition.source_relationship_id = Some("rIdSource".into());
+            rels.push(Rel {
+                id: "rIdSource".into(),
+                kind: rt::EXTERNAL_LINK_PATH,
+                target: target.into(),
+                external: true,
+            });
+        }
         parts.push(PartSpec {
             name: format!("/xl/pivotCache/pivotCacheDefinition{id}.xml"),
             content_type: ct::SML_PIVOT_CACHE_DEFINITION,
@@ -114,7 +156,7 @@ impl PivotParts {
             CacheParts {
                 parts,
                 field_count: definition.cache_fields.len(),
-                source_sheet: definition.source_worksheet,
+                source_sheet: definition.source_worksheet.filter(|_| target.is_none()),
             },
         );
         Ok(())

@@ -9,7 +9,7 @@ pub(super) fn source(
     reader: &Reader,
     workbook: &Workbook,
     table: &litchi_xls::PivotTable,
-) -> Mapped<Definition> {
+) -> Mapped<(Definition, Option<String>)> {
     let source = reader
         .pivot_cache_source(table.cache_index())
         .map_err(|_| unsupported("malformed PivotCache source descriptor"))?
@@ -25,6 +25,7 @@ pub(super) fn source(
         background_query: false,
         ..Definition::default()
     };
+    let mut external_target = None;
     let sheet = |file: &litchi_xls::ConsolidationFile| {
         let name = file
             .encoded_path()
@@ -38,8 +39,13 @@ pub(super) fn source(
     };
     match &source.reference {
         Some(ConsolidationSource::CellRange { range, file }) => {
-            let index = sheet(file)?;
-            definition.source_worksheet = Some(workbook.sheets[index].name.clone());
+            definition.source_worksheet = Some(if file.is_external() {
+                let (target, sheet_name) = super::external::range_source(file.encoded_path())?;
+                external_target = Some(target);
+                sheet_name.to_owned()
+            } else {
+                workbook.sheets[sheet(file)?].name.clone()
+            });
             definition.source_ref = Some(
                 Range::new(
                     range.first_row().into(),
@@ -75,7 +81,7 @@ pub(super) fn source(
         },
         None => return Err(unsupported("worksheet cache has no source reference")),
     }
-    Ok(definition)
+    Ok((definition, external_target))
 }
 
 fn is_internal_range(workbook: &Workbook, name: &DefinedName) -> bool {

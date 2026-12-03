@@ -119,6 +119,8 @@ pub struct PivotCacheDefinition {
 #[derive(Debug, Clone)]
 pub struct PivotTable {
     pub name: String,
+    /// External source workbook URI, when the cache is linked to another workbook.
+    pub source_workbook: Option<String>,
     pub source_sheet: Option<String>,
     pub source_ref: Option<String>,
     pub field_names: Vec<String>,
