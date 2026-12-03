@@ -20,10 +20,10 @@ def list_rows(env: dict[str, str] | None = None) -> list[str]:
 
 
 class GateRunnerTests(unittest.TestCase):
-    def test_row_table_has_51_unique_rows_at_stable_indices(self) -> None:
+    def test_row_table_has_52_unique_rows_at_stable_indices(self) -> None:
         rows = list_rows()
-        self.assertEqual(len(rows), 51)
-        self.assertEqual(len(set(rows)), 51)
+        self.assertEqual(len(rows), 52)
+        self.assertEqual(len(set(rows)), 52)
         expected = {
             0: "fmt",
             1: "clippy-all-features",
@@ -39,13 +39,14 @@ class GateRunnerTests(unittest.TestCase):
             48: "crate-boundaries",
             49: "non-iwork-gate",
             50: "corpus-dispositions",
+            51: "rustdoc-ops-no-default-features",
         }
         for index, name in expected.items():
             self.assertEqual(rows[index], name, index)
 
     def test_runner_needs_no_login_environment(self) -> None:
         # A systemd scope may start with no HOME and a minimal PATH.
-        self.assertEqual(len(list_rows(env={})), 51)
+        self.assertEqual(len(list_rows(env={})), 52)
 
     def test_every_fuzz_workspace_has_a_tracked_lock(self) -> None:
         tracked = set(

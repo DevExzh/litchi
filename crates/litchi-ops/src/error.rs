@@ -592,7 +592,7 @@ pub enum LimitOption {
     /// A bound of [`crate::OpenOptions::xls_external_link_limits`]: the
     /// setter of [`crate::ExternalLinkLimits`] the kind names.
     #[cfg(feature = "xls")]
-    XlsExternalLink(litchi_xls::ExternalLinkLimitKind),
+    XlsExternalLink(crate::ExternalLinkLimitKind),
     /// The aggregate XML attribute bound of an XLSX save,
     /// [`crate::SaveOptions::xlsx_xml_attribute_limit`].
     #[cfg(feature = "xlsx")]
@@ -1197,8 +1197,8 @@ const CONVERSION_LIMIT_SUGGESTION: &str = "raise the matching bound in the `conv
 /// The suggestion naming the [`crate::ExternalLinkLimits`] setter that
 /// raises the external-link bound `kind`.
 #[cfg(feature = "xls")]
-const fn xls_external_link_suggestion(kind: litchi_xls::ExternalLinkLimitKind) -> &'static str {
-    use litchi_xls::ExternalLinkLimitKind as Kind;
+const fn xls_external_link_suggestion(kind: crate::ExternalLinkLimitKind) -> &'static str {
+    use crate::ExternalLinkLimitKind as Kind;
     match kind {
         Kind::SupportingBooks => {
             "raise `ExternalLinkLimits::with_max_supporting_books` in `OpenOptions::xls_external_link_limits` if the input is trusted"

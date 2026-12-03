@@ -925,6 +925,9 @@ enum Refusal {
     Fuzzed,
     /// Valid input the reader does not support yet (a follow-up).
     Gap,
+    /// Valid input past a default resource bound; it opens once the caller
+    /// raises the bound.
+    Limit,
 }
 
 /// Every Office-extension file of the corpus that does not open: the file,
@@ -932,6 +935,12 @@ enum Refusal {
 /// fails differently, a new file that does not open, and a listed file
 /// that now opens all fail the test.
 const NOT_OPENED: &[(&str, &str, Refusal, &str)] = &[
+    (
+        "govdocs1/xls/728515.xls",
+        "limit_exceeded",
+        Refusal::Limit,
+        "links an external workbook of 342 sheets, past the default 256 of `ExternalLinkLimits`",
+    ),
     (
         "libreoffice-core/chart2/qa/extras/data/fods/stacked-column-chart.fods",
         "corrupt_file",

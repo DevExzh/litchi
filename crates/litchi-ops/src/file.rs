@@ -114,7 +114,7 @@ impl Family {
 /// The Apple iWork variants (`Pages`, `Keynote`, `Numbers`)
 /// retain the leaf `Package` and write through its focused transactions;
 /// an iWork package directory opens as its single-file form and saves back
-/// as a directory (see [`crate::open`]). The enum is `#[non_exhaustive]`:
+/// as a directory (see `litchi_ops::open`). The enum is `#[non_exhaustive]`:
 /// further formats join as variants. Each variant exists only when its cargo
 /// feature is enabled.
 ///

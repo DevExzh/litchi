@@ -205,8 +205,8 @@ pub use view::PresentationView;
 pub use view::WorkbookView;
 pub use vocab::{ElementKind, PropKey, keys, tokens};
 
-/// The password [`Locked::unlock`] consumes: owned, never `Clone`, redacted
-/// in `Debug`, and zeroized on drop.
+/// The password `Locked::unlock` consumes to open a [`Locked`] file: owned,
+/// never `Clone`, redacted in `Debug`, and zeroized on drop.
 ///
 /// ```
 /// let password = litchi_ops::Password::new("pa55word".to_owned());

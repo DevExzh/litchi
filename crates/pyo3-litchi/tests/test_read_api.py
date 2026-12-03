@@ -533,7 +533,7 @@ class XlsReadTests(unittest.TestCase):
 
     def test_external_link_limits_are_open_keywords(self) -> None:
         # The workbook links an external workbook of 342 sheets, past the
-        # default 256, which an in-memory open reads at once.
+        # default 256.
         path = fixture("govdocs1/xls/728515.xls")
         with open(path, "rb") as handle:
             data = handle.read()
@@ -543,10 +543,9 @@ class XlsReadTests(unittest.TestCase):
         self.assertIn("xls_max_external_sheets", caught.exception.suggestion or "")
         self.assertTrue(L.open_bytes(data, xls_max_external_sheets=342).text())
         self.assertTrue(L.open(path, xls_max_external_sheets=342).text())
-        # A path open reads the external links when a read first needs them,
-        # such as an edit, and the error then names the same keyword.
+        # A path open refuses it the same way.
         with self.assertRaises(L.LitchiError) as caught:
-            L.open(path).set("/sheet[1]/A1", {"value": "x"})
+            L.open(path)
         self.assertEqual(caught.exception.code.value, "limit_exceeded")
         self.assertIn("xls_max_external_sheets", caught.exception.suggestion or "")
         edited = L.open(path, xls_max_external_sheets=342).set("/sheet[1]/A1", {"value": "x"})

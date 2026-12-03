@@ -4448,3 +4448,280 @@ fn every_cell_the_walk_reports_is_still_found_by_a_query() {
         assert!(checked >= 3, "too few positions checked: {checked}");
     }
 }
+
+/// An `XLUnicodeString` ([MS-XLS] 2.5.294) of Latin-1 characters.
+fn counted_latin1(output: &mut Vec<u8>, value: &str) {
+    output.extend_from_slice(&u16::try_from(value.len()).unwrap().to_le_bytes());
+    output.push(0);
+    output.extend_from_slice(value.as_bytes());
+}
+
+/// A `SupBook` ([MS-XLS] 2.4.271) frame naming an external workbook and its
+/// sheets.
+fn external_supbook_frame(sheets: &[String]) -> Vec<u8> {
+    let mut payload = u16::try_from(sheets.len()).unwrap().to_le_bytes().to_vec();
+    counted_latin1(&mut payload, "book.xls");
+    for sheet in sheets {
+        counted_latin1(&mut payload, sheet);
+    }
+    frame_bytes(0x01AE, &payload)
+}
+
+/// An `ExternName` ([MS-XLS] 2.4.105) frame of an external defined name
+/// whose formula is one `PtgErr` (`#REF!`).
+fn external_name_frame(name: &str) -> Vec<u8> {
+    let mut payload = vec![0; 6];
+    payload.push(u8::try_from(name.len()).unwrap());
+    payload.push(0);
+    payload.extend_from_slice(name.as_bytes());
+    payload.extend_from_slice(&2_u16.to_le_bytes());
+    payload.extend_from_slice(&[0x1C, 0x23]);
+    frame_bytes(0x0023, &payload)
+}
+
+/// An `XCT` ([MS-XLS] 2.4.352) frame announcing `rows` `CRN` records for the
+/// first sheet of the last `SupBook`, then those `CRN` ([MS-XLS] 2.4.65)
+/// frames of `columns` blank values each.
+fn cached_rows_frames(rows: u16, columns: u16) -> Vec<u8> {
+    let mut xct = rows.to_le_bytes().to_vec();
+    xct.extend_from_slice(&0_u16.to_le_bytes());
+    let mut frames = frame_bytes(0x0059, &xct);
+    for row in 0..rows {
+        let mut crn = vec![u8::try_from(columns - 1).unwrap(), 0];
+        crn.extend_from_slice(&row.to_le_bytes());
+        crn.extend(std::iter::repeat_n(0, usize::from(columns) * 9));
+        frames.extend(frame_bytes(0x005A, &crn));
+    }
+    frames
+}
+
+/// A `SupBook` ([MS-XLS] 2.4.271) frame of a DDE link: no sheets, and a
+/// virtual path naming the server and topic.
+fn dde_supbook_frame() -> Vec<u8> {
+    let mut payload = 0_u16.to_le_bytes().to_vec();
+    counted_latin1(&mut payload, "Server\u{3}Topic");
+    frame_bytes(0x01AE, &payload)
+}
+
+/// An `ExternName` ([MS-XLS] 2.4.105) frame of a DDE item whose cached value
+/// matrix declares `columns` by `rows` values and carries the first
+/// `present` of them, all blank.
+fn dde_name_frame(columns: u8, rows: u16, present: usize) -> Vec<u8> {
+    let mut payload = vec![0; 6];
+    payload.extend_from_slice(&[4, 0]);
+    payload.extend_from_slice(b"Item");
+    payload.push(columns - 1);
+    payload.extend_from_slice(&(rows - 1).to_le_bytes());
+    payload.extend(std::iter::repeat_n(0, present * 9));
+    frame_bytes(0x0023, &payload)
+}
+
+/// A `Continue` frame of `values` blank DDE matrix values.
+fn dde_continue_frame(values: usize) -> Vec<u8> {
+    frame_bytes(0x003C, &vec![0; values * 9])
+}
+
+/// A two-sheet workbook whose globals carry `external_links` before EOF.
+fn workbook_with_external_links(external_links: &[u8]) -> Vec<u8> {
+    let stream = workbook_stream(two_sheet_package(), "Workbook");
+    let stream = insert_before_global_eof(&stream, external_links);
+    cfb_with_streams(&[("Workbook", &stream)])
+}
+
+/// The external-link bound an open refused, or `None` when it opened.
+type LimitOutcome = Option<(litchi_xls::ExternalLinkLimitKind, u64, u64)>;
+
+fn external_link_limit(error: &litchi_xls::Error) -> LimitOutcome {
+    match error {
+        litchi_xls::Error::Limit {
+            kind: litchi_xls::LimitKind::ExternalLink(kind),
+            observed,
+            maximum,
+        } => Some((*kind, *observed, *maximum)),
+        other => panic!("not an external-link limit: {other:?}"),
+    }
+}
+
+/// Open `bytes` eagerly and source-backed under `limits` and return both
+/// outcomes.
+fn open_both_ways(
+    bytes: &[u8],
+    limits: litchi_xls::ExternalLinkLimits,
+) -> (LimitOutcome, LimitOutcome) {
+    let eager = match Reader::new_with_options(
+        Cursor::new(bytes.to_vec()),
+        litchi_xls::OpenOptions::new().external_link_limits(limits),
+    ) {
+        Ok(_) => None,
+        Err(error) => external_link_limit(&error),
+    };
+    let source = match SourceBackedWorkbook::from_read_at_with_options(
+        Arc::new(OwnedSource::new(bytes.to_vec())),
+        SourceBackedOptions::new().external_link_limits(limits),
+    ) {
+        Ok(_) => None,
+        Err(SourceBackedError::Parse(error)) => external_link_limit(&error),
+        Err(other) => panic!("not an external-link limit: {other:?}"),
+    };
+    (eager, source)
+}
+
+#[test]
+fn source_backed_open_enforces_the_external_link_limits_of_an_eager_open() {
+    use litchi_xls::{ExternalLinkLimitKind as Kind, ExternalLinkLimits as Limits};
+
+    let sheets = |count: usize| {
+        (0..count)
+            .map(|index| format!("S{index}"))
+            .collect::<Vec<_>>()
+    };
+    let one_book = external_supbook_frame(&sheets(1));
+    let name_bytes = external_name_frame("Name0").len() - 4;
+    let cases: Vec<(Kind, Vec<u8>, Limits, Limits, u64)> = vec![
+        // Default bound 256 sheets of one linked workbook, raised to 257.
+        (
+            Kind::ExternalSheets,
+            external_supbook_frame(&sheets(257)),
+            Limits::new(),
+            Limits::new().with_max_external_sheets(257).unwrap(),
+            257,
+        ),
+        (
+            Kind::SupportingBooks,
+            [one_book.clone(), one_book.clone(), one_book.clone()].concat(),
+            Limits::new().with_max_supporting_books(2).unwrap(),
+            Limits::new(),
+            3,
+        ),
+        (
+            Kind::CachedCells,
+            [one_book.clone(), cached_rows_frames(3, 4)].concat(),
+            Limits::new().with_max_cached_cells(8).unwrap(),
+            Limits::new(),
+            12,
+        ),
+        (
+            Kind::ExternalNames,
+            [
+                one_book.clone(),
+                external_name_frame("Name0"),
+                external_name_frame("Name1"),
+                external_name_frame("Name2"),
+            ]
+            .concat(),
+            Limits::new().with_max_external_names(2).unwrap(),
+            Limits::new(),
+            3,
+        ),
+        (
+            Kind::ExternalNameBytes,
+            [
+                one_book.clone(),
+                external_name_frame("Name0"),
+                external_name_frame("Name1"),
+            ]
+            .concat(),
+            Limits::new()
+                .with_max_external_name_bytes(name_bytes + 1)
+                .unwrap(),
+            Limits::new(),
+            2 * name_bytes as u64,
+        ),
+        // A 2 by 2 matrix holds four values.
+        (
+            Kind::DdeOleValues,
+            [dde_supbook_frame(), dde_name_frame(2, 2, 4)].concat(),
+            Limits::new().with_max_dde_ole_values(3).unwrap(),
+            Limits::new(),
+            4,
+        ),
+        // The name's own payload fits; the Continue carrying the rest of its
+        // matrix does not.
+        (
+            Kind::ExternalNameBytes,
+            [
+                dde_supbook_frame(),
+                dde_name_frame(2, 2, 1),
+                dde_continue_frame(3),
+            ]
+            .concat(),
+            Limits::new()
+                .with_max_external_name_bytes(dde_name_frame(2, 2, 1).len() - 4)
+                .unwrap(),
+            Limits::new(),
+            (dde_name_frame(2, 2, 1).len() - 4 + 27) as u64,
+        ),
+    ];
+    for (kind, frames, refusing, admitting, observed) in cases {
+        let bytes = workbook_with_external_links(&frames);
+        let refused = Some((kind, observed, refusing.get(kind) as u64));
+        assert_eq!(
+            open_both_ways(&bytes, refusing),
+            (refused, refused),
+            "{kind:?}"
+        );
+        assert_eq!(open_both_ways(&bytes, admitting), (None, None), "{kind:?}");
+    }
+}
+
+#[test]
+fn source_backed_open_reaches_the_bound_of_a_cache_it_does_not_keep() {
+    // 256 rows of 256 cached values reach the default 65,536 cells; the 257th
+    // row exceeds it. The source-backed scan counts every row it drops.
+    let frames = [
+        external_supbook_frame(&["S".to_owned()]),
+        cached_rows_frames(257, 256),
+    ]
+    .concat();
+    let bytes = workbook_with_external_links(&frames);
+    let refused = Some((
+        litchi_xls::ExternalLinkLimitKind::CachedCells,
+        257 * 256,
+        65_536,
+    ));
+    assert_eq!(
+        open_both_ways(&bytes, litchi_xls::ExternalLinkLimits::new()),
+        (refused, refused)
+    );
+    let raised = litchi_xls::ExternalLinkLimits::new()
+        .with_max_cached_cells(257 * 256)
+        .unwrap();
+    assert_eq!(open_both_ways(&bytes, raised), (None, None));
+}
+
+#[test]
+fn a_malformed_external_link_record_ends_the_source_backed_scan_quietly() {
+    // A CRN without its XCT is malformed; the SupBook after it would exceed
+    // the default sheet bound. The eager open reports the malformed record.
+    // The source-backed open does not build the external links, so it opens
+    // without reaching the bound, and loading the eager workbook later
+    // reports the same malformed record.
+    let sheets = (0..257)
+        .map(|index| format!("S{index}"))
+        .collect::<Vec<_>>();
+    let mut crn = vec![0, 0, 0, 0];
+    crn.extend_from_slice(&[0; 9]);
+    let frames = [
+        external_supbook_frame(&["S".to_owned()]),
+        frame_bytes(0x005A, &crn),
+        external_supbook_frame(&sheets),
+    ]
+    .concat();
+    let bytes = workbook_with_external_links(&frames);
+    let malformed = |error: &litchi_xls::Error| {
+        matches!(
+            error,
+            litchi_xls::Error::InvalidRecord {
+                record_type: 0x005A,
+                ..
+            }
+        )
+    };
+    let eager = Reader::new(Cursor::new(bytes.clone())).err().unwrap();
+    assert!(malformed(&eager), "{eager:?}");
+    let workbook = SourceBackedWorkbook::from_read_at(Arc::new(OwnedSource::new(bytes))).unwrap();
+    match workbook.materialize_eager().err().unwrap() {
+        SourceBackedError::Parse(error) => assert!(malformed(&error), "{error:?}"),
+        other => panic!("{other:?}"),
+    }
+}

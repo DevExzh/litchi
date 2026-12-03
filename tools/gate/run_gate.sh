@@ -1,5 +1,5 @@
 #!/bin/bash
-# Coordinator gate: the 51 rows, run serially, one summary file.
+# Coordinator gate: the 52 rows, run serially, one summary file.
 #
 # Usage: tools/gate/run_gate.sh <name> [row ...]
 #   <name>   result directory name.
@@ -88,8 +88,9 @@ row tooling-unit "python3 -m unittest $TOOL_MODULES && python3 tools/check_docs_
 row crate-boundaries "python3 tools/check_crate_boundaries.py"
 row non-iwork-gate "python3 tools/non_iwork_gate.py verify"
 row corpus-dispositions "python3 tools/officecli_capability_delta.py --check && python3 tools/officecli_corpus.py --check"
+row rustdoc-ops-no-default-features "RUSTDOCFLAGS=-Dwarnings cargo doc -q --no-deps --no-default-features -p litchi-ops"
 
-if [ "${#ROWS[@]}" -ne 51 ]; then echo "gate defines ${#ROWS[@]} rows, expected 51" >&2; exit 2; fi
+if [ "${#ROWS[@]}" -ne 52 ]; then echo "gate defines ${#ROWS[@]} rows, expected 52" >&2; exit 2; fi
 if [ "$NAME" = --list ]; then
     for i in "${!ROWS[@]}"; do printf '%02d %s\n' "$i" "${ROWS[$i]%%$'\t'*}"; done
     exit 0
