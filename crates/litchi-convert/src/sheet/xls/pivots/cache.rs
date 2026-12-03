@@ -2,7 +2,8 @@ use litchi_xls::{ConsolidationSource, PivotCacheItem, PivotSourceType};
 use litchi_xlsx::pivot::cache::{CacheRecord, Definition, Field, Item, Records};
 
 use super::{Mapped, Reader, unsupported};
-use crate::sheet::model::{NameScope, Range, SheetKind, Workbook};
+use crate::sheet::formula::{Expr, SheetScope, Target};
+use crate::sheet::model::{DefinedName, NameScope, Range, SheetKind, Workbook};
 
 pub(super) fn source(
     reader: &Reader,
@@ -61,6 +62,11 @@ pub(super) fn source(
                 .ok_or_else(|| {
                     unsupported("cache source defined name is missing from the target workbook")
                 })?;
+            if !is_internal_range(workbook, name) {
+                return Err(unsupported(
+                    "cache source name does not resolve to a single internal worksheet range",
+                ));
+            }
             definition.source_worksheet = index.map(|i| workbook.sheets[i].name.clone());
             definition.source_name = Some(name.name.clone());
         },
@@ -70,6 +76,23 @@ pub(super) fn source(
         None => return Err(unsupported("worksheet cache has no source reference")),
     }
     Ok(definition)
+}
+
+fn is_internal_range(workbook: &Workbook, name: &DefinedName) -> bool {
+    let Some(Expr::Reference(reference)) = &name.formula else {
+        return false;
+    };
+    if name.function || name.builtin.is_some() || reference.target == Target::Error {
+        return false;
+    }
+    match &reference.scope {
+        SheetScope::Sheet(sheet) => workbook
+            .sheets
+            .iter()
+            .any(|s| s.kind == SheetKind::Worksheet && s.name.eq_ignore_ascii_case(sheet)),
+        SheetScope::Local => matches!(name.scope, NameScope::Sheet(_)),
+        _ => false,
+    }
 }
 
 pub(super) fn from_xls(
