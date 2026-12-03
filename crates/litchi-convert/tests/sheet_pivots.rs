@@ -323,21 +323,26 @@ fn view_survives_omitted_differential_formats_and_selections() {
     );
 }
 
-#[test]
-fn an_external_range_is_linked_from_its_cache_definition() {
-    let source = workbook(vec![config(true)]);
+fn external_range_bytes(source: &litchi_xls::Package, cache_index: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
     source.write_to(&mut bytes).unwrap();
+    // Replace one DConRef path with an equally long external workbook/sheet path.
     let old = b"\x02Sales & costs";
     let external = b"\x01[Src.xls]Data";
     assert_eq!(old.len(), external.len());
-    let offsets: Vec<_> = bytes
+    let offset = bytes
         .windows(old.len())
         .enumerate()
         .filter_map(|(i, s)| (s == old).then_some(i))
-        .collect();
-    assert_eq!(offsets.len(), 1);
-    bytes[offsets[0]..offsets[0] + old.len()].copy_from_slice(external);
+        .nth(cache_index)
+        .unwrap();
+    bytes[offset..offset + old.len()].copy_from_slice(external);
+    bytes
+}
+
+#[test]
+fn an_external_range_is_linked_from_its_cache_definition() {
+    let bytes = external_range_bytes(&workbook(vec![config(true)]), 0);
     let converted = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
     let opc = litchi_xlsx::Package::from_bytes(&converted.output)
         .unwrap()
@@ -417,4 +422,143 @@ fn an_external_defined_name_keeps_its_workbook_scope() {
     assert_eq!(views[0].source_name.as_deref(), Some("Source"));
     assert_eq!(views[0].source_sheet, None);
     assert_eq!(views[0].source_ref, None);
+}
+
+/// Two views share a saved cache with 256 four-value rows. A third view uses
+/// a separate one-row cache. The raw worksheet range can refresh the first cache.
+fn workbook_with_shared_snapshot() -> litchi_xls::Package {
+    let mut first = config(true);
+    first.source_last_row = first.source_first_row + 256;
+    first.source_data = vec![first.source_data[0].clone(); 256];
+    let mut second = first.clone();
+    second.name = "Second".into();
+    let mut small = config(true);
+    small.name = "Small".into();
+    let source = workbook(vec![first, second, small]);
+    let mut edit = source.edit_pivot_views().unwrap();
+    edit.reassign_cache_by_index(2, 0, 0).unwrap();
+    edit.commit().unwrap().into_package()
+}
+
+fn attribute_budget(maximum: usize) -> Options {
+    Options::new().limits(litchi_convert::Limits::new().max_xml_attributes(maximum))
+}
+
+#[test]
+fn local_cache_refreshes_once_at_the_budget_boundary() {
+    let source = workbook_with_shared_snapshot();
+    let required = 2 + 256 * 4;
+    let exact = litchi_convert::sheet::xls_to_xlsx(&source, &attribute_budget(required)).unwrap();
+    assert!(
+        !exact
+            .report
+            .findings()
+            .iter()
+            .any(|f| matches!(f.reason, Reason::PivotCacheRecordsAttributeLimit { .. }))
+    );
+    let opc = exact.output.into_plain_opc();
+    let saved = xml(&opc, "/xl/pivotCache/pivotCacheRecords1.xml");
+    let audit = xml_minifier::audit::verify_authored(saved.as_bytes(), Default::default()).unwrap();
+    assert_eq!(audit.attributes(), required);
+    assert_eq!(
+        pivot::read_pivot_cache_records(saved)
+            .unwrap()
+            .unwrap()
+            .records
+            .len(),
+        256
+    );
+
+    let limited =
+        litchi_convert::sheet::xls_to_xlsx(&source, &attribute_budget(required - 1)).unwrap();
+    assert_eq!(limited.report.converted(Category::Pivots), 3);
+    let findings: Vec<_> = limited
+        .report
+        .findings()
+        .iter()
+        .filter(|f| matches!(f.reason, Reason::PivotCacheRecordsAttributeLimit { .. }))
+        .collect();
+    assert_eq!(findings.len(), 1);
+    assert_eq!(findings[0].severity, litchi_convert::Severity::Degraded);
+    assert_eq!(findings[0].location, litchi_convert::Location::Document);
+    assert_eq!(
+        findings[0].reason,
+        Reason::PivotCacheRecordsAttributeLimit {
+            cache_index: 0,
+            required,
+            maximum: required - 1
+        }
+    );
+    let strict = attribute_budget(required - 1).on_loss(litchi_convert::OnLoss::Fail);
+    let error = litchi_convert::sheet::xls_to_xlsx(&source, &strict).unwrap_err();
+    assert!(
+        matches!(&error, litchi_convert::Error::LossRefused {finding} if finding.reason == findings[0].reason),
+        "{error}"
+    );
+    let opc = limited.output.into_plain_opc();
+    let views = pivot::read_pivot_tables(&opc).unwrap();
+    assert_eq!(views.len(), 3);
+    assert_eq!(views[0].cache_id, views[1].cache_id);
+    let definition =
+        pivot::read_pivot_cache_definition(xml(&opc, "/xl/pivotCache/pivotCacheDefinition1.xml"))
+            .unwrap()
+            .unwrap();
+    assert!(!definition.save_data);
+    assert!(definition.refresh_on_load && definition.enable_refresh);
+    assert!(definition.id.is_none() && definition.record_count.is_none());
+    assert_eq!(
+        definition.source_worksheet.as_deref(),
+        Some("Sales & costs")
+    );
+    assert_eq!(definition.source_ref.as_deref(), Some("A2:D258"));
+    assert!(
+        opc.get_part(&PackURI::new("/xl/pivotCache/pivotCacheRecords1.xml").unwrap())
+            .is_err()
+    );
+    assert!(
+        opc.get_part(&PackURI::new("/xl/pivotCache/pivotCacheRecords3.xml").unwrap())
+            .is_ok()
+    );
+}
+
+#[test]
+fn oversized_external_cache_reports_each_view_and_keeps_other_pivots() {
+    let source = external_range_bytes(&workbook_with_shared_snapshot(), 0);
+    let required = 2 + 256 * 4;
+    let limited = convert(&source, FileFormat::Xlsx, &attribute_budget(required - 1)).unwrap();
+    assert_eq!(limited.report.converted(Category::Pivots), 1);
+    let reason = Reason::PivotCacheRecordsAttributeLimit {
+        cache_index: 0,
+        required,
+        maximum: required - 1,
+    };
+    let sheets: Vec<_> = limited
+        .report
+        .findings()
+        .iter()
+        .filter(|f| f.reason == reason)
+        .map(|f| {
+            assert_eq!(f.category, Category::Pivots);
+            assert_eq!(f.severity, litchi_convert::Severity::Dropped);
+            let litchi_convert::Location::Range { sheet, .. } = f.location else {
+                panic!("expected a view range");
+            };
+            sheet
+        })
+        .collect();
+    assert_eq!(sheets, [1, 2]);
+    let package = litchi_xlsx::Package::from_bytes(&limited.output).unwrap();
+    assert_eq!(package.workbook().pivot_caches().len(), 1);
+    let opc = package.into_plain_opc();
+    assert_eq!(pivot::read_pivot_tables(&opc).unwrap()[0].name, "Small");
+    assert!(
+        opc.get_part(&PackURI::new("/xl/pivotCache/pivotCacheDefinition1.xml").unwrap())
+            .is_err()
+    );
+    assert!(
+        opc.get_part(&PackURI::new("/xl/pivotCache/pivotCacheRecords1.xml").unwrap())
+            .is_err()
+    );
+    let exact = convert(&source, FileFormat::Xlsx, &attribute_budget(required)).unwrap();
+    assert_eq!(exact.report.converted(Category::Pivots), 3);
 }

@@ -321,6 +321,51 @@ mod tests {
     use litchi_sheet::formula::{CellRef, Reference};
 
     #[test]
+    fn record_budget_distinguishes_inline_and_shared_blanks() {
+        fn record(bytes: &mut Vec<u8>, kind: u16, data: &[u8]) {
+            bytes.extend_from_slice(&kind.to_le_bytes());
+            bytes.extend_from_slice(&(data.len() as u16).to_le_bytes());
+            bytes.extend_from_slice(data);
+        }
+        let mut bytes = Vec::new();
+        let mut header = [0; 20];
+        header[..4].copy_from_slice(&2u32.to_le_bytes());
+        header[4..8].copy_from_slice(&[1, 0, 1, 0]); // stream ID and saved-data flag
+        header[10..14].copy_from_slice(&[2, 0, 2, 0]); // two database fields
+        record(&mut bytes, 0xc6, &header);
+        for (name, shared) in [(b'A', true), (b'B', false)] {
+            let mut field = vec![0; 14];
+            field[0] = u8::from(shared);
+            field[12] = u8::from(shared);
+            field.extend_from_slice(&[1, 0, 0, name]);
+            record(&mut bytes, 0xc7, &field);
+            record(&mut bytes, 0x1bb, &[0, 0]);
+            if shared {
+                record(&mut bytes, 0xcf, &[]);
+            }
+        }
+        record(&mut bytes, 0xc8, &[0]);
+        record(&mut bytes, 0xcf, &[]);
+        record(&mut bytes, 0xc8, &[0]);
+        record(&mut bytes, 0xc9, &2.5f64.to_le_bytes());
+        record(&mut bytes, 0xa, &[]);
+        let cache = litchi_xls::pivot_table::parse_pivot_cache_stream(&bytes).unwrap();
+        let saved = saved_records(&cache, 0, 5).unwrap().unwrap();
+        let emitted = litchi_xlsx::pivot::write_pivot_cache_records(&saved).unwrap();
+        let audit =
+            xml_minifier::audit::verify_authored(emitted.as_bytes(), Default::default()).unwrap();
+        assert_eq!(audit.attributes(), 5);
+        assert_eq!(
+            saved_records(&cache, 0, 4).unwrap_err(),
+            Reason::PivotCacheRecordsAttributeLimit {
+                cache_index: 0,
+                required: 5,
+                maximum: 4
+            }
+        );
+    }
+
+    #[test]
     fn named_cache_ranges_require_an_internal_worksheet() {
         let mut workbook = Workbook::default();
         workbook.sheets.push(Sheet::new("Data"));
