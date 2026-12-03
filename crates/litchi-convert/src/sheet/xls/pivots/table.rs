@@ -289,8 +289,8 @@ fn field(src: &PivotViewField) -> Mapped<Field> {
         if bits & (1 << 7) != 0 {
             return Err(unsupported("server-based PivotTable field"));
         }
-        if bits & (1 << 9) != 0 && e.auto_sort_data_index.is_some() {
-            return Err(unsupported("sorting a pivot field by a data field"));
+        if bits & (1 << 9) != 0 {
+            dest.auto_sort_data_field = e.auto_sort_data_index.map(u32::from);
         }
         dest.show_all = bits & 1 != 0;
         dest.drag_to_row = bits & 2 != 0;
@@ -380,14 +380,20 @@ fn line(src: &PivotLayoutLine) -> Mapped<AxisItem> {
             .get(usize::from(r)..usize::from(src.displayed_item_count))
             .ok_or_else(|| unsupported("invalid pivot line item span"))?
     };
-    if indices.contains(&0x7fff) {
-        return Err(unsupported("pivot layout line contains an unassigned item"));
-    }
     Ok(AxisItem {
         item_type,
         r: r.into(),
         i: u32::from((src.custom_name_flags >> 1) & 0xff),
-        x: indices.iter().copied().map(u32::from).collect(),
+        x: indices
+            .iter()
+            .map(|&i| {
+                if i == 0x7fff {
+                    AxisItem::EMPTY_MEMBER
+                } else {
+                    u32::from(i)
+                }
+            })
+            .collect(),
     })
 }
 

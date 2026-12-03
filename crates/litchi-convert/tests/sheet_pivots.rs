@@ -351,3 +351,22 @@ fn an_external_range_is_linked_from_its_cache_definition() {
     assert_eq!(link.target_ref(), "Src.xls");
     assert!(definition.save_data);
 }
+
+#[test]
+fn sorting_by_a_measure_keeps_the_data_field_ordinal() {
+    let source = workbook(vec![config(true)]);
+    let mut edit = source.edit_pivot_views().unwrap();
+    edit.update_by_index(1, 0, |pivot| {
+        let ext = pivot.fields[0].extension.as_mut().unwrap();
+        ext.flags |= (1 << 9) | (1 << 10);
+        ext.auto_sort_data_index = Some(3);
+    })
+    .unwrap();
+    let modified = edit.commit().unwrap();
+    let result = litchi_convert::sheet::xls_to_xlsx(modified.package(), &Options::new()).unwrap();
+    assert_eq!(result.report.converted(Category::Pivots), 1);
+    let opc = result.output.into_plain_opc();
+    let view = xml(&opc, "/xl/pivotTables/pivotTable1.xml");
+    assert!(view.contains(r#"sortType="ascending""#));
+    assert!(view.contains(r#"<reference field="4294967294" count="1" selected="0"><x v="3"/>"#));
+}

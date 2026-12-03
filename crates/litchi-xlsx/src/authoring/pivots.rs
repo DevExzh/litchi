@@ -198,6 +198,16 @@ impl PivotParts {
                 "PivotTable axis or data field index exceeds the cache field count",
             ));
         }
+        if table
+            .pivot_fields
+            .iter()
+            .filter_map(|f| f.auto_sort_data_field)
+            .any(|i| i as usize >= table.data_fields.len())
+        {
+            return Err(invalid(
+                "PivotTable automatic sort refers to a missing data field",
+            ));
+        }
         let data = write_pivot_table_with_layout(table, layout)?.into_bytes();
         self.table_count += 1;
         self.tables.entry(sheet).or_default().push(PartSpec {

@@ -310,11 +310,18 @@ fn write_pivot_fields(xml: &mut String, fields: &[Field]) -> SheetResult<()> {
             }
         }
 
-        if field.items.is_empty() {
+        if field.items.is_empty() && field.auto_sort_data_field.is_none() {
             xml.push_str("/>");
         } else {
             xml.push('>');
-            write_field_items(xml, &field.items)?;
+            if !field.items.is_empty() {
+                write_field_items(xml, &field.items)?;
+            }
+            if let Some(data) = field.auto_sort_data_field {
+                // ECMA-376 Part 1 §18.10.1.69: the values-field reference
+                // selects which measure supplies the sort key.
+                write!(xml, r#"<autoSortScope><pivotArea dataOnly="0" outline="0"><references count="1"><reference field="4294967294" count="1" selected="0"><x v="{data}"/></reference></references></pivotArea></autoSortScope>"#).map_err(fmt_error)?;
+            }
             xml.push_str("</pivotField>");
         }
     }
@@ -383,7 +390,14 @@ fn write_row_col_items(xml: &mut String, tag_name: &str, items: &[AxisItem]) -> 
         } else {
             xml.push('>');
             for &x_val in &item.x {
-                write!(xml, r#"<x v="{x_val}"/>"#).map_err(fmt_error)?;
+                let index = if x_val == AxisItem::EMPTY_MEMBER {
+                    -1
+                } else {
+                    i32::try_from(x_val).map_err(|_| {
+                        invalid("pivot line member exceeds the signed field index range")
+                    })?
+                };
+                write!(xml, r#"<x v="{index}"/>"#).map_err(fmt_error)?;
             }
             xml.push_str("</i>");
         }

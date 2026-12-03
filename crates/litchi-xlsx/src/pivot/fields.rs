@@ -65,6 +65,8 @@ pub struct Field {
     pub include_new_items_in_filter: Option<bool>,
     pub item_page_count: u32,
     pub sort_type: SortType,
+    /// Zero-based data-field ordinal used by an automatic value sort.
+    pub auto_sort_data_field: Option<u32>,
     pub data_source_sort: Option<bool>,
     pub non_auto_sort_default: Option<bool>,
     pub rank_by: Option<u32>,
@@ -119,6 +121,7 @@ impl Default for Field {
             include_new_items_in_filter: None,
             item_page_count: 10,
             sort_type: SortType::Manual,
+            auto_sort_data_field: None,
             data_source_sort: None,
             non_auto_sort_default: None,
             rank_by: None,
@@ -252,6 +255,11 @@ pub struct AxisItem {
     pub r: u32,
     pub i: u32,
     pub x: Vec<u32>,
+}
+
+impl AxisItem {
+    /// A blank pivot-line member, written as the signed SpreadsheetML index -1.
+    pub const EMPTY_MEMBER: u32 = u32::MAX;
 }
 
 impl Default for AxisItem {
