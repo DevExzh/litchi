@@ -360,9 +360,10 @@ pub enum Word2Defect {
     /// colour value whose meaning is not known. The context is the file
     /// offset of the character property group. Recorded once per document.
     CharacterFlag,
-    /// A sequence-numbering property or numbered-run flag whose displayed
-    /// label cannot be determined. The stored text is retained. The context
-    /// is the first affected property group's file offset.
+    /// An unresolved sequence-numbering property or a WinWord 2 numbered-run
+    /// flag (`fNumRun`). The flagged run keeps its stored text even when
+    /// [`crate::Document::list_label_resolver`] supplies a paragraph label.
+    /// The context is the first affected property group's file offset.
     UnresolvedSequenceNumbering,
     /// Revision-marked (deleted or inserted) text. Word 2.0 records no
     /// revision author, so the marks are not carried: the text reads as

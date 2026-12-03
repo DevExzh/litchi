@@ -323,10 +323,16 @@ type Counters = [Option<u32>; LEVELS];
 /// - WinWord 2 stores single-byte sequence properties. Direct levels 1
 ///   through 9 number the outline and 10 numbers body paragraphs. With the
 ///   default decimal format each shows its own number followed by a period.
-///   Level 12 pauses at the first level. Other formats, sequence glyphs and
-///   style-only numbering that do not establish a label, and unresolved
-///   Macintosh 4/5 sequence properties, leave the stored text visible and
-///   are reported as [`crate::word6::Word2Defect::UnresolvedSequenceNumbering`].
+///   Within a run, level 12 is an unnumbered first-level item. The first two
+///   outline levels continue counting across it. Deeper levels start new sequences
+///   under their new parents, following LibreOffice's [`NextAnlLine`][word-pause]
+///   and [`ValidateHierarchical`][list-tree]. A Word 2 numbered run (`CHP.fNumRun`)
+///   retains its stored text alongside the resolved paragraph label. A label
+///   of `1.` followed by stored text `1. Typed` displays as `1. 1. Typed`,
+///   as in LibreOffice. Other formats, sequence glyphs and style-only
+///   numbering that do not establish a label, and unresolved Macintosh 4/5
+///   sequence properties, leave the stored text visible and are reported as
+///   [`crate::word6::Word2Defect::UnresolvedSequenceNumbering`].
 /// - Covered cells and table row marks have no visible list paragraph and do
 ///   not advance the counters. The first cell of a merge counts normally.
 /// - Every story (main text, footnotes, headers and footers, comments,
@@ -339,6 +345,9 @@ type Counters = [Option<u32>; LEVELS];
 /// language, ordinal (`1st`), cardinal text (`One`) and ordinal text
 /// (`First`). Any other format, or a number outside a
 /// format's range, is reported as a [`ListLabelError`] instead of a guess.
+///
+/// [word-pause]: https://github.com/LibreOffice/core/blob/master/sw/source/filter/ww8/ww8par2.cxx
+/// [list-tree]: https://docs.libreoffice.org/sw/html/SwNumberTree_8cxx_source.html#l00168
 pub struct ListLabelResolver<'d> {
     tables: Option<&'d ListTables>,
     stories: Vec<(u32, u32)>,

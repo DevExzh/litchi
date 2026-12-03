@@ -96,18 +96,24 @@ impl Dialect {
 }
 
 #[test]
-fn word2_decimal_sequences_pause_and_restart_at_outline_and_body_boundaries() {
+fn word2_pauses_continue_the_first_two_outline_levels() {
     let bytes = Dialect::Windows.document(&[
         ("A", &[12, 0, 13, 1]),
         ("B", &[13, 2]),
         ("C", &[13, 2]),
         ("Pause", &[13, 12]),
         ("D", &[13, 2]),
+        ("Child", &[13, 3]),
+        ("Next child", &[13, 3]),
+        ("Pause", &[13, 12]),
+        ("New child", &[13, 3]),
+        ("Sibling", &[13, 2]),
         ("E", &[13, 1]),
         ("F", &[13, 10]),
         ("G", &[13, 10]),
         ("Plain", &[]),
         ("H", &[13, 10]),
+        ("End", &[]),
     ]);
     let package = Package::from_bytes(&bytes).unwrap();
     let doc = package.document();
@@ -129,12 +135,18 @@ fn word2_decimal_sequences_pause_and_restart_at_outline_and_body_boundaries() {
             Some((1, "1.")),
             Some((1, "2.")),
             None,
-            Some((1, "1.")),
+            Some((1, "3.")),
+            Some((2, "1.")),
+            Some((2, "2.")),
+            None,
+            Some((2, "1.")),
+            Some((1, "4.")),
             Some((0, "2.")),
             Some((0, "1.")),
             Some((0, "2.")),
             None,
-            Some((0, "1."))
+            Some((0, "1.")),
+            None
         ]
     );
     assert!(
@@ -144,6 +156,38 @@ fn word2_decimal_sequences_pause_and_restart_at_outline_and_body_boundaries() {
             .any(|d| d.defect == Defect::Word2(Word2Defect::UnresolvedSequenceNumbering))
     );
     assert_eq!(package.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn word2_keeps_the_stored_numbered_run_alongside_its_paragraph_label() {
+    let mut bytes = Dialect::Windows.document(&[("1. Typed", &[12, 0, 13, 10])]);
+    // Split the character FKP after "1.". Only its first run has a CHPX.
+    let page = &mut bytes[1024..1536];
+    page.copy_within(4..8, 8);
+    Dialect::Windows.long(page, 4, 0x180 + 2);
+    page[511] = 2;
+    page[12] = 64; // Word offset of the first run's CHPX.
+    page[128] = 9;
+    page[129 + 8] = 0x80; // fNumRun in CHP byte 8.
+
+    let package = Package::from_bytes(&bytes).unwrap();
+    let doc = package.document();
+    let elements = doc.elements_with_list_labels().unwrap();
+    let litchi_doc::Element::Paragraph(p) = &elements[0].element else {
+        panic!("expected paragraph")
+    };
+    assert_eq!(p.list_label().unwrap().as_ref().unwrap().text(), "1.");
+    assert_eq!(p.text().unwrap(), "1. Typed");
+    let word2_defects: Vec<_> = doc
+        .tolerance_report()
+        .defects()
+        .iter()
+        .filter_map(|d| match d.defect {
+            Defect::Word2(defect) => Some(defect),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(word2_defects, [Word2Defect::UnresolvedSequenceNumbering]);
 }
 
 #[test]

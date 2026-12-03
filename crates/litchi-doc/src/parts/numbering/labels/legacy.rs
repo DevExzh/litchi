@@ -219,9 +219,11 @@ impl<'d> Legacy<'d> {
             match own {
                 Some(SKIPPED) => {
                     if numbering.word2_sequence_number.is_some() {
-                        // WinWord 2 pauses at the first level. It does not
-                        // increment that level, but an outline below it restarts.
-                        self.rules[area.rule].counters[1..].fill(None);
+                        // LibreOffice's NextAnlLine inserts an uncounted top-level
+                        // item. ValidateHierarchical continues its children's
+                        // sequence from the preceding item's last child.
+                        // Grandchildren and deeper descendants have new parents.
+                        self.rules[area.rule].counters[2..].fill(None);
                     }
                 },
                 Some(level) if Kind::of(level) == Some(area.kind) => {},
