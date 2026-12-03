@@ -1682,6 +1682,7 @@ const LAZY_FRAGMENT_ONLY_PROJECTIONS: &[&str] = &[
     "buffa-numbers-sheet-order",
     "buffa-numbers-table-cell-currency-format",
     "buffa-numbers-table-cell-date-time-format",
+    "buffa-numbers-table-cell-dependency",
     "buffa-numbers-table-cell-duration-format",
     "buffa-numbers-table-cell-fraction-format",
     "buffa-numbers-table-cell-pop-up-menu",
@@ -1715,7 +1716,6 @@ const SELF_BUDGETED_PROJECTIONS: &[&str] = &[
     "buffa-keynote-chart-axis-value-settings",
     "buffa-keynote-shape-creation",
     "buffa-numbers-table-cell-custom-format",
-    "buffa-numbers-table-cell-dependency",
     "buffa-text-storage",
 ];
 
@@ -1772,6 +1772,13 @@ fn enforce_lazy_view_fragment_charges(out_directory: &Path) -> Result<(), Box<dy
                 .checked_add(1)
                 .ok_or("lazy view count overflow")?;
             let generated = fs::read_to_string(entry.path())?;
+            if let Some(offset) = generated.find("decode_view_ctx") {
+                let line = generated[..offset].lines().count();
+                return Err(format!(
+                    "{projection}/{name}:{line} decodes an eager view, whose element charges its codec's lazy_view_element_memory_limit allowance does not cover"
+                )
+                .into());
+            }
             for (offset, _call) in generated.match_indices("register_element_memory(") {
                 let argument = generated[offset + "register_element_memory(".len()..].trim_start();
                 if !argument.starts_with(LAZY_FRAGMENT_CHARGE) {
