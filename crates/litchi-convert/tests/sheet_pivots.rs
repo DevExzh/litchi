@@ -1,0 +1,256 @@
+//! Conversion of worksheet PivotTables through the public XLS and XLSX packages.
+#![cfg(feature = "sheet")]
+
+use litchi_convert::{Category, FileFormat, Options, Reason, convert};
+use litchi_opc::{OpcPackage, PackURI};
+use litchi_xls::writer::{
+    PivotCacheValue, PivotDataItemConfig, PivotFieldConfig, PivotItemConfig, PivotTableConfig,
+};
+use litchi_xlsx::pivot::{self, PivotAxis, PivotValueFunction};
+use std::io::Cursor;
+
+fn config(saved: bool) -> PivotTableConfig {
+    let mut fields = Vec::new();
+    let mut data_items = Vec::new();
+    for (index, (name, axis, function)) in [
+        ("Region", 9, 1),
+        ("Year", 10, 6),
+        ("Channel", 12, 5),
+        ("Sales", 8, 8),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let numeric = index == 3;
+        fields.push(PivotFieldConfig {
+            axis,
+            subtotal_count: 0,
+            subtotal_flags: 0,
+            items: if numeric {
+                Vec::new()
+            } else {
+                vec![PivotItemConfig {
+                    item_type: 0,
+                    flags: 0,
+                    cache_index: 0,
+                    name: None,
+                }]
+            },
+            name: None,
+            cache_name: name.into(),
+            cache_items: if numeric {
+                Vec::new()
+            } else {
+                vec!["East & West".into()]
+            },
+            is_numeric: numeric,
+            grouping: None,
+        });
+        data_items.push(PivotDataItemConfig {
+            source_field_index: index as u16,
+            function,
+            display_format: 0,
+            base_field_index: 0,
+            base_item_index: 0,
+            num_format_index: 0,
+            name: format!("Measure {name}"),
+        });
+    }
+    PivotTableConfig {
+        name: "Report".into(),
+        source_type: 1,
+        source_sheet_name: "Sales & costs".into(),
+        source_first_row: 1,
+        source_last_row: 2,
+        source_first_col: 0,
+        source_last_col: 3,
+        first_row: 4,
+        last_row: 7,
+        first_col: 1,
+        last_col: 4,
+        first_header_row: 5,
+        first_data_row: 6,
+        first_data_col: 3,
+        data_field_name: "Measures & totals".into(),
+        data_axis: 1,
+        data_position: u16::MAX,
+        fields,
+        data_items,
+        page_entries: vec![(0, 2, 0)],
+        source_data: if saved {
+            vec![vec![
+                PivotCacheValue::StringIndex(0),
+                PivotCacheValue::StringIndex(0),
+                PivotCacheValue::StringIndex(0),
+                PivotCacheValue::Number(42.5),
+            ]]
+        } else {
+            vec![]
+        },
+    }
+}
+
+fn workbook(configs: Vec<PivotTableConfig>) -> litchi_xls::Package {
+    let mut w = litchi_xls::Builder::new();
+    let source = w.add_worksheet("Sales & costs").unwrap();
+    for (i, name) in ["Region", "Year", "Channel", "Sales"]
+        .into_iter()
+        .enumerate()
+    {
+        w.write_string(source, 1, i as u16, name).unwrap();
+    }
+    for i in 0..3 {
+        w.write_string(source, 2, i, "East & West").unwrap();
+    }
+    w.write_number(source, 2, 3, 42.5).unwrap();
+    for (i, config) in configs.into_iter().enumerate() {
+        let sheet = w.add_worksheet(&format!("Summary{}", i + 1)).unwrap();
+        w.add_pivot_table(sheet, config).unwrap();
+    }
+    w.build().unwrap()
+}
+
+fn xml<'a>(package: &'a OpcPackage, path: &str) -> &'a str {
+    std::str::from_utf8(
+        package
+            .get_part(&PackURI::new(path).unwrap())
+            .unwrap()
+            .blob(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn saved_cache_and_combined_axes_survive_the_package_graph() {
+    let mut second = config(true);
+    second.name = "OtherView".into();
+    let source = workbook(vec![config(true), second]);
+    let mut edit = source.edit_pivot_views().unwrap();
+    edit.reassign_cache_by_index(2, 0, 0).unwrap();
+    let shared = edit.commit().unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    shared.package().write_to(&mut bytes).unwrap();
+    let converted = convert(bytes.get_ref(), FileFormat::Xlsx, &Options::new()).unwrap();
+    assert_eq!(converted.report.converted(Category::Pivots), 2);
+    let package = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
+    assert_eq!(package.workbook().pivot_caches().len(), 1);
+    let opc = package.into_plain_opc();
+    let tables = pivot::read_pivot_tables(&opc).unwrap();
+    assert_eq!(tables.len(), 2);
+    assert_eq!(tables[0].cache_id, tables[1].cache_id);
+    let table = &tables[0];
+    assert_eq!(table.name, "Report");
+    assert_eq!(table.source_ref.as_deref(), Some("A2:D3"));
+    assert_eq!(table.source_sheet.as_deref(), Some("Sales & costs"));
+    assert_eq!(table.location_ref, "B5:E8");
+    assert_eq!(table.data_layout, Some((PivotAxis::Row, 1)));
+    assert_eq!(table.row_fields[0].field_name, "Region");
+    assert_eq!(table.column_fields[0].field_name, "Year");
+    assert_eq!(table.filter_fields[0].field_name, "Channel");
+    assert_eq!(
+        table
+            .data_fields
+            .iter()
+            .map(|f| &f.function)
+            .collect::<Vec<_>>(),
+        [
+            &PivotValueFunction::Count,
+            &PivotValueFunction::CountNums,
+            &PivotValueFunction::Product,
+            &PivotValueFunction::StdDevP
+        ]
+    );
+    let definition =
+        pivot::read_pivot_cache_definition(xml(&opc, "/xl/pivotCache/pivotCacheDefinition1.xml"))
+            .unwrap()
+            .unwrap();
+    assert!(definition.save_data);
+    assert_eq!(definition.record_count, Some(1));
+    assert_eq!(
+        definition.cache_fields[0].shared_items[0].as_string(),
+        "East & West"
+    );
+    let records =
+        pivot::read_pivot_cache_records(xml(&opc, "/xl/pivotCache/pivotCacheRecords1.xml"))
+            .unwrap()
+            .unwrap();
+    assert!(matches!(
+        records.records[0].values.as_slice(),
+        [
+            pivot::cache::Item::Index(0),
+            pivot::cache::Item::Index(0),
+            pivot::cache::Item::Index(0),
+            pivot::cache::Item::Number(42.5)
+        ]
+    ));
+    let view = xml(&opc, "/xl/pivotTables/pivotTable1.xml");
+    // ECMA-376 CT_pivotTableDefinition sequence, required location attributes,
+    // signed CT_Field index and separate axis/dataField attributes.
+    let mut rest = view;
+    for child in [
+        "location",
+        "pivotFields",
+        "rowFields",
+        "rowItems",
+        "colFields",
+        "colItems",
+        "pageFields",
+        "dataFields",
+        "pivotTableStyleInfo",
+    ] {
+        rest = rest.split_once(&format!("<{child} ")).unwrap().1;
+    }
+    assert!(view.contains(r#"firstHeaderRow="1" firstDataRow="2" firstDataCol="2""#));
+    assert!(view.contains(r#"dataCaption="Measures &amp; totals""#));
+    for axis in ["axisRow", "axisCol", "axisPage"] {
+        assert!(view.contains(&format!(r#"axis="{axis}" dataField="1""#)));
+    }
+    assert!(view.contains(r#"<field x="-2"/>"#));
+    assert!(view.contains(r#"<item x="0"/>"#));
+    assert!(view.contains(r#"<pageField fld="2" item="0"/>"#));
+}
+
+#[test]
+fn unsaved_cache_refreshes_from_the_original_worksheet() {
+    let converted =
+        litchi_convert::sheet::xls_to_xlsx(&workbook(vec![config(false)]), &Options::new())
+            .unwrap();
+    assert_eq!(converted.report.converted(Category::Pivots), 1);
+    let opc = converted.output.into_plain_opc();
+    let definition =
+        pivot::read_pivot_cache_definition(xml(&opc, "/xl/pivotCache/pivotCacheDefinition1.xml"))
+            .unwrap()
+            .unwrap();
+    assert!(!definition.save_data);
+    assert!(definition.refresh_on_load && definition.enable_refresh);
+    assert!(definition.id.is_none());
+    assert!(
+        opc.get_part(&PackURI::new("/xl/pivotCache/pivotCacheRecords1.xml").unwrap())
+            .is_err()
+    );
+    assert_eq!(pivot::read_pivot_tables(&opc).unwrap().len(), 1);
+}
+
+#[test]
+fn external_cache_is_reported_without_dangling_pivot_parts() {
+    let mut external = config(true);
+    external.source_type = 2;
+    let converted =
+        litchi_convert::sheet::xls_to_xlsx(&workbook(vec![external]), &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Pivots
+                && matches!(
+                    f.reason,
+                    Reason::PivotTable {
+                        detail: "external or OLAP PivotCache"
+                    }
+                ))
+    );
+    let opc = converted.output.into_plain_opc();
+    assert!(pivot::read_pivot_tables(&opc).unwrap().is_empty());
+    assert!(!xml(&opc, "/xl/workbook.xml").contains("<pivotCaches>"));
+}

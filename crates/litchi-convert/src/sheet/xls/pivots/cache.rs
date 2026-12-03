@@ -1,0 +1,160 @@
+use litchi_xls::{ConsolidationSource, PivotCacheItem, PivotSourceType};
+use litchi_xlsx::pivot::cache::{CacheRecord, Definition, Field, Item, Records};
+
+use super::{Mapped, Reader, unsupported};
+use crate::sheet::model::{NameScope, Range, SheetKind, Workbook};
+
+pub(super) fn from_xls(
+    reader: &Reader,
+    workbook: &Workbook,
+    table: &litchi_xls::PivotTable,
+) -> Mapped<(Definition, Option<Records>)> {
+    let source = reader
+        .pivot_cache_source(table.cache_index())
+        .map_err(|_| unsupported("malformed PivotCache source descriptor"))?
+        .ok_or_else(|| unsupported("missing PivotCache source descriptor"))?;
+    match source.source_type {
+        PivotSourceType::Worksheet => {},
+        PivotSourceType::External => return Err(unsupported("external or OLAP PivotCache")),
+        PivotSourceType::Consolidation => return Err(unsupported("multiple consolidation ranges")),
+        PivotSourceType::Scenario => return Err(unsupported("scenario PivotCache")),
+        PivotSourceType::Unknown(_) => return Err(unsupported("unknown PivotCache source type")),
+    }
+    let cache = reader
+        .pivot_cache_for_table(table)
+        .map_err(|_| unsupported("unreadable linked PivotCache"))?;
+    let mut definition = Definition {
+        background_query: false,
+        refresh_on_load: cache.flags() & 4 != 0,
+        ..Default::default()
+    };
+    let sheet = |file: &litchi_xls::ConsolidationFile| {
+        let name = file
+            .encoded_path()
+            .strip_prefix('\u{2}')
+            .ok_or_else(|| unsupported("source range belongs to another workbook"))?;
+        workbook
+            .sheets
+            .iter()
+            .position(|s| s.kind == SheetKind::Worksheet && s.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| unsupported("source worksheet is missing"))
+    };
+    match &source.reference {
+        Some(ConsolidationSource::CellRange { range, file }) => {
+            let index = sheet(file)?;
+            definition.source_worksheet = Some(workbook.sheets[index].name.clone());
+            definition.source_ref = Some(
+                Range::new(
+                    range.first_row().into(),
+                    range.first_column().into(),
+                    range.last_row().into(),
+                    range.last_column().into(),
+                )
+                .text(),
+            );
+        },
+        Some(ConsolidationSource::DefinedName { name, file }) => {
+            let index = file.as_ref().map(sheet).transpose()?;
+            let scope = index.map_or(NameScope::Workbook, NameScope::Sheet);
+            let name = workbook
+                .names
+                .iter()
+                .find(|n| {
+                    n.scope == scope && n.name.eq_ignore_ascii_case(name) && n.formula.is_some()
+                })
+                .ok_or_else(|| {
+                    unsupported("cache source defined name is missing from the target workbook")
+                })?;
+            definition.source_worksheet = index.map(|i| workbook.sheets[i].name.clone());
+            definition.source_name = Some(name.name.clone());
+        },
+        Some(ConsolidationSource::BuiltInName { .. }) => {
+            return Err(unsupported("cache source uses a built-in defined name"));
+        },
+        None => return Err(unsupported("worksheet cache has no source reference")),
+    }
+    for field in cache.fields() {
+        if field.grouping().is_some() || field.group_parent().is_some() {
+            return Err(unsupported("grouped PivotCache field"));
+        }
+        if field.flags() & 0x8000 != 0 {
+            return Err(unsupported("calculated PivotCache field"));
+        }
+        if field.name().is_empty() {
+            return Err(unsupported("empty PivotCache field name"));
+        }
+        let shared_items = field.items().iter().map(item).collect::<Mapped<_>>()?;
+        definition.cache_fields.push(Field {
+            name: field.name().into(),
+            shared_items,
+            ..Default::default()
+        });
+    }
+    if definition.cache_fields.is_empty() {
+        return Err(unsupported("cache has no fields"));
+    }
+    let saved = cache.flags() & 1 != 0 || !cache.rows().is_empty();
+    let records = if saved {
+        let mut records = Records::default();
+        for (index, row) in cache.rows().iter().enumerate() {
+            if row.len() != cache.fields().len() {
+                return Err(unsupported("cache row width differs from field count"));
+            }
+            let mut ordinals = cache.row_shared_indices(index).unwrap_or_default().iter();
+            let mut values = Vec::with_capacity(row.len());
+            for (value, field) in row.iter().zip(cache.fields()) {
+                values.push(if field.items().is_empty() {
+                    item(value)?
+                } else {
+                    let ordinal = ordinals
+                        .next()
+                        .ok_or_else(|| unsupported("incomplete cache record indices"))?;
+                    Item::Index(u32::from(*ordinal))
+                });
+            }
+            records.records.push(CacheRecord { values });
+        }
+        Some(records)
+    } else {
+        None
+    };
+    Ok((definition, records))
+}
+
+fn item(value: &PivotCacheItem) -> Mapped<Item> {
+    use litchi_xls::PivotCacheError as E;
+    Ok(match value {
+        PivotCacheItem::String(s) => Item::String(s.clone()),
+        PivotCacheItem::Number(n) => Item::Number(*n),
+        PivotCacheItem::Boolean(b) => Item::Boolean(*b),
+        PivotCacheItem::Error(e) => Item::Error(
+            match e {
+                E::Null => "#NULL!",
+                E::DivisionByZero => "#DIV/0!",
+                E::Value => "#VALUE!",
+                E::Reference => "#REF!",
+                E::Name => "#NAME?",
+                E::Number => "#NUM!",
+                E::NotAvailable => "#N/A",
+            }
+            .into(),
+        ),
+        PivotCacheItem::DateTime(d) => {
+            if d.day() == 0 || (d.year(), d.month(), d.day()) == (1900, 2, 29) {
+                return Err(unsupported(
+                    "BIFF cache date has no Gregorian calendar equivalent",
+                ));
+            }
+            Item::DateTime(format!(
+                "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+                d.year(),
+                d.month(),
+                d.day(),
+                d.hour(),
+                d.minute(),
+                d.second()
+            ))
+        },
+        PivotCacheItem::Empty => Item::Missing,
+    })
+}

@@ -520,6 +520,11 @@ pub enum Reason {
         /// The properties not carried.
         dropped: PropertyGroup,
     },
+    /// A source PivotTable could not be carried to the target.
+    PivotTable {
+        /// The cache, view or layout feature that prevented conversion.
+        detail: &'static str,
+    },
     /// The conversion invalidates the construct (for example a signature).
     Invalidated,
     /// The construct was replaced by a static picture of itself.
