@@ -520,6 +520,18 @@ pub enum Reason {
         /// The properties not carried.
         dropped: PropertyGroup,
     },
+    /// Pivot-specific differential formatting was omitted from a retained PivotTable.
+    PivotFormattingRules {
+        /// Number of SXFORMAT rules in the source view.
+        count: u16,
+    },
+    /// A retained PivotTable has selection rules that the target cannot apply.
+    PivotSelectionRules {
+        /// Number of SXSELECT rules in the source view.
+        count: u16,
+    },
+    /// Named cell styles for the page, body or vacated cells of a retained PivotTable were omitted.
+    PivotCellStyles,
     /// A source PivotTable could not be carried to the target.
     PivotTable {
         /// The cache, view or layout feature that prevented conversion.

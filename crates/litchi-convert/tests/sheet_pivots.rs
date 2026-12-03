@@ -268,3 +268,43 @@ fn cache_string_controls_and_literal_escape_markers_remain_distinct() {
     let def = pivot::read_pivot_cache_definition(raw).unwrap().unwrap();
     assert_eq!(def.cache_fields[0].shared_items[0].as_string(), label);
 }
+
+#[test]
+fn view_survives_omitted_differential_formats_and_selections() {
+    let source = workbook(vec![config(true)]);
+    let mut edit = source.edit_pivot_views().unwrap();
+    edit.update_by_index(1, 0, |pivot| {
+        let ext = pivot.extension.as_mut().unwrap();
+        ext.format_count = 2;
+        ext.select_count = 1;
+    })
+    .unwrap();
+    let modified = edit.commit().unwrap();
+    let converted =
+        litchi_convert::sheet::xls_to_xlsx(modified.package(), &Options::new()).unwrap();
+    assert_eq!(converted.report.converted(Category::Pivots), 1);
+    for (category, reason) in [
+        (
+            Category::CellStyles,
+            Reason::PivotFormattingRules { count: 2 },
+        ),
+        (
+            Category::SheetViews,
+            Reason::PivotSelectionRules { count: 1 },
+        ),
+    ] {
+        assert!(
+            converted
+                .report
+                .findings()
+                .iter()
+                .any(|f| f.category == category && f.reason == reason)
+        );
+    }
+    assert_eq!(
+        pivot::read_pivot_tables(&converted.output.into_plain_opc())
+            .unwrap()
+            .len(),
+        1
+    );
+}

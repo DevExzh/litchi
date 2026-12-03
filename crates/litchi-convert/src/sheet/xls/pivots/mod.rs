@@ -102,6 +102,33 @@ pub(in crate::sheet) fn read(
             parts
                 .add_table(sheet, &table.definition(id), &table.layout)
                 .map_err(|e| Error::write(FileFormat::Xlsx, e))?;
+            if let Some(ext) = &pivot.extension {
+                if ext.format_count > 0 {
+                    recorder.dropped(
+                        Category::CellStyles,
+                        location,
+                        Reason::PivotFormattingRules {
+                            count: ext.format_count,
+                        },
+                    )?;
+                }
+                if ext.select_count > 0 {
+                    recorder.dropped(
+                        Category::SheetViews,
+                        location,
+                        Reason::PivotSelectionRules {
+                            count: ext.select_count,
+                        },
+                    )?;
+                }
+                if [&ext.page_field_style, &ext.table_style, &ext.vacate_style]
+                    .into_iter()
+                    .flatten()
+                    .any(|s| !s.is_empty())
+                {
+                    recorder.dropped(Category::CellStyles, location, Reason::PivotCellStyles)?;
+                }
+            }
             recorder.converted(Category::Pivots, 1);
         }
     }

@@ -80,23 +80,6 @@ impl<'a> Table<'a> {
             ..TableLayout::default()
         };
         if let Some(e) = ext {
-            if e.format_count != 0 {
-                return Err(unsupported("PivotTable differential formatting rules"));
-            }
-            if e.select_count != 0 {
-                return Err(unsupported("PivotTable selection rules"));
-            }
-            if [
-                e.page_field_style.as_ref(),
-                e.table_style.as_ref(),
-                e.vacate_style.as_ref(),
-            ]
-            .into_iter()
-            .flatten()
-            .any(|s| !s.is_empty())
-            {
-                return Err(unsupported("PivotTable uses named cell styles"));
-            }
             layout.tag = e.tag.as_deref();
             layout.enable_wizard = e.flags & (1 << 16) != 0;
             layout.enable_field_properties = e.flags & (1 << 18) != 0;
