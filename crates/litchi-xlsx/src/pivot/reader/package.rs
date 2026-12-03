@@ -141,6 +141,7 @@ pub(crate) fn read_pivot_tables_limited(
             table
                 .source_sheet
                 .clone_from(&cache.definition.source_worksheet);
+            table.source_name.clone_from(&cache.definition.source_name);
             table.source_workbook.clone_from(&cache.source_workbook);
             table.source_ref.clone_from(&cache.definition.source_ref);
             tables.push(table);

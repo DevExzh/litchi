@@ -56,6 +56,15 @@ pub(super) fn source(
                 .text(),
             );
         },
+        Some(ConsolidationSource::DefinedName {
+            name,
+            file: Some(file),
+        }) if file.is_external() => {
+            let (target, sheet_name) = super::external::source(file.encoded_path())?;
+            external_target = Some(target);
+            definition.source_worksheet = sheet_name.map(str::to_owned);
+            definition.source_name = Some(name.clone());
+        },
         Some(ConsolidationSource::DefinedName { name, file }) => {
             let index = file.as_ref().map(sheet).transpose()?;
             let scope = index.map_or(NameScope::Workbook, NameScope::Sheet);

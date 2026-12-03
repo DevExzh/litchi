@@ -5,20 +5,36 @@ use std::fmt::Write as _;
 use super::{Mapped, unsupported};
 
 pub(super) fn range_source(encoded: &str) -> Mapped<(String, &str)> {
+    let (target, sheet) = source(encoded)?;
+    Ok((
+        target,
+        sheet.ok_or_else(|| unsupported("external PivotCache range has no worksheet name"))?,
+    ))
+}
+
+pub(super) fn source(encoded: &str) -> Mapped<(String, Option<&str>)> {
     let bad = || unsupported("invalid external PivotCache workbook or sheet path");
-    let path = encoded.strip_prefix('\u{1}').ok_or_else(bad)?;
-    let (book, sheet) = path.rsplit_once(']').ok_or_else(bad)?;
-    let (prefix, filename) = book.rsplit_once('[').ok_or_else(bad)?;
-    if filename.is_empty()
-        || sheet.is_empty()
-        || sheet.encode_utf16().count() > 31
-        || sheet
-            .chars()
-            .any(|c| c.is_control() || "[]:*?/\\".contains(c))
-    {
-        return Err(bad());
-    }
-    let path = format!("{prefix}{filename}");
+    let encoded = encoded.strip_prefix('\u{1}').ok_or_else(bad)?;
+    let (path, sheet) = if let Some((book, tail)) = encoded.rsplit_once(']') {
+        let (prefix, file) = book.rsplit_once('[').ok_or_else(bad)?;
+        if file.is_empty()
+            || tail.encode_utf16().count() > 31
+            || tail
+                .chars()
+                .any(|c| c.is_control() || "[]:*?/\\".contains(c))
+        {
+            return Err(bad());
+        }
+        (
+            format!("{prefix}{file}"),
+            (!tail.is_empty()).then_some(tail),
+        )
+    } else {
+        if encoded.is_empty() || encoded.contains('[') {
+            return Err(bad());
+        }
+        (encoded.to_owned(), None)
+    };
     let mut root = String::new();
     let mut rest = path.as_str();
     let mut protocol = false;
@@ -39,7 +55,7 @@ pub(super) fn range_source(encoded: &str) -> Mapped<(String, &str)> {
         let mut chars = url.chars();
         let count = chars.next().ok_or_else(bad)? as usize;
         // The length includes the brackets and sheet name of the transfer path.
-        if count != chars.as_str().encode_utf16().count() + 2 + sheet.encode_utf16().count() {
+        if count != encoded.chars().skip(2).map(char::len_utf16).sum::<usize>() {
             return Err(bad());
         }
         rest = chars.as_str();
@@ -109,5 +125,10 @@ mod tests {
             "https://host/p/Book.xls?key=1"
         );
         assert!(range_source("\u{1}\u{8}[Book.xls]Data").is_err());
+        assert_eq!(
+            source("\u{1}[List.xls]").unwrap(),
+            ("List.xls".into(), None)
+        );
+        assert_eq!(source("\u{1}List.xls").unwrap(), ("List.xls".into(), None));
     }
 }
