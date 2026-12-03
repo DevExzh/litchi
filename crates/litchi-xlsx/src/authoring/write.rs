@@ -97,6 +97,14 @@ pub fn write_to_with_pivots<W: Write>(
     mut pivots: super::PivotParts,
     output: &mut W,
 ) -> std::io::Result<()> {
+    let audit_limits =
+        crate::writer::authored_xml_limits(options.max_xml_attributes).map_err(|error| {
+            std::io::Error::other(crate::Error::InvalidLimit {
+                kind: crate::error::LimitKind::XmlAttributes,
+                value: u64::try_from(error.requested()).unwrap_or(u64::MAX),
+                maximum: u64::try_from(error.ceiling()).unwrap_or(u64::MAX),
+            })
+        })?;
     let mut recorder = Recorder;
     let mut parts = Vec::new();
     let mut strings = SharedStrings::default();
@@ -247,14 +255,6 @@ pub fn write_to_with_pivots<W: Write>(
             external: false,
         },
     ];
-    let audit_limits =
-        crate::writer::authored_xml_limits(options.max_xml_attributes).map_err(|error| {
-            std::io::Error::other(litchi_opc::OpcError::InvalidLimit {
-                kind: litchi_opc::SourceLimitKind::XmlAttributeBytes,
-                value: u64::try_from(error.requested()).unwrap_or(u64::MAX),
-                maximum: u64::try_from(error.ceiling()).unwrap_or(u64::MAX),
-            })
-        })?;
     opc::build_to(output, parts, &package_rels, audit_limits).map_err(std::io::Error::other)
 }
 

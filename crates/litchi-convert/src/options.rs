@@ -94,7 +94,9 @@ impl Limits {
         self
     }
 
-    /// Sets [`Self::max_xml_attributes`].
+    /// Sets the aggregate attribute budget per generated OOXML part. XLSX
+    /// accepts at most 1,000,000 attributes per part, its default here.
+    /// Requesting a higher XLSX budget returns an invalid-limit write error.
     #[must_use]
     pub const fn max_xml_attributes(mut self, attributes: usize) -> Self {
         self.max_xml_attributes = attributes;
