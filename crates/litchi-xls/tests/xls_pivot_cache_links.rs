@@ -249,11 +249,12 @@ fn renaming_a_view_preserves_the_omitted_view_in_its_original_slot() {
         edit.update_by_index(0, 0, |view| view.view.name = "Renamed".into())
             .unwrap();
         let mut saved = Vec::new();
-        edit.commit()
-            .unwrap()
-            .package()
-            .write_to(&mut saved)
-            .unwrap();
+        let commit = edit.commit().unwrap();
+        commit.package().write_to(&mut saved).unwrap();
+        let replay = package.apply_pivot_views(commit.patch()).unwrap();
+        let mut replayed = Vec::new();
+        replay.package().write_to(&mut replayed).unwrap();
+        assert_eq!(replayed, saved);
 
         let reopened = litchi_xls::Package::from_bytes(&saved).unwrap();
         let sheet = reopened.reader_ref().unwrap().xls_worksheet(0).unwrap();
@@ -278,7 +279,12 @@ fn renaming_a_view_preserves_the_omitted_view_in_its_original_slot() {
         }
         assert_eq!(omitted(&after, damaged), omitted(&before, damaged));
         let untouched = |record: &&(u16, Vec<u8>)| !matches!(record.0, SXVIEW | 0x0802);
-        assert!(before.iter().filter(untouched).eq(after.iter().filter(untouched)));
+        assert!(
+            before
+                .iter()
+                .filter(untouched)
+                .eq(after.iter().filter(untouched))
+        );
 
         assert_eq!(cache_streams(&bytes, 2), cache_streams(&saved, 2));
     }
@@ -347,7 +353,9 @@ fn a_broken_physical_cache_frame_is_isolated_to_its_dependent_view() {
 #[test]
 fn a_complete_cache_can_end_at_its_stream_boundary() {
     let source = generated_bytes(&[2]);
-    let bytes = change_stream(&source, &["_SX_DB_CUR", "0001"], |s| s.truncate(s.len() - 4));
+    let bytes = change_stream(&source, &["_SX_DB_CUR", "0001"], |s| {
+        s.truncate(s.len() - 4)
+    });
     let package = litchi_xls::Package::from_bytes(&bytes).unwrap();
     let reader = package.reader_ref().unwrap();
     assert_eq!(reader.xls_worksheet(0).unwrap().pivot_tables().len(), 2);
