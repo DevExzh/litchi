@@ -89,7 +89,7 @@ impl Extent {
 
 /// Build a table from its paragraphs, or `None` when they form no row.
 ///
-/// `depth` is the table's depth; paragraphs nested deeper are skipped. The
+/// `depth` is the table's depth; nested content belongs to the enclosing cell. The
 /// table's CP range covers every one of its paragraphs.
 pub(super) fn table_from_paragraphs(paragraphs: Vec<Paragraph>, depth: u32) -> Option<Table> {
     let extent = paragraphs.iter().fold(Extent::Empty, |extent, paragraph| {
@@ -109,7 +109,7 @@ pub(super) fn table_from_paragraphs(paragraphs: Vec<Paragraph>, depth: u32) -> O
 }
 
 /// Split one table's paragraphs into rows at its row-end marks, while
-/// skipping the paragraphs of nested tables and retaining the source TAP
+/// retaining nested content in its enclosing cell and the source TAP
 /// metadata used by snapshot edits.
 ///
 /// A row's CP range covers every paragraph from its first one, nested ones
@@ -124,7 +124,7 @@ pub(super) fn rows_from_table_paragraphs(paragraphs: Vec<Paragraph>, depth: u32)
         let paragraph_depth = props.table_depth();
         row_extent = row_extent.add(para.cp_range());
 
-        if paragraph_depth > depth {
+        if paragraph_depth > depth && props.is_table_row_end {
             continue;
         }
 
@@ -139,6 +139,7 @@ pub(super) fn rows_from_table_paragraphs(paragraphs: Vec<Paragraph>, depth: u32)
                 std::mem::take(&mut current_row_paras),
                 row_properties.as_ref(),
                 range.map(CpRange::start),
+                depth,
             );
             let mut row = Row::with_metadata(cells, row_properties, revision, preserved);
             row.set_cp_range(range);
@@ -152,7 +153,10 @@ pub(super) fn rows_from_table_paragraphs(paragraphs: Vec<Paragraph>, depth: u32)
 
     // Preserve an incomplete final row instead of silently dropping its
     // paragraphs; malformed snapshots remain inspectable and editable.
-    if let Some(last) = current_row_paras.last() {
+    if let Some(last) = current_row_paras
+        .iter()
+        .rfind(|p| p.properties().table_depth() <= depth)
+    {
         let row_properties = last.properties().table_properties.clone();
         let revision = last.table_formatting_revision().cloned();
         let preserved = last.properties().table_properties_preserved_for_revision;
@@ -161,6 +165,7 @@ pub(super) fn rows_from_table_paragraphs(paragraphs: Vec<Paragraph>, depth: u32)
             current_row_paras,
             row_properties.as_ref(),
             range.map(CpRange::start),
+            depth,
         );
         let mut row = Row::with_metadata(cells, row_properties, revision, preserved);
         row.set_cp_range(range);
@@ -186,6 +191,7 @@ fn cells_from_row_paragraphs(
     row_paras: Vec<Paragraph>,
     table_properties: Option<&TableProperties>,
     row_start: Option<u32>,
+    depth: u32,
 ) -> Vec<Cell> {
     let mut cells = Vec::new();
     let mut cell_paragraphs = Vec::new();
@@ -206,7 +212,7 @@ fn cells_from_row_paragraphs(
             .and_then(|(start, end)| CpRange::new(start, end));
         // Once a range is unknown, every later cell's start is unknown too.
         cell_start = cell_start.and(end);
-        let mut cell = Cell::with_properties(cell_paragraphs, properties);
+        let mut cell = Cell::with_properties(cell_paragraphs, properties, depth);
         cell.set_cp_range(range);
         cells.push(cell);
     };
@@ -215,7 +221,7 @@ fn cells_from_row_paragraphs(
         if props.is_table_row_end {
             continue;
         }
-        let ends_cell = props.is_table_cell_end;
+        let ends_cell = props.is_table_cell_end && props.table_depth() == depth;
         cell_paragraphs.push(para);
         if ends_cell {
             finish(std::mem::take(&mut cell_paragraphs), &mut cells);
