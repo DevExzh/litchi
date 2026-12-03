@@ -228,7 +228,19 @@ fn an_invalid_cache_link_leaves_independent_views_and_caches_available() {
 #[test]
 fn renaming_a_view_preserves_the_omitted_view_in_its_original_slot() {
     for damaged in [1, 2] {
-        let mut bytes = generated_bytes(&[2]);
+        let mut bytes = change_stream(&generated_bytes(&[2]), &["Workbook"], |stream| {
+            // Inactive automatic-sort ordinals may retain arbitrary values in
+            // the source. Re-encoding this untouched SXVDEx would erase them.
+            let mut offset = 0;
+            while offset < stream.len() {
+                let kind = u16::from_le_bytes(stream[offset..offset + 2].try_into().unwrap());
+                let length = u16::from_le_bytes(stream[offset + 2..offset + 4].try_into().unwrap());
+                if kind == 0x100 {
+                    stream[offset + 8..offset + 10].copy_from_slice(&123u16.to_le_bytes());
+                }
+                offset += 4 + usize::from(length);
+            }
+        });
         let start = cache_header_offset(&bytes, damaged);
         bytes[start + 8..start + 10].copy_from_slice(&3u16.to_le_bytes());
         let package = litchi_xls::Package::from_bytes(&bytes).unwrap();
@@ -265,17 +277,20 @@ fn renaming_a_view_preserves_the_omitted_view_in_its_original_slot() {
             &records[start..=start + count]
         }
         assert_eq!(omitted(&after, damaged), omitted(&before, damaged));
+        let untouched = |record: &&(u16, Vec<u8>)| !matches!(record.0, SXVIEW | 0x0802);
+        assert!(before.iter().filter(untouched).eq(after.iter().filter(untouched)));
+
         assert_eq!(cache_streams(&bytes, 2), cache_streams(&saved, 2));
     }
 }
 
-fn change_first_cache(bytes: &[u8], change: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
+fn change_stream(bytes: &[u8], target: &[&str], change: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
     let mut ole = litchi_cfb::OleFile::open(Cursor::new(bytes), Default::default()).unwrap();
     let mut writer = litchi_cfb::OleWriter::new();
     for path in ole.list_streams() {
         let parts: Vec<_> = path.iter().map(String::as_str).collect();
         let mut stream = ole.open_stream(&parts).unwrap();
-        if parts == ["_SX_DB_CUR", "0001"] {
+        if parts == target {
             change(&mut stream);
         }
         writer.create_stream(&parts, &stream).unwrap();
@@ -304,7 +319,7 @@ fn a_broken_physical_cache_frame_is_isolated_to_its_dependent_view() {
         },
     ];
     for corrupt in corruptions {
-        let bytes = change_first_cache(&source, corrupt);
+        let bytes = change_stream(&source, &["_SX_DB_CUR", "0001"], corrupt);
         let package = litchi_xls::Package::from_bytes(&bytes).unwrap();
         let reader = package.reader_ref().unwrap();
         let sheet = reader.xls_worksheet(0).unwrap();
@@ -332,7 +347,7 @@ fn a_broken_physical_cache_frame_is_isolated_to_its_dependent_view() {
 #[test]
 fn a_complete_cache_can_end_at_its_stream_boundary() {
     let source = generated_bytes(&[2]);
-    let bytes = change_first_cache(&source, |s| s.truncate(s.len() - 4));
+    let bytes = change_stream(&source, &["_SX_DB_CUR", "0001"], |s| s.truncate(s.len() - 4));
     let package = litchi_xls::Package::from_bytes(&bytes).unwrap();
     let reader = package.reader_ref().unwrap();
     assert_eq!(reader.xls_worksheet(0).unwrap().pivot_tables().len(), 2);

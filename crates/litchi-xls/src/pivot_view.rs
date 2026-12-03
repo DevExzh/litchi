@@ -5,7 +5,7 @@
 //! publishes a new package with an exact whole-package [`Patch`] and
 //! [`Diagnostics`]; [`crate::Package::apply_pivot_views`] replays the patch.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::Cursor;
 
 use litchi_cfb::{OleFile, OleWriter};
@@ -767,9 +767,22 @@ fn rewrite_worksheet(
     let mut output = Vec::with_capacity(input.len());
     let mut source_index = 0;
     let mut replacing = false;
+    let mut patches = HashMap::new();
     let mut layout = false;
     for (start, end, kind, body_start, body_end) in record_ranges(input)? {
         let body = &input[body_start..body_end];
+        if kind == SXVIEW_TYPE || kind == EOF {
+            if patches
+                .values()
+                .any(|records: &VecDeque<_>| !records.is_empty())
+            {
+                return Err(invalid(
+                    SXVIEW_TYPE,
+                    "worksheet view does not contain all edited records",
+                ));
+            }
+            patches.clear();
+        }
         if kind == SXVIEW_TYPE {
             replacing = false;
             // Omitted views have no entry in the editor. Copy their entire record
@@ -784,7 +797,13 @@ fn rewrite_worksheet(
                     }
                     replacing = table != old;
                     if replacing {
-                        output.extend(serialize_table(table)?);
+                        let encoded = serialize_table(table)?;
+                        if let Some(changes) = record_edits(old, &encoded)? {
+                            patches = changes;
+                            replacing = false;
+                        } else {
+                            output.extend(encoded);
+                        }
                     }
                 }
                 source_index += 1;
@@ -800,6 +819,12 @@ fn rewrite_worksheet(
                 output.extend(serialize_table(table)?);
             }
         }
+        if view_record
+            && let Some(Some(bytes)) = patches.get_mut(&kind).and_then(VecDeque::pop_front)
+        {
+            output.extend(bytes);
+            continue;
+        }
         if !(replacing && (layout || view_record)) {
             output.extend_from_slice(&input[start..end]);
         }
@@ -811,6 +836,41 @@ fn rewrite_worksheet(
         ));
     }
     Ok(output)
+}
+
+type RecordEdits = HashMap<u16, VecDeque<Option<Vec<u8>>>>;
+
+// For edits that retain the record layout, patch only the changed records.
+// The source may use a different string encoding or SXLI continuation split
+// from the writer. Untouched physical records stay in their original positions.
+fn record_edits(old: &PivotTable, edited: &[u8]) -> Result<Option<RecordEdits>> {
+    let Ok(original) = serialize_table(old) else {
+        return Ok(None);
+    };
+    let before = record_ranges(&original)?;
+    let after = record_ranges(edited)?;
+    if before.len() != after.len() {
+        return Ok(None);
+    }
+    let mut patches = RecordEdits::new();
+    for (&(start, end, kind, _, _), &(new_start, new_end, new_kind, _, _)) in
+        before.iter().zip(&after)
+    {
+        if kind != new_kind {
+            return Ok(None);
+        }
+        let replacement = &edited[new_start..new_end];
+        let changed = &original[start..end] != replacement;
+        if changed && matches!(kind, SXLI_TYPE | 0x003c | SXADDL_TYPE) {
+            return Ok(None);
+        }
+        patches
+            .entry(kind)
+            .or_default()
+            .push_back(changed.then(|| replacement.to_vec()));
+    }
+    patches.retain(|_, entries| entries.iter().any(Option::is_some));
+    Ok(Some(patches))
 }
 
 fn serialize_table(table: &PivotTable) -> Result<Vec<u8>> {
