@@ -1,8 +1,9 @@
 //! List labels in a binary Word table and the surrounding paragraphs.
 #![cfg(all(feature = "doc", feature = "markdown"))]
 
+use litchi_doc::parts::numbering::{ListLabel, ListLabelError};
 use litchi_doc::writer::{ListFormatOverride, ListLevel, ListStructure, NumberFormat};
-use litchi_doc::{Builder, CharacterFormatting, Element, ParagraphFormatting};
+use litchi_doc::{Builder, CharacterFormatting, Element, Package, ParagraphFormatting};
 use litchi_markdown::{MarkdownOptions, TableStyle, ToMarkdown};
 
 fn runs(text: &str) -> Vec<(String, CharacterFormatting)> {
@@ -135,32 +136,142 @@ fn markdown_shows_cell_labels_in_pipe_and_html_tables() {
     );
 }
 
-#[test]
-fn an_unresolved_cell_label_reports_the_same_error_as_a_body_label() {
+fn one_list_item(in_cell: bool, formatting: ParagraphFormatting, level: ListLevel) -> Package {
     let mut builder = Builder::new();
-    let table = builder.add_table(1, 1).unwrap();
-    builder
-        .set_table_cell_paragraph_runs(table, 0, 0, runs("Missing list"), list(7))
-        .unwrap();
-    let pkg = builder.build().unwrap();
-    let elements = pkg.document().elements_with_list_labels().unwrap();
-    let Element::Table(table) = &elements[0].element else {
-        panic!("expected table")
-    };
-    let cell = table.cell(0, 0).unwrap().unwrap();
-    assert!(matches!(
-        cell.paragraphs().unwrap()[0].list_label(),
-        Some(Err(
-            litchi_doc::parts::numbering::ListLabelError::MissingDefinition {
-                list_format_override: 7
-            }
-        ))
-    ));
+    let mut definition = ListStructure::new(1);
+    definition.add_level(level);
+    builder.add_list(definition);
+    builder.add_list_override(ListFormatOverride::new(1, 1));
+    if in_cell {
+        let table = builder.add_table(1, 1).unwrap();
+        builder
+            .set_table_cell_paragraph_runs(table, 0, 0, runs("Item"), formatting)
+            .unwrap();
+    } else {
+        builder
+            .add_paragraph_runs(runs("Item"), formatting)
+            .unwrap();
+    }
+    builder.build().unwrap()
+}
+
+fn projected_label(pkg: &Package) -> Result<ListLabel, ListLabelError> {
+    let item = pkg
+        .document()
+        .elements_with_list_labels()
+        .unwrap()
+        .remove(0);
+    match item.element {
+        Element::Paragraph(_) => item.label.unwrap(),
+        Element::Table(table) => {
+            let cell = table.cell(0, 0).unwrap().unwrap();
+            cell.paragraphs().unwrap()[0].list_label().unwrap().clone()
+        },
+    }
+}
+
+fn assert_refused(pkg: &Package, expected: ListLabelError) {
+    assert_eq!(projected_label(pkg), Err(expected.clone()));
     let err = litchi_ops::open_bytes(pkg.to_bytes().unwrap())
         .unwrap()
         .to_markdown()
         .unwrap_err();
     assert_eq!(err.code(), litchi_ops::Code::UnsupportedElement);
+    assert!(err.to_string().contains(&expected.to_string()), "{err}");
+}
+
+#[test]
+fn missing_list_levels_and_overrides_refuse_body_and_cell_markdown() {
+    for in_cell in [false, true] {
+        let decimal = ListLevel::new(1, NumberFormat::Arabic);
+        let mut missing_level = list(1);
+        missing_level.ilvl = Some(1);
+        assert_refused(
+            &one_list_item(in_cell, missing_level, decimal.clone()),
+            ListLabelError::MissingLevel { level: 1 },
+        );
+        assert_refused(
+            &one_list_item(in_cell, list(2), decimal),
+            ListLabelError::MissingDefinition {
+                list_format_override: 2,
+            },
+        );
+    }
+}
+
+/// Set the first LVLF.rgbxchNums entry to position one in the level text.
+fn with_first_placeholder(pkg: Package) -> Package {
+    use litchi_cfb::{SameLengthStreamSplice, SharedOleFile};
+    use std::sync::Arc;
+
+    let doc = pkg.document();
+    let fib = doc.fib();
+    let table = if fib.which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    };
+    let (start, header_size) = fib.get_table_pointer(73).unwrap();
+    let splice = SameLengthStreamSplice::new(
+        vec![table.to_owned()],
+        u64::from(start) + u64::from(header_size) + 6,
+        Arc::from([0]),
+        Arc::from([1]),
+    );
+    let source = Arc::new(litchi_core::OwnedSource::new(pkg.to_bytes().unwrap()));
+    let ole = SharedOleFile::open(source, Default::default()).unwrap();
+    let plan = ole
+        .plan_same_length_stream_splices(vec![splice], Default::default())
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    Package::from_bytes(&bytes).unwrap()
+}
+
+#[test]
+fn placeholder_past_empty_text_discards_list_tables_for_body_and_cells() {
+    use litchi_doc::{AuxiliaryTableDefect, Defect};
+
+    for in_cell in [false, true] {
+        let mut level = ListLevel::new(1, NumberFormat::Arabic);
+        level.number_text.clear();
+        let pkg = with_first_placeholder(one_list_item(in_cell, list(1), level));
+        let doc = pkg.document();
+        assert!(doc.list_tables().is_none());
+        assert!(
+            doc.tolerance_report()
+                .defects()
+                .iter()
+                .any(|d| d.defect == Defect::AuxiliaryTable(AuxiliaryTableDefect::ListTables))
+        );
+        assert_refused(&pkg, ListLabelError::NoListTables);
+    }
+}
+
+#[test]
+fn a_bullet_with_an_in_bounds_placeholder_is_repaired_in_body_and_cells() {
+    use litchi_doc::{Defect, ListTableDefect};
+
+    for in_cell in [false, true] {
+        let level = ListLevel::new(1, NumberFormat::Bullet);
+        let pkg = with_first_placeholder(one_list_item(in_cell, list(1), level));
+        assert!(
+            pkg.document()
+                .tolerance_report()
+                .defects()
+                .iter()
+                .any(|d| d.defect == Defect::ListTable(ListTableDefect::BulletText))
+        );
+        assert_eq!(projected_label(&pkg).unwrap().text(), "•");
+        let md = litchi_ops::open_bytes(pkg.to_bytes().unwrap())
+            .unwrap()
+            .to_markdown()
+            .unwrap();
+        assert!(
+            md.contains(if in_cell { "| • Item |" } else { "- Item" }),
+            "{md}"
+        );
+    }
 }
 
 #[test]
