@@ -2296,12 +2296,15 @@ fn limit_options_raise_the_xls_and_xlsx_bounds() {
         run.stderr
     );
 
-    // A path-opened workbook past an external-link bound is refused before
-    // an edit or a conversion runs, and the error names the option.
+    // A path-opened workbook past an external-link bound is refused at
+    // open, so a read fails as an edit or a conversion does, and the error
+    // names the option.
     let linked = dir.path().join("linked.xls");
     std::fs::copy(fixture("govdocs1/xls/728515.xls"), &linked).expect("copy fixture");
     let converted = dir.path().join("linked.xlsx");
     for args in [
+        vec!["get", arg(&linked), "/"],
+        vec!["view", arg(&linked), "text"],
         vec!["set", arg(&linked), "/sheet[1]/A1", "--prop", "value=x"],
         vec!["convert", arg(&linked), arg(&converted)],
     ] {

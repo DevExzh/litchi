@@ -4495,6 +4495,32 @@ fn cached_rows_frames(rows: u16, columns: u16) -> Vec<u8> {
     frames
 }
 
+/// A `SupBook` ([MS-XLS] 2.4.271) frame of a DDE link: no sheets, and a
+/// virtual path naming the server and topic.
+fn dde_supbook_frame() -> Vec<u8> {
+    let mut payload = 0_u16.to_le_bytes().to_vec();
+    counted_latin1(&mut payload, "Server\u{3}Topic");
+    frame_bytes(0x01AE, &payload)
+}
+
+/// An `ExternName` ([MS-XLS] 2.4.105) frame of a DDE item whose cached value
+/// matrix declares `columns` by `rows` values and carries the first
+/// `present` of them, all blank.
+fn dde_name_frame(columns: u8, rows: u16, present: usize) -> Vec<u8> {
+    let mut payload = vec![0; 6];
+    payload.extend_from_slice(&[4, 0]);
+    payload.extend_from_slice(b"Item");
+    payload.push(columns - 1);
+    payload.extend_from_slice(&(rows - 1).to_le_bytes());
+    payload.extend(std::iter::repeat_n(0, present * 9));
+    frame_bytes(0x0023, &payload)
+}
+
+/// A `Continue` frame of `values` blank DDE matrix values.
+fn dde_continue_frame(values: usize) -> Vec<u8> {
+    frame_bytes(0x003C, &vec![0; values * 9])
+}
+
 /// A two-sheet workbook whose globals carry `external_links` before EOF.
 fn workbook_with_external_links(external_links: &[u8]) -> Vec<u8> {
     let stream = workbook_stream(two_sheet_package(), "Workbook");
@@ -4601,6 +4627,30 @@ fn source_backed_open_enforces_the_external_link_limits_of_an_eager_open() {
             Limits::new(),
             2 * name_bytes as u64,
         ),
+        // A 2 by 2 matrix holds four values.
+        (
+            Kind::DdeOleValues,
+            [dde_supbook_frame(), dde_name_frame(2, 2, 4)].concat(),
+            Limits::new().with_max_dde_ole_values(3).unwrap(),
+            Limits::new(),
+            4,
+        ),
+        // The name's own payload fits; the Continue carrying the rest of its
+        // matrix does not.
+        (
+            Kind::ExternalNameBytes,
+            [
+                dde_supbook_frame(),
+                dde_name_frame(2, 2, 1),
+                dde_continue_frame(3),
+            ]
+            .concat(),
+            Limits::new()
+                .with_max_external_name_bytes(dde_name_frame(2, 2, 1).len() - 4)
+                .unwrap(),
+            Limits::new(),
+            (dde_name_frame(2, 2, 1).len() - 4 + 27) as u64,
+        ),
     ];
     for (kind, frames, refusing, admitting, observed) in cases {
         let bytes = workbook_with_external_links(&frames);
@@ -4637,4 +4687,41 @@ fn source_backed_open_reaches_the_bound_of_a_cache_it_does_not_keep() {
         .with_max_cached_cells(257 * 256)
         .unwrap();
     assert_eq!(open_both_ways(&bytes, raised), (None, None));
+}
+
+#[test]
+fn a_malformed_external_link_record_ends_the_source_backed_scan_quietly() {
+    // A CRN without its XCT is malformed; the SupBook after it would exceed
+    // the default sheet bound. The eager open reports the malformed record.
+    // The source-backed open does not build the external links, so it opens
+    // without reaching the bound, and loading the eager workbook later
+    // reports the same malformed record.
+    let sheets = (0..257)
+        .map(|index| format!("S{index}"))
+        .collect::<Vec<_>>();
+    let mut crn = vec![0, 0, 0, 0];
+    crn.extend_from_slice(&[0; 9]);
+    let frames = [
+        external_supbook_frame(&["S".to_owned()]),
+        frame_bytes(0x005A, &crn),
+        external_supbook_frame(&sheets),
+    ]
+    .concat();
+    let bytes = workbook_with_external_links(&frames);
+    let malformed = |error: &litchi_xls::Error| {
+        matches!(
+            error,
+            litchi_xls::Error::InvalidRecord {
+                record_type: 0x005A,
+                ..
+            }
+        )
+    };
+    let eager = Reader::new(Cursor::new(bytes.clone())).err().unwrap();
+    assert!(malformed(&eager), "{eager:?}");
+    let workbook = SourceBackedWorkbook::from_read_at(Arc::new(OwnedSource::new(bytes))).unwrap();
+    match workbook.materialize_eager().err().unwrap() {
+        SourceBackedError::Parse(error) => assert!(malformed(&error), "{error:?}"),
+        other => panic!("{other:?}"),
+    }
 }

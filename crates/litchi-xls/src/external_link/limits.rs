@@ -83,12 +83,16 @@ impl fmt::Display for ExternalLinkLimitKind {
 ///
 /// Both opens apply the bounds while they open the workbook: an eager open
 /// as it reads the records, and a source-backed (path) open as it scans the
-/// workbook globals, counting the cached values without keeping them. The
-/// same workbook is therefore refused, with the same [`Error::Limit`], on
-/// both routes. The edits, conversions and validation of an opened workbook
-/// keep the bounds it was opened with. Records an edit authors (the sheet
-/// names of a linked workbook, a DDE or OLE value matrix) stay within the
-/// default bounds whatever these are.
+/// workbook globals, counting the cached values without keeping them. A
+/// well-formed workbook is therefore refused, with the same
+/// [`Error::Limit`], on both routes. On a workbook with a malformed
+/// external-link record the first error can differ: the eager open reports
+/// that record, while the path open stops checking at it and the error
+/// surfaces when a read first loads the eager workbook. The edits,
+/// conversions and validation of an opened workbook keep the bounds it was
+/// opened with. Records an edit authors (the sheet names of a linked
+/// workbook, a DDE or OLE value matrix) stay within the default bounds
+/// whatever these are.
 ///
 /// ```
 /// use litchi_xls::{ExternalLinkLimits, OpenOptions};

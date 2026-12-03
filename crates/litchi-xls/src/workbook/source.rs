@@ -2925,14 +2925,17 @@ impl<'a> GlobalsBuffer<'a> {
 
 /// Refuse a workbook whose external-link records (`SupBook`, `ExternName`,
 /// `XCT`, `CRN`, [MS-XLS] 2.4.271, 2.4.105, 2.4.352, 2.4.65) exceed
-/// `limits`, exactly as an eager open of the same bytes does.
+/// `limits`, as an eager open of the same bytes does when the records are
+/// well formed.
 ///
 /// The scan runs the eager reader's collector over the framed globals but
 /// keeps no cached cell row, so it counts the cached values without
 /// retaining them. A record the eager reader refuses as malformed ends the
 /// scan without an error: this owner does not build the external-link
 /// model, and a bound the eager reader would apply only after that record is
-/// never reached there either.
+/// never reached there either. On such input the first error differs from
+/// an eager open's: the eager open reports the malformed record, and here it
+/// surfaces only when a read first loads the eager workbook.
 fn check_external_link_limits(
     records: &[RecordRef<'_>],
     limits: crate::ExternalLinkLimits,
