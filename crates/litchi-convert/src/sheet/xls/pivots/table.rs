@@ -239,8 +239,11 @@ fn table_style(data: &[u8]) -> Mapped<Style> {
         && !["PivotStyleLight", "PivotStyleMedium", "PivotStyleDark"]
             .iter()
             .any(|prefix| {
-                name.strip_prefix(prefix)
-                    .is_some_and(|n| n.parse::<u8>().is_ok())
+                name.strip_prefix(prefix).is_some_and(|n| {
+                    !n.starts_with('0')
+                        && n.bytes().all(|b| b.is_ascii_digit())
+                        && matches!(n.parse::<u8>(), Ok(1..=28))
+                })
             })
     {
         return Err(unsupported("custom PivotTable style definition"));
@@ -451,4 +454,23 @@ fn data_field(src: &PivotDataItem) -> Mapped<DataField> {
         };
     }
     Ok(dest)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_names_with_a_builtin_style_prefix_are_reported() {
+        for (name, builtin) in [
+            ("PivotStyleLight28", true),
+            ("PivotStyleLight29", false),
+            ("PivotStyleDark01", false),
+        ] {
+            let mut payload = vec![0; 8];
+            payload.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            payload.extend(name.encode_utf16().flat_map(u16::to_le_bytes));
+            assert_eq!(table_style(&payload).is_ok(), builtin);
+        }
+    }
 }
