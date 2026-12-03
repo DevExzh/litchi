@@ -524,6 +524,9 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
         for tolerated in self.document.tolerance_report().defects() {
             let defect = match tolerated.defect {
                 litchi_doc::Defect::Word6(defect) => defect,
+                litchi_doc::Defect::Word2(
+                    litchi_doc::word6::Word2Defect::UnresolvedSequenceNumbering,
+                ) => Defect::Omitted(Omission::AutoNumbering),
                 // A Word for Windows 2.0 property the translation skipped
                 // approximates the run or paragraph that carried it.
                 litchi_doc::Defect::Word2(defect) => {

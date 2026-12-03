@@ -496,6 +496,11 @@ pub const SPRM_P_I_SNAP_BASE_LINE: u16 = 0x243B;
 /// sprmPAnld - Autonumber list data (operation 0x3E)
 pub const SPRM_P_ANLD: u16 = 0xC63E;
 
+/// The one-byte Word 2 sequence properties in the translated paragraph
+/// properties. Word 97 defines neither opcode.
+pub(crate) const SPRM_P_WORD2_SEQUENCE_FORMAT: u16 = 0x247A;
+pub(crate) const SPRM_P_WORD2_SEQUENCE_NUMBER: u16 = 0x247B;
+
 /// The Word 6.0/95 `sprmPNLvlAnm` of a paragraph, carried through the
 /// Word 97 form the Word 6.0/95 reader builds. Word 97 defines no SPRM with
 /// this opcode; the reader emits it for the paragraph's own number level.

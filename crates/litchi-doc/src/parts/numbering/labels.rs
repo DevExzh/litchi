@@ -207,7 +207,8 @@ impl fmt::Display for ListLabelError {
 impl std::error::Error for ListLabelError {}
 
 /// One top-level element of [`crate::Document::elements_with_list_labels`]
-/// with the list label Word displays in front of it.
+/// with the list label Word displays in front of it. The paragraphs of a table
+/// expose their own labels through [`Paragraph::list_label`].
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct LabeledElement {
@@ -318,6 +319,13 @@ type Counters = [Option<u32>; LEVELS];
 ///   that includes previous levels starts with the label of the level
 ///   above it. A level without a number shows its text alone, as a bullet
 ///   when the text is one symbol or the paragraph is bulleted.
+/// - WinWord 2 stores single-byte sequence properties. Direct levels 1
+///   through 9 number the outline and 10 numbers body paragraphs. With the
+///   default decimal format each shows its own number followed by a period.
+///   Level 12 pauses at the first level. Other formats, sequence glyphs and
+///   style-only numbering that do not establish a label, and unresolved
+///   Macintosh 4/5 sequence properties, leave the stored text visible and
+///   are reported as [`crate::word6::Word2Defect::UnresolvedSequenceNumbering`].
 /// - Every story (main text, footnotes, headers and footers, comments,
 ///   endnotes, text boxes, header text boxes) keeps its own counters.
 ///

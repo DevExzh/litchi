@@ -11,8 +11,9 @@
 use super::lower::Report;
 use super::{Defect, Omission};
 use crate::sprm_operations::{
-    SPRM_P_ANLD, SPRM_P_WORD6_NUMBER_LEVEL, SPRM_P_WORD6_STYLE_ANLD,
-    SPRM_P_WORD6_STYLE_NUMBER_LEVEL, SPRM_S_WORD6_OLST_TEXT,
+    SPRM_P_ANLD, SPRM_P_WORD2_SEQUENCE_FORMAT, SPRM_P_WORD2_SEQUENCE_NUMBER,
+    SPRM_P_WORD6_NUMBER_LEVEL, SPRM_P_WORD6_STYLE_ANLD, SPRM_P_WORD6_STYLE_NUMBER_LEVEL,
+    SPRM_S_WORD6_OLST_TEXT,
 };
 
 /// How a Word 6 opcode's operand is framed.
@@ -490,6 +491,9 @@ impl CharacterHints {
 
 /// The mapping the lowering applies to the values a SPRM refers to.
 pub(super) trait Targets {
+    /// Whether the intermediate group came from a WinWord 2 flat file.
+    fn is_word2(&self) -> bool;
+
     /// The Word 97 index of the style at Word 6 index `istd`.
     fn style(&self, istd: u16) -> u16;
     /// What the picture location Word 6 `fcPic` lowers to.
@@ -579,6 +583,30 @@ pub(super) fn lower_in(
         } else {
             sprm.operand.as_slice()
         };
+        if targets.is_word2() && matches!(lowering, Lowering::Anld | Lowering::NumberLevel) {
+            // GetWW2SprmSearcher gives both sequence properties one byte. An
+            // ANLD belongs to Word 6 and cannot supply formatting here.
+            match (lowering, context, operand) {
+                (Lowering::Anld, _, &[format]) => {
+                    put(&mut out, SPRM_P_WORD2_SEQUENCE_FORMAT, &[format]);
+                    if format != 0 {
+                        report.unresolved_sequence(location);
+                    }
+                },
+                (Lowering::NumberLevel, Context::Text, &[number]) => {
+                    put(&mut out, SPRM_P_WORD2_SEQUENCE_NUMBER, &[number]);
+                    match number {
+                        // A resolved label still has no Word 97 list definition.
+                        1..=10 => report.omit(Omission::AutoNumbering, location),
+                        0 | 12 => {},
+                        _ => report.unresolved_sequence(location),
+                    }
+                },
+                (Lowering::NumberLevel, Context::Style, &[0]) => {},
+                _ => report.unresolved_sequence(location),
+            }
+            continue;
+        }
         if matches!(
             lowering,
             Lowering::Anld | Lowering::NumberLevel | Lowering::OutlineNumbering

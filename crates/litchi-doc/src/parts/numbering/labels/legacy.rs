@@ -208,10 +208,17 @@ impl<'d> Legacy<'d> {
         paragraph: &Paragraph,
         properties: &ParagraphProperties,
     ) -> Result<Option<ListLabel>, ListLabelError> {
-        let own = properties.legacy_numbering.level;
+        let numbering = &properties.legacy_numbering;
+        let own = numbering.word2_sequence_number.or(numbering.level);
         if let Some(area) = self.area {
             match own {
-                Some(SKIPPED) => {},
+                Some(SKIPPED) => {
+                    if numbering.word2_sequence_number.is_some() {
+                        // WinWord 2 pauses at the first level. It does not
+                        // increment that level, but an outline below it restarts.
+                        self.rules[area.rule].counters[1..].fill(None);
+                    }
+                },
                 Some(level) if Kind::of(level) == Some(area.kind) => {},
                 Some(level) => self.stop(Kind::of(level)),
                 None => self.stop(None),
@@ -398,6 +405,24 @@ impl<'d> Legacy<'d> {
                 for upper in 0..=index {
                     rule.define(upper, Some(&outline.levels[upper]));
                 }
+            },
+            _ if let Some(sequence) = properties.legacy_numbering.word2_sequence_number => {
+                if sequence == 11
+                    || properties
+                        .legacy_numbering
+                        .word2_sequence_format
+                        .unwrap_or(0)
+                        != 0
+                {
+                    // The sequence position is known even when its glyph is not.
+                    rule.count(index);
+                    return Ok(None);
+                }
+                rule.formats[index].get_or_insert_with(|| LegacyAutoNumbering {
+                    hanging_indent: true,
+                    suffix: ".".to_owned(),
+                    ..LegacyAutoNumbering::default()
+                });
             },
             _ => rule.define(index, own),
         }

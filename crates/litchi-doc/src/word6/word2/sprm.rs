@@ -7,7 +7,7 @@
 //! The opcodes and operand sizes follow LibreOffice's Word 2 SPRM table.
 
 use super::super::lower::Report;
-use super::super::{Defect, Omission, Word2Defect};
+use super::super::{Defect, Word2Defect};
 
 /// How a Word 2.0 operand is framed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,8 +33,8 @@ enum Target {
     /// A one-byte operand widened to the two bytes of this Word 6 opcode,
     /// sign-extended when `signed`.
     Widen { opcode: u8, signed: bool },
-    /// Sequence numbering, which the document model does not carry.
-    Numbering,
+    /// `sprmPNfcSeqNumb`, a single byte in the Word 2 file.
+    SequenceFormat,
     /// A revision mark, which Word 2.0 keeps no author for.
     Revision,
     /// A property with no counterpart.
@@ -47,13 +47,14 @@ enum Target {
 /// Word 2.0 does not define it.
 const fn opcode(op: u8) -> Option<(Frame, Target)> {
     use Frame::{Fixed, Variable, Wide};
-    use Target::{LineSpacing, Numbering, Revision, Skip, Style, To, Unmapped, Widen};
+    use Target::{LineSpacing, Revision, SequenceFormat, Skip, Style, To, Unmapped, Widen};
     Some(match op {
         0 => (Fixed(0), Skip),
         2 => (Fixed(1), Style),
         3 => (Variable, To(3)),
         4..=11 | 14 | 24 | 25 | 29 | 37 | 44 | 51 => (Fixed(1), To(op)),
-        12 | 13 => (Fixed(1), Numbering),
+        12 => (Fixed(1), SequenceFormat),
+        13 => (Fixed(1), To(13)),
         15 | 23 => (Variable, To(op)),
         16..=19 | 21 | 22 | 26..=28 | 30..=36 | 38..=43 | 45..=49 => (Fixed(2), To(op)),
         20 => (Fixed(2), LineSpacing),
@@ -184,7 +185,9 @@ pub(super) fn translate(
                 out.push(opcode);
                 out.extend_from_slice(&value.to_le_bytes());
             },
-            Target::Numbering => report.omit(Omission::AutoNumbering, location),
+            // The intermediate Word 6 group frames opcode 12 with a length.
+            // Keep the Word 2 format byte for the version-specific lowering.
+            Target::SequenceFormat => out.extend_from_slice(&[12, 1, operand[0]]),
             Target::Revision => report.record_word2_first(Word2Defect::RevisionMark, location),
             Target::Unmapped => {
                 if opcode(op).is_some() {
@@ -281,7 +284,10 @@ pub(super) fn character(chpx: &[u8], location: u32, report: &mut Report, out: &m
             report.record_word2_once(Word2Defect::UnmappedSprm, opcode);
         }
     }
-    if chp[8] & 0xC0 != 0 {
+    if chp[8] & 0x80 != 0 {
+        report.unresolved_sequence(location);
+    }
+    if chp[8] & 0x40 != 0 {
         report.record_word2_first(Word2Defect::CharacterFlag, location);
     }
     if chp[1] & 0x02 != 0 && stored == CHP_LEN {

@@ -470,7 +470,7 @@ enum Target {
     Tabs,
     /// `sprmTDefTable10`, with its boundaries converted.
     TableDefinition,
-    /// Sequence numbering, which the document model does not carry.
+    /// A sequence property whose Macintosh label cannot be established.
     Numbering,
     /// A property with no counterpart.
     Unmapped,
@@ -588,7 +588,7 @@ pub(super) fn translate(
             Target::LineSpacing => out.extend_from_slice(&[20, operand[1], operand[0], 0, 0]),
             Target::Tabs => tabs(operand, location, report, out),
             Target::TableDefinition => table_definition(operand, location, report, out),
-            Target::Numbering => report.omit(Omission::AutoNumbering, location),
+            Target::Numbering => report.unresolved_sequence(location),
             Target::Unmapped => report.record_word2_once(Word2Defect::UnmappedSprm, op),
             Target::Unverified => report.record_word2_once(Word2Defect::UnverifiedProperty, op),
             Target::Skip => {},

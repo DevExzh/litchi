@@ -179,6 +179,14 @@ impl Report {
         }
     }
 
+    /// Preserve the omission inventory and identify the flat file's sequence property.
+    pub(super) fn unresolved_sequence(&mut self, location: u32) {
+        if !self.omissions.contains(&Omission::AutoNumbering) {
+            self.omissions.push(Omission::AutoNumbering);
+        }
+        self.record_word2_first(super::Word2Defect::UnresolvedSequenceNumbering, location);
+    }
+
     /// Record one omitted instance of a feature at `location`.
     pub(super) fn omit_instance(&mut self, omission: Omission, location: u32) {
         if !self.omissions.contains(&omission) {
@@ -424,6 +432,7 @@ impl Default for NumberingText {
 
 /// The lowering's mapping of style indexes and pictures.
 struct Mapping<'a> {
+    word2: bool,
     numbering_text: &'a NumberingText,
     source: &'a [u8],
     styles: &'a Stylesheet,
@@ -447,6 +456,10 @@ fn lowered_data<'d>(
 }
 
 impl Targets for Mapping<'_> {
+    fn is_word2(&self) -> bool {
+        self.word2
+    }
+
     fn style(&self, istd: u16) -> u16 {
         self.styles.slot(istd)
     }
@@ -610,6 +623,7 @@ impl<'s> Lowering<'s> {
     fn mapping(&mut self) -> (Mapping<'_>, &mut Report, &mut Decoder) {
         (
             Mapping {
+                word2: self.fib.version == Version::Word2,
                 numbering_text: &self.numbering_text,
                 source: self.source,
                 styles: &self.styles,

@@ -395,6 +395,10 @@ impl Default for LegacyAutoNumbering {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct LegacyNumbering {
+    /// Effective WinWord 2 `sprmPNfcSeqNumb` format byte, including style formatting.
+    pub word2_sequence_format: Option<u8>,
+    /// WinWord 2 `sprmPNoSeqNumb` on the paragraph.
+    pub word2_sequence_number: Option<u8>,
     /// The paragraph's own `sprmPNLvlAnm`.
     pub level: Option<u8>,
     /// The `sprmPNLvlAnm` of the paragraph style.
