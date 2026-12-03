@@ -927,6 +927,7 @@ pub(crate) fn parse_sxli(
         lines.push(PivotLayoutLine {
             repeated_item_count: u16::from_le_bytes([line[0], line[1]]),
             item_type: u16::from_le_bytes([line[2], line[3]]),
+            displayed_item_count: u16::from_le_bytes([line[4], line[5]]),
             custom_name_flags: u16::from_le_bytes([line[6], line[7]]),
             item_indices: indices,
         });

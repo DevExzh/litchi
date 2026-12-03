@@ -745,6 +745,16 @@ impl PivotSourceType {
     }
 }
 
+/// Source of a workbook PivotCache, from the SXVS and optional DREF following
+/// its SXStreamID in the globals substream ([MS-XLS] 2.1.7.20.3).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PivotCacheSource {
+    /// The source kind declared by SXVS.
+    pub source_type: PivotSourceType,
+    /// The worksheet range or name when the cache has a DREF.
+    pub reference: Option<crate::ConsolidationSource>,
+}
+
 /// A single page field entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PageFieldEntry {
@@ -798,6 +808,8 @@ pub struct PivotViewFieldExtension {
 pub struct PivotLayoutLine {
     pub repeated_item_count: u16,
     pub item_type: u16,
+    /// Number of entries of the item-index array displayed on this line (isxviMac).
+    pub displayed_item_count: u16,
     pub custom_name_flags: u16,
     pub item_indices: Vec<u16>,
 }

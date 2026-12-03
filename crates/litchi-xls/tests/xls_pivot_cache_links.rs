@@ -170,6 +170,28 @@ fn pivot_cache_links_progress_from_same_sheet_to_later_sheet() {
 
     let workbook = Reader::new(Cursor::new(bytes)).unwrap();
     assert_eq!(workbook.sheets().len(), 2);
+    for (index, expected_sheet) in ["Source1", "Source1", "Source2"].into_iter().enumerate() {
+        let source = workbook.pivot_cache_source(index as u16).unwrap().unwrap();
+        assert_eq!(source.source_type, litchi_xls::PivotSourceType::Worksheet);
+        let Some(litchi_xls::ConsolidationSource::CellRange { range, file }) = &source.reference
+        else {
+            panic!("expected a worksheet source range");
+        };
+        assert_eq!(
+            file,
+            &litchi_xls::ConsolidationFile::self_reference(expected_sheet).unwrap()
+        );
+        assert_eq!(
+            (
+                range.first_row(),
+                range.last_row(),
+                range.first_column(),
+                range.last_column()
+            ),
+            (0, 1, 0, 0)
+        );
+    }
+    assert!(workbook.pivot_cache_source(3).unwrap().is_none());
     assert!(workbook.xls_worksheet(0).is_ok());
     assert!(workbook.xls_worksheet(1).is_ok());
 }

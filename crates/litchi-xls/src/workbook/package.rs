@@ -49,6 +49,7 @@ impl<R: Read + Seek> Reader<R> {
             external_links: crate::Links::default(),
             pivot_caches: Vec::new(),
             pivot_cache_stream_ids: Vec::new(),
+            pivot_cache_sources: Vec::new(),
             xml_map: None,
             defined_names: Vec::new(),
             defined_name_records: Vec::new(),
