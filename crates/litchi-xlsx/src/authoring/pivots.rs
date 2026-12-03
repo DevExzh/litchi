@@ -16,13 +16,19 @@ use crate::pivot::{write_pivot_cache_definition, write_pivot_cache_records};
 /// Several views may use the same workbook cache ID.
 #[derive(Default)]
 pub struct PivotParts {
-    caches: BTreeMap<u32, Vec<PartSpec>>,
+    caches: BTreeMap<u32, CacheParts>,
     tables: BTreeMap<usize, Vec<PartSpec>>,
     table_count: usize,
 }
 
+struct CacheParts {
+    parts: Vec<PartSpec>,
+    field_count: usize,
+    source_sheet: Option<String>,
+}
+
 impl PivotParts {
-    /// Register a cache and its optional saved records. The writer assigns the
+    /// Register an in-workbook worksheet cache and its optional saved records. The writer assigns the
     /// records relationship and record count. Without records the cache will
     /// refresh from its source on load.
     ///
@@ -38,6 +44,25 @@ impl PivotParts {
     ) -> Result<()> {
         if self.caches.contains_key(&id) {
             return Err(invalid("duplicate workbook PivotCache ID"));
+        }
+        if definition.source_type != "worksheet"
+            || definition.source_relationship_id.is_some()
+            || definition.source_connection_id.is_some()
+        {
+            return Err(invalid(
+                "authored PivotCaches require an in-workbook worksheet source",
+            ));
+        }
+        if definition.source_name.as_deref().is_none_or(str::is_empty)
+            && (definition.source_ref.as_deref().is_none_or(str::is_empty)
+                || definition
+                    .source_worksheet
+                    .as_deref()
+                    .is_none_or(str::is_empty))
+        {
+            return Err(invalid(
+                "worksheet PivotCache requires a defined name or a sheet and range",
+            ));
         }
         let mut parts = Vec::new();
         let mut rels = Vec::new();
@@ -84,7 +109,14 @@ impl PivotParts {
             data: write_pivot_cache_definition(&definition)?.into_bytes(),
             rels,
         });
-        self.caches.insert(id, parts);
+        self.caches.insert(
+            id,
+            CacheParts {
+                parts,
+                field_count: definition.cache_fields.len(),
+                source_sheet: definition.source_worksheet,
+            },
+        );
         Ok(())
     }
 
@@ -100,8 +132,29 @@ impl PivotParts {
         layout: &TableLayout<'_>,
     ) -> Result<()> {
         let id = table.cache_id;
-        if !self.caches.contains_key(&id) {
-            return Err(invalid("PivotTable references an unregistered cache ID"));
+        let cache = self
+            .caches
+            .get(&id)
+            .ok_or_else(|| invalid("PivotTable references an unregistered cache ID"))?;
+        if table.name.is_empty() || table.pivot_fields.len() != cache.field_count {
+            return Err(invalid(
+                "PivotTable requires a name and one pivot field per cache field",
+            ));
+        }
+        let real_axis_fields = table
+            .row_fields
+            .iter()
+            .chain(table.col_fields)
+            .filter(|field| field.x != crate::pivot::fields::AxisField::DATA_LAYOUT.x)
+            .map(|field| field.x);
+        if real_axis_fields
+            .chain(table.page_fields.iter().map(|field| field.fld))
+            .chain(table.data_fields.iter().map(|field| field.fld))
+            .any(|ordinal| ordinal as usize >= cache.field_count)
+        {
+            return Err(invalid(
+                "PivotTable axis or data field index exceeds the cache field count",
+            ));
         }
         let data = write_pivot_table_with_layout(table, layout)?.into_bytes();
         self.table_count += 1;
@@ -138,6 +191,7 @@ impl PivotParts {
 
     pub(super) fn finish(
         self,
+        workbook: &super::Workbook,
         parts: &mut Vec<PartSpec>,
         rels: &mut Vec<Rel>,
     ) -> std::io::Result<String> {
@@ -150,6 +204,13 @@ impl PivotParts {
         if !self.caches.is_empty() {
             xml.push_str("<pivotCaches>");
             for (id, cache) in self.caches {
+                if let Some(sheet) = cache.source_sheet
+                    && !workbook.sheets.iter().any(|s| s.name == sheet)
+                {
+                    return Err(std::io::Error::other(
+                        "PivotCache source worksheet is missing",
+                    ));
+                }
                 let rid = format!("rId{}", rels.len() + 1);
                 let _ = write!(xml, r#"<pivotCache cacheId="{id}" r:id="{rid}"/>"#);
                 rels.push(internal(
@@ -157,7 +218,7 @@ impl PivotParts {
                     rt::PIVOT_CACHE_DEFINITION,
                     format!("pivotCache/pivotCacheDefinition{id}.xml"),
                 ));
-                parts.extend(cache);
+                parts.extend(cache.parts);
             }
             xml.push_str("</pivotCaches>");
         }

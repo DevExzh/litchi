@@ -4,11 +4,11 @@ use litchi_xlsx::pivot::cache::{CacheRecord, Definition, Field, Item, Records};
 use super::{Mapped, Reader, unsupported};
 use crate::sheet::model::{NameScope, Range, SheetKind, Workbook};
 
-pub(super) fn from_xls(
+pub(super) fn source(
     reader: &Reader,
     workbook: &Workbook,
     table: &litchi_xls::PivotTable,
-) -> Mapped<(Definition, Option<Records>)> {
+) -> Mapped<Definition> {
     let source = reader
         .pivot_cache_source(table.cache_index())
         .map_err(|_| unsupported("malformed PivotCache source descriptor"))?
@@ -20,13 +20,9 @@ pub(super) fn from_xls(
         PivotSourceType::Scenario => return Err(unsupported("scenario PivotCache")),
         PivotSourceType::Unknown(_) => return Err(unsupported("unknown PivotCache source type")),
     }
-    let cache = reader
-        .pivot_cache_for_table(table)
-        .map_err(|_| unsupported("unreadable linked PivotCache"))?;
     let mut definition = Definition {
         background_query: false,
-        refresh_on_load: cache.flags() & 4 != 0,
-        ..Default::default()
+        ..Definition::default()
     };
     let sheet = |file: &litchi_xls::ConsolidationFile| {
         let name = file
@@ -73,6 +69,18 @@ pub(super) fn from_xls(
         },
         None => return Err(unsupported("worksheet cache has no source reference")),
     }
+    Ok(definition)
+}
+
+pub(super) fn from_xls(
+    reader: &Reader,
+    table: &litchi_xls::PivotTable,
+    mut definition: Definition,
+) -> Mapped<(Definition, Option<Records>)> {
+    let cache = reader
+        .pivot_cache_for_table(table)
+        .map_err(|_| unsupported("unreadable linked PivotCache"))?;
+    definition.refresh_on_load = cache.flags() & 4 != 0;
     for field in cache.fields() {
         if field.grouping().is_some() || field.group_parent().is_some() {
             return Err(unsupported("grouped PivotCache field"));

@@ -208,7 +208,7 @@ pub fn write_to_with_pivots<W: Write>(
             external: false,
         });
     }
-    let pivot_caches = pivots.finish(&mut parts, &mut workbook_rels)?;
+    let pivot_caches = pivots.finish(workbook, &mut parts, &mut workbook_rels)?;
     parts.push(PartSpec {
         name: "/xl/workbook.xml".to_owned(),
         content_type: CT_WORKBOOK,

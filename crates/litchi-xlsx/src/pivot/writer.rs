@@ -134,16 +134,42 @@ fn write_table_layout(xml: &mut String, layout: &TableLayout<'_>) -> SheetResult
         ("itemPrintTitles", layout.item_print_titles),
         ("preserveFormatting", layout.preserve_formatting),
         ("enableDrill", layout.enable_drill),
+        ("enableWizard", layout.enable_wizard),
+        ("enableFieldProperties", layout.enable_field_properties),
+        ("showItems", layout.show_items),
+        ("editData", layout.edit_data),
+        ("disableFieldList", layout.disable_field_list),
+        ("showMultipleLabel", layout.show_multiple_label),
+        ("showDataDropDown", layout.show_data_dropdown),
+        ("showDrill", layout.show_drill),
+        ("printDrill", layout.print_drill),
+        ("showDataTips", layout.show_data_tips),
+        ("multipleFieldFilters", layout.multiple_field_filters),
+        ("customListSort", layout.custom_list_sort),
+        ("fieldListSortAscending", layout.field_list_sort_ascending),
     ] {
         write_bool_attribute(xml, name, value)?;
     }
     for (name, value) in [
         ("grandTotalCaption", layout.grand_total_caption),
+        ("tag", layout.tag),
         ("errorCaption", layout.error_caption),
         ("missingCaption", layout.missing_caption),
     ] {
         if let Some(value) = value {
             write!(xml, r#" {name}="{}""#, xstring(value)?).map_err(fmt_error)?;
+        }
+    }
+    for (name, value) in [
+        ("applyNumberFormats", layout.apply_number_formats),
+        ("applyFontFormats", layout.apply_font_formats),
+        ("applyAlignmentFormats", layout.apply_alignment_formats),
+        ("applyBorderFormats", layout.apply_border_formats),
+        ("applyPatternFormats", layout.apply_pattern_formats),
+        ("applyWidthHeightFormats", layout.apply_width_height_formats),
+    ] {
+        if let Some(value) = value {
+            write_bool_attribute(xml, name, value)?;
         }
     }
     for (name, value) in [

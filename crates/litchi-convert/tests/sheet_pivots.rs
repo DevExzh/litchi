@@ -254,3 +254,17 @@ fn external_cache_is_reported_without_dangling_pivot_parts() {
     assert!(pivot::read_pivot_tables(&opc).unwrap().is_empty());
     assert!(!xml(&opc, "/xl/workbook.xml").contains("<pivotCaches>"));
 }
+
+#[test]
+fn cache_string_controls_and_literal_escape_markers_remain_distinct() {
+    let mut source = config(true);
+    let label = "A\u{1} & _x0042_\nC";
+    source.fields[0].cache_items[0] = label.into();
+    let converted =
+        litchi_convert::sheet::xls_to_xlsx(&workbook(vec![source]), &Options::new()).unwrap();
+    let opc = converted.output.into_plain_opc();
+    let raw = xml(&opc, "/xl/pivotCache/pivotCacheDefinition1.xml");
+    assert!(raw.contains("A_x0001_ &amp; _x005F_x0042_&#xA;C"));
+    let def = pivot::read_pivot_cache_definition(raw).unwrap().unwrap();
+    assert_eq!(def.cache_fields[0].shared_items[0].as_string(), label);
+}

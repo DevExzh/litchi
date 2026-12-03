@@ -3,7 +3,7 @@
 mod cache;
 mod table;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, hash_map::Entry};
 
 use litchi_core::FileFormat;
 use litchi_xls::Package;
@@ -25,11 +25,27 @@ pub(in crate::sheet) fn read(
     workbook: &Workbook,
     recorder: &mut Recorder<'_>,
 ) -> Result<PivotParts> {
+    for _ in 0..source.legacy_pivot_table_count() {
+        recorder.dropped(
+            Category::Pivots,
+            Location::Document,
+            unsupported("pre-BIFF8 PivotTable view and cache"),
+        )?;
+    }
     let reader = source
         .reader_ref()
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
     let mut parts = PivotParts::default();
     let mut caches = HashMap::new();
+    let unreadable = if reader
+        .tolerance_report()
+        .count(litchi_xls::WorkbookDefect::PivotCacheUnreadable)
+        > 0
+    {
+        "unreadable BIFF PivotCache or cache-to-view reference"
+    } else {
+        "unreadable BIFF worksheet PivotTable records"
+    };
     for (sheet, tab) in reader.sheets().iter().enumerate() {
         let Some(index) = tab.parsed_worksheet_index() else {
             continue;
@@ -41,7 +57,7 @@ pub(in crate::sheet) fn read(
             recorder.dropped(
                 Category::Pivots,
                 Location::Sheet { sheet },
-                unsupported("unreadable BIFF PivotTable view or linked cache"),
+                unsupported(unreadable),
             )?;
         }
         for pivot in ws.pivot_tables() {
@@ -53,8 +69,10 @@ pub(in crate::sheet) fn read(
                 first_column: view.first_col.into(),
                 last_column: view.last_col.into(),
             };
-            let table = match table::Table::from_xls(pivot) {
-                Ok(table) => table,
+            let (source, table) = match cache::source(reader, workbook, pivot)
+                .and_then(|source| Ok((source, table::Table::from_xls(pivot)?)))
+            {
+                Ok(mapped) => mapped,
                 Err(reason) => {
                     recorder.dropped(Category::Pivots, location, reason)?;
                     continue;
@@ -62,19 +80,22 @@ pub(in crate::sheet) fn read(
             };
             let cache_index = pivot.cache_index();
             let id = u32::from(cache_index) + 1;
-            if let std::collections::hash_map::Entry::Vacant(entry) = caches.entry(cache_index) {
-                let mapped = cache::from_xls(reader, workbook, pivot);
-                entry.insert(match mapped {
-                    Ok((definition, records)) => {
-                        parts
-                            .add_cache(id, definition, records.as_ref())
-                            .map_err(|e| Error::write(FileFormat::Xlsx, e))?;
-                        Ok(())
-                    },
-                    Err(reason) => Err(reason),
-                });
-            }
-            if let Err(reason) = &caches[&cache_index] {
+            let status = match caches.entry(cache_index) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let mapped = cache::from_xls(reader, pivot, source);
+                    entry.insert(match mapped {
+                        Ok((definition, records)) => {
+                            parts
+                                .add_cache(id, definition, records.as_ref())
+                                .map_err(|e| Error::write(FileFormat::Xlsx, e))?;
+                            Ok(())
+                        },
+                        Err(reason) => Err(reason),
+                    })
+                },
+            };
+            if let Err(reason) = status {
                 recorder.dropped(Category::Pivots, location, reason.clone())?;
                 continue;
             }

@@ -87,14 +87,8 @@ pub(crate) fn read(
         if let Some(index) = tab.parsed_worksheet_index()
             && let Ok(worksheet) = reader.xls_worksheet(index)
         {
-            if target == FileFormat::Xlsb && !worksheet.pivot_tables().is_empty() {
-                recorder.dropped(
-                    Category::Pivots,
-                    Location::Sheet { sheet: tab_index },
-                    Reason::NotYetSupported,
-                )?;
-            }
             read_sheet(
+                target,
                 reader,
                 worksheet,
                 &context,
@@ -819,6 +813,7 @@ pub(crate) fn builtin_style_name(id: u8, level: u8) -> String {
     reason = "the sheet reader threads the workbook-wide tables it fills"
 )]
 fn read_sheet(
+    target: FileFormat,
     reader: &Reader,
     worksheet: &litchi_xls::Worksheet,
     context: &Context,
@@ -939,6 +934,9 @@ fn read_sheet(
         sheet.view = read_view(view);
     }
     let location = Location::Sheet { sheet: sheet_index };
+    if target == FileFormat::Xlsb && !worksheet.pivot_tables().is_empty() {
+        recorder.dropped(Category::Pivots, location, Reason::NotYetSupported)?;
+    }
     if !worksheet.list_objects().is_empty() {
         recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
     }

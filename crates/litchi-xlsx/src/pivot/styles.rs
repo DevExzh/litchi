@@ -34,6 +34,46 @@ pub struct Style {
 /// Placement, captions and layout of an authored PivotTable.
 #[derive(Debug, Clone)]
 pub struct TableLayout<'a> {
+    /// Application tag associated with the view.
+    pub tag: Option<&'a str>,
+    /// Enable the PivotTable wizard.
+    pub enable_wizard: bool,
+    /// Allow changing field properties.
+    pub enable_field_properties: bool,
+    /// Show items when the values axis is empty.
+    pub show_items: bool,
+    /// Allow editing values in the data area.
+    pub edit_data: bool,
+    /// Disable the field list.
+    pub disable_field_list: bool,
+    /// Display a multiple-items label for filtered page fields.
+    pub show_multiple_label: bool,
+    /// Show the values dropdown.
+    pub show_data_dropdown: bool,
+    /// Display expand and collapse buttons.
+    pub show_drill: bool,
+    /// Print expand and collapse buttons.
+    pub print_drill: bool,
+    /// Display data tooltips.
+    pub show_data_tips: bool,
+    /// Allow more than one filter per field.
+    pub multiple_field_filters: bool,
+    /// Use custom lists when sorting.
+    pub custom_list_sort: bool,
+    /// Sort the field list alphabetically.
+    pub field_list_sort_ascending: bool,
+    /// Apply number formats from the autoformat.
+    pub apply_number_formats: Option<bool>,
+    /// Apply fonts from the autoformat.
+    pub apply_font_formats: Option<bool>,
+    /// Apply alignment from the autoformat.
+    pub apply_alignment_formats: Option<bool>,
+    /// Apply borders from the autoformat.
+    pub apply_border_formats: Option<bool>,
+    /// Apply fills from the autoformat.
+    pub apply_pattern_formats: Option<bool>,
+    /// Apply row heights and column widths from the autoformat.
+    pub apply_width_height_formats: Option<bool>,
     /// Caption of the values axis.
     pub data_caption: &'a str,
     /// Whether the values axis is placed on rows.
@@ -93,6 +133,26 @@ pub struct TableLayout<'a> {
 impl Default for TableLayout<'_> {
     fn default() -> Self {
         Self {
+            tag: None,
+            enable_wizard: true,
+            enable_field_properties: true,
+            show_items: true,
+            edit_data: false,
+            disable_field_list: false,
+            show_multiple_label: true,
+            show_data_dropdown: true,
+            show_drill: true,
+            print_drill: false,
+            show_data_tips: true,
+            multiple_field_filters: true,
+            custom_list_sort: true,
+            field_list_sort_ascending: false,
+            apply_number_formats: None,
+            apply_font_formats: None,
+            apply_alignment_formats: None,
+            apply_border_formats: None,
+            apply_pattern_formats: None,
+            apply_width_height_formats: None,
             data_caption: "Values",
             data_on_rows: false,
             data_position: None,

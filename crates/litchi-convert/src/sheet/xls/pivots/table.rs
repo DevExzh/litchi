@@ -61,6 +61,12 @@ impl<'a> Table<'a> {
             row_grand_totals: view.flags & 1 != 0,
             col_grand_totals: view.flags & 2 != 0,
             use_auto_formatting: view.flags & 8 != 0,
+            apply_number_formats: Some(view.flags & 0x10 != 0),
+            apply_font_formats: Some(view.flags & 0x20 != 0),
+            apply_alignment_formats: Some(view.flags & 0x40 != 0),
+            apply_border_formats: Some(view.flags & 0x80 != 0),
+            apply_pattern_formats: Some(view.flags & 0x100 != 0),
+            apply_width_height_formats: Some(view.flags & 0x200 != 0),
             auto_format_id: Some(
                 ex9.filter(|e| e.auto_format_index != 1)
                     .map_or(view.auto_format_index, |e| e.auto_format_index)
@@ -91,6 +97,9 @@ impl<'a> Table<'a> {
             {
                 return Err(unsupported("PivotTable uses named cell styles"));
             }
+            layout.tag = e.tag.as_deref();
+            layout.enable_wizard = e.flags & (1 << 16) != 0;
+            layout.enable_field_properties = e.flags & (1 << 18) != 0;
             layout.error_caption = e.error_string.as_deref();
             layout.missing_caption = e.null_string.as_deref();
             layout.page_over_then_down = e.flags & 1 != 0;
@@ -106,7 +115,16 @@ impl<'a> Table<'a> {
         for e in &source.additional_extensions {
             match (e.class, e.kind) {
                 // Identity, version stamps and end of the view.
-                (0, 0 | 1 | 2 | 0xff) => {},
+                (0, 0 | 1 | 0xff) => {},
+                (0, 2) => {
+                    // The creation version precedes the option bits in SXDVer10Info.
+                    let bits = extension_flags(&e.payload)? >> 8;
+                    layout.show_items = bits & 1 != 0;
+                    layout.edit_data = bits & 2 != 0;
+                    layout.disable_field_list = bits & 4 != 0;
+                    layout.show_multiple_label = bits & (1 << 6) != 0;
+                    layout.show_data_dropdown = bits & (1 << 8) == 0;
+                },
                 (0, 0x19) => {
                     let bits = extension_flags(&e.payload)?;
                     layout.compact = bits & 1 != 0;
@@ -114,6 +132,12 @@ impl<'a> Table<'a> {
                     layout.outline_data = bits & 4 != 0;
                     layout.compact_data = bits & 8 != 0;
                     layout.grid_drop_zones = bits & 16 == 0;
+                    layout.multiple_field_filters = bits & (1 << 7) == 0;
+                    layout.field_list_sort_ascending = bits & (1 << 8) != 0;
+                    layout.custom_list_sort = bits & (1 << 10) == 0;
+                    layout.show_drill = bits & (1 << 20) == 0;
+                    layout.print_drill = bits & (1 << 21) != 0;
+                    layout.show_data_tips = bits & (1 << 23) == 0;
                     layout.indent = bits >> 24 & 0x7f;
                     layout.show_headers = bits & (1 << 31) == 0;
                 },
