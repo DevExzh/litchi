@@ -249,3 +249,41 @@ fn continued_layout_preserves_a_split_item_and_the_following_record() {
     );
     assert_eq!(records.next().unwrap().unwrap().kind().get(), 0xf1);
 }
+
+fn cache_record(bytes: &mut Vec<u8>, kind: u16, payload: &[u8]) {
+    bytes.extend_from_slice(&kind.to_le_bytes());
+    bytes.extend_from_slice(&(payload.len() as u16).to_le_bytes());
+    bytes.extend_from_slice(payload);
+}
+
+fn inline_cache(flags: u16, row_count: u32) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let mut header = [0u8; 20];
+    header[..4].copy_from_slice(&row_count.to_le_bytes());
+    header[4..6].copy_from_slice(&1u16.to_le_bytes());
+    header[6..8].copy_from_slice(&flags.to_le_bytes());
+    header[10..12].copy_from_slice(&1u16.to_le_bytes());
+    header[12..14].copy_from_slice(&1u16.to_le_bytes());
+    cache_record(&mut bytes, 0xc6, &header);
+    let mut field = vec![0; 14];
+    field.extend_from_slice(&[1, 0, 0, b'X']);
+    cache_record(&mut bytes, 0xc7, &field);
+    cache_record(&mut bytes, 0x1bb, &[0, 0]);
+    bytes
+}
+
+#[test]
+fn all_inline_cache_rows_can_omit_sxdbb() {
+    let mut bytes = inline_cache(1, 2);
+    cache_record(&mut bytes, 0xc9, &3.5f64.to_le_bytes());
+    cache_record(&mut bytes, 0xcd, &[1, 0, 0, b'Y']);
+    cache_record(&mut bytes, 0xa, &[]);
+    let cache = super::parse_pivot_cache_stream(&bytes).unwrap();
+    assert_eq!(
+        cache.rows(),
+        [
+            vec![super::PivotCacheItem::Number(3.5)],
+            vec![super::PivotCacheItem::from("Y")]
+        ]
+    );
+}

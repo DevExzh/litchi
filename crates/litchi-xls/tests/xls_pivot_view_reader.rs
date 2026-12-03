@@ -517,3 +517,27 @@ fn a_data_axis_field_without_a_data_item_is_unreadable_and_not_writable() {
     );
     assert_eq!(editor.commit().unwrap().patch().after().to_vec(), original);
 }
+
+#[test]
+fn inactive_autosort_and_autoshow_ordinals_do_not_reference_data_fields() {
+    let package = litchi_xls::Package::from_bytes(&generated_workbook()).unwrap();
+    let mut edit = package.edit_pivot_views().unwrap();
+    edit.update_by_index(0, 0, |view| {
+        let ext = view.fields[0].extension.as_mut().unwrap();
+        ext.flags &= !((1 << 9) | (1 << 11));
+        ext.auto_sort_data_index = Some(57);
+        ext.auto_show_data_index = Some(78);
+    })
+    .unwrap();
+    let result = edit.commit().unwrap();
+    assert_eq!(
+        result
+            .package()
+            .reader_ref()
+            .unwrap()
+            .worksheet_pivot_tables(0)
+            .unwrap()
+            .len(),
+        1
+    );
+}

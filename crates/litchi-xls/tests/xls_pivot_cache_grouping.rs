@@ -210,7 +210,7 @@ fn emits_and_reopens_exact_numeric_date_and_discrete_grouping_records() {
     let discrete = cache_records(&bytes, 3);
     assert_eq!(
         numeric.iter().find(|record| record.0 == 0x00D8).unwrap().1,
-        0x0021u16.to_le_bytes()
+        0x0001u16.to_le_bytes()
     );
     assert_eq!(
         date.iter().find(|record| record.0 == 0x00D8).unwrap().1,

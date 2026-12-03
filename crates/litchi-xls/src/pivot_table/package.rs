@@ -587,14 +587,21 @@ pub(crate) fn validate_pivot_cache_links(
                     }
                 }
                 if let Some(extension) = &field.extension {
-                    for ordinal in [
-                        extension.auto_sort_data_index,
-                        extension.auto_show_data_index,
-                    ]
-                    .into_iter()
-                    .flatten()
-                    {
-                        if usize::from(ordinal) >= table.data_items.len() {
+                    // [MS-XLS] 2.4.310: these ordinals select a data item
+                    // only when AutoSort or AutoShow is enabled.
+                    for (enabled, ordinal) in [
+                        (
+                            extension.flags & (1 << 9) != 0,
+                            extension.auto_sort_data_index,
+                        ),
+                        (
+                            extension.flags & (1 << 11) != 0,
+                            extension.auto_show_data_index,
+                        ),
+                    ] {
+                        if enabled
+                            && ordinal.is_some_and(|i| usize::from(i) >= table.data_items.len())
+                        {
                             return Err(cache_invalid(
                                 SXVDEX_TYPE,
                                 "SXVDEx data-item ordinal is out of range",

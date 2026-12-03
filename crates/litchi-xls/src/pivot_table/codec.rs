@@ -283,7 +283,8 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
                 });
             }
             let group_flags = u16::from_le_bytes((*body).try_into().unwrap());
-            let group_type = (group_flags >> 2) & 0xF;
+            // [MS-XLS] 2.4.300: iByType is three bits. The upper eleven bits are unused.
+            let group_type = (group_flags >> 2) & 7;
             position += 1;
             let mut limits = Vec::with_capacity(3);
             for _ in 0..3 {
@@ -293,7 +294,7 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
                 limits.push(parse_cache_item(*kind, body)?);
                 position += 1;
             }
-            if group_type == 8 {
+            if group_type == 0 {
                 let numbers = limits
                     .iter()
                     .map(|item| match item {
@@ -400,12 +401,18 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
             position += 1;
             break;
         }
-        if *kind != 0x00C8 {
-            return Err(cache_invalid(*kind, "expected SXINDEXLIST or EOF"));
-        }
+        // [MS-XLS] 2.1.7.12: DBB = [SXDBB] *SXOPER. When all source
+        // fields are inline the first scalar is itself the start of the row.
+        let index_bytes = if *kind == 0x00C8 {
+            position += 1;
+            *body
+        } else if indices_per_row == 0 && standard_field_count > 0 {
+            &[][..]
+        } else {
+            return Err(cache_invalid(*kind, "expected SXDBB or EOF"));
+        };
         let mut body_offset = 0usize;
-        let mut row = Vec::with_capacity(fields.len());
-        position += 1;
+        let mut row = Vec::with_capacity(standard_field_count);
         for field in fields.iter().take(standard_field_count) {
             if field.items.is_empty() {
                 let (item_type, item_body) = records
@@ -415,12 +422,12 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
                 position += 1;
             } else {
                 let width = if field.flags & 0x0200 != 0 { 2 } else { 1 };
-                let encoded =
-                    body.get(body_offset..body_offset + width)
-                        .ok_or(Error::InvalidLength {
-                            expected: body_offset + width,
-                            found: body.len(),
-                        })?;
+                let encoded = index_bytes.get(body_offset..body_offset + width).ok_or(
+                    Error::InvalidLength {
+                        expected: body_offset + width,
+                        found: index_bytes.len(),
+                    },
+                )?;
                 let index = if width == 2 {
                     u16::from_le_bytes(encoded.try_into().unwrap())
                 } else {
@@ -439,7 +446,7 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
                 body_offset += width;
             }
         }
-        if body_offset != body.len() {
+        if body_offset != index_bytes.len() {
             return Err(cache_invalid(
                 0x00C8,
                 "SXINDEXLIST payload size does not match fields",
