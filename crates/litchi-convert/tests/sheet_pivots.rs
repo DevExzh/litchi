@@ -277,6 +277,19 @@ fn view_survives_omitted_differential_formats_and_selections() {
         let ext = pivot.extension.as_mut().unwrap();
         ext.format_count = 2;
         ext.select_count = 1;
+        let custom = "CustomStyle";
+        let style = pivot
+            .additional_extensions
+            .iter_mut()
+            .find(|e| (e.class, e.kind) == (0, 0x1e))
+            .unwrap();
+        style.payload.truncate(8);
+        style
+            .payload
+            .extend_from_slice(&(custom.len() as u16).to_le_bytes());
+        style
+            .payload
+            .extend(custom.encode_utf16().flat_map(u16::to_le_bytes));
     })
     .unwrap();
     let modified = edit.commit().unwrap();
@@ -292,6 +305,7 @@ fn view_survives_omitted_differential_formats_and_selections() {
             Category::SheetViews,
             Reason::PivotSelectionRules { count: 1 },
         ),
+        (Category::CellStyles, Reason::PivotTableStyle),
     ] {
         assert!(
             converted
@@ -379,7 +393,7 @@ fn an_external_defined_name_keeps_its_workbook_scope() {
     let old = b"\x02Sales & costs";
     let at = bytes.windows(old.len()).position(|v| v == old).unwrap() - 9;
     let path = b"\x01[List.xls]";
-    let name = b"Range";
+    let name = b"Source";
     let mut dref = Vec::new();
     dref.extend_from_slice(&(name.len() as u16).to_le_bytes());
     dref.push(0);
@@ -400,7 +414,7 @@ fn an_external_defined_name_keeps_its_workbook_scope() {
         .into_plain_opc();
     let views = pivot::read_pivot_tables(&opc).unwrap();
     assert_eq!(views[0].source_workbook.as_deref(), Some("List.xls"));
-    assert_eq!(views[0].source_name.as_deref(), Some("Range"));
+    assert_eq!(views[0].source_name.as_deref(), Some("Source"));
     assert_eq!(views[0].source_sheet, None);
     assert_eq!(views[0].source_ref, None);
 }
