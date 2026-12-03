@@ -362,11 +362,15 @@ fn cell_parts(cell: &crate::view::document::Cell) -> Result<Vec<CellPart>> {
         }
     }
     #[cfg(feature = "doc")]
-    if let crate::view::document::Cell::Doc(cell) = cell {
+    if let crate::view::document::Cell::Doc(doc_cell) = cell {
         use litchi_doc::parts::numbering::ListFollowCharacter;
 
+        if !cell.horizontal_merge()?.owns_content() || !cell.vertical_merge()?.owns_content() {
+            return Ok(Vec::new());
+        }
+
         let mut text = String::new();
-        for (index, paragraph) in cell.paragraphs_including_nested().iter().enumerate() {
+        for (index, paragraph) in doc_cell.paragraphs_including_nested().iter().enumerate() {
             if index > 0 {
                 text.push('\n');
             }

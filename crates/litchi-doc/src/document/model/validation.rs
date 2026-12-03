@@ -124,7 +124,7 @@ pub(super) fn rows_from_table_paragraphs(paragraphs: Vec<Paragraph>, depth: u32)
         let paragraph_depth = props.table_depth();
         row_extent = row_extent.add(para.cp_range());
 
-        if paragraph_depth > depth && props.is_table_row_end {
+        if paragraph_depth > depth && (props.is_table_row_end || props.inner_table_row_end) {
             continue;
         }
 

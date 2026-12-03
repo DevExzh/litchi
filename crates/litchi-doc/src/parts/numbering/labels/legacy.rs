@@ -173,15 +173,16 @@ impl<'d> Legacy<'d> {
     pub(super) fn resolve(
         &mut self,
         paragraph: &Paragraph,
+        covered: bool,
     ) -> Result<Option<ListLabel>, ListLabelError> {
         let properties = paragraph.properties();
         if let Some(range) = paragraph.cp_range() {
             self.enter_section(range.start());
         }
-        if properties.is_table_row_end {
-            // A row-end mark neither ends nor continues a run.
+        if properties.is_table_row_end || properties.inner_table_row_end {
             self.column = 0;
-            self.after_cell = false;
+            // The next row resumes its first column unless numbering runs across cells.
+            self.after_cell = true;
             return Ok(None);
         }
         let in_table = properties.table_depth() > 0;
@@ -196,7 +197,11 @@ impl<'d> Legacy<'d> {
         }
         self.in_table = in_table;
         self.after_cell = properties.is_table_cell_end;
-        let label = self.number(paragraph, properties);
+        let label = if covered {
+            Ok(None)
+        } else {
+            self.number(paragraph, properties)
+        };
         if properties.is_table_cell_end {
             self.column += 1;
         }

@@ -17,7 +17,7 @@ fn list(index: u16) -> ParagraphFormatting {
     }
 }
 
-fn table_document() -> Builder {
+fn builder_with_lists() -> Builder {
     let mut builder = Builder::new();
     for (id, format, marker) in [
         (1, NumberFormat::Arabic, "%1."),
@@ -30,6 +30,11 @@ fn table_document() -> Builder {
         builder.add_list(definition);
         builder.add_list_override(ListFormatOverride::new(id, id));
     }
+    builder
+}
+
+fn table_document() -> Builder {
+    let mut builder = builder_with_lists();
     builder.add_paragraph_runs(runs("Before"), list(1)).unwrap();
     let table = builder.add_table_in_flow(2, 2).unwrap();
     builder
@@ -156,4 +161,72 @@ fn an_unresolved_cell_label_reports_the_same_error_as_a_body_label() {
         .to_markdown()
         .unwrap_err();
     assert_eq!(err.code(), litchi_ops::Code::UnsupportedElement);
+}
+
+#[test]
+fn only_the_owning_cells_of_a_merge_advance_the_list() {
+    use litchi_doc::parts::tap::VerticalMergeStatus;
+    use litchi_doc::writer::{TableCell, TableRow};
+
+    let mut builder = builder_with_lists();
+    builder.add_paragraph_runs(runs("Before"), list(1)).unwrap();
+    let table = builder.add_table_in_flow(2, 3).unwrap();
+    for (row, texts) in [["Left", "", "Top"], ["Bottom left", "Middle", ""]]
+        .iter()
+        .enumerate()
+    {
+        let mut formatting = TableRow::default();
+        for (column, text) in texts.iter().enumerate() {
+            builder
+                .set_table_cell_paragraph_runs(table, row, column, runs(text), list(1))
+                .unwrap();
+            formatting.cells.push(TableCell {
+                width: 1800,
+                merged: row == 0 && column == 1,
+                vertical_merge: match (row, column) {
+                    (0, 2) => VerticalMergeStatus::First,
+                    (1, 2) => VerticalMergeStatus::Merged,
+                    _ => VerticalMergeStatus::None,
+                },
+                ..TableCell::default()
+            });
+        }
+        builder
+            .set_table_row_formatting(table, row, formatting)
+            .unwrap();
+    }
+    builder
+        .add_nested_table_in_cell(table, 0, 1, 1, 1)
+        .unwrap()
+        .set_cell_paragraph_runs(0, 0, runs("Covered nested paragraph"), list(1))
+        .unwrap();
+    builder.add_paragraph_runs(runs("After"), list(1)).unwrap();
+    let pkg = builder.build().unwrap();
+    let doc = pkg.document();
+    let mut resolver = doc.list_label_resolver();
+    let mut stream = Vec::new();
+    for p in doc.paragraphs_iter() {
+        let p = p.unwrap();
+        if let Some(label) = resolver.resolve(&p).unwrap() {
+            stream.push((p.text().unwrap().to_owned(), label.text().to_owned()));
+        }
+    }
+    assert_eq!(
+        stream,
+        [
+            ("Before", "1."),
+            ("Left", "2."),
+            ("Top", "3."),
+            ("Bottom left", "4."),
+            ("Middle", "5."),
+            ("After", "6.")
+        ]
+        .map(|(p, l)| (p.to_owned(), l.to_owned()))
+    );
+    let markdown = litchi_ops::open_bytes(pkg.to_bytes().unwrap())
+        .unwrap()
+        .to_markdown()
+        .unwrap();
+    assert!(!markdown.contains("Covered nested paragraph"), "{markdown}");
+    assert!(markdown.contains("6. After"), "{markdown}");
 }

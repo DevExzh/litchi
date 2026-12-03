@@ -8,6 +8,7 @@ use super::model::{ListFollowCharacter, ListTables, NumberFormat};
 use crate::paragraph::Paragraph;
 
 mod legacy;
+mod merged_cells;
 
 /// The number of levels a list definition can have.
 const LEVELS: usize = 9;
@@ -326,6 +327,8 @@ type Counters = [Option<u32>; LEVELS];
 ///   style-only numbering that do not establish a label, and unresolved
 ///   Macintosh 4/5 sequence properties, leave the stored text visible and
 ///   are reported as [`crate::word6::Word2Defect::UnresolvedSequenceNumbering`].
+/// - Covered cells and table row marks have no visible list paragraph and do
+///   not advance the counters. The first cell of a merge counts normally.
 /// - Every story (main text, footnotes, headers and footers, comments,
 ///   endnotes, text boxes, header text boxes) keeps its own counters.
 ///
@@ -340,6 +343,7 @@ pub struct ListLabelResolver<'d> {
     tables: Option<&'d ListTables>,
     stories: Vec<(u32, u32)>,
     story: Option<usize>,
+    covered_cells: Vec<crate::CpRange>,
     /// The index of the first definition of each `lsid`.
     definitions: HashMap<u32, usize>,
     counters: HashMap<u32, Counters>,
@@ -404,11 +408,21 @@ impl<'d> ListLabelResolver<'d> {
             tables,
             stories,
             story: None,
+            covered_cells: Vec::new(),
             definitions,
             counters: HashMap::new(),
             started: HashSet::new(),
             legacy,
         }
+    }
+
+    pub(crate) fn with_merged_cells(
+        mut self,
+        text: &crate::parts::text::TextExtractor,
+        pap: Option<&crate::parts::pap_bin_table::PapBinTable>,
+    ) -> Self {
+        self.covered_cells = merged_cells::ranges(text, pap, &self.stories);
+        self
     }
 
     /// The label of `paragraph`, which must follow the paragraphs given
@@ -423,13 +437,21 @@ impl<'d> ListLabelResolver<'d> {
     /// level is missing, or when its label cannot be rendered. A paragraph
     /// whose label fails leaves the counters as they were.
     pub fn resolve(&mut self, paragraph: &Paragraph) -> Result<Option<ListLabel>, ListLabelError> {
-        if let Some(range) = paragraph.cp_range() {
-            self.enter_story(range.start());
-        }
+        let covered = paragraph.cp_range().is_some_and(|range| {
+            let cp = range.start();
+            self.enter_story(cp);
+            let index = self.covered_cells.partition_point(|r| r.end() <= cp);
+            self.covered_cells
+                .get(index)
+                .is_some_and(|r| r.contains(cp))
+        });
         if let Some(legacy) = &mut self.legacy {
-            return legacy.resolve(paragraph);
+            return legacy.resolve(paragraph, covered);
         }
         let properties = paragraph.properties();
+        if covered || properties.is_table_row_end || properties.inner_table_row_end {
+            return Ok(None);
+        }
         let Some(signed_lfo) = properties
             .list_format_override
             .filter(|value| !matches!(*value, 0 | NOT_IN_LIST))

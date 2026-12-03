@@ -121,7 +121,7 @@ pub struct ParagraphProperties {
     /// from the SPRMs the Word 6.0/95 reader carries them in (a Word 97
     /// document that stores those opcodes sets it too);
     /// [`Self::legacy_autonumbering`] holds the paragraph's own descriptor.
-    /// Only the list labels of a Word 6.0/95 document use them.
+    /// The flat Word 2 format carries its one-byte sequence properties here as well.
     pub legacy_numbering: LegacyNumbering,
     /// Bi-directional paragraph
     pub bi_directional: bool,
@@ -386,8 +386,8 @@ impl Default for LegacyAutoNumbering {
     }
 }
 
-/// The Word 6.0/95 autonumbering level (`nLvlAnm`) of a paragraph and of
-/// its paragraph style, and the style's autonumbering descriptor.
+/// Word 2 sequence properties and the Word 6.0/95 autonumbering levels
+/// of the paragraph and its style, with the style's descriptor.
 ///
 /// A level of 1 through 9 is an outline (heading) numbering level, 10 a
 /// numbered paragraph, 11 a bulleted paragraph, 12 a paragraph the
