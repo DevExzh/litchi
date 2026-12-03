@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLS to XLSX conversion preserves worksheet PivotTables, local and external cache sources, saved rows, supported calculated fields, value sorting and combined axes. Local caches with oversized records refresh on load. Over-budget external caches, cache definitions and views produce per-view drop findings. Omitted styles and selections have separate findings. XLS exposes `Reader::pivot_cache_source`, `PivotCacheSource`, `Package::legacy_pivot_table_count`, `Worksheet::{source_pivot_table_count, unreadable_pivot_cache_links}`, `PivotCache::{calculated_items, row_shared_indices, has_saved_records}`, `PivotCacheField::{formula_expression, formula_records}` and `ConsolidationBuiltInName::code`. XLSX exposes `authoring::{PivotParts, write_to_with_pivots}` and `TableLayout`. `pivot::cache::SharedItemTypes` describes inline values. XLS reads continued pivot layouts and calculated cache records, and reports missing invalid rows and missing terminal EOFs on complete caches as `WorkbookDefect::PivotCacheRecordsMissing` and `WorkbookDefect::PivotCacheEofMissing`.
 - `litchi_doc` reads Word 6.0/95 auto-numbering: paragraph levels and
   descriptors (`ParagraphProperties::legacy_numbering`, `LegacyNumbering`)
   and section outline numbering (`Section::outline_numbering`,
@@ -266,6 +267,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- **Breaking** — In pivot struct literals, set `PivotLayoutLine::displayed_item_count` to the displayed index count. Supply `PivotTable::data_layout`, `source_workbook`, `source_name` and `Field::auto_sort_data_field` where applicable, or use `None`. Update exhaustive `PivotValueFunction` matches for numeric count, product, standard deviations and variances. Use `PivotCacheSource::new` and `TableLayout::new` for these non-exhaustive structs. In XLSX cache `Field` literals, set `inline_value_types` or use `..Default::default()`.
 - Crate versions are 0.1.0.
 - Newly authored documents name litchi as their producer: new
   documents, builders, streaming writers and conversions write `litchi`
