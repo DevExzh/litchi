@@ -56,7 +56,9 @@ impl DecodeOptions {
             // least one source byte, so the message-byte cap is a hard upper
             // bound on this count without allocating an unknown-field vector.
             .with_unknown_field_limit(self.max_message_bytes)
-            .with_element_memory_limit(0)
+            .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+                self.max_message_bytes,
+            ))
             .with_recursion_limit(self.recursion_limit)
     }
 

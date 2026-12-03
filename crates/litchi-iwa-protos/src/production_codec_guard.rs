@@ -1371,8 +1371,8 @@ mod oracle {
             "options.buffa().decode_lazy_view(",
             "pub const COLUMN_ROW_UID_MAP_MESSAGE_TYPE: u32 = 6_267;",
             "enforce_pages_hidden_state_projection_budget(",
-            "427_026",
-            "72c30b51bacf13de1e5948b6d2f7bf986e7a90131e93bc6bd63030d1d558d92a",
+            "430_432",
+            "0b37b70f730c6d4eae37fdbea1ba34831849eea2dca8bcb84ce2fbdbffe1dcf7",
         ] {
             assert!(
                 build_script.contains(marker),
@@ -1420,8 +1420,8 @@ mod oracle {
             "enforce_data_reference_projection_budget(&buffa_data_reference_out_directory)?;",
             "enforce_keynote_soundtrack_settings_projection_budget(",
             "enforce_table_cell_exact_budget(",
-            "27_753",
-            "ae5fcc212efd42eca31ff2bafba83032a599cd5f5846009c712996cd8c3ab7e5",
+            "28_015",
+            "11caab15dc0c14f5e2018092f13ca9e91e69e1153ae7ec031eee5c7c8205e47c",
         ] {
             assert!(
                 build_script.contains(marker),

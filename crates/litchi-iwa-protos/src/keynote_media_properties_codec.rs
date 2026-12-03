@@ -146,7 +146,9 @@ impl DecodeOptions {
             // The handwritten scanner owns preservation of unknown fields;
             // Buffa must not materialize any of them.
             .with_unknown_field_limit(0)
-            .with_element_memory_limit(0)
+            .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+                self.max_message_bytes,
+            ))
             .with_recursion_limit(self.recursion_limit)
     }
 }

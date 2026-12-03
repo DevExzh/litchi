@@ -417,7 +417,9 @@ fn decode<'a, T: buffa::LazyMessageView<'a>>(
     BuffaDecodeOptions::new()
         .with_max_message_size(options.max_message_bytes)
         .with_unknown_field_limit(options.max_fields)
-        .with_element_memory_limit(0)
+        .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+            options.max_message_bytes,
+        ))
         .with_recursion_limit(options.recursion_limit)
         .decode_lazy_view(source)
         .map_err(|_error| DecodeError::plain())

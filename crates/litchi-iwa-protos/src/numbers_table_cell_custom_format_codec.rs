@@ -1991,7 +1991,7 @@ impl Budget {
 
     /// Account for one generated Buffa `RepeatedView` backing collection.
     ///
-    /// Buffa 0.9.1 stores repeated borrowed byte values in a `Vec<&[u8]>`.
+    /// Buffa 0.9.2 stores repeated borrowed byte values in a `Vec<&[u8]>`.
     /// The generated lazy decoder grows that vector with `push`, so its final
     /// capacity is not necessarily the exact item count.  A power-of-two
     /// capacity with the current non-zero minimum (four elements) is a

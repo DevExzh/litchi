@@ -279,7 +279,9 @@ impl DecodeOptions {
         BuffaDecodeOptions::new()
             .with_max_message_size(clamp_buffa_message_bytes(self.max_input_bytes))
             .with_unknown_field_limit(self.max_fields)
-            .with_element_memory_limit(0)
+            .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+                clamp_buffa_message_bytes(self.max_input_bytes),
+            ))
             .with_recursion_limit(self.recursion_limit)
     }
 }

@@ -12,6 +12,18 @@
 #[path = "production_codec_guard.rs"]
 mod production_codec_guard;
 
+/// Element-memory allowance for a Buffa lazy-view decode.
+///
+/// Buffa charges `size_of::<&[u8]>()` for every deferred message fragment a
+/// lazy view records. Each fragment occupies at least a tag byte and a length
+/// byte of the input, so a message of at most `max_message_bytes` records at
+/// most half that many fragments. The allowance therefore never refuses input
+/// the message-size limit admits, and the handwritten resource budgets stay
+/// authoritative.
+const fn lazy_view_element_memory_limit(max_message_bytes: usize) -> usize {
+    (max_message_bytes / 2).saturating_mul(size_of::<&[u8]>())
+}
+
 /// Generated source is kept behind one audited boundary so workspace lints
 /// continue to apply to every hand-written item in this crate.
 #[doc(hidden)]
@@ -28,17 +40,16 @@ mod generated {
 /// Private Buffa eager/lazy view projection for the archive-header adapter.
 ///
 /// The projection is deliberately not an untrusted-ingress API. In Buffa
-/// 0.9.1, deferred lazy message access rebuilds its decode context with
-/// recursion and unknown-field limits only; it does not retain the original
-/// `DecodeOptions::with_element_memory_limit` budget. Nested deferred
-/// allocations can therefore escape that initial element-memory accounting.
-/// Archive adapters must establish their own complete resource policy before
-/// accepting untrusted payloads through this path.
+/// 0.9.2, deferred lazy message access replays the element-memory budget that
+/// remained where the fragment was recorded, so the budget bounds each
+/// deferred subtree rather than the whole decode. Archive adapters must
+/// establish their own complete resource policy before accepting untrusted
+/// payloads through this path.
 #[doc(hidden)]
 mod buffa_archive_header_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -123,7 +134,7 @@ mod buffa_text_storage_generated {
 mod buffa_comment_storage_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -148,7 +159,7 @@ mod buffa_comment_storage_generated {
 mod buffa_annotation_author_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -196,7 +207,7 @@ mod buffa_group_node_category_generated {
 mod buffa_keynote_document_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -222,7 +233,7 @@ mod buffa_keynote_document_generated {
 mod buffa_keynote_chart_caption_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -247,7 +258,7 @@ mod buffa_keynote_chart_caption_generated {
 mod buffa_keynote_movie_caption_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -255,7 +266,7 @@ mod buffa_keynote_movie_caption_generated {
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa 0.9.1 generated views are private implementation detail."
+        reason = "Buffa 0.9.2 generated views are private implementation detail."
     )]
 
     include!(concat!(
@@ -274,7 +285,7 @@ mod buffa_movie_playback_generated {
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa 0.9.1 generated views are private implementation detail."
+        reason = "Buffa 0.9.2 generated views are private implementation detail."
     )]
 
     include!(concat!(
@@ -290,7 +301,7 @@ mod buffa_movie_playback_generated {
 mod buffa_image_adjustments_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -504,7 +515,7 @@ mod buffa_keynote_chart_legend_generated {
 mod buffa_chart_arrangement_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -529,7 +540,7 @@ mod buffa_chart_arrangement_generated {
 mod buffa_chart_metadata_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -576,7 +587,7 @@ mod buffa_keynote_chart_axis_title_generated {
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa 0.9.1 generated views are private implementation detail."
+        reason = "Buffa 0.9.2 generated views are private implementation detail."
     )]
 
     include!(concat!(
@@ -592,7 +603,7 @@ mod buffa_keynote_chart_axis_title_generated {
 mod buffa_keynote_chart_axis_value_settings_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -600,7 +611,7 @@ mod buffa_keynote_chart_axis_value_settings_generated {
     )]
     #![allow(
         non_snake_case,
-        reason = "Buffa 0.9.1 generated views are private implementation detail."
+        reason = "Buffa 0.9.2 generated views are private implementation detail."
     )]
 
     include!(concat!(
@@ -617,7 +628,7 @@ mod buffa_keynote_chart_axis_value_settings_generated {
 mod buffa_keynote_placeholder_text_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -643,7 +654,7 @@ mod buffa_keynote_placeholder_text_generated {
 mod buffa_keynote_speaker_notes_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -669,7 +680,7 @@ mod buffa_keynote_speaker_notes_generated {
 mod buffa_keynote_slide_drawables_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -992,7 +1003,7 @@ mod buffa_formula_generated {
 mod buffa_table_info_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -1019,7 +1030,7 @@ mod buffa_table_info_generated {
 mod buffa_keynote_show_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -1043,7 +1054,7 @@ mod buffa_keynote_show_generated {
 mod buffa_keynote_theme_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -1068,7 +1079,7 @@ mod buffa_keynote_theme_generated {
 mod buffa_pages_section_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -1093,7 +1104,7 @@ mod buffa_pages_section_generated {
 mod buffa_pages_section_background_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -1119,7 +1130,7 @@ mod buffa_pages_section_background_generated {
 mod buffa_pages_body_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -1183,7 +1194,7 @@ mod buffa_pages_media_generated {
 mod buffa_drawable_parent_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -1206,7 +1217,7 @@ mod buffa_drawable_parent_generated {
 mod buffa_drawable_container_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -1230,7 +1241,7 @@ mod buffa_drawable_container_generated {
 mod buffa_pages_movie_caption_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -1256,7 +1267,7 @@ mod buffa_pages_movie_caption_generated {
 mod buffa_pages_footnote_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -1349,7 +1360,7 @@ mod buffa_numbers_table_sort_order_generated {
 mod buffa_keynote_slide_transition_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,
@@ -1375,7 +1386,7 @@ mod buffa_keynote_slide_transition_generated {
 mod buffa_keynote_slide_background_generated {
     #![allow(
         elided_lifetimes_in_paths,
-        reason = "Buffa 0.9.1 generated views elide explicit lifetimes."
+        reason = "Buffa 0.9.2 generated views elide explicit lifetimes."
     )]
     #![allow(
         unreachable_pub,

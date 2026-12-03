@@ -192,7 +192,9 @@ impl DecodeOptions {
             // this finite allowance keeps the lazy parity view bounded.
             .with_unknown_field_limit(self.max_fields)
             // The sidecar has no repeated owned fields.
-            .with_element_memory_limit(0)
+            .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+                self.max_message_bytes,
+            ))
             .with_recursion_limit(self.max_depth)
     }
 }

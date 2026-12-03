@@ -121,9 +121,11 @@ impl DecodeOptions {
         BuffaDecodeOptions::new()
             .with_max_message_size(self.max_message_bytes)
             .with_unknown_field_limit(self.max_fields)
-            // Buffa 0.9.1 does not charge deferred allocations against this
-            // setting. The handwritten budget remains authoritative.
-            .with_element_memory_limit(0)
+            // The handwritten budget remains authoritative; this allowance
+            // only admits the lazy view's deferred fragment slots.
+            .with_element_memory_limit(crate::lazy_view_element_memory_limit(
+                self.max_message_bytes,
+            ))
             .with_recursion_limit(self.recursion_limit)
     }
 }

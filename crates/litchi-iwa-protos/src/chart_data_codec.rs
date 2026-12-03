@@ -270,7 +270,7 @@ impl DecodeOptions {
             // Unknown fields are structurally bounded by the strict pass and
             // must remain ignorable for future native GridValue fields.
             .with_unknown_field_limit(self.max_fields)
-            .with_element_memory_limit(0)
+            .with_element_memory_limit(crate::lazy_view_element_memory_limit(self.max_input_bytes))
             .with_recursion_limit(self.max_depth.min(MAX_RECURSION_LIMIT))
     }
 }
