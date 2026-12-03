@@ -893,6 +893,28 @@ pub fn parse_sxvdex(data: &[u8]) -> Result<PivotViewFieldExtension> {
     })
 }
 
+/// [MS-XLS] 2.1.7.20.6: PIVOTLI is an SXLI followed by zero or more
+/// Continue records. A physical boundary can fall inside a layout line.
+pub(crate) fn layout_payload<'a>(
+    first: &'a [u8],
+    remaining: &mut litchi_biff::Records<'a>,
+) -> Result<std::borrow::Cow<'a, [u8]>> {
+    let mut payload = std::borrow::Cow::Borrowed(first);
+    let mut lookahead = remaining.clone();
+    while let Some(record) = lookahead.next().transpose()? {
+        if record.kind().get() != 0x003c {
+            break;
+        }
+        let bytes = payload.to_mut();
+        bytes
+            .try_reserve(record.payload().len())
+            .map_err(|_| Error::Allocation("PivotTable layout lines"))?;
+        bytes.extend_from_slice(record.payload());
+        *remaining = lookahead.clone();
+    }
+    Ok(payload)
+}
+
 pub(crate) fn parse_sxli(
     data: &[u8],
     expected_lines: usize,

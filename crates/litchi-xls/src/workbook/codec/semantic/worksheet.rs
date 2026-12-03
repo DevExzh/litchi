@@ -577,7 +577,12 @@ impl<R: Read + Seek> Reader<R> {
                 if record.kind().get() == pivot_table::SXVIEW_TYPE {
                     worksheet.source_pivot_table_count += 1;
                 }
-                match pivot_table_collector.feed_record(record.kind().get(), record.payload()) {
+                let payload = if record.kind().get() == pivot_table::SXLI_TYPE {
+                    pivot_table::layout_payload(record.payload(), records_iter)?
+                } else {
+                    std::borrow::Cow::Borrowed(record.payload())
+                };
+                match pivot_table_collector.feed_record(record.kind().get(), &payload) {
                     Ok(true) => continue,
                     Ok(false) => {},
                     Err(error) if is_unreadable_pivot(&error) => {

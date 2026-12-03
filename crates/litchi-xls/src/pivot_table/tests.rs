@@ -236,3 +236,16 @@ mod parse_tests {
         }
     }
 }
+
+#[test]
+fn continued_layout_preserves_a_split_item_and_the_following_record() {
+    let line = [0, 0, 0, 0, 1, 0, 0, 0, 7, 0];
+    let tail = [0x3c, 0, 1, 0, 0, 0xf1, 0, 0, 0];
+    let mut records = litchi_biff::Records::new(&tail, litchi_biff::Limits::default()).unwrap();
+    let joined = super::layout_payload(&line[..9], &mut records).unwrap();
+    assert_eq!(
+        super::parse_sxli(&joined, 1, 1).unwrap()[0].item_indices,
+        [7]
+    );
+    assert_eq!(records.next().unwrap().unwrap().kind().get(), 0xf1);
+}

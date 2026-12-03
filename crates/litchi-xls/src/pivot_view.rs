@@ -719,11 +719,14 @@ fn rewrite_workbook_stream(
 fn rewrite_worksheet(input: &[u8], tables: &[PivotTable]) -> Result<Vec<u8>> {
     let mut output = Vec::with_capacity(input.len());
     let mut inserted = false;
+    let mut layout = false;
     for (start, end, kind, body_start, body_end) in record_ranges(input)? {
-        let remove = is_worksheet_view_record(kind)
-            && (kind != QSI_SX_TAG_TYPE
-                || parse_qsi_sx_tag(&input[body_start..body_end])
-                    .is_ok_and(|tag| tag.table_type == 1));
+        layout = kind == SXLI_TYPE || (layout && kind == 0x003c);
+        let remove = layout
+            || is_worksheet_view_record(kind)
+                && (kind != QSI_SX_TAG_TYPE
+                    || parse_qsi_sx_tag(&input[body_start..body_end])
+                        .is_ok_and(|tag| tag.table_type == 1));
         if kind == EOF && !inserted {
             for table in tables {
                 output.extend_from_slice(&serialize_table(table)?);
@@ -877,15 +880,16 @@ fn write_lines(out: &mut Vec<u8>, lines: &[PivotLayoutLine]) -> Result<()> {
     for line in lines {
         body.extend_from_slice(&line.repeated_item_count.to_le_bytes());
         body.extend_from_slice(&line.item_type.to_le_bytes());
-        body.extend_from_slice(
-            &crate::utils::truncate_usize_to_u16(line.item_indices.len()).to_le_bytes(),
-        );
+        body.extend_from_slice(&line.displayed_item_count.to_le_bytes());
         body.extend_from_slice(&line.custom_name_flags.to_le_bytes());
         for value in &line.item_indices {
             body.extend_from_slice(&value.to_le_bytes());
         }
     }
-    record(out, SXLI_TYPE, &body)
+    for (index, chunk) in body.chunks(MAX_RECORD).enumerate() {
+        record(out, if index == 0 { SXLI_TYPE } else { 0x003c }, chunk)?;
+    }
+    Ok(())
 }
 fn write_field_extension(out: &mut Vec<u8>, value: &PivotViewFieldExtension) -> Result<()> {
     let mut body = Vec::new();
