@@ -297,15 +297,16 @@ impl SourceBackedOptions {
         self
     }
 
-    /// The bounds on the external-link records an eager materialization of
-    /// the workbook keeps.
+    /// The bounds on the external-link records of the workbook: the open
+    /// refuses a workbook past one, and an eager materialization keeps the
+    /// records within them.
     #[must_use]
     pub const fn external_link_limits_value(&self) -> crate::ExternalLinkLimits {
         self.external_link_limits
     }
 
-    /// Sets the bounds on the external-link records an eager
-    /// materialization of the workbook keeps.
+    /// Sets the bounds on the external-link records of the workbook, which
+    /// the open and an eager materialization apply.
     #[must_use]
     pub const fn external_link_limits(mut self, limits: crate::ExternalLinkLimits) -> Self {
         self.external_link_limits = limits;
