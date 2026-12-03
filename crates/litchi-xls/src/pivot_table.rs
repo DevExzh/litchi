@@ -15,6 +15,7 @@
 //! - Apache POI `org.apache.poi.hssf.record.pivottable.*`
 
 mod codec;
+mod formula;
 mod model;
 mod package;
 #[cfg(test)]

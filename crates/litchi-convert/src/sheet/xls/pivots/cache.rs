@@ -103,12 +103,15 @@ pub(super) fn from_xls(
     let cache = reader
         .pivot_cache_for_table(table)
         .map_err(|_| unsupported("unreadable linked PivotCache"))?;
+    if !cache.calculated_items().is_empty() {
+        return Err(unsupported("calculated PivotCache items"));
+    }
     definition.refresh_on_load = cache.flags() & 4 != 0;
     for field in cache.fields() {
         if field.grouping().is_some() || field.group_parent().is_some() {
             return Err(unsupported("grouped PivotCache field"));
         }
-        if field.flags() & 0x8000 != 0 {
+        if field.flags() & 0x8000 != 0 || !field.formula_records().is_empty() {
             return Err(unsupported("calculated PivotCache field"));
         }
         if field.name().is_empty() {

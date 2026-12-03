@@ -24,12 +24,22 @@ fn query_table_records_are_not_read_as_pivot_tables() {
 }
 
 #[test]
-fn an_odbc_pivot_cache_is_left_out_and_recorded() {
+fn an_odbc_pivot_cache_reads_its_calculated_fields_and_saved_rows() {
     let package = open("790521.xls");
-    assert!(count(&package, WorkbookDefect::PivotCacheUnreadable) >= 1);
+    assert_eq!(count(&package, WorkbookDefect::PivotCacheUnreadable), 0);
     let workbook = package.workbook();
     let reader = workbook.reader_ref().unwrap();
-    assert!(reader.pivot_caches().is_empty());
+    let cache = &reader.pivot_caches()[0];
+    assert_eq!(cache.fields().len(), 9);
+    assert_eq!(
+        cache
+            .fields()
+            .iter()
+            .filter(|f| !f.formula_records().is_empty())
+            .count(),
+        2
+    );
+    assert_eq!(cache.rows().len(), 3415);
 }
 
 #[test]

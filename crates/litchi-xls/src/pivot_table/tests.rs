@@ -242,11 +242,8 @@ fn continued_layout_preserves_a_split_item_and_the_following_record() {
     let line = [0, 0, 0, 0, 1, 0, 0, 0, 7, 0];
     let tail = [0x3c, 0, 1, 0, 0, 0xf1, 0, 0, 0];
     let mut records = litchi_biff::Records::new(&tail, litchi_biff::Limits::default()).unwrap();
-    let joined = super::layout_payload(&line[..9], &mut records).unwrap();
-    assert_eq!(
-        super::parse_sxli(&joined, 1, 1).unwrap()[0].item_indices,
-        [7]
-    );
+    let joined = layout_payload(&line[..9], &mut records).unwrap();
+    assert_eq!(parse_sxli(&joined, 1, 1).unwrap()[0].item_indices, [7]);
     assert_eq!(records.next().unwrap().unwrap().kind().get(), 0xf1);
 }
 
@@ -278,12 +275,12 @@ fn all_inline_cache_rows_can_omit_sxdbb() {
     cache_record(&mut bytes, 0xc9, &3.5f64.to_le_bytes());
     cache_record(&mut bytes, 0xcd, &[1, 0, 0, b'Y']);
     cache_record(&mut bytes, 0xa, &[]);
-    let cache = super::parse_pivot_cache_stream(&bytes).unwrap();
+    let cache = parse_pivot_cache_stream(&bytes).unwrap();
     assert_eq!(
         cache.rows(),
         [
-            vec![super::PivotCacheItem::Number(3.5)],
-            vec![super::PivotCacheItem::from("Y")]
+            vec![PivotCacheItem::Number(3.5)],
+            vec![PivotCacheItem::from("Y")]
         ]
     );
 }
@@ -294,11 +291,47 @@ fn a_missing_invalid_cache_body_is_unsaved_but_a_partial_rowset_is_rejected() {
     let mut missing = bytes.clone();
     cache_record(&mut missing, 0xa, &[]);
     assert!(
-        !super::parse_pivot_cache_stream(&missing)
+        !parse_pivot_cache_stream(&missing)
             .unwrap()
             .has_saved_records()
     );
     cache_record(&mut bytes, 0xc9, &1.0f64.to_le_bytes());
     cache_record(&mut bytes, 0xa, &[]);
-    assert!(super::parse_pivot_cache_stream(&bytes).is_err());
+    assert!(parse_pivot_cache_stream(&bytes).is_err());
+}
+
+#[test]
+fn calculated_cache_formulas_keep_their_operands_and_item_rules() {
+    let mut field = inline_cache(0, 0);
+    let mut formula = Vec::new();
+    cache_record(&mut formula, 0xf9, &[6, 0, 1, 0, 0x18, 0x1d, 0, 0, 0, 0]);
+    cache_record(&mut formula, 0xf6, &[0, 0, 0, 0, 0xff, 0xff, 0, 0]);
+    field.extend_from_slice(&formula);
+    cache_record(&mut field, 0xa, &[]);
+    assert_eq!(
+        parse_pivot_cache_stream(&field).unwrap().fields()[0].formula_records(),
+        formula
+    );
+
+    let mut item = inline_cache(0, 0);
+    let directory = item.split_off(24);
+    let mut ext = [0; 12];
+    ext[8] = 1;
+    cache_record(&mut item, 0x122, &ext);
+    let mut rule = Vec::new();
+    cache_record(&mut rule, 0xf9, &[3, 0, 0, 0, 0x1e, 1, 0]);
+    cache_record(&mut rule, 0xf0, &[0, 0, 0, 0, 0, 0, 1, 0]);
+    cache_record(&mut rule, 0xf2, &[0, 0, 0, 0, 0, 0, 1, 0]);
+    cache_record(&mut rule, 0xf5, &[0, 0]);
+    cache_record(&mut rule, 0x103, &[0, 0, 0xff, 0xff]);
+    item.extend_from_slice(&rule);
+    item.extend_from_slice(&directory);
+    cache_record(&mut item, 0xa, &[]);
+    assert_eq!(
+        parse_pivot_cache_stream(&item).unwrap().calculated_items(),
+        [rule]
+    );
+    // The formula declares a named operand but its next record is SxRule.
+    item[44 + 2] = 1;
+    assert!(parse_pivot_cache_stream(&item).is_err());
 }

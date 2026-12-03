@@ -304,12 +304,20 @@ pub(crate) fn pivot_cache_data_flags(items: &[PivotCacheItem]) -> u16 {
 pub struct PivotCacheField {
     pub(crate) name: String,
     pub(crate) flags: u16,
+    pub(crate) formula_records: Vec<u8>,
     pub(crate) group_parent: Option<u16>,
     pub(crate) group_base: Option<u16>,
     pub(crate) items: Vec<PivotCacheItem>,
     pub(crate) grouping: Option<PivotCacheGrouping>,
 }
 impl PivotCacheField {
+    /// The framed SxFmla and its SxName/SXPair operands for a calculated field.
+    /// An ordinary field returns an empty slice.
+    #[must_use]
+    pub fn formula_records(&self) -> &[u8] {
+        &self.formula_records
+    }
+
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
@@ -351,12 +359,19 @@ pub struct PivotCache {
     pub(crate) stream_id: u16,
     pub(crate) flags: u16,
     pub(crate) record_count: u32,
+    pub(crate) calculated_items: Vec<Vec<u8>>,
     pub(crate) fields: Vec<PivotCacheField>,
     pub(crate) rows: Vec<Vec<PivotCacheItem>>,
     pub(crate) shared_indices: Vec<u16>,
     pub(crate) indices_per_row: usize,
 }
 impl PivotCache {
+    /// One complete framed SXFORMULA production per calculated item, in source order.
+    #[must_use]
+    pub fn calculated_items(&self) -> &[Vec<u8>] {
+        &self.calculated_items
+    }
+
     #[must_use]
     pub const fn stream_id(&self) -> u16 {
         self.stream_id

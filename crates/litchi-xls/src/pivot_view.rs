@@ -1025,6 +1025,16 @@ fn record(out: &mut Vec<u8>, kind: u16, body: &[u8]) -> Result<()> {
 fn regenerate_caches(caches: &[PivotCache], dirty: &HashSet<u16>) -> Result<HashMap<u16, Vec<u8>>> {
     let mut result = HashMap::new();
     for cache in caches.iter().filter(|c| dirty.contains(&c.stream_id())) {
+        if !cache.calculated_items().is_empty()
+            || cache
+                .fields()
+                .iter()
+                .any(|f| !f.formula_records().is_empty())
+        {
+            return Err(Error::UnsupportedFeature(
+                "regenerating a PivotCache with calculated items or fields".into(),
+            ));
+        }
         let source = cache
             .fields()
             .iter()

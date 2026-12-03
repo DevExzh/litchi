@@ -204,11 +204,16 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
         ));
     }
     let mut position = 1usize;
-    if records
-        .get(position)
-        .is_some_and(|(kind, _)| *kind == 0x0122)
-    {
+    let mut calculated_items = Vec::new();
+    if let Some((0x0122, ext)) = records.get(position) {
+        if ext.len() != 12 {
+            return Err(cache_invalid(0x0122, "invalid SXDBEx length"));
+        }
+        let count = binary::read_u32_le_at(ext, 8)?;
         position += 1;
+        for _ in 0..count {
+            calculated_items.push(super::formula::item(&records, &mut position)?);
+        }
     }
     let mut fields = Vec::with_capacity(field_count);
     for _ in 0..field_count {
@@ -239,6 +244,11 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
             return Err(cache_invalid(*kind, "invalid SXFDBTYPE"));
         }
         position += 1;
+        let formula_records = if records.get(position).is_some_and(|r| r.0 == 0xf9) {
+            super::formula::field(&records, &mut position)?
+        } else {
+            Vec::new()
+        };
         let mut group_items = Vec::with_capacity(group_count);
         for _ in 0..group_count {
             let (kind, body) = records
@@ -380,6 +390,7 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
             ));
         }
         fields.push(PivotCacheField {
+            formula_records,
             name,
             flags,
             group_parent: (flags & 0x0008 != 0).then_some(raw_parent),
@@ -476,6 +487,7 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
         stream_id,
         flags: cache_flags,
         record_count,
+        calculated_items,
         fields,
         rows,
         shared_indices,
