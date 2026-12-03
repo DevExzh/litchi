@@ -586,6 +586,13 @@ fn oversized_cache_definitions_and_views_leave_independent_pivots_intact() {
                 })
                 .collect();
         }
+        if oversized_items {
+            let only = workbook(vec![first.clone()]);
+            let dropped =
+                litchi_convert::sheet::xls_to_xlsx(&only, &attribute_budget(2500)).unwrap();
+            assert_eq!(dropped.report.converted(Category::Pivots), 0);
+            assert!(dropped.output.workbook().pivot_caches().is_empty());
+        }
         let mut small = config(true);
         small.name = "Small".into();
         let source = workbook(vec![first, second, small]);

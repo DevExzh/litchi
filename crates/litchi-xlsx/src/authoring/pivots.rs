@@ -3,15 +3,17 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 use litchi_opc::constants::{content_type as ct, relationship_type as rt};
 
 use super::opc::{PartSpec, Rel};
 use crate::Result;
 use crate::error::invalid;
 use crate::pivot::cache::{Definition, Records};
-use crate::pivot::writer::{TableDefinition, TableLayout, write_pivot_table_with_layout};
-use crate::pivot::{write_pivot_cache_definition, write_pivot_cache_records};
+use crate::pivot::write_pivot_cache_records;
+use crate::pivot::writer::{
+    TableDefinition, TableLayout, write_pivot_cache_definition_with_limit,
+    write_pivot_table_with_layout,
+};
 
 /// Pivot caches and worksheet views for a newly authored workbook.
 /// Several views may use the same workbook cache ID.
@@ -173,12 +175,6 @@ impl PivotParts {
                     .map_err(|_| invalid("too many PivotCache records"))?,
             );
             let target = format!("pivotCacheRecords{id}.xml");
-            parts.push(PartSpec {
-                name: format!("/xl/pivotCache/{target}"),
-                content_type: ct::SML_PIVOT_CACHE_RECORDS,
-                data: write_pivot_cache_records(records)?.into_bytes(),
-                rels: Vec::new(),
-            });
             definition.id = Some("rId1".into());
             rels.push(internal("rId1".into(), rt::PIVOT_CACHE_RECORDS, target));
         } else {
@@ -197,13 +193,20 @@ impl PivotParts {
                 external: true,
             });
         }
+        let definition_xml =
+            write_pivot_cache_definition_with_limit(&definition, self.max_xml_attributes)?;
+        if let Some(records) = records {
+            parts.push(PartSpec {
+                name: format!("/xl/pivotCache/pivotCacheRecords{id}.xml"),
+                content_type: ct::SML_PIVOT_CACHE_RECORDS,
+                data: write_pivot_cache_records(records)?.into_bytes(),
+                rels: Vec::new(),
+            });
+        }
         parts.push(PartSpec {
             name: format!("/xl/pivotCache/pivotCacheDefinition{id}.xml"),
             content_type: ct::SML_PIVOT_CACHE_DEFINITION,
-            data: checked_part(
-                write_pivot_cache_definition(&definition)?,
-                self.max_xml_attributes,
-            )?,
+            data: definition_xml.into_bytes(),
             rels,
         });
         self.caches.insert(
@@ -264,10 +267,8 @@ impl PivotParts {
                 "PivotTable automatic sort refers to a missing data field",
             ));
         }
-        let data = checked_part(
-            write_pivot_table_with_layout(table, layout)?,
-            self.max_xml_attributes,
-        )?;
+        let data =
+            write_pivot_table_with_layout(table, layout, self.max_xml_attributes)?.into_bytes();
         cache.referenced = true;
         self.table_count += 1;
         self.tables.entry(sheet).or_default().push(PartSpec {
@@ -336,36 +337,6 @@ impl PivotParts {
         }
         Ok(xml)
     }
-}
-
-// The complete definition or view is still private at this point. Count its
-// actual attributes before assigning a part name, ID or relationship.
-fn checked_part(xml: String, maximum: Option<usize>) -> Result<Vec<u8>> {
-    // Even a one-letter attribute with an empty value occupies five bytes.
-    if let Some(maximum) = maximum.filter(|&n| xml.len() / 5 > n) {
-        let mut reader = quick_xml::Reader::from_str(&xml);
-        let mut attributes = 0;
-        loop {
-            match reader
-                .read_event()
-                .map_err(|e| invalid(format!("invalid PivotTable part XML: {e}")))?
-            {
-                quick_xml::events::Event::Start(tag) | quick_xml::events::Event::Empty(tag) => {
-                    attributes += tag.unchecked_attributes().count();
-                },
-                quick_xml::events::Event::Eof => break,
-                _ => {},
-            }
-        }
-        if attributes > maximum {
-            return Err(crate::Error::limit(
-                crate::LimitKind::XmlAttributes,
-                attributes,
-                maximum,
-            ));
-        }
-    }
-    Ok(xml.into_bytes())
 }
 
 fn internal(id: String, kind: &'static str, target: String) -> Rel {
