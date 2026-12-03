@@ -321,9 +321,8 @@ impl Cell {
 
     /// Get the text content of this cell.
     ///
-    /// Concatenates all text from all paragraphs in the cell, without page
-    /// or section break characters (0x0C), which Word ignores inside a
-    /// table.
+    /// Concatenates the direct paragraphs of the cell, omitting page and
+    /// section break characters (0x0C), which Word ignores inside a table.
     pub fn text(&self) -> Result<&str> {
         Ok(&self.text)
     }

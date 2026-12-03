@@ -228,7 +228,10 @@ fn cells_from_row_paragraphs(
         }
     }
 
-    if !cell_paragraphs.is_empty() {
+    if cell_paragraphs
+        .iter()
+        .any(|p| p.properties().table_depth() <= depth)
+    {
         finish(cell_paragraphs, &mut cells);
     }
 

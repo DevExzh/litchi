@@ -808,6 +808,48 @@ fn label_texts(package: &Package) -> Vec<Option<String>> {
 }
 
 #[test]
+fn word6_table_cell_labels_follow_the_descriptors_numbering_direction() {
+    for (across, expected) in [
+        (false, ["1.", "1.", "2.", "2."]),
+        (true, ["1.", "2.", "3.", "4."]),
+    ] {
+        let cell = [
+            vec![24, 1, 13, 10],
+            anld(&anlv(0, 0, 1, 0, 0, 1), [0, u8::from(across), 0, 0], b"."),
+        ]
+        .concat();
+        let row = [24, 1, 25, 1];
+        let package = Word6::new()
+            .paragraph(b"A\x07", 0, &cell)
+            .paragraph(b"B\x07", 0, &cell)
+            .paragraph(b"\x07", 0, &row)
+            .paragraph(b"C\x07", 0, &cell)
+            .paragraph(b"D\x07", 0, &cell)
+            .paragraph(b"\x07", 0, &row)
+            .open();
+        let elements = package.document().elements_with_list_labels().unwrap();
+        let litchi_doc::Element::Table(table) = &elements[0].element else {
+            panic!("expected table")
+        };
+        let mut labels = Vec::new();
+        for row in table.rows().unwrap() {
+            for cell in row.cells().unwrap() {
+                labels.push(
+                    cell.paragraphs().unwrap()[0]
+                        .list_label()
+                        .unwrap()
+                        .as_ref()
+                        .unwrap()
+                        .text()
+                        .to_owned(),
+                );
+            }
+        }
+        assert_eq!(labels, expected);
+    }
+}
+
+#[test]
 fn word6_auto_numbering_reads_and_shows_the_labels_word_shows() {
     let numbered = [vec![13, 10], anld(&anlv(0, 0, 1, 0, 0, 1), [0; 4], b".")].concat();
     // A bullet: no number, the Symbol font's bullet character before it.

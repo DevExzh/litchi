@@ -484,8 +484,14 @@ fn resolve_doc_lists(
     use litchi_doc::parts::numbering::{ListFollowCharacter, ListLabelKind};
 
     let elements = document.elements_with_list_labels()?;
-    let mut blocks = Vec::with_capacity(elements.len());
-    let mut resolved = Vec::with_capacity(elements.len());
+    let mut blocks = Vec::new();
+    blocks
+        .try_reserve_exact(elements.len())
+        .map_err(|source| allocation("Markdown DOC blocks", source))?;
+    let mut resolved = Vec::new();
+    resolved
+        .try_reserve_exact(elements.len())
+        .map_err(|source| allocation("Markdown DOC list metadata", source))?;
     // The Word level and content column of each Markdown list item that
     // encloses the next item. A Markdown item nests only under real
     // Markdown list items, with its marker at its parent's content column,
