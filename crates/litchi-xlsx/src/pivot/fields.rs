@@ -198,13 +198,16 @@ impl Subtotal {
     pub fn to_pivot_value_function(self) -> PivotValueFunction {
         match self {
             Self::Average => PivotValueFunction::Average,
-            Self::Count | Self::CountNums => PivotValueFunction::Count,
+            Self::Count => PivotValueFunction::Count,
+            Self::CountNums => PivotValueFunction::CountNums,
             Self::Max => PivotValueFunction::Max,
             Self::Min => PivotValueFunction::Min,
             Self::Sum => PivotValueFunction::Sum,
-            Self::Product | Self::StdDev | Self::StdDevP | Self::Var | Self::VarP => {
-                PivotValueFunction::Custom
-            },
+            Self::Product => PivotValueFunction::Product,
+            Self::StdDev => PivotValueFunction::StdDev,
+            Self::StdDevP => PivotValueFunction::StdDevP,
+            Self::Var => PivotValueFunction::Var,
+            Self::VarP => PivotValueFunction::VarP,
         }
     }
 }
@@ -265,4 +268,22 @@ impl Default for AxisItem {
 #[derive(Debug, Clone)]
 pub struct AxisField {
     pub x: u32,
+}
+
+impl AxisField {
+    /// The values pseudo-field for a table with multiple data fields.
+    /// Its signed SpreadsheetML field index is -2.
+    pub const DATA_LAYOUT: Self = Self {
+        x: (-2_i32).cast_unsigned(),
+    };
+
+    pub(super) fn xml_index(&self) -> crate::Result<i32> {
+        if self.x == Self::DATA_LAYOUT.x {
+            Ok(-2)
+        } else {
+            i32::try_from(self.x).map_err(|_| {
+                crate::error::invalid("PivotTable axis field exceeds the signed field index range")
+            })
+        }
+    }
 }

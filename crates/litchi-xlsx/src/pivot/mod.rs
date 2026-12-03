@@ -74,6 +74,18 @@ pub enum PivotValueFunction {
     Average,
     Min,
     Max,
+    /// Count of numeric values.
+    CountNums,
+    /// Product of the values.
+    Product,
+    /// Sample standard deviation.
+    StdDev,
+    /// Population standard deviation.
+    StdDevP,
+    /// Sample variance.
+    Var,
+    /// Population variance.
+    VarP,
     Custom,
 }
 
@@ -113,6 +125,8 @@ pub struct PivotTable {
     pub sheet_name: String,
     pub cache_id: u32,
     pub location_ref: String,
+    /// Axis and zero-based position of the values pseudo-field when present.
+    pub data_layout: Option<(PivotAxis, usize)>,
     pub row_fields: Vec<PivotFieldRole>,
     pub column_fields: Vec<PivotFieldRole>,
     pub filter_fields: Vec<PivotFieldRole>,

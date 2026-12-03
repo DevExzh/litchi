@@ -1,0 +1,175 @@
+//! Workbook cache registration and worksheet-owned PivotTable parts.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+
+use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+
+use super::opc::{PartSpec, Rel};
+use crate::Result;
+use crate::error::invalid;
+use crate::pivot::cache::{Definition, Records};
+use crate::pivot::writer::{TableDefinition, TableLayout, write_pivot_table_with_layout};
+use crate::pivot::{write_pivot_cache_definition, write_pivot_cache_records};
+
+/// Pivot caches and worksheet views for a newly authored workbook.
+/// Several views may use the same workbook cache ID.
+#[derive(Default)]
+pub struct PivotParts {
+    caches: BTreeMap<u32, Vec<PartSpec>>,
+    tables: BTreeMap<usize, Vec<PartSpec>>,
+    table_count: usize,
+}
+
+impl PivotParts {
+    /// Register a cache and its optional saved records. The writer assigns the
+    /// records relationship and record count. Without records the cache will
+    /// refresh from its source on load.
+    ///
+    /// # Errors
+    ///
+    /// Rejects duplicate cache IDs, invalid definitions, or records whose
+    /// width or shared-item indexes disagree with the cache fields.
+    pub fn add_cache(
+        &mut self,
+        id: u32,
+        mut definition: Definition,
+        records: Option<&Records>,
+    ) -> Result<()> {
+        if self.caches.contains_key(&id) {
+            return Err(invalid("duplicate workbook PivotCache ID"));
+        }
+        let mut parts = Vec::new();
+        let mut rels = Vec::new();
+        definition.id = None;
+        definition.save_data = records.is_some();
+        if let Some(records) = records {
+            for row in &records.records {
+                if row.values.len() != definition.cache_fields.len() {
+                    return Err(invalid(
+                        "PivotCache record width differs from its field count",
+                    ));
+                }
+                for (value, field) in row.values.iter().zip(&definition.cache_fields) {
+                    if let crate::pivot::cache::Item::Index(index) = value
+                        && *index as usize >= field.shared_items.len()
+                    {
+                        return Err(invalid(
+                            "PivotCache record index exceeds its field's shared items",
+                        ));
+                    }
+                }
+            }
+            definition.record_count = Some(
+                u32::try_from(records.records.len())
+                    .map_err(|_| invalid("too many PivotCache records"))?,
+            );
+            let target = format!("pivotCacheRecords{id}.xml");
+            parts.push(PartSpec {
+                name: format!("/xl/pivotCache/{target}"),
+                content_type: ct::SML_PIVOT_CACHE_RECORDS,
+                data: write_pivot_cache_records(records)?.into_bytes(),
+                rels: Vec::new(),
+            });
+            definition.id = Some("rId1".into());
+            rels.push(internal("rId1".into(), rt::PIVOT_CACHE_RECORDS, target));
+        } else {
+            definition.refresh_on_load = true;
+            definition.enable_refresh = true;
+            definition.record_count = None;
+        }
+        parts.push(PartSpec {
+            name: format!("/xl/pivotCache/pivotCacheDefinition{id}.xml"),
+            content_type: ct::SML_PIVOT_CACHE_DEFINITION,
+            data: write_pivot_cache_definition(&definition)?.into_bytes(),
+            rels,
+        });
+        self.caches.insert(id, parts);
+        Ok(())
+    }
+
+    /// Attach a view of a registered cache to a zero-based worksheet.
+    ///
+    /// # Errors
+    ///
+    /// Rejects an unregistered cache ID or an invalid table definition.
+    pub fn add_table(
+        &mut self,
+        sheet: usize,
+        table: &TableDefinition<'_>,
+        layout: &TableLayout<'_>,
+    ) -> Result<()> {
+        let id = table.cache_id;
+        if !self.caches.contains_key(&id) {
+            return Err(invalid("PivotTable references an unregistered cache ID"));
+        }
+        let data = write_pivot_table_with_layout(table, layout)?.into_bytes();
+        self.table_count += 1;
+        self.tables.entry(sheet).or_default().push(PartSpec {
+            name: format!("/xl/pivotTables/pivotTable{}.xml", self.table_count),
+            content_type: ct::SML_PIVOT_TABLE,
+            data,
+            rels: vec![internal(
+                "rId1".into(),
+                rt::PIVOT_CACHE_DEFINITION,
+                format!("../pivotCache/pivotCacheDefinition{id}.xml"),
+            )],
+        });
+        Ok(())
+    }
+
+    pub(super) fn take_tables(
+        &mut self,
+        sheet: usize,
+        parts: &mut Vec<PartSpec>,
+        rels: &mut Vec<Rel>,
+    ) {
+        for table in self.tables.remove(&sheet).into_iter().flatten() {
+            // The worksheet owns each table through an implicit relationship.
+            let target = table.name.trim_start_matches("/xl/");
+            rels.push(internal(
+                format!("rId{}", rels.len() + 1),
+                rt::PIVOT_TABLE,
+                format!("../{target}"),
+            ));
+            parts.push(table);
+        }
+    }
+
+    pub(super) fn finish(
+        self,
+        parts: &mut Vec<PartSpec>,
+        rels: &mut Vec<Rel>,
+    ) -> std::io::Result<String> {
+        if !self.tables.is_empty() {
+            return Err(std::io::Error::other(
+                "PivotTable refers to a missing worksheet",
+            ));
+        }
+        let mut xml = String::new();
+        if !self.caches.is_empty() {
+            xml.push_str("<pivotCaches>");
+            for (id, cache) in self.caches {
+                let rid = format!("rId{}", rels.len() + 1);
+                let _ = write!(xml, r#"<pivotCache cacheId="{id}" r:id="{rid}"/>"#);
+                rels.push(internal(
+                    rid,
+                    rt::PIVOT_CACHE_DEFINITION,
+                    format!("pivotCache/pivotCacheDefinition{id}.xml"),
+                ));
+                parts.extend(cache);
+            }
+            xml.push_str("</pivotCaches>");
+        }
+        Ok(xml)
+    }
+}
+
+fn internal(id: String, kind: &'static str, target: String) -> Rel {
+    Rel {
+        id,
+        kind,
+        target,
+        external: false,
+    }
+}

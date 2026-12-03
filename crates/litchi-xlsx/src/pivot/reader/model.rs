@@ -28,6 +28,7 @@ pub(super) struct PivotTableParser {
     pub(super) sheet_name: String,
     pub(super) location_ref: String,
     pub(super) field_names: Vec<String>,
+    pub(super) data_layout: Option<(super::super::PivotAxis, usize)>,
     pub(super) row_indexes: Vec<u32>,
     pub(super) column_indexes: Vec<u32>,
     pub(super) row_field_count: usize,

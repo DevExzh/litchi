@@ -267,6 +267,7 @@ fn parses_prefixed_pivot_table_definition() {
     assert_eq!(table.location_ref, "$A$1:$C$5");
     assert_eq!(table.field_names, ["Region", "Field1"]);
     assert_eq!(table.row_fields.len(), 1);
+    assert_eq!(table.data_layout, Some((crate::pivot::PivotAxis::Row, 0)));
     assert_eq!(table.column_fields[0].field_name, "Field1");
     assert_eq!(table.filter_fields[0].field_name, "Region");
     assert_eq!(table.data_fields[0].function, PivotValueFunction::Average);

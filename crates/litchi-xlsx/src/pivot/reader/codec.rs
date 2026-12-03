@@ -19,13 +19,33 @@ use quick_xml::events::{BytesStart, Event};
 use quick_xml::name::{NamespaceResolver, ResolveResult};
 use quick_xml::reader::NsReader;
 
+fn optional_xstring(
+    element: &BytesStart<'_>,
+    name: &[u8],
+    decoder: Decoder,
+) -> SheetResult<Option<String>> {
+    unqualified_attribute_value(element, name, decoder)?
+        .map(|value| crate::raw::strings::decode_spreadsheet_text(&value))
+        .transpose()
+}
+
+fn required_xstring(
+    element: &BytesStart<'_>,
+    name: &[u8],
+    decoder: Decoder,
+    description: &str,
+) -> SheetResult<String> {
+    optional_xstring(element, name, decoder)?
+        .ok_or_else(|| invalid(format!("missing {description} attribute")))
+}
+
 impl PivotTableParser {
     fn from_root(
         element: &BytesStart<'_>,
         decoder: Decoder,
         sheet_name: &str,
     ) -> SheetResult<Self> {
-        let name = required_string(element, b"name", decoder, "pivot-table name")?;
+        let name = required_xstring(element, b"name", decoder, "pivot-table name")?;
         if name.is_empty() {
             return Err(invalid("pivot-table name cannot be empty"));
         }
@@ -37,6 +57,7 @@ impl PivotTableParser {
             sheet_name: sheet_name.to_string(),
             location_ref: String::new(),
             field_names: Vec::new(),
+            data_layout: None,
             row_indexes: Vec::new(),
             column_indexes: Vec::new(),
             row_field_count: 0,
@@ -193,7 +214,7 @@ impl PivotTableParser {
         if parent == TableContext::PivotFields
             && is_spreadsheetml_name(namespace, element.name(), b"pivotField")
         {
-            let name = unqualified_attribute_value(element, b"name", decoder)?
+            let name = optional_xstring(element, b"name", decoder)?
                 .unwrap_or_else(|| format!("Field{}", self.field_names.len()));
             self.field_names.push(name);
             return Ok(TableContext::PivotField);
@@ -229,7 +250,16 @@ impl PivotTableParser {
                 } else {
                     self.column_indexes.push(index);
                 }
-            } else if index != -2 {
+            } else if index == -2 {
+                let placement = if parent == TableContext::RowFields {
+                    (PivotAxis::Row, self.row_field_count - 1)
+                } else {
+                    (PivotAxis::Column, self.column_field_count - 1)
+                };
+                if self.data_layout.replace(placement).is_some() {
+                    return Err(invalid("duplicate PivotTable values axis field"));
+                }
+            } else {
                 return Err(invalid(format!("invalid pivot axis field index '{index}'")));
             }
             return Ok(TableContext::Other);
@@ -272,7 +302,7 @@ impl PivotTableParser {
             self.data_fields.push(RawDataField {
                 field_index,
                 function,
-                display_name: unqualified_attribute_value(element, b"name", decoder)?,
+                display_name: optional_xstring(element, b"name", decoder)?,
             });
             return Ok(TableContext::Other);
         }
@@ -377,6 +407,7 @@ impl PivotTableParser {
             sheet_name: self.sheet_name,
             cache_id: self.cache_id,
             location_ref: self.location_ref,
+            data_layout: self.data_layout,
             row_fields,
             column_fields,
             filter_fields,
@@ -444,7 +475,7 @@ impl PivotCacheParser {
             "pivot cache enableRefresh",
         )?
         .unwrap_or(true);
-        cache.refreshed_by = unqualified_attribute_value(element, b"refreshedBy", decoder)?;
+        cache.refreshed_by = optional_xstring(element, b"refreshedBy", decoder)?;
         cache.refreshed_date = optional_f64(
             element,
             b"refreshedDate",
@@ -653,12 +684,12 @@ impl PivotCacheParser {
                     "worksheetSource requires a worksheet pivot-cache source",
                 ));
             }
-            self.cache.source_worksheet = unqualified_attribute_value(element, b"sheet", decoder)?;
+            self.cache.source_worksheet = optional_xstring(element, b"sheet", decoder)?;
             self.cache.source_ref = unqualified_attribute_value(element, b"ref", decoder)?;
             if let Some(reference) = self.cache.source_ref.as_deref() {
                 validate_cell_range(reference, "pivot cache source")?;
             }
-            self.cache.source_name = unqualified_attribute_value(element, b"name", decoder)?;
+            self.cache.source_name = optional_xstring(element, b"name", decoder)?;
             self.cache.source_relationship_id =
                 relationship_attribute_value(element, b"id", decoder, resolver)?;
             if self.cache.source_relationship_id.as_deref() == Some("") {
@@ -999,11 +1030,11 @@ pub(super) fn validate_pivot_cache_records(
 
 fn parse_cache_field_element(element: &BytesStart<'_>, decoder: Decoder) -> SheetResult<Field> {
     let mut field = Field {
-        name: required_string(element, b"name", decoder, "pivot cache field name")?,
+        name: required_xstring(element, b"name", decoder, "pivot cache field name")?,
         ..Default::default()
     };
-    field.caption = unqualified_attribute_value(element, b"caption", decoder)?;
-    field.property_name = unqualified_attribute_value(element, b"propertyName", decoder)?;
+    field.caption = optional_xstring(element, b"caption", decoder)?;
+    field.property_name = optional_xstring(element, b"propertyName", decoder)?;
     field.server_field =
         optional_bool(element, b"serverField", decoder, "pivot cache serverField")?;
     field.unique_list =
@@ -1014,7 +1045,7 @@ fn parse_cache_field_element(element: &BytesStart<'_>, decoder: Decoder) -> Shee
         decoder,
         "pivot cache number format ID",
     )?;
-    field.formula = unqualified_attribute_value(element, b"formula", decoder)?;
+    field.formula = optional_xstring(element, b"formula", decoder)?;
     field.sql_type = optional_i32(element, b"sqlType", decoder, "pivot cache SQL type")?;
     field.hierarchy = optional_i32(element, b"hierarchy", decoder, "pivot cache hierarchy")?;
     field.level = optional_u32(element, b"level", decoder, "pivot cache level")?;
@@ -1065,7 +1096,7 @@ fn parse_shared_item(
         )?)));
     }
     if is_spreadsheetml_name(namespace, element.name(), b"s") {
-        return Ok(Some(Item::String(required_string(
+        return Ok(Some(Item::String(required_xstring(
             element,
             b"v",
             decoder,
@@ -1125,13 +1156,8 @@ fn build_roles(
 }
 
 fn parse_subtotal(subtotal: Option<&str>) -> SheetResult<PivotValueFunction> {
-    match subtotal.unwrap_or("sum") {
-        "sum" => Ok(PivotValueFunction::Sum),
-        "count" | "countNums" => Ok(PivotValueFunction::Count),
-        "average" => Ok(PivotValueFunction::Average),
-        "min" => Ok(PivotValueFunction::Min),
-        "max" => Ok(PivotValueFunction::Max),
-        "product" | "stdDev" | "stdDevp" | "var" | "varp" => Ok(PivotValueFunction::Custom),
-        value => Err(invalid(format!("invalid pivot data subtotal '{value}'"))),
-    }
+    let value = subtotal.unwrap_or("sum");
+    crate::pivot::fields::Subtotal::parse_str(value)
+        .map(crate::pivot::fields::Subtotal::to_pivot_value_function)
+        .ok_or_else(|| invalid(format!("invalid pivot data-field subtotal '{value}'")))
 }
