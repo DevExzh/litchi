@@ -17,9 +17,15 @@ mod production_codec_guard;
 /// Buffa charges `size_of::<&[u8]>()` for every deferred message fragment a
 /// lazy view records. Each fragment occupies at least a tag byte and a length
 /// byte of the input, so a message of at most `max_message_bytes` records at
-/// most half that many fragments. The allowance therefore never refuses input
-/// the message-size limit admits, and the handwritten resource budgets stay
-/// authoritative.
+/// most half that many fragments.
+///
+/// The allowance therefore never refuses input the message-size limit admits,
+/// but only because fragment slots are the only charges these decodes make:
+/// the build script fails unless every element-memory charge in the lazy
+/// views decoded under this allowance is a fragment slot. Any other charge,
+/// such as a generated repeated element view, could exhaust the allowance
+/// and refuse admitted input, so it stops the build for review instead. The
+/// handwritten resource budgets stay authoritative.
 const fn lazy_view_element_memory_limit(max_message_bytes: usize) -> usize {
     (max_message_bytes / 2).saturating_mul(size_of::<&[u8]>())
 }
