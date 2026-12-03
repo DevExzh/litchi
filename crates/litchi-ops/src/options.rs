@@ -300,10 +300,7 @@ impl OpenOptions {
     /// ```
     #[cfg(feature = "xls")]
     #[must_use]
-    pub const fn xls_external_link_limits(
-        mut self,
-        limits: crate::ExternalLinkLimits,
-    ) -> Self {
+    pub const fn xls_external_link_limits(mut self, limits: crate::ExternalLinkLimits) -> Self {
         self.xls_external_link_limits = limits;
         self
     }

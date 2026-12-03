@@ -4544,7 +4544,11 @@ fn open_both_ways(
 fn source_backed_open_enforces_the_external_link_limits_of_an_eager_open() {
     use litchi_xls::{ExternalLinkLimitKind as Kind, ExternalLinkLimits as Limits};
 
-    let sheets = |count: usize| (0..count).map(|index| format!("S{index}")).collect::<Vec<_>>();
+    let sheets = |count: usize| {
+        (0..count)
+            .map(|index| format!("S{index}"))
+            .collect::<Vec<_>>()
+    };
     let one_book = external_supbook_frame(&sheets(1));
     let name_bytes = external_name_frame("Name0").len() - 4;
     let cases: Vec<(Kind, Vec<u8>, Limits, Limits, u64)> = vec![
