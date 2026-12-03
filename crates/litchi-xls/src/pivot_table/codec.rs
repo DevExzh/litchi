@@ -460,7 +460,16 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
             "trailing PivotCache records after EOF",
         ));
     }
-    if cache_flags & 1 != 0 && rows.len() != record_count as usize {
+    // A complete field directory followed immediately by EOF is an empty
+    // cache body. Some producers mark these missing rows as both saved and
+    // invalid. The workbook reports the missing saved records and a consumer
+    // can refresh from the original source. A partial body is ambiguous.
+    let missing_invalid_rows = cache_flags & 3 == 3
+        && rows.is_empty()
+        && records
+            .last()
+            .is_some_and(|&(kind, body)| kind == 0x000a && body.is_empty());
+    if cache_flags & 1 != 0 && rows.len() != record_count as usize && !missing_invalid_rows {
         return Err(cache_invalid(0x00C6, "saved PivotCache row count mismatch"));
     }
     Ok(PivotCache {

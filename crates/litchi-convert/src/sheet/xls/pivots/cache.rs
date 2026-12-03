@@ -124,7 +124,7 @@ pub(super) fn from_xls(
     if definition.cache_fields.is_empty() {
         return Err(unsupported("cache has no fields"));
     }
-    let saved = cache.flags() & 1 != 0 || !cache.rows().is_empty();
+    let saved = cache.has_saved_records();
     let records = if saved {
         let mut records = Records::default();
         for (index, row) in cache.rows().iter().enumerate() {

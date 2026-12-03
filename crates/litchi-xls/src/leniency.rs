@@ -1309,6 +1309,12 @@ pub enum WorkbookDefect {
     /// is zero; the observed value is the record type the failure names, or
     /// zero.
     PivotCacheUnreadable,
+    /// The SXDB declares saved, invalid cache rows ([MS-XLS] 2.4.275),
+    /// but the complete cache field directory is followed immediately by EOF.
+    /// Treat the cache as unsaved so the worksheet source can refresh it,
+    /// as Calc does. The ordinal is the stream ID and the observed value is
+    /// the declared row count.
+    PivotCacheRecordsMissing,
     /// A user-defined `Lbl` record (MS-XLS 2.4.150) had an empty name or a
     /// name containing NUL.
     ///
@@ -1366,6 +1372,7 @@ impl WorkbookDefect {
             WorkbookDefect::DefinedNameShortcut => Some(0x0018),
             WorkbookDefect::SheetSelection => Some(WINDOW1_RECORD),
             WorkbookDefect::PivotCacheUnreadable => None,
+            WorkbookDefect::PivotCacheRecordsMissing => Some(0x00c6),
             WorkbookDefect::DefinedNameText => Some(0x0018),
             WorkbookDefect::BookExtUnreadable => Some(0x0863),
             WorkbookDefect::ExternalSheetName => Some(0x01AE),
@@ -1397,6 +1404,9 @@ impl WorkbookDefect {
             },
             WorkbookDefect::SheetSelection => {
                 "Window1 active sheet or selected count disagrees with Window2"
+            },
+            WorkbookDefect::PivotCacheRecordsMissing => {
+                "SXDB marks missing invalid cache rows as saved"
             },
             WorkbookDefect::PivotCacheUnreadable => {
                 "a PivotCache cannot be read or a PivotTable does not match it"

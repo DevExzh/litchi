@@ -379,6 +379,13 @@ impl<R: Read + Seek> Reader<R> {
                     ),
                 });
             }
+            if cache.flags() & 1 != 0 && !cache.has_saved_records() {
+                self.tolerance.record(
+                    WorkbookDefect::PivotCacheRecordsMissing,
+                    u32::from(expected_stream_id),
+                    cache.record_count(),
+                );
+            }
             pivot_caches.push(cache);
         }
         self.pivot_caches = pivot_caches;

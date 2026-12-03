@@ -287,3 +287,18 @@ fn all_inline_cache_rows_can_omit_sxdbb() {
         ]
     );
 }
+
+#[test]
+fn a_missing_invalid_cache_body_is_unsaved_but_a_partial_rowset_is_rejected() {
+    let mut bytes = inline_cache(3, 2);
+    let mut missing = bytes.clone();
+    cache_record(&mut missing, 0xa, &[]);
+    assert!(
+        !super::parse_pivot_cache_stream(&missing)
+            .unwrap()
+            .has_saved_records()
+    );
+    cache_record(&mut bytes, 0xc9, &1.0f64.to_le_bytes());
+    cache_record(&mut bytes, 0xa, &[]);
+    assert!(super::parse_pivot_cache_stream(&bytes).is_err());
+}

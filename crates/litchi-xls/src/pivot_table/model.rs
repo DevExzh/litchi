@@ -369,6 +369,12 @@ impl PivotCache {
     pub const fn record_count(&self) -> u32 {
         self.record_count
     }
+    /// Whether the source contains saved records, including a saved empty cache.
+    /// A producer-declared invalid cache with a missing record body has none.
+    #[must_use]
+    pub fn has_saved_records(&self) -> bool {
+        !self.rows.is_empty() || (self.flags & 1 != 0 && self.record_count == 0)
+    }
     #[must_use]
     pub fn fields(&self) -> &[PivotCacheField] {
         &self.fields
