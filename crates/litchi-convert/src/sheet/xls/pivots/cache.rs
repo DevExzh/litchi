@@ -1,6 +1,6 @@
 use litchi_xls::{ConsolidationSource, PivotCache, PivotCacheItem, PivotSourceType};
 use litchi_xlsx::authoring::PivotParts;
-use litchi_xlsx::pivot::cache::{CacheRecord, Definition, Field, Item, Records};
+use litchi_xlsx::pivot::cache::{CacheRecord, Definition, Field, Item, Records, SharedItemTypes};
 
 use super::{Mapped, Reader, unsupported};
 use crate::error::Result;
@@ -180,6 +180,7 @@ fn definition(
         return Err(unsupported("calculated PivotCache items"));
     }
     definition.refresh_on_load = cache.flags() & 4 != 0;
+    let mut database_column = 0;
     for (field, view_field) in cache.fields().iter().zip(&table.fields) {
         if field.grouping().is_some() || field.group_parent().is_some() {
             return Err(unsupported("grouped PivotCache field"));
@@ -207,12 +208,20 @@ fn definition(
         if field.name().is_empty() {
             return Err(unsupported("empty PivotCache field name"));
         }
+        let mut inline_value_types = None;
+        if formula.is_none() {
+            if field.items().is_empty() {
+                inline_value_types = inline_types(cache, field, database_column);
+            }
+            database_column += 1;
+        }
         let shared_items = field.items().iter().map(item).collect::<Mapped<_>>()?;
         definition.cache_fields.push(Field {
             name: field.name().into(),
             database_field: formula.is_none(),
             formula,
             shared_items,
+            inline_value_types,
             ..Default::default()
         });
     }
@@ -220,6 +229,33 @@ fn definition(
         return Err(unsupported("cache has no fields"));
     }
     Ok(definition)
+}
+
+fn inline_types(
+    cache: &PivotCache,
+    field: &litchi_xls::PivotCacheField,
+    column: usize,
+) -> Option<SharedItemTypes> {
+    let mut types = SharedItemTypes::default();
+    if cache.rows().is_empty() {
+        // [MS-XLS] 2.4.283: without saved rows SXFDB still declares numeric,
+        // date and text fields. fTextEtcField is ignored when fNumField is set.
+        let flags = field.flags();
+        types.number = flags & 0x20 != 0;
+        types.date = flags & 0x800 != 0;
+        types.text = !types.number && flags & 0x80 != 0;
+        return (types.number || types.date || types.text).then_some(types);
+    }
+    for row in cache.rows() {
+        match row.get(column)? {
+            PivotCacheItem::Number(n) => types.include_number(*n),
+            PivotCacheItem::String(s) => types.include_string(s),
+            PivotCacheItem::Boolean(_) | PivotCacheItem::Error(_) => types.text = true,
+            PivotCacheItem::DateTime(_) => types.date = true,
+            PivotCacheItem::Empty => types.blank = true,
+        }
+    }
+    Some(types)
 }
 
 fn saved_records(cache: &PivotCache, cache_index: u16, maximum: usize) -> Mapped<Option<Records>> {
@@ -347,6 +383,8 @@ mod tests {
         record(&mut bytes, 0xc9, &2.5f64.to_le_bytes());
         record(&mut bytes, 0xa, &[]);
         let cache = litchi_xls::pivot_table::parse_pivot_cache_stream(&bytes).unwrap();
+        let types = inline_types(&cache, &cache.fields()[1], 1).unwrap();
+        assert!(types.blank && types.number && !types.integer && !types.text);
         let saved = saved_records(&cache, 0, 5).unwrap().unwrap();
         let emitted = litchi_xlsx::pivot::write_pivot_cache_records(&saved).unwrap();
         let audit =

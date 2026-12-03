@@ -258,8 +258,8 @@ pub struct AxisItem {
 }
 
 impl AxisItem {
-    /// A blank pivot-line member, written as the signed SpreadsheetML index -1.
-    pub const EMPTY_MEMBER: u32 = u32::MAX;
+    /// The Office index for a blank member position ([MS-OI29500] 2.1.766).
+    pub const EMPTY_MEMBER: u32 = 1_048_832;
 }
 
 impl Default for AxisItem {

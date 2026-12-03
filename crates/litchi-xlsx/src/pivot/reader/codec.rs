@@ -728,16 +728,33 @@ impl PivotCacheParser {
             mark_once(&mut self.field_saw_shared_items, "pivot cache sharedItems")?;
             self.expected_shared_items =
                 optional_u32(element, b"count", decoder, "pivot sharedItems count")?;
+            if let Some(field) = &mut self.pending_field {
+                let flag = |name: &[u8], default: bool| -> SheetResult<bool> {
+                    Ok(
+                        optional_bool(element, name, decoder, "pivot sharedItems type")?
+                            .unwrap_or(default),
+                    )
+                };
+                field.inline_value_types = Some(super::super::cache::SharedItemTypes {
+                    text: flag(b"containsString", true)?,
+                    number: flag(b"containsNumber", false)?,
+                    integer: flag(b"containsInteger", false)?,
+                    date: flag(b"containsDate", false)?,
+                    blank: flag(b"containsBlank", false)?,
+                    long_text: flag(b"longText", false)?,
+                });
+            }
             return Ok(CacheContext::Items);
         }
         if parent == CacheContext::Items {
             let item = parse_shared_item(namespace, element, decoder)?;
             if let Some(item) = item {
-                self.pending_field
+                let field = self
+                    .pending_field
                     .as_mut()
-                    .ok_or_else(|| invalid("pivot shared item outside a cache field"))?
-                    .shared_items
-                    .push(item);
+                    .ok_or_else(|| invalid("pivot shared item outside a cache field"))?;
+                field.inline_value_types = None;
+                field.shared_items.push(item);
                 return Ok(CacheContext::Item);
             }
         }

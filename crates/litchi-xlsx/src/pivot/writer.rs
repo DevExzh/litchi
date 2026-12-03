@@ -385,19 +385,22 @@ fn write_row_col_items(xml: &mut String, tag_name: &str, items: &[AxisItem]) -> 
             write!(xml, r#" i="{}""#, item.i).map_err(fmt_error)?;
         }
 
-        if item.x.is_empty() {
+        if item.item_type == super::ItemType::Grand {
+            // ECMA-376 §18.10.1.44 uses the default zero index on grand totals.
+            xml.push_str("><x/></i>");
+        } else if item.x.is_empty() {
             xml.push_str("/>");
         } else {
             xml.push('>');
             for &x_val in &item.x {
-                let index = if x_val == AxisItem::EMPTY_MEMBER {
-                    -1
+                if x_val == 0 {
+                    xml.push_str("<x/>");
                 } else {
-                    i32::try_from(x_val).map_err(|_| {
+                    let index = i32::try_from(x_val).map_err(|_| {
                         invalid("pivot line member exceeds the signed field index range")
-                    })?
-                };
-                write!(xml, r#"<x v="{index}"/>"#).map_err(fmt_error)?;
+                    })?;
+                    write!(xml, r#"<x v="{index}"/>"#).map_err(fmt_error)?;
+                }
             }
             xml.push_str("</i>");
         }
@@ -780,12 +783,12 @@ fn write_cache_fields(xml: &mut String, fields: &[CacheField]) -> SheetResult<()
             write_bool_attribute(xml, "memberPropertyField", member_property_field)?;
         }
 
-        if field.shared_items.is_empty() {
-            xml.push_str("/>");
-        } else {
+        if field.database_field || !field.shared_items.is_empty() {
             xml.push('>');
-            write_shared_items(xml, &field.shared_items)?;
+            write_shared_items(xml, field)?;
             xml.push_str("</cacheField>");
+        } else {
+            xml.push_str("/>");
         }
     }
 
@@ -793,51 +796,48 @@ fn write_cache_fields(xml: &mut String, fields: &[CacheField]) -> SheetResult<()
     Ok(())
 }
 
-fn write_shared_items(xml: &mut String, items: &[Item]) -> SheetResult<()> {
-    let mut has_text = false;
-    let mut has_number = false;
-    let mut has_date = false;
-    let mut has_blank = false;
-    let mut integers = true;
-    let mut long_text = false;
-    for item in items {
-        match item {
-            Item::Number(n) => {
-                has_number = true;
-                integers &= n.fract() == 0.0;
-            },
-            Item::DateTime(_) => has_date = true,
-            Item::Missing => has_blank = true,
-            Item::String(s) => {
-                has_text = true;
-                long_text |= s.encode_utf16().take(256).count() > 255;
-            },
-            Item::Boolean(_) | Item::Error(_) => has_text = true,
-            Item::Index(_) => {
-                return Err(invalid(
-                    "shared-item indexes are only valid in pivot cache records",
-                ));
-            },
+fn write_shared_items(xml: &mut String, field: &CacheField) -> SheetResult<()> {
+    let items = &field.shared_items;
+    xml.push_str("<sharedItems");
+    let types = if items.is_empty() {
+        let Some(types) = field.inline_value_types else {
+            xml.push_str("/>");
+            return Ok(());
+        };
+        types
+    } else {
+        write!(xml, r#" count="{}""#, items.len()).map_err(fmt_error)?;
+        let mut types = super::cache::SharedItemTypes::default();
+        for item in items {
+            types.include(item);
         }
-    }
-    write!(xml, r#"<sharedItems count="{}""#, items.len()).map_err(fmt_error)?;
-    // SpreadsheetML groups Boolean and error cache items with text when
-    // describing the value types of a cache field.
-    let types = u8::from(has_text) + u8::from(has_number) + u8::from(has_date);
+        types
+    };
+    // [MS-OI29500] 2.1.797 counts Boolean/error values as text and excludes
+    // blanks from the mixed-types count, including for inline fields.
+    let mixed = u8::from(types.text) + u8::from(types.number) + u8::from(types.date) > 1;
     for (name, value, default) in [
-        ("containsString", has_text, true),
-        ("containsNonDate", has_text || has_number || !has_date, true),
-        ("containsSemiMixedTypes", has_text || has_blank, true),
-        ("containsMixedTypes", types > 1, false),
-        ("containsNumber", has_number, false),
-        ("containsInteger", has_number && integers, false),
-        ("containsDate", has_date, false),
-        ("containsBlank", has_blank, false),
-        ("longText", long_text, false),
+        ("containsString", types.text, true),
+        (
+            "containsNonDate",
+            types.text || types.number || !types.date,
+            true,
+        ),
+        ("containsSemiMixedTypes", types.text || types.blank, true),
+        ("containsMixedTypes", mixed, false),
+        ("containsNumber", types.number, false),
+        ("containsInteger", types.integer, false),
+        ("containsDate", types.date, false),
+        ("containsBlank", types.blank, false),
+        ("longText", types.long_text, false),
     ] {
         if value != default {
             write_bool_attribute(xml, name, value)?;
         }
+    }
+    if items.is_empty() {
+        xml.push_str("/>");
+        return Ok(());
     }
     xml.push('>');
 
@@ -924,6 +924,30 @@ mod tests {
                 .any(|byte| matches!(byte, b'\n' | b'\r' | b'\t'))
         );
         assert!(!xml.contains("> <"));
+    }
+
+    #[test]
+    fn excel_axis_members_distinguish_zero_blank_and_grand_total() {
+        let members = [
+            AxisItem {
+                x: vec![0, AxisItem::EMPTY_MEMBER, 3],
+                ..Default::default()
+            },
+            AxisItem {
+                item_type: crate::pivot::ItemType::Grand,
+                ..Default::default()
+            },
+        ];
+        for tag in ["rowItems", "colItems"] {
+            let mut xml = String::new();
+            write_row_col_items(&mut xml, tag, &members).unwrap();
+            assert_eq!(
+                xml,
+                format!(
+                    r#"<{tag} count="2"><i><x/><x v="1048832"/><x v="3"/></i><i t="grand"><x/></i></{tag}>"#
+                )
+            );
+        }
     }
 
     #[test]

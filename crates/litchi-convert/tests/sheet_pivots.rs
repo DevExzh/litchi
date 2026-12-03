@@ -655,3 +655,28 @@ fn oversized_cache_definitions_and_views_leave_independent_pivots_intact() {
         ));
     }
 }
+
+#[test]
+fn inline_cache_fields_describe_their_values_without_saving_shared_items() {
+    let mut config = config(true);
+    config.source_last_row = config.source_first_row + 2;
+    config.source_data = [PivotCacheValue::Number(2.0), PivotCacheValue::Number(2.5)]
+        .into_iter()
+        .map(|value| {
+            let mut row = config.source_data[0].clone();
+            row[3] = value;
+            row
+        })
+        .collect();
+    let source = workbook(vec![config]);
+    let result = litchi_convert::sheet::xls_to_xlsx(&source, &Options::new()).unwrap();
+    let opc = result.output.into_plain_opc();
+    let raw = xml(&opc, "/xl/pivotCache/pivotCacheDefinition1.xml");
+    let parsed = pivot::read_pivot_cache_definition(raw).unwrap().unwrap();
+    let field = &parsed.cache_fields[3];
+    assert!(field.shared_items.is_empty());
+    let types = field.inline_value_types.unwrap();
+    assert!(types.number && !types.blank);
+    assert!(!types.integer && !types.text && !types.date);
+    assert!(raw.contains(r#"<cacheField name="Sales"><sharedItems containsString="0" containsSemiMixedTypes="0" containsNumber="1"/></cacheField>"#));
+}

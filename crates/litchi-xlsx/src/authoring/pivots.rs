@@ -127,6 +127,25 @@ impl PivotParts {
         definition.id = None;
         definition.save_data = records.is_some();
         if let Some(records) = records {
+            for (column, field) in definition
+                .cache_fields
+                .iter_mut()
+                .filter(|f| f.database_field)
+                .enumerate()
+            {
+                if field.shared_items.is_empty()
+                    && field.inline_value_types.is_none()
+                    && !records.records.is_empty()
+                {
+                    let mut types = crate::pivot::cache::SharedItemTypes::default();
+                    for row in &records.records {
+                        if let Some(value) = row.values.get(column) {
+                            types.include(value);
+                        }
+                    }
+                    field.inline_value_types = Some(types);
+                }
+            }
             let database_fields: Vec<_> = definition
                 .cache_fields
                 .iter()
