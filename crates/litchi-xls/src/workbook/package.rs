@@ -337,7 +337,8 @@ impl<R: Read + Seek> Reader<R> {
     }
 
     /// Read the PivotCache storage streams and check the PivotTables
-    /// against them.
+    /// against them. A readable cache has a nonzero SXDB stream ID that
+    /// matches its storage name.
     fn read_pivot_caches(&mut self) -> Result<()> {
         let cache_paths = pivot_cache_stream_paths(self.ole_file.list_streams());
         let mut pivot_caches = Vec::with_capacity(cache_paths.len());
