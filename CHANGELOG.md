@@ -266,6 +266,14 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- An XLS workbook opened from a path whose external links exceed a default
+  bound of `ExternalLinkLimits` (such as more than 256 sheets of one linked
+  workbook) no longer opens: the open fails with `limit_exceeded` naming
+  the bound, as an open of its bytes does, instead of a later edit,
+  conversion or read failing. To open such a trusted file, raise the bound with
+  `OpenOptions::xls_external_link_limits`, the CLI's
+  `--xls-max-external-sheets`/`--xls-max-cached-cells`, or Python's
+  `open(path, xls_max_external_sheets=..., xls_max_cached_cells=...)`.
 - Crate versions are 0.1.0.
 - Newly authored documents name litchi as their producer: new
   documents, builders, streaming writers and conversions write `litchi`
@@ -486,6 +494,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- An XLS workbook opened from a path is checked against its external-link
+  bounds at open, so path and byte opens refuse the same workbooks.
+- `litchi-ops` documentation builds without default features and with the
+  `encryption` feature alone.
 - The DOC writer stores a list level's `rgbxchNums` in placeholder order, so a
   level text such as `(%3)` keeps its number.
 - Python and command-line suggestions name their own API. An edit of a
