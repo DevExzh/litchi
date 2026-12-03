@@ -17,8 +17,9 @@ use crate::sprm_operations::{
     SPRM_P_F_CONTEXTUAL_SPACING, SPRM_P_F_DYA_AFTER_AUTO, SPRM_P_F_DYA_BEFORE_AUTO,
     SPRM_P_F_MIRROR_INDENTS, SPRM_P_F_NO_ALLOW_OVERLAP, SPRM_P_F_OPEN_TCH, SPRM_P_IPGP,
     SPRM_P_ISTD, SPRM_P_ISTD_PERMUTE, SPRM_P_JC_LOGICAL, SPRM_P_NEST_2000, SPRM_P_RSID,
-    SPRM_P_TTWO, SPRM_P_WALL, SPRM_P_WORD6_NUMBER_LEVEL, SPRM_P_WORD6_STYLE_ANLD,
-    SPRM_P_WORD6_STYLE_NUMBER_LEVEL, get_sprm_operation, get_sprm_type,
+    SPRM_P_TTWO, SPRM_P_WALL, SPRM_P_WORD2_SEQUENCE_FORMAT, SPRM_P_WORD2_SEQUENCE_NUMBER,
+    SPRM_P_WORD6_NUMBER_LEVEL, SPRM_P_WORD6_STYLE_ANLD, SPRM_P_WORD6_STYLE_NUMBER_LEVEL,
+    get_sprm_operation, get_sprm_type,
 };
 use litchi_core::binary::read_u16_le;
 
@@ -360,6 +361,14 @@ impl ParagraphProperties {
             // The Word 6.0/95 autonumbering the Word 6.0/95 reader carries in
             // opcodes Word 97 does not define. A value that does not decode
             // is ignored: no Word 97 document gives these opcodes a meaning.
+            SPRM_P_WORD2_SEQUENCE_FORMAT => {
+                pap.legacy_numbering.word2_sequence_format = sprm.operand_byte();
+                return Ok(());
+            },
+            SPRM_P_WORD2_SEQUENCE_NUMBER => {
+                pap.legacy_numbering.word2_sequence_number = sprm.operand_byte();
+                return Ok(());
+            },
             SPRM_P_WORD6_NUMBER_LEVEL => {
                 pap.legacy_numbering.level = sprm.operand_byte().filter(|level| *level <= 12);
                 return Ok(());

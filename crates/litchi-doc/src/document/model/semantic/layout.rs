@@ -362,11 +362,11 @@ impl Document {
         Ok(elements)
     }
 
-    /// [`Self::elements`], each top-level paragraph paired with the list
-    /// label Word displays in front of it.
+    /// [`Self::elements`] with the list labels Word displays in the body and in table cells.
     ///
     /// The labels come from [`Self::list_label_resolver`] fed with every
     /// paragraph, so the paragraphs of tables advance the counters too.
+    /// Cell paragraphs expose their labels through [`Paragraph::list_label`].
     /// A table, and a paragraph that is not in a list, pairs with `None`;
     /// a list paragraph pairs with its label or with the reason it cannot
     /// be resolved.
@@ -376,15 +376,14 @@ impl Document {
     /// Returns the errors of [`Self::paragraphs`].
     pub fn elements_with_list_labels(&self) -> Result<Vec<LabeledElement>> {
         let mut resolver = self.list_label_resolver();
-        let label = std::cell::Cell::new(None);
         let mut elements = Vec::new();
         self.group_elements(
-            |paragraph| label.set(resolver.resolve(paragraph).transpose()),
+            |paragraph| paragraph.set_list_label(resolver.resolve(paragraph).transpose()),
             |element| {
                 elements.push(match element {
                     Grouped::Paragraph(paragraph) => LabeledElement {
+                        label: paragraph.list_label().cloned(),
                         element: crate::Element::Paragraph(Box::new(paragraph)),
-                        label: label.take(),
                     },
                     Grouped::Table(table) => LabeledElement {
                         element: crate::Element::Table(Box::new(table)),
@@ -407,15 +406,15 @@ impl Document {
     /// paragraph element is emitted right after its own inspection.
     fn group_elements(
         &self,
-        mut inspect: impl FnMut(&Paragraph),
+        mut inspect: impl FnMut(&mut Paragraph),
         mut emit: impl FnMut(Grouped),
     ) -> Result<()> {
         use super::super::validation::{BlockGrouper, Placement};
 
         let mut grouper = BlockGrouper::default();
         let mut table = Vec::new();
-        for paragraph in self.paragraphs()? {
-            inspect(&paragraph);
+        for mut paragraph in self.paragraphs()? {
+            inspect(&mut paragraph);
             match grouper.place(paragraph.properties().table_depth()) {
                 Placement::TableContinue => table.push(paragraph),
                 Placement::TableStart => {

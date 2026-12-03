@@ -274,6 +274,7 @@ pub struct Cell {
     text: Arc<String>,
     /// Cell content (paragraphs) - shared via Arc for efficient cloning
     paragraphs: Arc<Vec<Paragraph>>,
+    depth: u32,
     /// Cell properties (if available)
     properties: Option<CellProperties>,
     /// Where the cell sits in the document's CP space.
@@ -287,6 +288,7 @@ impl Cell {
         Self {
             text: Arc::new(text),
             paragraphs: Arc::new(vec![para]),
+            depth: 0,
             properties: None,
             cp_range: None,
         }
@@ -296,9 +298,11 @@ impl Cell {
     pub(crate) fn with_properties(
         paragraphs: Vec<Paragraph>,
         properties: Option<CellProperties>,
+        depth: u32,
     ) -> Self {
         let mut text = paragraphs
             .iter()
+            .filter(|p| p.properties().table_depth() <= depth)
             .filter_map(|p| p.text().ok())
             .collect::<Vec<&str>>()
             .join("\n");
@@ -309,6 +313,7 @@ impl Cell {
         Self {
             text: Arc::new(text),
             paragraphs: Arc::new(paragraphs),
+            depth,
             properties,
             cp_range: None,
         }
@@ -316,18 +321,30 @@ impl Cell {
 
     /// Get the text content of this cell.
     ///
-    /// Concatenates all text from all paragraphs in the cell, without page
-    /// or section break characters (0x0C), which Word ignores inside a
-    /// table.
+    /// Concatenates the direct paragraphs of the cell, omitting page and
+    /// section break characters (0x0C), which Word ignores inside a table.
     pub fn text(&self) -> Result<&str> {
         Ok(&self.text)
     }
 
-    /// Get all paragraphs in this cell.
-    ///
-    /// Returns a cloned vector. Cloning is relatively cheap due to Rc-based sharing.
+    /// The paragraphs directly in this cell, in document order.
     pub fn paragraphs(&self) -> Result<Vec<Paragraph>> {
-        Ok((*self.paragraphs).clone())
+        Ok(self
+            .paragraphs
+            .iter()
+            .filter(|p| p.properties().table_depth() <= self.depth)
+            .cloned()
+            .collect())
+    }
+
+    /// All content paragraphs of this cell in document order, including those
+    /// inside nested tables. Row-end marks carry no content.
+    ///
+    /// In [`crate::Document::elements_with_list_labels`], each paragraph
+    /// carries its resolved [list label](Paragraph::list_label).
+    #[must_use]
+    pub fn paragraphs_including_nested(&self) -> &[Paragraph] {
+        &self.paragraphs
     }
 
     /// Get the cell properties.
@@ -654,7 +671,7 @@ mod tests {
             Paragraph::new("\u{c}Item No".to_string()),
             Paragraph::new("Second".to_string()),
         ];
-        let cell = Cell::with_properties(paragraphs, None);
+        let cell = Cell::with_properties(paragraphs, None, 1);
         assert_eq!(cell.text().unwrap(), "Item No\nSecond");
     }
 
@@ -753,11 +770,11 @@ mod tests {
             },
             ..CellProperties::default()
         };
-        let styled_cell = || Cell::with_properties(Vec::new(), Some(CellProperties::default()));
+        let styled_cell = || Cell::with_properties(Vec::new(), Some(CellProperties::default()), 1);
         let mut rows = vec![
             Row::with_properties(
                 vec![
-                    Cell::with_properties(Vec::new(), Some(direct)),
+                    Cell::with_properties(Vec::new(), Some(direct), 1),
                     styled_cell(),
                 ],
                 row_properties(),

@@ -8,6 +8,7 @@ use super::model::{ListFollowCharacter, ListTables, NumberFormat};
 use crate::paragraph::Paragraph;
 
 mod legacy;
+mod merged_cells;
 
 /// The number of levels a list definition can have.
 const LEVELS: usize = 9;
@@ -207,7 +208,8 @@ impl fmt::Display for ListLabelError {
 impl std::error::Error for ListLabelError {}
 
 /// One top-level element of [`crate::Document::elements_with_list_labels`]
-/// with the list label Word displays in front of it.
+/// with the list label Word displays in front of it. The paragraphs of a table
+/// expose their own labels through [`Paragraph::list_label`].
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct LabeledElement {
@@ -318,6 +320,21 @@ type Counters = [Option<u32>; LEVELS];
 ///   that includes previous levels starts with the label of the level
 ///   above it. A level without a number shows its text alone, as a bullet
 ///   when the text is one symbol or the paragraph is bulleted.
+/// - WinWord 2 stores single-byte sequence properties. Direct levels 1
+///   through 9 number the outline and 10 numbers body paragraphs. With the
+///   default decimal format each shows its own number followed by a period.
+///   Within a run, level 12 is an unnumbered first-level item. The first two
+///   outline levels continue counting across it. Deeper levels start new sequences
+///   under their new parents, following LibreOffice's [`NextAnlLine`][word-pause]
+///   and [`ValidateHierarchical`][list-tree]. A Word 2 numbered run (`CHP.fNumRun`)
+///   retains its stored text alongside the resolved paragraph label. A label
+///   of `1.` followed by stored text `1. Typed` displays as `1. 1. Typed`,
+///   as in LibreOffice. Other formats, sequence glyphs and style-only
+///   numbering that do not establish a label, and unresolved Macintosh 4/5
+///   sequence properties, leave the stored text visible and are reported as
+///   [`crate::word6::Word2Defect::UnresolvedSequenceNumbering`].
+/// - Covered cells and table row marks have no visible list paragraph and do
+///   not advance the counters. The first cell of a merge counts normally.
 /// - Every story (main text, footnotes, headers and footers, comments,
 ///   endnotes, text boxes, header text boxes) keeps its own counters.
 ///
@@ -328,10 +345,14 @@ type Counters = [Option<u32>; LEVELS];
 /// language, ordinal (`1st`), cardinal text (`One`) and ordinal text
 /// (`First`). Any other format, or a number outside a
 /// format's range, is reported as a [`ListLabelError`] instead of a guess.
+///
+/// [word-pause]: https://github.com/LibreOffice/core/blob/master/sw/source/filter/ww8/ww8par2.cxx
+/// [list-tree]: https://docs.libreoffice.org/sw/html/SwNumberTree_8cxx_source.html#l00168
 pub struct ListLabelResolver<'d> {
     tables: Option<&'d ListTables>,
     stories: Vec<(u32, u32)>,
     story: Option<usize>,
+    covered_cells: Vec<crate::CpRange>,
     /// The index of the first definition of each `lsid`.
     definitions: HashMap<u32, usize>,
     counters: HashMap<u32, Counters>,
@@ -396,11 +417,21 @@ impl<'d> ListLabelResolver<'d> {
             tables,
             stories,
             story: None,
+            covered_cells: Vec::new(),
             definitions,
             counters: HashMap::new(),
             started: HashSet::new(),
             legacy,
         }
+    }
+
+    pub(crate) fn with_merged_cells(
+        mut self,
+        text: &crate::parts::text::TextExtractor,
+        pap: Option<&crate::parts::pap_bin_table::PapBinTable>,
+    ) -> Self {
+        self.covered_cells = merged_cells::ranges(text, pap, &self.stories);
+        self
     }
 
     /// The label of `paragraph`, which must follow the paragraphs given
@@ -415,13 +446,21 @@ impl<'d> ListLabelResolver<'d> {
     /// level is missing, or when its label cannot be rendered. A paragraph
     /// whose label fails leaves the counters as they were.
     pub fn resolve(&mut self, paragraph: &Paragraph) -> Result<Option<ListLabel>, ListLabelError> {
-        if let Some(range) = paragraph.cp_range() {
-            self.enter_story(range.start());
-        }
+        let covered = paragraph.cp_range().is_some_and(|range| {
+            let cp = range.start();
+            self.enter_story(cp);
+            let index = self.covered_cells.partition_point(|r| r.end() <= cp);
+            self.covered_cells
+                .get(index)
+                .is_some_and(|r| r.contains(cp))
+        });
         if let Some(legacy) = &mut self.legacy {
-            return legacy.resolve(paragraph);
+            return legacy.resolve(paragraph, covered);
         }
         let properties = paragraph.properties();
+        if covered || properties.is_table_row_end || properties.inner_table_row_end {
+            return Ok(None);
+        }
         let Some(signed_lfo) = properties
             .list_format_override
             .filter(|value| !matches!(*value, 0 | NOT_IN_LIST))

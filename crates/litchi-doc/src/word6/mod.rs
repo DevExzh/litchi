@@ -356,10 +356,15 @@ pub enum Word2Defect {
     /// opcode LibreOffice gives it. Recorded once per opcode.
     UnmappedSprm,
     /// A character flag the document model does not carry: a Word 2.0
-    /// system-vanish or numbered-run flag, or a Word for Macintosh flag or
+    /// system-vanish flag, or a Word for Macintosh flag or
     /// colour value whose meaning is not known. The context is the file
     /// offset of the character property group. Recorded once per document.
     CharacterFlag,
+    /// An unresolved sequence-numbering property or a WinWord 2 numbered-run
+    /// flag (`fNumRun`). The flagged run keeps its stored text even when
+    /// [`crate::Document::list_label_resolver`] supplies a paragraph label.
+    /// The context is the first affected property group's file offset.
+    UnresolvedSequenceNumbering,
     /// Revision-marked (deleted or inserted) text. Word 2.0 records no
     /// revision author, so the marks are not carried: the text reads as
     /// ordinary text, as LibreOffice shows it. The context is the file
@@ -393,6 +398,9 @@ impl Word2Defect {
         match self {
             Self::UnknownSprm => "skipped an undefined Word 2.0 SPRM as a variable-length SPRM",
             Self::UnmappedSprm => "skipped a Word 2.0 property that has no Word 97 counterpart",
+            Self::UnresolvedSequenceNumbering => {
+                "kept the stored text for unresolved sequence numbering"
+            },
             Self::CharacterFlag => "dropped a character flag the document model does not carry",
             Self::RevisionMark => "read Word 2.0 revision-marked text as ordinary text",
             Self::UnreadTable => "did not read a Word for Macintosh table it does not interpret",

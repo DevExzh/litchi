@@ -173,15 +173,16 @@ impl<'d> Legacy<'d> {
     pub(super) fn resolve(
         &mut self,
         paragraph: &Paragraph,
+        covered: bool,
     ) -> Result<Option<ListLabel>, ListLabelError> {
         let properties = paragraph.properties();
         if let Some(range) = paragraph.cp_range() {
             self.enter_section(range.start());
         }
-        if properties.is_table_row_end {
-            // A row-end mark neither ends nor continues a run.
+        if properties.is_table_row_end || properties.inner_table_row_end {
             self.column = 0;
-            self.after_cell = false;
+            // The next row resumes its first column unless numbering runs across cells.
+            self.after_cell = true;
             return Ok(None);
         }
         let in_table = properties.table_depth() > 0;
@@ -196,7 +197,11 @@ impl<'d> Legacy<'d> {
         }
         self.in_table = in_table;
         self.after_cell = properties.is_table_cell_end;
-        let label = self.number(paragraph, properties);
+        let label = if covered {
+            Ok(None)
+        } else {
+            self.number(paragraph, properties)
+        };
         if properties.is_table_cell_end {
             self.column += 1;
         }
@@ -208,10 +213,19 @@ impl<'d> Legacy<'d> {
         paragraph: &Paragraph,
         properties: &ParagraphProperties,
     ) -> Result<Option<ListLabel>, ListLabelError> {
-        let own = properties.legacy_numbering.level;
+        let numbering = &properties.legacy_numbering;
+        let own = numbering.word2_sequence_number.or(numbering.level);
         if let Some(area) = self.area {
             match own {
-                Some(SKIPPED) => {},
+                Some(SKIPPED) => {
+                    if numbering.word2_sequence_number.is_some() {
+                        // LibreOffice's NextAnlLine inserts an uncounted top-level
+                        // item. ValidateHierarchical continues its children's
+                        // sequence from the preceding item's last child.
+                        // Grandchildren and deeper descendants have new parents.
+                        self.rules[area.rule].counters[2..].fill(None);
+                    }
+                },
                 Some(level) if Kind::of(level) == Some(area.kind) => {},
                 Some(level) => self.stop(Kind::of(level)),
                 None => self.stop(None),
@@ -398,6 +412,24 @@ impl<'d> Legacy<'d> {
                 for upper in 0..=index {
                     rule.define(upper, Some(&outline.levels[upper]));
                 }
+            },
+            _ if let Some(sequence) = properties.legacy_numbering.word2_sequence_number => {
+                if sequence == 11
+                    || properties
+                        .legacy_numbering
+                        .word2_sequence_format
+                        .unwrap_or(0)
+                        != 0
+                {
+                    // The sequence position is known even when its glyph is not.
+                    rule.count(index);
+                    return Ok(None);
+                }
+                rule.formats[index].get_or_insert_with(|| LegacyAutoNumbering {
+                    hanging_indent: true,
+                    suffix: ".".to_owned(),
+                    ..LegacyAutoNumbering::default()
+                });
             },
             _ => rule.define(index, own),
         }

@@ -2,6 +2,7 @@
 use crate::cp_range::CpRange;
 use crate::package::Result;
 use crate::parts::chp::{CharacterProperties, UnderlineStyle, VerticalPosition};
+use crate::parts::numbering::{ListLabel, ListLabelError};
 use crate::parts::revisions::RevisionAuthorTable;
 use crate::revision::{
     DisplayFieldRevisionMark, NumberingRevisionMark, RevisionKind, RevisionMark, RevisionReason,
@@ -50,6 +51,7 @@ pub struct Paragraph {
     runs: Vec<Run>,
     /// Paragraph formatting properties (PAP)
     properties: crate::parts::pap::ParagraphProperties,
+    list_label: Option<std::result::Result<ListLabel, ListLabelError>>,
     /// Resolved paragraph-formatting revision metadata.
     formatting_revision: Option<RevisionMark>,
     /// Resolved paragraph numbering revision metadata.
@@ -88,6 +90,7 @@ impl Paragraph {
             properties: crate::parts::pap::ParagraphProperties::default(),
             formatting_revision: None,
             numbering_revision: None,
+            list_label: None,
             table_formatting_revision: None,
             cp_range: None,
             marked: false,
@@ -111,6 +114,7 @@ impl Paragraph {
             properties: crate::parts::pap::ParagraphProperties::default(),
             formatting_revision: None,
             numbering_revision: None,
+            list_label: None,
             table_formatting_revision: None,
             cp_range: None,
             marked: false,
@@ -132,6 +136,7 @@ impl Paragraph {
             properties,
             formatting_revision: None,
             numbering_revision: None,
+            list_label: None,
             table_formatting_revision: None,
             cp_range: None,
             marked: false,
@@ -182,6 +187,23 @@ impl Paragraph {
     #[must_use]
     pub fn properties(&self) -> &crate::parts::pap::ParagraphProperties {
         &self.properties
+    }
+
+    /// The label computed by [`Document::elements_with_list_labels`], or the
+    /// reason it could not be resolved. This includes paragraphs in table cells.
+    /// Plain paragraphs and paragraphs read without that projection return `None`.
+    ///
+    /// [`Document::elements_with_list_labels`]: crate::Document::elements_with_list_labels
+    #[must_use]
+    pub fn list_label(&self) -> Option<&std::result::Result<ListLabel, ListLabelError>> {
+        self.list_label.as_ref()
+    }
+
+    pub(crate) fn set_list_label(
+        &mut self,
+        label: Option<std::result::Result<ListLabel, ListLabelError>>,
+    ) {
+        self.list_label = label;
     }
 
     /// The paragraph's character positions, its paragraph or cell mark

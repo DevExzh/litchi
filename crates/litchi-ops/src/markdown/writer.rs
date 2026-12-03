@@ -362,26 +362,31 @@ fn cell_parts(cell: &crate::view::document::Cell) -> Result<Vec<CellPart>> {
         }
     }
     #[cfg(feature = "doc")]
-    if let crate::view::document::Cell::Doc(cell) = cell {
-        // A cell's special characters show what they stand for, as in a
-        // paragraph; its text leaves out page breaks, as `Cell::text` does.
-        let paragraphs = cell.paragraphs()?;
-        let mut special = false;
-        let mut texts = Vec::with_capacity(paragraphs.len());
-        for paragraph in &paragraphs {
-            let runs = paragraph.runs()?;
-            special |= runs.iter().any(|run| run.properties().is_spec);
-            texts.push(
-                runs.iter()
-                    .map(litchi_doc::Run::displayed_text)
-                    .collect::<String>(),
-            );
+    if let crate::view::document::Cell::Doc(doc_cell) = cell {
+        use litchi_doc::parts::numbering::ListFollowCharacter;
+
+        if !cell.horizontal_merge()?.owns_content() || !cell.vertical_merge()?.owns_content() {
+            return Ok(Vec::new());
         }
-        if special {
-            let mut text = texts.join("\n");
-            text.retain(|character| character != '\u{c}');
-            return Ok(vec![CellPart::Text(text)]);
+
+        let mut text = String::new();
+        for (index, paragraph) in doc_cell.paragraphs_including_nested().iter().enumerate() {
+            if index > 0 {
+                text.push('\n');
+            }
+            if let Some(label) = paragraph.list_label() {
+                let label = label.as_ref().map_err(super::document::doc_label_error)?;
+                text.push_str(label.text());
+                if !label.text().is_empty() && label.follow() != ListFollowCharacter::Nothing {
+                    text.push(' ');
+                }
+            }
+            for run in paragraph.runs()? {
+                text.push_str(&run.displayed_text());
+            }
         }
+        text.retain(|character| character != '\u{c}');
+        return Ok(vec![CellPart::Text(text)]);
     }
     Ok(vec![CellPart::Text(cell.text()?)])
 }

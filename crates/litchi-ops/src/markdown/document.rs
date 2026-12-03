@@ -13,7 +13,7 @@ use super::{allocation, invariant, unrepresentable};
 use crate::format::docx::DocxOwner;
 #[cfg(feature = "odt")]
 use crate::format::odt::OdtOwner;
-use crate::view::document::Inner;
+use crate::view::document::{DocumentElement, Inner};
 use crate::{DocumentView, Result};
 
 /// Convert a document view, naming its format on every error.
@@ -29,8 +29,6 @@ pub(super) fn convert(view: &DocumentView<'_>, options: &MarkdownOptions) -> Res
     )
 )]
 fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Result<String> {
-    use crate::view::document::DocumentElement;
-
     validate_projection(view)?;
 
     // Write metadata first (must be sequential)
@@ -44,12 +42,11 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
     };
 
     // Extract all document elements (paragraphs and tables) in document order
-    let elements = view.elements()?;
+    let (elements, mut resolved_lists) = elements_with_lists(view)?;
     #[cfg(feature = "docx")]
     let docx_bundle = docx_document(view)?
         .map(|document| super::docx::Bundle::build(&elements, &document))
         .transpose()?;
-    let mut resolved_lists = list_items(view)?;
     let mut heading_levels = heading_levels(view)?;
     if resolved_lists.is_empty() {
         resolved_lists
@@ -292,22 +289,31 @@ fn docx_document(view: &DocumentView<'_>) -> Result<Option<litchi_docx::Document
 
 /// Resolve list semantics while the format owner and its definitions remain
 /// available.
-fn list_items(view: &DocumentView<'_>) -> Result<Vec<Option<ListItemInfo>>> {
+fn elements_with_lists(
+    view: &DocumentView<'_>,
+) -> Result<(Vec<DocumentElement>, Vec<Option<ListItemInfo>>)> {
+    #[cfg(feature = "doc")]
     #[allow(
-        unreachable_patterns,
-        reason = "match arms are feature-gated; some are unreachable depending on the enabled features"
+        irrefutable_let_patterns,
+        reason = "a DOC-only build has one document variant"
     )]
-    match view.inner() {
-        #[cfg(feature = "doc")]
-        Inner::Doc(doc) => resolve_doc_lists(doc.reader()?),
+    if let Inner::Doc(doc) = view.inner() {
+        let result = resolve_doc_lists(doc.reader()?);
+        doc.check_source()?;
+        return result;
+    }
+    let elements = view.elements()?;
+    #[allow(unreachable_patterns, reason = "document formats are feature-gated")]
+    let lists = match view.inner() {
         #[cfg(feature = "docx")]
         Inner::Docx(docx) => {
             let package = docx.markdown_package()?;
             docx.owner()
-                .finish((|| resolve_docx_lists(&package.document()?))())
+                .finish((|| resolve_docx_lists(&package.document()?))())?
         },
-        _ => Ok(Vec::new()),
-    }
+        _ => Vec::new(),
+    };
+    Ok((elements, lists))
 }
 
 /// Preserve ODT outline levels while the ODT semantic model is still
@@ -471,10 +477,17 @@ pub(super) fn doc_paragraph_in_list(
 /// number sequence shows its literal level text, or nothing. A label that
 /// cannot be resolved refuses the conversion.
 #[cfg(feature = "doc")]
-fn resolve_doc_lists(document: &litchi_doc::Document) -> Result<Vec<Option<ListItemInfo>>> {
+fn resolve_doc_lists(
+    document: &litchi_doc::Document,
+) -> Result<(Vec<DocumentElement>, Vec<Option<ListItemInfo>>)> {
+    use crate::view::document::{Paragraph, Table};
     use litchi_doc::parts::numbering::{ListFollowCharacter, ListLabelKind};
 
     let elements = document.elements_with_list_labels()?;
+    let mut blocks = Vec::new();
+    blocks
+        .try_reserve_exact(elements.len())
+        .map_err(|source| allocation("Markdown DOC blocks", source))?;
     let mut resolved = Vec::new();
     resolved
         .try_reserve_exact(elements.len())
@@ -486,16 +499,18 @@ fn resolve_doc_lists(document: &litchi_doc::Document) -> Result<Vec<Option<ListI
     // plain paragraph.
     let mut open: Vec<(u8, usize)> = Vec::new();
     for element in elements {
+        blocks.push(match element.element {
+            litchi_doc::Element::Paragraph(p) => {
+                DocumentElement::Paragraph(Box::new(Paragraph::Doc(*p)))
+            },
+            litchi_doc::Element::Table(t) => DocumentElement::Table(Box::new(Table::Doc(t))),
+        });
         let Some(label) = element.label else {
             open.clear();
             resolved.push(None);
             continue;
         };
-        let label = label.map_err(|error| {
-            unrepresentable(format!(
-                "Markdown export cannot show a DOC list label: {error}"
-            ))
-        })?;
+        let label = label.map_err(|e| doc_label_error(&e))?;
         let marker = if label.kind() == ListLabelKind::Bullet {
             Some(None)
         } else if let Some((number, suffix)) = label.arabic_marker()
@@ -533,5 +548,14 @@ fn resolve_doc_lists(document: &litchi_doc::Document) -> Result<Vec<Option<ListI
         };
         resolved.push(Some(info));
     }
-    Ok(resolved)
+    Ok((blocks, resolved))
+}
+
+#[cfg(feature = "doc")]
+pub(super) fn doc_label_error(
+    error: &litchi_doc::parts::numbering::ListLabelError,
+) -> crate::Error {
+    unrepresentable(format!(
+        "Markdown export cannot show a DOC list label: {error}"
+    ))
 }
