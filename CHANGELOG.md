@@ -476,8 +476,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - `soapberry-zip` reads within explicit archive limits and parallelizes only
   through an explicit session.
 - `minified_xml!` moved to the new `xml-minifier-macros` crate.
-- Dependency updates, including PyO3 0.30 and zip 9; `reqwest` and `rowan`
-  removed; allsorts, flate2 and zlib-rs vendored.
+- Dependency updates, including PyO3 0.30, zip 9 and buffa 0.9.2;
+  `reqwest` and `rowan` removed; allsorts, flate2 and zlib-rs vendored.
 - Release engineering: docs.rs metadata on every published crate, an
   ordered crate publish script with a pre-upload version check, MSRV and
   Python-binding CI, Python wheels on tags and a weekly fuzz run.
