@@ -582,6 +582,7 @@ impl Package {
         let crate::legacy::Lowered {
             mut book,
             mut report,
+            pivot_table_count,
             notes,
             charged,
         } = lowered;
@@ -646,6 +647,7 @@ impl Package {
                     version,
                     bytes,
                     report,
+                    pivot_table_count,
                     notes,
                 })),
             }),
@@ -658,6 +660,17 @@ impl Package {
     #[must_use]
     pub fn legacy_version(&self) -> Option<crate::records::BiffVersion> {
         self.inner.legacy.as_ref().map(|legacy| legacy.version)
+    }
+
+    /// Number of PivotTable view headers in a pre-BIFF8 source. Its compatibility
+    /// workbook retains the displayed cells without the legacy view definitions.
+    /// Returns zero for a BIFF8 package.
+    #[must_use]
+    pub fn legacy_pivot_table_count(&self) -> usize {
+        self.inner
+            .legacy
+            .as_ref()
+            .map_or(0, |origin| origin.pivot_table_count)
     }
 
     /// The notes of sheet `sheet` of an Excel 4.0 or Excel 5.0/95 package,

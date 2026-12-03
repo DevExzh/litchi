@@ -120,6 +120,7 @@ pub(crate) struct LegacyOrigin {
     /// The notes of each sheet. They have no author, which the BIFF8 image
     /// cannot hold, so they are kept here instead of in that image.
     pub(crate) notes: Vec<Vec<crate::sheet_features::Note>>,
+    pub(crate) pivot_table_count: usize,
 }
 
 /// One class of content a pre-BIFF8 read repaired or did not carry, shared
@@ -308,6 +309,7 @@ pub(crate) struct Reading {
     report: ToleranceReport,
     /// Classes recorded once per substream: the first offset and a count,
     /// keyed by class and, for [`Class::OtherRecord`], the record type.
+    pivot_table_count: usize,
     tally: std::collections::BTreeMap<(Class, u16), (usize, u32)>,
 }
 
@@ -319,6 +321,7 @@ impl Reading {
             budget,
             report: ToleranceReport::default(),
             tally: std::collections::BTreeMap::new(),
+            pivot_table_count: 0,
         }
     }
 
@@ -496,6 +499,7 @@ pub(crate) struct Lowered {
     pub(crate) book: Book,
     pub(crate) report: ToleranceReport,
     pub(crate) notes: Vec<Vec<crate::sheet_features::Note>>,
+    pub(crate) pivot_table_count: usize,
     /// The bytes the read charged against the aggregate limit.
     pub(crate) charged: u64,
 }
@@ -503,6 +507,7 @@ pub(crate) struct Lowered {
 impl Lowered {
     fn new(mut book: Book, reading: Reading) -> Self {
         let charged = reading.budget.used();
+        let pivot_table_count = reading.pivot_table_count;
         let report = reading.into_report();
         let notes = book
             .sheets
@@ -526,6 +531,7 @@ impl Lowered {
             report,
             notes,
             charged,
+            pivot_table_count,
         }
     }
 }

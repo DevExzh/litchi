@@ -933,6 +933,10 @@ fn read_worksheet(
                 None => false,
             } => {},
             _ if is_structural(kind) => {},
+            crate::pivot_table::SXVIEW_TYPE => {
+                reading.pivot_table_count += 1;
+                reading.note_record(kind, offset)?;
+            },
             _ => reading.note_record(kind, offset)?,
         }
     };

@@ -1177,3 +1177,17 @@ fn excel5_reports_an_unreadable_stream_of_its_container() {
         Some("\u{5}SummaryInformation")
     );
 }
+
+#[test]
+fn legacy_pivot_count_survives_lowering_to_the_compatibility_workbook() {
+    let body = [
+        record(crate::pivot_table::SXVIEW_TYPE, &[0; 44]),
+        record(crate::pivot_table::SXVIEW_TYPE, &[0; 44]),
+    ]
+    .concat();
+    let bytes = compound_file(
+        biff5_stream(&[], &[(0, b"Summary", biff5_worksheet(0x0010, &body))]),
+        false,
+    );
+    assert_eq!(open(&bytes).legacy_pivot_table_count(), 2);
+}
