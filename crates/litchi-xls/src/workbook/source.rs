@@ -1577,6 +1577,7 @@ impl SourceBackedWorkbook {
             workbook_stream_len,
             limits,
             options.leniency_value(),
+            options.external_link_limits_value(),
         )?;
         validate_sheet_offsets(workbook_stream_len, parsed.global_end, &mut parsed.sheets)?;
         let mut worksheet_names = Vec::new();
@@ -2921,12 +2922,43 @@ impl<'a> GlobalsBuffer<'a> {
     }
 }
 
+/// Refuse a workbook whose external-link records (`SupBook`, `ExternName`,
+/// `XCT`, `CRN`, [MS-XLS] 2.4.271, 2.4.105, 2.4.352, 2.4.65) exceed
+/// `limits`, exactly as an eager open of the same bytes does.
+///
+/// The scan runs the eager reader's collector over the framed globals but
+/// keeps no cached cell row, so it counts the cached values without
+/// retaining them. A record the eager reader refuses as malformed ends the
+/// scan without an error: this owner does not build the external-link
+/// model, and a bound the eager reader would apply only after that record is
+/// never reached there either.
+fn check_external_link_limits(
+    records: &[RecordRef<'_>],
+    limits: crate::ExternalLinkLimits,
+) -> Result<()> {
+    let mut collector = crate::external_link::ExternalLinkCollector::limit_scan(limits);
+    for record in records {
+        match collector.feed_record(record.kind().get(), record.payload()) {
+            Ok(()) => {},
+            Err(
+                error @ Error::Limit {
+                    kind: crate::error::LimitKind::ExternalLink(_),
+                    ..
+                },
+            ) => return Err(SourceBackedError::Parse(error)),
+            Err(_) => return Ok(()),
+        }
+    }
+    Ok(())
+}
+
 fn parse_globals(
     cfb: &SharedOleFile,
     path: &[String],
     stream_len: u64,
     limits: SourceBackedLimits,
     leniency: Leniency,
+    external_link_limits: crate::ExternalLinkLimits,
 ) -> Result<ParsedGlobals> {
     let refs = path.iter().map(String::as_str).collect::<Vec<_>>();
     let mut offset = 0_u64;
@@ -3258,6 +3290,7 @@ fn parse_globals(
     let styles = StyleTables::parse(&records, leniency);
     let sst = scan_shared_string_records(&sst_refs, tolerance.report_mut())
         .map_err(map_shared_string_error)?;
+    check_external_link_limits(&records, external_link_limits)?;
 
     let mut sheets = Vec::new();
     sheets

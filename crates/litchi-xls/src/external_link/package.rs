@@ -77,6 +77,9 @@ pub(crate) struct ExternalLinkCollector {
     overlong_sheet_name: Option<u16>,
     /// The bounds on what the collector keeps.
     limits: ExternalLinkLimits,
+    /// Whether `CRN` cache rows are dropped once counted, for a scan that
+    /// only enforces `limits`.
+    count_only: bool,
 }
 
 /// A validated workbook-global BIFF8 stream with contextual external-link
@@ -307,6 +310,17 @@ impl ExternalLinkCollector {
     pub(crate) fn with_limits(limits: ExternalLinkLimits) -> Self {
         Self {
             limits,
+            ..Self::default()
+        }
+    }
+
+    /// A collector that enforces `limits` and keeps no `CRN` cache row, for
+    /// an open that does not build the external-link model but must refuse
+    /// the same workbooks as one that does.
+    pub(crate) fn limit_scan(limits: ExternalLinkLimits) -> Self {
+        Self {
+            limits,
+            count_only: true,
             ..Self::default()
         }
     }
@@ -597,7 +611,9 @@ impl ExternalLinkCollector {
                 .limits
                 .exceeded(ExternalLinkLimitKind::CachedCells, self.cached_cells));
         }
-        if let SupportingBook::ExternalWorkbook(book) = &mut self.books[pending.book] {
+        if !self.count_only
+            && let SupportingBook::ExternalWorkbook(book) = &mut self.books[pending.book]
+        {
             book.sheets[pending.sheet].cache_rows.push(row);
         }
         pending.remaining -= 1;

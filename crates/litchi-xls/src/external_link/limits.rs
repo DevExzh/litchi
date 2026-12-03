@@ -81,10 +81,11 @@ impl fmt::Display for ExternalLinkLimitKind {
 /// values (each a number, a Boolean, an error or a string of up to 255
 /// characters), so raise them only for trusted input.
 ///
-/// The bounds apply where the records are read: an eager open reads them
-/// while it opens the workbook, and a source-backed (path) open when a read
-/// first needs the eager workbook, such as a cell edit, a conversion or a
-/// trait read; the edits, conversions and validation of an opened workbook
+/// Both opens apply the bounds while they open the workbook: an eager open
+/// as it reads the records, and a source-backed (path) open as it scans the
+/// workbook globals, counting the cached values without keeping them. The
+/// same workbook is therefore refused, with the same [`Error::Limit`], on
+/// both routes. The edits, conversions and validation of an opened workbook
 /// keep the bounds it was opened with. Records an edit authors (the sheet
 /// names of a linked workbook, a DDE or OLE value matrix) stay within the
 /// default bounds whatever these are.
