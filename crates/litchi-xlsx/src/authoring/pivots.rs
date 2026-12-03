@@ -100,13 +100,18 @@ impl PivotParts {
         definition.id = None;
         definition.save_data = records.is_some();
         if let Some(records) = records {
+            let database_fields: Vec<_> = definition
+                .cache_fields
+                .iter()
+                .filter(|f| f.database_field)
+                .collect();
             for row in &records.records {
-                if row.values.len() != definition.cache_fields.len() {
+                if row.values.len() != database_fields.len() {
                     return Err(invalid(
                         "PivotCache record width differs from its field count",
                     ));
                 }
-                for (value, field) in row.values.iter().zip(&definition.cache_fields) {
+                for (value, field) in row.values.iter().zip(&database_fields) {
                     if let crate::pivot::cache::Item::Index(index) = value
                         && *index as usize >= field.shared_items.len()
                     {

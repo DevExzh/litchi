@@ -311,6 +311,23 @@ pub struct PivotCacheField {
     pub(crate) grouping: Option<PivotCacheGrouping>,
 }
 impl PivotCacheField {
+    /// Decode a calculated field formula with references to fields in its cache.
+    /// Ordinary database fields return `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a decoding error for an unsupported token or unresolved operand.
+    pub fn formula_expression(
+        &self,
+        cache: &PivotCache,
+    ) -> std::result::Result<Option<litchi_sheet::formula::Expr>, crate::formula_expr::DecodeError>
+    {
+        if self.formula_records.is_empty() {
+            return Ok(None);
+        }
+        super::formula::expression(&self.formula_records, cache).map(Some)
+    }
+
     /// The framed SxFmla and its SxName/SXPair operands for a calculated field.
     /// An ordinary field returns an empty slice.
     #[must_use]

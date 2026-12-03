@@ -283,9 +283,6 @@ fn field(src: &PivotViewField) -> Mapped<Field> {
     }
     if let Some(e) = &src.extension {
         let bits = e.flags;
-        if bits & (1 << 13) != 0 {
-            return Err(unsupported("calculated PivotTable field"));
-        }
         if bits & (1 << 7) != 0 {
             return Err(unsupported("server-based PivotTable field"));
         }

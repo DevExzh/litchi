@@ -811,11 +811,13 @@ impl RecordsParser {
             expected_records,
             actual_records: 0,
             pending_value_count: 0,
-            expected_field_count: cache_fields.map(<[Field]>::len),
+            expected_field_count: cache_fields
+                .map(|fields| fields.iter().filter(|f| f.database_field).count()),
             shared_item_counts: cache_fields
                 .map(|fields| {
                     fields
                         .iter()
+                        .filter(|field| field.database_field)
                         .map(|field| field.shared_items.len())
                         .collect()
                 })

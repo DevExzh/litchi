@@ -100,3 +100,32 @@ pub(super) fn item(records: &Records<'_>, index: &mut usize) -> Result<Vec<u8>> 
     }
     Ok(encoded(&records[start..*index]))
 }
+
+/// Resolve the SxName operands of a field formula into source field names.
+pub(super) fn expression(
+    encoded: &[u8],
+    cache: &super::PivotCache,
+) -> std::result::Result<litchi_sheet::formula::Expr, crate::formula_expr::DecodeError> {
+    use crate::formula_expr::DecodeError::Invalid;
+    let mut frames =
+        litchi_biff::Records::new(encoded, litchi_biff::Limits::default()).map_err(|_| Invalid)?;
+    let head = frames.next().ok_or(Invalid)?.map_err(|_| Invalid)?;
+    let tokens = head.payload().get(4..).ok_or(Invalid)?;
+    let mut names = Vec::new();
+    for frame in frames {
+        let frame = frame.map_err(|_| Invalid)?;
+        let b = frame.payload();
+        if frame.kind().get() != 0xf6 || b.len() != 8 || b[6..] != [0, 0] {
+            return Err(Invalid);
+        }
+        let index = usize::from(u16::from_le_bytes([b[2], b[3]]));
+        names.push(
+            cache
+                .fields()
+                .get(index)
+                .filter(|_| b[0] & 2 == 0)
+                .map(super::PivotCacheField::name),
+        );
+    }
+    crate::formula_expr::decode_pivot(tokens, &names)
+}

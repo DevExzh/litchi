@@ -122,19 +122,38 @@ pub(super) fn from_xls(
         return Err(unsupported("calculated PivotCache items"));
     }
     definition.refresh_on_load = cache.flags() & 4 != 0;
-    for field in cache.fields() {
+    for (field, view_field) in cache.fields().iter().zip(&table.fields) {
         if field.grouping().is_some() || field.group_parent().is_some() {
             return Err(unsupported("grouped PivotCache field"));
         }
-        if field.flags() & 0x8000 != 0 || !field.formula_records().is_empty() {
-            return Err(unsupported("calculated PivotCache field"));
+        let mut expr = field
+            .formula_expression(cache)
+            .map_err(|_| unsupported("unsupported calculated PivotCache field formula"))?;
+        if expr.is_none()
+            && (field.flags() & 0x8000 != 0
+                || view_field
+                    .extension
+                    .as_ref()
+                    .is_some_and(|ext| ext.flags & (1 << 13) != 0))
+        {
+            return Err(unsupported("calculated PivotTable field has no formula"));
         }
+        let formula = expr.as_mut().map(|expr| {
+            expr.walk_mut(&mut |node| {
+                if let Expr::Name(name) = node {
+                    name.name = format!("'{}'", name.name.replace('\'', "''"));
+                }
+            });
+            crate::sheet::formula::text::print(expr)
+        });
         if field.name().is_empty() {
             return Err(unsupported("empty PivotCache field name"));
         }
         let shared_items = field.items().iter().map(item).collect::<Mapped<_>>()?;
         definition.cache_fields.push(Field {
             name: field.name().into(),
+            database_field: formula.is_none(),
+            formula,
             shared_items,
             ..Default::default()
         });
@@ -145,13 +164,18 @@ pub(super) fn from_xls(
     let saved = cache.has_saved_records();
     let records = if saved {
         let mut records = Records::default();
+        let database_fields: Vec<_> = cache
+            .fields()
+            .iter()
+            .filter(|f| f.formula_records().is_empty())
+            .collect();
         for (index, row) in cache.rows().iter().enumerate() {
-            if row.len() != cache.fields().len() {
+            if row.len() != database_fields.len() {
                 return Err(unsupported("cache row width differs from field count"));
             }
             let mut ordinals = cache.row_shared_indices(index).unwrap_or_default().iter();
             let mut values = Vec::with_capacity(row.len());
-            for (value, field) in row.iter().zip(cache.fields()) {
+            for (value, field) in row.iter().zip(&database_fields) {
                 values.push(if field.items().is_empty() {
                     item(value)?
                 } else {

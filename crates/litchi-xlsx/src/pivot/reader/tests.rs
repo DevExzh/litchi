@@ -468,3 +468,30 @@ fn rejects_malformed_pivot_cache_records() {
             .is_none()
     );
 }
+
+#[test]
+fn cache_rows_have_one_value_per_database_field() {
+    use crate::pivot::cache::Field;
+    let fields = [
+        Field {
+            name: "Amount".into(),
+            ..Field::default()
+        },
+        Field {
+            name: "Double".into(),
+            database_field: false,
+            formula: Some("'Amount'*2".into()),
+            ..Field::default()
+        },
+    ];
+    let valid = r#"<pivotCacheRecords xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" count="1"><r><n v="2"/></r></pivotCacheRecords>"#;
+    super::codec::validate_pivot_cache_records(valid, &fields, Some(1)).unwrap();
+    assert!(
+        super::codec::validate_pivot_cache_records(
+            &valid.replace("</r>", "<n v=\"4\"/></r>"),
+            &fields,
+            Some(1)
+        )
+        .is_err()
+    );
+}
