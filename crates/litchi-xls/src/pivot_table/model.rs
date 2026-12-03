@@ -353,6 +353,8 @@ pub struct PivotCache {
     pub(crate) record_count: u32,
     pub(crate) fields: Vec<PivotCacheField>,
     pub(crate) rows: Vec<Vec<PivotCacheItem>>,
+    pub(crate) shared_indices: Vec<u16>,
+    pub(crate) indices_per_row: usize,
 }
 impl PivotCache {
     #[must_use]
@@ -374,6 +376,15 @@ impl PivotCache {
     #[must_use]
     pub fn rows(&self) -> &[Vec<PivotCacheItem>] {
         &self.rows
+    }
+    /// Original shared-item ordinals from one SXDBB row, in source field order.
+    /// Inline fields have no ordinal. An out-of-range row returns `None`.
+    #[must_use]
+    pub fn row_shared_indices(&self, row: usize) -> Option<&[u16]> {
+        self.rows.get(row)?;
+        let start = row.checked_mul(self.indices_per_row)?;
+        self.shared_indices
+            .get(start..start.checked_add(self.indices_per_row)?)
     }
     pub(crate) fn fields_mut(&mut self) -> &mut [PivotCacheField] {
         &mut self.fields

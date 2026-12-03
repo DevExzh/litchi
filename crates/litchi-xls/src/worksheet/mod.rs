@@ -59,6 +59,7 @@ pub struct Worksheet {
     filter_mode: bool,
     /// Pivot tables (aggregated SX* records)
     pivot_tables: Vec<PivotTable>,
+    pub(crate) source_pivot_table_count: usize,
     /// Sheet protection state (PROTECT/OBJECTPROTECT/SCENPROTECT/PASSWORD)
     protection: SheetProtection,
     formatting: Arc<Formatting>,
@@ -117,6 +118,7 @@ impl Worksheet {
             sort_data: None,
             filter_mode: false,
             pivot_tables: Vec::new(),
+            source_pivot_table_count: 0,
             protection: SheetProtection::default(),
             formatting: Arc::new(Formatting::default()),
             data_validation_settings: None,
@@ -168,6 +170,7 @@ impl Worksheet {
             sort_data: None,
             filter_mode: false,
             pivot_tables: Vec::new(),
+            source_pivot_table_count: 0,
             protection: SheetProtection::default(),
             formatting: Arc::new(Formatting::default()),
             data_validation_settings: None,
@@ -592,6 +595,13 @@ impl Worksheet {
     /// Leave out the sheet's pivot tables, which could not be read.
     pub(crate) fn clear_pivot_tables(&mut self) {
         self.pivot_tables.clear();
+    }
+
+    /// Number of SXVIEW headers read on this worksheet, including views the
+    /// reader could not retain because their view records or cache were unreadable.
+    #[must_use]
+    pub fn source_pivot_table_count(&self) -> usize {
+        self.source_pivot_table_count
     }
 
     /// All pivot tables in this worksheet.

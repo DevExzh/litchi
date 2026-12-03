@@ -574,6 +574,9 @@ impl<R: Read + Seek> Reader<R> {
             }
 
             if !query_table_consumed {
+                if record.kind().get() == pivot_table::SXVIEW_TYPE {
+                    worksheet.source_pivot_table_count += 1;
+                }
                 match pivot_table_collector.feed_record(record.kind().get(), record.payload()) {
                     Ok(true) => continue,
                     Ok(false) => {},

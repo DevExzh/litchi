@@ -389,6 +389,12 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
         });
     }
     let mut rows = Vec::new();
+    let indices_per_row = fields
+        .iter()
+        .take(standard_field_count)
+        .filter(|field| !field.items.is_empty())
+        .count();
+    let mut shared_indices = Vec::new();
     while let Some((kind, body)) = records.get(position) {
         if *kind == 0x000A {
             position += 1;
@@ -416,14 +422,15 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
                             found: body.len(),
                         })?;
                 let index = if width == 2 {
-                    usize::from(u16::from_le_bytes(encoded.try_into().unwrap()))
+                    u16::from_le_bytes(encoded.try_into().unwrap())
                 } else {
-                    usize::from(encoded[0])
+                    u16::from(encoded[0])
                 };
+                shared_indices.push(index);
                 row.push(
                     field
                         .items
-                        .get(index)
+                        .get(usize::from(index))
                         .ok_or_else(|| {
                             cache_invalid(0x00C8, "SXINDEXLIST item index out of range")
                         })?
@@ -455,6 +462,8 @@ pub fn parse_pivot_cache_stream(data: &[u8]) -> Result<PivotCache> {
         record_count,
         fields,
         rows,
+        shared_indices,
+        indices_per_row,
     })
 }
 
