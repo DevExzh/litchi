@@ -401,6 +401,10 @@ pub enum ImageKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum TargetLimit {
+    /// XML attributes in a PivotCache definition part.
+    PivotCacheDefinitionAttributes,
+    /// XML attributes in a PivotTable definition part.
+    PivotTableAttributes,
     /// Rows per worksheet.
     Rows,
     /// Columns per worksheet.

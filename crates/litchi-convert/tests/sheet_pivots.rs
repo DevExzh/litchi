@@ -562,3 +562,96 @@ fn oversized_external_cache_reports_each_view_and_keeps_other_pivots() {
     let exact = convert(&source, FileFormat::Xlsx, &attribute_budget(required)).unwrap();
     assert_eq!(exact.report.converted(Category::Pivots), 3);
 }
+
+#[test]
+fn oversized_cache_definitions_and_views_leave_independent_pivots_intact() {
+    use litchi_convert::TargetLimit::{PivotCacheDefinitionAttributes, PivotTableAttributes};
+    for (shared_count, oversized_items, expected_limit) in [
+        (3000, false, PivotCacheDefinitionAttributes),
+        (1500, true, PivotTableAttributes),
+    ] {
+        let mut first = config(false);
+        first.fields[2].cache_items = (0..shared_count)
+            .map(|i| format!("Item {i}").into())
+            .collect();
+        let mut second = first.clone();
+        second.name = "Second".into();
+        if oversized_items {
+            first.fields[2].items = (0..shared_count)
+                .map(|i| PivotItemConfig {
+                    item_type: 0,
+                    flags: u16::from(i != 0),
+                    cache_index: i,
+                    name: None,
+                })
+                .collect();
+        }
+        let mut small = config(true);
+        small.name = "Small".into();
+        let source = workbook(vec![first, second, small]);
+        let mut edit = source.edit_pivot_views().unwrap();
+        edit.reassign_cache_by_index(2, 0, 0).unwrap();
+        let source = edit.commit().unwrap().into_package();
+        let result = litchi_convert::sheet::xls_to_xlsx(&source, &attribute_budget(2500)).unwrap();
+        let losses: Vec<_> = result
+            .report
+            .findings()
+            .iter()
+            .filter_map(|f| {
+                if let Reason::ExceedsTargetLimit {
+                    limit,
+                    value,
+                    maximum: 2500,
+                } = f.reason
+                {
+                    assert_eq!(limit, expected_limit);
+                    assert_eq!(f.severity, litchi_convert::Severity::Dropped);
+                    assert!(matches!(f.location, litchi_convert::Location::Range { .. }));
+                    Some(value)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(losses.len(), if oversized_items { 1 } else { 2 });
+        let required = usize::try_from(losses[0]).unwrap();
+        assert!(required > 2500);
+        let opc = result.output.into_plain_opc();
+        let views: Vec<_> = pivot::read_pivot_tables(&opc)
+            .unwrap()
+            .into_iter()
+            .map(|v| v.name)
+            .collect();
+        let names = if oversized_items {
+            vec!["Second", "Small"]
+        } else {
+            vec!["Small"]
+        };
+        assert_eq!(views, names);
+        let definition = "/xl/pivotCache/pivotCacheDefinition1.xml";
+        assert_eq!(
+            opc.get_part(&PackURI::new(definition).unwrap()).is_ok(),
+            oversized_items
+        );
+        let exact =
+            litchi_convert::sheet::xls_to_xlsx(&source, &attribute_budget(required)).unwrap();
+        assert_eq!(exact.report.converted(Category::Pivots), 3);
+        let exact = exact.output.into_plain_opc();
+        let checked = if oversized_items {
+            "/xl/pivotTables/pivotTable1.xml"
+        } else {
+            definition
+        };
+        let audit = xml_minifier::audit::verify_authored(
+            xml(&exact, checked).as_bytes(),
+            Default::default(),
+        )
+        .unwrap();
+        assert_eq!(audit.attributes(), required);
+        let strict = attribute_budget(2500).on_loss(litchi_convert::OnLoss::Fail);
+        assert!(matches!(
+            litchi_convert::sheet::xls_to_xlsx(&source, &strict),
+            Err(litchi_convert::Error::LossRefused { .. })
+        ));
+    }
+}

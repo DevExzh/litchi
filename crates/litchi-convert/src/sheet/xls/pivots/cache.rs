@@ -1,11 +1,10 @@
-use litchi_core::FileFormat;
 use litchi_xls::{ConsolidationSource, PivotCache, PivotCacheItem, PivotSourceType};
 use litchi_xlsx::authoring::PivotParts;
 use litchi_xlsx::pivot::cache::{CacheRecord, Definition, Field, Item, Records};
 
 use super::{Mapped, Reader, unsupported};
-use crate::error::{Error, Result};
-use crate::report::{Category, Location, Reason, Recorder};
+use crate::error::Result;
+use crate::report::{Reason, TargetLimit};
 use crate::sheet::formula::{Expr, SheetScope, Target};
 use crate::sheet::model::{BuiltinName, DefinedName, NameScope, Range, SheetKind, Workbook};
 
@@ -147,8 +146,8 @@ pub(super) fn add(
     source: Definition,
     external: Option<&str>,
     parts: &mut PivotParts,
-    recorder: &mut Recorder<'_>,
-) -> Result<Mapped<()>> {
+    maximum: usize,
+) -> Result<Mapped<Option<Reason>>> {
     let Ok(cache) = reader.pivot_cache_for_table(table) else {
         return Ok(Err(unsupported("unreadable linked PivotCache")));
     };
@@ -157,21 +156,19 @@ pub(super) fn add(
         Err(reason) => return Ok(Err(reason)),
     };
     let index = table.cache_index();
-    let records = match saved_records(cache, index, recorder.options().limits.max_xml_attributes) {
-        Ok(records) => records,
+    let (records, loss) = match saved_records(cache, index, maximum) {
+        Ok(records) => (records, None),
         Err(reason @ Reason::PivotCacheRecordsAttributeLimit { .. }) if external.is_none() => {
-            recorder.degraded(Category::Pivots, Location::Document, reason)?;
-            None
+            (None, Some(reason))
         },
         Err(reason) => return Ok(Err(reason)),
     };
     let id = u32::from(index) + 1;
-    match external {
+    let result = match external {
         Some(target) => parts.add_external_cache(id, definition, records.as_ref(), target),
         None => parts.add_cache(id, definition, records.as_ref()),
-    }
-    .map_err(|error| Error::write(FileFormat::Xlsx, error))?;
-    Ok(Ok(()))
+    };
+    Ok(super::register(result, TargetLimit::PivotCacheDefinitionAttributes)?.map(|()| loss))
 }
 
 fn definition(

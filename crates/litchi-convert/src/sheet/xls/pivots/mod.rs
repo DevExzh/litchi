@@ -11,7 +11,7 @@ use litchi_xls::Package;
 use litchi_xlsx::authoring::PivotParts;
 
 use crate::error::{Error, Result};
-use crate::report::{Category, Location, Reason, Recorder};
+use crate::report::{Category, Location, Reason, Recorder, TargetLimit};
 use crate::sheet::model::Workbook;
 
 type Reader = litchi_xls::raw::Reader<std::io::Cursor<Vec<u8>>>;
@@ -19,6 +19,22 @@ type Mapped<T> = std::result::Result<T, Reason>;
 
 fn unsupported(detail: &'static str) -> Reason {
     Reason::PivotTable { detail }
+}
+
+fn register(result: litchi_xlsx::Result<()>, limit: TargetLimit) -> Result<Mapped<()>> {
+    match result {
+        Ok(()) => Ok(Ok(())),
+        Err(litchi_xlsx::Error::Limit {
+            kind: litchi_xlsx::LimitKind::XmlAttributes,
+            observed,
+            maximum,
+        }) => Ok(Err(Reason::ExceedsTargetLimit {
+            limit,
+            value: observed,
+            maximum,
+        })),
+        Err(error) => Err(Error::write(FileFormat::Xlsx, error)),
+    }
 }
 
 pub(in crate::sheet) fn read(
@@ -36,7 +52,9 @@ pub(in crate::sheet) fn read(
     let reader = source
         .reader_ref()
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
-    let mut parts = PivotParts::default();
+    let maximum = recorder.options().limits.max_xml_attributes;
+    let mut parts = PivotParts::with_xml_attribute_limit(maximum)
+        .map_err(|e| Error::write(FileFormat::Xlsx, e))?;
     let mut caches = HashMap::new();
     for (sheet, tab) in reader.sheets().iter().enumerate() {
         let Some(index) = tab.parsed_worksheet_index() else {
@@ -93,16 +111,26 @@ pub(in crate::sheet) fn read(
                     source,
                     external_target.as_deref(),
                     &mut parts,
-                    recorder,
+                    maximum,
                 )?),
             };
-            if let Err(reason) = status {
-                recorder.dropped(Category::Pivots, location, reason.clone())?;
+            let pending_loss = match status {
+                Ok(pending) => pending,
+                Err(reason) => {
+                    recorder.dropped(Category::Pivots, location, reason.clone())?;
+                    continue;
+                },
+            };
+            if let Err(reason) = register(
+                parts.add_table(sheet, &table.definition(id), &table.layout),
+                TargetLimit::PivotTableAttributes,
+            )? {
+                recorder.dropped(Category::Pivots, location, reason)?;
                 continue;
             }
-            parts
-                .add_table(sheet, &table.definition(id), &table.layout)
-                .map_err(|e| Error::write(FileFormat::Xlsx, e))?;
+            if let Some(reason) = pending_loss.take() {
+                recorder.degraded(Category::Pivots, Location::Document, reason)?;
+            }
             if table.omitted_style {
                 recorder.dropped(Category::CellStyles, location, Reason::PivotTableStyle)?;
             }
@@ -136,5 +164,6 @@ pub(in crate::sheet) fn read(
             recorder.converted(Category::Pivots, 1);
         }
     }
+    parts.retain_referenced_caches();
     Ok(parts)
 }
