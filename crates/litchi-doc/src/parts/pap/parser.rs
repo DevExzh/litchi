@@ -641,7 +641,7 @@ impl ParagraphProperties {
                 let ilvl = sprm.operand_byte().ok_or_else(|| {
                     PackageError::Corrupted("sprmPIlvl is missing its list level".to_string())
                 })?;
-                if ilvl > 8 && ilvl != 0x0C {
+                if ilvl > 0x0C {
                     return Err(PackageError::Corrupted(format!(
                         "sprmPIlvl has invalid list level {ilvl}"
                     )));

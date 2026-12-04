@@ -309,7 +309,7 @@ fn rejects_invalid_list_indent_spacing_and_tab_operands() {
         grpprl
     };
     for grpprl in [
-        fixed(SPRM_P_ILVL, &[9]),
+        fixed(SPRM_P_ILVL, &[13]),
         fixed(SPRM_P_ILFO, &0x07FFu16.to_le_bytes()),
         fixed(SPRM_P_F_NO_LINE_NUMB, &[2]),
         fixed(SPRM_P_DXA_LEFT, &31_681i16.to_le_bytes()),

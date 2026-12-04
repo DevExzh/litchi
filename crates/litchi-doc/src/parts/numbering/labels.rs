@@ -25,6 +25,12 @@ const NOT_IN_LIST: i16 = -2047;
 /// `sprmPIlvl` value that excludes a paragraph from list numbering.
 const SKIPPED_LEVEL: u8 = 12;
 
+/// Read_ListLevel maps levels 9–11 to the body-text level. Level 12
+/// explicitly skips numbering ([MS-DOC] 2.6.2, sprmPIlvl).
+fn body_text_level(level: u8) -> bool {
+    (LEVELS as u8..=SKIPPED_LEVEL).contains(&level)
+}
+
 /// The largest letter-format number rendered (thirty repetitions of `Z`).
 const MAX_LETTER_NUMBER: u32 = 26 * 30;
 
@@ -538,7 +544,10 @@ impl<'d> ListLabelResolver<'d> {
             return Ok(None);
         };
         let level = properties.list_level.unwrap_or(0);
-        if level == SKIPPED_LEVEL {
+        if body_text_level(level) {
+            if level != SKIPPED_LEVEL {
+                record_repair(&mut self.repairs, paragraph, ListLabelDefect::InvalidLevel);
+            }
             return Ok(None);
         }
         let tables = self.tables.ok_or(ListLabelError::NoListTables)?;
@@ -694,7 +703,7 @@ impl<'d> ListLabelResolver<'d> {
         };
         let mut previous = None;
         let apply = |previous: &mut Option<Binding>, lfo: i16, level: u8| {
-            if lfo <= 0 || level == SKIPPED_LEVEL {
+            if lfo <= 0 || body_text_level(level) {
                 *previous = None;
             } else if let Some(binding) = self.binding(lfo, level) {
                 *previous = Some(binding);
@@ -720,7 +729,7 @@ impl<'d> ListLabelResolver<'d> {
                     _ => {},
                 }
             }
-            if level == SKIPPED_LEVEL {
+            if body_text_level(level) {
                 previous = None;
             } else if let Some(binding) = &mut previous {
                 binding.level = level;
@@ -774,15 +783,19 @@ impl<'d> ListLabelResolver<'d> {
                 && properties.legacy_autonumbering.is_none()
                 && properties.legacy_numbering.style_descriptor.is_none();
         }
+        let Some(lfo) = properties
+            .list_format_override
+            .filter(|&lfo| !matches!(lfo, 0 | NOT_IN_LIST))
+        else {
+            return false;
+        };
         let level = properties.list_level.unwrap_or(0);
+        if body_text_level(level) {
+            return level != SKIPPED_LEVEL;
+        }
         self.tables.is_some_and(|tables| {
-            level != SKIPPED_LEVEL
-                && properties.list_format_override.is_some_and(|lfo| {
-                    !matches!(lfo, 0 | NOT_IN_LIST)
-                        && self
-                            .binding(lfo, level)
-                            .is_none_or(|binding| binding.needs_default_level(tables))
-                })
+            self.binding(lfo, level)
+                .is_none_or(|binding| binding.needs_default_level(tables))
         })
     }
 

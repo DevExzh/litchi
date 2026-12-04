@@ -276,6 +276,85 @@ fn missing_list_levels_and_overrides_are_repaired_in_body_and_cells() {
     }
 }
 
+/// Replace one unambiguous field in the WordDocument stream of a synthetic DOC.
+fn with_word_bytes(pkg: &Package, before: &[u8], after: &[u8]) -> Package {
+    use litchi_cfb::{SameLengthStreamSplice, SharedOleFile};
+    use std::sync::Arc;
+    let source = Arc::new(litchi_core::OwnedSource::new(pkg.to_bytes().unwrap()));
+    let ole = SharedOleFile::open(source, Default::default()).unwrap();
+    let word = ole.open_stream(&["WordDocument"]).unwrap();
+    let mut offsets = word
+        .windows(before.len())
+        .enumerate()
+        .filter(|(_, bytes)| *bytes == before);
+    let offset = offsets.next().unwrap().0;
+    assert!(offsets.next().is_none());
+    let splice = SameLengthStreamSplice::new(
+        vec!["WordDocument".to_owned()],
+        offset as u64,
+        Arc::from(before),
+        Arc::from(after),
+    );
+    let mut bytes = Vec::new();
+    ole.plan_same_length_stream_splices(vec![splice], Default::default())
+        .unwrap()
+        .write_to(&mut bytes)
+        .unwrap();
+    Package::from_bytes(&bytes).unwrap()
+}
+
+#[test]
+fn reserved_levels_show_body_text_without_advancing_the_list() {
+    use litchi_doc::ListLabelDefect;
+    use litchi_doc::sprm_operations::{SPRM_P_ILFO, SPRM_P_ILVL};
+    let binding = |level: u8| {
+        [
+            SPRM_P_ILVL.to_le_bytes().as_slice(),
+            &[level],
+            &SPRM_P_ILFO.to_le_bytes(),
+            &1u16.to_le_bytes(),
+        ]
+        .concat()
+    };
+    for in_cell in [false, true] {
+        let mut builder = builder_with_lists();
+        builder.add_paragraph_runs(runs("Before"), list(1)).unwrap();
+        let target = ParagraphFormatting {
+            ilvl: Some(3),
+            ..list(1)
+        };
+        if in_cell {
+            let table = builder.add_table_in_flow(1, 1).unwrap();
+            builder
+                .set_table_cell_paragraph_runs(table, 0, 0, runs("Plain"), target)
+                .unwrap();
+        } else {
+            builder.add_paragraph_runs(runs("Plain"), target).unwrap();
+        }
+        builder.add_paragraph_runs(runs("After"), list(1)).unwrap();
+        let pkg = builder.build().unwrap();
+        for level in 9..=11 {
+            let repaired = with_word_bytes(&pkg, &binding(3), &binding(level));
+            let md = check_repair(&repaired, ListLabelDefect::InvalidLevel);
+            assert!(
+                md.lines()
+                    .any(|line| line == if in_cell { "| Plain |" } else { "Plain" }),
+                "{md}"
+            );
+            assert!(md.contains("1. Before") && md.contains("2. After"), "{md}");
+        }
+        let skipped = with_word_bytes(&pkg, &binding(3), &binding(12));
+        assert!(
+            !skipped
+                .document()
+                .tolerance_report()
+                .defects()
+                .iter()
+                .any(|d| d.defect == ListLabelDefect::InvalidLevel.into())
+        );
+    }
+}
+
 #[test]
 fn an_invalid_override_continues_the_style_list_in_body_and_cells() {
     use litchi_doc::sprm_operations::{SPRM_P_ILFO, SPRM_P_ILVL};

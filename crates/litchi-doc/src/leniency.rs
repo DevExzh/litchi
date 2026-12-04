@@ -1060,6 +1060,9 @@ pub enum ListLabelDefect {
     /// Neither its definition nor a formatting override supplies that level.
     /// Use the default decimal format.
     MissingLevel,
+    /// A list paragraph uses a reserved `sprmPIlvl` value from 9 through 11
+    /// ([MS-DOC] 2.6.2). Display it as unnumbered body text.
+    InvalidLevel,
     /// A directly numbered Word 6.0/95 paragraph has no applicable
     /// `ANLD` or outline descriptor. Use the run's later descriptor or its decimal default.
     MissingLegacyDescriptor,
@@ -1070,6 +1073,7 @@ impl ListLabelDefect {
     #[must_use]
     pub const fn repair(self) -> &'static str {
         match self {
+            Self::InvalidLevel => "displayed the paragraph with a reserved list level as body text",
             Self::MissingDefinition => "ignored the list binding whose definition is missing",
             Self::MissingLevel => "used default numbering for the undefined list level",
             Self::MissingLegacyDescriptor => {
@@ -1610,6 +1614,7 @@ mod tests {
             Defect::from(ListTableDefect::StartValue),
             Defect::from(ListTableDefect::LinkedStyle),
             Defect::from(ListTableDefect::PlaceholderPosition),
+            Defect::from(ListLabelDefect::InvalidLevel),
             Defect::from(ListLabelDefect::MissingDefinition),
             Defect::from(ListLabelDefect::MissingLevel),
             Defect::from(ListLabelDefect::MissingLegacyDescriptor),
