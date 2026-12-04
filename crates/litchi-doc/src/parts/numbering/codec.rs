@@ -8,7 +8,7 @@ use super::model::{
     ListTablesMetadata, NumberFormat, ParagraphListBinding,
 };
 use super::validation;
-use crate::leniency::{ListTableDefect, ToleranceReport};
+use crate::leniency::{AuxiliaryTableDefect, ListTableDefect, ToleranceReport};
 use crate::package::{Error as PackageError, Result};
 use crate::parts::fib::FileInformationBlock;
 use litchi_core::binary;
@@ -419,6 +419,13 @@ impl ListTables {
         data: &[u8],
         report: &mut ToleranceReport,
     ) -> Result<Vec<ListFormatOverride>> {
+        if matches!(data.len(), 2 | 3) {
+            // WW8ListManager imports the list definitions when lcbPlfLfo
+            // is at least two. No LFO count fits within this declared span.
+            let defect = AuxiliaryTableDefect::ListOverrides;
+            report.record(defect, defect.fib_index());
+            return Ok(Vec::new());
+        }
         let count = binary::read_u32_le(data, 0)
             .map_err(|e| PackageError::InvalidFormat(format!("Failed to read count: {e}")))?
             as usize;

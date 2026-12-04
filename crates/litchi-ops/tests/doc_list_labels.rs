@@ -571,6 +571,39 @@ fn placeholder_past_empty_text_keeps_list_tables_for_body_and_cells() {
 }
 
 #[test]
+fn a_short_override_count_keeps_definitions_only_when_writer_imports_them() {
+    use litchi_doc::{AuxiliaryTableDefect, Defect};
+    let pkg = one_list_item(false, list(1), ListLevel::new(1, NumberFormat::Arabic));
+    let (fc, size) = pkg.document().fib().get_table_pointer(74).unwrap();
+    let pointer = |length: u32| [fc.to_le_bytes(), length.to_le_bytes()].concat();
+    for length in 1..=3 {
+        let short = with_word_bytes(&pkg, &pointer(size), &pointer(length));
+        let doc = short.document();
+        if length == 1 {
+            assert!(doc.list_tables().is_none());
+            assert_eq!(
+                projected_label(&short),
+                Some(Err(ListLabelError::NoListTables))
+            );
+            assert!(
+                doc.tolerance_report()
+                    .defects()
+                    .iter()
+                    .any(|d| d.defect == Defect::AuxiliaryTable(AuxiliaryTableDefect::ListTables))
+            );
+        } else {
+            let tables = doc.list_tables().unwrap();
+            assert_eq!(tables.structures().len(), 1);
+            assert!(tables.overrides().is_empty());
+            assert!(doc.tolerance_report().defects().iter().any(|d| d.defect
+                == Defect::AuxiliaryTable(AuxiliaryTableDefect::ListOverrides)
+                && d.context == 74));
+            assert_eq!(projected_label(&short), None);
+        }
+    }
+}
+
+#[test]
 fn a_bad_position_keeps_later_placeholders_in_body_and_cells() {
     use litchi_doc::{Defect, ListTableDefect};
     for in_cell in [false, true] {

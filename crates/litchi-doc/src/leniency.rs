@@ -305,6 +305,10 @@ pub enum AuxiliaryTableDefect {
     /// to parse. The document reports no list tables, so list paragraphs
     /// resolve no list definition.
     ListTables,
+    /// The two- or three-byte `PlfLfo` (FIB index 74) has no complete
+    /// four-byte count ([MS-DOC] 2.9.200). Keep the list definitions and
+    /// expose an empty override table.
+    ListOverrides,
     /// The section table (`PlcfSed`, FIB index 6) failed to parse. The
     /// document reports no section layout; text and property extraction are
     /// unaffected because section ranges feed only layout queries.
@@ -407,6 +411,7 @@ impl AuxiliaryTableDefect {
             Self::ListTemplates => {
                 "discarded the malformed SttbRgtplc table; the document reports no list templates"
             },
+            Self::ListOverrides => "kept the list definitions without the truncated list overrides",
             Self::ListTables => {
                 "discarded the malformed PlfLst/PlfLfo list tables; the document reports no list tables"
             },
@@ -459,6 +464,7 @@ impl AuxiliaryTableDefect {
             Self::ListNames => 91,
             Self::ListTemplates => 96,
             Self::ListTables => 73,
+            Self::ListOverrides => 74,
             Self::Sections => 6,
             Self::SavedSelection => 30,
             Self::TableCharacterCache => 93,
@@ -995,7 +1001,8 @@ impl ChpDefect {
 /// is that the list tables are read instead of being discarded as a whole.
 /// The framing of the tables (counts, sizes, truncation, an undefined number
 /// format, alignment or follow character) stays an error that discards them
-/// ([`AuxiliaryTableDefect::ListTables`]). The recorded
+/// ([`AuxiliaryTableDefect::ListTables`]), except for the short override
+/// count described by [`AuxiliaryTableDefect::ListOverrides`]. The recorded
 /// [`ToleratedDefect::context`] is the zero-based index of the list
 /// definition (`LSTF`) in `PlfLst`, or of the list format override (`LFO`)
 /// in `PlfLfo` for a value an override stores (saturating at `u16::MAX`).
@@ -1577,6 +1584,7 @@ mod tests {
             Defect::from(AuxiliaryTableDefect::ListNames),
             Defect::from(AuxiliaryTableDefect::ListTemplates),
             Defect::from(AuxiliaryTableDefect::ListTables),
+            Defect::from(AuxiliaryTableDefect::ListOverrides),
             Defect::from(AuxiliaryTableDefect::Sections),
             Defect::from(AuxiliaryTableDefect::RevisionAuthorResolution),
             Defect::from(StyleDefect::ReservedStyleFlags),
@@ -1671,6 +1679,7 @@ mod tests {
             (AuxiliaryTableDefect::ListNames, 91),
             (AuxiliaryTableDefect::ListTemplates, 96),
             (AuxiliaryTableDefect::ListTables, 73),
+            (AuxiliaryTableDefect::ListOverrides, 74),
             (AuxiliaryTableDefect::Sections, 6),
         ];
         for (defect, index) in indexes {
