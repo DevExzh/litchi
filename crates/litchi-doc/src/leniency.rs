@@ -1040,7 +1040,39 @@ impl ListTableDefect {
             },
             Self::StartValue => "kept the list level whose start value is out of range",
             Self::LinkedStyle => "read the undefined linked style index as no linked style",
-            Self::PlaceholderPosition => "ignored a placeholder position beyond the list level text",
+            Self::PlaceholderPosition => {
+                "ignored a placeholder position beyond the list level text"
+            },
+        }
+    }
+}
+
+/// A list binding whose displayed label required a substitute. The context
+/// is the paragraph's starting character position in the document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ListLabelDefect {
+    /// A paragraph's `sprmPIlfo` names no list definition ([MS-DOC] 2.6.2).
+    /// Keep the rule already applied to the paragraph, if any.
+    MissingDefinition,
+    /// A paragraph uses an undefined level of its list ([MS-DOC] 2.9.147).
+    /// Use the override's formatting or the default decimal level.
+    MissingLevel,
+    /// A directly numbered Word 6.0/95 paragraph has no applicable
+    /// `ANLD` or outline descriptor. Use the run's later descriptor or its decimal default.
+    MissingLegacyDescriptor,
+}
+
+impl ListLabelDefect {
+    /// A short, stable description of the substitution.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::MissingDefinition => "ignored the list binding whose definition is missing",
+            Self::MissingLevel => "used override or default numbering for the undefined list level",
+            Self::MissingLegacyDescriptor => {
+                "used the numbering rule for the missing autonumbering descriptor"
+            },
         }
     }
 }
@@ -1099,6 +1131,8 @@ pub enum Defect {
     Equation(EquationDefect),
     /// A list-table value read the way Word and LibreOffice read it.
     ListTable(ListTableDefect),
+    /// A paragraph list binding repaired while resolving its label.
+    ListLabel(ListLabelDefect),
     /// A Word 6.0/95 deviation the reader repaired, or a Word 6.0/95
     /// feature the document model does not carry; see
     /// [`crate::word6::Defect`].
@@ -1134,6 +1168,7 @@ impl Defect {
             Self::PropertySet(defect) => defect.repair(),
             Self::Equation(defect) => defect.repair(),
             Self::ListTable(defect) => defect.repair(),
+            Self::ListLabel(defect) => defect.repair(),
             Self::Word6(defect) => defect.repair(),
             Self::Word2(defect) => defect.repair(),
             Self::Write(defect) => defect.repair(),
@@ -1156,6 +1191,12 @@ impl From<crate::word6::Defect> for Defect {
 impl From<crate::word6::Word2Defect> for Defect {
     fn from(defect: crate::word6::Word2Defect) -> Self {
         Self::Word2(defect)
+    }
+}
+
+impl From<ListLabelDefect> for Defect {
+    fn from(defect: ListLabelDefect) -> Self {
+        Self::ListLabel(defect)
     }
 }
 
@@ -1296,8 +1337,8 @@ pub struct ToleratedDefect {
     /// opcode for a [`Defect::Word2`] (see [`crate::word6::Word2Defect`]).
     ///
     /// The field is 32 bits wide so container, property-set and equation
-    /// contexts are carried exactly; every other DOC-level context fits in
-    /// 16 bits.
+    /// contexts and the starting character position of a [`Defect::ListLabel`]
+    /// are carried exactly.
     pub context: u32,
 }
 
@@ -1567,6 +1608,9 @@ mod tests {
             Defect::from(ListTableDefect::StartValue),
             Defect::from(ListTableDefect::LinkedStyle),
             Defect::from(ListTableDefect::PlaceholderPosition),
+            Defect::from(ListLabelDefect::MissingDefinition),
+            Defect::from(ListLabelDefect::MissingLevel),
+            Defect::from(ListLabelDefect::MissingLegacyDescriptor),
             Defect::from(litchi_cfb::Defect::Allocation(
                 litchi_cfb::AllocationDefect::ChainLongerThanSize,
             )),

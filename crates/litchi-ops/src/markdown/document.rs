@@ -444,23 +444,6 @@ fn resolve_docx_lists(document: &litchi_docx::Document) -> Result<Vec<Option<Lis
     Ok(resolved)
 }
 
-/// Whether DOC paragraph properties place the paragraph in a list.
-///
-/// An `iLfo` of zero or `0xF801` means the paragraph is not part of a list
-/// ([MS-DOC] 2.6.2, `sprmPIlfo`), and an `iLvl` of 12 means the list skips
-/// the paragraph (`sprmPIlvl`); either leaves it a plain paragraph.
-#[cfg(feature = "doc")]
-pub(super) fn doc_paragraph_in_list(
-    properties: &litchi_doc::parts::pap::ParagraphProperties,
-) -> bool {
-    /// `sprmPIlfo` value `0xF801`: the paragraph is in no list.
-    const NOT_IN_LIST: i16 = -2047;
-    properties.list_level != Some(12)
-        && properties
-            .list_format_override
-            .is_some_and(|value| !matches!(value, 0 | NOT_IN_LIST))
-}
-
 /// The list marker of each DOC element: the label Word displays, resolved
 /// by [`litchi_doc::Document::elements_with_list_labels`].
 ///
@@ -474,14 +457,14 @@ pub(super) fn doc_paragraph_in_list(
 /// literal label, a plain paragraph or a table ends the enclosing list, so
 /// an item whose Word ancestors are literal labels starts a new top-level
 /// list instead of becoming an indented code block. A level without a
-/// number sequence shows its literal level text, or nothing. A label that
-/// cannot be resolved refuses the conversion.
+/// number sequence shows its literal level text, or nothing. The DOC
+/// resolver applies and records its list-binding repairs before this step.
+/// A remaining label error refuses the conversion.
 #[cfg(feature = "doc")]
 fn resolve_doc_lists(
     document: &litchi_doc::Document,
 ) -> Result<(Vec<DocumentElement>, Vec<Option<ListItemInfo>>)> {
     use crate::view::document::{Paragraph, Table};
-    use litchi_doc::parts::numbering::{ListFollowCharacter, ListLabelKind};
 
     let elements = document.elements_with_list_labels()?;
     let mut blocks = Vec::new();
@@ -511,6 +494,15 @@ fn resolve_doc_lists(
             continue;
         };
         let label = label.map_err(|e| doc_label_error(&e))?;
+        let info = doc_list_item(&label, &mut open);
+        resolved.push(Some(info));
+    }
+    Ok((blocks, resolved))
+}
+
+#[cfg(feature = "doc")]
+pub(super) fn doc_list_item(label: &litchi_doc::parts::numbering::ListLabel, open: &mut Vec<(u8, usize)>) -> ListItemInfo {
+    use litchi_doc::parts::numbering::{ListFollowCharacter, ListLabelKind};
         let marker = if label.kind() == ListLabelKind::Bullet {
             Some(None)
         } else if let Some((number, suffix)) = label.arabic_marker()
@@ -520,7 +512,7 @@ fn resolve_doc_lists(
         } else {
             None
         };
-        let info = match marker {
+        match marker {
             Some(marker) => {
                 while open
                     .last()
@@ -545,10 +537,7 @@ fn resolve_doc_lists(
                 }
                 ListItemInfo::labeled(text)
             },
-        };
-        resolved.push(Some(info));
-    }
-    Ok((blocks, resolved))
+        }
 }
 
 #[cfg(feature = "doc")]

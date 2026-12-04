@@ -374,6 +374,9 @@ fn cell_parts(cell: &crate::view::document::Cell) -> Result<Vec<CellPart>> {
             if index > 0 {
                 text.push('\n');
             }
+            if paragraph.needs_list_label_context() {
+                return Err(unrepresentable("Markdown export of this DOC table needs its document's list numbering"));
+            }
             if let Some(label) = paragraph.list_label() {
                 let label = label.as_ref().map_err(super::document::doc_label_error)?;
                 text.push_str(label.text());
@@ -553,7 +556,7 @@ impl MarkdownWriter {
         let unresolved = match para {
             #[cfg(feature = "doc")]
             Paragraph::Doc(paragraph) => {
-                super::document::doc_paragraph_in_list(paragraph.properties())
+                paragraph.needs_list_label_context()
             },
             #[cfg(feature = "docx")]
             Paragraph::Docx(paragraph) => paragraph
@@ -663,19 +666,20 @@ impl MarkdownWriter {
     /// **Performance**: Optimized to avoid redundant XML parsing by extracting runs
     /// once and deriving text from them when needed.
     pub(super) fn write_paragraph(&mut self, para: &Paragraph) -> Result<()> {
-        self.write_paragraph_with_list(para, None, None)
-    }
-
-    pub(super) fn write_paragraph_with_list(
-        &mut self,
-        para: &Paragraph,
-        resolved_list: Option<&ListItemInfo>,
-        explicit_heading_level: Option<u8>,
-    ) -> Result<()> {
+        #[cfg(feature = "doc")]
+        let list = match para {
+            Paragraph::Doc(p) => p.list_label()
+                .map(|label| label.as_ref().map(|label| super::document::doc_list_item(label, &mut Vec::new())))
+                .transpose().map_err(super::document::doc_label_error)?,
+            #[allow(unreachable_patterns, reason = "the document variants are feature-gated")]
+            _ => None,
+        };
+        #[cfg(not(feature = "doc"))]
+        let list: Option<ListItemInfo> = None;
         self.write_paragraph_with_projection(
             para,
-            resolved_list,
-            explicit_heading_level,
+            list.as_ref(),
+            None,
             #[cfg(feature = "docx")]
             None,
         )

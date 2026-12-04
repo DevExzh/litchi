@@ -370,8 +370,12 @@ fn every_story_keeps_its_own_counters_and_failures_are_typed() {
         ["1.", "2.", "1."]
     );
     assert_eq!(
-        resolver.resolve(&paragraph(&own(1, None), 4)),
-        Err(ListLabelError::MissingLegacyDescriptor)
+        resolver
+            .resolve(&paragraph(&own(1, None), 4))
+            .unwrap()
+            .unwrap()
+            .text(),
+        "1."
     );
     assert_eq!(
         resolver.resolve(&paragraph(
@@ -419,21 +423,12 @@ fn a_label_that_cannot_be_built_leaves_the_run_as_it_was() {
     );
     let labels = labels(&[
         own(10, numbered()),
-        // An outline level without a descriptor fails; it still ends the
-        // numbered run, as any change of kind does.
+        // An outline level starts its own run with the default format.
         own(1, None),
         own(10, numbered()),
         own(10, numbered()),
     ]);
-    assert_eq!(
-        labels,
-        [
-            "1.",
-            "error: the auto-numbered paragraph has no autonumbering descriptor for its level",
-            "1.",
-            "2."
-        ]
-    );
+    assert_eq!(labels, ["1.", "1.", "1.", "2."]);
     let mut resolver =
         ListLabelResolver::with_legacy(None, vec![(0, 10)], Some(Legacy::new(Vec::new())));
     assert!(resolver.resolve(&paragraph(&japanese, 0)).is_err());

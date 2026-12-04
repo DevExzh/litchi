@@ -80,6 +80,10 @@ impl Document {
     /// [`ListLabelResolver`] for the numbering rules.
     #[must_use]
     pub fn list_label_resolver(&self) -> ListLabelResolver<'_> {
+        self.resolver_with_coverage(self.numbering_resolver())
+    }
+
+    fn numbering_resolver(&self) -> ListLabelResolver<'_> {
         let stories = self
             .0
             .fib
@@ -87,11 +91,65 @@ impl Document {
             .into_iter()
             .map(|(_, start, end)| (start, end))
             .collect();
-        let resolver = if self.0.word_version.is_some() {
+        if self.0.word_version.is_some() {
             ListLabelResolver::legacy(stories, self.sections())
         } else {
             ListLabelResolver::new(self.0.list_tables.as_ref(), stories)
-        };
-        resolver.with_merged_cells(&self.0.text_extractor, self.0.pap_bin_table.as_ref())
+        }
+    }
+
+    fn resolver_with_coverage<'a>(&'a self, resolver: ListLabelResolver<'a>) -> ListLabelResolver<'a> {
+        let with_context = |resolver: ListLabelResolver<'a>| resolver.with_document_context(
+            &self.0.text_extractor, self.0.pap_bin_table.as_ref(), self.stylesheet(),
+        );
+        let mut resolver = with_context(resolver);
+        if self.0.word_version.is_some() {
+            let descriptors = self.0.later_list_descriptors.get_or_init(|| {
+                if self.0.pap_bin_table.as_ref().is_some_and(|pap|
+                    pap.runs().iter().any(|run| resolver.may_repair(&run.properties))
+                ) {
+                    with_context(self.numbering_resolver()).discover_later_descriptors(self)
+                } else {
+                    Default::default()
+                }
+            });
+            resolver.use_later_descriptors(descriptors);
+        }
+        resolver
+    }
+
+    // A paragraph's effective numbering can depend on an earlier paragraph
+    // or a conditional table style. Use the same story-order resolution as
+    // the projection. A document with no candidate only needs its open report.
+    pub(super) fn list_repair_report(&self) -> Option<crate::ToleranceReport> {
+        let pap = self.0.pap_bin_table.as_ref()?;
+        let resolver = self.numbering_resolver();
+        if !pap.runs().iter().any(|run| {
+            resolver.may_repair(&run.properties)
+                || run
+                    .properties
+                    .table_properties
+                    .as_ref()
+                    .is_some_and(|table| table.table_style_index.is_some())
+        }) {
+            return None;
+        }
+        let mut resolver = self.resolver_with_coverage(resolver);
+        for paragraph in self.paragraphs_iter().flatten() {
+            let _ = resolver.resolve(&paragraph);
+        }
+        self.with_list_repairs(&resolver.repairs)
+    }
+
+    pub(super) fn with_list_repairs(
+        &self,
+        repairs: &crate::ToleranceReport,
+    ) -> Option<crate::ToleranceReport> {
+        if repairs.is_clean() {
+            return None;
+        }
+        let mut report = self.0.tolerance.clone();
+        report.append(repairs);
+        Some(report)
     }
 }

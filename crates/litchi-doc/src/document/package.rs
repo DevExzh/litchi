@@ -609,6 +609,8 @@ impl Document {
             list_tables,
             stylesheet,
             tolerance,
+            list_label_tolerance: Default::default(),
+            later_list_descriptors: Default::default(),
             parsed_mtef,
             equation_natives,
             font_table_source,

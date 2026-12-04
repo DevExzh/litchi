@@ -2,10 +2,12 @@
 //! [`super::ListLabelResolver`].
 
 use super::{LEVELS, ListLabel, ListLabelError, ListLabelKind, render_number};
+use crate::leniency::{ListLabelDefect, ToleranceReport};
 use crate::paragraph::Paragraph;
 use crate::parts::numbering::{ListFollowCharacter, NumberFormat};
 use crate::parts::pap::{LegacyAutoNumbering, ParagraphProperties};
 use crate::section::OutlineNumbering;
+use std::collections::HashMap;
 
 /// `nLvlAnm` 12: the numbering skips the paragraph.
 const SKIPPED: u8 = 12;
@@ -134,8 +136,18 @@ pub(super) struct Legacy<'d> {
     column: usize,
     /// The rule each column of the current table numbers down.
     column_rules: Vec<Option<usize>>,
+    /// First descriptorless item per rule/level during the discovery pass.
+    /// A later descriptor applies to the whole run, including that item.
+    discovery: Option<DescriptorDiscovery>,
+    pub(super) later_descriptors: Option<&'d HashMap<u32, LegacyAutoNumbering>>,
     /// The rules the current paragraph changed, as they were before.
     touched: Vec<(usize, Rule)>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct DescriptorDiscovery {
+    first_missing: HashMap<(usize, usize), u32>,
+    found: HashMap<u32, LegacyAutoNumbering>,
 }
 
 /// The run state before a paragraph is numbered.
@@ -161,11 +173,24 @@ impl<'d> Legacy<'d> {
         }
     }
 
+    pub(super) fn start_discovery(&mut self) {
+        self.discovery = Some(DescriptorDiscovery::default());
+    }
+
+    pub(super) fn finish_discovery(&mut self) -> HashMap<u32, LegacyAutoNumbering> {
+        self.discovery.take().map(|discovery| discovery.found).unwrap_or_default()
+    }
+
     /// Forget every counter, as a new story starts.
     pub(super) fn reset(&mut self) {
-        let sections = std::mem::take(&mut self.sections);
+        let mut discovery = self.discovery.take();
+        if let Some(discovery) = &mut discovery {
+            discovery.first_missing.clear();
+        }
         *self = Self {
-            sections,
+            sections: std::mem::take(&mut self.sections),
+            later_descriptors: self.later_descriptors,
+            discovery,
             ..Self::default()
         };
     }
@@ -174,6 +199,7 @@ impl<'d> Legacy<'d> {
         &mut self,
         paragraph: &Paragraph,
         covered: bool,
+        repairs: &mut ToleranceReport,
     ) -> Result<Option<ListLabel>, ListLabelError> {
         let properties = paragraph.properties();
         if let Some(range) = paragraph.cp_range() {
@@ -200,7 +226,7 @@ impl<'d> Legacy<'d> {
         let label = if covered {
             Ok(None)
         } else {
-            self.number(paragraph, properties)
+            self.number(paragraph, properties, repairs)
         };
         if properties.is_table_cell_end {
             self.column += 1;
@@ -212,6 +238,7 @@ impl<'d> Legacy<'d> {
         &mut self,
         paragraph: &Paragraph,
         properties: &ParagraphProperties,
+        repairs: &mut ToleranceReport,
     ) -> Result<Option<ListLabel>, ListLabelError> {
         let numbering = &properties.legacy_numbering;
         let own = numbering.word2_sequence_number.or(numbering.level);
@@ -246,12 +273,12 @@ impl<'d> Legacy<'d> {
         self.touched.clear();
         let label = match own {
             Some(level) => match Kind::of(level) {
-                Some(kind) => self.number_own(paragraph, properties, kind, level),
+                Some(kind) => self.number_own(paragraph, properties, kind, level, repairs),
                 None => Ok(None),
             },
             None => self.number_by_style(paragraph, properties),
         };
-        if label.is_err() {
+        if label.is_err() && self.discovery.is_none() {
             self.area = saved.area;
             self.numbered_rule = saved.numbered_rule;
             self.outline_rule = saved.outline_rule;
@@ -355,6 +382,7 @@ impl<'d> Legacy<'d> {
         properties: &ParagraphProperties,
         kind: Kind,
         level: u8,
+        repairs: &mut ToleranceReport,
     ) -> Result<Option<ListLabel>, ListLabelError> {
         let area = match self.area {
             Some(area) => area,
@@ -432,6 +460,39 @@ impl<'d> Legacy<'d> {
                 });
             },
             _ => rule.define(index, own),
+        }
+        let cp = paragraph.cp_range().map(|r| r.start());
+        let rule = &mut self.rules[area.rule];
+        if let (Some(discovery), Some(cp)) = (&mut self.discovery, cp) {
+            let key = (area.rule, index);
+            if let Some(format) = &rule.formats[index] {
+                if let Some(first) = discovery.first_missing.remove(&key) {
+                    discovery.found.insert(first, format.clone());
+                }
+            } else {
+                discovery.first_missing.entry(key).or_insert(cp);
+            }
+            return Ok(None);
+        }
+        if rule.formats[index].is_none() {
+            // NextAnlLine leaves the format unset. A later descriptor defines
+            // the whole rule; SwNumRule::Get supplies the default otherwise.
+            super::record_repair(repairs, paragraph, ListLabelDefect::MissingLegacyDescriptor);
+            if let Some(format) = cp.and_then(|cp| self.later_descriptors?.get(&cp)) {
+                rule.define(index, Some(format));
+                return label(paragraph, rule, index, kind);
+            }
+            let number = rule.count(index);
+            return Ok(Some(ListLabel {
+                level: index as u8,
+                kind: ListLabelKind::Numbered {
+                    number,
+                    format: NumberFormat::Arabic,
+                },
+                text: format!("{number}."),
+                follow: ListFollowCharacter::Tab,
+                own_number_suffix: Some('.'),
+            }));
         }
         label(paragraph, rule, index, kind)
     }

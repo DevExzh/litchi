@@ -599,15 +599,22 @@ fn unresolvable_labels_are_typed_errors() {
             format: NumberFormat::Ganada
         })
     );
+    assert_eq!(resolver.resolve(&paragraph(3, 0, 2)).unwrap(), None);
     assert_eq!(
-        resolver.resolve(&paragraph(3, 0, 2)),
-        Err(ListLabelError::MissingDefinition {
-            list_format_override: 3
-        })
+        resolver.repairs.defects()[0].defect,
+        ListLabelDefect::MissingDefinition.into()
     );
     assert_eq!(
-        resolver.resolve(&paragraph(1, 1, 3)),
-        Err(ListLabelError::MissingLevel { level: 1 })
+        resolver
+            .resolve(&paragraph(1, 1, 3))
+            .unwrap()
+            .unwrap()
+            .text(),
+        "1."
+    );
+    assert_eq!(
+        resolver.repairs.defects()[1].defect,
+        ListLabelDefect::MissingLevel.into()
     );
     let mut empty = ListLabelResolver::new(None, Vec::new());
     assert_eq!(

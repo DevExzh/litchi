@@ -52,6 +52,7 @@ pub struct Paragraph {
     /// Paragraph formatting properties (PAP)
     properties: crate::parts::pap::ParagraphProperties,
     list_label: Option<std::result::Result<ListLabel, ListLabelError>>,
+    list_label_resolved: bool,
     /// Resolved paragraph-formatting revision metadata.
     formatting_revision: Option<RevisionMark>,
     /// Resolved paragraph numbering revision metadata.
@@ -91,6 +92,7 @@ impl Paragraph {
             formatting_revision: None,
             numbering_revision: None,
             list_label: None,
+            list_label_resolved: false,
             table_formatting_revision: None,
             cp_range: None,
             marked: false,
@@ -115,6 +117,7 @@ impl Paragraph {
             formatting_revision: None,
             numbering_revision: None,
             list_label: None,
+            list_label_resolved: false,
             table_formatting_revision: None,
             cp_range: None,
             marked: false,
@@ -137,6 +140,7 @@ impl Paragraph {
             formatting_revision: None,
             numbering_revision: None,
             list_label: None,
+            list_label_resolved: false,
             table_formatting_revision: None,
             cp_range: None,
             marked: false,
@@ -199,11 +203,26 @@ impl Paragraph {
         self.list_label.as_ref()
     }
 
+    /// Whether this paragraph could have a list label that needs the
+    /// surrounding document's numbering rules and counters. Paragraphs from
+    /// [`crate::Document::elements_with_list_labels`] have already been resolved.
+    #[must_use]
+    pub fn needs_list_label_context(&self) -> bool {
+        if self.list_label_resolved {
+            return false;
+        }
+        let p = self.properties();
+        let legacy = &p.legacy_numbering;
+        matches!(legacy.word2_sequence_number.or(legacy.level).or(legacy.style_level), Some(1..=11))
+            || (p.list_level != Some(12) && p.list_format_override.is_some_and(|lfo| !matches!(lfo, 0 | -2047)))
+    }
+
     pub(crate) fn set_list_label(
         &mut self,
         label: Option<std::result::Result<ListLabel, ListLabelError>>,
     ) {
         self.list_label = label;
+        self.list_label_resolved = true;
     }
 
     /// The paragraph's character positions, its paragraph or cell mark

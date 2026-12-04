@@ -850,6 +850,63 @@ fn word6_table_cell_labels_follow_the_descriptors_numbering_direction() {
 }
 
 #[test]
+fn missing_word6_descriptors_count_body_and_cell_paragraphs() {
+    use litchi_doc::{Defect, ListLabelDefect};
+
+    let pkg = Word6::new()
+        .paragraph(b"First\r", 0, &[13, 10])
+        .paragraph(b"Next\r", 0, &[13, 10])
+        .paragraph(b"Cell\x07", 0, &[24, 1, 13, 10])
+        .paragraph(b"\x07", 0, &[24, 1, 25, 1])
+        .open();
+    let doc = pkg.document();
+    let report = doc.tolerance_report().clone();
+    let repaired: Vec<_> = report
+        .defects()
+        .iter()
+        .filter(|d| d.defect == Defect::ListLabel(ListLabelDefect::MissingLegacyDescriptor))
+        .map(|d| d.context)
+        .collect();
+    assert_eq!(repaired, [0, 6, 11]);
+    let elements = doc.elements_with_list_labels().unwrap();
+    assert_eq!(
+        elements[0].label.as_ref().unwrap().as_ref().unwrap().text(),
+        "1."
+    );
+    assert_eq!(
+        elements[1].label.as_ref().unwrap().as_ref().unwrap().text(),
+        "2."
+    );
+    let litchi_doc::Element::Table(table) = &elements[2].element else {
+        panic!("expected table")
+    };
+    let cell = table.cell(0, 0).unwrap().unwrap();
+    assert_eq!(
+        cell.paragraphs().unwrap()[0]
+            .list_label()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .text(),
+        "1."
+    );
+    assert_eq!(doc.tolerance_report(), &report);
+}
+
+#[test]
+fn a_later_word6_descriptor_formats_the_whole_run() {
+    let roman = anld(&anlv(1, 0, 1, 0, 0, 3), [0; 4], b")");
+    let pkg = Word6::new()
+        .paragraph(b"First\r", 0, &[13, 10])
+        .paragraph(b"Second\r", 0, &[&[13, 10][..], &roman].concat())
+        .paragraph(b"Third\r", 0, &[13, 10])
+        .open();
+    assert_eq!(label_texts(&pkg), ["III)", "IV)", "V)"].map(|s| Some(s.to_owned())));
+    assert!(pkg.document().tolerance_report().defects().iter().any(|d|
+        d.defect == litchi_doc::Defect::ListLabel(litchi_doc::ListLabelDefect::MissingLegacyDescriptor) && d.context == 0));
+}
+
+#[test]
 fn word6_auto_numbering_reads_and_shows_the_labels_word_shows() {
     let numbered = [vec![13, 10], anld(&anlv(0, 0, 1, 0, 0, 1), [0; 4], b".")].concat();
     // A bullet: no number, the Symbol font's bullet character before it.

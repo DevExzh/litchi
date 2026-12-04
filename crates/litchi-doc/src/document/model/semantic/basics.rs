@@ -119,7 +119,11 @@ impl Document {
     /// [`crate::ToleranceReport`].
     #[must_use]
     pub fn tolerance_report(&self) -> &crate::leniency::ToleranceReport {
-        &self.0.tolerance
+        self.0
+            .list_label_tolerance
+            .get_or_init(|| self.list_repair_report())
+            .as_ref()
+            .unwrap_or(&self.0.tolerance)
     }
 
     /// The `Equation Native` stream of the embedded equation object in the

@@ -155,47 +155,107 @@ fn one_list_item(in_cell: bool, formatting: ParagraphFormatting, level: ListLeve
     builder.build().unwrap()
 }
 
-fn projected_label(pkg: &Package) -> Result<ListLabel, ListLabelError> {
+fn projected_label(pkg: &Package) -> Option<Result<ListLabel, ListLabelError>> {
     let item = pkg
         .document()
         .elements_with_list_labels()
         .unwrap()
         .remove(0);
     match item.element {
-        Element::Paragraph(_) => item.label.unwrap(),
+        Element::Paragraph(_) => item.label,
         Element::Table(table) => {
             let cell = table.cell(0, 0).unwrap().unwrap();
-            cell.paragraphs().unwrap()[0].list_label().unwrap().clone()
+            cell.paragraphs().unwrap()[0].list_label().cloned()
         },
     }
 }
 
-fn assert_refused(pkg: &Package, expected: ListLabelError) {
-    assert_eq!(projected_label(pkg), Err(expected.clone()));
-    let err = litchi_ops::open_bytes(pkg.to_bytes().unwrap())
-        .unwrap()
-        .to_markdown()
-        .unwrap_err();
-    assert_eq!(err.code(), litchi_ops::Code::UnsupportedElement);
-    assert!(err.to_string().contains(&expected.to_string()), "{err}");
+fn check_repair(pkg: &Package, defect: litchi_doc::ListLabelDefect) -> String {
+    use litchi_doc::Defect;
+    let file = litchi_ops::open_bytes(pkg.to_bytes().unwrap()).unwrap();
+    let before = file.tolerance_report().unwrap();
+    let md = file.to_markdown().unwrap();
+    let litchi_ops::ToleranceReport::Doc(report) = before else {
+        panic!("expected DOC report")
+    };
+    assert!(
+        report
+            .defects()
+            .iter()
+            .any(|d| d.defect == Defect::ListLabel(defect))
+    );
+    let litchi_ops::ToleranceReport::Doc(after) = file.tolerance_report().unwrap() else {
+        panic!("expected DOC report")
+    };
+    assert_eq!(report, after);
+    md
 }
 
 #[test]
-fn missing_list_levels_and_overrides_refuse_body_and_cell_markdown() {
+fn missing_list_levels_and_overrides_are_repaired_in_body_and_cells() {
+    use litchi_doc::ListLabelDefect;
     for in_cell in [false, true] {
-        let decimal = ListLevel::new(1, NumberFormat::Arabic);
         let mut missing_level = list(1);
         missing_level.ilvl = Some(1);
-        assert_refused(
-            &one_list_item(in_cell, missing_level, decimal.clone()),
-            ListLabelError::MissingLevel { level: 1 },
+        let pkg = one_list_item(
+            in_cell,
+            missing_level,
+            ListLevel::new(3, NumberFormat::UpperRoman),
         );
-        assert_refused(
-            &one_list_item(in_cell, list(2), decimal),
-            ListLabelError::MissingDefinition {
-                list_format_override: 2,
-            },
+        let md = check_repair(&pkg, ListLabelDefect::MissingLevel);
+        assert!(
+            md.contains(if in_cell { "| 1\\. Item |" } else { "1. Item" }),
+            "{md}"
         );
+        let label = projected_label(&pkg).unwrap().unwrap();
+        assert_eq!((label.level(), label.text()), (1, "1."));
+        let pkg = one_list_item(in_cell, list(2), ListLevel::new(1, NumberFormat::Arabic));
+        assert_eq!(projected_label(&pkg), None);
+        let md = check_repair(&pkg, ListLabelDefect::MissingDefinition);
+        assert_eq!(
+            md.lines().next(),
+            Some(if in_cell { "| Item |" } else { "Item" })
+        );
+    }
+}
+
+#[test]
+fn an_invalid_override_continues_the_style_list_in_body_and_cells() {
+    use litchi_doc::sprm_operations::{SPRM_P_ILFO, SPRM_P_ILVL};
+    use litchi_doc::writer::stylesheet::StyleDefinition;
+    use litchi_doc::{ListLabelDefect, StyleKind};
+
+    let mut builder = builder_with_lists();
+    let pap = [SPRM_P_ILVL.to_le_bytes().as_slice(), &[0], &SPRM_P_ILFO.to_le_bytes(), &1u16.to_le_bytes()].concat();
+    let style = builder.add_style(StyleDefinition::new(StyleKind::Paragraph, "Steps")
+        .with_property_sets(vec![pap, Vec::new()])).unwrap();
+    let binding = ParagraphFormatting { style_index: Some(style), ilvl: Some(2), ..list(17) };
+    builder.add_paragraph_runs(runs("First"), list(1)).unwrap();
+    builder.add_paragraph_runs(runs("Second"), binding.clone()).unwrap();
+    let table = builder.add_table_in_flow(1, 1).unwrap();
+    builder.set_table_cell_paragraph_runs(table, 0, 0, runs("Third"), binding).unwrap();
+    builder.add_paragraph_runs(runs("Fourth"), list(1)).unwrap();
+    let pkg = builder.build().unwrap();
+    let md = check_repair(&pkg, ListLabelDefect::MissingDefinition);
+    for marker in ["1. First", "2. Second", "| 3\\. Third |", "4. Fourth"] {
+        assert!(md.contains(marker), "{md}");
+    }
+}
+
+#[test]
+fn unsupported_label_format_still_refuses_body_and_cells() {
+    let error = ListLabelError::UnsupportedFormat {
+        format: NumberFormat::Ganada,
+    };
+    for in_cell in [false, true] {
+        let pkg = one_list_item(in_cell, list(1), ListLevel::new(1, NumberFormat::Ganada));
+        assert_eq!(projected_label(&pkg), Some(Err(error.clone())));
+        let err = litchi_ops::open_bytes(pkg.to_bytes().unwrap())
+            .unwrap()
+            .to_markdown()
+            .unwrap_err();
+        assert_eq!(err.code(), litchi_ops::Code::UnsupportedElement);
+        assert!(err.to_string().contains(&error.to_string()), "{err}");
     }
 }
 
@@ -244,12 +304,15 @@ fn placeholder_past_empty_text_keeps_list_tables_for_body_and_cells() {
                 .iter()
                 .any(|d| d.defect == Defect::ListTable(ListTableDefect::PlaceholderPosition))
         );
-        assert_eq!(projected_label(&pkg).unwrap().text(), "");
+        assert_eq!(projected_label(&pkg).unwrap().unwrap().text(), "");
         let md = litchi_ops::open_bytes(pkg.to_bytes().unwrap())
             .unwrap()
             .to_markdown()
             .unwrap();
-        assert_eq!(md.lines().next(), Some(if in_cell { "| Item |" } else { "Item" }));
+        assert_eq!(
+            md.lines().next(),
+            Some(if in_cell { "| Item |" } else { "Item" })
+        );
     }
 }
 
@@ -267,7 +330,7 @@ fn a_bullet_with_an_in_bounds_placeholder_is_repaired_in_body_and_cells() {
                 .iter()
                 .any(|d| d.defect == Defect::ListTable(ListTableDefect::BulletText))
         );
-        assert_eq!(projected_label(&pkg).unwrap().text(), "•");
+        assert_eq!(projected_label(&pkg).unwrap().unwrap().text(), "•");
         let md = litchi_ops::open_bytes(pkg.to_bytes().unwrap())
             .unwrap()
             .to_markdown()
