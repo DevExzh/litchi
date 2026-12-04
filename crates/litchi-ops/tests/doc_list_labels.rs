@@ -355,13 +355,10 @@ fn reserved_levels_show_body_text_without_advancing_the_list() {
     }
 }
 
-#[test]
-fn an_invalid_override_continues_the_style_list_in_body_and_cells() {
+fn add_numbered_style(builder: &mut Builder) -> u16 {
+    use litchi_doc::StyleKind;
     use litchi_doc::sprm_operations::{SPRM_P_ILFO, SPRM_P_ILVL};
     use litchi_doc::writer::stylesheet::StyleDefinition;
-    use litchi_doc::{ListLabelDefect, StyleKind};
-
-    let mut builder = builder_with_lists();
     let pap = [
         15u16.to_le_bytes().as_slice(),
         SPRM_P_ILVL.to_le_bytes().as_slice(),
@@ -370,12 +367,19 @@ fn an_invalid_override_continues_the_style_list_in_body_and_cells() {
         &1u16.to_le_bytes(),
     ]
     .concat();
-    let style = builder
+    builder
         .add_style(
             StyleDefinition::new(StyleKind::Paragraph, "Steps")
                 .with_property_sets(vec![pap, Vec::new()]),
         )
-        .unwrap();
+        .unwrap()
+}
+
+#[test]
+fn an_invalid_override_continues_the_style_list_in_body_and_cells() {
+    use litchi_doc::ListLabelDefect;
+    let mut builder = builder_with_lists();
+    let style = add_numbered_style(&mut builder);
     let binding = ParagraphFormatting {
         style_index: Some(style),
         ilvl: Some(2),
@@ -395,6 +399,83 @@ fn an_invalid_override_continues_the_style_list_in_body_and_cells() {
     for marker in ["1. First", "2. Second", "| 3\\. Third |", "4. Fourth"] {
         assert!(md.contains(marker), "{md}");
     }
+}
+
+#[test]
+fn a_dangling_negative_override_cancels_the_inherited_rule() {
+    for in_cell in [false, true] {
+        let mut builder = builder_with_lists();
+        let style = add_numbered_style(&mut builder);
+        builder.add_paragraph_runs(runs("Before"), list(1)).unwrap();
+        let cancelled = ParagraphFormatting {
+            style_index: Some(style),
+            ..list((-17i16) as u16)
+        };
+        if in_cell {
+            let table = builder.add_table_in_flow(1, 1).unwrap();
+            builder
+                .set_table_cell_paragraph_runs(table, 0, 0, runs("Plain"), cancelled)
+                .unwrap();
+        } else {
+            builder
+                .add_paragraph_runs(runs("Plain"), cancelled)
+                .unwrap();
+        }
+        builder.add_paragraph_runs(runs("After"), list(1)).unwrap();
+        let pkg = builder.build().unwrap();
+        let md = check_repair(&pkg, litchi_doc::ListLabelDefect::MissingDefinition);
+        assert!(
+            md.lines()
+                .any(|line| line == if in_cell { "| Plain |" } else { "Plain" }),
+            "{md}"
+        );
+        assert!(md.contains("1. Before") && md.contains("2. After"), "{md}");
+    }
+}
+
+#[test]
+fn a_joined_section_uses_the_source_run_that_supplied_its_list_binding() {
+    let first = "First fragment";
+    let mut builder = builder_with_lists();
+    let style = add_numbered_style(&mut builder);
+    builder
+        .add_paragraph_runs(
+            runs(first),
+            ParagraphFormatting {
+                style_index: Some(style),
+                ..list(17)
+            },
+        )
+        .unwrap();
+    builder
+        .add_section_break_at_cp(first.len() as u32 + 1)
+        .unwrap();
+    // The final paragraph mark has a directly applied bullet. The section
+    // mark closes the first PAPX, which keeps the numbered paragraph style.
+    builder
+        .add_paragraph_runs(runs("Second fragment"), list(2))
+        .unwrap();
+    builder.add_paragraph_runs(runs("After"), list(1)).unwrap();
+    let utf16 = |s: &str| {
+        s.encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>()
+    };
+    let pkg = with_word_bytes(
+        &builder.build().unwrap(),
+        &utf16("First fragment\r"),
+        &utf16("First fragment\u{c}"),
+    );
+    let elements = pkg.document().elements_with_list_labels().unwrap();
+    assert_eq!(elements.len(), 2);
+    let Element::Paragraph(joined) = &elements[0].element else {
+        panic!("expected joined paragraph")
+    };
+    assert_eq!(joined.text().unwrap(), "First fragment\u{c}Second fragment");
+    assert_eq!(joined.properties().list_format_override, Some(17));
+    assert_eq!(joined.list_label().unwrap().as_ref().unwrap().text(), "1.");
+    let md = check_repair(&pkg, litchi_doc::ListLabelDefect::MissingDefinition);
+    assert!(md.contains("2. After"), "{md}");
 }
 
 #[test]
