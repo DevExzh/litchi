@@ -276,8 +276,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
-- **Breaking for callers handling missing DOC list labels.** Markdown now repairs list bindings and preserves numbered paragraphs in nested tables.
-  Inspect `Defect::ListLabel` and `ListTableDefect::PlaceholderPosition` through `File::tolerance_report()`.
+- **Breaking for callers handling missing DOC list labels.** Markdown repairs list bindings, preserves numbered nested cells, and displays reserved levels 9–11 as body text. Detached DOC `Paragraph::to_markdown` and `Table::to_markdown` return `unsupported_element` when numbering requires document context. Check `litchi_doc::Paragraph::needs_list_label_context()` or export the document.
+- `File::tolerance_report()` exposes `Defect::ListLabel` and `ListTableDefect::PlaceholderPosition`. A repair without a paragraph position returns `ListLabelError::MissingParagraphPosition`. A one-byte `PlfLfo` discards the list tables. A two- or three-byte `PlfLfo` keeps the definitions with empty overrides and records `AuxiliaryTableDefect::ListOverrides`.
 
 - An XLS workbook opened from a path whose external links exceed a default
   bound of `ExternalLinkLimits` (such as more than 256 sheets of one linked
