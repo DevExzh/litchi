@@ -150,6 +150,16 @@ struct DescriptorDiscovery {
     found: HashMap<u32, LegacyAutoNumbering>,
 }
 
+impl DescriptorDiscovery {
+    fn finish_story(&mut self, rules: &[Rule]) {
+        for ((rule, level), cp) in self.first_missing.drain() {
+            if let Some(format) = &rules[rule].formats[level] {
+                self.found.insert(cp, format.clone());
+            }
+        }
+    }
+}
+
 /// The run state before a paragraph is numbered.
 #[derive(Debug)]
 struct Saved {
@@ -178,14 +188,18 @@ impl<'d> Legacy<'d> {
     }
 
     pub(super) fn finish_discovery(&mut self) -> HashMap<u32, LegacyAutoNumbering> {
-        self.discovery.take().map(|discovery| discovery.found).unwrap_or_default()
+        let Some(mut discovery) = self.discovery.take() else {
+            return HashMap::new();
+        };
+        discovery.finish_story(&self.rules);
+        discovery.found
     }
 
     /// Forget every counter, as a new story starts.
     pub(super) fn reset(&mut self) {
         let mut discovery = self.discovery.take();
         if let Some(discovery) = &mut discovery {
-            discovery.first_missing.clear();
+            discovery.finish_story(&self.rules);
         }
         *self = Self {
             sections: std::mem::take(&mut self.sections),
@@ -464,13 +478,11 @@ impl<'d> Legacy<'d> {
         let cp = paragraph.cp_range().map(|r| r.start());
         let rule = &mut self.rules[area.rule];
         if let (Some(discovery), Some(cp)) = (&mut self.discovery, cp) {
-            let key = (area.rule, index);
-            if let Some(format) = &rule.formats[index] {
-                if let Some(first) = discovery.first_missing.remove(&key) {
-                    discovery.found.insert(first, format.clone());
-                }
-            } else {
-                discovery.first_missing.entry(key).or_insert(cp);
+            if rule.formats[index].is_none() {
+                discovery
+                    .first_missing
+                    .entry((area.rule, index))
+                    .or_insert(cp);
             }
             return Ok(None);
         }

@@ -543,29 +543,11 @@ impl<'a> ParagraphExtractor<'a> {
     /// first part, whose text it starts with; a section mark alone at its
     /// start leaves the properties to the following part.
     pub(crate) fn paragraph_run(&self, para_start: u32, para_end: u32) -> Option<&'a ParagraphRun> {
-        let table = self.pap_bin_table?;
-        let text = self.text_slice(para_start, para_end);
-        let mut part_start = para_start;
-        if text.contains('\u{c}') {
-            let mut part_has_text = false;
-            let mut cp = para_start;
-            for character in text.chars() {
-                let next = cp.saturating_add(character.len_utf16() as u32);
-                if character == '\u{c}' && next < para_end {
-                    let ends_run = table.run_at(cp).is_some_and(|run| run.end_cp == next);
-                    if ends_run && part_has_text {
-                        return table.paragraph_run(part_start, next);
-                    }
-                    if ends_run {
-                        part_start = next;
-                    }
-                } else {
-                    part_has_text |= !character.is_control();
-                }
-                cp = next;
-            }
-        }
-        table.paragraph_run(part_start, para_end)
+        self.pap_bin_table?.paragraph_run_for_text(
+            para_start,
+            para_end,
+            self.text_slice(para_start, para_end),
+        )
     }
 
     /// The text of a character position range, empty when the range is not

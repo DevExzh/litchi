@@ -226,20 +226,138 @@ fn an_invalid_override_continues_the_style_list_in_body_and_cells() {
     use litchi_doc::{ListLabelDefect, StyleKind};
 
     let mut builder = builder_with_lists();
-    let pap = [SPRM_P_ILVL.to_le_bytes().as_slice(), &[0], &SPRM_P_ILFO.to_le_bytes(), &1u16.to_le_bytes()].concat();
-    let style = builder.add_style(StyleDefinition::new(StyleKind::Paragraph, "Steps")
-        .with_property_sets(vec![pap, Vec::new()])).unwrap();
-    let binding = ParagraphFormatting { style_index: Some(style), ilvl: Some(2), ..list(17) };
+    let pap = [
+        15u16.to_le_bytes().as_slice(),
+        SPRM_P_ILVL.to_le_bytes().as_slice(),
+        &[0],
+        &SPRM_P_ILFO.to_le_bytes(),
+        &1u16.to_le_bytes(),
+    ]
+    .concat();
+    let style = builder
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "Steps")
+                .with_property_sets(vec![pap, Vec::new()]),
+        )
+        .unwrap();
+    let binding = ParagraphFormatting {
+        style_index: Some(style),
+        ilvl: Some(2),
+        ..list(17)
+    };
     builder.add_paragraph_runs(runs("First"), list(1)).unwrap();
-    builder.add_paragraph_runs(runs("Second"), binding.clone()).unwrap();
+    builder
+        .add_paragraph_runs(runs("Second"), binding.clone())
+        .unwrap();
     let table = builder.add_table_in_flow(1, 1).unwrap();
-    builder.set_table_cell_paragraph_runs(table, 0, 0, runs("Third"), binding).unwrap();
+    builder
+        .set_table_cell_paragraph_runs(table, 0, 0, runs("Third"), binding)
+        .unwrap();
     builder.add_paragraph_runs(runs("Fourth"), list(1)).unwrap();
     let pkg = builder.build().unwrap();
     let md = check_repair(&pkg, ListLabelDefect::MissingDefinition);
     for marker in ["1. First", "2. Second", "| 3\\. Third |", "4. Fourth"] {
         assert!(md.contains(marker), "{md}");
     }
+}
+
+#[test]
+fn inherited_numbering_uses_the_child_styles_level() {
+    use litchi_doc::sprm_operations::{SPRM_P_ILFO, SPRM_P_ILVL};
+    use litchi_doc::writer::stylesheet::StyleDefinition;
+    use litchi_doc::{ListLabelDefect, StyleKind};
+
+    let mut builder = Builder::new();
+    let mut definition = ListStructure::new(7);
+    for index in 1..=9 {
+        let mut level = ListLevel::new(1, NumberFormat::LowerLetter);
+        level.number_text = format!("%{index}.");
+        definition.add_level(level);
+    }
+    builder.add_list(definition);
+    builder.add_list_override(ListFormatOverride::new(7, 1));
+    let style = |index: u16, name: &str, lfo: u16, level: u8| {
+        // UpxPapx starts with istd. Style properties can store iLfo before iLvl.
+        let pap = [
+            &index.to_le_bytes()[..],
+            &SPRM_P_ILFO.to_le_bytes(),
+            &lfo.to_le_bytes(),
+            &SPRM_P_ILVL.to_le_bytes(),
+            &[level],
+        ]
+        .concat();
+        StyleDefinition::new(StyleKind::Paragraph, name).with_property_sets(vec![pap, Vec::new()])
+    };
+    let parent = builder.add_style(style(15, "Steps", 1, 1)).unwrap();
+    let child = builder
+        .add_style(style(16, "Substeps", 5, 3).with_base_style(parent))
+        .unwrap();
+    for (text, index) in [
+        ("First", parent),
+        ("Second", child),
+        ("Third", child),
+        ("Fourth", parent),
+    ] {
+        builder
+            .add_paragraph_runs(
+                runs(text),
+                ParagraphFormatting {
+                    style_index: Some(index),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let pkg = builder.build().unwrap();
+    check_repair(&pkg, ListLabelDefect::MissingDefinition);
+    let items: Vec<_> = pkg
+        .document()
+        .elements_with_list_labels()
+        .unwrap()
+        .into_iter()
+        .map(|e| {
+            let label = e.label.unwrap().unwrap();
+            (label.level(), label.text().to_owned())
+        })
+        .collect();
+    assert_eq!(
+        items,
+        [(1, "a."), (3, "a."), (3, "b."), (1, "b.")].map(|(lvl, text)| (lvl, text.to_owned()))
+    );
+}
+
+#[test]
+fn detached_export_requires_or_uses_the_document_labels() {
+    use litchi_ops::view::document::{Paragraph, Table};
+    let pkg = table_document().build().unwrap();
+    let doc = pkg.document();
+    let raw = doc.elements().unwrap();
+    let Element::Table(table) = &raw[1] else {
+        panic!("expected table")
+    };
+    assert_eq!(
+        Table::Doc(table.clone()).to_markdown().unwrap_err().code(),
+        litchi_ops::Code::UnsupportedElement
+    );
+    let labeled = doc.elements_with_list_labels().unwrap();
+    let Element::Paragraph(p) = &labeled[0].element else {
+        panic!("expected paragraph")
+    };
+    assert!(
+        Paragraph::Doc((**p).clone())
+            .to_markdown()
+            .unwrap()
+            .contains("1. Before")
+    );
+    let Element::Table(table) = &labeled[1].element else {
+        panic!("expected table")
+    };
+    assert!(
+        Table::Doc(table.clone())
+            .to_markdown()
+            .unwrap()
+            .contains("2\\. First")
+    );
 }
 
 #[test]
@@ -259,8 +377,8 @@ fn unsupported_label_format_still_refuses_body_and_cells() {
     }
 }
 
-/// Set the first LVLF.rgbxchNums entry to position one in the level text.
-fn with_first_placeholder(pkg: Package) -> Package {
+/// Replace bytes in the first stored LVL.
+fn with_level_bytes(pkg: Package, offset: u64, before: &[u8], after: &[u8]) -> Package {
     use litchi_cfb::{SameLengthStreamSplice, SharedOleFile};
     use std::sync::Arc;
 
@@ -274,9 +392,9 @@ fn with_first_placeholder(pkg: Package) -> Package {
     let (start, header_size) = fib.get_table_pointer(73).unwrap();
     let splice = SameLengthStreamSplice::new(
         vec![table.to_owned()],
-        u64::from(start) + u64::from(header_size) + 6,
-        Arc::from([0]),
-        Arc::from([1]),
+        u64::from(start) + u64::from(header_size) + offset,
+        Arc::from(before),
+        Arc::from(after),
     );
     let source = Arc::new(litchi_core::OwnedSource::new(pkg.to_bytes().unwrap()));
     let ole = SharedOleFile::open(source, Default::default()).unwrap();
@@ -295,7 +413,7 @@ fn placeholder_past_empty_text_keeps_list_tables_for_body_and_cells() {
     for in_cell in [false, true] {
         let mut level = ListLevel::new(1, NumberFormat::Arabic);
         level.number_text.clear();
-        let pkg = with_first_placeholder(one_list_item(in_cell, list(1), level));
+        let pkg = with_level_bytes(one_list_item(in_cell, list(1), level), 6, &[0], &[1]);
         let doc = pkg.document();
         assert!(doc.list_tables().is_some());
         assert!(
@@ -317,12 +435,69 @@ fn placeholder_past_empty_text_keeps_list_tables_for_body_and_cells() {
 }
 
 #[test]
+fn a_bad_position_keeps_later_placeholders_in_body_and_cells() {
+    use litchi_doc::{Defect, ListTableDefect};
+    for in_cell in [false, true] {
+        let level = ListLevel::new(3, NumberFormat::Arabic);
+        let pkg = with_level_bytes(one_list_item(in_cell, list(1), level), 6, &[1, 0], &[8, 1]);
+        let doc = pkg.document();
+        assert!(
+            doc.tolerance_report()
+                .defects()
+                .iter()
+                .any(|d| d.defect == Defect::ListTable(ListTableDefect::PlaceholderPosition))
+        );
+        let label = projected_label(&pkg).unwrap().unwrap();
+        assert_eq!(label.arabic_marker(), Some((3, '.')));
+        assert_eq!(label.text(), "3.");
+        let md = litchi_ops::open_bytes(pkg.to_bytes().unwrap())
+            .unwrap()
+            .to_markdown()
+            .unwrap();
+        assert!(
+            md.contains(if in_cell { "| 3\\. Item |" } else { "3. Item" }),
+            "{md}"
+        );
+    }
+}
+
+#[test]
+fn unreadable_list_text_still_refuses_body_and_cell_labels() {
+    use litchi_doc::{AuxiliaryTableDefect, Defect};
+    for in_cell in [false, true] {
+        let pkg = one_list_item(in_cell, list(1), ListLevel::new(1, NumberFormat::Arabic));
+        // The XST length now extends beyond the end of the LVL.
+        let pkg = with_level_bytes(pkg, 28, &2u16.to_le_bytes(), &u16::MAX.to_le_bytes());
+        assert!(
+            pkg.document()
+                .tolerance_report()
+                .defects()
+                .iter()
+                .any(|d| d.defect == Defect::AuxiliaryTable(AuxiliaryTableDefect::ListTables))
+        );
+        assert_eq!(
+            projected_label(&pkg),
+            Some(Err(ListLabelError::NoListTables))
+        );
+        let err = litchi_ops::open_bytes(pkg.to_bytes().unwrap())
+            .unwrap()
+            .to_markdown()
+            .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains(&ListLabelError::NoListTables.to_string()),
+            "{err}"
+        );
+    }
+}
+
+#[test]
 fn a_bullet_with_an_in_bounds_placeholder_is_repaired_in_body_and_cells() {
     use litchi_doc::{Defect, ListTableDefect};
 
     for in_cell in [false, true] {
         let level = ListLevel::new(1, NumberFormat::Bullet);
-        let pkg = with_first_placeholder(one_list_item(in_cell, list(1), level));
+        let pkg = with_level_bytes(one_list_item(in_cell, list(1), level), 6, &[0], &[1]);
         assert!(
             pkg.document()
                 .tolerance_report()

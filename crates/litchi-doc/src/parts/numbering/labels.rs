@@ -10,6 +10,7 @@ use crate::paragraph::Paragraph;
 use crate::parts::pap::ParagraphProperties;
 use crate::parts::pap_bin_table::PapBinTable;
 use crate::parts::styles::StyleSheet;
+use crate::parts::text::TextExtractor;
 
 mod legacy;
 mod merged_cells;
@@ -104,16 +105,16 @@ impl ListLabel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ListLabelError {
-    /// The document has no list tables: it stores none, or they could not
-    /// be read (recorded as an auxiliary-table defect when it was opened).
+    /// No readable list tables are available. When the stored tables could
+    /// not be parsed, the document also reports an auxiliary-table defect.
     NoListTables,
-    /// The paragraph's `iLfo` names no `LFO`, or an `LFO` whose list
-    /// definition is missing.
+    /// The paragraph's `iLfo` names no definition and the previous binding
+    /// could not be determined from the formatting data.
     MissingDefinition {
         /// The paragraph's one-based `iLfo`, sign removed.
         list_format_override: u16,
     },
-    /// The paragraph's level is beyond the levels of its list definition.
+    /// The level is outside the nine supported list levels.
     MissingLevel {
         /// The paragraph's zero-based level.
         level: u8,
@@ -243,10 +244,27 @@ impl LevelView<'_> {
         !matches!(self.format, NumberFormat::Bullet | NumberFormat::None)
     }
 
+    /// The one-based positions ReadLVL can replace in the stored XST.
+    fn positions(&self) -> impl Iterator<Item = usize> + Clone + '_ {
+        self.placeholders
+            .iter()
+            .copied()
+            .take_while(|&p| p != 0)
+            .map(usize::from)
+            .filter(|&p| p <= self.text.len())
+    }
+
     /// Whether a paragraph of `level` restarts this level `own`.
     fn restarts_after(&self, own: u8, level: u8) -> bool {
         level < self.restart_limit.unwrap_or(own)
     }
+}
+
+#[derive(Clone, Copy)]
+struct Binding {
+    lfo: usize,
+    definition: usize,
+    level: u8,
 }
 
 /// The counters of one list definition within one story.
@@ -358,7 +376,7 @@ pub struct ListLabelResolver<'d> {
     stories: Vec<(u32, u32)>,
     story: Option<usize>,
     stylesheet: Option<&'d StyleSheet>,
-    pap: Option<&'d PapBinTable>,
+    source_runs: Option<(&'d PapBinTable, &'d TextExtractor)>,
     pub(crate) repairs: ToleranceReport,
     covered_cells: Vec<crate::CpRange>,
     /// The index of the first definition of each `lsid`.
@@ -426,7 +444,7 @@ impl<'d> ListLabelResolver<'d> {
             stories,
             story: None,
             stylesheet: None,
-            pap: None,
+            source_runs: None,
             repairs: ToleranceReport::default(),
             covered_cells: Vec::new(),
             definitions,
@@ -438,28 +456,37 @@ impl<'d> ListLabelResolver<'d> {
 
     pub(crate) fn with_document_context(
         mut self,
-        text: &crate::parts::text::TextExtractor,
+        text: &'d TextExtractor,
         pap: Option<&'d PapBinTable>,
         stylesheet: Option<&'d StyleSheet>,
     ) -> Self {
-        self.pap = pap;
+        self.source_runs = pap.map(|pap| (pap, text));
         self.stylesheet = stylesheet;
         self.covered_cells = merged_cells::ranges(text, pap, &self.stories);
         self
     }
 
     pub(crate) fn discover_later_descriptors(
-        mut self, document: &crate::Document,
+        mut self,
+        document: &crate::Document,
     ) -> HashMap<u32, crate::parts::pap::LegacyAutoNumbering> {
-        let Some(legacy) = &mut self.legacy else { return HashMap::new() };
+        let Some(legacy) = &mut self.legacy else {
+            return HashMap::new();
+        };
         legacy.start_discovery();
         for paragraph in document.paragraphs_iter().flatten() {
             let _ = self.resolve(&paragraph);
         }
-        self.legacy.as_mut().unwrap().finish_discovery()
+        self.legacy
+            .as_mut()
+            .map(legacy::Legacy::finish_discovery)
+            .unwrap_or_default()
     }
 
-    pub(crate) fn use_later_descriptors(&mut self, descriptors: &'d HashMap<u32, crate::parts::pap::LegacyAutoNumbering>) {
+    pub(crate) fn use_later_descriptors(
+        &mut self,
+        descriptors: &'d HashMap<u32, crate::parts::pap::LegacyAutoNumbering>,
+    ) {
         if let Some(legacy) = &mut self.legacy {
             legacy.later_descriptors = Some(descriptors);
         }
@@ -503,14 +530,19 @@ impl<'d> ListLabelResolver<'d> {
             return Ok(None);
         }
         let tables = self.tables.ok_or(ListLabelError::NoListTables)?;
-        let (lfo_index, definition_index, level) = match self.binding(signed_lfo, level) {
+        let Binding {
+            lfo: lfo_index,
+            definition: definition_index,
+            level,
+        } = match self.binding(signed_lfo, level) {
             Some(binding) => binding,
             None => {
-                let inherited =
-                    self.previous_binding(paragraph)
-                        .ok_or(ListLabelError::MissingDefinition {
-                            list_format_override: signed_lfo.unsigned_abs(),
-                        })?;
+                let inherited = if signed_lfo < 0 {
+                    // Read_LFOPosition explicitly cancels the previous rule.
+                    None
+                } else {
+                    self.previous_binding(paragraph, signed_lfo)?
+                };
                 record_repair(
                     &mut self.repairs,
                     paragraph,
@@ -577,11 +609,7 @@ impl<'d> ListLabelResolver<'d> {
             ListLabelKind::Bullet => bullet_text(own.text),
             _ => {
                 let mut text = String::new();
-                let positions = own
-                    .placeholders
-                    .iter()
-                    .take_while(|position| **position != 0)
-                    .map(|position| usize::from(*position));
+                let positions = own.positions();
                 for (offset, unit) in decode_units(own.text) {
                     if positions.clone().any(|position| position == offset + 1) {
                         let placeholder = unit.placeholder;
@@ -629,62 +657,103 @@ impl<'d> ListLabelResolver<'d> {
         }))
     }
 
-    fn binding(&self, signed_lfo: i16, level: u8) -> Option<(usize, usize, u8)> {
+    fn binding(&self, signed_lfo: i16, level: u8) -> Option<Binding> {
         let index = usize::from(signed_lfo.unsigned_abs()).checked_sub(1)?;
         let lfo = self.tables?.overrides().get(index)?;
-        Some((index, *self.definitions.get(&lfo.list_id)?, level))
+        Some(Binding {
+            lfo: index,
+            definition: *self.definitions.get(&lfo.list_id)?,
+            level,
+        })
     }
 
     /// GetNumRuleForActivation and RegisterNumFormatOnTextNode leave the
     /// already applied rule and its level alone when activation fails.
-    fn previous_binding(&self, paragraph: &Paragraph) -> Option<Option<(usize, usize, u8)>> {
+    fn previous_binding(
+        &self,
+        paragraph: &Paragraph,
+        missing_lfo: i16,
+    ) -> Result<Option<Binding>, ListLabelError> {
         use crate::sprm::parse_sprms;
-        use crate::sprm_operations::{SPRM_P_ILFO, SPRM_P_ILVL, SPRM_P_ISTD, SPRM_P_ISTD_PERMUTE};
+        use crate::sprm_operations::{SPRM_P_ILFO, SPRM_P_ILVL};
 
-        let properties = paragraph.properties();
+        let unreadable = || ListLabelError::MissingDefinition {
+            list_format_override: missing_lfo.unsigned_abs(),
+        };
         let mut previous = None;
-        let style = self
-            .stylesheet
-            .zip(properties.style_index)
-            .map(|(styles, index)| styles.resolve_paragraph_style_sprms(index))
-            .transpose()
-            .ok()?;
-        let direct = self
-            .pap
-            .zip(paragraph.cp_range())
-            .and_then(|(pap, range)| pap.paragraph_run(range.start(), range.end()));
-        for bytes in [
-            style.as_ref().map(|(_, pap, _)| pap.as_slice()),
-            direct.map(|run| run.direct_grpprl.as_slice()),
-        ]
-        .into_iter()
-        .flatten()
-        {
+        let apply = |previous: &mut Option<Binding>, lfo: i16, level: u8| {
+            if lfo <= 0 || level == SKIPPED_LEVEL {
+                *previous = None;
+            } else if let Some(binding) = self.binding(lfo, level) {
+                *previous = Some(binding);
+            }
+        };
+
+        if let Some((styles, style)) = self.stylesheet.zip(paragraph.properties().style_index) {
+            let (_, pap, _) = styles
+                .resolve_paragraph_style_sprms(style)
+                .map_err(|_| unreadable())?;
+            // RegisterNumFormatOnStyle installs a rule if activation succeeds.
+            // SetTextFormatCollAndListLevel applies the style's level to that
+            // rule, even when the rule itself came from a parent style.
             let mut level = 0;
-            let sprms = parse_sprms(bytes).ok()?;
-            // The effective style has already been selected. Only direct
-            // bindings after the last style change can override that style.
-            let start = sprms
-                .iter()
-                .rposition(|sprm| matches!(sprm.opcode, SPRM_P_ISTD | SPRM_P_ISTD_PERMUTE))
-                .map_or(0, |i| i + 1);
-            for sprm in &sprms[start..] {
+            for sprm in parse_sprms(&pap).map_err(|_| unreadable())? {
                 match sprm.opcode {
-                    SPRM_P_ILVL => level = sprm.operand_byte()?,
+                    SPRM_P_ILVL => level = sprm.operand_byte().ok_or_else(unreadable)?,
+                    SPRM_P_ILFO => apply(
+                        &mut previous,
+                        sprm.operand_word().ok_or_else(unreadable)? as i16,
+                        0,
+                    ),
+                    _ => {},
+                }
+            }
+            if level == SKIPPED_LEVEL {
+                previous = None;
+            } else if let Some(binding) = &mut previous {
+                binding.level = level;
+            }
+        }
+        if let Some(run) =
+            self.source_runs
+                .zip(paragraph.cp_range())
+                .and_then(|((pap, text), range)| {
+                    pap.paragraph_run_for_text(
+                        range.start(),
+                        range.end(),
+                        text.text_at_range(range.start(), range.end()),
+                    )
+                })
+        {
+            let sprms = parse_sprms(&run.direct_grpprl).map_err(|_| unreadable())?;
+            let inherited = previous;
+            let mut style = run.initial_style_index;
+            let mut level = 0;
+            for sprm in &sprms {
+                if let Some(requested) =
+                    ParagraphProperties::requested_style(sprm, style).map_err(|_| unreadable())?
+                {
+                    // Only direct bindings after the last effective style change
+                    // can override the final paragraph style.
+                    style = Some(requested);
+                    previous = inherited;
+                    level = 0;
+                }
+                match sprm.opcode {
+                    SPRM_P_ILVL => level = sprm.operand_byte().ok_or_else(unreadable)?,
                     SPRM_P_ILFO => {
-                        let lfo = sprm.operand_word()? as i16;
-                        if matches!(lfo, 0 | NOT_IN_LIST) || level == SKIPPED_LEVEL {
-                            previous = None;
-                        } else if let Some(binding) = self.binding(lfo, level) {
-                            previous = Some(binding);
-                        }
+                        apply(
+                            &mut previous,
+                            sprm.operand_word().ok_or_else(unreadable)? as i16,
+                            level,
+                        );
                         level = 0;
                     },
                     _ => {},
                 }
             }
         }
-        Some(previous)
+        Ok(previous)
     }
 
     pub(crate) fn may_repair(&self, properties: &ParagraphProperties) -> bool {
@@ -698,8 +767,10 @@ impl<'d> ListLabelResolver<'d> {
             level != SKIPPED_LEVEL
                 && properties.list_format_override.is_some_and(|lfo| {
                     !matches!(lfo, 0 | NOT_IN_LIST)
-                        && self.binding(lfo, level).is_none_or(|(_, index, level)| {
-                            tables.structures()[index].level(level).is_none()
+                        && self.binding(lfo, level).is_none_or(|binding| {
+                            tables.structures()[binding.definition]
+                                .level(level)
+                                .is_none()
                         })
                 })
         })
@@ -832,16 +903,17 @@ fn level_view(
     let Some(base) = definition.level(level) else {
         // SwNumRule::Get supplies a decimal level starting at one when no
         // imported LVL or formatting override defines the requested level.
+        const DOT: u16 = b'.' as u16;
         const DEFAULT_TEXT: [[u16; 2]; LEVELS] = [
-            [0, 46],
-            [1, 46],
-            [2, 46],
-            [3, 46],
-            [4, 46],
-            [5, 46],
-            [6, 46],
-            [7, 46],
-            [8, 46],
+            [0, DOT],
+            [1, DOT],
+            [2, DOT],
+            [3, DOT],
+            [4, DOT],
+            [5, DOT],
+            [6, DOT],
+            [7, DOT],
+            [8, DOT],
         ];
         return Ok(LevelView {
             start_at: 1,
@@ -877,8 +949,10 @@ fn level_view(
 /// `Some(suffix)` when the level text is exactly the level's own
 /// placeholder followed by `.` or `)`.
 fn own_number_suffix(view: &LevelView<'_>, level: u8) -> Option<char> {
-    match (view.text, view.placeholders) {
-        ([placeholder, suffix @ (0x2E | 0x29)], [1, 0, ..]) if *placeholder == u16::from(level) => {
+    match view.text {
+        [placeholder, suffix @ (0x2E | 0x29)]
+            if *placeholder == u16::from(level) && view.positions().eq([1]) =>
+        {
             char::from_u32(u32::from(*suffix))
         },
         _ => None,

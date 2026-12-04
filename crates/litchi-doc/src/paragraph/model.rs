@@ -213,8 +213,15 @@ impl Paragraph {
         }
         let p = self.properties();
         let legacy = &p.legacy_numbering;
-        matches!(legacy.word2_sequence_number.or(legacy.level).or(legacy.style_level), Some(1..=11))
-            || (p.list_level != Some(12) && p.list_format_override.is_some_and(|lfo| !matches!(lfo, 0 | -2047)))
+        matches!(
+            legacy
+                .word2_sequence_number
+                .or(legacy.level)
+                .or(legacy.style_level),
+            Some(1..=11)
+        ) || (p.list_level != Some(12)
+            && p.list_format_override
+                .is_some_and(|lfo| !matches!(lfo, 0 | -2047)))
     }
 
     pub(crate) fn set_list_label(

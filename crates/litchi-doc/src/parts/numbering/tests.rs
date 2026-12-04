@@ -751,6 +751,7 @@ fn parses_parallel_lfo_and_lfo_data_arrays() {
 #[test]
 fn rejects_truncated_list_tables() {
     assert!(ListTables::parse_plflst(&[1, 0], &[], &mut ToleranceReport::default()).is_err());
+    assert!(ListTables::parse_plflfo(&[0; 3], &mut ToleranceReport::default()).is_err());
     assert!(ListTables::parse_plflst(&[0, 0, 0], &[], &mut ToleranceReport::default()).is_err());
 
     let mut truncated_lfo = vec![0u8; 20];

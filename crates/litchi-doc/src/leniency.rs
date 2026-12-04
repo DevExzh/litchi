@@ -1053,7 +1053,8 @@ impl ListTableDefect {
 #[non_exhaustive]
 pub enum ListLabelDefect {
     /// A paragraph's `sprmPIlfo` names no list definition ([MS-DOC] 2.6.2).
-    /// Keep the rule already applied to the paragraph, if any.
+    /// Keep the rule already applied to the paragraph, if any. A dangling
+    /// negative binding clears the numbering as in Read_LFOPosition.
     MissingDefinition,
     /// A paragraph uses an undefined level of its list ([MS-DOC] 2.9.147).
     /// Use the override's formatting or the default decimal level.

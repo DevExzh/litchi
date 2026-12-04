@@ -114,7 +114,9 @@ impl Document {
     ///
     /// The report covers the Word-compatible repairs every open applies, such
     /// as the [`crate::StylesheetDefect`], [`crate::SprmDefect`],
-    /// [`crate::StshifDefect`], and [`crate::AuxiliaryTableDefect`] ones. An
+    /// [`crate::StshifDefect`], and [`crate::AuxiliaryTableDefect`] ones.
+    /// It includes [`crate::ListLabelDefect`] entries even before the labels
+    /// have been requested. An
     /// empty report means the document conformed; see
     /// [`crate::ToleranceReport`].
     #[must_use]

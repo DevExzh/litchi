@@ -901,9 +901,21 @@ fn a_later_word6_descriptor_formats_the_whole_run() {
         .paragraph(b"Second\r", 0, &[&[13, 10][..], &roman].concat())
         .paragraph(b"Third\r", 0, &[13, 10])
         .open();
-    assert_eq!(label_texts(&pkg), ["III)", "IV)", "V)"].map(|s| Some(s.to_owned())));
-    assert!(pkg.document().tolerance_report().defects().iter().any(|d|
-        d.defect == litchi_doc::Defect::ListLabel(litchi_doc::ListLabelDefect::MissingLegacyDescriptor) && d.context == 0));
+    assert_eq!(
+        label_texts(&pkg),
+        ["III)", "IV)", "V)"].map(|s| Some(s.to_owned()))
+    );
+    assert!(
+        pkg.document()
+            .tolerance_report()
+            .defects()
+            .iter()
+            .any(|d| d.defect
+                == litchi_doc::Defect::ListLabel(
+                    litchi_doc::ListLabelDefect::MissingLegacyDescriptor
+                )
+                && d.context == 0)
+    );
 }
 
 #[test]

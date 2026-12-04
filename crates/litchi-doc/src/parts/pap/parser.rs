@@ -216,16 +216,7 @@ impl ParagraphProperties {
             if get_sprm_type(sprm.opcode) != 1 {
                 continue;
             }
-            let requested_style = if sprm.opcode == SPRM_P_ISTD {
-                Some(sprm.operand_word().ok_or_else(|| {
-                    PackageError::Corrupted("sprmPIstd is missing its style index".to_string())
-                })?)
-            } else if sprm.opcode == SPRM_P_ISTD_PERMUTE {
-                Self::permuted_style(sprm, current.style_index)?
-            } else {
-                None
-            };
-            if let Some(requested) = requested_style {
+            if let Some(requested) = Self::requested_style(sprm, current.style_index)? {
                 let mut styled =
                     Self::paragraph_style_on_baseline(style_baseline, Some(requested), stylesheet)?;
                 styled.style_index = Some(requested);
@@ -249,6 +240,16 @@ impl ParagraphProperties {
         current.table_properties_preserved_for_revision =
             table_state.table_properties_preserved_for_revision;
         Ok(current)
+    }
+
+    pub(crate) fn requested_style(sprm: &Sprm, current: Option<u16>) -> Result<Option<u16>> {
+        match sprm.opcode {
+            SPRM_P_ISTD => sprm.operand_word().map(Some).ok_or_else(|| {
+                PackageError::Corrupted("sprmPIstd is missing its style index".to_string())
+            }),
+            SPRM_P_ISTD_PERMUTE => Self::permuted_style(sprm, current),
+            _ => Ok(None),
+        }
     }
 
     fn paragraph_style_on_baseline(

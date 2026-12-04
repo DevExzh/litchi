@@ -488,6 +488,38 @@ impl PapBinTable {
         }
     }
 
+    /// Select the source PAPX of a projected paragraph, including paragraphs
+    /// joined across section marks. Numbering uses the same direct properties
+    /// that the paragraph's style cascade used.
+    pub(crate) fn paragraph_run_for_text(
+        &self,
+        para_start: u32,
+        para_end: u32,
+        text: &str,
+    ) -> Option<&ParagraphRun> {
+        let mut part_start = para_start;
+        if text.contains('\u{c}') {
+            let mut part_has_text = false;
+            let mut cp = para_start;
+            for character in text.chars() {
+                let next = cp.saturating_add(character.len_utf16() as u32);
+                if character == '\u{c}' && next < para_end {
+                    let ends_run = self.run_at(cp).is_some_and(|run| run.end_cp == next);
+                    if ends_run && part_has_text {
+                        return self.paragraph_run(part_start, next);
+                    }
+                    if ends_run {
+                        part_start = next;
+                    }
+                } else {
+                    part_has_text |= !character.is_control();
+                }
+                cp = next;
+            }
+        }
+        self.paragraph_run(part_start, para_end)
+    }
+
     /// Property run covering a logical character position.
     pub(crate) fn run_at(&self, cp: u32) -> Option<&ParagraphRun> {
         let index = self.runs.partition_point(|run| run.start_cp <= cp);

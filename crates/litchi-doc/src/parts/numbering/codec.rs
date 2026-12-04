@@ -419,10 +419,6 @@ impl ListTables {
         data: &[u8],
         report: &mut ToleranceReport,
     ) -> Result<Vec<ListFormatOverride>> {
-        if data.len() < 4 {
-            return Ok(Vec::new());
-        }
-
         let count = binary::read_u32_le(data, 0)
             .map_err(|e| PackageError::InvalidFormat(format!("Failed to read count: {e}")))?
             as usize;

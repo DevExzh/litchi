@@ -501,43 +501,46 @@ fn resolve_doc_lists(
 }
 
 #[cfg(feature = "doc")]
-pub(super) fn doc_list_item(label: &litchi_doc::parts::numbering::ListLabel, open: &mut Vec<(u8, usize)>) -> ListItemInfo {
+pub(super) fn doc_list_item(
+    label: &litchi_doc::parts::numbering::ListLabel,
+    open: &mut Vec<(u8, usize)>,
+) -> ListItemInfo {
     use litchi_doc::parts::numbering::{ListFollowCharacter, ListLabelKind};
-        let marker = if label.kind() == ListLabelKind::Bullet {
-            Some(None)
-        } else if let Some((number, suffix)) = label.arabic_marker()
-            && number <= 999_999_999
-        {
-            Some(Some(format!("{number}{suffix}")))
-        } else {
-            None
-        };
-        match marker {
-            Some(marker) => {
-                while open
-                    .last()
-                    .is_some_and(|(level, _)| *level >= label.level())
-                {
-                    open.pop();
-                }
-                let indent = open.last().map_or(0, |(_, column)| *column);
-                let info = match marker {
-                    None => ListItemInfo::bullet(open.len()),
-                    Some(marker) => ListItemInfo::ordered(open.len(), marker),
-                }
-                .indented(indent);
-                open.push((label.level(), indent + info.marker_text().len() + 1));
-                info
-            },
-            None => {
-                open.clear();
-                let mut text = label.text().to_owned();
-                if !text.is_empty() && label.follow() != ListFollowCharacter::Nothing {
-                    text.push(' ');
-                }
-                ListItemInfo::labeled(text)
-            },
-        }
+    let marker = if label.kind() == ListLabelKind::Bullet {
+        Some(None)
+    } else if let Some((number, suffix)) = label.arabic_marker()
+        && number <= 999_999_999
+    {
+        Some(Some(format!("{number}{suffix}")))
+    } else {
+        None
+    };
+    match marker {
+        Some(marker) => {
+            while open
+                .last()
+                .is_some_and(|(level, _)| *level >= label.level())
+            {
+                open.pop();
+            }
+            let indent = open.last().map_or(0, |(_, column)| *column);
+            let info = match marker {
+                None => ListItemInfo::bullet(open.len()),
+                Some(marker) => ListItemInfo::ordered(open.len(), marker),
+            }
+            .indented(indent);
+            open.push((label.level(), indent + info.marker_text().len() + 1));
+            info
+        },
+        None => {
+            open.clear();
+            let mut text = label.text().to_owned();
+            if !text.is_empty() && label.follow() != ListFollowCharacter::Nothing {
+                text.push(' ');
+            }
+            ListItemInfo::labeled(text)
+        },
+    }
 }
 
 #[cfg(feature = "doc")]

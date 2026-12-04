@@ -375,7 +375,9 @@ fn cell_parts(cell: &crate::view::document::Cell) -> Result<Vec<CellPart>> {
                 text.push('\n');
             }
             if paragraph.needs_list_label_context() {
-                return Err(unrepresentable("Markdown export of this DOC table needs its document's list numbering"));
+                return Err(unrepresentable(
+                    "Markdown export of this DOC table needs its document's list numbering",
+                ));
             }
             if let Some(label) = paragraph.list_label() {
                 let label = label.as_ref().map_err(super::document::doc_label_error)?;
@@ -555,9 +557,7 @@ impl MarkdownWriter {
     fn reject_unresolved_list(&self, para: &Paragraph) -> Result<()> {
         let unresolved = match para {
             #[cfg(feature = "doc")]
-            Paragraph::Doc(paragraph) => {
-                paragraph.needs_list_label_context()
-            },
+            Paragraph::Doc(paragraph) => paragraph.needs_list_label_context(),
             #[cfg(feature = "docx")]
             Paragraph::Docx(paragraph) => paragraph
                 .numbering()?
@@ -668,10 +668,19 @@ impl MarkdownWriter {
     pub(super) fn write_paragraph(&mut self, para: &Paragraph) -> Result<()> {
         #[cfg(feature = "doc")]
         let list = match para {
-            Paragraph::Doc(p) => p.list_label()
-                .map(|label| label.as_ref().map(|label| super::document::doc_list_item(label, &mut Vec::new())))
-                .transpose().map_err(super::document::doc_label_error)?,
-            #[allow(unreachable_patterns, reason = "the document variants are feature-gated")]
+            Paragraph::Doc(p) => p
+                .list_label()
+                .map(|label| {
+                    label
+                        .as_ref()
+                        .map(|label| super::document::doc_list_item(label, &mut Vec::new()))
+                })
+                .transpose()
+                .map_err(super::document::doc_label_error)?,
+            #[allow(
+                unreachable_patterns,
+                reason = "the document variants are feature-gated"
+            )]
             _ => None,
         };
         #[cfg(not(feature = "doc"))]

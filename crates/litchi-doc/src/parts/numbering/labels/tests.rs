@@ -578,7 +578,7 @@ fn arabic_marker_requires_only_the_own_number_and_a_delimiter() {
 }
 
 #[test]
-fn unresolvable_labels_are_typed_errors() {
+fn repaired_bindings_and_unrenderable_labels_are_distinct() {
     let tables = Tables::default()
         .definition(7, vec![lvl(0, NumberFormat::UpperLetter, "%1.")])
         .definition(8, vec![lvl(1, NumberFormat::Ganada, "%1.")])
@@ -620,6 +620,25 @@ fn unresolvable_labels_are_typed_errors() {
     assert_eq!(
         empty.resolve(&paragraph(1, 0, 0)),
         Err(ListLabelError::NoListTables)
+    );
+}
+
+#[test]
+fn missing_levels_use_overrides_and_restart_after_their_parent() {
+    let tables = Tables::default()
+        .definition(7, vec![lvl(3, NumberFormat::Arabic, "%1.")])
+        .lfo(
+            7,
+            vec![Override {
+                level: 1,
+                start_at: None,
+                format: Some(lvl(7, NumberFormat::UpperLetter, "(%2)")),
+            }],
+        )
+        .build();
+    assert_eq!(
+        labels(&tables, &[(1, 1), (1, 1), (1, 2), (1, 0), (1, 1), (1, 2)]),
+        ["(A)", "(B)", "1.", "4.", "(A)", "1."]
     );
 }
 

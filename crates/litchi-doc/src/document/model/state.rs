@@ -245,7 +245,8 @@ pub(in crate::document) struct DocumentState {
     /// report, then the PAPX bin-table's report, in discovery order.
     pub(in crate::document) tolerance: crate::leniency::ToleranceReport,
     /// Word 6 run formats first defined after the paragraph that needs them.
-    pub(in crate::document) later_list_descriptors: OnceLock<HashMap<u32, crate::parts::pap::LegacyAutoNumbering>>,
+    pub(in crate::document) later_list_descriptors:
+        OnceLock<HashMap<u32, crate::parts::pap::LegacyAutoNumbering>>,
     /// The full report when paragraph numbering contributes additional repairs.
     pub(in crate::document) list_label_tolerance: OnceLock<Option<crate::ToleranceReport>>,
     /// The LaTeX of each decoded embedded MTEF equation, keyed by its
