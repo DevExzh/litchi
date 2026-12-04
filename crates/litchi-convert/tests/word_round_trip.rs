@@ -705,6 +705,252 @@ fn doc_text_boxes_carry_their_text_into_docx() {
     assert!(text.contains("after the box"), "{text:?}");
 }
 
+/// A numbered paragraph style with a direct skip in the body and in a cell.
+fn doc_with_skipped_list_items() -> Vec<u8> {
+    use litchi_doc::sprm_operations::{SPRM_P_ILFO, SPRM_P_ILVL};
+    use litchi_doc::writer::{
+        ListFormatOverride, ListLevel, ListStructure, NumberFormat, stylesheet::StyleDefinition,
+    };
+    use litchi_doc::{Builder, CharacterFormatting, ParagraphFormatting, StyleKind};
+
+    let mut builder = Builder::new();
+    let mut list = ListStructure::new(7);
+    list.add_level(ListLevel::new(1, NumberFormat::Arabic));
+    builder.add_list(list);
+    builder.add_list_override(ListFormatOverride::new(7, 1));
+    let style_pap = [
+        &15u16.to_le_bytes()[..],
+        &SPRM_P_ILVL.to_le_bytes(),
+        &[0],
+        &SPRM_P_ILFO.to_le_bytes(),
+        &1u16.to_le_bytes(),
+    ]
+    .concat();
+    let style = builder
+        .add_style(
+            StyleDefinition::new(StyleKind::Paragraph, "Steps")
+                .with_property_sets(vec![style_pap, Vec::new()]),
+        )
+        .unwrap();
+    let numbered = ParagraphFormatting {
+        style_index: Some(style),
+        ..Default::default()
+    };
+    let skip = ParagraphFormatting {
+        ilfo: Some(1),
+        ilvl: Some(12),
+        ..numbered.clone()
+    };
+    builder
+        .add_formatted_paragraph("Before", numbered.clone())
+        .unwrap();
+    builder
+        .add_formatted_paragraph("Body", skip.clone())
+        .unwrap();
+    let table = builder.add_table_in_flow(1, 1).unwrap();
+    builder
+        .set_table_cell_paragraph_runs(
+            table,
+            0,
+            0,
+            vec![("Cell".to_owned(), CharacterFormatting::default())],
+            skip,
+        )
+        .unwrap();
+    builder
+        .add_formatted_paragraph("After", numbered.clone())
+        .unwrap();
+    builder
+        .add_formatted_paragraph(
+            "Already cancelled",
+            ParagraphFormatting {
+                ilfo: Some(0),
+                ilvl: Some(12),
+                ..numbered
+            },
+        )
+        .unwrap();
+    builder.build().unwrap().to_bytes().unwrap()
+}
+
+/// Patch only the indicated sprmPIlvl operands of the synthetic DOC.
+fn replace_doc_list_level(
+    bytes: &[u8],
+    stream: &str,
+    from: u8,
+    to: u8,
+    expected: usize,
+) -> Vec<u8> {
+    use litchi_cfb::{SameLengthStreamSplice, SharedOleFile};
+    use litchi_doc::sprm_operations::{SPRM_P_ILFO, SPRM_P_ILVL};
+    use std::sync::Arc;
+    if from == to {
+        return bytes.to_vec();
+    }
+    let source = Arc::new(litchi_core::OwnedSource::new(bytes.to_vec()));
+    let ole = SharedOleFile::open(source, Default::default()).unwrap();
+    let fields = ole.open_stream(&[stream]).unwrap();
+    let binding = [
+        SPRM_P_ILVL.to_le_bytes().as_slice(),
+        &[from],
+        &SPRM_P_ILFO.to_le_bytes(),
+        &1u16.to_le_bytes(),
+    ]
+    .concat();
+    let splices: Vec<_> = fields
+        .windows(binding.len())
+        .enumerate()
+        .filter(|(_, field)| *field == binding)
+        .map(|(offset, _)| {
+            SameLengthStreamSplice::new(
+                vec![stream.to_owned()],
+                (offset + 2) as u64,
+                Arc::from([from]),
+                Arc::from([to]),
+            )
+        })
+        .collect();
+    assert_eq!(splices.len(), expected);
+    let mut output = Vec::new();
+    ole.plan_same_length_stream_splices(splices, Default::default())
+        .unwrap()
+        .write_to(&mut output)
+        .unwrap();
+    output
+}
+
+#[test]
+fn doc_body_levels_cancel_inherited_docx_numbering_in_paragraphs_and_cells() {
+    use litchi_convert::{Finding, Location, Reason, Story};
+    let bytes = doc_with_skipped_list_items();
+    for level in 9..=12u8 {
+        let input = replace_doc_list_level(&bytes, "WordDocument", 12, level, 2);
+        let converted = convert(&input, FileFormat::Docx, &Options::new()).unwrap();
+        let doc = litchi_docx::Package::from_bytes(&converted.output)
+            .unwrap()
+            .document()
+            .unwrap();
+        assert_eq!(
+            doc.styles()
+                .unwrap()
+                .resolved_numbering("Steps")
+                .unwrap()
+                .unwrap()
+                .num_id,
+            1
+        );
+        let paragraphs = doc.paragraphs().unwrap();
+        let paragraph = |text| {
+            paragraphs
+                .iter()
+                .find(|p| p.text().unwrap() == text)
+                .unwrap()
+        };
+        let body = paragraph("Body");
+        assert_eq!(
+            paragraph("Already cancelled").numbering().unwrap(),
+            Some(litchi_docx::numbering::Paragraph {
+                num_id: 0,
+                level: 8
+            })
+        );
+        let cell = doc.tables().unwrap()[0].cell(0, 0).unwrap().unwrap();
+        for paragraph in [body, &cell.paragraphs().unwrap()[0]] {
+            assert_eq!(paragraph.style_id().unwrap().as_deref(), Some("Steps"));
+            assert_eq!(
+                paragraph.numbering().unwrap(),
+                Some(litchi_docx::numbering::Paragraph {
+                    num_id: 0,
+                    level: 0
+                })
+            );
+        }
+        assert_eq!(
+            doc.resolved_list_items()
+                .unwrap()
+                .iter()
+                .map(|p| (p.text.as_str(), p.value))
+                .collect::<Vec<_>>(),
+            [("Before", 1), ("After", 2)]
+        );
+        let findings: Vec<_> = converted
+            .report
+            .findings_in(Category::Numbering)
+            .cloned()
+            .collect();
+        let expected: Vec<_> = if level == 12 {
+            Vec::new()
+        } else {
+            [1, 2]
+                .map(|index| {
+                    Finding::degraded(
+                        Category::Numbering,
+                        Location::Paragraph {
+                            story: Story::Main,
+                            index,
+                        },
+                        Reason::ProducerOptionalValueIgnored {
+                            field: "sprmPIlvl",
+                            value: u32::from(level),
+                        },
+                    )
+                })
+                .to_vec()
+        };
+        assert_eq!(findings, expected);
+    }
+}
+
+#[test]
+fn a_reserved_style_level_is_reported_on_the_style_once() {
+    use litchi_convert::{Finding, Location, Reason};
+
+    let bytes = doc_with_skipped_list_items();
+    let package = litchi_doc::Package::from_bytes(&bytes).unwrap();
+    let table = if package.document().fib().which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    };
+    let input = replace_doc_list_level(&bytes, table, 0, 10, 1);
+    let converted = convert(&input, FileFormat::Docx, &Options::new()).unwrap();
+    let document = litchi_docx::Package::from_bytes(&converted.output)
+        .unwrap()
+        .document()
+        .unwrap();
+    assert_eq!(
+        document
+            .styles()
+            .unwrap()
+            .resolved_numbering("Steps")
+            .unwrap(),
+        Some(litchi_docx::numbering::Paragraph {
+            num_id: 0,
+            level: 0
+        })
+    );
+    assert!(document.resolved_list_items().unwrap().is_empty());
+    let finding = Finding::degraded(
+        Category::Numbering,
+        Location::Document,
+        Reason::ProducerOptionalValueIgnored {
+            field: "sprmPIlvl",
+            value: 10,
+        },
+    );
+    assert_eq!(
+        converted
+            .report
+            .findings_in(Category::Numbering)
+            .collect::<Vec<_>>(),
+        [&finding]
+    );
+    assert!(
+        matches!(convert(&input, FileFormat::Docx, &Options::new().on_loss(OnLoss::Fail)),
+        Err(Error::LossRefused { finding: refused }) if *refused == finding)
+    );
+}
+
 #[test]
 fn a_doc_list_start_value_out_of_range_is_reported_for_docx() {
     use litchi_doc::writer::numbering::{ListFormatOverride, ListLevel, ListStructure};

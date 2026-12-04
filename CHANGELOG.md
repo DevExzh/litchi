@@ -25,7 +25,7 @@ The format is based on [Keep a Changelog], and this project adheres to
   and section outline numbering (`Section::outline_numbering`,
   `OutlineNumbering`); `ListLabelResolver` shows their labels, so DOC to
   Markdown keeps Word 6.0/95 numbers and bullets
-  (`ListLabelError::MissingLegacyDescriptor`, `word6::Defect::AutoNumbering`).
+  (`word6::Defect::AutoNumbering`).
 - `litchi_doc::ListTableDefect` (`Defect::ListTable`): list tables with a
   multi-character bullet, a placeholder for a deeper level, a start value
   above 32767 or an undefined linked style are read instead of discarded;
@@ -275,6 +275,10 @@ The format is based on [Keep a Changelog], and this project adheres to
   take.
 
 ### Changed
+
+- **Breaking for callers handling missing DOC list labels.** Markdown repairs list bindings, preserves numbered nested cells, and displays reserved levels 9–11 as body text. Detached DOC `Paragraph::to_markdown` and `Table::to_markdown` return `unsupported_element` when numbering requires document context. Check `litchi_doc::Paragraph::needs_list_label_context()` or export the document.
+- `File::tolerance_report()` exposes `Defect::ListLabel` and `ListTableDefect::PlaceholderPosition`. A repair without a paragraph position returns `ListLabelError::MissingParagraphPosition`. A one-byte `PlfLfo` discards the list tables. A two- or three-byte `PlfLfo` keeps the definitions with empty overrides and records `AuxiliaryTableDefect::ListOverrides`.
+- DOC-to-DOCX conversion cancels numbering for list levels 9–12, including numbering inherited from paragraph styles. Reserved levels 9–11 produce a degraded numbering finding for `sprmPIlvl`.
 
 - An XLS workbook opened from a path whose external links exceed a default
   bound of `ExternalLinkLimits` (such as more than 256 sheets of one linked

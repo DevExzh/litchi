@@ -5,7 +5,12 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use super::model::{ListFollowCharacter, ListTables, NumberFormat};
+use crate::leniency::{ListLabelDefect, ToleranceReport};
 use crate::paragraph::Paragraph;
+use crate::parts::pap::ParagraphProperties;
+use crate::parts::pap_bin_table::PapBinTable;
+use crate::parts::styles::StyleSheet;
+use crate::parts::text::TextExtractor;
 
 mod legacy;
 mod merged_cells;
@@ -19,6 +24,12 @@ const NOT_IN_LIST: i16 = -2047;
 
 /// `sprmPIlvl` value that excludes a paragraph from list numbering.
 const SKIPPED_LEVEL: u8 = 12;
+
+/// Read_ListLevel maps levels 9–11 to the body-text level. Level 12
+/// explicitly skips numbering ([MS-DOC] 2.6.2, sprmPIlvl).
+fn body_text_level(level: u8) -> bool {
+    (LEVELS as u8..=SKIPPED_LEVEL).contains(&level)
+}
 
 /// The largest letter-format number rendered (thirty repetitions of `Z`).
 const MAX_LETTER_NUMBER: u32 = 26 * 30;
@@ -100,16 +111,19 @@ impl ListLabel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ListLabelError {
-    /// The document has no list tables: it stores none, or they could not
-    /// be read (recorded as an auxiliary-table defect when it was opened).
+    /// A repair would need recording, but the paragraph has no character
+    /// position to identify it in the document's tolerance report.
+    MissingParagraphPosition,
+    /// No readable list tables are available. When the stored tables could
+    /// not be parsed, the document also reports an auxiliary-table defect.
     NoListTables,
-    /// The paragraph's `iLfo` names no `LFO`, or an `LFO` whose list
-    /// definition is missing.
+    /// The paragraph's `iLfo` names no definition and the previous binding
+    /// could not be determined from the formatting data.
     MissingDefinition {
         /// The paragraph's one-based `iLfo`, sign removed.
         list_format_override: u16,
     },
-    /// The paragraph's level is beyond the levels of its list definition.
+    /// The level is outside the nine supported list levels.
     MissingLevel {
         /// The paragraph's zero-based level.
         level: u8,
@@ -159,6 +173,7 @@ pub enum ListLabelError {
 impl fmt::Display for ListLabelError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::MissingParagraphPosition => formatter.write_str("the paragraph has no document position for recording its list-label repair"),
             Self::NoListTables => formatter.write_str(
                 "the paragraph is in a list, but the document's list tables are missing or could not be read",
             ),
@@ -239,9 +254,38 @@ impl LevelView<'_> {
         !matches!(self.format, NumberFormat::Bullet | NumberFormat::None)
     }
 
+    /// The one-based positions ReadLVL can replace in the stored XST.
+    fn positions(&self) -> impl Iterator<Item = usize> + Clone + '_ {
+        self.placeholders
+            .iter()
+            .copied()
+            .take_while(|&p| p != 0)
+            .map(usize::from)
+            .filter(|&p| p <= self.text.len())
+    }
+
     /// Whether a paragraph of `level` restarts this level `own`.
     fn restarts_after(&self, own: u8, level: u8) -> bool {
         level < self.restart_limit.unwrap_or(own)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Binding {
+    lfo: usize,
+    definition: usize,
+    level: u8,
+}
+
+impl Binding {
+    fn needs_default_level(self, tables: &ListTables) -> bool {
+        tables.structures()[self.definition]
+            .level(self.level)
+            .is_none()
+            && tables.overrides()[self.lfo]
+                .level_override(self.level)
+                .and_then(|entry| entry.format.as_ref())
+                .is_none()
     }
 }
 
@@ -296,6 +340,10 @@ type Counters = [Option<u32>; LEVELS];
 /// - A legacy autonumbering descriptor (`sprmPAnld`) on a paragraph does not
 ///   number it: in a Word 97 or later document only `iLfo` and `iLvl` place
 ///   a paragraph in a list, as Word and LibreOffice show it.
+/// - An unbound override leaves the already applied paragraph or style rule
+///   in effect. An undefined level takes its override or the default decimal
+///   number and period. These substitutions appear in
+///   [`crate::Document::tolerance_report`].
 /// - A Word 6.0/95 document has no list tables: its paragraphs are numbered
 ///   by their autonumbering level and descriptor
 ///   ([`crate::parts::pap::ParagraphProperties::legacy_numbering`] and
@@ -314,8 +362,8 @@ type Counters = [Option<u32>; LEVELS];
 ///   outline levels. A heading level that the paragraph's style gives
 ///   without a descriptor counts but shows no label, as LibreOffice shows
 ///   none; a level the paragraph gives itself without a descriptor, outside
-///   a section with outline numbering, is refused with
-///   [`ListLabelError::MissingLegacyDescriptor`]. These are the runs LibreOffice's Word 6 reader forms.
+///   a section with outline numbering, uses the run's first descriptor if one
+///   follows, or the default decimal number and period.
 ///   A label shows the descriptor's text before and after the number; one
 ///   that includes previous levels starts with the label of the level
 ///   above it. A level without a number shows its text alone, as a bullet
@@ -349,6 +397,9 @@ pub struct ListLabelResolver<'d> {
     tables: Option<&'d ListTables>,
     stories: Vec<(u32, u32)>,
     story: Option<usize>,
+    stylesheet: Option<&'d StyleSheet>,
+    source_runs: Option<(&'d PapBinTable, &'d TextExtractor)>,
+    pub(crate) repairs: ToleranceReport,
     covered_cells: Vec<crate::CpRange>,
     /// The index of the first definition of each `lsid`.
     definitions: HashMap<u32, usize>,
@@ -414,6 +465,9 @@ impl<'d> ListLabelResolver<'d> {
             tables,
             stories,
             story: None,
+            stylesheet: None,
+            source_runs: None,
+            repairs: ToleranceReport::default(),
             covered_cells: Vec::new(),
             definitions,
             counters: HashMap::new(),
@@ -422,13 +476,42 @@ impl<'d> ListLabelResolver<'d> {
         }
     }
 
-    pub(crate) fn with_merged_cells(
+    pub(crate) fn with_document_context(
         mut self,
-        text: &crate::parts::text::TextExtractor,
-        pap: Option<&crate::parts::pap_bin_table::PapBinTable>,
+        text: &'d TextExtractor,
+        pap: Option<&'d PapBinTable>,
+        stylesheet: Option<&'d StyleSheet>,
     ) -> Self {
+        self.source_runs = pap.map(|pap| (pap, text));
+        self.stylesheet = stylesheet;
         self.covered_cells = merged_cells::ranges(text, pap, &self.stories);
         self
+    }
+
+    pub(crate) fn discover_later_descriptors(
+        mut self,
+        document: &crate::Document,
+    ) -> HashMap<u32, crate::parts::pap::LegacyAutoNumbering> {
+        let Some(legacy) = &mut self.legacy else {
+            return HashMap::new();
+        };
+        legacy.start_discovery();
+        for paragraph in document.paragraphs_iter().flatten() {
+            let _ = self.resolve(&paragraph);
+        }
+        self.legacy
+            .as_mut()
+            .map(legacy::Legacy::finish_discovery)
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn use_later_descriptors(
+        &mut self,
+        descriptors: &'d HashMap<u32, crate::parts::pap::LegacyAutoNumbering>,
+    ) {
+        if let Some(legacy) = &mut self.legacy {
+            legacy.later_descriptors = Some(descriptors);
+        }
     }
 
     /// The label of `paragraph`, which must follow the paragraphs given
@@ -439,9 +522,10 @@ impl<'d> ListLabelResolver<'d> {
     ///
     /// # Errors
     ///
-    /// Returns a [`ListLabelError`] when the paragraph's list definition or
-    /// level is missing, or when its label cannot be rendered. A paragraph
-    /// whose label fails leaves the counters as they were.
+    /// Returns a [`ListLabelError`] when the numbering data is unreadable or
+    /// the label has no unambiguous rendering. A repair on a paragraph
+    /// without a character position returns [`ListLabelError::MissingParagraphPosition`].
+    /// A paragraph whose label fails leaves the counters as they were.
     pub fn resolve(&mut self, paragraph: &Paragraph) -> Result<Option<ListLabel>, ListLabelError> {
         let covered = paragraph.cp_range().is_some_and(|range| {
             let cp = range.start();
@@ -452,7 +536,7 @@ impl<'d> ListLabelResolver<'d> {
                 .is_some_and(|r| r.contains(cp))
         });
         if let Some(legacy) = &mut self.legacy {
-            return legacy.resolve(paragraph, covered);
+            return legacy.resolve(paragraph, covered, &mut self.repairs);
         }
         let properties = paragraph.properties();
         if covered || properties.is_table_row_end || properties.inner_table_row_end {
@@ -465,36 +549,46 @@ impl<'d> ListLabelResolver<'d> {
             return Ok(None);
         };
         let level = properties.list_level.unwrap_or(0);
-        if level == SKIPPED_LEVEL {
+        if body_text_level(level) {
+            if level != SKIPPED_LEVEL {
+                record_repair(&mut self.repairs, paragraph, ListLabelDefect::InvalidLevel)?;
+            }
             return Ok(None);
         }
-        let lfo = signed_lfo.unsigned_abs();
-        let missing = ListLabelError::MissingDefinition {
-            list_format_override: lfo,
-        };
         let tables = self.tables.ok_or(ListLabelError::NoListTables)?;
-        let lfo_index = usize::from(lfo) - 1;
-        let format_override = tables
-            .overrides()
-            .get(lfo_index)
-            .ok_or_else(|| missing.clone())?;
-        let definition_index = *self
-            .definitions
-            .get(&format_override.list_id)
-            .ok_or(missing)?;
+        let binding @ Binding {
+            lfo: lfo_index,
+            definition: definition_index,
+            level,
+        } = match self.binding(signed_lfo, level) {
+            Some(binding) => binding,
+            None => {
+                let inherited = if signed_lfo < 0 {
+                    // Read_LFOPosition explicitly cancels the previous rule.
+                    None
+                } else {
+                    self.previous_binding(paragraph, signed_lfo)?
+                };
+                record_repair(
+                    &mut self.repairs,
+                    paragraph,
+                    ListLabelDefect::MissingDefinition,
+                )?;
+                let Some(binding) = inherited else {
+                    return Ok(None);
+                };
+                binding
+            },
+        };
         let definition = &tables.structures()[definition_index];
-        if usize::from(level) >= definition.levels.len() {
+        if usize::from(level) >= LEVELS {
             return Err(ListLabelError::MissingLevel { level });
+        }
+        if binding.needs_default_level(tables) {
+            record_repair(&mut self.repairs, paragraph, ListLabelDefect::MissingLevel)?;
         }
         let view = |index: u8| level_view(tables, lfo_index, definition_index, index);
         let own = view(level)?;
-        // Every level the paragraph touches must have a view before any
-        // counter or `LFO` state changes, so a paragraph whose label fails
-        // leaves the counters as they were.
-        let deeper_views = (level + 1..definition.levels.len() as u8)
-            .map(view)
-            .collect::<Result<Vec<_>, _>>()?;
-        let upper_views = (0..level).map(view).collect::<Result<Vec<_>, _>>()?;
         // The first paragraph that uses an `LFO`, at any level, applies the
         // `LFOLVL` start value of its own level ([MS-DOC] 2.4.6.4, step 10).
         let first_use = !self.started.contains(&lfo_index);
@@ -506,16 +600,19 @@ impl<'d> ListLabelResolver<'d> {
             .get(&definition.list_id)
             .copied()
             .unwrap_or([None; LEVELS]);
-        for (deeper, shown) in (level + 1..).zip(&deeper_views) {
-            if shown.restarts_after(deeper, level) {
-                counters[usize::from(deeper)] = None;
+        for (deeper, counter) in counters.iter_mut().enumerate().skip(usize::from(level) + 1) {
+            if (deeper < definition.levels.len() || counter.is_some())
+                && view(deeper as u8)?.restarts_after(deeper as u8, level)
+            {
+                *counter = None;
             }
         }
 
         // A paragraph counts for each more significant level that has no
         // counted paragraph since it last restarted, as if a paragraph of
         // that level preceded it.
-        for (upper, shown) in (0..level).zip(upper_views) {
+        for upper in 0..level {
+            let shown = view(upper)?;
             if counters[usize::from(upper)].is_none() && shown.has_sequence() {
                 let number = next_number(&counters, false, tables, lfo_index, upper, &shown)?;
                 counters[usize::from(upper)] = Some(number);
@@ -538,11 +635,7 @@ impl<'d> ListLabelResolver<'d> {
             ListLabelKind::Bullet => bullet_text(own.text),
             _ => {
                 let mut text = String::new();
-                let positions = own
-                    .placeholders
-                    .iter()
-                    .take_while(|position| **position != 0)
-                    .map(|position| usize::from(*position));
+                let positions = own.positions();
                 for (offset, unit) in decode_units(own.text) {
                     if positions.clone().any(|position| position == offset + 1) {
                         let placeholder = unit.placeholder;
@@ -590,6 +683,127 @@ impl<'d> ListLabelResolver<'d> {
         }))
     }
 
+    fn binding(&self, signed_lfo: i16, level: u8) -> Option<Binding> {
+        let index = usize::from(signed_lfo.unsigned_abs()).checked_sub(1)?;
+        let lfo = self.tables?.overrides().get(index)?;
+        Some(Binding {
+            lfo: index,
+            definition: *self.definitions.get(&lfo.list_id)?,
+            level,
+        })
+    }
+
+    /// GetNumRuleForActivation and RegisterNumFormatOnTextNode leave the
+    /// already applied rule and its level alone when activation fails.
+    fn previous_binding(
+        &self,
+        paragraph: &Paragraph,
+        missing_lfo: i16,
+    ) -> Result<Option<Binding>, ListLabelError> {
+        use crate::sprm::parse_sprms;
+        use crate::sprm_operations::{SPRM_P_ILFO, SPRM_P_ILVL};
+
+        let unreadable = || ListLabelError::MissingDefinition {
+            list_format_override: missing_lfo.unsigned_abs(),
+        };
+        let mut previous = None;
+        let apply = |previous: &mut Option<Binding>, lfo: i16, level: u8| {
+            if lfo <= 0 || body_text_level(level) {
+                *previous = None;
+            } else if let Some(binding) = self.binding(lfo, level) {
+                *previous = Some(binding);
+            }
+        };
+
+        if let Some((styles, style)) = self.stylesheet.zip(paragraph.properties().style_index) {
+            let (_, pap, _) = styles
+                .resolve_paragraph_style_sprms(style)
+                .map_err(|_| unreadable())?;
+            // RegisterNumFormatOnStyle installs a rule if activation succeeds.
+            // SetTextFormatCollAndListLevel applies the style's level to that
+            // rule, even when the rule itself came from a parent style.
+            let mut level = 0;
+            for sprm in parse_sprms(&pap).map_err(|_| unreadable())? {
+                match sprm.opcode {
+                    SPRM_P_ILVL => level = sprm.operand_byte().ok_or_else(unreadable)?,
+                    SPRM_P_ILFO => apply(
+                        &mut previous,
+                        sprm.operand_word().ok_or_else(unreadable)? as i16,
+                        0,
+                    ),
+                    _ => {},
+                }
+            }
+            if body_text_level(level) {
+                previous = None;
+            } else if let Some(binding) = &mut previous {
+                binding.level = level;
+            }
+        }
+        if let Some(run) =
+            self.source_runs
+                .zip(paragraph.cp_range())
+                .and_then(|((pap, text), range)| {
+                    pap.paragraph_run_for_text(
+                        range.start(),
+                        range.end(),
+                        text.text_at_range(range.start(), range.end()),
+                    )
+                })
+        {
+            let sprms = parse_sprms(&run.direct_grpprl).map_err(|_| unreadable())?;
+            let inherited = previous;
+            let mut style = run.initial_style_index;
+            let mut level = 0;
+            for sprm in &sprms {
+                if let Some(requested) =
+                    ParagraphProperties::requested_style(sprm, style).map_err(|_| unreadable())?
+                {
+                    // Only direct bindings after the last effective style change
+                    // can override the final paragraph style.
+                    style = Some(requested);
+                    previous = inherited;
+                    level = 0;
+                }
+                match sprm.opcode {
+                    SPRM_P_ILVL => level = sprm.operand_byte().ok_or_else(unreadable)?,
+                    SPRM_P_ILFO => {
+                        apply(
+                            &mut previous,
+                            sprm.operand_word().ok_or_else(unreadable)? as i16,
+                            level,
+                        );
+                        level = 0;
+                    },
+                    _ => {},
+                }
+            }
+        }
+        Ok(previous)
+    }
+
+    pub(crate) fn may_repair(&self, properties: &ParagraphProperties) -> bool {
+        if self.legacy.is_some() {
+            return matches!(properties.legacy_numbering.level, Some(1..=11))
+                && properties.legacy_autonumbering.is_none()
+                && properties.legacy_numbering.style_descriptor.is_none();
+        }
+        let Some(lfo) = properties
+            .list_format_override
+            .filter(|&lfo| !matches!(lfo, 0 | NOT_IN_LIST))
+        else {
+            return false;
+        };
+        let level = properties.list_level.unwrap_or(0);
+        if body_text_level(level) {
+            return level != SKIPPED_LEVEL;
+        }
+        self.tables.is_some_and(|tables| {
+            self.binding(lfo, level)
+                .is_none_or(|binding| binding.needs_default_level(tables))
+        })
+    }
+
     /// Reset the counters when `cp` lies in a different story.
     fn enter_story(&mut self, cp: u32) {
         let contains = |index: usize| {
@@ -610,6 +824,18 @@ impl<'d> ListLabelResolver<'d> {
             }
         }
     }
+}
+
+fn record_repair(
+    report: &mut ToleranceReport,
+    paragraph: &Paragraph,
+    defect: ListLabelDefect,
+) -> Result<(), ListLabelError> {
+    let range = paragraph
+        .cp_range()
+        .ok_or(ListLabelError::MissingParagraphPosition)?;
+    report.record_wide(defect, range.start());
+    Ok(())
 }
 
 /// The number the next paragraph of `level` gets: the `LFOLVL` start value
@@ -695,7 +921,7 @@ fn level_view(
         } else {
             tables.structures()[definition_index]
                 .level(level)
-                .map_or(replacement.start_at, |base| base.start_at)
+                .map_or(1, |base| base.start_at)
         };
         return Ok(LevelView {
             start_at,
@@ -708,9 +934,33 @@ fn level_view(
         });
     }
     let definition = &tables.structures()[definition_index];
-    let base = definition
-        .level(level)
-        .ok_or(ListLabelError::MissingLevel { level })?;
+    let Some(base) = definition.level(level) else {
+        // SwNumRule::Get supplies a decimal level starting at one when no
+        // imported LVL or formatting override defines the requested level.
+        const DOT: u16 = b'.' as u16;
+        const DEFAULT_TEXT: [[u16; 2]; LEVELS] = [
+            [0, DOT],
+            [1, DOT],
+            [2, DOT],
+            [3, DOT],
+            [4, DOT],
+            [5, DOT],
+            [6, DOT],
+            [7, DOT],
+            [8, DOT],
+        ];
+        return Ok(LevelView {
+            start_at: 1,
+            format: NumberFormat::Arabic,
+            legal: false,
+            restart_limit: None,
+            placeholders: [1, 0, 0, 0, 0, 0, 0, 0, 0],
+            text: DEFAULT_TEXT
+                .get(usize::from(level))
+                .ok_or(ListLabelError::MissingLevel { level })?,
+            follow: ListFollowCharacter::Tab,
+        });
+    };
     let formatting = metadata
         .level(definition_index, level)
         .ok_or(ListLabelError::MissingLevelText)?;
@@ -733,8 +983,10 @@ fn level_view(
 /// `Some(suffix)` when the level text is exactly the level's own
 /// placeholder followed by `.` or `)`.
 fn own_number_suffix(view: &LevelView<'_>, level: u8) -> Option<char> {
-    match (view.text, view.placeholders) {
-        ([placeholder, suffix @ (0x2E | 0x29)], [1, 0, ..]) if *placeholder == u16::from(level) => {
+    match view.text {
+        [placeholder, suffix @ (0x2E | 0x29)]
+            if *placeholder == u16::from(level) && view.positions().eq([1]) =>
+        {
             char::from_u32(u32::from(*suffix))
         },
         _ => None,

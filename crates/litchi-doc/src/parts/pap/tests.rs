@@ -309,7 +309,7 @@ fn rejects_invalid_list_indent_spacing_and_tab_operands() {
         grpprl
     };
     for grpprl in [
-        fixed(SPRM_P_ILVL, &[9]),
+        fixed(SPRM_P_ILVL, &[13]),
         fixed(SPRM_P_ILFO, &0x07FFu16.to_le_bytes()),
         fixed(SPRM_P_F_NO_LINE_NUMB, &[2]),
         fixed(SPRM_P_DXA_LEFT, &31_681i16.to_le_bytes()),
@@ -835,6 +835,45 @@ fn parses_current_grid_table_depth_and_shading_strictly() {
         invalid.extend_from_slice(&operand);
         assert!(ParagraphProperties::from_sprm(&invalid).is_err());
     }
+}
+
+#[test]
+fn row_termination_uses_the_final_table_membership() {
+    let mut sprms = [
+        SPRM_P_F_TTP.to_le_bytes().as_slice(),
+        &[1],
+        &SPRM_P_F_IN_TABLE.to_le_bytes(),
+        &[1],
+    ]
+    .concat();
+    let row = ParagraphProperties::from_sprm(&sprms).unwrap();
+    assert!(row.is_table_row_end && row.in_table);
+    sprms.extend(SPRM_P_F_IN_TABLE.to_le_bytes());
+    sprms.push(0);
+    assert!(ParagraphProperties::from_sprm(&sprms).is_err());
+    sprms.extend(SPRM_P_F_TTP.to_le_bytes());
+    sprms.push(0);
+    let ordinary = ParagraphProperties::from_sprm(&sprms).unwrap();
+    assert!(!ordinary.is_table_row_end && !ordinary.in_table);
+}
+
+#[test]
+fn nested_cell_and_row_marks_use_the_final_paragraph_depth() {
+    let mut sprms = [
+        SPRM_P_F_INNER_TABLE_CELL.to_le_bytes().as_slice(),
+        &[1],
+        &SPRM_P_F_INNER_TTP.to_le_bytes(),
+        &[1],
+    ]
+    .concat();
+    sprms.extend_from_slice(&SPRM_P_ITAP.to_le_bytes());
+    sprms.extend_from_slice(&2i32.to_le_bytes());
+    let properties = ParagraphProperties::from_sprm(&sprms).unwrap();
+    assert!(properties.inner_table_cell && properties.inner_table_row_end);
+    assert_eq!(properties.table_nesting_level, 2);
+    sprms.extend_from_slice(&SPRM_P_DTAP.to_le_bytes());
+    sprms.extend_from_slice(&(-1i32).to_le_bytes());
+    assert!(ParagraphProperties::from_sprm(&sprms).is_err());
 }
 
 #[test]

@@ -305,6 +305,10 @@ pub enum AuxiliaryTableDefect {
     /// to parse. The document reports no list tables, so list paragraphs
     /// resolve no list definition.
     ListTables,
+    /// The two- or three-byte `PlfLfo` (FIB index 74) has no complete
+    /// four-byte count ([MS-DOC] 2.9.200). Keep the list definitions and
+    /// expose an empty override table.
+    ListOverrides,
     /// The section table (`PlcfSed`, FIB index 6) failed to parse. The
     /// document reports no section layout; text and property extraction are
     /// unaffected because section ranges feed only layout queries.
@@ -407,6 +411,7 @@ impl AuxiliaryTableDefect {
             Self::ListTemplates => {
                 "discarded the malformed SttbRgtplc table; the document reports no list templates"
             },
+            Self::ListOverrides => "kept the list definitions without the truncated list overrides",
             Self::ListTables => {
                 "discarded the malformed PlfLst/PlfLfo list tables; the document reports no list tables"
             },
@@ -459,6 +464,7 @@ impl AuxiliaryTableDefect {
             Self::ListNames => 91,
             Self::ListTemplates => 96,
             Self::ListTables => 73,
+            Self::ListOverrides => 74,
             Self::Sections => 6,
             Self::SavedSelection => 30,
             Self::TableCharacterCache => 93,
@@ -995,7 +1001,8 @@ impl ChpDefect {
 /// is that the list tables are read instead of being discarded as a whole.
 /// The framing of the tables (counts, sizes, truncation, an undefined number
 /// format, alignment or follow character) stays an error that discards them
-/// ([`AuxiliaryTableDefect::ListTables`]). The recorded
+/// ([`AuxiliaryTableDefect::ListTables`]), except for the short override
+/// count described by [`AuxiliaryTableDefect::ListOverrides`]. The recorded
 /// [`ToleratedDefect::context`] is the zero-based index of the list
 /// definition (`LSTF`) in `PlfLst`, or of the list format override (`LFO`)
 /// in `PlfLfo` for a value an override stores (saturating at `u16::MAX`).
@@ -1023,6 +1030,10 @@ pub enum ListTableDefect {
     /// 0x0FFF ([MS-DOC] 2.9.147 `LSTF.rgistdPara`). The level reads as linked
     /// to no style; LibreOffice ignores the link too.
     LinkedStyle,
+    /// A one-based `LVLF.rgbxchNums` position falls beyond the level's
+    /// `LVL.xst` ([MS-DOC] 2.9.149–150). The label ignores that position
+    /// and uses the remaining positions and text.
+    PlaceholderPosition,
 }
 
 impl ListTableDefect {
@@ -1036,6 +1047,45 @@ impl ListTableDefect {
             },
             Self::StartValue => "kept the list level whose start value is out of range",
             Self::LinkedStyle => "read the undefined linked style index as no linked style",
+            Self::PlaceholderPosition => {
+                "ignored a placeholder position beyond the list level text"
+            },
+        }
+    }
+}
+
+/// A list binding whose displayed label required a substitute. The context
+/// is the paragraph's starting character position in the document.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ListLabelDefect {
+    /// A paragraph's `sprmPIlfo` names no list definition ([MS-DOC] 2.6.2).
+    /// Keep the rule already applied to the paragraph, if any. A dangling
+    /// negative binding clears the numbering as in Read_LFOPosition.
+    MissingDefinition,
+    /// A paragraph uses an undefined level of its list ([MS-DOC] 2.9.147).
+    /// Neither its definition nor a formatting override supplies that level.
+    /// Use the default decimal format.
+    MissingLevel,
+    /// A list paragraph uses a reserved `sprmPIlvl` value from 9 through 11
+    /// ([MS-DOC] 2.6.2). Display it as unnumbered body text.
+    InvalidLevel,
+    /// A directly numbered Word 6.0/95 paragraph has no applicable
+    /// `ANLD` or outline descriptor. Use the run's later descriptor or its decimal default.
+    MissingLegacyDescriptor,
+}
+
+impl ListLabelDefect {
+    /// A short, stable description of the substitution.
+    #[must_use]
+    pub const fn repair(self) -> &'static str {
+        match self {
+            Self::InvalidLevel => "displayed the paragraph with a reserved list level as body text",
+            Self::MissingDefinition => "ignored the list binding whose definition is missing",
+            Self::MissingLevel => "used default numbering for the undefined list level",
+            Self::MissingLegacyDescriptor => {
+                "used the numbering rule for the missing autonumbering descriptor"
+            },
         }
     }
 }
@@ -1094,6 +1144,8 @@ pub enum Defect {
     Equation(EquationDefect),
     /// A list-table value read the way Word and LibreOffice read it.
     ListTable(ListTableDefect),
+    /// A paragraph list binding repaired while resolving its label.
+    ListLabel(ListLabelDefect),
     /// A Word 6.0/95 deviation the reader repaired, or a Word 6.0/95
     /// feature the document model does not carry; see
     /// [`crate::word6::Defect`].
@@ -1129,6 +1181,7 @@ impl Defect {
             Self::PropertySet(defect) => defect.repair(),
             Self::Equation(defect) => defect.repair(),
             Self::ListTable(defect) => defect.repair(),
+            Self::ListLabel(defect) => defect.repair(),
             Self::Word6(defect) => defect.repair(),
             Self::Word2(defect) => defect.repair(),
             Self::Write(defect) => defect.repair(),
@@ -1151,6 +1204,12 @@ impl From<crate::word6::Defect> for Defect {
 impl From<crate::word6::Word2Defect> for Defect {
     fn from(defect: crate::word6::Word2Defect) -> Self {
         Self::Word2(defect)
+    }
+}
+
+impl From<ListLabelDefect> for Defect {
+    fn from(defect: ListLabelDefect) -> Self {
+        Self::ListLabel(defect)
     }
 }
 
@@ -1291,8 +1350,8 @@ pub struct ToleratedDefect {
     /// opcode for a [`Defect::Word2`] (see [`crate::word6::Word2Defect`]).
     ///
     /// The field is 32 bits wide so container, property-set and equation
-    /// contexts are carried exactly; every other DOC-level context fits in
-    /// 16 bits.
+    /// contexts and the starting character position of a [`Defect::ListLabel`]
+    /// are carried exactly.
     pub context: u32,
 }
 
@@ -1525,6 +1584,7 @@ mod tests {
             Defect::from(AuxiliaryTableDefect::ListNames),
             Defect::from(AuxiliaryTableDefect::ListTemplates),
             Defect::from(AuxiliaryTableDefect::ListTables),
+            Defect::from(AuxiliaryTableDefect::ListOverrides),
             Defect::from(AuxiliaryTableDefect::Sections),
             Defect::from(AuxiliaryTableDefect::RevisionAuthorResolution),
             Defect::from(StyleDefect::ReservedStyleFlags),
@@ -1561,6 +1621,11 @@ mod tests {
             Defect::from(ListTableDefect::PlaceholderLevel),
             Defect::from(ListTableDefect::StartValue),
             Defect::from(ListTableDefect::LinkedStyle),
+            Defect::from(ListTableDefect::PlaceholderPosition),
+            Defect::from(ListLabelDefect::InvalidLevel),
+            Defect::from(ListLabelDefect::MissingDefinition),
+            Defect::from(ListLabelDefect::MissingLevel),
+            Defect::from(ListLabelDefect::MissingLegacyDescriptor),
             Defect::from(litchi_cfb::Defect::Allocation(
                 litchi_cfb::AllocationDefect::ChainLongerThanSize,
             )),
@@ -1614,6 +1679,7 @@ mod tests {
             (AuxiliaryTableDefect::ListNames, 91),
             (AuxiliaryTableDefect::ListTemplates, 96),
             (AuxiliaryTableDefect::ListTables, 73),
+            (AuxiliaryTableDefect::ListOverrides, 74),
             (AuxiliaryTableDefect::Sections, 6),
         ];
         for (defect, index) in indexes {

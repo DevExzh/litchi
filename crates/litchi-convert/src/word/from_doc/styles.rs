@@ -137,7 +137,7 @@ impl Reader<'_, '_, '_> {
             let (run, paragraph) = match definition.kind {
                 DocStyleKind::Paragraph => {
                     let own_run = self.run_base(definition.index, None);
-                    let own_para = self.para_base(definition.index).0;
+                    let (own_para, pap) = self.para_base(definition.index);
                     let (base_run, base_para) = match definition.base_style {
                         Some(base) if self.styles.contains_key(&base) => {
                             (self.run_base(base, None), self.para_base(base).0)
@@ -149,7 +149,7 @@ impl Reader<'_, '_, '_> {
                     };
                     let mut paragraph = own_para.minus(&base_para);
                     paragraph.style = None;
-                    paragraph.numbering = self.style_numbering(definition.index);
+                    paragraph.numbering = self.numbering_ref(&pap, Location::Document)?;
                     let mut run = own_run.minus(&base_run);
                     run.style = None;
                     (run, paragraph)
@@ -195,27 +195,48 @@ impl Reader<'_, '_, '_> {
         props::run_props(&chp, &*self)
     }
 
-    /// The list a paragraph style applies.
-    fn style_numbering(&mut self, style: u16) -> Option<NumberingRef> {
-        let (_, pap) = self.para_base(style);
-        self.numbering_ref(&pap)
-    }
-
     /// The model list membership of a paragraph property set.
-    pub(super) fn numbering_ref(&self, pap: &ParagraphProperties) -> Option<NumberingRef> {
-        let lfo = pap.list_format_override?;
-        let level = pap.list_level.unwrap_or(0).min(8);
+    pub(super) fn numbering_ref(
+        &mut self,
+        pap: &ParagraphProperties,
+        location: Location,
+    ) -> Result<Option<NumberingRef>> {
+        let Some(lfo) = pap.list_format_override else {
+            return Ok(None);
+        };
+        let level = pap.list_level.unwrap_or(0);
         if lfo == 0 {
-            return Some(NumberingRef {
+            return Ok(Some(NumberingRef {
                 instance: None,
-                level,
-            });
+                level: level.min(8),
+            }));
         }
-        let instance = self.lists.get(&lfo.unsigned_abs()).copied()?;
-        Some(NumberingRef {
-            instance: Some(instance),
-            level,
-        })
+        // sprmPIlvl 12 skips numbering. Writer also displays the reserved
+        // levels 9–11 as body text. numId=0 cancels a numbered base style.
+        if level >= 9 {
+            // sprmPIlfo 0xF801 (-2047) already excludes the paragraph from lists.
+            if (9..=11).contains(&level) && lfo != -2047 {
+                self.recorder.degraded(
+                    Category::Numbering,
+                    location,
+                    Reason::ProducerOptionalValueIgnored {
+                        field: "sprmPIlvl",
+                        value: u32::from(level),
+                    },
+                )?;
+            }
+            return Ok(Some(NumberingRef {
+                instance: None,
+                level: 0,
+            }));
+        }
+        Ok(self
+            .lists
+            .get(&lfo.unsigned_abs())
+            .map(|&instance| NumberingRef {
+                instance: Some(instance),
+                level,
+            }))
     }
 
     pub(super) fn read_numbering(&mut self) -> Result<()> {

@@ -8,7 +8,7 @@ use super::model::{
     ListTablesMetadata, NumberFormat, ParagraphListBinding,
 };
 use super::validation;
-use crate::leniency::{ListTableDefect, ToleranceReport};
+use crate::leniency::{AuxiliaryTableDefect, ListTableDefect, ToleranceReport};
 use crate::package::{Error as PackageError, Result};
 use crate::parts::fib::FileInformationBlock;
 use litchi_core::binary;
@@ -299,14 +299,13 @@ impl ListTables {
         let placeholders: [u8; 9] = data[6..15].try_into().expect("LVLF placeholders");
         let mut deeper_placeholder = false;
         for position in placeholders.into_iter().filter(|position| *position != 0) {
-            if usize::from(position) > text_len {
-                return Err(PackageError::InvalidFormat(format!(
-                    "LVLF placeholder position {position} exceeds XST length {text_len}"
-                )));
+            if let Some(&placeholder) = text_units.get(usize::from(position) - 1) {
+                deeper_placeholder |= placeholder > u16::from(level);
+            } else {
+                // ReadLVL ignores this position and processes the remaining ones.
+                // Keep the stored offsets available in the lossless metadata.
+                report.record(ListTableDefect::PlaceholderPosition, context);
             }
-            let offset = text_offset + 2 + (usize::from(position) - 1) * 2;
-            let placeholder = u16::from_le_bytes([data[offset], data[offset + 1]]);
-            deeper_placeholder |= placeholder > u16::from(level);
         }
         if number_format == NumberFormat::Bullet {
             if text_len != 1 || placeholders.iter().any(|position| *position != 0) {
@@ -420,10 +419,13 @@ impl ListTables {
         data: &[u8],
         report: &mut ToleranceReport,
     ) -> Result<Vec<ListFormatOverride>> {
-        if data.len() < 4 {
+        if matches!(data.len(), 2 | 3) {
+            // WW8ListManager imports the list definitions when lcbPlfLfo
+            // is at least two. No LFO count fits within this declared span.
+            let defect = AuxiliaryTableDefect::ListOverrides;
+            report.record(defect, defect.fib_index());
             return Ok(Vec::new());
         }
-
         let count = binary::read_u32_le(data, 0)
             .map_err(|e| PackageError::InvalidFormat(format!("Failed to read count: {e}")))?
             as usize;

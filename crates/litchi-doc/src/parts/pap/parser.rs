@@ -62,7 +62,7 @@ impl ParagraphProperties {
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
         let sprms = parse_sprms(grpprl)?;
-        Self::from_sprm_parsed(grpprl, &sprms, stylesheet, tolerance)
+        Self::from_sprm_parsed(grpprl, &sprms, stylesheet, tolerance)?.validate_table_marks()
     }
 
     /// [`Self::from_sprm_context`] over an already parsed `grpprl`.
@@ -216,16 +216,7 @@ impl ParagraphProperties {
             if get_sprm_type(sprm.opcode) != 1 {
                 continue;
             }
-            let requested_style = if sprm.opcode == SPRM_P_ISTD {
-                Some(sprm.operand_word().ok_or_else(|| {
-                    PackageError::Corrupted("sprmPIstd is missing its style index".to_string())
-                })?)
-            } else if sprm.opcode == SPRM_P_ISTD_PERMUTE {
-                Self::permuted_style(sprm, current.style_index)?
-            } else {
-                None
-            };
-            if let Some(requested) = requested_style {
+            if let Some(requested) = Self::requested_style(sprm, current.style_index)? {
                 let mut styled =
                     Self::paragraph_style_on_baseline(style_baseline, Some(requested), stylesheet)?;
                 styled.style_index = Some(requested);
@@ -248,7 +239,40 @@ impl ParagraphProperties {
             table_state.table_formatting_revision_timestamp;
         current.table_properties_preserved_for_revision =
             table_state.table_properties_preserved_for_revision;
-        Ok(current)
+        current.validate_table_marks()
+    }
+
+    // [MS-DOC] 2.4.3 and 2.6.2 constrain the resulting table membership
+    // and depth. Either property can follow the row or cell flag in a PAPX.
+    fn validate_table_marks(self) -> Result<Self> {
+        if self.is_table_row_end && !self.in_table {
+            return Err(PackageError::Corrupted(
+                "sprmPFTtp requires sprmPFInTable to be enabled".to_string(),
+            ));
+        }
+        if self.table_nesting_level <= 1 {
+            if self.inner_table_cell {
+                return Err(PackageError::Corrupted(
+                    "sprmPFInnerTableCell requires table depth greater than 1".to_string(),
+                ));
+            }
+            if self.inner_table_row_end {
+                return Err(PackageError::Corrupted(
+                    "sprmPFInnerTtp requires table depth greater than 1".to_string(),
+                ));
+            }
+        }
+        Ok(self)
+    }
+
+    pub(crate) fn requested_style(sprm: &Sprm, current: Option<u16>) -> Result<Option<u16>> {
+        match sprm.opcode {
+            SPRM_P_ISTD => sprm.operand_word().map(Some).ok_or_else(|| {
+                PackageError::Corrupted("sprmPIstd is missing its style index".to_string())
+            }),
+            SPRM_P_ISTD_PERMUTE => Self::permuted_style(sprm, current),
+            _ => Ok(None),
+        }
     }
 
     fn paragraph_style_on_baseline(
@@ -617,7 +641,7 @@ impl ParagraphProperties {
                 let ilvl = sprm.operand_byte().ok_or_else(|| {
                     PackageError::Corrupted("sprmPIlvl is missing its list level".to_string())
                 })?;
-                if ilvl > 8 && ilvl != 0x0C {
+                if ilvl > 0x0C {
                     return Err(PackageError::Corrupted(format!(
                         "sprmPIlvl has invalid list level {ilvl}"
                     )));
@@ -721,13 +745,7 @@ impl ParagraphProperties {
             },
             // Operation 0x17: sprmPFTtp - Table row end
             0x17 => {
-                let value = Self::strict_bool8(sprm, "sprmPFTtp")?;
-                if value && !pap.in_table {
-                    return Err(PackageError::Corrupted(
-                        "sprmPFTtp requires sprmPFInTable to be enabled".to_string(),
-                    ));
-                }
-                pap.is_table_row_end = value;
+                pap.is_table_row_end = Self::strict_bool8(sprm, "sprmPFTtp")?;
             },
             // Operation 0x18: sprmPDxaAbs - Absolute horizontal position
             0x18 => {
@@ -1028,23 +1046,11 @@ impl ParagraphProperties {
             },
             // Operation 0x4B: sprmPFInnerTableCell - Inner table cell
             0x4B => {
-                let value = Self::strict_bool8(sprm, "sprmPFInnerTableCell")?;
-                if value && pap.table_nesting_level <= 1 {
-                    return Err(PackageError::Corrupted(
-                        "sprmPFInnerTableCell requires table depth greater than 1".to_string(),
-                    ));
-                }
-                pap.inner_table_cell = value;
+                pap.inner_table_cell = Self::strict_bool8(sprm, "sprmPFInnerTableCell")?;
             },
             // Operation 0x4C: sprmPFInnerTtp - Inner table row end
             0x4C => {
-                let value = Self::strict_bool8(sprm, "sprmPFInnerTtp")?;
-                if value && pap.table_nesting_level <= 1 {
-                    return Err(PackageError::Corrupted(
-                        "sprmPFInnerTtp requires table depth greater than 1".to_string(),
-                    ));
-                }
-                pap.inner_table_row_end = value;
+                pap.inner_table_row_end = Self::strict_bool8(sprm, "sprmPFInnerTtp")?;
             },
             // Operation 0x4D: sprmPShd - Shading (Word 2002+)
             0x4D => pap.shading = Self::parse_shading_descriptor(sprm)?,

@@ -392,6 +392,9 @@ impl Document {
                 });
             },
         )?;
+        self.0
+            .list_label_tolerance
+            .get_or_init(|| self.with_list_repairs(&resolver.repairs));
         Ok(elements)
     }
 

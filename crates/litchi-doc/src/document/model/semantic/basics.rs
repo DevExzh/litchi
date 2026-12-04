@@ -114,12 +114,18 @@ impl Document {
     ///
     /// The report covers the Word-compatible repairs every open applies, such
     /// as the [`crate::StylesheetDefect`], [`crate::SprmDefect`],
-    /// [`crate::StshifDefect`], and [`crate::AuxiliaryTableDefect`] ones. An
+    /// [`crate::StshifDefect`], and [`crate::AuxiliaryTableDefect`] ones.
+    /// It includes [`crate::ListLabelDefect`] entries even before the labels
+    /// have been requested. An
     /// empty report means the document conformed; see
     /// [`crate::ToleranceReport`].
     #[must_use]
     pub fn tolerance_report(&self) -> &crate::leniency::ToleranceReport {
-        &self.0.tolerance
+        self.0
+            .list_label_tolerance
+            .get_or_init(|| self.list_repair_report())
+            .as_ref()
+            .unwrap_or(&self.0.tolerance)
     }
 
     /// The `Equation Native` stream of the embedded equation object in the

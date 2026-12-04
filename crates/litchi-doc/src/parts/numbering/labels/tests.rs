@@ -578,7 +578,7 @@ fn arabic_marker_requires_only_the_own_number_and_a_delimiter() {
 }
 
 #[test]
-fn unresolvable_labels_are_typed_errors() {
+fn repaired_bindings_and_unrenderable_labels_are_distinct() {
     let tables = Tables::default()
         .definition(7, vec![lvl(0, NumberFormat::UpperLetter, "%1.")])
         .definition(8, vec![lvl(1, NumberFormat::Ganada, "%1.")])
@@ -599,20 +599,88 @@ fn unresolvable_labels_are_typed_errors() {
             format: NumberFormat::Ganada
         })
     );
+    assert_eq!(resolver.resolve(&paragraph(3, 0, 2)).unwrap(), None);
     assert_eq!(
-        resolver.resolve(&paragraph(3, 0, 2)),
-        Err(ListLabelError::MissingDefinition {
-            list_format_override: 3
-        })
+        resolver.repairs.defects()[0].defect,
+        ListLabelDefect::MissingDefinition.into()
     );
     assert_eq!(
-        resolver.resolve(&paragraph(1, 1, 3)),
-        Err(ListLabelError::MissingLevel { level: 1 })
+        resolver
+            .resolve(&paragraph(1, 1, 3))
+            .unwrap()
+            .unwrap()
+            .text(),
+        "1."
+    );
+    assert_eq!(
+        resolver.repairs.defects()[1].defect,
+        ListLabelDefect::MissingLevel.into()
     );
     let mut empty = ListLabelResolver::new(None, Vec::new());
     assert_eq!(
         empty.resolve(&paragraph(1, 0, 0)),
         Err(ListLabelError::NoListTables)
+    );
+}
+
+#[test]
+fn a_paragraph_without_a_position_cannot_consume_an_unrecorded_repair() {
+    let tables = Tables::default()
+        .definition(7, vec![lvl(1, NumberFormat::Arabic, "%1.")])
+        .lfo(7, vec![])
+        .build();
+    let mut resolver = ListLabelResolver::new(Some(&tables), Vec::new());
+    for (lfo, level) in [(1, 1), (5, 0), (1, 9)] {
+        let mut detached = paragraph(lfo, level, 0);
+        detached.set_cp_range(None, false);
+        assert_eq!(
+            resolver.resolve(&detached),
+            Err(ListLabelError::MissingParagraphPosition)
+        );
+    }
+    assert!(resolver.counters.is_empty() && resolver.started.is_empty());
+    assert!(resolver.repairs.is_clean());
+    assert_eq!(
+        resolver
+            .resolve(&paragraph(1, 0, 0))
+            .unwrap()
+            .unwrap()
+            .text(),
+        "1."
+    );
+}
+
+#[test]
+fn missing_levels_use_overrides_and_restart_after_their_parent() {
+    let tables = Tables::default()
+        .definition(7, vec![lvl(3, NumberFormat::Arabic, "%1.")])
+        .lfo(
+            7,
+            vec![Override {
+                level: 1,
+                start_at: None,
+                format: Some(lvl(7, NumberFormat::UpperLetter, "(%2)")),
+            }],
+        )
+        .build();
+    let mut resolver = ListLabelResolver::new(Some(&tables), vec![(0, 3)]);
+    let overridden = paragraph(1, 1, 0);
+    assert!(!resolver.may_repair(overridden.properties()));
+    assert_eq!(
+        resolver.resolve(&overridden).unwrap().unwrap().text(),
+        "(A)"
+    );
+    assert!(resolver.repairs.is_clean());
+    let absent = paragraph(1, 2, 1);
+    assert!(resolver.may_repair(absent.properties()));
+    assert_eq!(resolver.resolve(&absent).unwrap().unwrap().text(), "1.");
+    assert_eq!(
+        resolver.repairs.defects()[0].defect,
+        ListLabelDefect::MissingLevel.into()
+    );
+    assert_eq!(
+        labels(&tables, &[(1, 1), (1, 1), (1, 2), (1, 0), (1, 1), (1, 2)]),
+        ["(A)", "(B)", "1.", "4.", "(A)", "1."]
     );
 }
 
