@@ -111,6 +111,9 @@ impl ListLabel {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ListLabelError {
+    /// A repair would need recording, but the paragraph has no character
+    /// position to identify it in the document's tolerance report.
+    MissingParagraphPosition,
     /// No readable list tables are available. When the stored tables could
     /// not be parsed, the document also reports an auxiliary-table defect.
     NoListTables,
@@ -170,6 +173,7 @@ pub enum ListLabelError {
 impl fmt::Display for ListLabelError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::MissingParagraphPosition => formatter.write_str("the paragraph has no document position for recording its list-label repair"),
             Self::NoListTables => formatter.write_str(
                 "the paragraph is in a list, but the document's list tables are missing or could not be read",
             ),
@@ -546,7 +550,7 @@ impl<'d> ListLabelResolver<'d> {
         let level = properties.list_level.unwrap_or(0);
         if body_text_level(level) {
             if level != SKIPPED_LEVEL {
-                record_repair(&mut self.repairs, paragraph, ListLabelDefect::InvalidLevel);
+                record_repair(&mut self.repairs, paragraph, ListLabelDefect::InvalidLevel)?;
             }
             return Ok(None);
         }
@@ -568,7 +572,7 @@ impl<'d> ListLabelResolver<'d> {
                     &mut self.repairs,
                     paragraph,
                     ListLabelDefect::MissingDefinition,
-                );
+                )?;
                 let Some(binding) = inherited else {
                     return Ok(None);
                 };
@@ -580,7 +584,7 @@ impl<'d> ListLabelResolver<'d> {
             return Err(ListLabelError::MissingLevel { level });
         }
         if binding.needs_default_level(tables) {
-            record_repair(&mut self.repairs, paragraph, ListLabelDefect::MissingLevel);
+            record_repair(&mut self.repairs, paragraph, ListLabelDefect::MissingLevel)?;
         }
         let view = |index: u8| level_view(tables, lfo_index, definition_index, index);
         let own = view(level)?;
@@ -821,10 +825,16 @@ impl<'d> ListLabelResolver<'d> {
     }
 }
 
-fn record_repair(report: &mut ToleranceReport, paragraph: &Paragraph, defect: ListLabelDefect) {
-    if let Some(range) = paragraph.cp_range() {
-        report.record_wide(defect, range.start());
-    }
+fn record_repair(
+    report: &mut ToleranceReport,
+    paragraph: &Paragraph,
+    defect: ListLabelDefect,
+) -> Result<(), ListLabelError> {
+    let range = paragraph
+        .cp_range()
+        .ok_or(ListLabelError::MissingParagraphPosition)?;
+    report.record_wide(defect, range.start());
+    Ok(())
 }
 
 /// The number the next paragraph of `level` gets: the `LFOLVL` start value

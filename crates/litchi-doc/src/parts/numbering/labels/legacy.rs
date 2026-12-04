@@ -489,7 +489,7 @@ impl<'d> Legacy<'d> {
         if rule.formats[index].is_none() {
             // NextAnlLine leaves the format unset. A later descriptor defines
             // the whole rule; SwNumRule::Get supplies the default otherwise.
-            super::record_repair(repairs, paragraph, ListLabelDefect::MissingLegacyDescriptor);
+            super::record_repair(repairs, paragraph, ListLabelDefect::MissingLegacyDescriptor)?;
             if let Some(format) = cp.and_then(|cp| self.later_descriptors?.get(&cp)) {
                 rule.define(index, Some(format));
                 return label(paragraph, rule, index, kind);

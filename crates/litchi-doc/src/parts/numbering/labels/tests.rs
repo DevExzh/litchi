@@ -624,6 +624,33 @@ fn repaired_bindings_and_unrenderable_labels_are_distinct() {
 }
 
 #[test]
+fn a_paragraph_without_a_position_cannot_consume_an_unrecorded_repair() {
+    let tables = Tables::default()
+        .definition(7, vec![lvl(1, NumberFormat::Arabic, "%1.")])
+        .lfo(7, vec![])
+        .build();
+    let mut resolver = ListLabelResolver::new(Some(&tables), Vec::new());
+    for (lfo, level) in [(1, 1), (5, 0), (1, 9)] {
+        let mut detached = paragraph(lfo, level, 0);
+        detached.set_cp_range(None, false);
+        assert_eq!(
+            resolver.resolve(&detached),
+            Err(ListLabelError::MissingParagraphPosition)
+        );
+    }
+    assert!(resolver.counters.is_empty() && resolver.started.is_empty());
+    assert!(resolver.repairs.is_clean());
+    assert_eq!(
+        resolver
+            .resolve(&paragraph(1, 0, 0))
+            .unwrap()
+            .unwrap()
+            .text(),
+        "1."
+    );
+}
+
+#[test]
 fn missing_levels_use_overrides_and_restart_after_their_parent() {
     let tables = Tables::default()
         .definition(7, vec![lvl(3, NumberFormat::Arabic, "%1.")])
