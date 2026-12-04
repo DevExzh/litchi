@@ -265,9 +265,17 @@ impl Reader<'_, '_, '_> {
         let (base_para, base_pap) = self.para_base(style_index);
         let mut props = super::props::para_props(pap).minus(&base_para);
         props.style = self.styles.get(&style_index).copied();
-        let numbering = self.numbering_ref(pap);
-        if numbering != self.numbering_ref(&base_pap) {
-            props.numbering = numbering;
+        // The style already carries its converted numbering and any finding.
+        if pap.list_format_override != base_pap.list_format_override
+            || pap.list_level != base_pap.list_level
+        {
+            let numbering = self.numbering_ref(pap, location)?;
+            let inherited = props
+                .style
+                .and_then(|index| self.model.styles[index].paragraph.numbering);
+            if numbering != inherited {
+                props.numbering = numbering;
+            }
         }
         let runs = paragraph.runs().map_err(read_error)?;
         let mut inlines = Vec::new();
