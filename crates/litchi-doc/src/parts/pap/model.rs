@@ -111,7 +111,9 @@ pub struct ParagraphProperties {
     pub style_index: Option<u16>,
     /// Conditional paragraph formatting definitions carried by a table style
     pub conditional_formats: Vec<ParagraphConditionalFormatting>,
-    /// List level (0 through 8, or 12 when list numbering skips this paragraph)
+    /// Stored list level. Levels 0 through 8 select numbering and 12 skips
+    /// it. The label resolver reports reserved levels 9 through 11 on list
+    /// paragraphs and displays them as unnumbered body text.
     pub list_level: Option<u8>,
     /// Signed list format override encoding (negative values preserve paragraph indents)
     pub list_format_override: Option<i16>,

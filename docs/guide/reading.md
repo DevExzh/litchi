@@ -314,9 +314,11 @@ fn main() -> litchi::Result<()> {
 
 Binary Word documents export list labels in body paragraphs and table cells.
 A missing list override leaves the paragraph's existing numbering in effect.
-An undefined level uses its formatting override or the default decimal number
-and period. A directly numbered Word 6.0/95 paragraph with no descriptor
-uses the first descriptor in its run, or the same decimal default. `File::tolerance_report()` identifies these repairs.
+A formatting override can define a level by itself. If neither the list nor
+its override defines the level, it uses a decimal number and period. Reserved
+levels 9 through 11 display as unnumbered body text. A directly numbered
+Word 6.0/95 paragraph with no descriptor uses the first descriptor in its run,
+or the same decimal default. `File::tolerance_report()` identifies repairs.
 A label with an unsupported number format or language returns
 `unsupported_element`.
 

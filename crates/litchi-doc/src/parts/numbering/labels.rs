@@ -523,8 +523,9 @@ impl<'d> ListLabelResolver<'d> {
     /// # Errors
     ///
     /// Returns a [`ListLabelError`] when the numbering data is unreadable or
-    /// the label has no unambiguous rendering. A paragraph
-    /// whose label fails leaves the counters as they were.
+    /// the label has no unambiguous rendering. A repair on a paragraph
+    /// without a character position returns [`ListLabelError::MissingParagraphPosition`].
+    /// A paragraph whose label fails leaves the counters as they were.
     pub fn resolve(&mut self, paragraph: &Paragraph) -> Result<Option<ListLabel>, ListLabelError> {
         let covered = paragraph.cp_range().is_some_and(|range| {
             let cp = range.start();
