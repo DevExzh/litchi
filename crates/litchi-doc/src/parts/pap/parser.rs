@@ -62,7 +62,7 @@ impl ParagraphProperties {
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
         let sprms = parse_sprms(grpprl)?;
-        Self::from_sprm_parsed(grpprl, &sprms, stylesheet, tolerance)?.validate_nested_marks()
+        Self::from_sprm_parsed(grpprl, &sprms, stylesheet, tolerance)?.validate_table_marks()
     }
 
     /// [`Self::from_sprm_context`] over an already parsed `grpprl`.
@@ -239,12 +239,17 @@ impl ParagraphProperties {
             table_state.table_formatting_revision_timestamp;
         current.table_properties_preserved_for_revision =
             table_state.table_properties_preserved_for_revision;
-        current.validate_nested_marks()
+        current.validate_table_marks()
     }
 
-    // [MS-DOC] 2.6.2 constrains the paragraph's resulting table depth.
-    // sprmPItap can follow the inner cell and row flags in the same PAPX.
-    fn validate_nested_marks(self) -> Result<Self> {
+    // [MS-DOC] 2.4.3 and 2.6.2 constrain the resulting table membership
+    // and depth. Either property can follow the row or cell flag in a PAPX.
+    fn validate_table_marks(self) -> Result<Self> {
+        if self.is_table_row_end && !self.in_table {
+            return Err(PackageError::Corrupted(
+                "sprmPFTtp requires sprmPFInTable to be enabled".to_string(),
+            ));
+        }
         if self.table_nesting_level <= 1 {
             if self.inner_table_cell {
                 return Err(PackageError::Corrupted(
@@ -740,13 +745,7 @@ impl ParagraphProperties {
             },
             // Operation 0x17: sprmPFTtp - Table row end
             0x17 => {
-                let value = Self::strict_bool8(sprm, "sprmPFTtp")?;
-                if value && !pap.in_table {
-                    return Err(PackageError::Corrupted(
-                        "sprmPFTtp requires sprmPFInTable to be enabled".to_string(),
-                    ));
-                }
-                pap.is_table_row_end = value;
+                pap.is_table_row_end = Self::strict_bool8(sprm, "sprmPFTtp")?;
             },
             // Operation 0x18: sprmPDxaAbs - Absolute horizontal position
             0x18 => {

@@ -838,6 +838,26 @@ fn parses_current_grid_table_depth_and_shading_strictly() {
 }
 
 #[test]
+fn row_termination_uses_the_final_table_membership() {
+    let mut sprms = [
+        SPRM_P_F_TTP.to_le_bytes().as_slice(),
+        &[1],
+        &SPRM_P_F_IN_TABLE.to_le_bytes(),
+        &[1],
+    ]
+    .concat();
+    let row = ParagraphProperties::from_sprm(&sprms).unwrap();
+    assert!(row.is_table_row_end && row.in_table);
+    sprms.extend(SPRM_P_F_IN_TABLE.to_le_bytes());
+    sprms.push(0);
+    assert!(ParagraphProperties::from_sprm(&sprms).is_err());
+    sprms.extend(SPRM_P_F_TTP.to_le_bytes());
+    sprms.push(0);
+    let ordinary = ParagraphProperties::from_sprm(&sprms).unwrap();
+    assert!(!ordinary.is_table_row_end && !ordinary.in_table);
+}
+
+#[test]
 fn nested_cell_and_row_marks_use_the_final_paragraph_depth() {
     let mut sprms = [
         SPRM_P_F_INNER_TABLE_CELL.to_le_bytes().as_slice(),
