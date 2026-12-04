@@ -292,7 +292,7 @@ impl<'d> Legacy<'d> {
             },
             None => self.number_by_style(paragraph, properties),
         };
-        if label.is_err() && self.discovery.is_none() {
+        if label.is_err() {
             self.area = saved.area;
             self.numbered_rule = saved.numbered_rule;
             self.outline_rule = saved.outline_rule;
@@ -477,15 +477,6 @@ impl<'d> Legacy<'d> {
         }
         let cp = paragraph.cp_range().map(|r| r.start());
         let rule = &mut self.rules[area.rule];
-        if let (Some(discovery), Some(cp)) = (&mut self.discovery, cp) {
-            if rule.formats[index].is_none() {
-                discovery
-                    .first_missing
-                    .entry((area.rule, index))
-                    .or_insert(cp);
-            }
-            return Ok(None);
-        }
         if rule.formats[index].is_none() {
             // NextAnlLine leaves the format unset. A later descriptor defines
             // the whole rule; SwNumRule::Get supplies the default otherwise.
@@ -495,6 +486,15 @@ impl<'d> Legacy<'d> {
                 return label(paragraph, rule, index, kind);
             }
             let number = rule.count(index);
+            // Publish the first missing position only after this item has
+            // successfully counted. A failed item cannot leave a discovery
+            // entry referring to a rule that will be rolled back.
+            if let (Some(discovery), Some(cp)) = (&mut self.discovery, cp) {
+                discovery
+                    .first_missing
+                    .entry((area.rule, index))
+                    .or_insert(cp);
+            }
             return Ok(Some(ListLabel {
                 level: index as u8,
                 kind: ListLabelKind::Numbered {

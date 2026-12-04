@@ -416,6 +416,39 @@ fn a_paragraph_without_its_own_descriptor_takes_its_style_one() {
 }
 
 #[test]
+fn descriptor_discovery_rolls_back_failed_labels_like_projection() {
+    let mut discovery = Legacy::new(Vec::new());
+    discovery.start_discovery();
+    let mut projection = Legacy::new(Vec::new());
+    let roman = descriptor(NumberFormat::UpperRoman, 1, "", ".");
+    let unsupported = descriptor(NumberFormat::JapaneseCounting, 1, "", "");
+    let mut discovery_repairs = crate::ToleranceReport::default();
+    let mut projection_repairs = crate::ToleranceReport::default();
+    for (cp, spec) in [
+        own(10, Some(unsupported.clone())),
+        own(10, None),
+        own(10, Some(unsupported)),
+        own(10, Some(roman.clone())),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let p = paragraph(spec, cp as u32);
+        let expected = projection.resolve(&p, false, &mut projection_repairs);
+        assert_eq!(expected.is_err(), matches!(cp, 0 | 2));
+        assert_eq!(
+            discovery.resolve(&p, false, &mut discovery_repairs),
+            expected
+        );
+    }
+    assert_eq!(discovery_repairs, projection_repairs);
+    assert_eq!(
+        discovery.finish_discovery(),
+        [(1, roman)].into_iter().collect()
+    );
+}
+
+#[test]
 fn a_label_that_cannot_be_built_leaves_the_run_as_it_was() {
     let japanese = own(
         10,
