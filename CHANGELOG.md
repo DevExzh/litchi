@@ -25,7 +25,7 @@ The format is based on [Keep a Changelog], and this project adheres to
   and section outline numbering (`Section::outline_numbering`,
   `OutlineNumbering`); `ListLabelResolver` shows their labels, so DOC to
   Markdown keeps Word 6.0/95 numbers and bullets
-  (`ListLabelError::MissingLegacyDescriptor`, `word6::Defect::AutoNumbering`).
+  (`word6::Defect::AutoNumbering`).
 - `litchi_doc::ListTableDefect` (`Defect::ListTable`): list tables with a
   multi-character bullet, a placeholder for a deeper level, a start value
   above 32767 or an undefined linked style are read instead of discarded;
@@ -275,6 +275,9 @@ The format is based on [Keep a Changelog], and this project adheres to
   take.
 
 ### Changed
+
+- **Breaking for callers handling missing DOC list labels.** Markdown now repairs list bindings and preserves numbered paragraphs in nested tables.
+  Inspect `Defect::ListLabel` and `ListTableDefect::PlaceholderPosition` through `File::tolerance_report()`.
 
 - An XLS workbook opened from a path whose external links exceed a default
   bound of `ExternalLinkLimits` (such as more than 256 sheets of one linked
