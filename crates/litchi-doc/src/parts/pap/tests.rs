@@ -838,6 +838,25 @@ fn parses_current_grid_table_depth_and_shading_strictly() {
 }
 
 #[test]
+fn nested_cell_and_row_marks_use_the_final_paragraph_depth() {
+    let mut sprms = [
+        SPRM_P_F_INNER_TABLE_CELL.to_le_bytes().as_slice(),
+        &[1],
+        &SPRM_P_F_INNER_TTP.to_le_bytes(),
+        &[1],
+    ]
+    .concat();
+    sprms.extend_from_slice(&SPRM_P_ITAP.to_le_bytes());
+    sprms.extend_from_slice(&2i32.to_le_bytes());
+    let properties = ParagraphProperties::from_sprm(&sprms).unwrap();
+    assert!(properties.inner_table_cell && properties.inner_table_row_end);
+    assert_eq!(properties.table_nesting_level, 2);
+    sprms.extend_from_slice(&SPRM_P_DTAP.to_le_bytes());
+    sprms.extend_from_slice(&(-1i32).to_le_bytes());
+    assert!(ParagraphProperties::from_sprm(&sprms).is_err());
+}
+
+#[test]
 fn parses_outline_and_bidi_controls_strictly() {
     let grpprl = [
         SPRM_P_OUT_LVL.to_le_bytes().as_slice(),

@@ -62,7 +62,7 @@ impl ParagraphProperties {
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
         let sprms = parse_sprms(grpprl)?;
-        Self::from_sprm_parsed(grpprl, &sprms, stylesheet, tolerance)
+        Self::from_sprm_parsed(grpprl, &sprms, stylesheet, tolerance)?.validate_nested_marks()
     }
 
     /// [`Self::from_sprm_context`] over an already parsed `grpprl`.
@@ -239,7 +239,25 @@ impl ParagraphProperties {
             table_state.table_formatting_revision_timestamp;
         current.table_properties_preserved_for_revision =
             table_state.table_properties_preserved_for_revision;
-        Ok(current)
+        current.validate_nested_marks()
+    }
+
+    // [MS-DOC] 2.6.2 constrains the paragraph's resulting table depth.
+    // sprmPItap can follow the inner cell and row flags in the same PAPX.
+    fn validate_nested_marks(self) -> Result<Self> {
+        if self.table_nesting_level <= 1 {
+            if self.inner_table_cell {
+                return Err(PackageError::Corrupted(
+                    "sprmPFInnerTableCell requires table depth greater than 1".to_string(),
+                ));
+            }
+            if self.inner_table_row_end {
+                return Err(PackageError::Corrupted(
+                    "sprmPFInnerTtp requires table depth greater than 1".to_string(),
+                ));
+            }
+        }
+        Ok(self)
     }
 
     pub(crate) fn requested_style(sprm: &Sprm, current: Option<u16>) -> Result<Option<u16>> {
@@ -1029,23 +1047,11 @@ impl ParagraphProperties {
             },
             // Operation 0x4B: sprmPFInnerTableCell - Inner table cell
             0x4B => {
-                let value = Self::strict_bool8(sprm, "sprmPFInnerTableCell")?;
-                if value && pap.table_nesting_level <= 1 {
-                    return Err(PackageError::Corrupted(
-                        "sprmPFInnerTableCell requires table depth greater than 1".to_string(),
-                    ));
-                }
-                pap.inner_table_cell = value;
+                pap.inner_table_cell = Self::strict_bool8(sprm, "sprmPFInnerTableCell")?;
             },
             // Operation 0x4C: sprmPFInnerTtp - Inner table row end
             0x4C => {
-                let value = Self::strict_bool8(sprm, "sprmPFInnerTtp")?;
-                if value && pap.table_nesting_level <= 1 {
-                    return Err(PackageError::Corrupted(
-                        "sprmPFInnerTtp requires table depth greater than 1".to_string(),
-                    ));
-                }
-                pap.inner_table_row_end = value;
+                pap.inner_table_row_end = Self::strict_bool8(sprm, "sprmPFInnerTtp")?;
             },
             // Operation 0x4D: sprmPShd - Shading (Word 2002+)
             0x4D => pap.shading = Self::parse_shading_descriptor(sprm)?,

@@ -192,6 +192,63 @@ fn check_repair(pkg: &Package, defect: litchi_doc::ListLabelDefect) -> String {
 }
 
 #[test]
+fn nested_rows_with_depth_after_the_row_flag_keep_all_markdown_numbers() {
+    use litchi_cfb::{SameLengthStreamSplice, SharedOleFile};
+    use litchi_doc::sprm_operations::{SPRM_P_F_INNER_TTP, SPRM_P_ITAP};
+    use std::sync::Arc;
+
+    let mut builder = builder_with_lists();
+    let table = builder.add_table(1, 1).unwrap();
+    let mut inner = builder.add_nested_table_in_cell(table, 0, 0, 2, 1).unwrap();
+    inner
+        .set_cell_paragraph_runs(0, 0, runs("First"), list(1))
+        .unwrap();
+    inner
+        .set_cell_paragraph_runs(1, 0, runs("Second"), list(1))
+        .unwrap();
+    let bytes = builder.build().unwrap().to_bytes().unwrap();
+    let source = Arc::new(litchi_core::OwnedSource::new(bytes));
+    let ole = SharedOleFile::open(source, Default::default()).unwrap();
+    let word = ole.open_stream(&["WordDocument"]).unwrap();
+    let depth = [SPRM_P_ITAP.to_le_bytes().as_slice(), &2i32.to_le_bytes()].concat();
+    let row = [SPRM_P_F_INNER_TTP.to_le_bytes().as_slice(), &[1]].concat();
+    let stored = [depth.as_slice(), &row].concat();
+    let reordered = [row.as_slice(), &depth].concat();
+    let splices: Vec<_> = word
+        .windows(stored.len())
+        .enumerate()
+        .filter(|(_, bytes)| *bytes == stored)
+        .map(|(offset, _)| {
+            SameLengthStreamSplice::new(
+                vec!["WordDocument".to_owned()],
+                offset as u64,
+                Arc::from(stored.as_slice()),
+                Arc::from(reordered.as_slice()),
+            )
+        })
+        .collect();
+    assert!(!splices.is_empty());
+    let plan = ole
+        .plan_same_length_stream_splices(splices, Default::default())
+        .unwrap();
+    let mut bytes = Vec::new();
+    plan.write_to(&mut bytes).unwrap();
+    let file = litchi_ops::open_bytes(bytes).unwrap();
+    let md = file.to_markdown().unwrap();
+    assert!(
+        md.contains("1\\. First") && md.contains("2\\. Second"),
+        "{md}"
+    );
+    let html = file
+        .to_markdown_with_options(&MarkdownOptions::new().with_table_style(TableStyle::MinimalHtml))
+        .unwrap();
+    assert!(
+        html.contains("1. First") && html.contains("2. Second"),
+        "{html}"
+    );
+}
+
+#[test]
 fn missing_list_levels_and_overrides_are_repaired_in_body_and_cells() {
     use litchi_doc::ListLabelDefect;
     for in_cell in [false, true] {
