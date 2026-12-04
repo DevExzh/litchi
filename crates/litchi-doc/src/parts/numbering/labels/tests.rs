@@ -636,6 +636,21 @@ fn missing_levels_use_overrides_and_restart_after_their_parent() {
             }],
         )
         .build();
+    let mut resolver = ListLabelResolver::new(Some(&tables), vec![(0, 3)]);
+    let overridden = paragraph(1, 1, 0);
+    assert!(!resolver.may_repair(overridden.properties()));
+    assert_eq!(
+        resolver.resolve(&overridden).unwrap().unwrap().text(),
+        "(A)"
+    );
+    assert!(resolver.repairs.is_clean());
+    let absent = paragraph(1, 2, 1);
+    assert!(resolver.may_repair(absent.properties()));
+    assert_eq!(resolver.resolve(&absent).unwrap().unwrap().text(), "1.");
+    assert_eq!(
+        resolver.repairs.defects()[0].defect,
+        ListLabelDefect::MissingLevel.into()
+    );
     assert_eq!(
         labels(&tables, &[(1, 1), (1, 1), (1, 2), (1, 0), (1, 1), (1, 2)]),
         ["(A)", "(B)", "1.", "4.", "(A)", "1."]

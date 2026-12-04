@@ -267,6 +267,18 @@ struct Binding {
     level: u8,
 }
 
+impl Binding {
+    fn needs_default_level(self, tables: &ListTables) -> bool {
+        tables.structures()[self.definition]
+            .level(self.level)
+            .is_none()
+            && tables.overrides()[self.lfo]
+                .level_override(self.level)
+                .and_then(|entry| entry.format.as_ref())
+                .is_none()
+    }
+}
+
 /// The counters of one list definition within one story.
 type Counters = [Option<u32>; LEVELS];
 
@@ -530,7 +542,7 @@ impl<'d> ListLabelResolver<'d> {
             return Ok(None);
         }
         let tables = self.tables.ok_or(ListLabelError::NoListTables)?;
-        let Binding {
+        let binding @ Binding {
             lfo: lfo_index,
             definition: definition_index,
             level,
@@ -558,7 +570,7 @@ impl<'d> ListLabelResolver<'d> {
         if usize::from(level) >= LEVELS {
             return Err(ListLabelError::MissingLevel { level });
         }
-        if definition.level(level).is_none() {
+        if binding.needs_default_level(tables) {
             record_repair(&mut self.repairs, paragraph, ListLabelDefect::MissingLevel);
         }
         let view = |index: u8| level_view(tables, lfo_index, definition_index, index);
@@ -767,11 +779,9 @@ impl<'d> ListLabelResolver<'d> {
             level != SKIPPED_LEVEL
                 && properties.list_format_override.is_some_and(|lfo| {
                     !matches!(lfo, 0 | NOT_IN_LIST)
-                        && self.binding(lfo, level).is_none_or(|binding| {
-                            tables.structures()[binding.definition]
-                                .level(level)
-                                .is_none()
-                        })
+                        && self
+                            .binding(lfo, level)
+                            .is_none_or(|binding| binding.needs_default_level(tables))
                 })
         })
     }

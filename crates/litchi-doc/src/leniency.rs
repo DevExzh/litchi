@@ -1057,7 +1057,8 @@ pub enum ListLabelDefect {
     /// negative binding clears the numbering as in Read_LFOPosition.
     MissingDefinition,
     /// A paragraph uses an undefined level of its list ([MS-DOC] 2.9.147).
-    /// Use the override's formatting or the default decimal level.
+    /// Neither its definition nor a formatting override supplies that level.
+    /// Use the default decimal format.
     MissingLevel,
     /// A directly numbered Word 6.0/95 paragraph has no applicable
     /// `ANLD` or outline descriptor. Use the run's later descriptor or its decimal default.
@@ -1070,7 +1071,7 @@ impl ListLabelDefect {
     pub const fn repair(self) -> &'static str {
         match self {
             Self::MissingDefinition => "ignored the list binding whose definition is missing",
-            Self::MissingLevel => "used override or default numbering for the undefined list level",
+            Self::MissingLevel => "used default numbering for the undefined list level",
             Self::MissingLegacyDescriptor => {
                 "used the numbering rule for the missing autonumbering descriptor"
             },
