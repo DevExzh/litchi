@@ -1023,6 +1023,10 @@ pub enum ListTableDefect {
     /// 0x0FFF ([MS-DOC] 2.9.147 `LSTF.rgistdPara`). The level reads as linked
     /// to no style; LibreOffice ignores the link too.
     LinkedStyle,
+    /// A one-based `LVLF.rgbxchNums` position falls beyond the level's
+    /// `LVL.xst` ([MS-DOC] 2.9.149–150). The label ignores that position
+    /// and uses the remaining positions and text.
+    PlaceholderPosition,
 }
 
 impl ListTableDefect {
@@ -1036,6 +1040,7 @@ impl ListTableDefect {
             },
             Self::StartValue => "kept the list level whose start value is out of range",
             Self::LinkedStyle => "read the undefined linked style index as no linked style",
+            Self::PlaceholderPosition => "ignored a placeholder position beyond the list level text",
         }
     }
 }
@@ -1561,6 +1566,7 @@ mod tests {
             Defect::from(ListTableDefect::PlaceholderLevel),
             Defect::from(ListTableDefect::StartValue),
             Defect::from(ListTableDefect::LinkedStyle),
+            Defect::from(ListTableDefect::PlaceholderPosition),
             Defect::from(litchi_cfb::Defect::Allocation(
                 litchi_cfb::AllocationDefect::ChainLongerThanSize,
             )),

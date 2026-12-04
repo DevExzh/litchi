@@ -229,22 +229,27 @@ fn with_first_placeholder(pkg: Package) -> Package {
 }
 
 #[test]
-fn placeholder_past_empty_text_discards_list_tables_for_body_and_cells() {
-    use litchi_doc::{AuxiliaryTableDefect, Defect};
+fn placeholder_past_empty_text_keeps_list_tables_for_body_and_cells() {
+    use litchi_doc::{Defect, ListTableDefect};
 
     for in_cell in [false, true] {
         let mut level = ListLevel::new(1, NumberFormat::Arabic);
         level.number_text.clear();
         let pkg = with_first_placeholder(one_list_item(in_cell, list(1), level));
         let doc = pkg.document();
-        assert!(doc.list_tables().is_none());
+        assert!(doc.list_tables().is_some());
         assert!(
             doc.tolerance_report()
                 .defects()
                 .iter()
-                .any(|d| d.defect == Defect::AuxiliaryTable(AuxiliaryTableDefect::ListTables))
+                .any(|d| d.defect == Defect::ListTable(ListTableDefect::PlaceholderPosition))
         );
-        assert_refused(&pkg, ListLabelError::NoListTables);
+        assert_eq!(projected_label(&pkg).unwrap().text(), "");
+        let md = litchi_ops::open_bytes(pkg.to_bytes().unwrap())
+            .unwrap()
+            .to_markdown()
+            .unwrap();
+        assert_eq!(md.lines().next(), Some(if in_cell { "| Item |" } else { "Item" }));
     }
 }
 
