@@ -63,6 +63,7 @@ use litchi_core::{ReadAt, SourceVersion};
 use litchi_ole_common::source_backed_overlay::SourceBackedOverlayPublisher;
 
 mod body;
+mod dual;
 mod family;
 mod readback;
 #[cfg(test)]
@@ -1924,6 +1925,10 @@ impl Transaction {
         &self.resolved.text
     }
 
+    pub(crate) fn has_positioned_annotations(&self) -> bool {
+        !self.resolved.pins.is_empty()
+    }
+
     /// Stages a replacement after proving that the dependent text ranges stay
     /// valid. Failed validation leaves the staged candidate untouched.
     ///
@@ -2111,6 +2116,7 @@ impl RootShapeTextChange {
 /// One append-only publication containing replacements for several persisted
 /// slide records.
 pub(crate) struct RootBatchPublication {
+    pub(crate) report: crate::leniency::ToleranceReport,
     source: Arc<[u8]>,
     output: Arc<[u8]>,
     changes: Vec<RootShapeTextChange>,
@@ -2348,7 +2354,7 @@ fn presentation(bytes: &[u8]) -> PackageResult<Presentation> {
     package.presentation()
 }
 
-fn presentation_with_options(
+pub(crate) fn presentation_with_options(
     bytes: &[u8],
     options: crate::package::OpenOptions<'_>,
 ) -> PackageResult<Presentation> {
@@ -2618,7 +2624,7 @@ struct BatchTextTarget {
     native_shape_id: u32,
     slide_record: Arc<[u8]>,
     /// Whether the shape may gain a new `ClientTextbox`: a text box or an
-    /// `AutoShape`, but not a line, connector, picture, table or group.
+    /// `AutoShape` or a text placeholder.
     admits_new_textbox: bool,
 }
 
@@ -2679,11 +2685,21 @@ pub(crate) fn replace_shape_texts_batch(
         Some(presentation) => presentation.clone(),
         None => presentation_shared(source.clone())?,
     };
-    let mut editor = crate::embedded::object::Editor::open_records_arc_with_limit(
-        source.clone(),
-        max_output_bytes,
-        presentation.source_limits(),
-    )?;
+    let open = |bytes| {
+        crate::embedded::object::Editor::open_records_arc_with_limit(
+            bytes,
+            max_output_bytes,
+            presentation.source_limits(),
+        )
+    };
+    let mut editor_source = source.clone();
+    let mut editor = match open(editor_source.clone()) {
+        Err(PackageError::DualFormat) => {
+            editor_source = dual::modern_storage(&source, max_output_bytes)?.into();
+            open(editor_source.clone())?
+        },
+        result => result?,
+    };
     let document_persist_id = presentation.slide_directory().document_persist_id();
     let slides = presentation.slides()?;
     let mut targets = Vec::with_capacity(replacements.len());
@@ -2741,7 +2757,10 @@ pub(crate) fn replace_shape_texts_batch(
             slide_persist_id,
             native_shape_id,
             slide_record,
-            admits_new_textbox: matches!(shape, ShapeEnum::TextBox(_) | ShapeEnum::AutoShape(_)),
+            admits_new_textbox: matches!(
+                shape,
+                ShapeEnum::TextBox(_) | ShapeEnum::AutoShape(_) | ShapeEnum::Placeholder(_)
+            ) || matches!(shape, ShapeEnum::Line(line) if line.shape_type() == crate::shapes::ShapeType::Line),
         });
         requested_shapes
             .entry(slide_persist_id)
@@ -2754,6 +2773,7 @@ pub(crate) fn replace_shape_texts_batch(
     let mut indexed_shapes = BTreeMap::new();
     let mut index_failures = BTreeSet::new();
     let mut prepared = Vec::with_capacity(targets.len());
+    let mut report = crate::leniency::ToleranceReport::default();
     let mut encoded_bytes = 0usize;
     let mut inspected_shapes = BTreeMap::<(u32, u32), (TextAtom, Option<usize>, BodyChange)>::new();
     let mut live_document: Option<Vec<u8>> = None;
@@ -2888,7 +2908,7 @@ pub(crate) fn replace_shape_texts_batch(
             )
             .into());
         }
-        check_replacement(
+        let mut repairs = check_replacement(
             resolved.kind,
             &resolved.payload,
             after_kind,
@@ -2897,6 +2917,14 @@ pub(crate) fn replace_shape_texts_batch(
             &resolved.pins,
         )?;
         if target.replacement != resolved.text {
+            repairs.locate_from(
+                0,
+                crate::leniency::DefectLocation {
+                    persist_id: Some(resolved.slide_persist_id),
+                    shape_id: Some(resolved.native_shape_id),
+                },
+            );
+            report.append(&repairs);
             prepared.push(PreparedBatchText {
                 resolved,
                 replacement: target.replacement,
@@ -2997,7 +3025,10 @@ pub(crate) fn replace_shape_texts_batch(
     }
 
     let candidate = editor.finish()?;
-    crate::font::validate_unrelated_streams(&source, &candidate)?;
+    crate::font::validate_unrelated_streams(&editor_source, &candidate)?;
+    if !Arc::ptr_eq(&editor_source, &source) {
+        report.record(crate::leniency::Defect::RemovedPowerPoint95Copy, 0);
+    }
     let output: Arc<[u8]> = Arc::from(candidate.into_boxed_slice());
 
     // One complete reopen validates the publication and supplies all semantic
@@ -3034,6 +3065,7 @@ pub(crate) fn replace_shape_texts_batch(
         .collect();
 
     Ok(Some(RootBatchPublication {
+        report,
         source,
         output,
         changes,
@@ -3257,6 +3289,7 @@ fn encode_replacement_owned(value: &str) -> Result<(Vec<u8>, Option<Vec<u8>>)> {
 
 /// One published speaker-notes text replacement.
 pub(crate) struct RootNotesPublication {
+    pub(crate) report: crate::ToleranceReport,
     source: Arc<[u8]>,
     output: Arc<[u8]>,
     notes_persist_id: u32,
@@ -3349,7 +3382,7 @@ pub(crate) fn replace_notes_text(
     let encoded_len = encoded_replacement_len(replacement, after_kind)?;
     require_batch_text_budget(replacement.len(), encoded_len, max_output_bytes)?;
     let encoded = encode_replacement(replacement, after_kind)?;
-    check_replacement(
+    let mut report = check_replacement(
         atom.kind,
         &atom.payload,
         after_kind,
@@ -3357,6 +3390,13 @@ pub(crate) fn replace_notes_text(
         atom.resize_blocker.as_ref(),
         &atom.pins,
     )?;
+    report.locate_from(
+        0,
+        crate::leniency::DefectLocation {
+            persist_id: Some(notes_persist_id),
+            shape_id: Some(shape_id),
+        },
+    );
     let staged = rewrite_slide_grouped(
         &original,
         &[ShapeTextRewrite {
@@ -3387,6 +3427,7 @@ pub(crate) fn replace_notes_text(
         .into());
     }
     Ok(Some(RootNotesPublication {
+        report,
         source,
         output,
         notes_persist_id,
@@ -3400,6 +3441,7 @@ pub(crate) fn rewrite_shape_text_by_id(
     slide: &[u8],
     shape_id: u32,
     replacement: &str,
+    report: &mut crate::ToleranceReport,
 ) -> Result<Option<Vec<u8>>> {
     let atom = match inspect_slide(slide, shape_id) {
         Ok(atom) => atom,
@@ -3413,7 +3455,7 @@ pub(crate) fn rewrite_shape_text_by_id(
     }
     let after_kind = replacement_kind(replacement, atom.kind);
     let encoded = encode_replacement(replacement, after_kind)?;
-    check_replacement(
+    *report = check_replacement(
         atom.kind,
         &atom.payload,
         after_kind,
@@ -4077,8 +4119,8 @@ fn inspect_text_records<'a>(
         });
     }
     let mut text_atom = atom.ok_or(Error::Refused(Refusal::NoTextAtom))?;
-    text_units(text_atom.kind, text_atom.payload.len())?;
-    text_atom.pins = body::positioned_ranges(positioned)?;
+    let units = text_units(text_atom.kind, text_atom.payload.len())?;
+    text_atom.pins = body::positioned_ranges(positioned, units.saturating_add(1))?;
     text_atom.resize_blocker = resize_blocker(
         &child_types,
         annotations,
@@ -4099,7 +4141,7 @@ fn check_replacement(
     encoded: &[u8],
     resize_blocker: Option<&Refusal>,
     pins: &[body::PositionedRange],
-) -> Result<()> {
+) -> Result<crate::leniency::ToleranceReport> {
     let resized = text_units(kind, payload.len())? != text_units(after_kind, encoded.len())?;
     if resized && let Some(refusal) = resize_blocker {
         return Err(Error::Refused(refusal.clone()));
@@ -4108,13 +4150,16 @@ fn check_replacement(
         &body::TextChange::units(kind, payload),
         &body::TextChange::units(after_kind, encoded),
     );
+    let mut report = crate::leniency::ToleranceReport::default();
     for pin in pins {
         // A same-length replacement moves no range; only fields are checked.
-        if resized || matches!(pin, body::PositionedRange::Field { .. }) {
-            pin.check(&change)?;
+        if (resized || matches!(pin, body::PositionedRange::Field { .. }))
+            && let Some((defect, record)) = pin.check(&change)?
+        {
+            report.record(defect, u32::from(record));
         }
     }
-    Ok(())
+    Ok(report)
 }
 
 /// The encoding a replacement is written in: the source atom's, or
@@ -4413,7 +4458,25 @@ fn add_textbox(record: &[u8], replacement: &ShapeTextRewrite<'_>) -> Result<Vec<
     };
     let position = after_anchor.map_or_else(after_options, |index| index + 1);
     text_units(replacement.after_kind, replacement.after.len())?;
-    let textbox_data = body::new_textbox_records(replacement.after_kind, replacement.after)?;
+    let mut text_type = crate::TextType::Other.value();
+    for child in records
+        .iter()
+        .filter(|child| record_type(child).ok() == Some(OFFICEART_CLIENT_DATA))
+    {
+        let client = crate::PlaceholderProjection::parse_officeart_client_data(
+            child,
+            crate::PlaceholderContext::PresentationSlide,
+            Default::default(),
+        )?;
+        if let Some(placeholder) = client.placeholder {
+            text_type = crate::writer::PlaceholderRole {
+                kind: placeholder.kind,
+            }
+            .text_type();
+        }
+    }
+    let textbox_data =
+        body::new_textbox_records(text_type, replacement.after_kind, replacement.after)?;
     let length = u32::try_from(textbox_data.len())
         .map_err(|_err| PackageError::ResourceLimit("PPT text-edit record exceeds u32".into()))?;
     let mut data = Vec::with_capacity(record.len().saturating_add(textbox_data.len() + 8));
@@ -4716,7 +4779,8 @@ fn rewrite_text_records<'a>(
         &body::TextChange::units(after_kind, after),
     );
     let mut annotations = body::Annotations::default();
-    for child_result in records {
+    let mut records = records.peekable();
+    while let Some(child_result) = records.next() {
         let child = child_result?;
         let record_type = record_type(child)?;
         let is_target = match kind {
@@ -4738,6 +4802,13 @@ fn rewrite_text_records<'a>(
             };
             data.extend_from_slice(&rewritten);
         } else if count > 0 && old_text_units != new_text_units {
+            if record_type == RecordType::InteractiveInfo as u16
+                && let Some(Ok(anchor)) = records.peek()
+                && change.deletes_interaction(child, anchor)?
+            {
+                records.next();
+                continue;
+            }
             data.extend_from_slice(&annotations.resize(child, &change)?);
         } else {
             data.extend_from_slice(child);
@@ -7245,25 +7316,32 @@ mod tests {
             resize(field_record(crate::RecordType::FooterMCAtom, 2), &insertion).unwrap(),
             field_record(crate::RecordType::FooterMCAtom, 4)
         );
-        // Ranges and fields partly or entirely inside the replaced span are
-        // refused, never dropped.
-        for (record, name) in [
-            (interactive_record(1, 2), "TextInteractiveInfoAtom"),
-            (interactive_record(0, 1), "TextInteractiveInfoAtom"),
-            (bookmark_record(1, 3), "TextBookmarkAtom"),
-            (
+        assert_eq!(
+            resize(interactive_record(1, 2), &whole).unwrap(),
+            interactive_record(1, 2)
+        );
+        assert_eq!(
+            resize(bookmark_record(1, 3), &whole).unwrap(),
+            bookmark_record(1, 12)
+        );
+        let shorter = change("abcdefghij", "small");
+        assert_eq!(
+            resize(interactive_record(1, 8), &shorter).unwrap(),
+            interactive_record(1, 5)
+        );
+        assert_eq!(
+            resize(bookmark_record(2, 9), &shorter).unwrap(),
+            bookmark_record(2, 5)
+        );
+        assert!(matches!(
+            resize(
                 field_record(crate::RecordType::SlideNumberMCAtom, 0),
-                "SlideNumberMCAtom",
+                &whole
             ),
-        ] {
-            assert!(
-                matches!(
-                    resize(record, &whole),
-                    Err(Error::Refused(Refusal::TextRangeDependency { record })) if record == name
-                ),
-                "{name}"
-            );
-        }
+            Err(Error::Refused(Refusal::TextRangeDependency {
+                record: "SlideNumberMCAtom"
+            }))
+        ));
         // An emptied range is refused too.
         assert!(matches!(
             resize(interactive_record(0, 3), &change("a\rb", "")),
@@ -7289,9 +7367,42 @@ mod tests {
     }
 
     #[test]
-    fn replacement_check_refuses_ranges_the_change_would_cut() {
+    fn master_and_special_info_runs_stop_at_the_new_text_end() {
+        let shrink = change("abcdef", "x");
+        let resize = |record: Vec<u8>, change: &super::body::TextChange| {
+            super::body::Annotations::default()
+                .resize(&record, change)
+                .unwrap()
+        };
+        assert_eq!(
+            resize(master_record(&[(20, 2)]), &shrink),
+            master_record(&[(2, 2)])
+        );
+        assert_eq!(
+            resize(special_info_record(20), &shrink),
+            special_info_record(2)
+        );
+        let append = change("abc", "abcde");
+        assert_eq!(
+            resize(master_record(&[(3, 1)]), &append),
+            master_record(&[(5, 1)])
+        );
+        assert_eq!(
+            resize(special_info_record(3), &append),
+            special_info_record(5)
+        );
+        let empty = change("abc", "");
+        assert_eq!(
+            super::drawing_payload(&resize(special_info_record(3), &empty)).unwrap(),
+            &[]
+        );
+    }
+
+    #[test]
+    fn replacement_check_records_clipped_ranges_and_keeps_field_positions() {
         use super::body::PositionedRange;
         let link = PositionedRange::Span {
+            paired: false,
             begin: 0,
             end: 2,
             record: "TextInteractiveInfoAtom",
@@ -7314,13 +7425,11 @@ mod tests {
         check("abc", "xbc", &[link]).unwrap();
         assert!(check("a*c", "axc", &[field]).is_err());
         check("a*c", "a*x", &[field]).unwrap();
-        // A changed length cuts the link over "ab" of "abc" -> "aXYZ".
-        assert!(matches!(
-            check("abc", "aXYZ", &[link]),
-            Err(Error::Refused(Refusal::TextRangeDependency {
-                record: "TextInteractiveInfoAtom"
-            }))
-        ));
+        let repairs = check("abc", "aXYZ", &[link]).unwrap();
+        assert_eq!(
+            repairs.defects()[0].defect,
+            crate::leniency::Defect::EditedTextRange
+        );
         check("abc", "abcdef", &[link, field]).unwrap();
     }
 

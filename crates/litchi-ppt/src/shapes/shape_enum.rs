@@ -209,7 +209,8 @@ where
                 }
                 Ok(text_parts.join("\n"))
             },
-            ShapeEnum::Picture(_) | ShapeEnum::Line(_) => Ok(String::new()),
+            ShapeEnum::Line(line) => Ok(line.text().unwrap_or_default().to_owned()),
+            ShapeEnum::Picture(_) => Ok(String::new()),
         }
     }
 
@@ -413,6 +414,7 @@ pub struct TableShape {
     cell_ids: Vec<Vec<Option<u32>>>,
     /// The top of each row and the left of each column, in master units,
     /// when read from a drawing.
+    merged_cells: std::collections::BTreeMap<(usize, usize), (usize, usize)>,
     row_tops: Vec<i32>,
     column_lefts: Vec<i32>,
     /// Left coordinate
@@ -439,6 +441,7 @@ impl TableShape {
             columns,
             cells,
             cell_ids: Vec::new(),
+            merged_cells: Default::default(),
             row_tops: Vec::new(),
             column_lefts: Vec::new(),
             left: 0,
@@ -480,6 +483,31 @@ impl TableShape {
     #[must_use]
     pub fn cell_shape_id(&self, row: usize, col: usize) -> Option<u32> {
         self.cell_ids.get(row)?.get(col).copied().flatten()
+    }
+
+    /// The number of grid columns and rows covered by an anchor cell.
+    /// A continuation has no cell shape of its own.
+    #[must_use]
+    pub fn cell_span(&self, row: usize, column: usize) -> Option<(usize, usize)> {
+        self.cell_shape_id(row, column)?;
+        Some(
+            self.merged_cells
+                .get(&(row, column))
+                .copied()
+                .unwrap_or((1, 1)),
+        )
+    }
+
+    pub(crate) fn set_cell_span(
+        &mut self,
+        row: usize,
+        column: usize,
+        colspan: usize,
+        rowspan: usize,
+    ) {
+        if colspan > 1 || rowspan > 1 {
+            self.merged_cells.insert((row, column), (colspan, rowspan));
+        }
     }
 
     /// The height of each row in master units (1/576 inch): the distance to
@@ -788,6 +816,7 @@ impl<'a> GroupShape<'a> {
 /// Represents a line or connector between two points.
 #[derive(Debug, Clone)]
 pub struct LineShape {
+    text: Option<String>,
     kind: LineKind,
     /// Shape ID
     id: u32,
@@ -820,6 +849,7 @@ impl LineShape {
     pub fn new(id: u32, x1: i32, y1: i32, x2: i32, y2: i32) -> Self {
         Self {
             kind: LineKind::Line,
+            text: None,
             id,
             x1,
             y1,
@@ -840,6 +870,16 @@ impl LineShape {
             kind: LineKind::Connector,
             ..Self::new(id, x1, y1, x2, y2)
         }
+    }
+
+    /// Text of this line's OfficeArt client textbox, when present.
+    #[must_use]
+    pub fn text(&self) -> Option<&str> {
+        self.text.as_deref()
+    }
+
+    pub(crate) fn set_decoded_text(&mut self, text: Option<String>) {
+        self.text = text;
     }
 
     /// Return whether this shape is a plain line or a connector.

@@ -183,10 +183,14 @@ fn write_package(editor: &mut Editor, appended: Vec<u8>) -> Result<Vec<u8>> {
         }
     }
     replay_directory_metadata(&mut writer, &editor.directory)?;
-    let mut output = BoundedCursor::new(editor.max_output_bytes);
+    write_bounded(writer, editor.max_output_bytes)
+}
+
+pub(crate) fn write_bounded(mut writer: OleWriter, maximum: usize) -> Result<Vec<u8>> {
+    let mut output = BoundedCursor::new(maximum);
     if let Err(error) = writer.write_to(&mut output) {
         if output.limit_exceeded() {
-            return Err(output_limit_error(editor.max_output_bytes, "OLE package"));
+            return Err(output_limit_error(maximum, "OLE package"));
         }
         return Err(error.into());
     }

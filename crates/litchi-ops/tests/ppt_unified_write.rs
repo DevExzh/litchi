@@ -696,30 +696,24 @@ fn dual_format_deck() -> Vec<u8> {
 }
 
 #[test]
-fn a_dual_format_presentation_refuses_metadata_and_text_sets() {
+fn a_dual_format_presentation_promotes_shape_text_on_both_owners() {
     let source = dual_format_deck();
     each_owner(&source, |file| {
         assert_eq!(text(&file, FIRST), "Title");
-        for (path, props) in [
-            (
+        let error = file
+            .set(
                 "/metadata",
                 props! { litchi_ops::Key::wire("title") => "LitchiMarker" },
-            ),
-            (
+            )
+            .unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedCapability);
+        let edited = file
+            .set(
                 FIRST,
                 props! { litchi_ops::Key::wire("text") => "LitchiMarker" },
-            ),
-        ] {
-            let error = file.set(path, props).unwrap_err();
-            assert_eq!(error.code(), Code::UnsupportedCapability, "{path}: {error}");
-            let mut chain = error.to_string();
-            let mut cause = std::error::Error::source(&error);
-            while let Some(current) = cause {
-                chain.push_str(&current.to_string());
-                cause = current.source();
-            }
-            assert!(chain.contains("dual-format"), "{path}: {chain}");
-        }
+            )
+            .unwrap();
+        assert_eq!(text(&edited, FIRST), "LitchiMarker");
         assert_eq!(file.to_bytes().unwrap(), source);
     });
 }

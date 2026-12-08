@@ -11,6 +11,7 @@ mod model;
 mod validation;
 
 pub(crate) mod editor;
+pub(crate) use editor::write_bounded;
 
 pub use edit::Edit;
 pub(crate) use editor::Editor;

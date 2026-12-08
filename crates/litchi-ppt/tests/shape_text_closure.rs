@@ -340,6 +340,6 @@ fn corpus_length_change_coverage_is_pinned() {
     }
     assert_eq!(
         (changed, closure, ranges, no_text_atom, no_textbox),
-        (173, 0, 20, 0, 21)
+        (178, 0, 16, 0, 20)
     );
 }

@@ -894,6 +894,17 @@ impl PowerPoint40Defect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Defect {
+    /// A shape text replacement adjusted an annotation to the remaining UTF-16
+    /// range (MS-PPT 2.9.53, 2.9.54, 2.9.59 or 2.9.79). The context is its
+    /// record type and the location identifies its slide and shape.
+    EditedTextRange,
+    /// A text action and its matching range were removed when neither endpoint
+    /// enclosed any surviving character (MS-PPT 2.9.56–2.9.59). The location
+    /// identifies the shape, and the context is the range atom type.
+    RemovedEmptyTextInteraction,
+    /// A changed dual-format file published the PowerPoint 97 presentation
+    /// as a standalone file and discarded its PowerPoint 95 representation.
+    RemovedPowerPoint95Copy,
     /// A text-property defect repaired the way `PowerPoint` repairs it.
     TextProp(TextPropDefect),
     /// An `OfficeArt` shape defect repaired the way `PowerPoint` repairs it.
@@ -935,6 +946,13 @@ impl Defect {
     #[must_use]
     pub const fn repair(self) -> &'static str {
         match self {
+            Self::RemovedEmptyTextInteraction => {
+                "removed a text interaction whose range became empty"
+            },
+            Self::EditedTextRange => "adjusted text annotation coverage to the edited text",
+            Self::RemovedPowerPoint95Copy => {
+                "published the edited PowerPoint 97 storage and removed the PowerPoint 95 copy"
+            },
             Self::TextProp(defect) => defect.repair(),
             Self::Shape(defect) => defect.repair(),
             Self::SlideList(defect) => defect.repair(),
