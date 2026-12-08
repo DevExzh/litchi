@@ -80,7 +80,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::hash::Hash;
-use std::io::{self, Cursor, ErrorKind, Seek, SeekFrom, Write};
+use std::io::{self, Cursor, ErrorKind, IoSlice, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -2169,87 +2169,49 @@ impl OleWriter {
 
         let header = header_builder.generate()?;
 
-        // === Write the file ===
-
-        // All sector offsets are absolute from the CFB header, so normalize a
-        // caller-provided seekable sink before emitting any bytes.
-        writer.seek(SeekFrom::Start(0))?;
-        writer.write_all(&header)?;
-
-        // FAT sectors are allocated last. Writing their final sector first
-        // gives a cursor-backed buffer its complete size in one allocation.
-        for (sector_id, sector) in fat_sector_ids.iter().zip(&fat_sectors_data).rev() {
-            writer.seek(SeekFrom::Start(sector_offset(
-                *sector_id,
-                self.sector_size,
-            )?))?;
-            writer.write_all(sector)?;
-        }
-
-        // Clear the reserved hole even when the caller reuses a nonzero sink.
-        if let Some(lock) = fat.range_lock_sector()
-            && lock < fat.total_sectors()
-        {
-            writer.seek(SeekFrom::Start(sector_offset(lock, self.sector_size)?))?;
-            writer.write_all(&[0; SECTOR_SIZE_V4])?;
-        }
-
-        // Write large stream data sectors
+        // Buffer the slice descriptors in physical allocation order. A
+        // Cursor<Vec<u8>> can then reserve the entire output at its first
+        // vectored write, while a file can consume the same slices directly.
+        let mut output = SectorSlices::new(&header, fat.range_lock_sector());
         for plan in &large_streams {
-            if plan.start_sector == ENDOFCHAIN {
-                continue;
-            }
-            let data = &self.streams[plan.index].1;
-
-            write_chain_aligned(writer, data, plan.start_sector, fat.fat(), self.sector_size)?;
-        }
-
-        // Write ministream data (if any)
-        if !minifat.is_empty() && ministream_start != ENDOFCHAIN {
-            let ministream_data = minifat.ministream_data();
-            write_chain_aligned(
-                writer,
-                ministream_data,
-                ministream_start,
+            visit_chain_runs(
+                &self.streams[plan.index].1,
+                plan.start_sector,
                 fat.fat(),
                 self.sector_size,
+                |sector, bytes| output.push(sector, bytes),
             )?;
         }
-
-        // Write directory stream
-        write_chain_aligned(
-            writer,
+        visit_chain_runs(
+            minifat.ministream_data(),
+            ministream_start,
+            fat.fat(),
+            self.sector_size,
+            |sector, bytes| output.push(sector, bytes),
+        )?;
+        visit_chain_runs(
             &dir_stream,
             dir_start_sector,
             fat.fat(),
             self.sector_size,
+            |sector, bytes| output.push(sector, bytes),
         )?;
-
-        // Write MiniFAT sectors (if any)
-        if minifat_start_sector != ENDOFCHAIN {
-            let minifat_ids =
-                fat.allocation_sector_ids(minifat_start_sector, num_minifat_sectors)?;
-            for (current_sector, minifat_sector_data) in
-                minifat_ids.into_iter().zip(minifat_sectors.iter())
-            {
-                let position = sector_offset(current_sector, self.sector_size)?;
-                writer.seek(SeekFrom::Start(position))?;
-                writer.write_all(minifat_sector_data)?;
+        if num_minifat_sectors > 0 {
+            let ids = fat.allocation_sector_ids(minifat_start_sector, num_minifat_sectors)?;
+            for (sector, bytes) in ids.into_iter().zip(&minifat_sectors) {
+                output.push(sector, bytes)?;
             }
         }
-
-        // Write DIFAT sectors (if any)
-        if !difat_sectors.is_empty() {
-            let difat_ids = fat.allocation_sector_ids(difat_start_sector, num_difat_sectors)?;
-            for (current_sector, difat_sector_data) in
-                difat_ids.into_iter().zip(difat_sectors.iter())
-            {
-                let position = sector_offset(current_sector, self.sector_size)?;
-                writer.seek(SeekFrom::Start(position))?;
-                writer.write_all(difat_sector_data)?;
+        if num_difat_sectors > 0 {
+            let ids = fat.allocation_sector_ids(difat_start_sector, num_difat_sectors)?;
+            for (sector, bytes) in ids.into_iter().zip(&difat_sectors) {
+                output.push(sector, bytes)?;
             }
         }
-
+        for (sector, bytes) in fat_sector_ids.into_iter().zip(&fat_sectors_data) {
+            output.push(sector, bytes)?;
+        }
+        output.write_to(writer, fat.total_sectors())?;
         writer.flush()?;
 
         self.last_sector_layout =
@@ -2770,18 +2732,6 @@ fn allocation_table_sector_counts(used: u32, sector_size: usize) -> Result<(u32,
     ))
 }
 
-fn sector_offset(sector: u32, sector_size: usize) -> Result<u64, OleError> {
-    let sector_size_u64 = checked_sector_size(sector_size)?;
-    if sector >= MAXREGSECT {
-        return Err(OleError::InvalidData(
-            "CFB sector index exceeds MAXREGSECT".to_string(),
-        ));
-    }
-    (u64::from(sector) + 1)
-        .checked_mul(sector_size_u64)
-        .ok_or_else(|| OleError::InvalidData("CFB sector offset overflows u64".to_string()))
-}
-
 fn checked_sector_size(sector_size: usize) -> Result<u64, OleError> {
     if !matches!(sector_size, 512 | 4096) {
         return Err(OleError::InvalidData(format!(
@@ -2792,17 +2742,94 @@ fn checked_sector_size(sector_size: usize) -> Result<u64, OleError> {
         .map_err(|_err| OleError::InvalidData("CFB sector size does not fit u64".to_string()))
 }
 
-/// Write a payload through the exact FAT chain assigned by the allocator.
+/// The complete from-scratch layout, borrowing each contiguous payload.
+struct SectorSlices<'a> {
+    slices: Vec<IoSlice<'a>>,
+    sector_size: usize,
+    next: u32,
+    range_lock: Option<u32>,
+}
+
+impl<'a> SectorSlices<'a> {
+    fn new(header: &'a [u8], range_lock: Option<u32>) -> Self {
+        Self {
+            slices: vec![IoSlice::new(header)],
+            sector_size: header.len(),
+            next: 0,
+            range_lock,
+        }
+    }
+
+    fn push(&mut self, sector: u32, bytes: &'a [u8]) -> Result<(), OleError> {
+        const ZEROES: [u8; SECTOR_SIZE_V4] = [0; SECTOR_SIZE_V4];
+        // One native iovec length is a 32-bit field on Windows.
+        let chunks = bytes.chunks(1 << 30);
+        self.slices
+            .try_reserve(chunks.len() + 2)
+            .map_err(|error| OleError::allocation("CFB output slices", error))?;
+        if self.range_lock == Some(self.next) {
+            self.slices.push(IoSlice::new(&ZEROES));
+            self.next += 1;
+        }
+        if sector != self.next {
+            return Err(OleError::InvalidData(
+                "noncontiguous CFB output layout".into(),
+            ));
+        }
+        self.slices.extend(chunks.map(IoSlice::new));
+        let remainder = bytes.len() % self.sector_size;
+        if remainder != 0 {
+            self.slices
+                .push(IoSlice::new(&ZEROES[..self.sector_size - remainder]));
+        }
+        let sectors = sector_count(bytes.len(), self.sector_size, "output slice")?;
+        self.next = self
+            .next
+            .checked_add(sectors)
+            .ok_or_else(|| OleError::InvalidData("CFB output sector overflow".into()))?;
+        Ok(())
+    }
+
+    fn write_to(mut self, writer: &mut (impl Write + Seek), total: u32) -> Result<(), OleError> {
+        if self.next != total {
+            return Err(OleError::InvalidData("incomplete CFB output layout".into()));
+        }
+        writer.seek(SeekFrom::Start(0))?;
+        let mut available = (u64::from(total) + 1) * self.sector_size as u64;
+        let mut remaining = self.slices.as_mut_slice();
+        while !remaining.is_empty() {
+            match writer.write_vectored(remaining) {
+                Ok(0) => {
+                    return Err(io::Error::new(ErrorKind::WriteZero, "writing CFB sectors").into());
+                },
+                Ok(written) => {
+                    available = available.checked_sub(written as u64).ok_or_else(|| {
+                        io::Error::new(
+                            ErrorKind::InvalidData,
+                            "sink reported more CFB bytes than supplied",
+                        )
+                    })?;
+                    IoSlice::advance_slices(&mut remaining, written);
+                },
+                Err(error) if error.kind() == ErrorKind::Interrupted => {},
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Visit the contiguous runs in the exact FAT chain assigned to a payload.
 ///
 /// Version 4 files reserve one physical sector for the range lock.  A chain
 /// that crosses that fixed hole is therefore not physically contiguous even
 /// though its logical allocation was requested as one stream.
-fn write_chain_aligned<W: Write + Seek>(
-    writer: &mut W,
-    data: &[u8],
+fn visit_chain_runs<'a>(
+    data: &'a [u8],
     start_sector: u32,
     fat: &[u32],
     sector_size: usize,
+    mut visit: impl FnMut(u32, &'a [u8]) -> Result<(), OleError>,
 ) -> Result<(), OleError> {
     if data.is_empty() {
         return Ok(());
@@ -2847,32 +2874,8 @@ fn write_chain_aligned<W: Write + Seek>(
         }
         // Keep ordinary payloads in one write. Only an actual physical hole
         // splits the contiguous run; FAT traversal does not fragment sink I/O.
-        writer.seek(SeekFrom::Start(sector_offset(run_start, sector_size)?))?;
-        write_sector_aligned(writer, &data[offset..run_end], sector_size)?;
+        visit(run_start, &data[offset..run_end])?;
         offset = run_end;
-    }
-    Ok(())
-}
-
-fn write_sector_aligned<W: Write>(
-    writer: &mut W,
-    data: &[u8],
-    sector_size: usize,
-) -> Result<(), OleError> {
-    if !matches!(sector_size, 512 | 4096) {
-        return Err(OleError::InvalidData(format!(
-            "CFB sector size must be 512 or 4096 bytes, got {sector_size}"
-        )));
-    }
-    writer.write_all(data)?;
-    let remainder = data.len() % sector_size;
-    if remainder != 0 {
-        const ZEROES: [u8; 4096] = [0; 4096];
-        let padding = sector_size - remainder;
-        let bytes = ZEROES.get(..padding).ok_or_else(|| {
-            OleError::InvalidData("CFB sector padding exceeds 4096 bytes".to_string())
-        })?;
-        writer.write_all(bytes)?;
     }
     Ok(())
 }
@@ -3077,57 +3080,37 @@ mod tests {
 
     #[test]
     fn chain_publication_coalesces_contiguous_sectors_and_splits_at_the_lock() {
-        #[derive(Default)]
-        struct Sink {
-            position: u64,
-            writes: Vec<(u64, Vec<u8>)>,
-            seeks: usize,
-        }
-        impl Write for Sink {
-            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-                self.writes.push((self.position, bytes.to_vec()));
-                self.position += bytes.len() as u64;
-                Ok(bytes.len())
-            }
-            fn flush(&mut self) -> io::Result<()> {
+        fn runs<'a>(
+            data: &'a [u8],
+            start: u32,
+            fat: &[u32],
+            sector_size: usize,
+        ) -> Vec<(u32, &'a [u8])> {
+            let mut runs = Vec::new();
+            visit_chain_runs(data, start, fat, sector_size, |sector, bytes| {
+                runs.push((sector, bytes));
                 Ok(())
-            }
-        }
-        impl Seek for Sink {
-            fn seek(&mut self, from: SeekFrom) -> io::Result<u64> {
-                let SeekFrom::Start(position) = from else {
-                    panic!("absolute seeks only")
-                };
-                self.position = position;
-                self.seeks += 1;
-                Ok(position)
-            }
+            })
+            .unwrap();
+            runs
         }
         for sector_size in [512, 4096] {
             let mut allocator = FatBuilder::new_with_size(sector_size).unwrap();
             let data = vec![0xA5; 64 * 1024];
             let start = allocator.allocate_chain(data.len()).unwrap();
-            let mut sink = Sink::default();
-            write_chain_aligned(&mut sink, &data, start, allocator.fat(), sector_size).unwrap();
-            assert_eq!(sink.seeks, 1);
-            assert_eq!(sink.writes, vec![(sector_size as u64, data)]);
+            assert_eq!(
+                runs(&data, start, allocator.fat(), sector_size),
+                [(start, data.as_slice())]
+            );
         }
         let lock = RANGE_LOCK_SECTOR_V4;
         let mut fat = vec![crate::consts::FREESECT; lock as usize + 2];
         fat[lock as usize - 1] = lock + 1;
         fat[lock as usize + 1] = ENDOFCHAIN;
         let data = vec![0x5A; 2 * 4096];
-        let mut sink = Sink::default();
-        write_chain_aligned(&mut sink, &data, lock - 1, &fat, 4096).unwrap();
-        assert_eq!(sink.seeks, 2);
-        assert_eq!(sink.writes.len(), 2);
         assert_eq!(
-            sink.writes[0],
-            (u64::from(lock) * 4096, data[..4096].to_vec())
-        );
-        assert_eq!(
-            sink.writes[1],
-            (u64::from(lock + 2) * 4096, data[4096..].to_vec())
+            runs(&data, lock - 1, &fat, 4096),
+            [(lock - 1, &data[..4096]), (lock + 1, &data[4096..])]
         );
     }
 
