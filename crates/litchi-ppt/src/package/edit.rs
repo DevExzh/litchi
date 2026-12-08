@@ -1073,9 +1073,10 @@ impl Package {
         let expected = self.source_version().map_err(Error::Package)?;
         let bytes = self.to_encrypted_bytes().map_err(Error::Package)?;
         ensure_source_version(self, expected)?;
+        let mut repairs = crate::ToleranceReport::default();
         let replay = (|| {
             let source = slide_order::Snapshot::from_bytes_with_options(bytes, open_options(self))?;
-            let target = source.apply_durable(patch)?;
+            let target = source.apply_durable_reporting(patch, &mut repairs)?;
             Ok::<_, slide_order::Error>((source, target))
         })();
         ensure_source_version(self, expected)?;
@@ -1083,7 +1084,9 @@ impl Package {
         let operation_count = patch.operations().len();
         let changed = source.bytes() != target.bytes();
         let package = if changed {
-            package_from_bytes(self, target.bytes())?
+            let mut package = package_from_bytes(self, target.bytes())?;
+            package.append_edit_report(&repairs)?;
+            package
         } else {
             self.clone()
         };

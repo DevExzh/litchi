@@ -1270,9 +1270,18 @@ impl Snapshot {
     ///
     /// Returns an error for an unsupported vocabulary, malformed selector,
     /// failed exact-artifact/order precondition, or refused move.
+    #[cfg(test)]
     pub(crate) fn apply_durable<Mode>(
         &self,
         patch: &litchi_core::patch::Patch<Mode>,
+    ) -> Result<Self> {
+        self.apply_durable_reporting(patch, &mut crate::ToleranceReport::default())
+    }
+
+    pub(crate) fn apply_durable_reporting<Mode>(
+        &self,
+        patch: &litchi_core::patch::Patch<Mode>,
+        report: &mut crate::ToleranceReport,
     ) -> Result<Self> {
         if patch.format() != "litchi-ppt" {
             return Err(invalid_durable_patch("unsupported durable patch format"));
@@ -1287,10 +1296,10 @@ impl Snapshot {
             if is_formatting_operation(&operations[index].op) {
                 current = match operations[index].op.as_str() {
                     "presentation.shape-text.set" => {
-                        apply_durable_text(&current, &operations[index])?
+                        apply_durable_text(&current, &operations[index], report)?
                     },
                     "presentation.notes-text.set" => {
-                        apply_durable_notes_text(&current, &operations[index])?
+                        apply_durable_notes_text(&current, &operations[index], report)?
                     },
                     "presentation.shape-anchor.set" => {
                         apply_durable_anchor(&current, &operations[index])?
@@ -4902,6 +4911,7 @@ fn structural_preconditions(
 fn apply_durable_text(
     snapshot: &Snapshot,
     operation: &litchi_core::patch::PatchOperation,
+    report: &mut crate::ToleranceReport,
 ) -> Result<Snapshot> {
     if operation.preconditions.len() != 1 {
         return Err(invalid_durable_patch(
@@ -4959,12 +4969,14 @@ fn apply_durable_text(
         .start_edit(true)?
         .with_opened_projection(presentation);
     edit.set_shape_text(target, replacement)?;
+    report.append(&edit.edit_report);
     Ok(edit.commit()?.snapshot)
 }
 
 fn apply_durable_notes_text(
     snapshot: &Snapshot,
     operation: &litchi_core::patch::PatchOperation,
+    report: &mut crate::ToleranceReport,
 ) -> Result<Snapshot> {
     if operation.preconditions.len() != 1 {
         return Err(invalid_durable_patch(
@@ -4994,6 +5006,7 @@ fn apply_durable_notes_text(
     }
     let mut transaction = snapshot.edit()?;
     transaction.set_notes_text(slide, replacement)?;
+    report.append(&transaction.edit_report);
     Ok(transaction.commit()?.snapshot)
 }
 

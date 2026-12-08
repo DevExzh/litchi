@@ -443,6 +443,12 @@ fn dual_format_deck() -> Vec<u8> {
         dual.create_stream(&nested, &data).unwrap();
         dual.create_stream(&names, &data).unwrap();
     }
+    dual.create_stream(&["AppNote"], b"outside the two presentations")
+        .unwrap();
+    dual.create_stream(&["PP97_DUALSTORAGE", "CustomParts", "Item"], b"modern part")
+        .unwrap();
+    dual.create_storage(&["PP97_DUALSTORAGE", "EmptyPart"])
+        .unwrap();
     dual.create_stream(&["Header"], &[0; 57]).unwrap();
     let mut output = std::io::Cursor::new(Vec::new());
     dual.write_to(&mut output).unwrap();
@@ -494,7 +500,41 @@ fn a_shape_text_edit_promotes_the_modern_presentation() {
             .defect,
         litchi_ppt::leniency::Defect::RemovedPowerPoint95Copy
     );
+    let bounds = litchi_core::patch::PatchLimits::new(
+        litchi_core::patch::BlobLimits::new(0, 0, 0),
+        8192,
+        4,
+        8,
+        4096,
+        8192,
+    );
+    let replayed = package
+        .apply_durable(&commit.patch().to_durable(bounds).unwrap())
+        .unwrap();
+    assert_eq!(texts(replayed.package()), ["LitchiMarker"]);
+    assert!(
+        replayed
+            .package()
+            .presentation()
+            .unwrap()
+            .tolerance_report()
+            .defects()
+            .iter()
+            .any(|d| d.defect == litchi_ppt::Defect::RemovedPowerPoint95Copy)
+    );
     let bytes = commit.package().to_bytes().unwrap();
+    let mut ole =
+        litchi_cfb::OleFile::open(std::io::Cursor::new(&bytes), Default::default()).unwrap();
+    assert!(!ole.exists(&["PP97_DUALSTORAGE"]) && !ole.exists(&["Header"]));
+    assert!(ole.directory_exists(&["EmptyPart"]));
+    assert_eq!(
+        ole.open_stream(&["CustomParts", "Item"]).unwrap(),
+        b"modern part"
+    );
+    assert_eq!(
+        ole.open_stream(&["AppNote"]).unwrap(),
+        b"outside the two presentations"
+    );
     let reopened = Package::from_bytes(&bytes).unwrap();
     assert_eq!(texts(&reopened), ["LitchiMarker"]);
     assert_eq!(

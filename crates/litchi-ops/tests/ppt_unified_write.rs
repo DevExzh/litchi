@@ -714,6 +714,13 @@ fn a_dual_format_presentation_promotes_shape_text_on_both_owners() {
             )
             .unwrap();
         assert_eq!(text(&edited, FIRST), "LitchiMarker");
+        assert!(
+            edited
+                .tolerance_report()
+                .unwrap()
+                .repairs()
+                .contains(&litchi_ppt::leniency::Defect::RemovedPowerPoint95Copy.repair())
+        );
         assert_eq!(file.to_bytes().unwrap(), source);
     });
 }

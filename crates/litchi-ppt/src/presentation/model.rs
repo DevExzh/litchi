@@ -239,8 +239,8 @@ impl Presentation {
 }
 
 impl Presentation {
-    /// Every non-structural defect the reader repaired while opening this
-    /// presentation, in discovery order.
+    /// Repairs recorded while opening this presentation and while publishing
+    /// the text edit that produced it, in discovery order.
     ///
     /// This is the open-time aggregate: the record tree, `UserEdit`/persist
     /// chain, and slide directory are parsed at open, and the chain and
@@ -250,6 +250,10 @@ impl Presentation {
     /// file was opened ([`crate::Defect::Container`]) and before the
     /// property-set repairs made while the standard metadata streams were
     /// read ([`crate::Defect::PropertySet`]).
+    /// A newly edited package also records adjustments to text annotation
+    /// ranges and removal of a superseded `PowerPoint` 95 copy. These entries
+    /// describe the edit and are present on the returned package. A fresh
+    /// open reports the state of the saved bytes.
     /// Text-style and shape repairs ([`crate::TextPropDefect`],
     /// [`crate::ShapeDefect`]) fire while shapes are lazily parsed; they are
     /// reported per slide by
