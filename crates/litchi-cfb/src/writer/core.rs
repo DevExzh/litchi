@@ -2176,6 +2176,16 @@ impl OleWriter {
         writer.seek(SeekFrom::Start(0))?;
         writer.write_all(&header)?;
 
+        // FAT sectors are allocated last. Writing their final sector first
+        // gives a cursor-backed buffer its complete size in one allocation.
+        for (sector_id, sector) in fat_sector_ids.iter().zip(&fat_sectors_data).rev() {
+            writer.seek(SeekFrom::Start(sector_offset(
+                *sector_id,
+                self.sector_size,
+            )?))?;
+            writer.write_all(sector)?;
+        }
+
         // Clear the reserved hole even when the caller reuses a nonzero sink.
         if let Some(lock) = fat.range_lock_sector()
             && lock < fat.total_sectors()
@@ -2184,8 +2194,6 @@ impl OleWriter {
             writer.write_all(&[0; SECTOR_SIZE_V4])?;
         }
 
-        // Large streams were allocated before the ministream. Emit them first
-        // so a fresh seekable sink does not initialize a large-payload gap.
         // Write large stream data sectors
         for plan in &large_streams {
             if plan.start_sector == ENDOFCHAIN {
@@ -2228,15 +2236,6 @@ impl OleWriter {
                 writer.seek(SeekFrom::Start(position))?;
                 writer.write_all(minifat_sector_data)?;
             }
-        }
-
-        // Write FAT sectors
-        let fat_sector_ids = fat.allocation_sector_ids(fat_start_sector, num_fat_sectors)?;
-        for (sector_id, fat_sector_data) in fat_sector_ids.into_iter().zip(fat_sectors_data.iter())
-        {
-            let position = sector_offset(sector_id, self.sector_size)?;
-            writer.seek(SeekFrom::Start(position))?;
-            writer.write_all(fat_sector_data)?;
         }
 
         // Write DIFAT sectors (if any)

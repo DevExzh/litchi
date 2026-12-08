@@ -24,6 +24,21 @@ fn remove_test_directory(path: &Path) {
 }
 
 #[test]
+fn fresh_cursor_grows_to_the_planned_compound_file_size() {
+    let mut writer = OleWriter::new();
+    writer
+        .create_stream(&["Contents"], &vec![0x51; 4 << 20])
+        .unwrap();
+    writer.create_stream(&["Small"], b"marker").unwrap();
+    let mut sink = Cursor::new(Vec::new());
+    writer.write_to(&mut sink).unwrap();
+    let bytes = sink.into_inner();
+    // Writing a large stream and then appending allocation tables used to
+    // leave this output buffer with almost twice the serialized length.
+    assert!(bytes.capacity() < bytes.len() + 512);
+}
+
+#[test]
 fn test_write_simple_ole_file() {
     // Create a simple OLE file with one stream
     let mut writer = OleWriter::new();
