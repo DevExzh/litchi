@@ -2230,16 +2230,23 @@ fn eager_write_text_to<W: Write + ?Sized>(
         let worksheet = worksheet(index, &writer)?;
         let extent = eager_text_extent(worksheet);
         check_eager_text_extent(extent.0, extent.1, options, &mut used_cells)?;
+        // The stored cells are in row-major order: walk them alongside the
+        // grid instead of looking each grid position up.
+        let mut cells = worksheet.stored_cells().peekable();
+        let mut value = String::new();
         for row in 0..worksheet.row_count() {
-            let mut value = String::new();
+            value.clear();
+            let row = u32::try_from(row).unwrap_or(u32::MAX);
             for column in 0..worksheet.column_count() {
                 if column > 0 {
                     value.push('\t');
                 }
-                if let Some(cell) = worksheet.get_cell(
-                    u32::try_from(row).unwrap_or(u32::MAX),
-                    u32::try_from(column).unwrap_or(u32::MAX),
-                ) {
+                let column = u32::try_from(column).unwrap_or(u32::MAX);
+                while cells
+                    .next_if(|cell| stored_position(cell) < (row, column))
+                    .is_some()
+                {}
+                if let Some(cell) = cells.next_if(|cell| stored_position(cell) == (row, column)) {
                     append_cell_text(&mut value, cell.value());
                 }
             }
@@ -2248,6 +2255,11 @@ fn eager_write_text_to<W: Write + ?Sized>(
     }
     writer.write_terminal_newline()?;
     Ok(writer.finish())
+}
+
+/// The zero-based `(row, column)` of a stored cell.
+fn stored_position(cell: &crate::cell::Cell) -> (u32, u32) {
+    (cell.row(), cell.column())
 }
 
 /// The rows and columns a worksheet's dense text lays out: its used range,
@@ -2261,21 +2273,30 @@ fn eager_text_extent(worksheet: &crate::Worksheet) -> (usize, usize) {
 }
 
 fn append_cell_text(output: &mut String, cell: &CellValue) {
+    use std::fmt::Write as _;
+    // Writing to a `String` cannot fail.
     match cell {
         CellValue::Empty => {},
         CellValue::Bool(value) => output.push_str(if *value { "TRUE" } else { "FALSE" }),
-        CellValue::Int(value) => output.push_str(&value.to_string()),
-        CellValue::Float(value) => output.push_str(&value.to_string()),
+        CellValue::Int(value) => {
+            let _ = write!(output, "{value}");
+        },
+        CellValue::Float(value) | CellValue::DateTime(value) => {
+            let _ = write!(output, "{value}");
+        },
         CellValue::String(value) | CellValue::Error(value) => output.push_str(value),
-        CellValue::DateTime(value) => output.push_str(&value.to_string()),
         CellValue::Formula {
             formula,
             cached_value,
             ..
         } => match cached_value.as_deref() {
             Some(CellValue::String(value)) => output.push_str(value),
-            Some(CellValue::Int(value)) => output.push_str(&value.to_string()),
-            Some(CellValue::Float(value)) => output.push_str(&value.to_string()),
+            Some(CellValue::Int(value)) => {
+                let _ = write!(output, "{value}");
+            },
+            Some(CellValue::Float(value)) => {
+                let _ = write!(output, "{value}");
+            },
             Some(CellValue::Bool(value)) => output.push_str(if *value { "TRUE" } else { "FALSE" }),
             _ => {
                 output.push('=');
