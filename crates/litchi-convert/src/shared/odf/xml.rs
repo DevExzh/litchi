@@ -1,0 +1,49 @@
+//! Escaping text for the XML of an `OpenDocument` package.
+
+/// Whether XML 1.0 admits `character` in content (XML 1.0, 2.2 `Char`).
+const fn is_xml_char(character: char) -> bool {
+    matches!(character,
+        '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
+}
+
+/// Appends `text` to `out` escaped for element content or a double- or
+/// single-quoted attribute value, leaving out every character XML 1.0 does
+/// not admit. Returns whether a character was left out.
+pub(crate) fn push_escaped(out: &mut String, text: &str) -> bool {
+    let mut dropped = false;
+    for character in text.chars() {
+        match character {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            character if is_xml_char(character) => out.push(character),
+            _ => dropped = true,
+        }
+    }
+    dropped
+}
+
+/// `text` escaped as by [`push_escaped`].
+pub(crate) fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    push_escaped(&mut out, text);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn markup_is_escaped_and_invalid_characters_are_left_out() {
+        let mut out = String::new();
+        assert!(!push_escaped(&mut out, "a<b>&\"c'\t"));
+        assert_eq!(out, "a&lt;b&gt;&amp;&quot;c&apos;\t");
+        let mut out = String::new();
+        assert!(push_escaped(&mut out, "x\u{1}y\u{FFFE}z"));
+        assert_eq!(out, "xyz");
+        assert_eq!(escaped("\u{1F600}"), "\u{1F600}");
+    }
+}
