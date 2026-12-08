@@ -2534,7 +2534,12 @@ fn rebuild_sheet(
     // its own DIMENSIONS; the worksheet's records are the top-level ones.
     let top = top_level(&records);
     let dimensions = unique_kind(&top, DIMENSIONS, "DIMENSIONS")?;
-    let def_col = unique_kind(&top, DEF_COL_WIDTH, "DEFCOLWIDTH")?;
+    let has_default_width = top.iter().any(|(_, record)| record.kind == DEF_COL_WIDTH);
+    let def_col = if has_default_width {
+        unique_kind(&top, DEF_COL_WIDTH, "DEFCOLWIDTH")?
+    } else {
+        dimensions
+    };
     let first_row = records.iter().position(|record| record.kind == ROW);
     let last_dbcell = records.iter().rposition(|record| record.kind == DBCELL);
     // A producer may write no INDEX and no DBCELL (the grammar requires
@@ -2623,7 +2628,7 @@ fn rebuild_sheet(
                 || dimensions_payload.iter().any(|byte| *byte != 0)
                 || dimensions <= index
                 || def_col <= index
-                || def_col >= dimensions
+                || (has_default_width && def_col >= dimensions)
                 || top_holds_cells()
             {
                 return Err(Error::InvalidData(
@@ -2740,7 +2745,11 @@ fn rebuild_sheet(
     let (mut new_index, new_rows) = plan.into_records();
     // A producer INDEX whose `ibXF` does not locate DEFCOLWIDTH keeps its
     // value; readers locate DEFCOLWIDTH by record order.
-    if !unindexed {
+    if !has_default_width {
+        // Some BIFF8 producers use the older INDEX header without ibXF
+        // and omit DefColWidth. Emit the BIFF8 header with no width pointer.
+        new_index[16..20].copy_from_slice(&0_u32.to_le_bytes());
+    } else if !unindexed {
         let source_ibxf = worksheet
             .get(records[index].start + 16..records[index].start + 20)
             .ok_or_else(|| Error::InvalidData("INDEX record is truncated".into()))?;
@@ -2820,12 +2829,13 @@ fn rebuild_sheet(
         first_used_col,
         last_used_col,
     )?;
-    if new_dimensions.len() != records[dimensions].end - records[dimensions].start {
-        return Err(Error::refused(
-            RefusalKind::UnsupportedContent,
-            "edit cells",
-            "DIMENSIONS encoding changed fixed record width",
-        ));
+    if source_dimensions.len() >= 14 {
+        // Keep the reserved field and any producer-specific tail.
+        new_dimensions[2..4].copy_from_slice(&(source_dimensions.len() as u16).to_le_bytes());
+        new_dimensions.truncate(16);
+        new_dimensions.extend_from_slice(&source_dimensions[12..]);
+    } else {
+        return Err(Error::InvalidData("DIMENSIONS is truncated".into()));
     }
     let mut between = between.to_vec();
     let dimensions_relative = records[dimensions]
@@ -4869,7 +4879,7 @@ fn stored_dimensions(
     payload: &[u8],
     operations: &[&StructuralChange],
 ) -> Option<(u32, u32, u16, u16)> {
-    if payload.len() != 14 {
+    if payload.len() < 14 {
         return None;
     }
     let mut rows = (
