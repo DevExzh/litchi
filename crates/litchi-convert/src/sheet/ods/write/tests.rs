@@ -406,3 +406,63 @@ fn case_comparisons_and_criteria_use_excel_calculation_settings() {
         }
     }
 }
+
+#[test]
+fn scaled_general_engineering_and_year_formats_preserve_the_display() {
+    use super::numfmt::{Kind, data_style};
+    for (code, kind, attributes, absent) in [
+        (
+            r#"#,##0.0,,"M""#,
+            Kind::Number,
+            &[
+                r#"number:display-factor="1000000""#,
+                r#"number:grouping="true""#,
+                r#"number:decimal-places="1""#,
+            ][..],
+            "decimal-places=\"3\"",
+        ),
+        (
+            "0,",
+            Kind::Number,
+            &[r#"number:display-factor="1000""#][..],
+            "number:grouping",
+        ),
+        (
+            "gEnErAl;[Red]-General",
+            Kind::Number,
+            &[
+                r#"<number:number number:min-integer-digits="1"/>"#,
+                r##"fo:color="#ff0000""##,
+            ][..],
+            "decimal-places",
+        ),
+        (
+            "##0.0E+0",
+            Kind::Number,
+            &[
+                r#"number:exponent-interval="3""#,
+                r#"number:min-exponent-digits="1""#,
+            ][..],
+            "number:display-factor",
+        ),
+        (
+            "yyy",
+            Kind::Date,
+            &[r#"<number:year number:style="long"/>"#][..],
+            "short",
+        ),
+        (
+            "yy",
+            Kind::Date,
+            &[r#"<number:year number:style="short"/>"#][..],
+            "long",
+        ),
+    ] {
+        let mut xml = String::new();
+        assert!(data_style(code, "N", &mut xml) == (kind, false), "{code}");
+        for expected in attributes {
+            assert!(xml.contains(expected), "{code}: {xml}");
+        }
+        assert!(!xml.contains(absent), "{code}: {xml}");
+    }
+}

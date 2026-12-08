@@ -60,9 +60,15 @@ impl Section {
 
     fn decimal(&mut self, pattern: &str) {
         let (mantissa, exponent) = pattern.split_once(['e', 'E']).unwrap_or((pattern, ""));
-        let (integer, decimal) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+        let unscaled = mantissa.trim_end_matches(',');
+        let scale_commas = mantissa.len() - unscaled.len();
+        let (integer, decimal) = unscaled.split_once('.').unwrap_or((unscaled, ""));
         let min_integer = integer.matches('0').count();
-        let decimals = decimal.len();
+        let decimals = decimal
+            .chars()
+            .filter(|c| matches!(c, '0' | '#' | '?'))
+            .count();
+        self.approximate |= decimals != decimal.len();
         let minimum = decimal.matches('0').count();
         let tag = if exponent.is_empty() {
             "number"
@@ -77,7 +83,27 @@ impl Section {
             self.parts.push_str(r#" number:grouping="true""#);
             self.approximate |= integer.ends_with(',');
         }
+        if scale_commas > 0 {
+            // ODF display-factor divides the value for display. Factors
+            // beyond 10^308 cannot be represented as finite XML doubles.
+            if exponent.is_empty() && scale_commas <= 102 {
+                let _ = write!(
+                    self.parts,
+                    r#" number:display-factor="1{}""#,
+                    "000".repeat(scale_commas)
+                );
+            } else {
+                self.approximate = true;
+            }
+        }
         if !exponent.is_empty() {
+            let interval = integer
+                .chars()
+                .filter(|c| matches!(c, '0' | '#' | '?'))
+                .count();
+            if interval > 1 {
+                let _ = write!(self.parts, r#" number:exponent-interval="{interval}""#);
+            }
             let _ = write!(
                 self.parts,
                 r#" number:min-exponent-digits="{}" number:forced-exponent-sign="{}""#,
@@ -104,7 +130,8 @@ impl Section {
             self.kind = Kind::Time;
         }
         let long = match tag {
-            "year" | "day-of-week" => count >= 4,
+            "year" => count >= 3,
+            "day-of-week" => count >= 4,
             "month" => count == 2 || count >= 4,
             _ => count >= 2,
         };
@@ -206,6 +233,18 @@ pub(super) fn data_style(code: &str, name: &str, out: &mut String) -> (Kind, boo
                 },
                 _ => current.approximate = true,
             }
+        } else if c.eq_ignore_ascii_case(&'g')
+            && chars
+                .clone()
+                .take(6)
+                .map(|c| c.to_ascii_lowercase())
+                .eq("eneral".chars())
+        {
+            chars.by_ref().nth(5);
+            // Omitted decimal attributes select automatic precision.
+            current
+                .parts
+                .push_str(r#"<number:number number:min-integer-digits="1"/>"#);
         } else if c.eq_ignore_ascii_case(&'a')
             && chars
                 .clone()
