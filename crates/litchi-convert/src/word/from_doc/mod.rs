@@ -178,6 +178,12 @@ struct Reader<'d, 'r, 'o> {
     marks: BTreeMap<u32, Vec<Mark>>,
     /// Picture offset or drawing shape id to model image index.
     images: HashMap<(bool, u32), usize>,
+    /// Stored BLIP to model image index, so that each BLIP is decoded
+    /// once; `None` for one dropped because the budget could not hold it.
+    blips: HashMap<stories::BlipKey, Option<usize>>,
+    blip_hasher: std::collections::hash_map::RandomState,
+    /// Decoded picture bytes the conversion may still hold.
+    image_budget: u64,
     paragraph_counter: HashMap<Story, usize>,
     /// Character positions of section marks.
     section_marks: std::collections::HashSet<u32>,
@@ -187,6 +193,7 @@ struct Reader<'d, 'r, 'o> {
 
 impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
     fn new(document: &'d litchi_doc::Document, recorder: &'r mut Recorder<'o>) -> Self {
+        let image_budget = recorder.options().limits.max_output_bytes;
         Self {
             document,
             recorder,
@@ -203,6 +210,9 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             header_sources: [None; 6],
             marks: BTreeMap::new(),
             images: HashMap::new(),
+            blips: HashMap::new(),
+            blip_hasher: std::collections::hash_map::RandomState::new(),
+            image_budget,
             paragraph_counter: HashMap::new(),
             section_marks: document
                 .sections()

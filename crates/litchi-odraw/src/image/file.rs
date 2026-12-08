@@ -161,17 +161,17 @@ impl<'data> File<'data> {
     /// `Error::MalformedImage` when a compressed payload is corrupt.
     pub fn file_data(&self) -> Result<std::borrow::Cow<'_, [u8]>> {
         self.file_data_within(u64::MAX)
+            .map(|data| data.unwrap_or_default())
     }
 
-    /// Like [`File::file_data`], with a decoded metafile also limited to
-    /// `max_bytes`, so that a caller can share one budget between pictures.
-    /// Other kinds are borrowed as stored and not limited here.
+    /// Like [`File::file_data`], but `None` when the file is larger than
+    /// `max_bytes`, a budget the caller shares between pictures. A metafile
+    /// is not inflated past the budget.
     ///
     /// # Errors
     ///
-    /// The errors of [`File::file_data`]; `Error::ImageLimitExceeded`
-    /// reports the smaller of the two ceilings as its maximum.
-    pub fn file_data_within(&self, max_bytes: u64) -> Result<std::borrow::Cow<'_, [u8]>> {
+    /// The errors of [`File::file_data`].
+    pub fn file_data_within(&self, max_bytes: u64) -> Result<Option<std::borrow::Cow<'_, [u8]>>> {
         let (blip, max_blip_bytes) = match &self.source {
             Source::View {
                 blip,
@@ -179,12 +179,19 @@ impl<'data> File<'data> {
             } => (blip.clone(), *max_blip_bytes),
             Source::Owned { max_blip_bytes, .. } => (self.blip()?, *max_blip_bytes),
         };
-        let ceiling =
-            u32::try_from(max_bytes).map_or(max_blip_bytes, |max| max.min(max_blip_bytes));
-        match blip.meta() {
-            Some(meta) => meta.file_data(ceiling),
-            None => self.data().map(std::borrow::Cow::Borrowed),
-        }
+        let budget = u32::try_from(max_bytes)
+            .ok()
+            .filter(|max| *max < max_blip_bytes);
+        let data = match blip.meta() {
+            Some(meta) => match meta.file_data(budget.unwrap_or(max_blip_bytes)) {
+                Err(Error::ImageLimitExceeded { .. }) if budget.is_some() => return Ok(None),
+                result => result?,
+            },
+            None => std::borrow::Cow::Borrowed(self.data()?),
+        };
+        Ok(u64::try_from(data.len())
+            .is_ok_and(|length| length <= max_bytes)
+            .then_some(data))
     }
 
     /// Consumes this view into an independently owned `OfficeArt` record.

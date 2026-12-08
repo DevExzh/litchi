@@ -631,13 +631,18 @@ fn a_caller_budget_bounds_metafile_decoding() {
     let bytes = record(0, 0x3D4, 0xF01A, &body);
     let blip = Blip::parse(&bytes, Limits::default()).expect("valid EMF");
     let file = File::new(blip, None, 0, Limits::default());
-    assert_eq!(file.file_data_within(4096).expect("fits").len(), 4096);
-    assert!(matches!(
-        file.file_data_within(100),
-        Err(Error::ImageLimitExceeded {
-            limit: LimitKind::BlipBytes,
-            maximum: 100,
-            ..
-        })
-    ));
+    assert_eq!(
+        file.file_data_within(4096)
+            .expect("decodable")
+            .expect("fits")
+            .len(),
+        4096
+    );
+    assert!(file.file_data_within(4095).expect("decodable").is_none());
+
+    let png = record(0, 0x6E0, 0xF01E, &[vec![0; 17], vec![5; 100]].concat());
+    let blip = Blip::parse(&png, Limits::default()).expect("valid PNG");
+    let file = File::new(blip, None, 0, Limits::default());
+    assert!(file.file_data_within(100).expect("readable").is_some());
+    assert!(file.file_data_within(99).expect("readable").is_none());
 }

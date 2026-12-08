@@ -613,6 +613,12 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The model image index of a DOC picture, reading it once.
+    ///
+    /// Pictures that store the same BLIP share one model image, so each
+    /// BLIP is decoded once. Decoded pictures share a budget of
+    /// [`Limits::max_output_bytes`](crate::Limits::max_output_bytes), the
+    /// most the converted package can hold; a picture past it is dropped
+    /// with a finding.
     fn image_index(
         &mut self,
         picture: &litchi_doc::Image,
@@ -633,12 +639,48 @@ impl Reader<'_, '_, '_> {
                 return Ok(None);
             },
         };
-        // A metafile is stored compressed and a WMF without its placeable
-        // header; the package part is the standalone file.
-        let Ok(data) = file.file_data() else {
+        let Ok(stored) = file.data() else {
             self.recorder
                 .dropped(Category::Images, location, Reason::UnreadableSource)?;
             return Ok(None);
+        };
+        let blip = BlipKey::new(&self.blip_hasher, file.kind(), stored);
+        match self.blips.get(&blip) {
+            Some(&Some(index)) => {
+                self.images.insert(key, index);
+                return Ok(Some((index, size)));
+            },
+            Some(None) => {
+                let from = report_kind(file.kind());
+                self.recorder.dropped(
+                    Category::Images,
+                    location,
+                    Reason::ImageConversionFailed { from },
+                )?;
+                return Ok(None);
+            },
+            None => {},
+        }
+        // A metafile is stored compressed and a WMF without its placeable
+        // header; the package part is the standalone file.
+        let budget = self.image_budget;
+        let data = match file.file_data_within(budget) {
+            Ok(Some(data)) => data,
+            Ok(None) => {
+                self.blips.insert(blip, None);
+                let from = report_kind(file.kind());
+                self.recorder.dropped(
+                    Category::Images,
+                    location,
+                    Reason::ImageConversionFailed { from },
+                )?;
+                return Ok(None);
+            },
+            Err(_) => {
+                self.recorder
+                    .dropped(Category::Images, location, Reason::UnreadableSource)?;
+                return Ok(None);
+            },
         };
         let mut bytes = data.into_owned();
         let mut kind = crate::word::bridge::model_kind(image::sniff(&bytes));
@@ -648,9 +690,11 @@ impl Reader<'_, '_, '_> {
         } else if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Pict {
             kind = ImageKind::Pict;
         }
+        self.image_budget = budget.saturating_sub(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         let index = self.model.images.len();
         self.model.images.push(ImageData { bytes, kind });
         self.images.insert(key, index);
+        self.blips.insert(blip, Some(index));
         Ok(Some((index, size)))
     }
 
@@ -1095,5 +1139,48 @@ mod tests {
         let linked = flatten_text_box("\u{13} INCLUDEPICTURE \"x.png\" \u{14}\u{1}\u{15}");
         assert!(linked.pictures && !linked.objects);
         assert_eq!(linked.text, "");
+    }
+}
+
+/// A stored BLIP, by its kind and a digest of its stored bytes: pictures
+/// that store the same BLIP, in the BStore or each after its own `PICF`,
+/// share one decoded model image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct BlipKey {
+    kind: litchi_doc::writer::PictureKind,
+    length: usize,
+    digest: u64,
+}
+
+impl BlipKey {
+    /// The key of `stored`, digested with a per-conversion random key so
+    /// that a document cannot make two different BLIPs collide.
+    fn new(
+        hasher: &std::collections::hash_map::RandomState,
+        kind: litchi_doc::writer::PictureKind,
+        stored: &[u8],
+    ) -> Self {
+        use std::hash::BuildHasher as _;
+        Self {
+            kind,
+            length: stored.len(),
+            digest: hasher.hash_one(stored),
+        }
+    }
+}
+
+/// The report's image kind of a stored BLIP kind.
+fn report_kind(kind: litchi_doc::writer::PictureKind) -> crate::report::ImageKind {
+    use crate::report::ImageKind as Report;
+    use litchi_doc::writer::PictureKind as Stored;
+    match kind {
+        Stored::Emf => Report::Emf,
+        Stored::Wmf => Report::Wmf,
+        Stored::Pict => Report::Pict,
+        Stored::Jpeg | Stored::CmykJpeg => Report::Jpeg,
+        Stored::Png => Report::Png,
+        Stored::Dib => Report::Bmp,
+        Stored::Tiff => Report::Tiff,
+        _ => Report::Other,
     }
 }

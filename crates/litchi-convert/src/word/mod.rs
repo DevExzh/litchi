@@ -864,4 +864,160 @@ mod tests {
         assert!(comments[0].contains("remark"), "{comments:?}");
         assert_eq!(converted.report.findings_in(Category::Text).count(), 0);
     }
+
+    /// Bits written least significant first, as DEFLATE packs them.
+    #[derive(Default)]
+    struct Bits {
+        bytes: Vec<u8>,
+        used: u32,
+    }
+
+    impl Bits {
+        fn push(&mut self, value: u32, count: u32) {
+            for bit in 0..count {
+                if self.used % 8 == 0 {
+                    self.bytes.push(0);
+                }
+                let last = self.bytes.len() - 1;
+                self.bytes[last] |= u8::from(value >> bit & 1 == 1) << (self.used % 8);
+                self.used += 1;
+            }
+        }
+
+        /// A fixed Huffman code, sent most significant bit first.
+        fn code(&mut self, code: u32, length: u32) {
+            self.push(code.reverse_bits() >> (32 - length), length);
+        }
+    }
+
+    /// A zlib stream of `head` followed by `zeros` zero bytes, in one fixed
+    /// Huffman block: literals for `head`, then runs of 258 zeros.
+    fn zlib_of_zeros(head: &[u8], zeros: usize) -> Vec<u8> {
+        let mut bits = Bits::default();
+        bits.push(1, 1);
+        bits.push(1, 2);
+        let literal = |bits: &mut Bits, value: u8| match value {
+            0..=143 => bits.code(0x30 + u32::from(value), 8),
+            _ => bits.code(0x190 + u32::from(value) - 144, 9),
+        };
+        for &byte in head {
+            literal(&mut bits, byte);
+        }
+        literal(&mut bits, 0);
+        let mut left = zeros - 1;
+        while left >= 258 {
+            bits.code(0xC5, 8);
+            bits.code(0, 5);
+            left -= 258;
+        }
+        for _ in 0..left {
+            literal(&mut bits, 0);
+        }
+        bits.code(0, 7);
+        let (mut a, mut b) = (1u32, 0u32);
+        for byte in head.iter().copied().chain(std::iter::repeat_n(0, zeros)) {
+            a = (a + u32::from(byte)) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        let mut stream = vec![0x78, 0x01];
+        stream.extend_from_slice(&bits.bytes);
+        stream.extend_from_slice(&(b << 16 | a).to_be_bytes());
+        stream
+    }
+
+    /// An EMF header record that `litchi-doc` and the sniffer accept.
+    fn emf_header(total: usize) -> Vec<u8> {
+        let mut header = vec![0u8; 108];
+        header[0] = 1;
+        header[4] = 108;
+        header[40..44].copy_from_slice(b" EMF");
+        header[44..48].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+        header[48..52].copy_from_slice(&u32::try_from(total).unwrap().to_le_bytes());
+        header
+    }
+
+    const SHARED_PICTURES: usize = 20;
+    const INFLATED_BYTES: usize = 2 << 20;
+
+    /// A DOC whose inline pictures all store one deflated EMF BLIP that
+    /// inflates to [`INFLATED_BYTES`]. The writer stores metafiles
+    /// uncompressed, so each placeholder payload is replaced by the zlib
+    /// stream of the same length and marked compressed.
+    fn shared_compressed_emf_doc() -> litchi_doc::Package {
+        let header = emf_header(INFLATED_BYTES);
+        let stream = zlib_of_zeros(&header, INFLATED_BYTES - header.len());
+        let mut placeholder = emf_header(stream.len());
+        while placeholder.len() < stream.len() {
+            placeholder.push(b"LITCHI-PAD"[placeholder.len() % 10]);
+        }
+        let mut builder = litchi_doc::Builder::new();
+        for _ in 0..SHARED_PICTURES {
+            let picture =
+                litchi_doc::writer::Picture::from_parts(placeholder.clone(), 1440, 1440).unwrap();
+            builder.insert_picture(picture).unwrap();
+        }
+        let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+        let mut patched = 0;
+        let mut at = 0;
+        while let Some(found) = bytes[at..]
+            .windows(placeholder.len())
+            .position(|window| window == placeholder.as_slice())
+        {
+            let start = at + found;
+            assert_eq!(bytes[start - 2], 0xFE, "uncompressed metafile marker");
+            bytes[start - 2] = 0x00;
+            bytes[start..start + stream.len()].copy_from_slice(&stream);
+            patched += 1;
+            at = start + stream.len();
+        }
+        assert_eq!(patched, SHARED_PICTURES);
+        litchi_doc::Package::from_bytes(&bytes).unwrap()
+    }
+
+    fn picture_count(blocks: &[model::Block]) -> usize {
+        blocks
+            .iter()
+            .filter_map(|block| match block {
+                model::Block::Paragraph(paragraph) => Some(paragraph),
+                model::Block::Table(_) => None,
+            })
+            .flat_map(|paragraph| &paragraph.inlines)
+            .filter(|inline| matches!(inline, model::Inline::Picture(_)))
+            .count()
+    }
+
+    /// Pictures that store one BLIP share one decoded image, so a budget
+    /// that holds the BLIP once keeps every picture.
+    #[test]
+    fn a_blip_shared_by_many_pictures_is_decoded_once() {
+        let source = shared_compressed_emf_doc();
+        let limits = crate::Limits::new().max_output_bytes(2 * INFLATED_BYTES as u64);
+        let converted = doc_to_docx(&source, &Options::new().limits(limits)).unwrap();
+        let (document, _) = litchi_docx::compose::read(&converted.output).unwrap();
+        assert_eq!(document.images.len(), 1);
+        assert_eq!(document.images[0].bytes.len(), INFLATED_BYTES);
+        assert_eq!(picture_count(&document.body), SHARED_PICTURES);
+    }
+
+    /// A picture the decoded-picture budget cannot hold is dropped with a
+    /// finding, and the conversion goes on.
+    #[test]
+    fn pictures_past_the_decoding_budget_are_dropped_with_findings() {
+        let source = shared_compressed_emf_doc();
+        let limits = crate::Limits::new().max_output_bytes(INFLATED_BYTES as u64 / 2);
+        let converted = doc_to_docx(&source, &Options::new().limits(limits)).unwrap();
+        let (document, _) = litchi_docx::compose::read(&converted.output).unwrap();
+        assert!(document.images.is_empty());
+        let dropped = converted
+            .report
+            .findings_in(Category::Images)
+            .filter(|finding| {
+                finding.reason
+                    == Reason::ImageConversionFailed {
+                        from: crate::report::ImageKind::Emf,
+                    }
+            })
+            .count();
+        assert_eq!(dropped, SHARED_PICTURES);
+    }
 }
