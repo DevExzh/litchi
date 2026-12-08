@@ -660,6 +660,30 @@ fn docx_writes_save_in_place() {
 }
 
 #[test]
+fn xls_add_namedrange_appends_and_saves_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = scratch(dir.path(), "names.xls", None);
+    let report = expect(
+        0,
+        [
+            "add",
+            arg(&path),
+            "/",
+            "--type",
+            "namedrange",
+            "--prop",
+            "name=X",
+            "--prop",
+            "ref=Sheet1!$A$1",
+            "--json",
+        ],
+    );
+    assert_eq!(applied(&report)["results"][0]["path"], "/namedrange[1]");
+    let added = expect(0, ["get", arg(&path), "/namedrange[@name=X]", "--json"]).json();
+    assert_eq!(added["path"], "/namedrange[1]");
+}
+
+#[test]
 fn spreadsheet_writes_save_in_place() {
     let dir = tempfile::tempdir().expect("tempdir");
     for format in ["xlsx", "xlsb"] {

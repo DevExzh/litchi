@@ -387,7 +387,7 @@ impl Xls {
             {
                 self.admit_edit_for_write()?;
                 if crate::path::resolve::get(&Nav::new(self), &parent)?.element() != Kind::Workbook
-                    || node.placement().is_some()
+                    || !matches!(node.placement(), None | Some(Placement::End))
                 {
                     return Err(refusal(
                         Code::InvalidArgument,

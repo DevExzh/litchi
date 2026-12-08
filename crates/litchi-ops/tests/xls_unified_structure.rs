@@ -326,6 +326,41 @@ fn structure_edits_compose_in_transactions_with_exact_inverse() {
 }
 
 #[test]
+fn batch_appends_an_xls_defined_name() {
+    for eager in [false, true] {
+        let owner = open_owner(&fixture(), eager);
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/".into());
+        add.kind = Some("namedrange".into());
+        add.props = Some(
+            litchi_ops::Props::from_props(props! {
+                litchi_ops::Key::wire("name") => "X",
+                litchi_ops::Key::wire("ref") => "Data!$A$1",
+            })
+            .unwrap(),
+        );
+        let result = owner.batch(vec![add.clone()], BatchMode::Atomic).unwrap();
+        let reopened = litchi_ops::open_bytes(result.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            reopened
+                .get("/namedrange[@name=X]")
+                .unwrap()
+                .path()
+                .to_string(),
+            "/namedrange[1]"
+        );
+        add.index = Some(0);
+        assert_eq!(
+            owner
+                .batch(vec![add], BatchMode::Atomic)
+                .unwrap_err()
+                .code(),
+            Code::InvalidArgument
+        );
+    }
+}
+
+#[test]
 fn batches_carry_structure_items_with_attribution() {
     let owner = open_owner(&fixture(), true);
     let mut add = BatchItem::new("add");
