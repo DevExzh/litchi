@@ -3843,30 +3843,12 @@ fn apply_cell_change(
             {
                 replace_formula_cache(&mut row.cell_records, index, &after.1)?;
             } else if expected.0 != after.0 || !super::values_equal(&expected.1, &after.1) {
-                // A scalar family change cannot reuse the fixed-width field.
-                // Re-encode one standalone BIFF8 cell with the requested XF,
-                // replacing the source record in the existing row block. A
-                // packed MulRk member is split around the target first so
-                // its neighbouring numeric cells remain intact.
                 let replacement = encode_cell(reference, after, source, resources, shared_strings)?;
-                let kind = record_kind(&row.cell_records[index])?;
-                if kind == MUL_BLANK {
-                    return Err(Error::refused(
-                        RefusalKind::UnsupportedOperation,
-                        "edit cells",
-                        "scalar replacement of a packed blank record is unsupported",
-                    ));
-                }
-                if kind == MUL_RK {
+                if matches!(record_kind(&row.cell_records[index])?, MUL_BLANK | MUL_RK) {
+                    // A nonempty left segment stays in the original record's slot.
+                    let left = cell_column(&row.cell_records[index])? < reference.column();
                     remove_cell_record(&mut row.cell_records, index, reference)?;
-                    let column = u16::from(reference.column());
-                    let mut insertion = row.cell_records.len();
-                    for (position, record) in row.cell_records.iter().enumerate() {
-                        if u16::from(cell_column(record)?) > column {
-                            insertion = position;
-                            break;
-                        }
-                    }
+                    let insertion = index + usize::from(left);
                     row.cell_records
                         .try_reserve(1)
                         .map_err(|_error| Error::Allocation("retaining scalar replacement"))?;
@@ -4037,6 +4019,10 @@ fn remove_packed_rk(records: &mut Vec<Vec<u8>>, index: usize, reference: Referen
             "packed deletion target exceeds its MulRk range",
         ));
     }
+    if count == 1 {
+        records.remove(index);
+        return Ok(());
+    }
     if item != 0 && item + 1 != count {
         let (_, _, items) = decode_rk_items(record)?;
         let right_first = target
@@ -4125,6 +4111,10 @@ fn remove_packed_blank(
         ));
     }
 
+    if count == 1 {
+        records.remove(index);
+        return Ok(());
+    }
     // An interior removal is represented by two records. Keeping standalone
     // BLANK records for one-item sides avoids emitting an invalid one-item
     // MulBlank while retaining each neighboring XF exactly.
