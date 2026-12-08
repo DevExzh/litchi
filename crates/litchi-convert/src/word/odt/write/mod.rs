@@ -34,11 +34,20 @@ pub(in crate::word) fn write(doc: &Document, rec: &mut Recorder<'_>) -> Result<V
     w.check_references()?;
     if !w.changes.is_empty() || doc.settings.track_revisions {
         let tracking = doc.settings.track_revisions;
-        body.insert_str(0, &format!("<text:tracked-changes text:track-changes=\"{tracking}\">{}</text:tracked-changes>", w.changes));
+        body.insert_str(
+            0,
+            &format!(
+                "<text:tracked-changes text:track-changes=\"{tracking}\">{}</text:tracked-changes>",
+                w.changes
+            ),
+        );
     }
     for font in &w.fonts {
         let font = escaped(font);
-        let _ = write!(shell.font_faces, "<style:font-face style:name=\"{font}\" svg:font-family=\"{font}\"/>");
+        let _ = write!(
+            shell.font_faces,
+            "<style:font-face style:name=\"{font}\" svg:font-family=\"{font}\"/>"
+        );
     }
     let content = package::content_xml(Kind::Text, &shell.font_faces, &w.automatic_xml(), &body);
     let metadata = meta::document_meta(doc, w.rec)?;
@@ -103,15 +112,46 @@ impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
     fn new(doc: &'d Document, rec: &'r mut Recorder<'o>) -> Self {
         let mut names = Names::new();
         let named = doc.styles.iter().map(|s| names.named(&s.id)).collect();
-        let list_names = doc.numbering.instances.iter().map(|_| names.automatic("List")).collect();
-        let masters = doc.sections.iter().map(|_| names.automatic("Master")).collect();
-        Self { doc, rec, names, named, list_names, masters, auto: AutoStyles::new("A"),
-            fonts: BTreeSet::new(), media: Vec::new(), bookmarks: HashMap::new(), notes: HashSet::new(),
-            comments: HashSet::new(), changes: String::new(), change_id: 0, list_id: 0,
-            table_id: 0, toc_id: 0, paragraph_counts: HashMap::new() }
+        let list_names = doc
+            .numbering
+            .instances
+            .iter()
+            .map(|_| names.automatic("List"))
+            .collect();
+        let masters = doc
+            .sections
+            .iter()
+            .map(|_| names.automatic("Master"))
+            .collect();
+        Self {
+            doc,
+            rec,
+            names,
+            named,
+            list_names,
+            masters,
+            auto: AutoStyles::new("A"),
+            fonts: BTreeSet::new(),
+            media: Vec::new(),
+            bookmarks: HashMap::new(),
+            notes: HashSet::new(),
+            comments: HashSet::new(),
+            changes: String::new(),
+            change_id: 0,
+            list_id: 0,
+            table_id: 0,
+            toc_id: 0,
+            paragraph_counts: HashMap::new(),
+        }
     }
 
-    fn optional_style(&mut self, family: &'static str, parent: Option<usize>, mut attrs: String, properties: String) -> String {
+    fn optional_style(
+        &mut self,
+        family: &'static str,
+        parent: Option<usize>,
+        mut attrs: String,
+        properties: String,
+    ) -> String {
         let parent_name = parent.and_then(|i| self.named.get(i));
         if attrs.is_empty() && properties.is_empty() {
             return parent_name.cloned().unwrap_or_default();
@@ -119,13 +159,26 @@ impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
         if let Some(parent) = parent_name {
             attr(&mut attrs, "style:parent-style-name", parent);
         }
-        self.auto.name(&Automatic { family, attrs, properties }, &mut self.names).to_owned()
+        self.auto
+            .name(
+                &Automatic {
+                    family,
+                    attrs,
+                    properties,
+                },
+                &mut self.names,
+            )
+            .to_owned()
     }
 
     fn automatic_xml(&self) -> String {
         let mut xml = String::new();
         for (style, name) in self.auto.iter() {
-            let _ = write!(xml, "<style:style style:name=\"{name}\" style:family=\"{}\"{}>{}</style:style>", style.family, style.attrs, style.properties);
+            let _ = write!(
+                xml,
+                "<style:style style:name=\"{name}\" style:family=\"{}\"{}>{}</style:style>",
+                style.family, style.attrs, style.properties
+            );
         }
         xml
     }
@@ -147,17 +200,31 @@ impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
                 ImageKind::Wmf => ("wmf", "image/x-wmf"),
                 ImageKind::Svg => ("svg", "image/svg+xml"),
                 ImageKind::Pict | ImageKind::Other => {
-                    let prepared = crate::shared::image::prepare(&image.bytes,
-                        crate::word::bridge::report_kind(image.kind), FileFormat::Odt, location, self.rec)?;
-                    self.media.push(prepared.map(|p| Media {ext: "png", mime: "image/png", bytes:p.bytes}));
+                    let prepared = crate::shared::image::prepare(
+                        &image.bytes,
+                        crate::word::bridge::report_kind(image.kind),
+                        FileFormat::Odt,
+                        location,
+                        self.rec,
+                    )?;
+                    self.media.push(prepared.map(|p| Media {
+                        ext: "png",
+                        mime: "image/png",
+                        bytes: p.bytes,
+                    }));
                     continue;
-                }
+                },
             };
             if image.bytes.is_empty() {
-                self.rec.dropped(Category::Images, location, Reason::UnreadableSource)?;
+                self.rec
+                    .dropped(Category::Images, location, Reason::UnreadableSource)?;
                 self.media.push(None);
             } else {
-                self.media.push(Some(Media { ext: info.0, mime: info.1, bytes: (&image.bytes[..]).into() }));
+                self.media.push(Some(Media {
+                    ext: info.0,
+                    mime: info.1,
+                    bytes: (&image.bytes[..]).into(),
+                }));
             }
         }
         Ok(())
@@ -172,15 +239,25 @@ fn attr(out: &mut String, name: &str, value: &str) {
 }
 
 fn element(name: &str, attrs: &str, children: &str) -> String {
-    if children.is_empty() { format!("<{name}{attrs}/>") } else { format!("<{name}{attrs}>{children}</{name}>") }
+    if children.is_empty() {
+        format!("<{name}{attrs}/>")
+    } else {
+        format!("<{name}{attrs}>{children}</{name}>")
+    }
 }
 
 fn properties(name: &str, attrs: &str, children: &str) -> String {
-    if attrs.is_empty() && children.is_empty() { String::new() } else { element(name, attrs, children) }
+    if attrs.is_empty() && children.is_empty() {
+        String::new()
+    } else {
+        element(name, attrs, children)
+    }
 }
 
 fn styled(out: &mut String, tag: &str, attr_name: &str, style: &str) {
     out.push('<');
     out.push_str(tag);
-    if !style.is_empty() { attr(out, attr_name, style); }
+    if !style.is_empty() {
+        attr(out, attr_name, style);
+    }
 }

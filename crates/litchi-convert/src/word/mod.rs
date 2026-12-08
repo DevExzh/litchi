@@ -785,15 +785,21 @@ pub(crate) fn read_ir(
 ) -> Result<model::Document> {
     match source {
         FileFormat::Doc => {
-            let package = litchi_doc::Package::from_bytes_with_options(input, doc_open_options(recorder.options())?)
-                .map_err(|error| Error::read(source, error))?;
+            let package = litchi_doc::Package::from_bytes_with_options(
+                input,
+                doc_open_options(recorder.options())?,
+            )
+            .map_err(|error| Error::read(source, error))?;
             let document = from_doc::read(&package, recorder)?;
             audit_source_doc_shape(&package, &document, recorder)?;
             Ok(document)
         },
         FileFormat::Docx => {
-            let package = litchi_docx::Package::from_bytes_with_options(input, docx_open_options(recorder.options())?)
-                .map_err(|error| Error::read(source, error))?;
+            let package = litchi_docx::Package::from_bytes_with_options(
+                input,
+                docx_open_options(recorder.options())?,
+            )
+            .map_err(|error| Error::read(source, error))?;
             read_docx(&package, recorder)
         },
         _ => Err(Error::not_implemented(source, target)),
