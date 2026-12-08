@@ -1172,25 +1172,34 @@ fn write_cell_reference(out: &mut impl fmt::Write, row: u16, column_flags: u16) 
     }
     let row_relative = column_flags & 0x8000 != 0;
     let column_relative = column_flags & 0x4000 != 0;
-    let mut letters = [0u8; 2];
-    let name: &[u8] = if column < 26 {
-        letters[0] = b'A' + crate::utils::truncate_usize_to_u8(column);
-        &letters[..1]
-    } else {
-        letters[0] = b'A' + crate::utils::truncate_usize_to_u8(column / 26 - 1);
-        letters[1] = b'A' + crate::utils::truncate_usize_to_u8(column % 26);
-        &letters
+    // At most `$`, two letters, `$` and five digits.
+    let mut reference = [0u8; 9];
+    let mut length = 0;
+    let mut put = |byte: u8| {
+        reference[length] = byte;
+        length += 1;
     };
-    let name = std::str::from_utf8(name).map_err(|_error| ())?;
-    write!(
-        out,
-        "{}{}{}{}",
-        if column_relative { "" } else { "$" },
-        name,
-        if row_relative { "" } else { "$" },
-        usize::from(row) + 1
-    )
-    .map_err(|_error| ())
+    if !column_relative {
+        put(b'$');
+    }
+    if column >= 26 {
+        put(b'A' + crate::utils::truncate_usize_to_u8(column / 26 - 1));
+    }
+    put(b'A' + crate::utils::truncate_usize_to_u8(column % 26));
+    if !row_relative {
+        put(b'$');
+    }
+    let number = u32::from(row) + 1;
+    let mut divisor = 10_000;
+    while divisor > 1 && number < divisor {
+        divisor /= 10;
+    }
+    while divisor > 0 {
+        put(b'0' + u8::try_from(number / divisor % 10).unwrap_or(0));
+        divisor /= 10;
+    }
+    let reference = std::str::from_utf8(&reference[..length]).map_err(|_error| ())?;
+    out.write_str(reference).map_err(|_error| ())
 }
 
 include!("formula_function_metadata.rs");
@@ -1263,6 +1272,28 @@ mod tests {
             render_formula(&tokens, None).as_deref(),
             Some("=(A1+(B1*2))")
         );
+    }
+
+    #[test]
+    fn renders_long_operator_chains_in_token_order() {
+        let reference = [0x24, 0x00, 0x00, 0x00, 0xc0]; // A1
+        let mut tokens = reference.to_vec();
+        for _ in 0..3 {
+            tokens.extend_from_slice(&reference);
+            tokens.push(0x03);
+        }
+        assert_eq!(
+            render_formula(&tokens, None).as_deref(),
+            Some("=(((A1+A1)+A1)+A1)")
+        );
+        let mut tokens = reference.to_vec();
+        for _ in 0..5_000 {
+            tokens.extend_from_slice(&reference);
+            tokens.push(0x03);
+        }
+        let rendered = render_formula(&tokens, None).unwrap();
+        assert_eq!(rendered.len(), 1 + 2 + 5_000 * 5);
+        assert!(rendered.starts_with("=((((") && rendered.ends_with("+A1)+A1)"));
     }
 
     #[test]
