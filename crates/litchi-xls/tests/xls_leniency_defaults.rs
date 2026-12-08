@@ -812,6 +812,30 @@ fn cell_text_both(package: &[u8]) -> (CellValue, CellValue) {
 }
 
 #[test]
+fn both_workbook_owners_report_an_understated_shared_string_count() {
+    let mut payload = sst_payload(&[u16::from(b'A')], &[]);
+    payload[..4].copy_from_slice(&0u32.to_le_bytes());
+    let package = with_sst(payload);
+    assert_repairs(
+        &package,
+        &[(
+            workbook_defect(litchi_xls::WorkbookDefect::SharedStringReferenceCount),
+            0,
+            0,
+        )],
+    );
+    let expected = CellValue::String("A".to_owned());
+    assert_eq!(cell_text_both(&package), (expected.clone(), expected));
+    assert_eq!(
+        litchi_xls::Package::from_bytes(&package)
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        package
+    );
+}
+
+#[test]
 fn an_unpaired_shared_string_surrogate_decodes_to_the_replacement_character() {
     let package = with_sst(sst_payload(&[0x0041, 0xD800, 0x0042], &[]));
     assert_repairs(
