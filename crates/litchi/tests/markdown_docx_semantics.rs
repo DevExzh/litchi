@@ -419,3 +419,28 @@ fn notes_show_wrappers_and_fields_like_the_body() {
         );
     }
 }
+
+#[test]
+fn fields_nested_in_an_instruction_are_not_shown() {
+    // `{ IF { MERGEFIELD Gender } = "M" "Sir" "Madam" }`: the merge field's
+    // result is part of the IF field's instruction.
+    let document_xml = body_document(
+        r#"<w:p><w:r><w:t xml:space="preserve">Dear </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> IF </w:instrText></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> MERGEFIELD Gender </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>«Gender»</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:instrText xml:space="preserve"> = "M" "Sir" "Madam" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Madam</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>,</w:t></w:r></w:p>"#,
+    );
+    assert_markdown(&document_xml, "Dear Madam,\n\n");
+}
+
+#[test]
+fn hyperlink_field_sharing_one_run_with_its_result_is_refused() {
+    let document_xml = body_document(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText xml:space="preserve"> HYPERLINK "https://example.test/x" </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>site</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    );
+    let (_temporary, routes) = routes(&docx(&document_xml));
+    for (route, file) in &routes {
+        assert_refused(
+            file.to_markdown(),
+            "shares a run with its field marks",
+            route,
+        );
+    }
+}

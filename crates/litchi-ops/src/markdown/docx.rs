@@ -445,10 +445,11 @@ enum FieldMark {
 /// The complex fields of one paragraph as its runs were projected.
 #[derive(Default)]
 struct FieldScan {
-    /// The marks in source order, each with its run.
-    marks: Vec<(usize, FieldMark)>,
-    /// Runs holding a mark that also show content.
-    shown: HashSet<usize>,
+    /// The marks in source order, each with its run and the number of the
+    /// run's shown items before it.
+    marks: Vec<(usize, usize, FieldMark)>,
+    /// The number of shown items of each run holding a mark.
+    shown: HashMap<usize, usize>,
     /// The pieces of each run holding an end mark, the end marks among
     /// them.
     ends: HashMap<usize, Vec<RunPiece>>,
@@ -465,9 +466,9 @@ impl FieldScan {
     /// Apply the paragraph's complex fields to `projection`: a `HYPERLINK`
     /// field becomes a link around its result, and a field with no result
     /// shows its button text or symbol, or is refused when it draws its
-    /// text. A
-    /// field's instruction is never shown, and its cached result shows as
-    /// the runs that hold it. A field that begins in another paragraph is
+    /// text. A field's instruction is never shown, nor the runs inside it
+    /// (the results of fields nested in it among them), and its cached
+    /// result shows as the runs that hold it. A field that begins in another paragraph is
     /// read no further than its result: a `HYPERLINK` field crossing a
     /// paragraph mark is refused.
     fn apply(self, projection: &mut ParagraphProjection) -> Result<()> {
@@ -479,11 +480,44 @@ impl FieldScan {
         if marks.is_empty() {
             return Ok(());
         }
+        let in_instruction =
+            |stack: &[OpenField]| stack.iter().any(|field| field.separate.is_none());
+        let shows = |run: usize| shown.get(&run).copied().unwrap_or(0) > 0;
         let mut stack: Vec<OpenField> = Vec::new();
         // The number of end marks consumed in each run, to find the next.
         let mut ends_seen: HashMap<usize, usize> = HashMap::new();
         let mut links = Vec::new();
-        for (run, mark) in marks {
+        // Runs whose content is all inside a field instruction, and the
+        // shown items of each run holding marks inside and outside one.
+        let mut hidden = Vec::new();
+        let mut inside: HashMap<usize, usize> = HashMap::new();
+        let mut outside: HashMap<usize, usize> = HashMap::new();
+        let mut placed = HashSet::new();
+        let mut count = |stack: &[OpenField], run: usize, from: usize, to: usize| {
+            if to > from {
+                let side = if in_instruction(stack) {
+                    &mut inside
+                } else {
+                    &mut outside
+                };
+                *side.entry(run).or_insert(0) += to - from;
+            }
+        };
+        let mut current: Option<(usize, usize)> = None;
+        for (run, at, mark) in marks {
+            match current {
+                Some((previous, from)) if previous == run => count(&stack, run, from, at),
+                Some((previous, from)) => {
+                    let total = shown.get(&previous).copied().unwrap_or(0);
+                    count(&stack, previous, from, total);
+                    if in_instruction(&stack) {
+                        hidden.extend(previous + 1..run);
+                    }
+                    count(&stack, run, 0, at);
+                },
+                None => count(&stack, run, 0, at),
+            }
+            current = Some((run, at));
             match mark {
                 FieldMark::Begin => stack.push(OpenField {
                     instruction: String::new(),
@@ -510,47 +544,60 @@ impl FieldScan {
                     let Some(field) = stack.pop() else {
                         continue;
                     };
-                    if let Some(separate) = field.separate {
+                    // A field inside another field's instruction is not
+                    // shown.
+                    if in_instruction(&stack) {
+                        continue;
+                    }
+                    let text = if let Some(separate) = field.separate {
                         let keyword = super::inline::field_keyword(&field.instruction);
-                        if separate + 1 >= run
-                            && !shown.contains(&separate)
-                            && !shown.contains(&run)
-                            && (keyword == "SYMBOL"
-                                || super::inline::draws_from_instruction(&keyword))
-                        {
-                            // A field Word draws whose stored result is empty.
-                            if let Some(text) = unseparated_field(&field.instruction)? {
-                                place_field_text(projection, &mut ends, run, this_end, &text)?;
-                            }
-                            continue;
-                        }
-                        let Some((destination, title)) = field_link(&field.instruction)? else {
-                            continue;
-                        };
-                        let start_run = separate + 1;
-                        if start_run >= run {
-                            continue;
-                        }
-                        if shown.contains(&separate) || shown.contains(&run) {
+                        let link = field_link(&field.instruction)?;
+                        if link.is_some() && (shows(separate) || shows(run)) {
                             return Err(unrepresentable(
                                 "Markdown export cannot place a DOCX HYPERLINK field whose result shares a run with its field marks",
                             ));
                         }
-                        check_link_runs(&projection.runs[start_run..run])?;
-                        links.push(Link {
-                            start_run,
-                            end_run: run,
-                            destination,
-                            title,
-                        });
-                    } else {
-                        if let Some(text) = unseparated_field(&field.instruction)?
-                            && !text.is_empty()
-                        {
-                            place_field_text(projection, &mut ends, run, this_end, &text)?;
+                        let start_run = separate + 1;
+                        if start_run >= run && !shows(separate) && !shows(run) {
+                            // A field Word draws whose stored result is empty.
+                            if keyword == "SYMBOL"
+                                || super::inline::draws_from_instruction(&keyword)
+                            {
+                                unseparated_field(&field.instruction)?
+                            } else {
+                                None
+                            }
+                        } else {
+                            if let Some((destination, title)) = link
+                                && start_run < run
+                            {
+                                check_link_runs(&projection.runs[start_run..run])?;
+                                links.push(Link {
+                                    start_run,
+                                    end_run: run,
+                                    destination,
+                                    title,
+                                });
+                            }
+                            None
                         }
+                    } else {
+                        unseparated_field(&field.instruction)?
+                    };
+                    if let Some(text) = text
+                        && !text.is_empty()
+                    {
+                        place_field_text(projection, &mut ends, run, this_end, &text)?;
+                        placed.insert(run);
                     }
                 },
+            }
+        }
+        if let Some((run, from)) = current {
+            let total = shown.get(&run).copied().unwrap_or(0);
+            count(&stack, run, from, total);
+            if in_instruction(&stack) {
+                hidden.extend(run + 1..projection.runs.len());
             }
         }
         if stack
@@ -560,6 +607,19 @@ impl FieldScan {
             return Err(unrepresentable(
                 "Markdown export cannot place a DOCX HYPERLINK field that crosses a paragraph mark",
             ));
+        }
+        for &run in inside.keys() {
+            if outside.contains_key(&run) || placed.contains(&run) {
+                return Err(unrepresentable(
+                    "Markdown export cannot split a DOCX run between a field instruction and shown text",
+                ));
+            }
+            hidden.push(run);
+        }
+        for run in hidden {
+            if let Some(projected) = projection.runs.get_mut(run) {
+                *projected = RunProjection::Deleted;
+            }
         }
         if !links.is_empty() {
             projection.links.extend(links);
@@ -753,6 +813,9 @@ fn project_run(
     } = *package;
     let contents = run.contents()?;
     let mut marks = Vec::new();
+    // How many shown items the run holds so far, to place its field marks
+    // among them.
+    let mut shown_items = 0usize;
     let mut images = Vec::new();
     let mut note = None;
     let mut has_visible_text = false;
@@ -766,6 +829,18 @@ fn project_run(
     };
 
     for content in contents {
+        let shows = match &content {
+            litchi_docx::RunContent::Text(text) => !text.is_empty(),
+            litchi_docx::RunContent::FootnoteMark | litchi_docx::RunContent::EndnoteMark => false,
+            litchi_docx::RunContent::Unknown(child) => !matches!(
+                run_child(child.xml_bytes()),
+                RunChild::Silent | RunChild::Field(_)
+            ),
+            _ => true,
+        };
+        if shows {
+            shown_items += 1;
+        }
         match content {
             litchi_docx::RunContent::Text(text) => {
                 has_visible_text |= !text.is_empty();
@@ -874,7 +949,7 @@ fn project_run(
                     if matches!(mark, FieldMark::End) {
                         pieces.push(RunPiece::FieldEnd);
                     }
-                    marks.push(mark);
+                    marks.push((shown_items, mark));
                 },
                 RunChild::Shown(text) => {
                     has_visible_text = true;
@@ -919,9 +994,7 @@ fn project_run(
         ));
     }
     if !marks.is_empty() {
-        if has_visible_text || !images.is_empty() || note.is_some() {
-            fields.shown.insert(run_index);
-        }
+        fields.shown.insert(run_index, shown_items);
         if pieces
             .iter()
             .any(|piece| matches!(piece, RunPiece::FieldEnd))
@@ -930,7 +1003,7 @@ fn project_run(
         }
         fields
             .marks
-            .extend(marks.into_iter().map(|mark| (run_index, mark)));
+            .extend(marks.into_iter().map(|(at, mark)| (run_index, at, mark)));
     }
     pieces.retain(|piece| !matches!(piece, RunPiece::FieldEnd));
     if !images.is_empty() {
