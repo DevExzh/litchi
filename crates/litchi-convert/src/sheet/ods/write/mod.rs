@@ -132,7 +132,7 @@ fn content(
         && book.names.is_empty()
     {
         let model = model(0);
-        let columns = table::columns(sheet);
+        let columns = table::columns(sheet, styles);
         prefix.push_str(&calculation);
         prefix.push_str(&table::opening(&model, sheet, &columns));
         prefix.push_str("<table:table-rows>");

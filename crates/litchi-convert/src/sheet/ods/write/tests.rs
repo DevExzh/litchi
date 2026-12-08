@@ -721,6 +721,17 @@ fn formatted_columns_cover_short_and_empty_rows_to_the_grid_edge() {
     }
     let options = Options::new().on_loss(OnLoss::Fail);
     let bytes = write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
+    let styles = styles::Styles::new(&book, &mut Recorder::new(&options)).unwrap();
+    let plain = styles.cell(0).0;
+    let default_columns = format!(
+        r#"<table:table-column table:number-columns-repeated="16381" table:default-cell-style-name="{plain}"/>"#
+    );
+    assert_eq!(
+        part(&bytes, "content.xml")
+            .matches(&default_columns)
+            .count(),
+        3
+    );
     let doc = litchi_ods::Package::from_bytes(&bytes)
         .unwrap()
         .workbook()

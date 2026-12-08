@@ -19,7 +19,7 @@ pub(super) fn write_table(
     rec: &mut Recorder<'_>,
     mut send: impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
-    let columns = columns(sheet);
+    let columns = columns(sheet, model.styles);
     let mut out = opening(&model, sheet, &columns);
     send(&out)?;
     let mut next = rows(&model, sheet, &columns);
@@ -32,7 +32,7 @@ pub(super) fn write_table(
     send(&out)
 }
 
-pub(super) fn opening(model: &Cells<'_>, sheet: &Sheet, columns: &[ColumnSpan]) -> String {
+pub(super) fn opening(model: &Cells<'_>, sheet: &Sheet, columns: &Columns) -> String {
     let mut out = format!(r#"<table:table table:name="{}""#, escaped(&sheet.name));
     if sheet.visibility != Visibility::Visible {
         out.push_str(r#" table:style-name="hidden""#);
@@ -42,7 +42,7 @@ pub(super) fn opening(model: &Cells<'_>, sheet: &Sheet, columns: &[ColumnSpan]) 
     }
     out.push('>');
     let mut first = 0;
-    for col in columns {
+    for col in &columns.spans {
         out.push_str("<table:table-column");
         repeat_attr(&mut out, "columns", col.end - first);
         if let Some(width) = col.width.filter(|w| width_twips(*w) != 0) {
@@ -62,20 +62,17 @@ pub(super) fn opening(model: &Cells<'_>, sheet: &Sheet, columns: &[ColumnSpan]) 
 pub(super) fn rows<'a>(
     model: &'a Cells<'a>,
     sheet: &'a Sheet,
-    columns: &'a [ColumnSpan],
+    columns: &'a Columns,
 ) -> impl FnMut(&mut String, &mut Recorder<'_>) -> Result<bool> + 'a {
     // Calc can apply a row's default cell style to unstyled cells in the
     // preceding row. Use column inheritance only on sheets without row defaults.
     let styled_rows = sheet.rows.values().filter(|info| info.xf.is_some()).count();
-    let column_defaults = if styled_rows == 0 { columns } else { &[] };
-    let plain = model.styles.cell(0).0;
-    let column_end = columns
-        .iter()
-        .rfind(|span| {
-            let name = model.styles.cell(span.xf).0;
-            !name.is_empty() && name != plain
-        })
-        .map_or(0, |span| span.end);
+    let column_defaults = if styled_rows == 0 {
+        columns.spans.as_slice()
+    } else {
+        &[]
+    };
+    let column_end = columns.styled_end;
     let mut reported_partial_row = false;
     let mut starts = sheet.merges.clone();
     starts.sort_unstable();
@@ -213,7 +210,7 @@ pub(super) fn rows<'a>(
             columns: column_defaults,
             width: row_style_width,
             explicit_columns: if preceding_rows.contains(&row) {
-                columns
+                &columns.spans
             } else {
                 &[]
             },
@@ -251,16 +248,20 @@ fn repeat_attr(out: &mut String, axis: &str, repeat: u32) {
     }
 }
 
-/// Column declarations in document order, including gaps. Their default
-/// cell styles are also used to decide which direct overrides to emit.
-pub(super) struct ColumnSpan {
+/// Column declarations in document order and the end of the last non-default format.
+pub(super) struct Columns {
+    spans: Vec<ColumnSpan>,
+    styled_end: u32,
+}
+
+struct ColumnSpan {
     end: u32,
     width: Option<f64>,
     hidden: bool,
     xf: u32,
 }
 
-pub(super) fn columns(sheet: &Sheet) -> Vec<ColumnSpan> {
+pub(super) fn columns(sheet: &Sheet, styles: &Styles) -> Columns {
     let default = |end| ColumnSpan {
         end,
         width: sheet.default_column_width,
@@ -286,7 +287,18 @@ pub(super) fn columns(sheet: &Sheet) -> Vec<ColumnSpan> {
             });
         }
     }
-    let extent = if sheet.default_column_width.is_some()
+    let plain = styles.cell(0).0;
+    let styled_end = spans
+        .iter()
+        .rfind(|col| {
+            let style = styles.cell(col.xf).0;
+            !style.is_empty() && style != plain
+        })
+        .map_or(0, |col| col.end);
+    // The final repeated row covers the full grid. End the formatted columns
+    // explicitly so Calc does not extend the last one's style across that row.
+    let extent = if styled_end != 0
+        || sheet.default_column_width.is_some()
         || sheet.rows.values().any(|info| info.xf.is_some())
     {
         litchi_sheet::COLUMNS
@@ -296,7 +308,7 @@ pub(super) fn columns(sheet: &Sheet) -> Vec<ColumnSpan> {
     if extent > pos {
         spans.push(default(extent));
     }
-    spans
+    Columns { spans, styled_end }
 }
 
 fn stored_columns(sheet: &Sheet) -> u32 {
