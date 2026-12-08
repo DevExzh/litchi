@@ -43,6 +43,18 @@ class ConversionExportTests(unittest.TestCase):
                     on_loss=L.OnLoss.Fail,
                 )
 
+    def test_output_check_controls_output_only_findings(self) -> None:
+        source = L.open(fixture("microsoft-office/word/word-recorded-macro.doc"))
+        verified = source.convert_to(L.FileFormat.Docx)
+        self.assertTrue(verified.report.findings)
+        with self.assertRaises(L.LitchiError):
+            source.convert_to(L.FileFormat.Docx, on_loss=L.OnLoss.Fail)
+        unchecked = source.convert_to(
+            L.FileFormat.Docx, on_loss=L.OnLoss.Fail, verify_output=False
+        )
+        self.assertFalse(unchecked.report.findings)
+        self.assertEqual(unchecked.output, verified.output)
+
     def test_loss_finding_keeps_typed_category_location_and_reason(self) -> None:
         source = L.open(fixture("microsoft-office/powerpoint/powerpoint-visual-objects.pptx"))
         converted = source.convert_to(L.FileFormat.Ppt)
