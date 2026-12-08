@@ -23,16 +23,49 @@ pub(crate) fn error_text(code: u8) -> String {
 }
 
 /// XLS cell implementation
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Cell {
     row: u32,
     col: u32,
     value: CellValue,
-    formula: Option<Arc<str>>,
-    formula_bytes: Option<Vec<u8>>,
-    formula_metadata: Option<Metadata>,
+    /// Formula text, tokens and flags; most cells have none, so they share
+    /// one allocation that a plain cell does not pay for.
+    formula: Option<Box<FormulaParts>>,
     shared_string_index: Option<u32>,
     xf_index: u16,
+}
+
+/// The formula parts of a cell.
+#[derive(Clone, Default)]
+struct FormulaParts {
+    text: Option<Arc<str>>,
+    bytes: Option<Vec<u8>>,
+    metadata: Option<Metadata>,
+}
+
+impl std::fmt::Debug for Cell {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("Cell")
+            .field("row", &self.row)
+            .field("col", &self.col)
+            .field("value", &self.value)
+            .field("formula", &self.formula_text())
+            .field(
+                "formula_bytes",
+                &self.formula.as_ref().and_then(|parts| parts.bytes.as_ref()),
+            )
+            .field(
+                "formula_metadata",
+                &self
+                    .formula
+                    .as_ref()
+                    .and_then(|parts| parts.metadata.as_ref()),
+            )
+            .field("shared_string_index", &self.shared_string_index)
+            .field("xf_index", &self.xf_index)
+            .finish()
+    }
 }
 
 impl Cell {
@@ -58,8 +91,6 @@ impl Cell {
             col,
             value,
             formula: None,
-            formula_bytes: None,
-            formula_metadata: None,
             shared_string_index: None,
             xf_index: 0,
         }
@@ -72,9 +103,10 @@ impl Cell {
             row,
             col,
             value,
-            formula: Some(Arc::from(formula)),
-            formula_bytes: None,
-            formula_metadata: None,
+            formula: Some(Box::new(FormulaParts {
+                text: Some(Arc::from(formula)),
+                ..FormulaParts::default()
+            })),
             shared_string_index: None,
             xf_index: 0,
         }
@@ -105,18 +137,16 @@ impl Cell {
             CellRecord::LabelSst { sst_index, .. } => Some(*sst_index),
             _ => None,
         };
-        let formula_metadata = match record {
-            CellRecord::Formula { metadata, .. } => Some(metadata.clone()),
-            _ => None,
-        };
         let row = u32::from(record.row());
         let col = u32::from(record.col());
         let formula = match record {
-            CellRecord::Formula { formula, .. } => render_formula(formula, formula_context),
-            _ => None,
-        };
-        let formula_bytes = match record {
-            CellRecord::Formula { formula, .. } => Some(formula.clone()),
+            CellRecord::Formula {
+                formula, metadata, ..
+            } => Some(Box::new(FormulaParts {
+                text: render_formula(formula, formula_context).map(Arc::from),
+                bytes: Some(formula.clone()),
+                metadata: Some(metadata.clone()),
+            })),
             _ => None,
         };
         let value = if let CellRecord::LabelSst { sst_index, .. } = record {
@@ -141,9 +171,7 @@ impl Cell {
             row,
             col,
             value,
-            formula: formula.map(Arc::from),
-            formula_bytes,
-            formula_metadata,
+            formula,
             shared_string_index,
             xf_index,
         }
@@ -167,20 +195,20 @@ impl Cell {
     /// [`Self::formula_bytes`].
     #[must_use]
     pub fn formula(&self) -> Option<&str> {
-        self.formula.as_deref()
+        self.formula_text().map(|text| &**text)
     }
 
     /// Original BIFF formula token stream for cells read from a workbook.
     #[must_use]
     pub fn formula_bytes(&self) -> Option<&[u8]> {
-        self.formula_bytes.as_deref()
+        self.formula.as_ref()?.bytes.as_deref()
     }
 
     /// Typed BIFF8 calculation flags and application cache for a formula read
     /// from a workbook.
     #[must_use]
     pub fn formula_metadata(&self) -> Option<&Metadata> {
-        self.formula_metadata.as_ref()
+        self.formula.as_ref()?.metadata.as_ref()
     }
 
     /// BIFF8 Array owner covering this Formula cell, when present.
@@ -189,7 +217,11 @@ impl Cell {
     /// the token stream or external content referenced by it.
     #[must_use]
     pub fn array_formula(&self) -> Option<&ArrayFormula> {
-        self.formula_metadata.as_ref()?.array_owner()
+        self.formula_metadata()?.array_owner()
+    }
+
+    fn formula_text(&self) -> Option<&Arc<str>> {
+        self.formula.as_ref()?.text.as_ref()
     }
 
     /// Whether this cell participates in a structurally valid BIFF8 Array.
@@ -200,25 +232,38 @@ impl Cell {
 
     /// The rendered formula text, shared without copying.
     pub(crate) fn formula_arc(&self) -> Option<Arc<str>> {
-        self.formula.clone()
+        self.formula_text().cloned()
     }
 
     pub(crate) fn set_rendered_formula(&mut self, formula: Option<String>) {
-        self.formula = formula.map(Arc::from);
+        self.set_rendered_formula_arc(formula.map(Arc::from));
     }
 
     pub(crate) fn set_rendered_formula_arc(&mut self, formula: Option<Arc<str>>) {
-        self.formula = formula;
+        match (self.formula.as_mut(), formula) {
+            (Some(parts), text) => parts.text = text,
+            (None, None) => {},
+            (None, Some(text)) => {
+                self.formula = Some(Box::new(FormulaParts {
+                    text: Some(text),
+                    ..FormulaParts::default()
+                }));
+            },
+        }
     }
 
     /// Whether this cell was decoded from a BIFF `Formula` record, which is
     /// the only kind an Array owner can attach to.
-    pub(crate) const fn is_formula_record(&self) -> bool {
-        self.formula_metadata.is_some()
+    pub(crate) fn is_formula_record(&self) -> bool {
+        self.formula_metadata().is_some()
     }
 
     pub(crate) fn set_array_formula(&mut self, owner: Arc<ArrayFormula>) -> bool {
-        let Some(metadata) = self.formula_metadata.as_mut() else {
+        let Some(metadata) = self
+            .formula
+            .as_mut()
+            .and_then(|parts| parts.metadata.as_mut())
+        else {
             return false;
         };
         metadata.attach_array(owner);
@@ -301,7 +346,9 @@ impl CellTrait for Cell {
     }
 
     fn is_formula(&self) -> bool {
-        self.formula.is_some() || self.formula_bytes.is_some()
+        self.formula
+            .as_ref()
+            .is_some_and(|parts| parts.text.is_some() || parts.bytes.is_some())
     }
 }
 
