@@ -19,6 +19,7 @@ web_functions = ["dep:urlencoding", "dep:sxd-document", "dep:sxd-xpath"]
 [dependencies]
 chrono       = { workspace = true }
 litchi-core  = { workspace = true }
+litchi-sheet = { workspace = true }
 num-complex  = { workspace = true }
 once_cell    = { workspace = true }
 parking_lot  = { workspace = true }
