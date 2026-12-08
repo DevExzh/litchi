@@ -646,17 +646,12 @@ impl Reader<'_, '_, '_> {
         };
         let blip = BlipKey::new(&self.blip_hasher, file.kind(), stored);
         match self.blips.get(&blip) {
-            Some(&Some(index)) => {
+            Some(&BlipState::Decoded(index)) => {
                 self.images.insert(key, index);
                 return Ok(Some((index, size)));
             },
-            Some(None) => {
-                let from = report_kind(file.kind());
-                self.recorder.dropped(
-                    Category::Images,
-                    location,
-                    Reason::ImageConversionFailed { from },
-                )?;
+            Some(&state) => {
+                self.drop_blip(state, file.kind(), location)?;
                 return Ok(None);
             },
             None => {},
@@ -664,21 +659,19 @@ impl Reader<'_, '_, '_> {
         // A metafile is stored compressed and a WMF without its placeable
         // header; the package part is the standalone file.
         let budget = self.image_budget;
+        #[cfg(test)]
+        BLIP_DECODES.with(|count| count.set(count.get() + 1));
         let data = match file.file_data_within(budget) {
             Ok(Some(data)) => data,
-            Ok(None) => {
-                self.blips.insert(blip, None);
-                let from = report_kind(file.kind());
-                self.recorder.dropped(
-                    Category::Images,
-                    location,
-                    Reason::ImageConversionFailed { from },
-                )?;
-                return Ok(None);
-            },
-            Err(_) => {
-                self.recorder
-                    .dropped(Category::Images, location, Reason::UnreadableSource)?;
+            failed => {
+                // Remembered, so that no other reference decodes it again.
+                let state = if failed.is_ok() {
+                    BlipState::OverBudget
+                } else {
+                    BlipState::Unreadable
+                };
+                self.blips.insert(blip, state);
+                self.drop_blip(state, file.kind(), location)?;
                 return Ok(None);
             },
         };
@@ -694,8 +687,24 @@ impl Reader<'_, '_, '_> {
         let index = self.model.images.len();
         self.model.images.push(ImageData { bytes, kind });
         self.images.insert(key, index);
-        self.blips.insert(blip, Some(index));
+        self.blips.insert(blip, BlipState::Decoded(index));
         Ok(Some((index, size)))
+    }
+
+    /// Records a picture whose BLIP was not decoded as dropped.
+    fn drop_blip(
+        &mut self,
+        state: BlipState,
+        kind: litchi_doc::writer::PictureKind,
+        location: Location,
+    ) -> Result<()> {
+        let reason = match state {
+            BlipState::OverBudget => Reason::ImageConversionFailed {
+                from: report_kind(kind),
+            },
+            BlipState::Decoded(_) | BlipState::Unreadable => Reason::UnreadableSource,
+        };
+        self.recorder.dropped(Category::Images, location, reason)
     }
 
     /// The displayed size of an inline picture in EMUs, from its `PICF`.
@@ -1171,6 +1180,23 @@ impl BlipKey {
             digest: hasher.hash_one(stored),
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// BLIP decodes this thread attempted, for tests.
+    pub(crate) static BLIP_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// What decoding a stored BLIP gave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BlipState {
+    /// The model image index of the decoded picture.
+    Decoded(usize),
+    /// The decoded-picture budget could not hold it.
+    OverBudget,
+    /// It could not be decoded.
+    Unreadable,
 }
 
 /// The report's image kind of a stored BLIP kind.

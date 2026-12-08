@@ -1023,7 +1023,11 @@ mod tests {
     /// stream of the same length and marked compressed.
     fn shared_compressed_emf_doc() -> litchi_doc::Package {
         let header = emf_header(INFLATED_BYTES);
-        let stream = zlib_of_zeros(&header, INFLATED_BYTES - header.len());
+        shared_emf_doc(&zlib_of_zeros(&header, INFLATED_BYTES - header.len()))
+    }
+
+    /// A DOC whose inline pictures all store `stream` as one deflated EMF.
+    fn shared_emf_doc(stream: &[u8]) -> litchi_doc::Package {
         let mut placeholder = emf_header(stream.len());
         while placeholder.len() < stream.len() {
             placeholder.push(b"LITCHI-PAD"[placeholder.len() % 10]);
@@ -1044,7 +1048,7 @@ mod tests {
             let start = at + found;
             assert_eq!(bytes[start - 2], 0xFE, "uncompressed metafile marker");
             bytes[start - 2] = 0x00;
-            bytes[start..start + stream.len()].copy_from_slice(&stream);
+            bytes[start..start + stream.len()].copy_from_slice(stream);
             patched += 1;
             at = start + stream.len();
         }
@@ -1070,7 +1074,9 @@ mod tests {
     fn a_blip_shared_by_many_pictures_is_decoded_once() {
         let source = shared_compressed_emf_doc();
         let limits = crate::Limits::new().max_output_bytes(2 * INFLATED_BYTES as u64);
+        from_doc::BLIP_DECODES.with(|count| count.set(0));
         let converted = doc_to_docx(&source, &Options::new().limits(limits)).unwrap();
+        assert_eq!(from_doc::BLIP_DECODES.with(std::cell::Cell::get), 1);
         let (document, _) = litchi_docx::compose::read(&converted.output).unwrap();
         assert_eq!(document.images.len(), 1);
         assert_eq!(document.images[0].bytes.len(), INFLATED_BYTES);
@@ -1192,5 +1198,26 @@ mod tests {
         let (document, _) = litchi_docx::compose::read(&converted.output).unwrap();
         let headers = compose_header_footer_content(&document, Story::Header);
         assert!(headers.contains("inherited"), "{headers:?}");
+    }
+
+    /// A BLIP that cannot be decoded is tried once, however many pictures
+    /// store it.
+    #[test]
+    fn an_undecodable_blip_shared_by_many_pictures_is_tried_once() {
+        let header = emf_header(INFLATED_BYTES);
+        let mut stream = zlib_of_zeros(&header, INFLATED_BYTES - header.len());
+        // A wrong Adler-32 checksum: the stream inflates, then fails.
+        let last = stream.len() - 1;
+        stream[last] ^= 0xFF;
+        let source = shared_emf_doc(&stream);
+        from_doc::BLIP_DECODES.with(|count| count.set(0));
+        let converted = doc_to_docx(&source, &Options::new()).unwrap();
+        assert_eq!(from_doc::BLIP_DECODES.with(std::cell::Cell::get), 1);
+        let unreadable = converted
+            .report
+            .findings_in(Category::Images)
+            .filter(|finding| finding.reason == Reason::UnreadableSource)
+            .count();
+        assert_eq!(unreadable, SHARED_PICTURES);
     }
 }

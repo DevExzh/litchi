@@ -2,6 +2,8 @@
 
 mod props;
 mod stories;
+#[cfg(test)]
+pub(crate) use stories::BLIP_DECODES;
 mod styles;
 mod tables;
 
@@ -178,9 +180,8 @@ struct Reader<'d, 'r, 'o> {
     marks: BTreeMap<u32, Vec<Mark>>,
     /// Picture offset or drawing shape id to model image index.
     images: HashMap<(bool, u32), usize>,
-    /// Stored BLIP to model image index, so that each BLIP is decoded
-    /// once; `None` for one dropped because the budget could not hold it.
-    blips: HashMap<stories::BlipKey, Option<usize>>,
+    /// What decoding each stored BLIP gave, so that each is decoded once.
+    blips: HashMap<stories::BlipKey, stories::BlipState>,
     blip_hasher: std::collections::hash_map::RandomState,
     /// Decoded picture bytes the conversion may still hold.
     image_budget: u64,
