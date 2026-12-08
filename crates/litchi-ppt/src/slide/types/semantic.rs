@@ -540,6 +540,24 @@ impl Slide<'_> {
         self.record.find_child(RecordType::PPDrawing).is_some()
     }
 
+    /// Read this slide's OfficeArt drawing with its admitted record and depth limits.
+    /// Background shapes are in the drawing container's direct records.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed error for invalid drawing records or exceeded limits.
+    pub fn officeart_drawing(&self) -> Result<Option<crate::odraw::Drawing<'_>>> {
+        self.record
+            .find_child(RecordType::PPDrawing)
+            .map(|record| {
+                crate::odraw::parse_drawing(
+                    &record.data,
+                    &crate::odraw::limits_for_source(self.source_limits),
+                )
+            })
+            .transpose()
+    }
+
     /// Get raw slide record for advanced use cases.
     #[inline]
     pub fn record(&self) -> &Record {

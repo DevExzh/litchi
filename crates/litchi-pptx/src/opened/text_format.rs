@@ -2293,3 +2293,6 @@ fn rewrite_body_text(
 mod structure;
 pub use structure::TextBody;
 pub(crate) use structure::{Change as TextChange, stage_text_structure_with_limits};
+
+#[path = "xml/paragraphs.rs"]
+pub(super) mod paragraphs;

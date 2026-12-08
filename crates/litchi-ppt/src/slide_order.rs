@@ -1174,8 +1174,20 @@ impl Snapshot {
     /// admitted for exact no-op planning; changed operations return
     /// [`Refusal::Signed`] before publication.
     pub(crate) fn edit(&self) -> Result<Transaction> {
-        self.require_editable()?;
+        self.start_edit(false)
+    }
+
+    pub(crate) fn start_edit(&self, allow_dual_text: bool) -> Result<Transaction> {
+        let dual_text_only = match self.require_editable() {
+            Err(Error::Refused(Refusal::DualFormatSource)) if allow_dual_text => true,
+            result => {
+                result?;
+                false
+            },
+        };
         Ok(Transaction {
+            dual_text_only,
+            edit_report: Default::default(),
             source: self.clone(),
             working: self.clone(),
             document: self.document.edit(),
@@ -1258,9 +1270,18 @@ impl Snapshot {
     ///
     /// Returns an error for an unsupported vocabulary, malformed selector,
     /// failed exact-artifact/order precondition, or refused move.
+    #[cfg(test)]
     pub(crate) fn apply_durable<Mode>(
         &self,
         patch: &litchi_core::patch::Patch<Mode>,
+    ) -> Result<Self> {
+        self.apply_durable_reporting(patch, &mut crate::ToleranceReport::default())
+    }
+
+    pub(crate) fn apply_durable_reporting<Mode>(
+        &self,
+        patch: &litchi_core::patch::Patch<Mode>,
+        report: &mut crate::ToleranceReport,
     ) -> Result<Self> {
         if patch.format() != "litchi-ppt" {
             return Err(invalid_durable_patch("unsupported durable patch format"));
@@ -1275,10 +1296,10 @@ impl Snapshot {
             if is_formatting_operation(&operations[index].op) {
                 current = match operations[index].op.as_str() {
                     "presentation.shape-text.set" => {
-                        apply_durable_text(&current, &operations[index])?
+                        apply_durable_text(&current, &operations[index], report)?
                     },
                     "presentation.notes-text.set" => {
-                        apply_durable_notes_text(&current, &operations[index])?
+                        apply_durable_notes_text(&current, &operations[index], report)?
                     },
                     "presentation.shape-anchor.set" => {
                         apply_durable_anchor(&current, &operations[index])?
@@ -1852,6 +1873,8 @@ impl DocumentChange {
 /// Isolated failure-atomic edit over one opened presentation's slide order.
 #[derive(Debug, Clone)]
 pub(crate) struct Transaction {
+    pub(crate) dual_text_only: bool,
+    pub(crate) edit_report: crate::leniency::ToleranceReport,
     source: Snapshot,
     working: Snapshot,
     document: document_structure::Transaction,
@@ -2398,6 +2421,11 @@ impl Transaction {
             }
             return Err(Error::Refused(Refusal::Signed));
         }
+        if self.dual_text_only {
+            return self
+                .set_shape_texts_mapped(&[(target, after.as_str())])
+                .map(drop);
+        }
         let text_snapshot =
             crate::text_edit::Snapshot::from_shared_bytes(self.working.shared_bytes())?;
         let mut text_edit = match text_snapshot.edit_text_in(source_target, self.opened_source()) {
@@ -2414,6 +2442,11 @@ impl Transaction {
             },
             Err(error) => return Err(error.into()),
         };
+        if text_edit.has_positioned_annotations() {
+            return self
+                .set_shape_texts_mapped(&[(target, after.as_str())])
+                .map(drop);
+        }
         let before = text_edit.text().to_string();
         match text_edit.set_text(after.clone()) {
             Ok(()) => {},
@@ -2495,7 +2528,7 @@ impl Transaction {
             }
             return Err(Error::Refused(Refusal::Signed));
         }
-        let Some(publication) = crate::text_edit::replace_notes_text(
+        let Some(mut publication) = crate::text_edit::replace_notes_text(
             self.working.shared_bytes(),
             source_position,
             &after,
@@ -2505,7 +2538,9 @@ impl Transaction {
             return Ok(());
         };
         let before = publication.before().to_owned();
+        let report = std::mem::take(&mut publication.report);
         self.working = self.working.adopt_notes_publication(publication)?;
+        self.edit_report.append(&report);
         let change = NotesTextChange {
             slide: source_position,
             before,
@@ -2632,6 +2667,7 @@ impl Transaction {
 
         let document_changed = publication.document_changed();
         let verified = publication.take_verified_shapes();
+        let repairs = std::mem::take(&mut publication.report);
         let (working, published_changes) = self
             .working
             .adopt_text_edit_batch_publication(publication)?;
@@ -2645,6 +2681,8 @@ impl Transaction {
                 persist_id,
                 shapes: Arc::new(shapes),
             });
+        self.dual_text_only = false;
+        self.edit_report.append(&repairs);
         self.live_document_changed |= document_changed;
         let changes = published_changes
             .into_iter()
@@ -4873,6 +4911,7 @@ fn structural_preconditions(
 fn apply_durable_text(
     snapshot: &Snapshot,
     operation: &litchi_core::patch::PatchOperation,
+    report: &mut crate::ToleranceReport,
 ) -> Result<Snapshot> {
     if operation.preconditions.len() != 1 {
         return Err(invalid_durable_patch(
@@ -4906,46 +4945,38 @@ fn apply_durable_text(
         }
         return Err(Error::Refused(Refusal::Signed));
     }
-    let text_snapshot = crate::text_edit::Snapshot::from_bytes(snapshot.bytes().to_vec())?;
-    let mut edit = match text_snapshot.edit_text(target) {
-        Ok(edit) => edit,
-        Err(crate::text_edit::Error::Refused(crate::text_edit::Refusal::NoTextAtom)) => {
-            // Outline-backed placeholder text lives in the live document;
-            // the root transaction owns that publication.
-            let current = crate::text_edit::inspect_shape_text_readonly(
-                snapshot.bytes(),
-                target,
-                snapshot.open_options(),
-            )?;
-            if artifact_hash(current.as_bytes()) != expected {
-                return Err(PackageError::InvalidFormat(
-                    "PPT durable shape-text semantic precondition does not match".into(),
-                )
-                .into());
-            }
-            let mut transaction = snapshot.edit()?;
-            transaction.set_shape_text(target, replacement)?;
-            return Ok(transaction.commit()?.snapshot);
-        },
-        Err(error) => return Err(error.into()),
-    };
-    if artifact_hash(edit.text().as_bytes()) != expected {
+    let presentation =
+        crate::text_edit::presentation_with_options(snapshot.bytes(), snapshot.open_options())?;
+    let slide = presentation
+        .slide_at(target.slide().get())?
+        .ok_or(Error::Refused(Refusal::SlideNotFound {
+            position: target.slide(),
+        }))?;
+    let shape =
+        slide
+            .shapes()?
+            .get(target.shape().get())
+            .ok_or(crate::text_edit::Error::Refused(
+                crate::text_edit::Refusal::ShapeNotFound,
+            ))?;
+    if artifact_hash(shape.text()?.as_bytes()) != expected {
         return Err(PackageError::InvalidFormat(
             "PPT durable shape-text semantic precondition does not match".into(),
         )
         .into());
     }
-    edit.set_text(replacement)?;
-    let committed = edit.commit()?;
-    Snapshot::from_bytes_with_options(
-        committed.snapshot().bytes().to_vec(),
-        snapshot.open_options(),
-    )
+    let mut edit = snapshot
+        .start_edit(true)?
+        .with_opened_projection(presentation);
+    edit.set_shape_text(target, replacement)?;
+    report.append(&edit.edit_report);
+    Ok(edit.commit()?.snapshot)
 }
 
 fn apply_durable_notes_text(
     snapshot: &Snapshot,
     operation: &litchi_core::patch::PatchOperation,
+    report: &mut crate::ToleranceReport,
 ) -> Result<Snapshot> {
     if operation.preconditions.len() != 1 {
         return Err(invalid_durable_patch(
@@ -4975,6 +5006,7 @@ fn apply_durable_notes_text(
     }
     let mut transaction = snapshot.edit()?;
     transaction.set_notes_text(slide, replacement)?;
+    report.append(&transaction.edit_report);
     Ok(transaction.commit()?.snapshot)
 }
 

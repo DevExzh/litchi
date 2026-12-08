@@ -350,20 +350,7 @@ pub(crate) static STRIKE: Tokens = Tokens::new(
 /// Capitalization (`ST_TextCapsType`).
 pub(crate) static CAPS: Tokens = Tokens::new("cap", &["all", "small", "none"], &[]);
 
-/// Paragraph alignment, as OfficeCLI's `MapTextAlignToFriendly` prints it.
-pub(crate) static ALIGN: Tokens = Tokens::new(
-    "alignment",
-    &[
-        "left", "center", "right", "justify", "justLow", "dist", "thaiDist",
-    ],
-    &[
-        ("ctr", 1),
-        ("distributed", 5),
-        ("just", 3),
-        ("l", 0),
-        ("r", 2),
-    ],
-);
+pub(crate) use super::super::presentation_values::ALIGN;
 
 /// Reading direction.
 pub(crate) static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
@@ -554,6 +541,8 @@ props! {
         LayoutType = "layoutType": ValueType::Text,
         Name = "name": ValueType::Text,
         Hidden = "hidden": ValueType::Bool,
+        Background = "background": ValueType::Text,
+        Transition = "transition": ValueType::Text,
     }
 }
 
@@ -602,6 +591,11 @@ props! {
         Direction = "direction": ValueType::Token(&DIRECTION),
         Link = "link": ValueType::Text,
         Tooltip = "tooltip": ValueType::Text,
+        List = "list": ValueType::Text,
+        Fill = "fill": ValueType::Text,
+        Line = "line": ValueType::Text,
+        LineWidth = "lineWidth": EXTENT,
+        Geometry = "geometry": ValueType::Text,
     }
 }
 
@@ -758,6 +752,7 @@ props! {
         SpaceBefore = "spaceBefore": ValueType::Length(SPACING),
         SpaceAfter = "spaceAfter": ValueType::Length(SPACING),
         Size = "size": FONT_SIZE,
+        List = "list": ValueType::Text,
     }
 }
 
@@ -801,6 +796,10 @@ props! {
         PaddingRight = "padding.right": EXTENT,
         PaddingTop = "padding.top": EXTENT,
         PaddingBottom = "padding.bottom": EXTENT,
+        Colspan = "colspan": ValueType::Int,
+        Rowspan = "rowspan": ValueType::Int,
+        Hmerge = "hmerge": ValueType::Bool,
+        Vmerge = "vmerge": ValueType::Bool,
     }
 }
 
@@ -1003,8 +1002,7 @@ const fn property_gap(
     }
 }
 
-const CROP: &str = "the picture reader does not model the blip fill's a:srcRect yet";
-const SHAPE_FILL: &str = "the shape record keeps no spPr fill, line or geometry span";
+const SHAPE_FILL: &str = "the shape does not project fill opacity";
 const BODY_PROPS: &str =
     "the text-body reader applies body-property defaults, so local values are unknown";
 
@@ -1204,7 +1202,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[],
             SHAPE_IDS,
             &["/slide[N]/picture[@id=ID]", "/slide[N]/picture[N]"],
-            LINKED_FRAME_PROPS,
+            PICTURE_PROPS,
         ),
         element(
             Table,
@@ -1562,67 +1560,22 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         ),
         property_gap(
             "slide",
-            "background",
-            "not supported yet",
-            "slide backgrounds are not read per slide yet",
-        ),
-        property_gap(
-            "slide",
-            "transition",
-            "not supported yet",
-            "slide transitions are not read per slide yet",
-        ),
-        property_gap(
-            "slide",
             "notes",
             "not supported yet",
             "the slide's notes live in another part; read /slide[N]/notes",
         ),
-        property_gap("shape", "fill", "not supported yet", SHAPE_FILL),
         property_gap("shape", "opacity", "not supported yet", SHAPE_FILL),
-        property_gap("shape", "geometry", "not supported yet", SHAPE_FILL),
-        property_gap("shape", "line", "not supported yet", SHAPE_FILL),
-        property_gap("shape", "lineWidth", "not supported yet", SHAPE_FILL),
         property_gap("shape", "valign", "not supported yet", BODY_PROPS),
         property_gap("shape", "margin", "not supported yet", BODY_PROPS),
         property_gap("shape", "wrap", "not supported yet", BODY_PROPS),
         property_gap("shape", "autoFit", "not supported yet", BODY_PROPS),
         property_gap("shape", "textDirection", "not supported yet", BODY_PROPS),
         property_gap(
-            "shape",
-            "list",
-            "not supported yet",
-            "bullets are read but not yet named in OfficeCLI's list vocabulary",
-        ),
-        property_gap(
-            "paragraph",
-            "list",
-            "not supported yet",
-            "bullets are read but not yet named in OfficeCLI's list vocabulary",
-        ),
-        property_gap(
             "table",
             "colWidths",
             "not supported yet",
             "the table node does not list its grid widths; read /slide[N]/table[N]/col[N]",
         ),
-        property_gap(
-            "tc",
-            "colspan",
-            "not supported yet",
-            "the table reader does not read cell properties yet",
-        ),
-        property_gap(
-            "tc",
-            "rowspan",
-            "not supported yet",
-            "the table reader does not read cell properties yet",
-        ),
-        property_gap("picture", "crop", "not supported yet", CROP),
-        property_gap("picture", "cropLeft", "not supported yet", CROP),
-        property_gap("picture", "cropTop", "not supported yet", CROP),
-        property_gap("picture", "cropRight", "not supported yet", CROP),
-        property_gap("picture", "cropBottom", "not supported yet", CROP),
         property_gap(
             "picture",
             "mediaType",
@@ -1870,6 +1823,11 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
         CELL_PROPS[CellKey::PaddingBottom as usize],
         TextSetter::Margin(CellMargin::Bottom),
     );
+    let mut i = CellKey::Colspan as usize;
+    while i < CELL_PROPS.len() {
+        entries[i] = crate::registry::Entry::read(CELL_PROPS[i]);
+        i += 1;
+    }
     let base = CELL_PROPS.len();
     entries[base] = text_entry(write_only("text", ValueType::Text), TextSetter::Text);
     entries[base + 1] = text_entry(write_only("bold", ValueType::Bool), TextSetter::Bold);
@@ -1923,7 +1881,7 @@ const CELL_WRITE_ALIASES: [crate::registry::Alias; 17] = {
 pub(super) const CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 17> =
     crate::registry::Table::new(cell_write_entries(), CELL_WRITE_ALIASES);
 pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
-const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 3;
+const SHAPE_WRITE_COUNT: usize = SHAPE_PROPS.len() + 1;
 const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WRITE_COUNT] {
     use crate::registry::{Access, Constraint, Entry};
     let mut text_spec = PropSpec::new("text", ValueType::Text);
@@ -1935,20 +1893,6 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
         clear: true,
     };
     let mut entries = [text; SHAPE_WRITE_COUNT];
-    // Write-only until the shape record keeps its `p:spPr` fill and geometry;
-    // writable.
-    entries[SHAPE_PROPS.len() + 1] = Entry {
-        spec: write_only("fill", ValueType::Text),
-        access: Access::SetAndAdd(ShapeSetter::Format(TextSetter::ShapeFill)),
-        constraint: Constraint::NotEmpty,
-        clear: true,
-    };
-    entries[SHAPE_PROPS.len() + 2] = Entry {
-        spec: write_only("geometry", ValueType::Text),
-        access: Access::SetAndAdd(ShapeSetter::Format(TextSetter::Geometry)),
-        constraint: Constraint::NotEmpty,
-        clear: false,
-    };
     let mut index = 0;
     while index < SHAPE_PROPS.len() {
         entries[index] = Entry::read(SHAPE_PROPS[index]);
@@ -2004,6 +1948,18 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
         }
         index += 1;
     }
+    entries[ShapeKey::Fill as usize] = Entry {
+        spec: SHAPE_PROPS[ShapeKey::Fill as usize],
+        access: Access::SetAndAdd(ShapeSetter::Format(TextSetter::ShapeFill)),
+        constraint: Constraint::NotEmpty,
+        clear: true,
+    };
+    entries[ShapeKey::Geometry as usize] = Entry {
+        spec: SHAPE_PROPS[ShapeKey::Geometry as usize],
+        access: Access::SetAndAdd(ShapeSetter::Format(TextSetter::Geometry)),
+        constraint: Constraint::NotEmpty,
+        clear: false,
+    };
     entries
 }
 /// OfficeCLI's shape aliases of writable properties (`shape.json`): the
@@ -2038,11 +1994,11 @@ const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 8] = {
         },
         Alias {
             name: "preset",
-            entry: SHAPE_PROPS.len() + 2,
+            entry: ShapeKey::Geometry as usize,
         },
         Alias {
             name: "shape",
-            entry: SHAPE_PROPS.len() + 2,
+            entry: ShapeKey::Geometry as usize,
         },
     ]
 };
@@ -2130,7 +2086,7 @@ pub(super) enum SlideProperty {
     /// OfficeCLI's `text` shorthand on add: the body placeholder's text.
     Text,
 }
-const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + 4;
+pub(super) const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + 3;
 const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_WRITE_COUNT] {
     use crate::registry::{Access, Constraint, Entry};
     let mut entries = [Entry::read(SLIDE_PROPS[0]); SLIDE_WRITE_COUNT];
@@ -2164,9 +2120,8 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_
         constraint: Constraint::None,
         clear: true,
     };
-    // Write-only until slides read their transition.
-    entries[SLIDE_PROPS.len() + 1] = Entry {
-        spec: write_only("transition", ValueType::Text),
+    entries[SlideKey::Transition as usize] = Entry {
+        spec: SLIDE_PROPS[SlideKey::Transition as usize],
         // Set only: a source-backed slide insertion refuses markup
         // compatibility in the new slide, which Morph and the PowerPoint
         // 2010+ effects need; set the transition after adding the slide.
@@ -2175,13 +2130,13 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_
         clear: true,
     };
     // Add only, as OfficeCLI: afterwards the placeholders hold the text.
-    entries[SLIDE_PROPS.len() + 2] = Entry {
+    entries[SLIDE_PROPS.len() + 1] = Entry {
         spec: write_only("title", ValueType::Text),
         access: Access::Add(SlideProperty::Title),
         constraint: Constraint::None,
         clear: false,
     };
-    entries[SLIDE_PROPS.len() + 3] = Entry {
+    entries[SLIDE_PROPS.len() + 2] = Entry {
         spec: write_only("text", ValueType::Text),
         access: Access::Add(SlideProperty::Text),
         constraint: Constraint::None,
@@ -2384,13 +2339,26 @@ pub(super) enum PictureSetter {
     /// The click action.
     Click(ClickKey),
 }
-const PICTURE_WRITE_COUNT: usize = LINKED_FRAME_PROPS.len() + 1;
+pub(super) const PICTURE_PROPS: &[PropSpec] = &{
+    let mut props = [PropSpec::new("crop", ValueType::Text); LINKED_FRAME_PROPS.len() + 5];
+    let mut i = 0;
+    while i < LINKED_FRAME_PROPS.len() {
+        props[i] = LINKED_FRAME_PROPS[i];
+        i += 1;
+    }
+    props[i + 1] = PropSpec::new("cropLeft", ValueType::Number);
+    props[i + 2] = PropSpec::new("cropTop", ValueType::Number);
+    props[i + 3] = PropSpec::new("cropRight", ValueType::Number);
+    props[i + 4] = PropSpec::new("cropBottom", ValueType::Number);
+    props
+};
+const PICTURE_WRITE_COUNT: usize = PICTURE_PROPS.len() + 1;
 const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICTURE_WRITE_COUNT] {
     use crate::registry::{Access, Constraint, Entry};
-    let mut entries = [Entry::read(LINKED_FRAME_PROPS[0]); PICTURE_WRITE_COUNT];
+    let mut entries = [Entry::read(PICTURE_PROPS[0]); PICTURE_WRITE_COUNT];
     let mut index = 0;
-    while index < LINKED_FRAME_PROPS.len() {
-        let spec = LINKED_FRAME_PROPS[index];
+    while index < PICTURE_PROPS.len() {
+        let spec = PICTURE_PROPS[index];
         let setter = if index == LinkedFrameKey::Name as usize {
             Some(PictureSetter::Name)
         } else if index == LinkedFrameKey::Alt as usize {
@@ -2436,7 +2404,7 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
         };
         index += 1;
     }
-    entries[LINKED_FRAME_PROPS.len()] = Entry {
+    entries[PICTURE_PROPS.len()] = Entry {
         spec: write_only("src", ValueType::Text),
         access: Access::SetAndAdd(PictureSetter::Src),
         constraint: Constraint::NotEmpty,
@@ -2453,7 +2421,7 @@ pub(super) const PICTURE_WRITE_TABLE: crate::registry::Table<
     [
         crate::registry::Alias {
             name: "path",
-            entry: LINKED_FRAME_PROPS.len(),
+            entry: PICTURE_PROPS.len(),
         },
         crate::registry::Alias {
             name: "altText",

@@ -3387,6 +3387,53 @@ fn composes_order_shape_and_notes_in_one_durable_inverse_commit() -> Result<()> 
 }
 
 #[test]
+fn shape_text_edits_preserve_both_copies_in_alternate_content() -> Result<()> {
+    let mut package = opened_two_slide_package()?;
+    let mut block = String::new();
+    rewrite_slide_xml(&mut package, 0, |xml| {
+        let start = xml.find("<p:sp>").unwrap();
+        let end = start + xml[start..].find("</p:sp>").unwrap() + "</p:sp>".len();
+        let choice = &xml[start..end];
+        let fallback = choice.replace("First title", "Fallback title");
+        block = format!(
+            r#"<alt:AlternateContent xmlns:alt="http://schemas.openxmlformats.org/markup-compatibility/2006"><alt:Choice Requires="a">{choice}</alt:Choice><alt:Fallback>{fallback}</alt:Fallback></alt:AlternateContent>"#
+        );
+        xml.replacen(choice, &block, 1)
+    })?;
+    let reloaded = Package::from_reader(std::io::Cursor::new(package.to_bytes()?))?;
+    let source = reloaded.opened_presentation()?;
+    let mut edit = source.edit();
+    let single = edit
+        .set_shape_text(0_usize, 0_usize, "New title")
+        .unwrap_err();
+    let batch = edit
+        .set_shape_texts(
+            0_usize,
+            &[
+                ShapeTextReplacement::at(1, "Must roll back"),
+                ShapeTextReplacement::at(0, "New title"),
+            ],
+        )
+        .unwrap_err();
+    for error in [single, batch] {
+        assert!(
+            matches!(error, Error::Refused(ref refusal) if refusal.kind() == litchi_core::edit::RefusalKind::UnsupportedContent && refusal.reason().contains("mc:AlternateContent")),
+            "{error}"
+        );
+    }
+    assert!(!edit.set_shape_text(0_usize, 1_usize, "First body")?);
+    assert!(edit.set_shape_text(0_usize, 1_usize, "Neighbour")?);
+    let published = reloaded.apply(edit.commit()?.patch())?.into_package();
+    let part = published
+        .opc
+        .get_part(&PackURI::new("/ppt/slides/slide1.xml").map_err(Error::Uri)?)?;
+    let xml = std::str::from_utf8(part.blob()).unwrap();
+    assert!(xml.contains(&block));
+    assert!(xml.contains(">Neighbour<"));
+    Ok(())
+}
+
+#[test]
 fn atomic_shape_text_batch_composes_in_one_opened_transaction() -> Result<()> {
     let mut package = opened_two_slide_package()?;
     let source = package.opened_presentation()?;

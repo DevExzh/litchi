@@ -467,6 +467,7 @@ impl Slide<'_> {
                     if let Some(color) = escher_shape.props().get_color(Id::LineColor) {
                         line.set_decoded_color(color.raw());
                     }
+                    line.set_decoded_text(Self::shape_text(escher_shape, outline, report)?);
                     line.set_powerpoint12_shape_metadata(powerpoint12_shape_metadata);
 
                     Ok(Some(ShapeEnum::Line(line)))
@@ -528,6 +529,15 @@ impl Slide<'_> {
                 }
                 table.set_powerpoint12_shape_metadata(powerpoint12_shape_metadata);
 
+                let right = cells.iter().map(|(_, anchor)| anchor.right()).max();
+                let bottom = cells.iter().map(|(_, anchor)| anchor.bottom()).max();
+                let grid_end = |positions: &[i32], last, edge| {
+                    if Some(edge) == last {
+                        Some(positions.len())
+                    } else {
+                        positions.binary_search(&edge).ok()
+                    }
+                };
                 for (cell, cell_anchor) in cells {
                     let Ok(row) = row_positions.binary_search(&cell_anchor.top()) else {
                         continue;
@@ -536,6 +546,12 @@ impl Slide<'_> {
                         continue;
                     };
                     table.set_cell_id(row, column, cell.id());
+                    if let (Some(col_end), Some(row_end)) = (
+                        grid_end(&column_positions, right, cell_anchor.right()),
+                        grid_end(&row_positions, bottom, cell_anchor.bottom()),
+                    ) {
+                        table.set_cell_span(row, column, col_end - column, row_end - row);
+                    }
                     table.set_cell_text(
                         row,
                         column,

@@ -568,7 +568,7 @@ impl Edit {
         let snapshot =
             slide_order::Snapshot::from_bytes_with_options(bytes, open_options(&self.package));
         ensure_source_version(&self.package, self.expected_source)?;
-        let inner = snapshot?.edit();
+        let inner = snapshot?.start_edit(true);
         ensure_source_version(&self.package, self.expected_source)?;
         // The package's own projection was parsed from exactly these bytes;
         // target resolution reuses its parsed slides.
@@ -588,7 +588,7 @@ impl Edit {
             let snapshot =
                 slide_order::Snapshot::from_bytes_with_options(bytes, open_options(&package));
             ensure_source_version(&package, expected_source)?;
-            let inner = snapshot?.edit();
+            let inner = snapshot?.start_edit(true);
             ensure_source_version(&package, expected_source)?;
             Ok(inner?.with_opened_projection(package.presentation().map_err(Error::Package)?))
         })
@@ -636,13 +636,15 @@ impl Edit {
 
     /// Set one existing shape's text.
     pub fn set_shape_text(&mut self, target: Target, value: impl Into<String>) -> Result<()> {
-        self.stage(1, move |inner| inner.set_shape_text(target, value.into()))
+        self.stage_with(1, true, move |inner| {
+            inner.set_shape_text(target, value.into())
+        })
     }
 
     /// Set several existing shape texts atomically.
     pub fn set_shape_texts(&mut self, replacements: &[ShapeTextReplacement]) -> Result<usize> {
         let charge = replacements.len();
-        self.stage(charge, |inner| inner.set_shape_texts(replacements))
+        self.stage_with(charge, true, |inner| inner.set_shape_texts(replacements))
     }
 
     /// Set shape texts from several bounded chunks as one atomic publication.
@@ -677,7 +679,7 @@ impl Edit {
                 ))
             })
         })?;
-        self.stage(charge, |inner| inner.set_shape_text_chunks(chunks))
+        self.stage_with(charge, true, |inner| inner.set_shape_text_chunks(chunks))
     }
 
     /// Set the speaker-notes text of the slide at a zero-based position.
@@ -936,6 +938,7 @@ impl Edit {
                 "PPT edit native state was not initialized".into(),
             ))
         })?;
+        let repairs = inner.edit_report.clone();
         let native_commit = native(inner);
         ensure_source_version(&self.package, self.expected_source)?;
         let native_commit = native_commit?;
@@ -954,7 +957,10 @@ impl Edit {
         // parsed.  The source owner remains borrowed through `source` until
         // this check completes.
         ensure_source_version(&source, self.expected_source)?;
-        let package = package?;
+        let mut package = package?;
+        if !patch.is_noop() {
+            package.append_edit_report(&repairs)?;
+        }
         let diagnostics = Diagnostics::new(!patch.is_noop(), operation_count);
         Ok(Commit {
             package,
@@ -968,9 +974,24 @@ impl Edit {
         charge: usize,
         operation: impl FnOnce(&mut slide_order::Transaction) -> slide_order::Result<T>,
     ) -> Result<T> {
+        self.stage_with(charge, false, operation)
+    }
+
+    fn stage_with<T>(
+        &mut self,
+        charge: usize,
+        shape_text: bool,
+        operation: impl FnOnce(&mut slide_order::Transaction) -> slide_order::Result<T>,
+    ) -> Result<T> {
         ensure_source_version(&self.package, self.expected_source)?;
         self.reserve_operations(charge)?;
-        let mut candidate = self.inner()?.clone();
+        let inner = self.inner()?;
+        if inner.dual_text_only && !shape_text {
+            return Err(Error::Native(slide_order::Error::Refused(
+                slide_order::Refusal::DualFormatSource,
+            )));
+        }
+        let mut candidate = inner.clone();
         let result = operation(&mut candidate);
         // Check the retained source even when the native operation failed.
         // A source change must never be hidden by a later semantic refusal.
@@ -1052,9 +1073,10 @@ impl Package {
         let expected = self.source_version().map_err(Error::Package)?;
         let bytes = self.to_encrypted_bytes().map_err(Error::Package)?;
         ensure_source_version(self, expected)?;
+        let mut repairs = crate::ToleranceReport::default();
         let replay = (|| {
             let source = slide_order::Snapshot::from_bytes_with_options(bytes, open_options(self))?;
-            let target = source.apply_durable(patch)?;
+            let target = source.apply_durable_reporting(patch, &mut repairs)?;
             Ok::<_, slide_order::Error>((source, target))
         })();
         ensure_source_version(self, expected)?;
@@ -1062,7 +1084,9 @@ impl Package {
         let operation_count = patch.operations().len();
         let changed = source.bytes() != target.bytes();
         let package = if changed {
-            package_from_bytes(self, target.bytes())?
+            let mut package = package_from_bytes(self, target.bytes())?;
+            package.append_edit_report(&repairs)?;
+            package
         } else {
             self.clone()
         };

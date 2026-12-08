@@ -68,8 +68,8 @@ impl Edit {
     /// # Errors
     ///
     /// Returns an error for a missing master or shape, a shape without a
-    /// text body, or text XML cannot carry, and a refusal for a shape that
-    /// holds an Office Math equation.
+    /// text body, or text XML cannot carry, and a refusal for a shape inside alternate
+    /// content or containing an Office Math equation.
     pub fn set_master_shape_text<'k>(
         &mut self,
         master: Position,
@@ -94,7 +94,7 @@ impl Edit {
     ///
     /// Returns an error for a missing master, layout or shape, a shape
     /// without a text body, or text XML cannot carry, and a refusal for a
-    /// shape that holds an Office Math equation.
+    /// shape inside alternate content or containing an Office Math equation.
     pub fn set_layout_shape_text<'k>(
         &mut self,
         master: Position,
@@ -178,14 +178,14 @@ impl Edit {
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
         let selected = scene.shape(key)?;
-        if selected.common().text() == Some(text) {
+        if super::super::xml::shape_text_unchanged(selected, text)? {
             return Ok(false);
         }
         if selected.common().text().is_none() {
             return Err(invalid("the selected shape has no text body"));
         }
         let span = crate::tag::shape::selected_raw_span_for_shape(owner.blob(), &scene, selected)?;
-        super::refuse_equation_shape(
+        super::check_shape_text_owner(
             owner.blob(),
             &scene,
             &span,
@@ -201,7 +201,9 @@ impl Edit {
             super::super::xml::TextRefusals::SHAPE,
         )?;
         let staged = crate::shape::Scene::read(&xml, shape_limits)?;
-        if staged.shape(key)?.common().text() != Some(text) || staged.len() != scene.len() {
+        if !super::super::xml::matches_shape_text(staged.shape(key)?, text)?
+            || staged.len() != scene.len()
+        {
             return Err(invalid("the shape text did not round-trip semantically"));
         }
         self.working.get_part_mut(part)?.set_blob(xml);

@@ -204,14 +204,29 @@ impl Transaction {
     ) -> Result<()> {
         self.require_position(target.slide())?;
         let shape_id = self.table_cell_shape_id(target, row, column)?;
+        let mut repairs = crate::ToleranceReport::default();
+        let persist_id = self.document.slides()?[target.slide().get()].persist_id();
         self.stage_records(Some(target.slide()), false, |view| {
             let slide = view.slide.ok_or_else(missing_record)?;
             Ok(Replacement {
-                slide: crate::text_edit::rewrite_shape_text_by_id(slide.bytes, shape_id, text)?,
+                slide: crate::text_edit::rewrite_shape_text_by_id(
+                    slide.bytes,
+                    shape_id,
+                    text,
+                    &mut repairs,
+                )?,
                 document: None,
             })
-        })
-        .map(drop)
+        })?;
+        repairs.locate_from(
+            0,
+            crate::leniency::DefectLocation {
+                persist_id: Some(persist_id),
+                shape_id: Some(shape_id),
+            },
+        );
+        self.edit_report.append(&repairs);
+        Ok(())
     }
 }
 

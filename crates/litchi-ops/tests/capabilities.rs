@@ -1032,10 +1032,18 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
         "run" => matches!(property, "text" | "font"),
         "tc" => !matches!(
             property,
-            "fill" | "valign" | "padding.left" | "padding.right" | "padding.top" | "padding.bottom"
+            "fill"
+                | "valign"
+                | "padding.left"
+                | "padding.right"
+                | "padding.top"
+                | "padding.bottom"
+                | "rowspan"
+                | "colspan"
+                | "hmerge"
+                | "vmerge"
         ),
-        "slide" => matches!(property, "notes" | "transition" | "title" | "text"),
-        "shape" | "placeholder" => matches!(property, "fill" | "geometry"),
+        "slide" => matches!(property, "notes" | "title" | "text"),
         "picture" => property == "src",
         "tr" => property != "height" && pptx_row_add(property),
         "table" => property == "data",

@@ -175,21 +175,19 @@ impl Pptx {
         // OfficeCLI's title and body shorthand.
         let mut title = None;
         let mut body = None;
-        let mut assigned = 0_u8;
+        let mut assigned = [false; super::spec::SLIDE_WRITE_COUNT];
         let mut staged_bytes = 0_usize;
         for (key, value) in node.props().iter() {
             let (index, entry) = SLIDE_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|e| e.with_property_wire(key.as_str().to_owned()))?;
-            let bit = 1_u8 << index;
-            if assigned & bit != 0 {
+            if std::mem::replace(&mut assigned[index], true) {
                 return Err(error(
                     Code::InvalidArgument,
                     "slide property was assigned more than once",
                 )
                 .with_property_wire(entry.spec.name));
             }
-            assigned |= bit;
             entry.prepare(Operation::Add, value, |property, value| {
                 match property {
                     SlideProperty::Layout

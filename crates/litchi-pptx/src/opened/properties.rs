@@ -122,7 +122,6 @@ pub(super) fn stage_shape_properties_admitted_with_limits(
         }
         let shape = scene.at(index)?;
         selected_spans.push(shape.common().span()?.range(xml.len())?);
-        let current_text = shape.common().text();
         let current_bounds = shape
             .common()
             .bounds()
@@ -132,7 +131,7 @@ pub(super) fn stage_shape_properties_admitted_with_limits(
                 crate::shape::Key::Index(index),
                 text,
             ));
-            if current_text != Some(text) {
+            if !super::xml::shape_text_unchanged(shape, text)? {
                 changed_shapes.insert(index);
             }
         }
@@ -207,7 +206,7 @@ pub(super) fn stage_shape_properties_admitted_with_limits(
     for replacement in replacements {
         let shape = published.at(replacement.position().get())?;
         if let Some(text) = replacement.text()
-            && shape.common().text() != Some(text)
+            && !super::xml::matches_shape_text(shape, text)?
         {
             return Err(Error::Invalid(
                 "opened-presentation shape property text did not round-trip semantically".into(),

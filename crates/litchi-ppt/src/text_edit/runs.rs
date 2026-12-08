@@ -56,6 +56,7 @@ pub struct TextRuns {
     text: String,
     runs: Vec<CharacterRun>,
     links: Vec<TextLink>,
+    paragraphs: Vec<(usize, u16, crate::text_format_exception::TextPFException)>,
 }
 
 impl TextRuns {
@@ -69,6 +70,21 @@ impl TextRuns {
     #[must_use]
     pub fn runs(&self) -> &[CharacterRun] {
         &self.runs
+    }
+
+    /// Local indent level and paragraph properties at a UTF-16 position.
+    /// The final paragraph mark is addressable at the serialized text length.
+    #[must_use]
+    pub fn paragraph_style_at(
+        &self,
+        offset: usize,
+    ) -> Option<(u16, &crate::text_format_exception::TextPFException)> {
+        let index = self
+            .paragraphs
+            .partition_point(|(end, _, _)| *end <= offset);
+        self.paragraphs
+            .get(index)
+            .map(|(_, level, pf)| (*level, pf))
     }
 
     /// The text hyperlinks, in record order.
@@ -143,22 +159,54 @@ fn parse_body<'a>(
     let text = text.unwrap_or_default();
     let units = text.encode_utf16().count();
     let mut runs = Vec::new();
+    let mut paragraphs = Vec::new();
     for record in &records {
         if record_type(record)? != RecordType::StyleTextPropAtom as u16 {
             continue;
         }
         let (parsed, _) = crate::Record::parse_strict(record, 0)?;
         let characters = match crate::StyleTextPropAtom::parse_record(&parsed, units) {
-            Ok(style) => style
-                .character_runs()
-                .iter()
-                .map(|run| (run.count(), run.character().clone()))
-                .collect::<Vec<_>>(),
+            Ok(style) => {
+                let mut end = 0usize;
+                for run in style.paragraph_runs() {
+                    end += run.count() as usize;
+                    paragraphs.push((end, run.indent_level(), run.paragraph().clone()));
+                }
+                style
+                    .character_runs()
+                    .iter()
+                    .map(|run| (run.count(), run.character().clone()))
+                    .collect()
+            },
             // Paragraph runs whose masks set fields MS-PPT 2.9.45 reserves
             // for master styles (LibreOffice writes them) are framed by their
             // masks, as the shape reader frames them; the character runs are
             // read as usual.
-            Err(strict) => lenient_character_runs(&parsed.data, units).ok_or(strict)?,
+            Err(strict) => {
+                let (pf, cf, _) =
+                    crate::StyleTextPropAtom::frame_runs(&parsed.data, units + 1).ok_or(strict)?;
+                let mut end = 0usize;
+                for (count, bytes) in pf {
+                    end += count as usize;
+                    // Writers use master-style margin masks in ordinary text.
+                    // Read the framed exception independently of that restriction.
+                    let level = u16::from_le_bytes([bytes[4], bytes[5]]);
+                    if let Ok((format, _)) =
+                        crate::text_format_exception::TextPFException::parse_prefix(&bytes[6..])
+                    {
+                        paragraphs.push((end, level.min(4), format));
+                    } else {
+                        paragraphs.clear();
+                        break;
+                    }
+                }
+                cf.into_iter()
+                    .map(|(count, bytes)| {
+                        let (run, _) = crate::TextCFRun::parse_prefix(bytes)?;
+                        Ok((count, run.character().clone()))
+                    })
+                    .collect::<Result<Vec<_>>>()?
+            },
         };
         let mut start = 0usize;
         for (count, format) in characters {
@@ -209,21 +257,12 @@ fn parse_body<'a>(
             pending = None;
         }
     }
-    Ok(TextRuns { text, runs, links })
-}
-
-/// The character runs of a `StyleTextPropAtom` payload over `units` text
-/// units, framed by their masks (see [`crate::StyleTextPropAtom::frame_runs`]),
-/// or `None` when they cannot be framed or a character run is malformed.
-fn lenient_character_runs(payload: &[u8], units: usize) -> Option<Vec<(u32, TextCFException)>> {
-    let (_, characters, _) = crate::StyleTextPropAtom::frame_runs(payload, units.checked_add(1)?)?;
-    characters
-        .into_iter()
-        .map(|(count, bytes)| {
-            let (run, _) = crate::TextCFRun::parse_prefix(bytes).ok()?;
-            Some((count, run.character().clone()))
-        })
-        .collect()
+    Ok(TextRuns {
+        text,
+        runs,
+        links,
+        paragraphs,
+    })
 }
 
 /// The `ClientTextbox` of the shape with `OfficeArt` ID `shape_id` in a

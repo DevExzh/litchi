@@ -11,6 +11,7 @@ mod mapping;
 mod mutation;
 mod rewrite;
 mod transaction;
+pub(crate) use transaction::write_bounded;
 
 #[cfg(test)]
 mod tests;

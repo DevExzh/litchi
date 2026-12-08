@@ -103,15 +103,6 @@ pub(crate) fn cell_body(item: &TableItem) -> Result<Option<Body>> {
     }
 }
 
-/// A table cell's local properties: fill, vertical anchor and insets.
-pub(crate) fn cell_properties(item: &TableItem) -> Result<litchi_pptx::table::CellProperties> {
-    let table = table(&item.table.handle)?;
-    match table.cell(item.row as usize, item.column as usize)? {
-        Some(cell) => Ok(cell.properties()?),
-        None => Ok(litchi_pptx::table::CellProperties::default()),
-    }
-}
-
 /// The value of a table cell property.
 pub(crate) fn cell_value(
     properties: &litchi_pptx::table::CellProperties,
@@ -124,6 +115,7 @@ pub(crate) fn cell_value(
         properties.margins[index].map(|emu| Value::Length(crate::value::Length::from_emu(emu)))
     };
     match key {
+        CellKey::Colspan | CellKey::Rowspan | CellKey::Hmerge | CellKey::Vmerge => None,
         CellKey::Fill => match properties.fill? {
             CellFill::Rgb(rgb) => Some(Value::Color(Color::rgb(rgb.0[0], rgb.0[1], rgb.0[2]))),
             CellFill::Scheme(scheme) => Some(Value::Color(Color::scheme(scheme_of(scheme)))),
@@ -213,6 +205,7 @@ impl<'a> Facts<'a> {
     pub(crate) fn value(&self, key: ShapeKey) -> Option<Value<'a>> {
         if let Some(paragraph) = self.paragraph {
             let paragraph_key = match key {
+                ShapeKey::List => Some(ParagraphKey::List),
                 ShapeKey::Align => Some(ParagraphKey::Align),
                 ShapeKey::LineSpacing => Some(ParagraphKey::LineSpacing),
                 ShapeKey::SpaceBefore => Some(ParagraphKey::SpaceBefore),
@@ -285,6 +278,32 @@ fn paragraph_properties_value(
     key: ParagraphKey,
 ) -> Option<Value<'static>> {
     match key {
+        ParagraphKey::List => {
+            use litchi_drawingml::text::body::Bullet;
+            let value = match properties.bullet.as_ref()? {
+                Bullet::None => "none",
+                Bullet::Character(c) => match c.as_str() {
+                    "•" | "●" | "○" => "bullet",
+                    "-" | "–" | "—" => "dash",
+                    "►" | "▶" | "▸" | "➤" => "arrow",
+                    "✓" | "✔" => "check",
+                    "★" | "☆" | "⭐" => "star",
+                    other => other,
+                },
+                Bullet::AutoNumber { scheme, .. } => match scheme.token() {
+                    "arabicPeriod" | "arabicParenR" | "arabicParenBoth" | "arabicPlain" => {
+                        "numbered"
+                    },
+                    "romanLcPeriod" | "romanLcParenR" | "romanLcParenBoth" => "romanLc",
+                    "romanUcPeriod" | "romanUcParenR" | "romanUcParenBoth" => "romanUc",
+                    "alphaLcPeriod" | "alphaLcParenR" | "alphaLcParenBoth" => "alphaLc",
+                    "alphaUcPeriod" | "alphaUcParenR" | "alphaUcParenBoth" => "alphaUc",
+                    other => other,
+                },
+                _ => return None,
+            };
+            Some(Value::Text(Cow::Owned(value.to_owned())))
+        },
         ParagraphKey::Align => properties.alignment.map(|alignment| {
             Value::Token(match alignment {
                 Alignment::Left => "left",
@@ -422,23 +441,7 @@ fn centipoints(value: i64) -> Value<'static> {
     Value::Length(crate::value::Length::from_emu(value.saturating_mul(127)))
 }
 
-/// `value` with at most `places` decimals and no trailing zeros, as .NET's
-/// `0.##` format writes it.
-pub(crate) fn decimal(value: f64, places: usize) -> String {
-    let mut text = format!("{value:.places$}");
-    if text.contains('.') {
-        while text.ends_with('0') {
-            text.pop();
-        }
-        if text.ends_with('.') {
-            text.pop();
-        }
-    }
-    if text == "-0" {
-        text.remove(0);
-    }
-    text
-}
+pub(crate) use super::super::presentation_values::decimal;
 
 // ---------------------------------------------------------------------------
 // Colours

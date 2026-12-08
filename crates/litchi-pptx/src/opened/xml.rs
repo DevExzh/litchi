@@ -1,6 +1,7 @@
 //! Namespace-aware, range-preserving XML edits for the transaction root.
 
 mod empty_slides;
+use super::text_format::paragraphs;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -373,8 +374,6 @@ struct OpenElement {
 struct TextElement {
     span: Range<usize>,
     empty_name: Option<Vec<u8>>,
-    /// Whether the slot is a field's (`a:fld`) cached result.
-    field: bool,
 }
 
 struct ShapeTextEdit<'a> {
@@ -1247,6 +1246,58 @@ impl TextRefusals {
     }
 }
 
+/// Check paragraph structure for leading empty lines and soft breaks. The
+/// flattened scene text uses LF for both kinds of break and elides leading
+/// empty paragraphs, while the text body retains the distinction.
+pub(super) fn matches_shape_text(shape: crate::shape::Shape<'_>, text: &str) -> Result<bool> {
+    if !text.starts_with('\n') && !text.contains('\u{b}') {
+        return Ok(shape.text() == Some(text));
+    }
+    let Some(body) = shape.text_body()? else {
+        return Ok(false);
+    };
+    let mut lines = text.split('\n');
+    for paragraph in &body.paragraphs {
+        let Some(mut line) = lines.next() else {
+            return Ok(false);
+        };
+        for run in &paragraph.runs {
+            let segment = if matches!(run.kind, litchi_drawingml::text::body::RunKind::Break) {
+                "\u{b}"
+            } else {
+                run.text.as_str()
+            };
+            let Some(remaining) = line.strip_prefix(segment) else {
+                return Ok(false);
+            };
+            line = remaining;
+        }
+        if !line.is_empty() {
+            return Ok(false);
+        }
+    }
+    Ok(lines.next().is_none())
+}
+
+/// A flat match can hide leading empty paragraphs in an existing shape.
+pub(super) fn shape_text_unchanged(shape: crate::shape::Shape<'_>, text: &str) -> Result<bool> {
+    if !matches_shape_text(shape, text)? {
+        return Ok(false);
+    }
+    if text.starts_with('\n') || text.contains('\u{b}') {
+        return Ok(true);
+    }
+    Ok(!shape.text_body().is_ok_and(|body| {
+        body.is_some_and(|body| {
+            body.paragraphs.len() > 1
+                && body.paragraphs[0]
+                    .runs
+                    .iter()
+                    .all(|run| run.text.is_empty())
+        })
+    }))
+}
+
 pub(crate) fn rewrite_shape_text_with_limits(
     xml: &[u8],
     shape: Range<usize>,
@@ -1288,7 +1339,7 @@ pub(crate) fn insert_run_into_empty_text(
         return Err(invalid("opened-presentation shape range is invalid"));
     }
     let elements = drawing_text_elements_for_owners(xml, std::slice::from_ref(&owner))?;
-    if elements.iter().any(|group| !group.is_empty()) {
+    if elements.iter().any(|group| !group.slots.is_empty()) {
         return Ok(None);
     }
     let mut reader = NsReader::from_reader(xml);
@@ -1388,7 +1439,7 @@ pub(crate) fn insert_run_into_empty_text(
 /// `<a:r>[<a:rPr …/>]<a:t></a:t></a:r>` with the prefix of the paragraph
 /// name `paragraph`; `properties` is a raw `a:endParaRPr` element to copy as
 /// the run properties.
-fn empty_run(paragraph: &[u8], properties: Option<&[u8]>) -> Result<Vec<u8>> {
+pub(super) fn empty_run(paragraph: &[u8], properties: Option<&[u8]>) -> Result<Vec<u8>> {
     let prefix = match paragraph.iter().rposition(|byte| *byte == b':') {
         Some(separator) => &paragraph[..=separator],
         None => &[][..],
@@ -1490,23 +1541,79 @@ pub(crate) fn shape_text_skeleton_with_limits(
     hash.update((scene.len() as u64).to_le_bytes());
     hash.update((owners.len() as u64).to_le_bytes());
     let mut cursor = 0;
-    for slot in slots.iter().flatten() {
-        if slot.span.start < cursor || slot.span.end > xml.len() {
-            return Err(invalid("source patch text slots overlap"));
+    for layout in &slots {
+        let duplicates = repeated_plain_paragraphs(xml, layout)?;
+        let mut duplicates = duplicates.iter().peekable();
+        for slot in &layout.slots {
+            // Inserting LF may append an identical, single-run paragraph
+            // with the preceding paragraph's formatting. Its entire markup
+            // must match before the source patch treats it as a separator.
+            if let Some(paragraph) = duplicates.next_if(|p| p.contains(&slot.span.start)) {
+                hash.update(text_span_bytes(xml, cursor..paragraph.start)?);
+                cursor = paragraph.end;
+                continue;
+            }
+            hash.update(text_span_bytes(xml, cursor..slot.span.start)?);
+            if let Some(name) = &slot.empty_name {
+                let raw = text_span_bytes(xml, slot.span.clone())?;
+                let open_end = empty_text_open_end(raw)?;
+                hash.update(&raw[..open_end]);
+                hash.update(b"></");
+                hash.update(name);
+                hash.update(b">");
+            }
+            cursor = slot.span.end;
         }
-        hash.update(text_span_bytes(xml, cursor..slot.span.start)?);
-        if let Some(name) = &slot.empty_name {
-            let raw = text_span_bytes(xml, slot.span.clone())?;
-            let open_end = empty_text_open_end(raw)?;
-            hash.update(&raw[..open_end]);
-            hash.update(b"></");
-            hash.update(name);
-            hash.update(b">");
-        }
-        cursor = slot.span.end;
     }
     hash.update(text_span_bytes(xml, cursor..xml.len())?);
     Ok(hash.finalize().into())
+}
+
+/// Fold a trailing sequence of identical, ordinary paragraphs. The shape
+/// setter creates additional paragraphs only at the end and only with the
+/// properties of the last source paragraph.
+fn repeated_plain_paragraphs(xml: &[u8], layout: &TextLayout) -> Result<Vec<Range<usize>>> {
+    let mut duplicates = Vec::new();
+    if layout.has_field || layout.opaque_body {
+        return Ok(duplicates);
+    }
+    let markup = |p: &Range<usize>| -> Result<Option<(&[u8], &[u8])>> {
+        let first = layout
+            .slots
+            .partition_point(|slot| slot.span.start < p.start);
+        let end = layout.slots.partition_point(|slot| slot.span.start < p.end);
+        let [slot] = &layout.slots[first..end] else {
+            return Ok(None);
+        };
+        if slot.empty_name.is_some() {
+            return Ok(None);
+        }
+        Ok(Some((
+            text_span_bytes(xml, p.start..slot.span.start)?,
+            text_span_bytes(xml, slot.span.end..p.end)?,
+        )))
+    };
+    for pair in layout.paragraphs.windows(2).rev() {
+        let (earlier, later) = (&pair[0], &pair[1]);
+        if earlier.end != later.start {
+            break;
+        }
+        let Some((prefix, suffix)) = markup(later)? else {
+            break;
+        };
+        if markup(earlier)? != Some((prefix, suffix))
+            || !paragraphs::can_repeat_in_source_patch(
+                text_span_bytes(xml, later.clone())?,
+                prefix,
+                suffix,
+            )?
+        {
+            break;
+        }
+        duplicates.push(later.clone());
+    }
+    duplicates.reverse();
+    Ok(duplicates)
 }
 
 // Literal CR is normalized by XML readers, including inside xml:space=preserve.
@@ -1617,13 +1724,6 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
     }
 
     let scene = crate::shape::Scene::read(xml, shape_limits)?;
-    if scene.is_rewritten() {
-        return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            "set_shape_texts",
-            "atomic shape text batches do not support markup-compatibility branch selection",
-        ));
-    }
     if replacements.len() > scene.len() {
         return Err(Error::Limit {
             kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::TextReplacements),
@@ -1655,16 +1755,32 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
                 "a shape is selected more than once",
             ));
         }
-        let current = shape.common().text().ok_or(Error::refused(
+        shape.common().text().ok_or(Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedTarget,
             "set_shape_text",
             "the selected shape has no text body",
         ))?;
+        let changed = !shape_text_unchanged(shape, replacement.text())?;
+        let span = if scene.is_rewritten() {
+            let span = crate::tag::shape::selected_raw_span_for_shape(xml, &scene, shape)?;
+            if changed {
+                super::transaction::check_shape_text_owner(
+                    xml,
+                    &scene,
+                    &span,
+                    "set_shape_texts",
+                    super::transaction::EQUATION_SHAPE_REASON,
+                )?;
+            }
+            span
+        } else {
+            shape.common().span()?.range(xml.len())?
+        };
         edits.push(ShapeTextEdit {
             index,
-            shape: shape.common().span()?.range(xml.len())?,
+            shape: span,
             text: replacement.text(),
-            changed: current != replacement.text(),
+            changed,
         });
     }
     edits.sort_unstable_by_key(|edit| (edit.shape.start, edit.shape.end));
@@ -1685,13 +1801,13 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
         return Ok((None, 0));
     };
     let published = crate::shape::Scene::read(candidate, shape_limits)?;
-    if published.is_rewritten() || published.len() != scene.len() {
+    if published.len() != scene.len() {
         return Err(invalid(
             "opened-presentation shape text batch changed the semantic shape graph",
         ));
     }
     for edit in &edits {
-        if published.at(edit.index)?.common().text() != Some(edit.text) {
+        if !matches_shape_text(published.at(edit.index)?, edit.text)? {
             return Err(invalid(
                 "opened-presentation shape text batch did not round-trip semantically",
             ));
@@ -1715,7 +1831,7 @@ fn rewrite_shape_texts(
                 maximum: max_text_bytes,
             });
         }
-        if !edit.text.chars().all(is_xml_char) {
+        if !edit.text.chars().all(|ch| ch == '\u{b}' || is_xml_char(ch)) {
             return Err(invalid(
                 "opened-presentation shape text contains an invalid XML character",
             ));
@@ -1732,166 +1848,62 @@ fn rewrite_shape_texts(
             source,
         })?;
     owners.extend(edits.iter().map(|edit| edit.shape.clone()));
-    let elements = drawing_text_elements_for_owners(xml, &owners)?;
-    if elements.iter().any(Vec::is_empty) {
-        return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedTarget,
-            refusals.operation,
-            refusals.no_run,
-        ));
-    }
+    let layouts = drawing_text_elements_for_owners(xml, &owners)?;
     if !edits.iter().any(|edit| edit.changed) {
         return Ok(None);
     }
-    // A shape text set fills the run slots; writing into a field's cached
-    // result, or blanking it, would lose the field's text.
-    if edits
-        .iter()
-        .zip(&elements)
-        .any(|(edit, spans)| edit.changed && spans.iter().any(|span| span.field))
-    {
-        return Err(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedContent,
-            refusals.operation,
-            refusals.field,
-        ));
-    }
-    let mut escaped = Vec::new();
-    escaped
-        .try_reserve_exact(edits.len())
-        .map_err(|source| Error::Allocation {
-            resource: "opened-presentation escaped shape texts",
-            source,
-        })?;
-    for edit in edits {
-        escaped.push(if edit.changed {
-            escape_character_data(edit.text, max_output_bytes)?
-        } else {
-            std::borrow::Cow::Borrowed("")
-        });
-    }
-    let mut removed = 0usize;
-    let mut emitted = 0usize;
-    // The emission below copies the bytes between consecutive spans, so the
-    // spans it writes must be in bounds, in document order and disjoint. The
-    // locator produces them that way; a violation is refused here rather
-    // than reaching a slice.
-    let mut planned_end = 0usize;
-    for ((edit, spans), replacement) in edits.iter().zip(&elements).zip(&escaped) {
-        if !edit.changed {
-            continue;
+    let mut output = paragraphs::Output::new(max_output_bytes);
+    let mut cursor = 0;
+    for (edit, layout) in edits.iter().zip(&layouts).filter(|(edit, _)| edit.changed) {
+        if layout.has_field {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedContent,
+                refusals.operation,
+                refusals.field,
+            ));
         }
-        for (position, span) in spans.iter().enumerate() {
-            if span.span.start < planned_end
-                || span.span.start > span.span.end
-                || span.span.end > xml.len()
-            {
-                return Err(invalid(
-                    "opened-presentation shape text spans are out of order",
-                ));
+        if layout.paragraphs.is_empty() || layout.opaque_body {
+            return Err(Error::refused(
+                litchi_core::edit::RefusalKind::UnsupportedTarget,
+                refusals.operation,
+                if layout.opaque_body {
+                    "the text body contains alternate or non-DrawingML content"
+                } else {
+                    refusals.no_run
+                },
+            ));
+        }
+        if layout.paragraphs.len() == 1
+            && !layout.has_separator
+            && !layout.slots.is_empty()
+            && !edit.text.contains(['\n', '\u{b}'])
+        {
+            let escaped = escape_character_data(edit.text, max_output_bytes)?;
+            for (i, slot) in layout.slots.iter().enumerate() {
+                output.append(text_span_bytes(xml, cursor..slot.span.start)?)?;
+                let raw = text_span_bytes(xml, slot.span.clone())?;
+                if let Some(name) = &slot.empty_name {
+                    if i == 0 {
+                        output.append(&raw[..empty_text_open_end(raw)?])?;
+                        output.append(b">")?;
+                        output.append(escaped.as_bytes())?;
+                        output.append(b"</")?;
+                        output.append(name)?;
+                        output.append(b">")?;
+                    } else {
+                        output.append(raw)?;
+                    }
+                } else if i == 0 {
+                    output.append(escaped.as_bytes())?;
+                }
+                cursor = slot.span.end;
             }
-            planned_end = span.span.end;
-            removed = removed
-                .checked_add(span.span.len())
-                .ok_or_else(|| invalid("opened-presentation shape text size overflow"))?;
-            emitted = emitted
-                .checked_add(text_element_output_len(
-                    xml,
-                    span,
-                    position,
-                    replacement.len(),
-                )?)
-                .ok_or_else(|| invalid("opened-presentation shape text size overflow"))?;
+        } else {
+            paragraphs::rewrite(xml, &layout.paragraphs, edit.text, &mut cursor, &mut output)?;
         }
     }
-    let output_len = xml
-        .len()
-        .checked_sub(removed)
-        .and_then(|length| length.checked_add(emitted))
-        .ok_or_else(|| invalid("opened-presentation shape text output size overflow"))?;
-    if output_len > max_output_bytes {
-        return Err(Error::Limit {
-            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
-            observed: output_len,
-            maximum: max_output_bytes,
-        });
-    }
-    let mut output = Vec::new();
-    output
-        .try_reserve_exact(output_len)
-        .map_err(|source| Error::Allocation {
-            resource: "opened-presentation shape text XML",
-            source,
-        })?;
-    let mut cursor = 0usize;
-    for ((edit, spans), replacement) in edits.iter().zip(&elements).zip(&escaped) {
-        if !edit.changed {
-            continue;
-        }
-        for (position, span) in spans.iter().enumerate() {
-            output.extend_from_slice(text_span_bytes(xml, cursor..span.span.start)?);
-            write_text_element(&mut output, xml, span, position, replacement.as_bytes())?;
-            cursor = span.span.end;
-        }
-    }
-    output.extend_from_slice(text_span_bytes(xml, cursor..xml.len())?);
-    if output.len() != output_len {
-        return Err(invalid(
-            "opened-presentation shape text output length changed during emission",
-        ));
-    }
-    Ok(Some(output))
-}
-
-fn text_element_output_len(
-    xml: &[u8],
-    element: &TextElement,
-    position: usize,
-    escaped_len: usize,
-) -> Result<usize> {
-    if position != 0 {
-        return Ok(element
-            .empty_name
-            .as_ref()
-            .map_or(0, |_| element.span.len()));
-    }
-    let Some(name) = &element.empty_name else {
-        return Ok(escaped_len);
-    };
-    let open_end = empty_text_open_end(text_span_bytes(xml, element.span.clone())?)?;
-    open_end
-        .checked_add(escaped_len)
-        .and_then(|length| length.checked_add(name.len()))
-        .and_then(|length| length.checked_add(4))
-        .ok_or_else(|| invalid("opened-presentation empty text expansion size overflow"))
-}
-
-fn write_text_element(
-    output: &mut Vec<u8>,
-    xml: &[u8],
-    element: &TextElement,
-    position: usize,
-    escaped: &[u8],
-) -> Result<()> {
-    if position != 0 {
-        if element.empty_name.is_some() {
-            output.extend_from_slice(text_span_bytes(xml, element.span.clone())?);
-        }
-        return Ok(());
-    }
-    let Some(name) = &element.empty_name else {
-        output.extend_from_slice(escaped);
-        return Ok(());
-    };
-    let raw = text_span_bytes(xml, element.span.clone())?;
-    let open_end = empty_text_open_end(raw)?;
-    output.extend_from_slice(&raw[..open_end]);
-    output.push(b'>');
-    output.extend_from_slice(escaped);
-    output.extend_from_slice(b"</");
-    output.extend_from_slice(name);
-    output.push(b'>');
-    Ok(())
+    output.append(text_span_bytes(xml, cursor..xml.len())?)?;
+    Ok(Some(output.into_inner()))
 }
 
 /// The bytes of one planned text span, or a typed refusal for a range that is
@@ -3023,10 +3035,19 @@ fn clone_xml_bytes(value: &[u8], resource: &'static str) -> Result<Vec<u8>> {
     Ok(output)
 }
 
+#[derive(Default)]
+struct TextLayout {
+    slots: Vec<TextElement>,
+    paragraphs: Vec<Range<usize>>,
+    has_field: bool,
+    has_separator: bool,
+    opaque_body: bool,
+}
+
 fn drawing_text_elements_for_owners(
     xml: &[u8],
     owners: &[Range<usize>],
-) -> Result<Vec<Vec<TextElement>>> {
+) -> Result<Vec<TextLayout>> {
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     reader.config_mut().trim_text(false);
@@ -3037,10 +3058,12 @@ fn drawing_text_elements_for_owners(
             resource: "opened-presentation shape text span groups",
             source,
         })?;
-    spans.resize_with(owners.len(), Vec::new);
+    spans.resize_with(owners.len(), TextLayout::default);
     let mut active: Option<(usize, usize, usize)> = None;
-    // The depth of the open `a:fld`, while one is open.
-    let mut field: Option<usize> = None;
+    let mut body_depth = None;
+    let mut paragraph_depth = None;
+    let mut run_depth = None;
+    let mut tab_list_depth = None;
     let mut owner_position = 0usize;
     let mut depth = 0usize;
     let mut nodes = 0usize;
@@ -3053,8 +3076,52 @@ fn drawing_text_elements_for_owners(
         // The event borrows the input slice, not the reader; only the
         // namespace holds the reader, so ending that borrow needs no copy of
         // the event.
+        let presentation = is_presentation_namespace(&namespace);
         drop(namespace);
         let end = position(&reader, origin)?;
+        if let Event::Start(element) | Event::Empty(element) = &event {
+            while owners
+                .get(owner_position)
+                .is_some_and(|owner| start >= owner.end)
+            {
+                owner_position += 1;
+            }
+            if owners
+                .get(owner_position)
+                .is_some_and(|owner| owner.contains(&start))
+            {
+                let layout = &mut spans[owner_position];
+                let local = element.local_name();
+                let open = matches!(event, Event::Start(_));
+                if presentation && local.as_ref() == b"txBody" && open {
+                    body_depth = Some(depth + 1);
+                } else if body_depth.is_some() {
+                    if drawing_namespace {
+                        match local.as_ref() {
+                            b"p" if body_depth == Some(depth) => {
+                                layout.paragraphs.push(start..end);
+                                if open {
+                                    paragraph_depth = Some(depth + 1);
+                                }
+                            },
+                            b"fld" => layout.has_field = true,
+                            b"r" if open && paragraph_depth == Some(depth) => {
+                                run_depth = Some(depth + 1)
+                            },
+                            b"br" => layout.has_separator = true,
+                            b"tabLst" if open => tab_list_depth = Some(depth + 1),
+                            b"tab" if tab_list_depth.is_none() => layout.has_separator = true,
+                            _ => {},
+                        }
+                    } else if body_depth == Some(depth)
+                        || paragraph_depth == Some(depth)
+                        || run_depth == Some(depth)
+                    {
+                        layout.opaque_body = true;
+                    }
+                }
+            }
+        }
         match event {
             Event::Start(element) => {
                 bump(&mut nodes)?;
@@ -3068,23 +3135,14 @@ fn drawing_text_elements_for_owners(
                     });
                 }
                 depth += 1;
-                while owners
-                    .get(owner_position)
-                    .is_some_and(|owner| start >= owner.end)
-                {
-                    owner_position += 1;
-                }
                 let owner = owners
                     .get(owner_position)
                     .filter(|owner| owner.contains(&start));
                 if owner.is_some()
+                    && body_depth.is_some()
                     && drawing_namespace
-                    && field.is_none()
-                    && element.local_name().as_ref() == b"fld"
+                    && element.local_name().as_ref() == b"t"
                 {
-                    field = Some(depth);
-                }
-                if owner.is_some() && drawing_namespace && element.local_name().as_ref() == b"t" {
                     if active.replace((end, depth, owner_position)).is_some() {
                         return Err(invalid(
                             "opened-presentation DrawingML text elements overlap",
@@ -3098,17 +3156,13 @@ fn drawing_text_elements_for_owners(
             },
             Event::Empty(element) => {
                 bump(&mut nodes)?;
-                while owners
-                    .get(owner_position)
-                    .is_some_and(|owner| start >= owner.end)
-                {
-                    owner_position += 1;
-                }
                 let owner = owners
                     .get(owner_position)
                     .filter(|owner| owner.contains(&start));
-                let text_element =
-                    owner.is_some() && drawing_namespace && element.local_name().as_ref() == b"t";
+                let text_element = owner.is_some()
+                    && body_depth.is_some()
+                    && drawing_namespace
+                    && element.local_name().as_ref() == b"t";
                 // Nothing may sit inside an open text element, an empty `a:t`
                 // included: recording one would give the rewrite a span that
                 // starts inside the enclosing element's span.
@@ -3123,14 +3177,16 @@ fn drawing_text_elements_for_owners(
                     let group = spans.get_mut(owner_position).ok_or_else(|| {
                         invalid("opened-presentation shape text span owner disappeared")
                     })?;
-                    group.try_reserve(1).map_err(|source| Error::Allocation {
-                        resource: "opened-presentation shape text spans",
-                        source,
-                    })?;
-                    group.push(TextElement {
+                    group
+                        .slots
+                        .try_reserve(1)
+                        .map_err(|source| Error::Allocation {
+                            resource: "opened-presentation shape text spans",
+                            source,
+                        })?;
+                    group.slots.push(TextElement {
                         span: start..end,
                         empty_name: Some(element.name().as_ref().to_vec()),
-                        field: field.is_some(),
                     });
                 }
             },
@@ -3143,19 +3199,36 @@ fn drawing_text_elements_for_owners(
                     let group = spans.get_mut(owner).ok_or_else(|| {
                         invalid("opened-presentation shape text span owner disappeared")
                     })?;
-                    group.try_reserve(1).map_err(|source| Error::Allocation {
-                        resource: "opened-presentation shape text spans",
-                        source,
-                    })?;
-                    group.push(TextElement {
+                    group
+                        .slots
+                        .try_reserve(1)
+                        .map_err(|source| Error::Allocation {
+                            resource: "opened-presentation shape text spans",
+                            source,
+                        })?;
+                    group.slots.push(TextElement {
                         span: content_start..start,
                         empty_name: None,
-                        field: field.is_some(),
                     });
                     active = None;
                 }
-                if field == Some(depth) {
-                    field = None;
+                if paragraph_depth == Some(depth) {
+                    if let Some(paragraph) = spans
+                        .get_mut(owner_position)
+                        .and_then(|layout| layout.paragraphs.last_mut())
+                    {
+                        paragraph.end = end;
+                    }
+                    paragraph_depth = None;
+                }
+                if body_depth == Some(depth) {
+                    body_depth = None;
+                }
+                if run_depth == Some(depth) {
+                    run_depth = None;
+                }
+                if tab_list_depth == Some(depth) {
+                    tab_list_depth = None;
                 }
                 depth = depth
                     .checked_sub(1)
@@ -3188,6 +3261,37 @@ fn is_drawing(namespace: &ResolveResult<'_>) -> bool {
         ResolveResult::Bound(Namespace(value))
             if *value == DRAWINGML_NAMESPACE || *value == STRICT_DRAWINGML_NAMESPACE
     )
+}
+
+/// Whether the selected raw shape starts inside an alternate-content element.
+pub(super) fn inside_alternate_content(xml: &[u8], shape_start: usize) -> Result<bool> {
+    let mut reader = NsReader::from_reader(xml);
+    let origin = ReaderOrigin::of(xml);
+    while position(&reader, origin)? < shape_start {
+        let (namespace, event) = reader
+            .read_resolved_event()
+            .map_err(|e| Error::Xml(e.to_string()))?;
+        match event {
+            Event::Start(tag)
+                if matches!(
+                    namespace,
+                    ResolveResult::Bound(Namespace(
+                        b"http://schemas.openxmlformats.org/markup-compatibility/2006"
+                    ))
+                ) && tag.local_name().as_ref() == b"AlternateContent" =>
+            {
+                reader
+                    .read_to_end(tag.name())
+                    .map_err(|e| Error::Xml(e.to_string()))?;
+                if position(&reader, origin)? > shape_start {
+                    return Ok(true);
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn is_presentation_namespace(namespace: &ResolveResult<'_>) -> bool {

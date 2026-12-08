@@ -149,6 +149,18 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "background": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "transition": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -265,19 +277,43 @@
           "set": false,
           "get": true
         },
+        "fill": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "line": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "lineWidth": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "geometry": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "list": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "text": {
           "type": "string",
           "clearable": true,
           "add": false,
           "set": true,
           "get": false
-        }
-      },
-      "propertyGaps": {
-        "fill": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "legacy PPT exposes only common geometry in the unified node view"
         }
       },
       "predicates": {
@@ -386,6 +422,12 @@
           "set": false,
           "get": true
         },
+        "list": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "text": {
           "type": "string",
           "clearable": true,
@@ -483,6 +525,36 @@
         },
         "hidden": {
           "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "crop": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cropLeft": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cropTop": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cropRight": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cropBottom": {
+          "type": "number",
           "add": false,
           "set": false,
           "get": true
@@ -658,6 +730,18 @@
         ]
       },
       "properties": {
+        "colspan": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "rowspan": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "text": {
           "type": "string",
           "clearable": true,
@@ -1087,6 +1171,54 @@
         }
       ],
       "properties": {
+        "list": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "align": {
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "justLow",
+            "dist",
+            "thaiDist"
+          ],
+          "valueAliases": {
+            "ctr": "center",
+            "distributed": "dist",
+            "just": "justify",
+            "l": "left",
+            "r": "right"
+          },
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "indent": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "marginLeft": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "level": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "text": {
           "type": "string",
           "clearable": true,

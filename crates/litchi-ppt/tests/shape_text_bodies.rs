@@ -3,9 +3,9 @@
 //! and replacements a `TextBytesAtom` cannot hold.
 
 use litchi_ppt::Package;
-use litchi_ppt::package::edit::{Error, Position, Target};
+use litchi_ppt::package::edit::{Position, Target};
 use litchi_ppt::slide_order;
-use litchi_ppt::text_edit::{Refusal, TextRuns};
+use litchi_ppt::text_edit::TextRuns;
 use litchi_ppt::writer::{Builder, Paragraph, TextRun};
 
 fn encode(mut writer: Builder) -> Vec<u8> {
@@ -34,19 +34,6 @@ fn runs(package: &Package, shape: usize) -> TextRuns {
 
 fn target(shape: usize) -> Target {
     Target::new(Position::new(0), Position::new(shape))
-}
-
-fn refusal(error: &Error) -> Option<&Refusal> {
-    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
-    while let Some(current) = source {
-        if let Some(slide_order::Error::Text(text)) = current.downcast_ref::<slide_order::Error>()
-            && let litchi_ppt::text_edit::Error::Refused(refusal) = text.as_ref()
-        {
-            return Some(refusal);
-        }
-        source = current.source();
-    }
-    None
 }
 
 /// Replaces shape `shape` of slide 1, then checks the readback, every other
@@ -170,14 +157,154 @@ fn a_rectangle_without_a_text_body_gains_a_client_textbox() {
 }
 
 #[test]
-fn a_line_cannot_hold_text() {
-    let mut writer = Builder::new();
-    let slide = writer.add_slide().unwrap();
-    writer.add_line(slide, 10, 10, 200, 100).unwrap();
-    let package = Package::from_bytes(&encode(writer)).unwrap();
-    let mut edit = package.edit().unwrap();
-    let error = edit.set_shape_text(target(0), "LitchiMarker").unwrap_err();
-    assert_eq!(refusal(&error), Some(&Refusal::NoTextbox));
+fn empty_placeholders_gain_their_native_text_header_and_complete_style() {
+    use litchi_ppt::writer::{ShapeOptions, ShapeProperties};
+    use litchi_ppt::{PlaceholderKind, TextType};
+    for (kind, text_type) in [
+        (PlaceholderKind::Title, TextType::Title),
+        (PlaceholderKind::CenterTitle, TextType::CenterTitle),
+        (PlaceholderKind::Body, TextType::Body),
+        (PlaceholderKind::SubTitle, TextType::CenterBody),
+    ] {
+        let mut builder = Builder::new();
+        let slide = builder.add_slide().unwrap();
+        builder
+            .add_shape_with(
+                slide,
+                ShapeProperties::default(),
+                ShapeOptions::new().placeholder(kind),
+            )
+            .unwrap();
+        let edited = replace(&encode(builder), 0, "日本😀");
+        let p = edited.presentation().unwrap();
+        let slide = p.slide_at(0).unwrap().unwrap();
+        let d = slide.officeart_drawing().unwrap().unwrap();
+        let textbox = d.shapes()[0].textbox().unwrap().data();
+        assert_eq!(&textbox[8..12], &text_type.value().to_le_bytes());
+        assert_eq!(runs(&edited, 0).runs()[0].length, 5);
+    }
+}
+
+#[test]
+fn a_shorter_linked_shape_keeps_the_surviving_utf16_range_and_records_its_repair() {
+    use litchi_ppt::{TextRange, leniency::Defect, writer::Hyperlink};
+    let mut builder = Builder::new();
+    let slide = builder.add_slide().unwrap();
+    builder
+        .add_textbox(slide, 10, 10, 200, 100, "ax long link label")
+        .unwrap();
+    let link = builder.add_hyperlink(Hyperlink::url("https://example.org"));
+    builder
+        .set_last_shape_text_hyperlink(slide, TextRange::new(1, 12).unwrap(), link)
+        .unwrap();
+    let source = Package::from_bytes(&encode(builder)).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_shape_text(target(0), "ax😀y").unwrap();
+    let edited = edit.commit().unwrap().into_package();
+    let p = edited.presentation().unwrap();
+    let repair = p
+        .tolerance_report()
+        .defects()
+        .iter()
+        .find(|entry| entry.defect == Defect::EditedTextRange)
+        .unwrap();
+    assert_eq!(
+        repair.context,
+        u32::from(litchi_ppt::RecordType::TextInteractiveInfoAtom as u16)
+    );
+    assert_eq!(
+        repair.location.shape_id,
+        Some(p.slides().unwrap()[0].shapes().unwrap()[0].id())
+    );
+    let reopened = Package::from_bytes(&edited.to_bytes().unwrap()).unwrap();
+    let runs = runs(&reopened, 0);
+    assert_eq!((runs.links()[0].start, runs.links()[0].end), (1, 5));
+}
+
+#[test]
+fn a_link_strictly_inside_replaced_text_is_removed_even_at_equal_length() {
+    use litchi_ppt::{TextRange, leniency::Defect, writer::Hyperlink};
+    let original = "Visit example.com today";
+    let mut builder = Builder::new();
+    let slide = builder.add_slide().unwrap();
+    builder
+        .add_textbox(slide, 10, 10, 200, 100, original)
+        .unwrap();
+    let id = builder.add_hyperlink(Hyperlink::url("https://example.com"));
+    builder
+        .set_last_shape_text_hyperlink(slide, TextRange::new(6, 17).unwrap(), id)
+        .unwrap();
+    let source = Package::from_bytes(&encode(builder)).unwrap();
+    for replacement in ["Call 555 1234 tomorrow", "Call 555 12345 tomorrow"] {
+        let mut edit = source.edit().unwrap();
+        edit.set_shape_text(target(0), replacement).unwrap();
+        let edited = edit.commit().unwrap().into_package();
+        let presentation = edited.presentation().unwrap();
+        assert!(
+            presentation
+                .tolerance_report()
+                .defects()
+                .iter()
+                .any(|d| d.defect == Defect::RemovedReplacedTextInteraction
+                    && d.context
+                        == u32::from(litchi_ppt::RecordType::TextInteractiveInfoAtom as u16)
+                    && d.location.shape_id
+                        == Some(presentation.slides().unwrap()[0].shapes().unwrap()[0].id()))
+        );
+        let reopened = Package::from_bytes(&edited.to_bytes().unwrap()).unwrap();
+        let body = runs(&reopened, 0);
+        assert_eq!(body.text(), replacement);
+        assert!(body.links().is_empty());
+        assert_eq!(
+            reopened
+                .presentation()
+                .unwrap()
+                .hyperlinks()
+                .unwrap()
+                .hyperlinks
+                .len(),
+            1
+        );
+    }
+}
+
+#[test]
+fn an_empty_hyperlink_range_removes_just_its_paired_action() {
+    use litchi_ppt::{TextRange, leniency::Defect, writer::Hyperlink};
+    let mut builder = Builder::new();
+    let slide = builder.add_slide().unwrap();
+    builder
+        .add_textbox(slide, 10, 10, 200, 100, "one other link")
+        .unwrap();
+    let id = builder.add_hyperlink(Hyperlink::url("https://example.org"));
+    builder
+        .set_last_shape_text_hyperlink(slide, TextRange::new(10, 14).unwrap(), id)
+        .unwrap();
+    let source = Package::from_bytes(&encode(builder)).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.set_shape_text(target(0), "two").unwrap();
+    let pkg = edit.commit().unwrap().into_package();
+    assert!(
+        pkg.presentation()
+            .unwrap()
+            .tolerance_report()
+            .defects()
+            .iter()
+            .any(|d| d.defect == Defect::RemovedEmptyTextInteraction)
+    );
+    let reopened = Package::from_bytes(&pkg.to_bytes().unwrap()).unwrap();
+    assert_eq!(runs(&reopened, 0).text(), "two");
+    assert!(runs(&reopened, 0).links().is_empty());
+    assert_eq!(
+        reopened
+            .presentation()
+            .unwrap()
+            .hyperlinks()
+            .unwrap()
+            .hyperlinks
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -344,6 +471,12 @@ fn dual_format_deck() -> Vec<u8> {
         dual.create_stream(&nested, &data).unwrap();
         dual.create_stream(&names, &data).unwrap();
     }
+    dual.create_stream(&["AppNote"], b"outside the two presentations")
+        .unwrap();
+    dual.create_stream(&["PP97_DUALSTORAGE", "CustomParts", "Item"], b"modern part")
+        .unwrap();
+    dual.create_storage(&["PP97_DUALSTORAGE", "EmptyPart"])
+        .unwrap();
     dual.create_stream(&["Header"], &[0; 57]).unwrap();
     let mut output = std::io::Cursor::new(Vec::new());
     dual.write_to(&mut output).unwrap();
@@ -371,12 +504,76 @@ fn is_dual_format_refusal(error: &(dyn std::error::Error + 'static)) -> bool {
 }
 
 #[test]
-fn a_dual_format_presentation_is_not_edited() {
+fn a_shape_text_edit_promotes_the_modern_presentation() {
     let package = Package::from_bytes(&dual_format_deck()).unwrap();
     assert_eq!(texts(&package), ["Title"]);
     let mut edit = package.edit().unwrap();
-    let error = edit.set_shape_text(target(0), "LitchiMarker").unwrap_err();
-    assert!(is_dual_format_refusal(&error), "{error}");
+    edit.set_shape_text(target(0), "Title").unwrap();
+    assert_eq!(
+        edit.commit().unwrap().package().to_bytes().unwrap(),
+        package.to_bytes().unwrap()
+    );
+    let mut edit = package.edit().unwrap();
+    edit.set_shape_text(target(0), "LitchiMarker").unwrap();
+    let commit = edit.commit().unwrap();
+    assert_eq!(
+        commit
+            .package()
+            .presentation()
+            .unwrap()
+            .tolerance_report()
+            .defects()
+            .last()
+            .unwrap()
+            .defect,
+        litchi_ppt::leniency::Defect::RemovedPowerPoint95Copy
+    );
+    let bounds = litchi_core::patch::PatchLimits::new(
+        litchi_core::patch::BlobLimits::new(0, 0, 0),
+        8192,
+        4,
+        8,
+        4096,
+        8192,
+    );
+    let replayed = package
+        .apply_durable(&commit.patch().to_durable(bounds).unwrap())
+        .unwrap();
+    assert_eq!(texts(replayed.package()), ["LitchiMarker"]);
+    assert!(
+        replayed
+            .package()
+            .presentation()
+            .unwrap()
+            .tolerance_report()
+            .defects()
+            .iter()
+            .any(|d| d.defect == litchi_ppt::Defect::RemovedPowerPoint95Copy)
+    );
+    let bytes = commit.package().to_bytes().unwrap();
+    let mut ole =
+        litchi_cfb::OleFile::open(std::io::Cursor::new(&bytes), Default::default()).unwrap();
+    assert!(!ole.exists(&["PP97_DUALSTORAGE"]) && !ole.exists(&["Header"]));
+    assert!(ole.directory_exists(&["EmptyPart"]));
+    assert_eq!(
+        ole.open_stream(&["CustomParts", "Item"]).unwrap(),
+        b"modern part"
+    );
+    assert_eq!(
+        ole.open_stream(&["AppNote"]).unwrap(),
+        b"outside the two presentations"
+    );
+    let reopened = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(texts(&reopened), ["LitchiMarker"]);
+    assert_eq!(
+        reopened
+            .apply(&commit.patch().inverse())
+            .unwrap()
+            .package()
+            .to_bytes()
+            .unwrap(),
+        package.to_bytes().unwrap()
+    );
     let mut edit = package.edit().unwrap();
     let error = edit.set_slide_hidden(Position::new(0), true).unwrap_err();
     assert!(is_dual_format_refusal(&error), "{error}");
