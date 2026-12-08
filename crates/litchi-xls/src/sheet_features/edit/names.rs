@@ -123,38 +123,71 @@ fn companion(kind: u16) -> bool {
     )
 }
 
-/// Position after the last complete Lbl family. Its optional records name
-/// their preceding Lbl and must stay adjacent to it.
-pub(super) fn append_position(globals: &Globals) -> Result<usize> {
-    if let Some(last) = globals
+/// The part of WORKBOOKCONTENT following the tab catalog, metadata,
+/// calculation settings and Country ([MS-XLS] 2.1.7.20.3). Lbl also
+/// occurs earlier in WORKBOOKCONTENT, before PROTECTION.
+fn name_region(globals: &Globals) -> &[stream::Raw] {
+    let start = globals
         .records
         .iter()
-        .rposition(|record| record.kind == stream::LBL || record.kind == stream::EXTERN_SHEET)
-    {
-        return Ok(globals.records[last + 1..]
-            .iter()
-            .take_while(|record| companion(record.kind))
-            .last()
-            .unwrap_or(&globals.records[last])
-            .end);
-    }
-    globals
-        .records
-        .iter()
-        .find(|record| {
+        .rposition(|record| {
             matches!(
                 record.kind,
-                0x008c
-                    | 0x01c1
-                    | 0x0866
-                    | stream::MSO_DRAWING_GROUP
-                    | stream::SST
-                    | stream::EXT_SST
-                    | stream::EOF
+                stream::BOUND_SHEET
+                    | crate::environment::COUNTRY_RECORD_TYPE
+                    | crate::mdx_metadata::MDT_INFO_RECORD_TYPE
+                    ..=crate::mdx_metadata::MDB_RECORD_TYPE
+                        | crate::calculation::MTR_SETTINGS_RECORD_TYPE
+                        | crate::calculation::FORCE_FULL_CALCULATION_RECORD_TYPE
             )
         })
-        .map(|record| record.start)
+        .map_or(0, |i| i + 1);
+    let records = &globals.records[start..];
+    let continued = records
+        .iter()
+        .take_while(|r| r.kind == stream::CONTINUE_FRT12)
+        .count();
+    &records[continued..]
+}
+
+/// The position of the first supporting link, when creating the link table.
+pub(super) fn first_link_position(globals: &Globals) -> Result<usize> {
+    name_region(globals)
+        .first()
+        .map(|r| r.start)
         .ok_or_else(|| invalid("workbook globals have no EOF"))
+}
+
+/// Append after the complete supporting-link and defined-name families.
+/// NameCmt, NameFnGrp12 and NamePublish identify their preceding Lbl.
+pub(super) fn append_position(globals: &Globals) -> Result<usize> {
+    let records = name_region(globals);
+    let Some(last) = records.iter().rposition(|r| {
+        matches!(
+            r.kind,
+            stream::LBL | stream::EXTERN_SHEET | stream::SUP_BOOK
+        )
+    }) else {
+        return first_link_position(globals);
+    };
+    let owner = records[last];
+    let end = records[last + 1..]
+        .iter()
+        .take_while(|r| match owner.kind {
+            stream::LBL => companion(r.kind),
+            stream::SUP_BOOK => matches!(
+                r.kind,
+                crate::external_link::EXTERN_NAME_RECORD_TYPE
+                    | crate::external_link::XCT_RECORD_TYPE
+                    | crate::external_link::CRN_RECORD_TYPE
+                    | stream::CONTINUE
+            ),
+            _ => r.kind == stream::CONTINUE,
+        })
+        .last()
+        .unwrap_or(&owner)
+        .end;
+    Ok(end)
 }
 
 impl Edit {
@@ -358,5 +391,43 @@ impl Edit {
         self.step()?;
         self.stream = candidate;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constants_and_new_supporting_links_follow_country_in_globals() {
+        let mut builder = crate::Builder::new();
+        let sheet = builder.add_worksheet("Data").unwrap();
+        builder.write_string(sheet, 0, 0, "retained").unwrap();
+        let package = builder.build().unwrap();
+        let mut edit = package.edit_sheet_features().unwrap();
+        edit.add_defined_name("Constant", "2+3", None).unwrap();
+        let globals = Globals::parse(&edit.stream).unwrap();
+        let country = globals
+            .first(crate::environment::COUNTRY_RECORD_TYPE)
+            .unwrap();
+        assert!(globals.first(stream::SUP_BOOK).is_none());
+        assert_eq!(globals.first(stream::LBL), Some(country + 1));
+        edit.add_defined_name("Anchor", "Data!$A$1", None).unwrap();
+        let globals = Globals::parse(&edit.stream).unwrap();
+        let kinds: Vec<_> = globals.records[country + 1..country + 5]
+            .iter()
+            .map(|r| r.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                stream::SUP_BOOK,
+                stream::EXTERN_SHEET,
+                stream::LBL,
+                stream::LBL
+            ]
+        );
+        let saved = edit.commit().unwrap().into_package();
+        assert_eq!(saved.reader_ref().unwrap().defined_names().len(), 2);
     }
 }

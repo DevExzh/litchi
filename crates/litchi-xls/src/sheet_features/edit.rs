@@ -1038,25 +1038,7 @@ impl Edit {
                 xti.extend_from_slice(&sheet_u16.to_le_bytes());
                 xti.extend_from_slice(&sheet_u16.to_le_bytes());
                 bytes.extend(stream::record(stream::EXTERN_SHEET, &xti)?);
-                let following = [
-                    stream::LBL,
-                    0x0813, // RTD
-                    0x01c1, // RecalcId
-                    0x0866, // HFPicture
-                    stream::MSO_DRAWING_GROUP,
-                    stream::SST,
-                    stream::EXT_SST,
-                    stream::EOF,
-                ];
-                let at = globals
-                    .records
-                    .iter()
-                    .position(|record| following.contains(&record.kind))
-                    .map(|index| globals.records[index].start)
-                    .ok_or(refused(
-                        RefusalKind::UnsupportedOperation,
-                        "the workbook globals have no EOF",
-                    ))?;
+                let at = names::first_link_position(&globals)?;
                 stream::splice(stream, at, at, &bytes)?;
                 Ok((0, true))
             },
