@@ -146,3 +146,38 @@ fn office_sheet_values_names_and_merges_survive() {
         }
     }
 }
+
+#[test]
+fn unrepresented_office_features_are_reported() {
+    use litchi_convert::Category::*;
+    let folder =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/microsoft-office/excel");
+    for (file, categories) in [
+        (
+            "excel-pivot-controls.xlsx",
+            &[Pivots, Charts, Sparklines][..],
+        ),
+        (
+            "excel-pivot-controls.xlsb",
+            &[Pivots, Charts, Sparklines][..],
+        ),
+        ("excel-pivot-controls.xls", &[Pivots][..]),
+        ("excel-links-objects.xlsx", &[Images, Comments][..]),
+        ("excel-interaction-print.xlsx", &[DataValidation][..]),
+        (
+            "excel-conditional-drawings.xlsx",
+            &[Images, ConditionalFormatting][..],
+        ),
+    ] {
+        let bytes = std::fs::read(folder.join(file)).unwrap();
+        let report = convert(&bytes, FileFormat::Ods, &Options::new())
+            .unwrap()
+            .report;
+        for cat in categories {
+            assert!(
+                report.findings().iter().any(|f| f.category == *cat),
+                "{file}: {cat:?}"
+            );
+        }
+    }
+}

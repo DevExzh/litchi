@@ -3,16 +3,13 @@
 
 use litchi_core::Metadata;
 
-use super::xml::push_escaped;
+use super::xml::push_text;
 
 fn element(out: &mut String, name: &str, value: &str) {
     out.push('<');
     out.push_str(name);
-    if !value.is_empty() && value.trim().is_empty() {
-        out.push_str(r#" xml:space="preserve""#);
-    }
     out.push('>');
-    push_escaped(out, value);
+    push_text(out, value);
     out.push_str("</");
     out.push_str(name);
     out.push('>');

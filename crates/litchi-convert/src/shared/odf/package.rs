@@ -181,6 +181,35 @@ impl<'sink> Package<'sink> {
             .map_err(|error| self.error(error))
     }
 
+    /// Audits and streams successive XML elements into one package member,
+    /// preserving a converter's typed refusal from inside the producer.
+    pub(crate) fn generated_xml(
+        &mut self,
+        path: &str,
+        envelope: litchi_odf_common::core::GeneratedXmlEnvelope,
+        limits: litchi_odf_common::core::GeneratedXmlLimits,
+        mut next: impl FnMut(&mut dyn std::io::Write) -> Result<bool>,
+    ) -> Result<()> {
+        let mut failure = None;
+        let result = self.writer.add_generated_xml(
+            path,
+            "text/xml",
+            envelope,
+            limits,
+            limits.max_bytes(),
+            |sink| {
+                next(sink).map_err(|e| {
+                    failure = Some(e);
+                    litchi_core::Error::InvalidFormat("cannot write generated XML element".into())
+                })
+            },
+        );
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        result.map(|_| ()).map_err(|e| self.error(e))
+    }
+
     /// Adds the binary member `path`, such as `Pictures/1.png`, with its
     /// media type in the manifest.
     pub(crate) fn add_media(&mut self, path: &str, bytes: &[u8], media_type: &str) -> Result<()> {

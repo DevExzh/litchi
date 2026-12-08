@@ -1,0 +1,293 @@
+use super::*;
+use crate::{Limits, OnLoss, Options};
+use litchi_sheet::formula::{ErrorValue, Expr, MAX_COLUMN, MAX_ROW, text};
+
+fn cell(row: u32, column: u32, xf: u32, value: Value) -> Cell {
+    Cell {
+        row,
+        column,
+        xf,
+        value,
+        formula: None,
+    }
+}
+
+fn part(bytes: &[u8], name: &str) -> String {
+    let package = litchi_odf_common::core::package::Package::new(bytes).unwrap();
+    String::from_utf8(package.get_file(name).unwrap()).unwrap()
+}
+
+#[test]
+fn sparse_rows_columns_and_vertical_merges_stay_compact() {
+    let mut sheet = Sheet::new("Far & near");
+    sheet.merges.push(Range::new(1, 2, 500_000, 3));
+    sheet
+        .cells
+        .push(cell(1, 2, 0, Value::Number(1.234_567_890_123_456_7)));
+    sheet
+        .cells
+        .push(cell(MAX_ROW, MAX_COLUMN, 0, Value::Bool(false)));
+    let book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    let options = Options::new().on_loss(OnLoss::Fail);
+    let bytes = write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
+    let xml = part(&bytes, "content.xml");
+    assert!(xml.len() < 8_000);
+    assert!(xml.contains(r#"table:number-rows-repeated="499999""#));
+    assert!(xml.contains(r#"table:number-columns-repeated="16383""#));
+    let reopened = litchi_ods::Package::from_bytes(&bytes)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    let sheet = &reopened.sheets()[0];
+    assert!(sheet.rows.len() < 10);
+    assert_eq!(
+        sheet
+            .cell(MAX_ROW as usize, MAX_COLUMN as usize)
+            .unwrap()
+            .value,
+        litchi_ods::CellValue::Boolean(false)
+    );
+}
+
+#[test]
+fn rich_text_styles_dates_names_and_views_round_trip() {
+    let mut book = Workbook {
+        date1904: true,
+        active_sheet: 1,
+        ..Default::default()
+    };
+    let font = Font {
+        bold: true,
+        italic: true,
+        color: Color::Rgb(litchi_core::RGBColor::new(0x12, 0x34, 0x56)),
+        ..Font::default()
+    };
+    book.styles.fonts.push(font);
+    book.styles.fills.push(Fill {
+        pattern: Pattern::Solid,
+        foreground: Color::Rgb(litchi_core::RGBColor::new(0xee, 0xee, 0xee)),
+        ..Fill::default()
+    });
+    book.styles.borders.push(Border {
+        bottom: Line {
+            style: LineStyle::Double,
+            color: Color::Auto,
+        },
+        ..Default::default()
+    });
+    let xf = Xf {
+        font: 1,
+        fill: 2,
+        border: 1,
+        number_format: 14,
+        alignment: Alignment {
+            horizontal: HAlign::Center,
+            wrap: true,
+            ..Default::default()
+        },
+        ..Xf::default()
+    };
+    book.styles.cell_xfs.extend([
+        xf.clone(),
+        xf,
+        Xf {
+            number_format: 46,
+            ..Xf::default()
+        },
+    ]);
+    book.strings.push(RichText {
+        text: " 🌴 A  &\t\nZ".into(),
+        runs: vec![Run { start: 3, font: 1 }],
+        phonetic: None,
+    });
+    let mut hidden = Sheet::new("O'Brien & Q");
+    hidden.visibility = Visibility::Hidden;
+    book.sheets.push(hidden);
+    let mut sheet = Sheet::new("Main");
+    sheet.view.pane = Some(Pane::Frozen {
+        rows: 1,
+        columns: 2,
+        top_row: 4,
+        left_column: 2,
+    });
+    sheet.columns.push(ColumnInfo {
+        first: 1,
+        last: 8,
+        width: Some(16.),
+        hidden: false,
+        outline: 0,
+        collapsed: false,
+        xf: None,
+    });
+    sheet.rows.insert(
+        0,
+        RowInfo {
+            height: Some(350),
+            ..Default::default()
+        },
+    );
+    sheet.cells.extend([
+        cell(0, 0, 1, Value::Number(0.)),
+        cell(0, 1, 2, Value::Number(1.5)),
+        cell(0, 2, 3, Value::Number(1.25)),
+        cell(0, 3, 0, Value::Text(0)),
+        cell(0, 4, 0, Value::Error(ErrorValue::Div0)),
+    ]);
+    book.sheets.push(sheet);
+    for (scope, name, formula) in [
+        (NameScope::Workbook, "Rate", "2+3"),
+        (NameScope::Sheet(1), "LocalName", "'O''Brien & Q'!$A$1"),
+    ] {
+        book.names.push(DefinedName {
+            name: name.into(),
+            scope,
+            builtin: None,
+            hidden: false,
+            function: false,
+            comment: None,
+            formula: Some(text::parse(formula).unwrap()),
+        });
+    }
+    let options = Options::new();
+    let bytes = write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
+    let xml = part(&bytes, "content.xml");
+    for expected in [
+        "table:display=\"false\"",
+        "style:row-height=\"17.5pt\"",
+        "style:column-width=",
+        "fo:font-weight=\"bold\"",
+        "fo:font-style=\"italic\"",
+        "fo:wrap-option=\"wrap\"",
+        "fo:border-bottom=",
+        "fo:background-color=",
+        "fo:text-align=\"center\"",
+        "<text:span ",
+        "calcext:value-type=\"error\"",
+        "table:named-expression ",
+        "table:named-range ",
+        "1904-01-02T12:00:00",
+        "PT30H0M0S",
+    ] {
+        assert!(xml.contains(expected), "{expected}");
+    }
+    assert!(part(&bytes, "styles.xml").contains("<number:time-style"));
+    let settings = part(&bytes, "settings.xml");
+    assert!(settings.contains(r#"config:name="ActiveTable" config:type="string">Main<"#));
+    assert!(settings.contains(r#"config:name="HorizontalSplitPosition" config:type="int">2<"#));
+    let ods = litchi_ods::Package::from_bytes(&bytes)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    let row = &ods.sheets()[1].rows[0];
+    assert_eq!(row.cells[0].style_name, row.cells[1].style_name);
+    assert_eq!(
+        row.cells[3].value,
+        litchi_ods::CellValue::Text(book.strings[0].text.clone())
+    );
+}
+
+#[test]
+fn lossy_formulas_keep_their_cache_and_honor_refusal() {
+    let mut s = Sheet::new("Data");
+    let cached = |column, expr| Cell {
+        formula: Some(Box::new(Formula {
+            expr,
+            kind: FormulaKind::Normal,
+        })),
+        ..cell(0, column, 0, Value::Number(42.))
+    };
+    s.cells.extend([
+        cached(0, Expr::Structured("Data[Q]".into())),
+        cached(1, Expr::Error(ErrorValue::Value)),
+    ]);
+    let book = Workbook {
+        sheets: vec![s],
+        ..Default::default()
+    };
+    let options = Options::new();
+    let mut rec = Recorder::new(&options);
+    let bytes = write(&book, &Default::default(), &mut rec).unwrap();
+    let report = rec.finish(()).report;
+    assert!(
+        report
+            .findings()
+            .iter()
+            .any(|f| f.reason == Reason::ReferenceNotTranslatable)
+    );
+    assert!(
+        report
+            .findings()
+            .iter()
+            .any(|f| f.reason == Reason::CachedValueOnly)
+    );
+    let ods = litchi_ods::Package::from_bytes(&bytes)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    for c in &ods.sheets()[0].rows[0].cells {
+        assert_eq!(c.value, litchi_ods::CellValue::Number(42.));
+        assert!(c.formula.is_none());
+    }
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    assert!(
+        matches!(write(&book,&Default::default(),&mut Recorder::new(&strict)),Err(Error::LossRefused{finding}) if finding.category==Category::Formulas)
+    );
+    let small = Options::new().limits(Limits::new().max_output_bytes(128));
+    assert!(matches!(
+        write(&book, &Default::default(), &mut Recorder::new(&small)),
+        Err(Error::LimitExceeded { maximum: 128, .. })
+    ));
+}
+
+#[test]
+fn number_styles_and_the_excel_leap_day() {
+    use super::numfmt::{Kind, data_style};
+    for (code, kind, markup) in [
+        ("0.00", Kind::Number, "number:decimal-places=\"2\""),
+        ("#,##0", Kind::Number, "number:grouping=\"true\""),
+        ("0.0%", Kind::Percentage, "percentage-style"),
+        ("€#,##0.00", Kind::Currency("EUR"), "currency-symbol"),
+        ("yyyy-mm-dd hh:mm:ss", Kind::Date, "<number:minutes"),
+        ("mm:ss.000", Kind::Time, "number:decimal-places=\"3\""),
+        ("[h]:mm:ss", Kind::Time, "truncate-on-overflow=\"false\""),
+        ("@", Kind::Text, "text-content"),
+        ("0.00E+00", Kind::Number, "scientific-number"),
+        ("# ??/??", Kind::Number, "number:fraction"),
+        ("0;[Red](0);0", Kind::Number, "style:map"),
+    ] {
+        let mut xml = String::new();
+        assert!(data_style(code, "N", &mut xml) == (kind, false), "{code}");
+        assert!(xml.contains(markup), "{code} produces {xml}");
+    }
+    assert_eq!(
+        cells::iso_value(59., Kind::Date, false).as_deref(),
+        Some("1900-02-28")
+    );
+    assert!(cells::iso_value(60., Kind::Date, false).is_none());
+    assert_eq!(
+        cells::iso_value(61., Kind::Date, false).as_deref(),
+        Some("1900-03-01")
+    );
+}
+
+#[test]
+fn consecutive_styled_blank_rows_are_one_run() {
+    let mut sheet = Sheet::new("Blanks");
+    for row in 1..10_001 {
+        sheet.cells.push(cell(row, 4, 0, Value::Blank));
+    }
+    let book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    let bytes = write(
+        &book,
+        &Default::default(),
+        &mut Recorder::new(&Options::new()),
+    )
+    .unwrap();
+    assert!(part(&bytes, "content.xml").contains(r#"table:number-rows-repeated="10000""#));
+}

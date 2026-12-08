@@ -128,14 +128,14 @@ impl Styles {
                 r#"<style:style style:name="{name}" style:family="text">{props}</style:style>"#
             );
         }
-        for height in heights {
+        for height in heights.into_iter().filter(|h| *h != 0) {
             let _ = write!(
                 result.xml,
                 r#"<style:style style:name="ro{height}" style:family="table-row"><style:table-row-properties style:row-height="{}"/></style:style>"#,
                 twips_to_pt(i64::from(height))
             );
         }
-        for width in widths {
+        for width in widths.into_iter().filter(|w| *w != 0) {
             let _ = write!(
                 result.xml,
                 r#"<style:style style:name="co{width}" style:family="table-column"><style:table-column-properties style:column-width="{}"/></style:style>"#,

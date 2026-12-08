@@ -1,6 +1,7 @@
 //! ODS package writer. Rows are emitted in source order, one physical run
-//! per empty band. The generated XML writer audits one table at a time.
+//! per empty band. The package writer audits complete row or table fragments.
 
+mod audit;
 mod cells;
 mod names;
 mod numfmt;
@@ -26,13 +27,6 @@ pub(in crate::sheet) fn write(
     let err = |e| Error::write(FileFormat::Ods, e);
     let styles = styles::Styles::new(book, rec)?;
     losses(book, rec)?;
-    let prefix = format!(
-        r#"<office:document-content{NAMESPACES} xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:automatic-styles>{}</office:automatic-styles><office:body><office:spreadsheet>"#,
-        styles.xml
-    );
-    let suffix = b"</office:spreadsheet></office:body></office:document-content>";
-    let envelope =
-        GeneratedXmlEnvelope::try_new_with_prelude(prefix.as_bytes(), suffix).map_err(err)?;
     let bytes = usize::try_from(options.reopen_limits.max_entry_bytes)
         .unwrap_or(usize::MAX)
         .min(GeneratedXmlLimits::BYTE_CEILING);
@@ -49,38 +43,7 @@ pub(in crate::sheet) fn write(
     )
     .map_err(|e| err(litchi_core::Error::InvalidFormat(e.to_string())))?;
     let output = package::write(Kind::Spreadsheet, options, |pkg| {
-        let mut names = String::new();
-        names::write_names(&mut names, book, NameScope::Workbook, rec)?;
-        let mut tables = book.sheets.iter().enumerate();
-        let mut calculation = Some(if book.date1904 {
-            "1904-01-01"
-        } else {
-            "1899-12-30"
-        });
-        let mut failure = None;
-        let generated=pkg.writer().add_generated_xml("content.xml","text/xml",envelope,xml_limits,bytes,|fragment|{
-            if let Some(epoch)=calculation.take(){
-                write!(fragment,r#"<table:calculation-settings table:use-regular-expressions="false" table:use-wildcards="true"><table:null-date table:date-value="{epoch}"/></table:calculation-settings>"#)?;
-                return Ok(true);
-            }
-            if let Some((sheet,tab))=tables.next() {
-                if let Err(error)=table::write_table(fragment,cells::Cells{book,iso_dates,styles:&styles,sheet},tab,rec) {
-                    failure=Some(error);
-                    return Err(litchi_core::Error::InvalidFormat("cannot write ODS table".into()));
-                }
-                return Ok(true);
-            }
-            if !names.is_empty(){
-                fragment.write_all(names.as_bytes())?;
-                names.clear();
-                return Ok(true);
-            }
-            Ok(false)
-        });
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        generated.map_err(|e| err(e.into_core_error()))?;
+        content(pkg, book, iso_dates, &styles, xml_limits, rec)?;
         pkg.add_xml(
             "styles.xml",
             StylesXml {
@@ -106,21 +69,104 @@ pub(in crate::sheet) fn write(
     let reopened = pkg
         .workbook()
         .map_err(|e| Error::write(FileFormat::Ods, e))?;
-    if !reopened
-        .sheets()
-        .iter()
-        .map(|s| &s.name)
-        .eq(book.sheets.iter().map(|s| &s.name))
-    {
-        return Err(err(litchi_core::Error::InvalidFormat(
-            "reopened ODS sheet names differ from the workbook".into(),
-        )));
-    }
+    audit::check(book, reopened.sheets(), &styles, iso_dates)?;
     Ok(output)
 }
 
+fn content(
+    pkg: &mut package::Package<'_>,
+    book: &Workbook,
+    iso_dates: &std::collections::HashSet<u32>,
+    styles: &styles::Styles,
+    limits: GeneratedXmlLimits,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
+    let mut prefix = format!(
+        r#"<office:document-content{NAMESPACES} xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:automatic-styles>{}</office:automatic-styles><office:body><office:spreadsheet>"#,
+        styles.xml
+    );
+    let suffix = "</office:spreadsheet></office:body></office:document-content>";
+    let epoch = if book.date1904 {
+        "1904-01-01"
+    } else {
+        "1899-12-30"
+    };
+    let calculation = format!(
+        r#"<table:calculation-settings table:use-regular-expressions="false" table:use-wildcards="true"><table:null-date table:date-value="{epoch}"/></table:calculation-settings>"#
+    );
+    let model = |sheet| cells::Cells {
+        book,
+        iso_dates,
+        styles,
+        sheet,
+    };
+    let envelope = |start: &str, end: &str| {
+        GeneratedXmlEnvelope::try_new_with_prelude(start.as_bytes(), end.as_bytes())
+            .map_err(|e| Error::write(FileFormat::Ods, e))
+    };
+    let send = |sink: &mut dyn std::io::Write, xml: &str| {
+        sink.write_all(xml.as_bytes())
+            .map_err(|e| Error::write(FileFormat::Ods, litchi_core::Error::Io(e)))
+    };
+    if let [sheet] = book.sheets.as_slice()
+        && book.names.is_empty()
+    {
+        let model = model(0);
+        prefix.push_str(&calculation);
+        prefix.push_str(&table::opening(&model, sheet));
+        prefix.push_str("<table:table-rows>");
+        let shell = envelope(
+            &prefix,
+            &format!("</table:table-rows></table:table>{suffix}"),
+        )?;
+        let mut next = table::rows(&model, sheet);
+        let mut row = String::new();
+        return pkg.generated_xml("content.xml", shell, limits, |sink| {
+            if !next(&mut row, rec)? {
+                return Ok(false);
+            }
+            send(sink, &row)?;
+            Ok(true)
+        });
+    }
+    let shell = envelope(&prefix, suffix)?;
+    let mut calculations = Some(calculation);
+    let mut tables = book.sheets.iter().enumerate();
+    let mut names = String::new();
+    names::write_names(&mut names, book, NameScope::Workbook, rec)?;
+    pkg.generated_xml("content.xml", shell, limits, |sink| {
+        if let Some(xml) = calculations.take() {
+            send(sink, &xml)?;
+        } else if let Some((index, sheet)) = tables.next() {
+            table::write_table(sink, model(index), sheet, rec)?;
+        } else if !names.is_empty() {
+            send(sink, &names)?;
+            names.clear();
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    })
+}
+
 fn losses(book: &Workbook, rec: &mut Recorder<'_>) -> Result<()> {
+    let meta = &book.properties;
     for (present, category) in [
+        (
+            meta.identifier.is_some()
+                || meta.template.is_some()
+                || meta.category.is_some()
+                || meta.company.is_some()
+                || meta.manager.is_some()
+                || meta.content_status.is_some()
+                || meta.content_type.is_some()
+                || meta.version.is_some()
+                || meta.last_printed.is_some()
+                || meta.last_backup.is_some()
+                || meta.hyperlink_base.is_some()
+                || meta.security.is_some(),
+            Category::Metadata,
+        ),
         (!book.external_books.is_empty(), Category::ExternalLinks),
         (
             book.protection != WorkbookProtection::default(),
@@ -165,11 +211,18 @@ fn losses(book: &Workbook, rec: &mut Recorder<'_>) -> Result<()> {
                     || v.formulas
                     || v.right_to_left
                     || v.page_layout_break
-                    || v.selection.len() > 1,
+                    || v.selected && sheet != book.active_sheet
+                    || v.selection.iter().any(|r| {
+                        Some((r.first_row, r.first_column)) != v.active_cell
+                            || r.first_row != r.last_row
+                            || r.first_column != r.last_column
+                    }),
                 Category::SheetViews,
             ),
             (
-                s.rows.values().any(|r| r.outline != 0 || r.collapsed)
+                !s.outline_below
+                    || !s.outline_right
+                    || s.rows.values().any(|r| r.outline != 0 || r.collapsed)
                     || s.columns.iter().any(|c| c.outline != 0 || c.collapsed),
                 Category::Dimensions,
             ),
@@ -178,9 +231,12 @@ fn losses(book: &Workbook, rec: &mut Recorder<'_>) -> Result<()> {
                 rec.dropped(cat, loc, Reason::NotYetSupported)?;
             }
         }
-        if !s.columns.is_empty() || s.default_column_width.is_some() {
+        if s.columns.iter().any(|c| c.width.is_some()) || s.default_column_width.is_some() {
             rec.degraded(Category::Dimensions, loc, Reason::Approximated)?;
         }
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

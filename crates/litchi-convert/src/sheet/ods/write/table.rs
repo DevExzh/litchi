@@ -20,6 +20,23 @@ pub(super) fn write_table(
     sheet: &Sheet,
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
+    let mut out = opening(&model, sheet);
+    let send = |sink: &mut dyn Write, s: &str| {
+        sink.write_all(s.as_bytes())
+            .map_err(|e| Error::write(FileFormat::Ods, litchi_core::Error::Io(e)))
+    };
+    send(sink, &out)?;
+    let mut next = rows(&model, sheet);
+    while next(&mut out, rec)? {
+        send(sink, &out)?;
+    }
+    out.clear();
+    names::write_names(&mut out, model.book, NameScope::Sheet(model.sheet), rec)?;
+    out.push_str("</table:table>");
+    send(sink, &out)
+}
+
+pub(super) fn opening(model: &Cells<'_>, sheet: &Sheet) -> String {
     let mut out = format!(r#"<table:table table:name="{}""#, escaped(&sheet.name));
     if sheet.visibility != Visibility::Visible {
         out.push_str(r#" table:style-name="hidden""#);
@@ -29,12 +46,14 @@ pub(super) fn write_table(
     }
     out.push('>');
     columns(&mut out, sheet, model.styles);
-    let send = |sink: &mut dyn Write, s: &str| {
-        sink.write_all(s.as_bytes())
-            .map_err(|e| Error::write(FileFormat::Ods, litchi_core::Error::Io(e)))
-    };
-    send(sink, &out)?;
+    out
+}
 
+/// Each invocation writes a single physical row, including its repeat count.
+pub(super) fn rows<'a>(
+    model: &'a Cells<'a>,
+    sheet: &'a Sheet,
+) -> impl FnMut(&mut String, &mut Recorder<'_>) -> Result<bool> + 'a {
     let mut starts = sheet.merges.clone();
     starts.sort_unstable();
     let mut bounds = BTreeSet::from([0, 1]);
@@ -66,7 +85,7 @@ pub(super) fn write_table(
     let mut bounds = bounds.into_iter().peekable();
     let mut cells = sheet.cells.as_slice();
     let mut row = 0;
-    loop {
+    move |out, rec| {
         while let Some(&(end, col)) = ends.first() {
             if end > row {
                 break;
@@ -104,35 +123,59 @@ pub(super) fn write_table(
             .into_iter()
             .chain(cells.first().map(|c| c.row))
             .min();
-        let next = if !this_row.is_empty() {
-            Some(row + 1)
-        } else {
+        let next = if this_row.is_empty() {
             boundary
+        } else {
+            let mut end = row + 1;
+            if this_row
+                .iter()
+                .all(|c| c.value == Value::Blank && c.formula.is_none())
+            {
+                // Identically styled stored blanks are also row runs. Stop at
+                // changes to the row properties or the active merged ranges.
+                let stop = bounds.peek().copied().unwrap_or(u32::MAX);
+                while end < stop && cells.first().is_some_and(|c| c.row == end) {
+                    let n = cells.partition_point(|c| c.row == end);
+                    let (candidate, rest) = cells.split_at(n);
+                    if candidate.len() != this_row.len()
+                        || !candidate.iter().zip(this_row).all(|(a, b)| {
+                            a.column == b.column
+                                && a.xf == b.xf
+                                && a.value == Value::Blank
+                                && a.formula.is_none()
+                        })
+                    {
+                        break;
+                    }
+                    cells = rest;
+                    end += 1;
+                }
+            }
+            Some(end)
         };
-        let Some(next) = next else { break };
+        let Some(next) = next else {
+            return Ok(false);
+        };
         out.clear();
         out.push_str("<table:table-row");
-        repeat_attr(&mut out, "rows", next - row);
+        repeat_attr(out, "rows", next - row);
         let info = sheet.rows.get(&row).copied().unwrap_or_default();
-        if let Some(height) = info.height.or(sheet.default_row_height) {
+        let height = info.height.or(sheet.default_row_height);
+        if let Some(height) = height.filter(|h| *h != 0) {
             let _ = write!(out, r#" table:style-name="ro{height}""#);
         }
-        if info.hidden {
+        if info.hidden || height == Some(0) {
             out.push_str(r#" table:visibility="collapse""#);
         }
         if let Some(xf) = info.xf {
-            default_style(&mut out, model.styles, xf);
+            default_style(out, model.styles, xf);
         }
         out.push('>');
-        row_cells(&mut out, &model, row, this_row, &active, rec)?;
+        row_cells(out, model, row, this_row, &active, rec)?;
         out.push_str("</table:table-row>");
-        send(sink, &out)?;
         row = next;
+        Ok(true)
     }
-    out.clear();
-    names::write_names(&mut out, model.book, NameScope::Sheet(model.sheet), rec)?;
-    out.push_str("</table:table>");
-    send(sink, &out)
 }
 
 fn default_style(out: &mut String, styles: &Styles, xf: u32) {
@@ -159,10 +202,10 @@ fn columns(out: &mut String, sheet: &Sheet, styles: &Styles) {
     ) {
         out.push_str("<table:table-column");
         repeat_attr(out, "columns", n);
-        if let Some(width) = width {
+        if let Some(width) = width.filter(|w| width_twips(*w) != 0) {
             let _ = write!(out, r#" table:style-name="co{}""#, width_twips(width));
         }
-        if hidden {
+        if hidden || width == Some(0.) {
             out.push_str(r#" table:visibility="collapse""#);
         }
         if let Some(xf) = xf {
@@ -268,13 +311,13 @@ fn row_cells(
                 range.map_or(u32::MAX, |r| r.first_column)
             };
             let mut run = 1;
-            if cell.value == Value::Blank && cell.formula.is_none() {
+            if cell.formula.is_none() {
                 for c in &cells[1..] {
                     if c.column >= end
                         || c.column != col + run
                         || c.xf != cell.xf
                         || c.formula.is_some()
-                        || c.value != Value::Blank
+                        || !model.equal_values(&cell.value, &c.value)
                     {
                         break;
                     }

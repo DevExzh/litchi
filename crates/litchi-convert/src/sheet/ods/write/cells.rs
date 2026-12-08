@@ -7,7 +7,7 @@ use litchi_core::metadata::Timestamp;
 use litchi_sheet::formula::text::number;
 
 use super::{numfmt::Kind, styles::Styles};
-use crate::shared::odf::xml::push_escaped;
+use crate::shared::odf::xml::{push_escaped, push_text};
 use crate::sheet::{model::*, ods::formula::formula};
 use crate::{Category, Location, Reason, Result, report::Recorder};
 
@@ -19,6 +19,17 @@ pub(super) struct Cells<'a> {
 }
 
 impl Cells<'_> {
+    pub(super) fn equal_values(&self, a: &Value, b: &Value) -> bool {
+        match (a, b) {
+            (Value::Number(x), Value::Number(y)) => x.to_bits() == y.to_bits(),
+            (Value::Text(x), Value::Text(y)) if x != y => {
+                self.iso_dates.contains(x) == self.iso_dates.contains(y)
+                    && self.book.strings.get(*x as usize) == self.book.strings.get(*y as usize)
+            },
+            _ => a == b,
+        }
+    }
+
     pub(super) fn write(
         &self,
         out: &mut String,
@@ -51,7 +62,17 @@ impl Cells<'_> {
         }
         let mut stored_formula = false;
         if let Some(f) = &cell.formula {
-            match formula(&f.expr) {
+            // Older Excel files can substitute a constant error token for a
+            // newer formula while retaining its successful cached result.
+            let printed = match &f.expr {
+                litchi_sheet::formula::Expr::Error(error)
+                    if cell.value != Value::Blank && cell.value != Value::Error(*error) =>
+                {
+                    Err(Reason::CachedValueOnly)
+                },
+                expr => formula(expr),
+            };
+            match printed {
                 Ok(text) => {
                     formula_attr(out, &text);
                     if let FormulaKind::Array(range) = f.kind {
@@ -72,6 +93,11 @@ impl Cells<'_> {
                 match kind {
                     Kind::Date | Kind::Time => {
                         if let Some(iso) = iso_value(*n, kind, self.book.date1904) {
+                            if kind == Kind::Date && !self.book.date1904 && *n < 60. {
+                                // The two date systems disagree on the serial of
+                                // Gregorian dates before Excel's fictitious leap day.
+                                rec.degraded(Category::Calculation, loc, Reason::Approximated)?;
+                            }
                             let ty = if kind == Kind::Date { "date" } else { "time" };
                             let _ =
                                 write!(out, r#" o:value-type="{ty}" office:{ty}-value="{iso}""#);
@@ -123,12 +149,13 @@ impl Cells<'_> {
             Value::Text(id) => {
                 if let Some(rich) = self.book.strings.get(*id as usize) {
                     out.push_str(r#" o:value-type="string""#);
+                    if !rich.text.chars().all(crate::shared::odf::xml::is_xml_char) {
+                        rec.degraded(Category::Text, loc, Reason::NotRepresentable)?;
+                    }
                     if rich.text.contains(char::is_whitespace) {
                         out.push_str(r#" o:string-value=""#);
-                        if attribute_text(out, &rich.text) {
-                            rec.degraded(Category::Text, loc, Reason::NotRepresentable)?;
-                        }
-                        out.push_str(r#""><text:p xml:space="preserve">"#);
+                        attribute_text(out, &rich.text);
+                        out.push_str(r#""><text:p>"#);
                     } else {
                         out.push_str("><text:p>");
                     }
@@ -140,7 +167,7 @@ impl Cells<'_> {
                 }
             },
         }
-        rec.converted(Category::Cells, 1);
+        rec.converted(Category::Cells, u64::from(repeat));
         Ok(())
     }
 
@@ -155,7 +182,7 @@ impl Cells<'_> {
             rec.dropped(Category::CharacterFormatting, loc, Reason::NotYetSupported)?;
         }
         if rich.runs.is_empty() {
-            paragraph_text(out, &rich.text);
+            push_text(out, &rich.text);
             return Ok(());
         }
         let mut runs = rich.runs.iter().peekable();
@@ -183,10 +210,10 @@ impl Cells<'_> {
         }
         if let Some(style) = font {
             let _ = write!(out, r#"<text:span text:style-name="{style}">"#);
-            paragraph_text(out, text);
+            push_text(out, text);
             out.push_str("</text:span>");
         } else {
-            paragraph_text(out, text);
+            push_text(out, text);
         }
     }
 }
@@ -218,19 +245,6 @@ fn formula_attr(out: &mut String, f: &str) {
     out.push('"');
 }
 
-fn paragraph_text(out: &mut String, text: &str) {
-    // The typed string attribute retains the complete value. Character
-    // references keep CR and LF distinct during XML line-end normalization.
-    for piece in text.split_inclusive('\r') {
-        if let Some(prefix) = piece.strip_suffix('\r') {
-            push_escaped(out, prefix);
-            out.push_str("&#13;");
-        } else {
-            push_escaped(out, piece);
-        }
-    }
-}
-
 pub(super) fn span_attrs(out: &mut String, r: Range, matrix: bool) {
     let prefix = if matrix {
         "table:number-matrix-"
@@ -245,22 +259,46 @@ pub(super) fn span_attrs(out: &mut String, r: Range, matrix: bool) {
     );
 }
 
-fn iso_value(n: f64, kind: Kind, date1904: bool) -> Option<String> {
+pub(super) fn iso_value(n: f64, kind: Kind, date1904: bool) -> Option<String> {
     if !n.is_finite() || n.abs() > 3_000_000. {
         return None;
     }
     let value = if kind == Kind::Time { n.abs() } else { n };
     let mut days = value.floor() as i64;
-    let day_nanos = 86_400_000_000_000_i64;
-    let nanos = ((value - value.floor()) * day_nanos as f64).round() as i64;
-    days += nanos / day_nanos;
-    let nanos = nanos % day_nanos;
-    let seconds = nanos / 1_000_000_000;
-    let fraction = nanos % 1_000_000_000;
-    let fraction = if fraction == 0 {
-        String::new()
+    let day_fraction = value - value.floor();
+    const DAY_NANOS: i64 = 86_400_000_000_000;
+    let nanos = (day_fraction * DAY_NANOS as f64).round() as i64;
+    // Use a short clock spelling when it reproduces the source double.
+    // Durations very close to zero can require sub-nanosecond precision.
+    let (seconds, fraction) = if value.floor() + nanos as f64 / DAY_NANOS as f64 == value {
+        days += nanos / DAY_NANOS;
+        let nanos = nanos % DAY_NANOS;
+        let subsecond = nanos % 1_000_000_000;
+        let fraction = if subsecond == 0 {
+            String::new()
+        } else {
+            format!(".{subsecond:09}").trim_end_matches('0').to_owned()
+        };
+        (nanos / 1_000_000_000, fraction)
     } else {
-        format!(".{fraction:09}").trim_end_matches('0').to_owned()
+        let mut seconds = (day_fraction * 86_400.).floor() as i64;
+        let mut residual = day_fraction.mul_add(86_400., -(seconds as f64));
+        if residual < 0. {
+            seconds -= 1;
+            residual += 1.;
+        }
+        if value.floor() + (seconds as f64 + residual) / 86_400. != value {
+            return None;
+        }
+        if residual == 1. {
+            seconds += 1;
+            residual = 0.;
+        }
+        days += seconds / 86_400;
+        (
+            seconds % 86_400,
+            residual.to_string().trim_start_matches('0').to_owned(),
+        )
     };
     let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     if kind == Kind::Time {
@@ -286,7 +324,7 @@ fn iso_value(n: f64, kind: Kind, date1904: bool) -> Option<String> {
         UNIX_EPOCH.checked_add(distance)?
     };
     let date = Timestamp::Utc(stamp.into()).naive().date();
-    Some(if nanos == 0 {
+    Some(if seconds == 0 && fraction.is_empty() {
         date.to_string()
     } else {
         format!("{date}T{h:02}:{m:02}:{s:02}{fraction}")

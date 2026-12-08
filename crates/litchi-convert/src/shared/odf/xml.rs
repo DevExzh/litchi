@@ -1,7 +1,7 @@
 //! Escaping text for the XML of an `OpenDocument` package.
 
 /// Whether XML 1.0 admits `character` in content (XML 1.0, 2.2 `Char`).
-const fn is_xml_char(character: char) -> bool {
+pub(crate) const fn is_xml_char(character: char) -> bool {
     matches!(character,
         '\t' | '\n' | '\r' | '\u{20}'..='\u{D7FF}' | '\u{E000}'..='\u{FFFD}' | '\u{10000}'..)
 }
@@ -23,6 +23,39 @@ pub(crate) fn push_escaped(out: &mut String, text: &str) -> bool {
         }
     }
     dropped
+}
+
+/// Writes character data, retaining significant whitespace in authored XML.
+/// Character references keep isolated spaces and line endings unambiguous.
+pub(crate) fn push_text(out: &mut String, text: &str) {
+    fn plain(out: &mut String, chunk: &str) {
+        if chunk.bytes().all(|b| b == b' ') {
+            for _ in 0..chunk.len() {
+                out.push_str("&#32;");
+            }
+        } else {
+            out.push_str(chunk);
+        }
+    }
+    let mut start = 0;
+    for (at, c) in text.char_indices() {
+        let escaped = match c {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&quot;",
+            '\'' => "&apos;",
+            '\r' => "&#13;",
+            '\n' => "&#10;",
+            '\t' => "&#9;",
+            c if !is_xml_char(c) => "",
+            _ => continue,
+        };
+        plain(out, &text[start..at]);
+        out.push_str(escaped);
+        start = at + c.len_utf8();
+    }
+    plain(out, &text[start..]);
 }
 
 /// `text` escaped as by [`push_escaped`].

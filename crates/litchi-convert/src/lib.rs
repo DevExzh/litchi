@@ -1,11 +1,10 @@
-//! Conversion between the OLE2 and OOXML Office formats: DOC and DOCX; XLS,
-//! XLSX and XLSB; PPT and PPTX.
+//! Conversion within the Word, Excel and PowerPoint document families.
 //!
 //! Each family is behind a Cargo feature: `word`, `sheet` and `slide`. The
 //! features `odt` and `rtf` (word), `ods` (sheet) and `odp` (slide) add the
 //! `OpenDocument` and RTF formats to the recognized sources, targets and
-//! pairs of their family; their converters are not implemented yet, so
-//! such a pair fails with [`Unsupported::NotImplemented`]. A converter
+//! pairs of their family. With `ods`, XLS, XLSX and XLSB can be converted
+//! to ODS. A pair awaiting an adapter returns [`Unsupported::NotImplemented`]. A converter
 //! reads the typed source package of its leaf crate and builds the target
 //! from scratch with the target crate's writer. Constructs that the
 //! target cannot represent exactly are recorded as [`Finding`] values in the

@@ -2,7 +2,7 @@
 
 use std::fmt::Write as _;
 
-use crate::shared::odf::xml::escaped;
+use crate::shared::odf::xml::push_text;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -53,11 +53,9 @@ impl Section {
         } else {
             "text"
         };
-        let _ = write!(
-            self.parts,
-            r#"<number:{tag} xml:space="preserve">{}</number:{tag}>"#,
-            escaped(value)
-        );
+        let _ = write!(self.parts, "<number:{tag}>");
+        push_text(&mut self.parts, value);
+        let _ = write!(self.parts, "</number:{tag}>");
     }
 
     fn decimal(&mut self, pattern: &str) {
@@ -153,6 +151,18 @@ fn section() -> Section {
 
 /// Returns the cell's value kind and whether a display detail needed approximation.
 pub(super) fn data_style(code: &str, name: &str, out: &mut String) -> (Kind, bool) {
+    if let Some(digits) = match code {
+        "# ?/?" => Some(1),
+        "# ??/??" => Some(2),
+        _ => None,
+    } {
+        let max = if digits == 1 { 9 } else { 99 };
+        let _ = write!(
+            out,
+            r#"<number:number-style style:name="{name}"><number:fraction number:min-integer-digits="0" number:min-numerator-digits="1" number:min-denominator-digits="1" number:max-denominator-value="{max}"/></number:number-style>"#
+        );
+        return (Kind::Number, false);
+    }
     let mut sections = Vec::new();
     let mut current = section();
     let mut chars = code.chars().peekable();

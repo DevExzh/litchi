@@ -14,6 +14,9 @@ type Printed<T> = Result<T, Reason>;
 pub(in crate::sheet::ods) fn formula(expr: &Expr) -> Printed<String> {
     let mut output = String::from("of:=");
     expression(&mut output, expr, 0)?;
+    if !output.chars().all(crate::shared::odf::xml::is_xml_char) {
+        return Err(Reason::FormulaNotTranslatable);
+    }
     Ok(output)
 }
 

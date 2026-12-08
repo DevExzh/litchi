@@ -59,7 +59,7 @@ pub(in crate::sheet) fn opc(
         for rel in part.rels().iter() {
             let category = match rel.reltype().rsplit('/').next() {
                 Some("image") => Category::Images,
-                Some("chart") if source == FileFormat::Xlsb => Category::Charts,
+                Some("chart" | "chartEx") => Category::Charts,
                 Some("pivotTable" | "pivotCacheDefinition") if source == FileFormat::Xlsb => {
                     Category::Pivots
                 },
@@ -108,33 +108,29 @@ pub(in crate::sheet) fn iso_dates(
 ) -> Result<std::collections::HashSet<u32>> {
     use litchi_xlsx::{Cell, Value};
     let mut dates = std::collections::HashSet::new();
+    let read = |e| Error::read(FileFormat::Xlsx, e);
     for (source, sheet) in package.workbook().sheets().zip(&book.sheets) {
-        for cell in &sheet.cells {
-            let crate::sheet::model::Value::Text(id) = cell.value else {
-                continue;
-            };
-            let Some(text) = book.strings.get(id as usize) else {
-                continue;
-            };
-            // Every lexical date begins with a year and a hyphen.
-            if !text
-                .text
-                .as_bytes()
-                .get(..10)
-                .is_some_and(|s| s[4] == b'-' && s[7] == b'-')
-            {
-                continue;
-            }
-            let view = source
-                .cell((cell.row, cell.column))
-                .map_err(|e| Error::read(FileFormat::Xlsx, e))?;
-            let value = match view.stored() {
-                Some(Cell::Value(value)) => Some(value),
-                Some(Cell::Formula(f)) => f.cached().map(|c| c.value()),
+        if sheet.kind != crate::sheet::model::SheetKind::Worksheet {
+            continue;
+        }
+        let Some(extent) = source.stored_extent().map_err(read)? else {
+            continue;
+        };
+        for (at, cell) in source.cells(extent).map_err(read)? {
+            let value = match cell {
+                Cell::Value(value) => Some(value),
+                Cell::Formula(f) => f.cached().map(|cache| cache.value()),
                 _ => None,
             };
             if matches!(value, Some(Value::Date(_))) {
-                dates.insert(id);
+                let pos = (at.row().get(), at.column().get());
+                if let Ok(i) = sheet
+                    .cells
+                    .binary_search_by_key(&pos, |c| (c.row, c.column))
+                    && let crate::sheet::model::Value::Text(id) = sheet.cells[i].value
+                {
+                    dates.insert(id);
+                }
             }
         }
     }
