@@ -160,6 +160,18 @@ impl<'data> File<'data> {
     /// when the decoded file exceeds the BLIP byte ceiling, and
     /// `Error::MalformedImage` when a compressed payload is corrupt.
     pub fn file_data(&self) -> Result<std::borrow::Cow<'_, [u8]>> {
+        self.file_data_within(u64::MAX)
+    }
+
+    /// Like [`File::file_data`], with a decoded metafile also limited to
+    /// `max_bytes`, so that a caller can share one budget between pictures.
+    /// Other kinds are borrowed as stored and not limited here.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`File::file_data`]; `Error::ImageLimitExceeded`
+    /// reports the smaller of the two ceilings as its maximum.
+    pub fn file_data_within(&self, max_bytes: u64) -> Result<std::borrow::Cow<'_, [u8]>> {
         let (blip, max_blip_bytes) = match &self.source {
             Source::View {
                 blip,
@@ -167,8 +179,10 @@ impl<'data> File<'data> {
             } => (blip.clone(), *max_blip_bytes),
             Source::Owned { max_blip_bytes, .. } => (self.blip()?, *max_blip_bytes),
         };
+        let ceiling =
+            u32::try_from(max_bytes).map_or(max_blip_bytes, |max| max.min(max_blip_bytes));
         match blip.meta() {
-            Some(meta) => meta.file_data(max_blip_bytes),
+            Some(meta) => meta.file_data(ceiling),
             None => self.data().map(std::borrow::Cow::Borrowed),
         }
     }

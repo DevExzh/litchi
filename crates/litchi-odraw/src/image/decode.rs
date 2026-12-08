@@ -3,8 +3,9 @@
 //! A metafile BLIP ([MS-ODRAW] 2.2.24 to 2.2.26) stores its EMF, WMF or PICT
 //! after an `OfficeArtMetafileHeader` ([MS-ODRAW] 2.2.31). The payload is
 //! usually RFC 1950 (zlib) compressed, and a WMF payload has no placeable
-//! header: the BLIP header's `rcBounds` and `ptSize` take its place. A file
-//! another application opens needs both restored.
+//! header: the BLIP header's `rcBounds` and `ptSize` take its place, and a
+//! PICT payload has no 512-byte file header. A file another application
+//! opens needs them restored.
 
 use std::borrow::Cow;
 
@@ -17,6 +18,8 @@ use crate::{Error, Result};
 const PLACEABLE_KEY: u32 = 0x9AC6_CDD7;
 /// Length of the placeable WMF header ([MS-WMF] 2.3.2.3).
 const PLACEABLE_LEN: usize = 22;
+/// Length of the application header that starts a standalone PICT file.
+const PICT_FILE_HEADER_LEN: usize = 512;
 /// Length of a WMF `META_HEADER` ([MS-WMF] 2.3.2.2).
 const STANDARD_HEADER_LEN: usize = 18;
 const META_EOF: u16 = 0x0000;
@@ -38,8 +41,10 @@ impl<'data> Meta<'data> {
     /// and bytes after the end of the stream are ignored. A WMF without a
     /// placeable header ([MS-WMF] 2.3.2.3) gets one, framed by the window
     /// the metafile sets, by `rcBounds` when it sets none, or by `ptSize`
-    /// in twips when the record has no bounds either. An EMF, a PICT and a
-    /// WMF that already has a placeable header are returned as stored.
+    /// in twips when the record has no bounds either. A PICT gets the
+    /// 512-byte file header a standalone PICT file starts with, zero-filled
+    /// as Apache POI writes it. An EMF and a WMF that already has a
+    /// placeable header are returned as stored.
     ///
     /// # Errors
     ///
@@ -54,16 +59,19 @@ impl<'data> Meta<'data> {
             Compression::None => Cow::Borrowed(self.data()),
             Compression::Deflate => Cow::Owned(inflate(self.data(), &header, max_bytes)?),
         };
-        if self.kind() != Kind::Wmf || data.starts_with(&PLACEABLE_KEY.to_le_bytes()) {
-            return Ok(data);
-        }
-        let placeable = placeable_header(&data, &header);
-        let total = data.len().saturating_add(PLACEABLE_LEN);
+        let prefix = match self.kind() {
+            Kind::Wmf if !data.starts_with(&PLACEABLE_KEY.to_le_bytes()) => {
+                placeable_header(&data, &header).to_vec()
+            },
+            Kind::Pict => vec![0; PICT_FILE_HEADER_LEN],
+            _ => return Ok(data),
+        };
+        let total = data.len().saturating_add(prefix.len());
         if total > maximum {
             return Err(over_limit(total, max_bytes));
         }
         let mut file = Vec::with_capacity(total);
-        file.extend_from_slice(&placeable);
+        file.extend_from_slice(&prefix);
         file.extend_from_slice(&data);
         Ok(Cow::Owned(file))
     }

@@ -610,3 +610,34 @@ fn metafile_decoding_is_bounded_and_rejects_broken_streams() {
         Err(Error::MalformedImage { .. })
     ));
 }
+
+#[test]
+fn compressed_pict_gets_its_file_header() {
+    let pict = vec![0x11; 64];
+    let body = meta_body(pict.len(), [0; 4], [0; 2], true, &zlib(&pict));
+    let bytes = record(0, 0x542, 0xF01C, &body);
+    let blip = Blip::parse(&bytes, Limits::default()).expect("valid PICT");
+    let file = File::new(blip, None, 0, Limits::default());
+    let data = file.file_data().expect("decodable PICT");
+    assert_eq!(data.len(), 512 + pict.len());
+    assert!(data[..512].iter().all(|byte| *byte == 0));
+    assert_eq!(&data[512..], pict.as_slice());
+}
+
+#[test]
+fn a_caller_budget_bounds_metafile_decoding() {
+    let emf = vec![9; 4096];
+    let body = meta_body(emf.len(), [0; 4], [0; 2], true, &zlib(&emf));
+    let bytes = record(0, 0x3D4, 0xF01A, &body);
+    let blip = Blip::parse(&bytes, Limits::default()).expect("valid EMF");
+    let file = File::new(blip, None, 0, Limits::default());
+    assert_eq!(file.file_data_within(4096).expect("fits").len(), 4096);
+    assert!(matches!(
+        file.file_data_within(100),
+        Err(Error::ImageLimitExceeded {
+            limit: LimitKind::BlipBytes,
+            maximum: 100,
+            ..
+        })
+    ));
+}
