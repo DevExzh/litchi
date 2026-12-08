@@ -501,7 +501,8 @@ impl PapBinTable {
         Ok(None)
     }
 
-    /// All reconstructed paragraph-property runs.
+    /// All reconstructed paragraph-property runs. The first call materializes
+    /// the owned records. [`Self::properties_at`] borrows shared properties directly.
     #[inline]
     #[must_use]
     pub fn runs(&self) -> &[ParagraphRun] {

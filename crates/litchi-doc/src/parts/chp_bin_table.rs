@@ -238,7 +238,8 @@ impl ChpBinTable {
         &self.tolerance
     }
 
-    /// Get all character runs.
+    /// Get all character runs. The first call materializes the owned records
+    /// and their property values.
     #[inline]
     #[must_use]
     pub fn runs(&self) -> &[CharacterRun] {
@@ -267,8 +268,8 @@ impl ChpBinTable {
 
     /// Find runs that overlap with a character position range.
     ///
-    /// Returns an iterator to avoid unnecessary allocations.
-    /// Use `.collect()` only if you need a Vec.
+    /// The iterator borrows the slice materialized by [`Self::runs`].
+    /// Subsequent range queries reuse that slice.
     pub fn runs_in_range(&self, start_cp: u32, end_cp: u32) -> impl Iterator<Item = &CharacterRun> {
         // Parsing sorts starts and normalizes overlaps, so retained end positions are
         // strictly increasing too. Skip every run ending before the query in O(log n),
