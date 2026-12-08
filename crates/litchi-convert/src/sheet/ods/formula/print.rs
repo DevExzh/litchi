@@ -1,0 +1,332 @@
+//! OpenFormula expressions (ODF 1.3 part 4, chapter 5).
+
+use std::fmt::Write as _;
+
+use litchi_sheet::formula::{
+    BinaryOp, CellRef, Constant, ErrorValue, Expr, Function, NameRef, Reference, SheetScope,
+    Target, UnaryOp, text,
+};
+
+use crate::Reason;
+
+type Printed<T> = std::result::Result<T, Reason>;
+
+pub(in crate::sheet::ods) fn formula(expr: &Expr) -> Printed<String> {
+    let mut output = String::from("of:=");
+    expression(&mut output, expr, 0)?;
+    Ok(output)
+}
+
+fn expression(out: &mut String, expr: &Expr, minimum: u8) -> Printed<()> {
+    let precedence = match expr {
+        Expr::Binary(op, ..) => op.precedence(),
+        Expr::Unary(..) => 7,
+        Expr::Percent(_) => 6,
+        _ => 11,
+    };
+    let wrap = precedence < minimum;
+    if wrap {
+        out.push('(');
+    }
+    match expr {
+        Expr::Number(value) => number(out, *value)?,
+        Expr::Text(value) => string(out, value),
+        Expr::Bool(value) => boolean(out, *value),
+        Expr::Error(value) => error(out, *value)?,
+        Expr::Missing => {},
+        Expr::Array(rows) => {
+            let columns = rows.first().map_or(0, Vec::len);
+            if columns == 0 || rows.iter().any(|row| row.len() != columns) {
+                return Err(Reason::FormulaNotTranslatable);
+            }
+            out.push('{');
+            for (r, row) in rows.iter().enumerate() {
+                if r > 0 {
+                    out.push('|');
+                }
+                for (c, value) in row.iter().enumerate() {
+                    if c > 0 {
+                        out.push(';');
+                    }
+                    match value {
+                        Constant::Number(n) => number(out, *n)?,
+                        Constant::Text(s) => string(out, s),
+                        Constant::Bool(b) => boolean(out, *b),
+                        Constant::Error(e) => error(out, *e)?,
+                        Constant::Empty => return Err(Reason::FormulaNotTranslatable),
+                    }
+                }
+            }
+            out.push('}');
+        },
+        Expr::Reference(reference) => reference_text(out, reference)?,
+        Expr::Name(name) => defined_name(out, name)?,
+        Expr::Structured(_) => return Err(Reason::ReferenceNotTranslatable),
+        Expr::Call(Function::Custom(_), _) => return Err(Reason::FunctionNotAvailable),
+        Expr::Call(Function::Named(name), args) => {
+            function(out, name)?;
+            out.push('(');
+            for (index, arg) in args.iter().enumerate() {
+                if index > 0 {
+                    out.push(';');
+                }
+                expression(out, arg, 0)?;
+            }
+            out.push(')');
+        },
+        Expr::Unary(op, arg) => {
+            out.push(if *op == UnaryOp::Minus { '-' } else { '+' });
+            expression(out, arg, precedence)?;
+        },
+        Expr::Percent(arg) => {
+            expression(out, arg, precedence)?;
+            out.push('%');
+        },
+        Expr::Binary(op, left, right) => {
+            expression(out, left, precedence)?;
+            out.push_str(match op {
+                BinaryOp::Intersect => "!",
+                BinaryOp::Union => "~",
+                _ => op.text(),
+            });
+            expression(out, right, precedence + 1)?;
+        },
+        Expr::Paren(inner) => {
+            out.push('(');
+            expression(out, inner, 0)?;
+            out.push(')');
+        },
+    }
+    if wrap {
+        out.push(')');
+    }
+    Ok(())
+}
+
+fn number(out: &mut String, n: f64) -> Printed<()> {
+    if !n.is_finite() {
+        return Err(Reason::FormulaNotTranslatable);
+    }
+    out.push_str(&text::number(n));
+    Ok(())
+}
+
+fn boolean(out: &mut String, value: bool) {
+    out.push_str(if value { "TRUE()" } else { "FALSE()" });
+}
+
+fn error(out: &mut String, value: ErrorValue) -> Printed<()> {
+    if value == ErrorValue::GettingData {
+        return Err(Reason::FormulaNotTranslatable);
+    }
+    out.push_str(value.text());
+    Ok(())
+}
+
+fn string(out: &mut String, value: &str) {
+    out.push('"');
+    out.push_str(&value.replace('"', "\"\""));
+    out.push('"');
+}
+
+/// Explicit Excel sheet qualifiers stay fixed when a formula is filled.
+pub(in crate::sheet::ods) fn sheet_name(name: &str) -> String {
+    if text::needs_quotes(name) || name.contains('.') {
+        format!("$'{}'", name.replace('\'', "''"))
+    } else {
+        format!("${name}")
+    }
+}
+
+fn reference_text(out: &mut String, reference: &Reference) -> Printed<()> {
+    if reference.scope == SheetScope::Deleted || reference.target == Target::Error {
+        out.push_str("[#REF!]");
+        return Ok(());
+    }
+    let (first_sheet, last_sheet) = match &reference.scope {
+        SheetScope::Local => (None, None),
+        SheetScope::Sheet(name) => (Some(name), None),
+        SheetScope::Span(first, last) => (Some(first), Some(last)),
+        _ => return Err(Reason::ReferenceNotTranslatable),
+    };
+    let (first, last) = match reference.target {
+        Target::Cell(cell) => (cell, last_sheet.map(|_| cell)),
+        Target::Area(a, b) | Target::Rows(a, b) | Target::Columns(a, b) => (a, Some(b)),
+        Target::Error => return Err(Reason::ReferenceNotTranslatable),
+    };
+    out.push('[');
+    let endpoint = |out: &mut String, sheet: Option<&String>, cell: CellRef| -> Printed<()> {
+        if let Some(sheet) = sheet {
+            out.push_str(&sheet_name(sheet));
+        }
+        out.push('.');
+        if !matches!(reference.target, Target::Rows(..)) {
+            if cell.column > litchi_sheet::formula::MAX_COLUMN {
+                return Err(Reason::ReferenceNotTranslatable);
+            }
+            if cell.column_absolute {
+                out.push('$');
+            }
+            out.push_str(&text::column_letters(cell.column));
+        }
+        if !matches!(reference.target, Target::Columns(..)) {
+            if cell.row > litchi_sheet::formula::MAX_ROW {
+                return Err(Reason::ReferenceNotTranslatable);
+            }
+            if cell.row_absolute {
+                out.push('$');
+            }
+            let _ = write!(out, "{}", cell.row + 1);
+        }
+        Ok(())
+    };
+    endpoint(out, first_sheet, first)?;
+    if let Some(last) = last {
+        out.push(':');
+        endpoint(out, last_sheet, last)?;
+    }
+    out.push(']');
+    Ok(())
+}
+
+fn defined_name(out: &mut String, name: &NameRef) -> Printed<()> {
+    match &name.scope {
+        SheetScope::Local => {},
+        SheetScope::Sheet(sheet) => {
+            let _ = write!(out, "$'{}'.", sheet.replace('\'', "''"));
+        },
+        _ => return Err(Reason::ReferenceNotTranslatable),
+    }
+    if !name.name.is_empty() && name.name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        out.push_str(&name.name);
+    } else {
+        let _ = write!(out, "$$'{}'", name.name.replace('\'', "''"));
+    }
+    Ok(())
+}
+
+fn function(out: &mut String, name: &str) -> Printed<()> {
+    let name = name.strip_prefix("_xlfn.").unwrap_or(name);
+    let name = name.strip_prefix("_xlws.").unwrap_or(name);
+    let mapped = match name {
+        "FORMULATEXT" => "FORMULA",
+        "SKEW.P" => "SKEWP",
+        "DBCS" => "JIS",
+        "USDOLLAR" => "DOLLAR",
+        "F.DIST" => "FDIST",
+        "F.INV" => "FINV",
+        "CHIDIST" | "CHIINV" | "CHITEST" | "FDIST" | "FINV" | "NORMSDIST" | "NORMSINV"
+        | "TDIST" => {
+            out.push_str("LEGACY.");
+            name
+        },
+        "CEILING" | "FLOOR" | "CEILING.MATH" | "FLOOR.MATH" | "CEILING.PRECISE"
+        | "FLOOR.PRECISE" | "ISO.CEILING" | "STDEV.P" | "STDEV.S" | "VAR.P" | "VAR.S"
+        | "COVARIANCE.P" | "COVARIANCE.S" | "NETWORKDAYS.INTL" | "WORKDAY.INTL" | "AGGREGATE"
+        | "IFS" | "SWITCH" | "TEXTJOIN" | "CONCAT" | "XLOOKUP" | "XMATCH" | "BAHTTEXT" => {
+            out.push_str("COM.MICROSOFT.");
+            name
+        },
+        name if litchi_ods::codec::formula::is_valid_function(name) => name,
+        _ => return Err(Reason::FunctionNotAvailable),
+    };
+    out.push_str(mapped);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn openformula_expressions() {
+        let cases = [
+            ("0", "0"),
+            ("1.25", "1.25"),
+            ("-42", "-42"),
+            ("+1", "+1"),
+            ("TRUE", "TRUE()"),
+            ("FALSE", "FALSE()"),
+            ("\"a\"\"b\"", "\"a\"\"b\""),
+            ("#DIV/0!", "#DIV/0!"),
+            ("#N/A", "#N/A"),
+            ("#NUM!", "#NUM!"),
+            ("#NAME?", "#NAME?"),
+            ("#VALUE!", "#VALUE!"),
+            ("#NULL!", "#NULL!"),
+            ("A1", "[.A1]"),
+            ("$A$1", "[.$A$1]"),
+            ("A$2", "[.A$2]"),
+            ("$B3", "[.$B3]"),
+            ("Z1:AA2", "[.Z1:.AA2]"),
+            ("$A:$C", "[.$A:.$C]"),
+            ("2:$4", "[.2:.$4]"),
+            ("Data!B2", "[$Data.B2]"),
+            ("Data!$A1:B$2", "[$Data.$A1:.B$2]"),
+            ("'Q.1'!A1", "[$'Q.1'.A1]"),
+            ("'Bob''s sheet'!B2", "[$'Bob''s sheet'.B2]"),
+            ("Jan:Mar!B2", "[$Jan.B2:$Mar.B2]"),
+            ("Jan:Mar!A1:B2", "[$Jan.A1:$Mar.B2]"),
+            ("Jan:Mar!A:C", "[$Jan.A:$Mar.C]"),
+            ("XFD1048576", "[.XFD1048576]"),
+            ("1+2*3", "1+2*3"),
+            ("(1+2)*3", "(1+2)*3"),
+            ("2^(3^2)", "2^(3^2)"),
+            ("2^3^2", "2^3^2"),
+            ("1-(2-3)", "1-(2-3)"),
+            ("-(A1+1)", "-([.A1]+1)"),
+            ("(A1+2)%", "([.A1]+2)%"),
+            ("1/2", "1/2"),
+            ("B1&\"!\"", "[.B1]&\"!\""),
+            ("A1<=B2", "[.A1]<=[.B2]"),
+            ("A1>=2", "[.A1]>=2"),
+            ("A1<>0", "[.A1]<>0"),
+            ("A1=0", "[.A1]=0"),
+            ("A1<0", "[.A1]<0"),
+            ("A1>0", "[.A1]>0"),
+            ("A1 B2", "[.A1]![.B2]"),
+            ("(A1,B2)", "([.A1]~[.B2])"),
+            ("{1,2;3,4}", "{1;2|3;4}"),
+            ("{\"hi\",TRUE;#N/A,2}", "{\"hi\";TRUE()|#N/A;2}"),
+            ("SUM(A1:B2,3)", "SUM([.A1:.B2];3)"),
+            ("ROUND(1.234,2)", "ROUND(1.234;2)"),
+            ("IF(A1,,B1)", "IF([.A1];;[.B1])"),
+            ("NOW()", "NOW()"),
+            ("Named_Total", "Named_Total"),
+            ("MAX(A1,MIN(B1,4))", "MAX([.A1];MIN([.B1];4))"),
+            ("CEILING(3,2)", "COM.MICROSOFT.CEILING(3;2)"),
+            ("FLOOR(3,2)", "COM.MICROSOFT.FLOOR(3;2)"),
+            (
+                "_xlfn.CEILING.MATH(-3,2)",
+                "COM.MICROSOFT.CEILING.MATH(-3;2)",
+            ),
+            ("_xlfn.FLOOR.PRECISE(1)", "COM.MICROSOFT.FLOOR.PRECISE(1)"),
+            ("_xlfn.IFNA(A1,2)", "IFNA([.A1];2)"),
+            ("_xlfn.FORMULATEXT(A1)", "FORMULA([.A1])"),
+            ("NORMSDIST(0)", "LEGACY.NORMSDIST(0)"),
+            ("CHITEST(A1,B2)", "LEGACY.CHITEST([.A1];[.B2])"),
+            (
+                "_xlfn.XLOOKUP(1,A:A,B:B)",
+                "COM.MICROSOFT.XLOOKUP(1;[.A:.A];[.B:.B])",
+            ),
+        ];
+        for (source, expected) in cases {
+            let parsed = text::parse(source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
+            assert_eq!(formula(&parsed), Ok(format!("of:={expected}")), "{source}");
+        }
+        let binary = |op, l, r| Expr::Binary(op, Box::new(l), Box::new(r));
+        let add = binary(BinaryOp::Add, Expr::Number(1.), Expr::Number(2.));
+        assert_eq!(
+            formula(&binary(BinaryOp::Mul, add, Expr::Number(3.))).unwrap(),
+            "of:=(1+2)*3"
+        );
+        assert_eq!(
+            formula(&Expr::Structured("T[col]".into())),
+            Err(Reason::ReferenceNotTranslatable)
+        );
+        assert_eq!(
+            formula(&text::parse("_xlfn.UNKNOWN(1)").unwrap()),
+            Err(Reason::FunctionNotAvailable)
+        );
+    }
+}
