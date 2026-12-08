@@ -10,8 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- `litchi_odraw` `Meta::file_data` and `File::file_data` restore a metafile
-  BLIP as a standalone file: inflated, with a placeable header for WMF.
+- `litchi_odraw` `Meta::file_data`, `File::file_data` and
+  `File::file_data_within` restore a metafile BLIP as a standalone file:
+  inflated, with a placeable header for WMF and a file header for PICT.
 - DOC exposes table list labels through `Paragraph::list_label` and nested
   cell content through `Cell::paragraphs_including_nested`. Markdown renders
   the visible numbers and bullets.
@@ -518,9 +519,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- DOC to DOCX keeps compressed WMF, EMF and PICT pictures, the text of
-  comments and custom-mark notes, and headers inherited from unconverted
-  sections.
+- DOC to DOCX keeps compressed WMF, EMF and PICT pictures, decoding each
+  BLIP once within `Limits::max_output_bytes`, the text of comments and
+  custom-mark notes, line breaks in text boxes, and headers inherited from
+  unconverted sections.
 - XLS PivotTable edits return an error if a worksheet lacks its own EOF and an added view
   would be lost.
 - An XLS workbook opened from a path is checked against its external-link
