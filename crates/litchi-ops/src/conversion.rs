@@ -414,6 +414,24 @@ mod tests {
     }
 
     #[test]
+    fn an_eager_path_open_retains_its_conversion_input() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("source.docx");
+        std::fs::write(
+            &path,
+            crate::create(FileFormat::Docx).unwrap().to_bytes().unwrap(),
+        )
+        .unwrap();
+        let open = crate::OpenOptions::new().source_mode(crate::SourceMode::Eager);
+        let file = crate::open_with(&path, &open).unwrap();
+        assert!(
+            file.conversion_package(FileFormat::Doc, &Options::default())
+                .unwrap()
+                .is_some()
+        );
+    }
+
+    #[test]
     fn unsupported_family_is_reported_before_publication() {
         let file = crate::create(FileFormat::Docx).unwrap();
         let error = file.convert_to(FileFormat::Xlsx).unwrap_err();

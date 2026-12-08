@@ -219,7 +219,13 @@ impl<S> Opened<S> {
         feature = "xls"
     ))]
     pub(crate) fn with_origin(&self, origin: Option<Arc<Path>>) -> Arc<Self> {
-        Self::from_parts_with_origin(self.signature, Arc::clone(&self.state), origin)
+        Arc::new(Self {
+            signature: self.signature,
+            state: Arc::clone(&self.state),
+            #[cfg(feature = "conversion")]
+            conversion_input: self.conversion_input.clone(),
+            origin,
+        })
     }
 
     /// The stable path origin retained by this open, if any.
