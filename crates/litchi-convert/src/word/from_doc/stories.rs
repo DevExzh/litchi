@@ -954,6 +954,8 @@ fn flatten_text_box(story: &str) -> FlattenedTextBox {
                 flattened.text.push('\t');
             },
             '\t' | '\n' | '\r' => flattened.text.push(character),
+            // A line, page or column break keeps its place as a line break.
+            '\u{b}' | '\u{c}' | '\u{e}' => flattened.text.push('\r'),
             control if control < ' ' => {},
             other => flattened.text.push(other),
         }
@@ -1131,6 +1133,8 @@ mod tests {
                 drawings: true,
             }
         );
+        let breaks = flatten_text_box("line\u{b}page\u{c}column\u{e}end");
+        assert_eq!(breaks.text, "line\rpage\rcolumn\rend\r");
         let plain = flatten_text_box("plain\rtext");
         assert_eq!(plain.text, "plain\rtext\r");
         assert!(
