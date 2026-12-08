@@ -3079,6 +3079,26 @@ mod tests {
     }
 
     #[test]
+    fn vectored_output_clears_a_reserved_sector_and_partial_stream_padding() {
+        let header = [0xA1; SECTOR_SIZE_V4];
+        let full = [0xC3; SECTOR_SIZE_V4];
+        let mut output = SectorSlices::new(&header, Some(1));
+        output.push(0, &[0xB2]).unwrap();
+        output.push(2, &full).unwrap();
+        let mut sink = Cursor::new(vec![0xFF; 4 * SECTOR_SIZE_V4]);
+        output.write_to(&mut sink, 3).unwrap();
+        let bytes = sink.into_inner();
+        assert_eq!(&bytes[..SECTOR_SIZE_V4], &header);
+        assert_eq!(bytes[SECTOR_SIZE_V4], 0xB2);
+        assert!(
+            bytes[SECTOR_SIZE_V4 + 1..3 * SECTOR_SIZE_V4]
+                .iter()
+                .all(|&b| b == 0)
+        );
+        assert_eq!(&bytes[3 * SECTOR_SIZE_V4..], &full);
+    }
+
+    #[test]
     fn chain_publication_coalesces_contiguous_sectors_and_splits_at_the_lock() {
         fn runs<'a>(
             data: &'a [u8],
