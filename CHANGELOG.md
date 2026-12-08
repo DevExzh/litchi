@@ -527,7 +527,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- PPTX shape text edits preserve paragraph formatting and distinguish paragraphs from soft breaks. PPT shape text edits support empty placeholders and line labels, adjust text annotations, and report removal of the PowerPoint 95 copy when promoting a dual-format file.
+- PPTX shape text edits preserve paragraph formatting and soft breaks. Edits to a shape inside alternate content return a typed refusal. Slide reads include compatibility-wrapped transitions, and malformed optional drawing attributes leave other properties readable.
+- PPT shape text edits support empty placeholders, remove text actions whose ranges collapse or lie strictly inside the replaced text, and report removal of the PowerPoint 95 copy from dual-format files. Straight lines and straight connectors refuse text edits.
 - DOC to DOCX keeps compressed WMF, EMF and PICT pictures, decoding each
   BLIP once within `Limits::max_output_bytes`, the text of comments and
   custom-mark notes, line breaks in text boxes, and headers inherited from
