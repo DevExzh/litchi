@@ -73,6 +73,21 @@ impl Reader<'_, '_, '_> {
         range: Option<(u32, u32)>,
         context: Context,
     ) -> Result<Vec<Block>> {
+        Ok(self
+            .read_story_blocks(story, range, context)?
+            .into_iter()
+            .map(|(_, block)| block)
+            .collect())
+    }
+
+    /// Like [`Self::read_story_as`], with the character position each
+    /// block ends at, exclusive.
+    fn read_story_blocks(
+        &mut self,
+        story: DocStory,
+        range: Option<(u32, u32)>,
+        context: Context,
+    ) -> Result<Vec<(u32, Block)>> {
         let blocks = self.document.story_blocks(story).map_err(read_error)?;
         let mut story_paragraphs: Option<Vec<DocParagraph>> = None;
         let mut out = Vec::new();
@@ -95,7 +110,7 @@ impl Reader<'_, '_, '_> {
                 };
                 let paragraphs = paragraphs.to_vec();
                 let table = self.table(&paragraphs, 1, context)?;
-                out.push(Block::Table(table));
+                out.push((cp.end(), Block::Table(table)));
                 continue;
             }
             let element = match blocks.element(position(block.position())) {
@@ -111,7 +126,7 @@ impl Reader<'_, '_, '_> {
             match element {
                 Element::Paragraph(paragraph) => {
                     let paragraph = self.paragraph(&paragraph, context)?;
-                    out.push(Block::Paragraph(paragraph));
+                    out.push((cp.end(), Block::Paragraph(paragraph)));
                 },
                 Element::Table(_) => {},
             }
@@ -119,8 +134,8 @@ impl Reader<'_, '_, '_> {
         Ok(out)
     }
 
-    /// Splits a note or comment story into its notes: each starts at a
-    /// paragraph whose first character is the note's mark.
+    /// Splits a note or comment story into its notes at the text start
+    /// positions the note tables give.
     pub(super) fn read_note_story(&mut self, story: DocStory, kind: NoteStory) -> Result<()> {
         let expected = match kind {
             NoteStory::Footnote => self.model.footnotes.len(),
@@ -130,37 +145,28 @@ impl Reader<'_, '_, '_> {
         if expected == 0 {
             return Ok(());
         }
-        let marker = if kind == NoteStory::Comment {
-            '\u{5}'
-        } else {
-            '\u{2}'
-        };
         let context = match kind {
             NoteStory::Footnote => Context::Note(NoteKind::Footnote),
             NoteStory::Endnote => Context::Note(NoteKind::Endnote),
             NoteStory::Comment => Context::Comment,
         };
-        let starts: Vec<bool> = {
-            let blocks = self.document.story_blocks(story).map_err(read_error)?;
-            blocks
-                .iter()
-                .map(|block| {
-                    block.kind() == litchi_doc::StoryBlockKind::Paragraph
-                        && blocks
-                            .paragraph_text(position(block.ordinal()))
-                            .is_some_and(|text| text.starts_with(marker))
-                })
-                .collect()
-        };
-        let blocks = self.read_story_as(story, None, context)?;
-        let mut current: Option<usize> = None;
-        let mut next = 0usize;
-        for (block, starts_note) in blocks.into_iter().zip(starts) {
-            if starts_note && next < expected {
-                current = Some(next);
-                next += 1;
-            }
-            let Some(index) = current else { continue };
+        // Each block belongs to the last note whose text starts before the
+        // block ends. A note with a custom mark starts with that mark's text
+        // rather than the automatic mark character, so the starts come from
+        // the note tables, not from the story text.
+        let mut starts: Vec<(u32, usize)> = std::mem::take(&mut self.note_starts[kind.slot()])
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, start)| start.map(|start| (start, index)))
+            .filter(|(_, index)| *index < expected)
+            .collect();
+        starts.sort_unstable();
+        let blocks = self.read_story_blocks(story, None, context)?;
+        for (end, block) in blocks {
+            let after = starts.partition_point(|(start, _)| *start < end);
+            let Some(&(_, index)) = after.checked_sub(1).and_then(|last| starts.get(last)) else {
+                continue;
+            };
             let target = match kind {
                 NoteStory::Footnote => &mut self.model.footnotes[index].blocks,
                 NoteStory::Endnote => &mut self.model.endnotes[index].blocks,
@@ -211,14 +217,31 @@ impl Reader<'_, '_, '_> {
     ) -> Result<(HeaderFooterSet, HeaderFooterSet)> {
         let mut headers = HeaderFooterSet::default();
         let mut footers = HeaderFooterSet::default();
-        for &kind in HeaderFooterType::all_types() {
+        for (slot_index, &kind) in HeaderFooterType::all_types().iter().enumerate() {
             let Some(slot) = self.document.header_footer_slot(position(section), kind) else {
                 continue;
             };
             // Preserve link-to-previous semantics by materializing only this
-            // slot's own story. An omitted slot remains omitted in the target
+            // slot's own story: an omitted slot remains omitted in the target
             // package, where the target format applies the inherited story.
-            let Some(range) = slot.cp_range() else {
+            // When the section it inherits from was not converted, as when
+            // the document lists fewer sections than header slot groups, the
+            // inherited story is materialized here instead.
+            let source = slot.source_section().map(|source| source.get());
+            let inherited = self.header_sources.get(slot_index).copied().flatten();
+            let range = match slot.cp_range() {
+                Some(range) => Some(range),
+                None if source.is_some() && source != inherited => source.and_then(|source| {
+                    self.document
+                        .header_footer_slot(position(source), kind)
+                        .and_then(|slot| slot.cp_range())
+                }),
+                None => None,
+            };
+            if let Some(entry) = self.header_sources.get_mut(slot_index) {
+                *entry = source;
+            }
+            let Some(range) = range else {
                 continue;
             };
             let header = matches!(
@@ -390,6 +413,24 @@ impl Reader<'_, '_, '_> {
                 self.flush_marks(here, here + 1, inlines);
             }
             let code = u32::from(character);
+            // A note with a custom mark has the mark's own text at its
+            // reference position instead of the automatic mark character.
+            // The target has no custom marks, so the note gets an automatic
+            // reference in front of the kept mark text.
+            if context == Context::Main
+                && !(code == 0x02 && special)
+                && !fields.in_code()
+                && let Some(here) = cp
+                && let Some(reference) = self.note_reference_at(here, &props)
+            {
+                flush(&mut pending, inlines, false);
+                inlines.push(reference);
+                self.recorder.degraded(
+                    Category::FootnotesEndnotes,
+                    location,
+                    Reason::Approximated,
+                )?;
+            }
             match code {
                 0x13 => {
                     flush(&mut pending, inlines, fields.in_code());
@@ -430,19 +471,10 @@ impl Reader<'_, '_, '_> {
                     flush(&mut pending, inlines, false);
                     match context {
                         Context::Main => {
-                            let here = cp.unwrap_or(u32::MAX);
-                            if let Some(&index) = self.footnote_refs.get(&here) {
-                                inlines.push(Inline::NoteReference {
-                                    kind: NoteKind::Footnote,
-                                    index,
-                                    props: props.clone(),
-                                });
-                            } else if let Some(&index) = self.endnote_refs.get(&here) {
-                                inlines.push(Inline::NoteReference {
-                                    kind: NoteKind::Endnote,
-                                    index,
-                                    props: props.clone(),
-                                });
+                            if let Some(reference) =
+                                cp.and_then(|here| self.note_reference_at(here, &props))
+                            {
+                                inlines.push(reference);
                             }
                         },
                         Context::Note(kind) => inlines.push(Inline::NoteMark {
@@ -523,6 +555,20 @@ impl Reader<'_, '_, '_> {
         flush(&mut pending, inlines, fields.in_code());
         self.recorder.converted(Category::CharacterFormatting, 1);
         Ok(())
+    }
+
+    /// The footnote or endnote reference at main-story position `cp`.
+    fn note_reference_at(&self, cp: u32, props: &RunProps) -> Option<Inline> {
+        let (kind, index) = if let Some(&index) = self.footnote_refs.get(&cp) {
+            (NoteKind::Footnote, index)
+        } else {
+            (NoteKind::Endnote, *self.endnote_refs.get(&cp)?)
+        };
+        Some(Inline::NoteReference {
+            kind,
+            index,
+            props: props.clone(),
+        })
     }
 
     /// Converts an embedded MTEF equation to the model's LaTeX form.
