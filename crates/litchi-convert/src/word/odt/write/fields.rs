@@ -8,6 +8,9 @@ struct Field {
     code: String,
     result: bool,
     wrapper: Option<Wrapper>,
+    // Opening markup in the current paragraph, removable if a rich result
+    // proves that this field cannot be represented by an ODF scalar.
+    opening: std::ops::Range<usize>,
 }
 
 struct Wrapper {
@@ -20,6 +23,16 @@ struct Wrapper {
 #[derive(Default)]
 pub(super) struct Fields {
     stack: Vec<Field>,
+}
+
+impl Field {
+    fn open(&mut self, out: &mut String) {
+        if let Some(w) = &self.wrapper {
+            let start = out.len();
+            w.open(out);
+            self.opening = start..out.len();
+        }
+    }
 }
 
 impl Fields {
@@ -75,9 +88,7 @@ impl Fields {
                     v.link = None;
                 }
             }
-            if let Some(v) = &field.wrapper {
-                v.open(out);
-            }
+            field.open(out);
         }
         Ok(())
     }
@@ -101,12 +112,30 @@ impl Fields {
         }
         Ok(())
     }
-    pub(super) fn reopen(&self, out: &mut String) {
-        for f in &self.stack {
-            if let Some(v) = &f.wrapper {
-                v.open(out);
-            }
+    pub(super) fn reopen(&mut self, out: &mut String) {
+        for f in &mut self.stack {
+            f.open(out);
         }
+    }
+
+    pub(super) fn rich_result(
+        &mut self,
+        w: &mut Writer<'_, '_, '_>,
+        out: &mut String,
+        loc: Location,
+    ) -> Result<()> {
+        if let Some(f) = self
+            .stack
+            .iter_mut()
+            .rev()
+            .find(|f| f.wrapper.as_ref().is_some_and(|v| v.scalar))
+        {
+            w.rec
+                .degraded(Category::Fields, loc, Reason::CachedValueOnly)?;
+            out.replace_range(f.opening.clone(), "");
+            f.wrapper = None;
+        }
+        Ok(())
     }
     pub(super) fn close(&self, out: &mut String) {
         for f in self.stack.iter().rev() {
@@ -363,4 +392,57 @@ pub(super) fn toc_source(code: &str, w: &mut Writer<'_, '_, '_>, loc: Location) 
         &format!(" text:outline-level=\"{levels}\""),
         &templates,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Options;
+
+    #[test]
+    fn scalar_with_a_nested_hyperlink_keeps_the_rich_result_and_reports_the_field() {
+        let text = |s: &str| Inline::Text {
+            text: s.into(),
+            props: Default::default(),
+        };
+        let code = |s: &str| Inline::FieldCode {
+            code: s.into(),
+            props: Default::default(),
+        };
+        let source = Document {
+            body: vec![Block::Paragraph(Paragraph {
+                inlines: vec![
+                    Inline::FieldBegin(Default::default()),
+                    code("REF target"),
+                    Inline::FieldSeparator(Default::default()),
+                    text("see "),
+                    Inline::FieldBegin(Default::default()),
+                    code("HYPERLINK \"#target\""),
+                    Inline::FieldSeparator(Default::default()),
+                    text("here"),
+                    Inline::FieldEnd(Default::default()),
+                    Inline::FieldEnd(Default::default()),
+                ],
+                ..Default::default()
+            })],
+            ..Default::default()
+        };
+        let options = Options::new();
+        let mut rec = Recorder::new(&options);
+        let bytes = write(&source, &mut rec).unwrap();
+        assert!(
+            rec.finish(())
+                .report
+                .findings_in(Category::Fields)
+                .any(|f| f.reason == Reason::CachedValueOnly)
+        );
+        let doc = litchi_odt::Package::from_bytes(&bytes)
+            .unwrap()
+            .document()
+            .unwrap();
+        assert_eq!(doc.body().unwrap().root().text().unwrap(), "see here");
+        assert_eq!(doc.hyperlinks().unwrap().len(), 1);
+        let fields = litchi_odt::body::text_fields(doc.body().unwrap()).unwrap();
+        assert!(fields.is_empty());
+    }
 }

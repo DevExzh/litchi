@@ -186,6 +186,23 @@ impl Writer<'_, '_, '_> {
         self.open_paragraph(out, p, outline, numbered, transition, loc)?;
         flow.fields.reopen(out);
         for inline in &p.inlines {
+            if flow.fields.scalar()
+                && (!matches!(
+                    inline,
+                    Inline::Text { .. }
+                        | Inline::Tab(_)
+                        | Inline::NoBreakHyphen(_)
+                        | Inline::SoftHyphen(_)
+                        | Inline::Break {
+                            kind: BreakKind::Line,
+                            ..
+                        }
+                        | Inline::Symbol { .. }
+                        | Inline::FieldEnd(_)
+                ) || inline_props(inline).is_some_and(|p| p.revision.is_some()))
+            {
+                flow.fields.rich_result(self, out, loc)?;
+            }
             match inline {
                 Inline::FieldBegin(_) => flow.fields.begin(),
                 Inline::FieldCode { code, .. } => flow.fields.code(code),
@@ -211,6 +228,11 @@ impl Writer<'_, '_, '_> {
                 },
                 inline => self.inline(out, inline, story, loc, flow.fields.scalar())?,
             }
+        }
+        // Scalar fields cannot span paragraphs. Keeping the cache avoids
+        // inserting a second live page number or date in the next paragraph.
+        if flow.fields.scalar() {
+            flow.fields.rich_result(self, out, loc)?;
         }
         flow.fields.close(out);
         let _ = write!(out, "</{tag}>");

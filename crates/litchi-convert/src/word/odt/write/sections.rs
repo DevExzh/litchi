@@ -280,6 +280,11 @@ impl Writer<'_, '_, '_> {
                         && prev.landscape == p.landscape
                         && prev.gutter == p.gutter
                         && prev.title_page == p.title_page
+                        && prev.header_distance == p.header_distance
+                        && prev.footer_distance == p.footer_distance
+                        && prev.right_to_left == p.right_to_left
+                        && prev.page_number_format == p.page_number_format
+                        && prev.line_pitch == p.line_pitch
                         && section.headers.is_empty()
                         && section.footers.is_empty()
                     {

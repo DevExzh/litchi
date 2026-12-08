@@ -188,6 +188,33 @@ fn all_office_word_sources_keep_their_structural_features() {
             expected,
             "{stem} {ext:?}"
         );
+        if stem == "word-visual-objects" {
+            assert!(body.nodes().any(|n| n.kind() == Kind::Frame
+                && n.attribute(Attribute::AnchorType).as_deref() == Some("as-char")
+                && n.attribute(Attribute::Width).is_some()));
+            assert!(body.nodes().any(|n| n.kind() == Kind::Frame
+                && n.attribute(Attribute::AnchorType).as_deref() == Some("paragraph")
+                && n.attribute(Attribute::X).is_some()
+                && n.attribute(Attribute::Width).as_deref() == Some("5.08cm")));
+            assert_eq!(count(Kind::TextBox), 1);
+            let manifest =
+                litchi_odf_common::core::OwnedPackage::from_bytes(bytes.clone()).unwrap();
+            for n in body.nodes().filter(|n| n.kind() == Kind::Image) {
+                let path = n.attribute(Attribute::Href).unwrap();
+                assert!(
+                    path.starts_with("Pictures/") && !manifest.get_file(&path).unwrap().is_empty()
+                );
+            }
+        }
+        if matches!(stem, "word-review-controls" | "word-tracked-moves") {
+            let revisions = doc.track_changes().unwrap();
+            assert_eq!(revisions.len(), 2);
+            assert!(
+                revisions
+                    .iter()
+                    .all(|v| v.author.as_deref().is_some_and(|s| !s.is_empty()))
+            );
+        }
         if stem == "word-tables-layout" {
             assert!(
                 body.nodes()
