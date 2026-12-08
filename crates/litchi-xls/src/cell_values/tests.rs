@@ -2060,7 +2060,7 @@ fn new_sst_and_xf_resources_round_trip_with_cells() {
 }
 
 #[test]
-fn semantic_inverse_reinterns_a_pruned_removed_text_cell() {
+fn semantic_inverse_reuses_the_removed_cells_retained_text() {
     let source = Snapshot::from_bytes(package(), Limits::default()).unwrap();
     let reference = Reference::new(6, 1).unwrap();
     let mut transaction = source.edit();
@@ -2077,7 +2077,7 @@ fn semantic_inverse_reinterns_a_pruned_removed_text_cell() {
             .is_none()
     );
     assert!(
-        !commit
+        commit
             .package()
             .inner
             .shared_strings

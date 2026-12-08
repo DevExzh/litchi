@@ -687,7 +687,6 @@ struct Inner {
     workbook_stream: Arc<[u8]>,
     shared_strings: Arc<Vec<String>>,
     shared_string_properties: Arc<Vec<Option<Box<crate::records::SharedStringProperties>>>>,
-    sst_total_offset: Option<usize>,
     xf_records: Arc<Vec<Vec<u8>>>,
     sheets: Vec<SheetData>,
     source_policy: SourcePolicyFacts,
@@ -960,7 +959,7 @@ impl Snapshot {
     ) -> Result<Self> {
         let source_version = fresh_snapshot_source_version();
 
-        let (mut sheets, sst_total_offset, xf_records) = parse_workbook_stream(&workbook_stream)?;
+        let (mut sheets, xf_records) = parse_workbook_stream(&workbook_stream)?;
         // A full semantic open catches cross-stream and workbook-global
         // dependencies before the narrower source-offset inventory is kept.
         // The legacy reader intentionally skips some malformed optional sheet
@@ -1006,7 +1005,6 @@ impl Snapshot {
                 workbook_stream,
                 shared_strings,
                 shared_string_properties,
-                sst_total_offset,
                 xf_records: Arc::new(xf_records),
                 sheets,
                 source_policy,
@@ -1055,7 +1053,6 @@ impl Snapshot {
                 shared_string_properties: Arc::clone(
                     &source_snapshot.inner.shared_string_properties,
                 ),
-                sst_total_offset: source_snapshot.inner.sst_total_offset,
                 xf_records: Arc::clone(&source_snapshot.inner.xf_records),
                 sheets,
                 source_policy,
@@ -1092,7 +1089,6 @@ impl Snapshot {
                 workbook_stream: Arc::clone(&inner.workbook_stream),
                 shared_strings: Arc::clone(&inner.shared_strings),
                 shared_string_properties: Arc::clone(&inner.shared_string_properties),
-                sst_total_offset: inner.sst_total_offset,
                 xf_records: Arc::clone(&inner.xf_records),
                 sheets: inner.sheets.clone(),
                 source_policy: inner.source_policy,
@@ -4819,7 +4815,6 @@ impl Edit {
 
         let mut workbook_bytes = self.source.inner.workbook_stream.to_vec();
         let shared_strings = self.effective_shared_strings();
-        let mut sst_delta = 0_i64;
         for change in &self.changes {
             let entry = &self.source.inner.sheets[change.sheet].entries[change.entry];
             if !change_is_effective(&self.source, change) {
@@ -4836,31 +4831,9 @@ impl Edit {
                         Error::InvalidData("cell record kind is outside Workbook".into())
                     })?
                     .copy_from_slice(&storage_record_kind(change.storage).to_le_bytes());
-                sst_delta += match (entry.cell.storage, change.storage) {
-                    (Storage::LabelSst, Storage::Rk) => -1,
-                    (Storage::Rk, Storage::LabelSst) => 1,
-                    _ => 0,
-                };
             }
             write_cell_value(&mut workbook_bytes, entry, change, &shared_strings)?;
         }
-        for change in &self.structural_changes {
-            if let StructuralChange::Cell { before, after, .. } = change {
-                sst_delta += i64::from(matches!(after, Some((Storage::LabelSst, _, _))))
-                    - i64::from(matches!(before, Some((Storage::LabelSst, _, _))));
-            }
-        }
-        if sst_delta != 0
-            && let Some(offset) = self.source.inner.sst_total_offset
-        {
-            // A structural LabelSst replacement can synthesize the first SST
-            // for a workbook that previously had no shared-string table. In
-            // that case there is no source cstTotal field to patch; the
-            // structural compactor writes the complete header after the
-            // worksheet record has been rewritten.
-            update_sst_total(&mut workbook_bytes, Some(offset), sst_delta)?;
-        }
-
         let fixed_sst_change = self
             .changes
             .iter()
@@ -8824,14 +8797,14 @@ fn require_macro_free_container(publisher: &SourceBackedOverlayPublisher) -> Res
 
 fn parse_workbook_stream(
     source: &Arc<[u8]>,
-) -> Result<(Vec<SheetData>, Option<usize>, Vec<Vec<u8>>)> {
+) -> Result<(Vec<SheetData>, Vec<Vec<u8>>)> {
     let mut records = Records::new(source, litchi_biff::Limits::default())?;
     let first = records.next().ok_or(Error::Eof("Workbook globals BOF"))??;
     require_bof(first.payload(), WORKBOOK_GLOBALS)?;
 
     let mut encoding = Encoding::from_codepage(1252)?;
     let mut bound_payloads = Vec::new();
-    let mut sst_total_offset = None;
+    let mut found_sst = false;
     let mut xf_records = Vec::new();
     let mut globals_eof = false;
     for record_result in records.by_ref() {
@@ -8858,18 +8831,13 @@ fn parse_workbook_stream(
                 bound_payloads.push(payload);
             },
             SST => {
-                if record.payload().len() < 8 || sst_total_offset.is_some() {
+                if record.payload().len() < 8 || found_sst {
                     return Err(Error::InvalidRecord {
                         record_type: SST,
                         message: "SST header is truncated or duplicated".into(),
                     });
                 }
-                sst_total_offset = Some(
-                    record
-                        .offset()
-                        .checked_add(4)
-                        .ok_or_else(|| Error::InvalidData("SST total offset overflow".into()))?,
-                );
+                found_sst = true;
             },
             XF => {
                 xf_records
@@ -8952,7 +8920,7 @@ fn parse_workbook_stream(
             ),
         });
     }
-    Ok((sheets, sst_total_offset, xf_records))
+    Ok((sheets, xf_records))
 }
 
 fn parse_worksheet(data: &[u8], base_offset: usize) -> Result<Vec<Entry>> {
@@ -10238,29 +10206,6 @@ fn write_field(workbook: &mut [u8], offset: usize, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn update_sst_total(workbook: &mut [u8], offset: Option<usize>, delta: i64) -> Result<()> {
-    let offset = offset.ok_or_else(|| {
-        Error::refused(
-            RefusalKind::UnsupportedOperation,
-            "edit cells",
-            "RK/LabelSst conversion requires an existing SST header",
-        )
-    })?;
-    let current = binary::read_u32_le_at(workbook, offset)?;
-    let updated = i64::from(current)
-        .checked_add(delta)
-        .and_then(|value| u32::try_from(value).ok())
-        .ok_or_else(|| Error::InvalidData("SST total reference count overflow".into()))?;
-    write_field(workbook, offset, &updated.to_le_bytes())
-}
-
-/// Retains the shared-string properties the complete open already built.
-///
-/// The reader keeps exactly this vector behind an `Arc`. When it covers the
-/// shared-string table one entry for one, the shared handle is the same value
-/// the element-wise clone produced, so the clone is skipped. Any other shape
-/// still takes the copying path, which truncates a longer vector and pads a
-/// shorter one exactly as before.
 fn retained_shared_string_properties<R: Read + Seek>(
     workbook: &ValidationWorkbook<R>,
     len: usize,

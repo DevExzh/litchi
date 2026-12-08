@@ -9,6 +9,7 @@ use litchi_core::binary;
 use litchi_core::edit::RefusalKind;
 use std::collections::BTreeMap;
 
+#[cfg(test)]
 const MAX_SST_PAYLOAD: usize = 8_224;
 
 const BOUND_SHEET: u16 = 0x0085;
@@ -165,7 +166,7 @@ pub(super) fn apply(
         apply_resource(&mut workbook, resource)?;
     }
     if rebuild_sst {
-        compact_shared_strings(&mut workbook, source, resources, shared_strings)?;
+        update_shared_strings(&mut workbook, source, resources, shared_strings)?;
     }
     Ok(workbook)
 }
@@ -209,16 +210,10 @@ fn needs_sst_rebuild(
         })
 }
 
-/// Rebuilds the BIFF8 shared-string closure from the final LabelSst records.
-///
-/// SST resources are an implementation detail of the transaction planner. A
-/// text replacement can leave the old unique string unreferenced, while a
-/// text-to-number or clear operation can leave no reference at all. Keeping
-/// that dead entry would require inflating `cstTotal`, which would no longer
-/// describe the workbook. This closure therefore removes dead entries,
-/// remaps every final LabelSst index, and regenerates ExtSST when the source
-/// carried that optional accelerator.
-pub(super) fn compact_shared_strings(
+/// Keep source entries at their original indices and append new strings. The
+/// two signed counts in [MS-XLS] 2.4.265 are independent: a string can lose
+/// its last reference without losing its formatting or phonetic annotation.
+pub(super) fn update_shared_strings(
     workbook: &mut Vec<u8>,
     source: &super::Snapshot,
     resources: &[super::ResourceChange],
@@ -280,105 +275,117 @@ pub(super) fn compact_shared_strings(
         ));
     }
 
-    let effective = effective_sst_entries(source, resources)?;
-    if effective.len() != shared_strings.len()
-        || effective
-            .iter()
-            .zip(shared_strings)
-            .any(|(entry, text)| entry.text != *text)
-    {
+    let mut inserted: Vec<_> = resources.iter().filter(|change| {
+        resource_text(change).is_some() && resource_insert(change)
+    }).collect();
+    inserted.sort_by_cached_key(|change| super::resource_target(change));
+    let retained = shared_strings.len().checked_sub(inserted.len())
+        .ok_or(Error::Internal("effective SST is missing staged strings"))?;
+    if source.inner.shared_strings.get(..retained) != Some(&shared_strings[..retained]) {
         return Err(Error::PatchConflict {
             operation: "edit cells",
-            reason: "effective shared-string resource order is stale",
+            reason: "SST resource removals must form a source-table suffix",
         });
     }
-
-    let mut references: Vec<u32> = Vec::new();
-    references
-        .try_reserve_exact(effective.len())
-        .map_err(|_error| Error::Allocation("retaining SST reference counts"))?;
-    references.resize(effective.len(), 0);
+    if retained < source.inner.shared_strings.len() {
+        // An explicit inverse removes only the identical suffix resource.
+        effective_sst_entries(source, resources)?;
+    }
+    let mut total = 0_i32;
+    let mut used = vec![false; inserted.len()];
     let records = raw_records(workbook)?;
     for record in records.iter().filter(|record| record.kind == LABEL_SST) {
-        let index = binary::read_u32_le_at(workbook, record.start + 10)?;
-        let index = usize::try_from(index)
-            .map_err(|_error| Error::InvalidData("LabelSst index exceeds usize".into()))?;
-        let count = references
-            .get_mut(index)
-            .ok_or_else(|| Error::InvalidRecord {
+        let index = binary::read_u32_le_at(workbook, record.start + 10)? as usize;
+        if index >= shared_strings.len() {
+            return Err(Error::InvalidRecord {
                 record_type: LABEL_SST,
                 message: format!("LabelSst index {index} is outside the effective SST"),
-            })?;
-        *count = (*count)
-            .checked_add(1)
-            .ok_or_else(|| Error::InvalidData("SST total reference count overflow".into()))?;
-    }
-
-    let mut remap: Vec<Option<u32>> = Vec::new();
-    remap
-        .try_reserve_exact(effective.len())
-        .map_err(|_error| Error::Allocation("retaining SST index remapping"))?;
-    remap.resize(effective.len(), None);
-    let mut retained = Vec::new();
-    retained
-        .try_reserve_exact(references.iter().filter(|count| **count != 0).count())
-        .map_err(|_error| Error::Allocation("retaining referenced SST entries"))?;
-    for (index, (entry, count)) in effective.iter().zip(references.iter()).enumerate() {
-        if *count == 0 {
-            if entry.source_index.is_some() && !semantic_sst_entry_is_reversible(entry)? {
-                return Err(Error::refused(
-                    RefusalKind::UnsupportedOperation,
-                    "edit cells",
-                    "compacting an unreferenced rich or repaired SST entry would lose semantic inverse metadata",
-                ));
-            }
-            continue;
+            });
         }
-        let target = u32::try_from(retained.len())
-            .map_err(|_error| Error::InvalidData("SST unique count exceeds u32".into()))?;
-        remap[index] = Some(target);
-        retained.push(entry.clone());
+        if index >= retained {
+            used[index - retained] = true;
+        }
+        total = total.checked_add(1).ok_or_else(|| Error::InvalidData("SST reference count overflow".into()))?;
     }
-    let total = references.iter().try_fold(0_u32, |total, count| {
-        total
-            .checked_add(*count)
-            .ok_or_else(|| Error::InvalidData("SST total reference count overflow".into()))
-    })?;
-    let unique = u32::try_from(retained.len())
-        .map_err(|_error| Error::InvalidData("SST unique count exceeds u32".into()))?;
-    if total > i32::MAX as u32 || unique > i32::MAX as u32 {
-        return Err(Error::InvalidData(
-            "SST counts exceed the BIFF8 signed count range".into(),
-        ));
-    }
-
-    for record in raw_records(workbook)?
-        .into_iter()
-        .filter(|record| record.kind == LABEL_SST)
-    {
-        let old = usize::try_from(binary::read_u32_le_at(workbook, record.start + 10)?)
-            .map_err(|_error| Error::InvalidData("LabelSst index exceeds usize".into()))?;
-        let target = remap.get(old).and_then(|value| *value).ok_or_else(|| {
-            Error::refused(
-                RefusalKind::UnsupportedOperation,
-                "edit cells",
-                "final LabelSst points to a dead SST entry",
-            )
+    let mut frames = Records::new(&workbook[sst_start..family_end], litchi_biff::Limits::default())?
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let scan = crate::records::scan_shared_string_records(&frames, &mut crate::ToleranceReport::default())
+        .map_err(|error| match error {
+            crate::records::SharedStringScanError::Biff(error) => error,
+            crate::records::SharedStringScanError::Invalid(message) => Error::InvalidData(message),
+            crate::records::SharedStringScanError::Allocation { resource, .. } => Error::Allocation(resource),
         })?;
-        super::write_field(workbook, record.start + 10, &target.to_le_bytes())?;
+    if scan.entries.len() != source.inner.shared_strings.len() {
+        return Err(Error::InvalidData("SST resource count changed before publication".into()));
     }
 
-    let encoded = encode_sst_records(&retained, total)?;
-    let mut replacement = Vec::new();
-    replacement
-        .try_reserve_exact(encoded.bytes_len())
-        .map_err(|_error| Error::Allocation("retaining compacted SST records"))?;
+    let mut encoded = EncodedSst { records: Vec::new(), locations: Vec::new() };
+    let mut length = 0usize;
+    if frames.is_empty() {
+        encoded.records.push(vec![0xfc, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        length = 12;
+    } else {
+        // Drop padding after the last retained entry only when appending or
+        // deleting a suffix. Existing Continue breaks (including encoding
+        // switches inside character data) stay exactly where the producer put them.
+        let end = if retained < scan.entries.len() || used.iter().any(|&used| used) {
+            scan.entries.get(..retained).and_then(|entries| entries.last()).map_or(8, |entry| entry.end)
+        } else {
+            frames.iter().map(|frame| frame.payload().len()).sum()
+        };
+        for (frame, segment) in frames.drain(..).zip(&scan.segments) {
+            if segment.logical_offset >= end { break; }
+            let size = segment.len.min(end - segment.logical_offset);
+            let mut bytes = workbook[sst_start + frame.offset()..sst_start + frame.offset() + 4 + size].to_vec();
+            bytes[2..4].copy_from_slice(&(size as u16).to_le_bytes());
+            length += bytes.len();
+            encoded.records.push(bytes);
+        }
+        if ext_sst.is_some() {
+            for entry in &scan.entries[..retained] {
+                let i = scan.segments.partition_point(|seg| seg.logical_offset + seg.len <= entry.start);
+                let segment = &scan.segments[i];
+                let within = entry.start - segment.logical_offset;
+                encoded.locations.push((segment.source_offset as usize + within, (within + 4) as u16));
+            }
+        }
+    }
+    let mut appended = 0usize;
+    let mut remap = Vec::new();
+    for (change, used) in inserted.into_iter().zip(&used) {
+        remap.push(retained + appended);
+        if !used { continue; }
+        let (text, runs) = match change {
+            super::ResourceChange::SharedString { text, .. } => (text, &[][..]),
+            super::ResourceChange::RichSharedString { text, formatting_runs, .. } => (text, formatting_runs.as_slice()),
+            _ => return Err(Error::Internal("expected a staged shared string")),
+        };
+        encoded.locations.push((length + 4, 4));
+        for record in encode_sst_tail_records(text, runs)? {
+            length += record.len();
+            encoded.records.push(record);
+        }
+        appended += 1;
+    }
+    if appended < used.len() {
+        for record in records.iter().filter(|record| record.kind == LABEL_SST) {
+            let offset = record.start + 10;
+            let index = binary::read_u32_le_at(workbook, offset)? as usize;
+            if index >= retained {
+                super::write_field(workbook, offset, &(remap[index - retained] as u32).to_le_bytes())?;
+            }
+        }
+    }
+    let unique = i32::try_from(retained + appended)
+        .map_err(|_| Error::InvalidData("SST unique count overflow".into()))?;
+    encoded.records[0][4..8].copy_from_slice(&total.to_le_bytes());
+    encoded.records[0][8..12].copy_from_slice(&unique.to_le_bytes());
+    let mut replacement = Vec::with_capacity(encoded.bytes_len());
     for record in &encoded.records {
         replacement.extend_from_slice(record);
     }
     if ext_sst.is_some() {
-        let index = encoded.ext_sst_index(sst_start, unique)?;
-        replacement.extend_from_slice(&index.to_record_bytes()?);
+        replacement.extend_from_slice(&encoded.ext_sst_index(sst_start, unique as u32)?.to_record_bytes()?);
     }
     let old_end = ext_sst.as_ref().map_or(family_end, |record| record.end);
     replace_range_and_adjust_bounds(workbook, sst_start, old_end, &replacement)
@@ -626,7 +633,7 @@ fn source_sst_entries(source: &super::Snapshot) -> Result<Vec<Option<RawSstEntry
     let mut cursor = RawSstCursor::new(segments);
     let total = cursor.read_u32("source SST total count")?;
     let unique = cursor.read_u32("source SST unique count")?;
-    if total < unique || total > i32::MAX as u32 || unique > i32::MAX as u32 {
+    if total > i32::MAX as u32 || unique > i32::MAX as u32 {
         return Err(Error::InvalidData(
             "source SST counts are outside the BIFF8 range".into(),
         ));
@@ -1471,6 +1478,7 @@ impl EncodedSst {
     }
 }
 
+#[cfg(test)]
 fn encode_sst_records(entries: &[SstEntry], total: u32) -> Result<EncodedSst> {
     let unique = u32::try_from(entries.len())
         .map_err(|_error| Error::InvalidData("SST unique count exceeds u32".into()))?;
@@ -1666,6 +1674,7 @@ fn encode_sst_records(entries: &[SstEntry], total: u32) -> Result<EncodedSst> {
     Ok(EncodedSst { records, locations })
 }
 
+#[cfg(test)]
 fn append_raw_sst_entry(
     entry: &RawSstEntry,
     records: &mut Vec<Vec<u8>>,
@@ -1710,6 +1719,7 @@ fn append_raw_sst_entry(
     Ok(())
 }
 
+#[cfg(test)]
 fn append_raw_sst_characters(
     records: &mut Vec<Vec<u8>>,
     payload: &mut Vec<u8>,
@@ -1744,6 +1754,7 @@ fn append_raw_sst_characters(
     Ok(())
 }
 
+#[cfg(test)]
 fn flush_sst_record(
     records: &mut Vec<Vec<u8>>,
     payload: &mut Vec<u8>,
@@ -1778,6 +1789,7 @@ fn flush_sst_record(
     Ok(())
 }
 
+#[cfg(test)]
 fn append_sst_bytes(
     records: &mut Vec<Vec<u8>>,
     payload: &mut Vec<u8>,
@@ -1797,6 +1809,7 @@ fn append_sst_bytes(
     Ok(())
 }
 
+#[cfg(test)]
 fn encode_phonetic_extension(phonetic: &crate::records::PhoneticString) -> Result<Vec<u8>> {
     let text_units: Vec<u16> = phonetic.text.encode_utf16().collect();
     let text_count = u16::try_from(text_units.len())

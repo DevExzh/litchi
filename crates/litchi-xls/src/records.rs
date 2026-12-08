@@ -634,11 +634,6 @@ impl SharedStringTable {
                 "SST counts must be non-negative signed integers".to_string(),
             ));
         }
-        if total_count < unique_count {
-            return Err(Error::InvalidData(
-                "SST total count is smaller than its unique count".to_string(),
-            ));
-        }
 
         let unique_count = unique_count as usize;
         let available = segments.iter().map(|segment| segment.len()).sum::<usize>();
@@ -1637,11 +1632,6 @@ fn scan_shared_string_records_as<T: SharedStringText>(
             "SST counts must be non-negative signed integers".to_owned(),
         ));
     }
-    if total_count < unique_count {
-        return Err(SharedStringScanError::Invalid(
-            "SST total count is smaller than its unique count".to_owned(),
-        ));
-    }
     let unique_count = usize::try_from(unique_count).map_err(|_| {
         SharedStringScanError::Invalid("SST unique count does not fit in usize".to_owned())
     })?;
@@ -2386,7 +2376,7 @@ mod sst_measure_tests {
     fn the_sst_index_over_the_corpus_is_pinned() {
         // Includes the native corpus under `test-data/microsoft-office`, and
         // POI's two date-windowing workbooks, whose container now opens.
-        const CORPUS_DIGEST: u64 = 0x9c47_622d_ef27_1d51;
+        const CORPUS_DIGEST: u64 = 0xde63_1af5_5031_d71e;
 
         let root = test_data_root();
         let mut fixtures = Vec::new();
