@@ -4,9 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use litchi_markdown::{MarkdownOptions, escape};
 
+use super::inline::{EmbeddedImage, NoteKey};
 use super::writer::MarkdownWriter;
 use super::{allocation, invariant, unrepresentable};
 use crate::view::document::{DocumentElement, Paragraph};
@@ -21,32 +21,25 @@ pub(super) struct Link {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct EmbeddedImage {
-    pub(super) alt: String,
-    pub(super) title: Option<String>,
-    pub(super) data_uri: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum NoteKey {
-    Footnote(u32),
-    Endnote(u32),
-}
-
-impl NoteKey {
-    pub(super) fn label(self) -> String {
-        match self {
-            Self::Footnote(id) => format!("fn-{id}"),
-            Self::Endnote(id) => format!("en-{id}"),
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
 pub(super) enum RunProjection {
     Ordinary,
     Images(Vec<EmbeddedImage>),
     Note(NoteKey),
+    /// A run whose text the writer builds piece by piece: it holds a page
+    /// or column break, a symbol or a positional tab.
+    Pieces(Vec<RunPiece>),
+    /// A run of a tracked deletion, which the document no longer shows.
+    Deleted,
+}
+
+/// One piece of a [`RunProjection::Pieces`] run.
+#[derive(Clone, Debug)]
+pub(super) enum RunPiece {
+    /// Shown text, with the run's formatting.
+    Text(String),
+    /// A page or column break: the paragraph's text continues in a new
+    /// Markdown paragraph.
+    ParagraphBreak,
 }
 
 #[derive(Clone, Debug)]
@@ -72,10 +65,12 @@ impl ParagraphProjection {
     pub(super) fn has_non_text_content(&self) -> bool {
         !self.links.is_empty()
             || !self.equations.is_empty()
-            || self
-                .runs
-                .iter()
-                .any(|run| !matches!(run, RunProjection::Ordinary))
+            || self.runs.iter().any(|run| {
+                !matches!(
+                    run,
+                    RunProjection::Ordinary | RunProjection::Pieces(_) | RunProjection::Deleted
+                )
+            })
     }
 }
 
@@ -165,11 +160,7 @@ impl Bundle {
                 writer.write_paragraph(&Paragraph::Docx(paragraph))?;
                 bodies.push(writer.finish().trim_end().to_owned());
             }
-            output.push_str("[^");
-            output.push_str(&key.label());
-            output.push_str("]: ");
-            append_indented_definition(&mut output, &bodies.join("\n\n"));
-            output.push('\n');
+            super::inline::append_note_definition(&mut output, *key, &bodies.join("\n\n"));
         }
         Ok(output)
     }
@@ -189,16 +180,50 @@ fn project_paragraph(
     opc: &litchi_opc::OpcPackage,
 ) -> Result<ParagraphProjection> {
     let inlines = paragraph.inlines_with_relationships(relationships)?;
-    let mut runs = Vec::new();
-    let mut links = Vec::new();
-    let mut equations = Vec::new();
+    let mut projection = ParagraphProjection {
+        runs: Vec::new(),
+        links: Vec::new(),
+        equations: Vec::new(),
+    };
+    project_inlines(inlines, false, relationships, opc, &mut projection)?;
+
+    let wrapper_run_count = paragraph.runs()?.len();
+    if wrapper_run_count != projection.runs.len() {
+        return Err(invariant(
+            "the DOCX typed inline projection is not aligned with the paragraph runs",
+        ));
+    }
+    Ok(projection)
+}
+
+/// Project paragraph children in order, the children of wrappers among
+/// them. Inside a tracked deletion (`deleted`), runs are projected as
+/// deleted.
+fn project_inlines(
+    inlines: Vec<litchi_docx::Inline>,
+    deleted: bool,
+    relationships: &litchi_opc::rel::Relationships,
+    opc: &litchi_opc::OpcPackage,
+    projection: &mut ParagraphProjection,
+) -> Result<()> {
+    use litchi_docx::InlineKind;
 
     for inline in inlines {
         match inline {
             litchi_docx::Inline::Run(run) => {
-                runs.push(project_run(&run, relationships, opc)?);
+                projection.runs.push(if deleted {
+                    RunProjection::Deleted
+                } else {
+                    project_run(&run, relationships, opc)?
+                });
             },
             litchi_docx::Inline::Hyperlink(hyperlink) => {
+                if deleted {
+                    projection
+                        .runs
+                        .extend(hyperlink.runs().iter().map(|_| RunProjection::Deleted));
+                    continue;
+                }
                 if hyperlink.has_unmodeled_content_besides_equations() {
                     return Err(unrepresentable(
                         "Markdown export cannot preserve unmodeled DOCX hyperlink children",
@@ -214,9 +239,9 @@ fn project_paragraph(
                         "Markdown export cannot place a DOCX hyperlink with no runs",
                     ));
                 }
-                let start_run = runs.len();
+                let start_run = projection.runs.len();
                 for (before, omml) in hyperlink.equations() {
-                    equations.push(Equation {
+                    projection.equations.push(Equation {
                         before: start_run + before,
                         in_link: true,
                         omml: omml.clone(),
@@ -229,10 +254,17 @@ fn project_paragraph(
                             "Markdown export cannot nest a DOCX note reference inside a hyperlink",
                         ));
                     }
-                    runs.push(projected);
+                    if matches!(projected, RunProjection::Pieces(ref pieces)
+                        if pieces.iter().any(|piece| matches!(piece, RunPiece::ParagraphBreak)))
+                    {
+                        return Err(unrepresentable(
+                            "Markdown export cannot break a DOCX hyperlink across paragraphs",
+                        ));
+                    }
+                    projection.runs.push(projected);
                 }
-                let end_run = runs.len();
-                links.push(Link {
+                let end_run = projection.runs.len();
+                projection.links.push(Link {
                     start_run,
                     end_run,
                     destination: hyperlink_destination(
@@ -248,24 +280,37 @@ fn project_paragraph(
             },
             // Display math is written by the display-equation paragraph
             // writer, which reads the paragraph's math paragraphs itself.
-            litchi_docx::Inline::Unknown(child)
-                if child.kind() == litchi_docx::InlineKind::MathParagraph => {},
+            litchi_docx::Inline::Unknown(child) if child.kind() == InlineKind::MathParagraph => {},
             // Inline math beside the runs, as Word writes it.
-            litchi_docx::Inline::Unknown(child)
-                if child.kind() == litchi_docx::InlineKind::Math =>
-            {
+            litchi_docx::Inline::Unknown(child) if child.kind() == InlineKind::Math => {
+                if deleted {
+                    continue;
+                }
                 let omml = String::from_utf8(child.self_contained_xml()?.into_owned())
                     .map_err(|_| invariant("a DOCX equation is not UTF-8"))?;
-                equations.push(Equation {
-                    before: runs.len(),
+                projection.equations.push(Equation {
+                    before: projection.runs.len(),
                     in_link: false,
                     omml,
                 });
             },
-            litchi_docx::Inline::Unknown(_) => {
-                return Err(unrepresentable(
-                    "Markdown export cannot preserve an unmodeled DOCX paragraph child",
-                ));
+            // Proofing, permission, comment, move and custom-XML range
+            // markers, and unreadable bookmark boundaries, are empty
+            // anchors; Markdown has nothing to place for them.
+            litchi_docx::Inline::Unknown(child) if is_empty_marker(child.kind()) => {},
+            // Wrappers show their children: smart tags, custom XML, the
+            // cached result of a simple field, tracked insertions and moves
+            // and bidirectional embeddings. A tracked deletion or the
+            // source of a move is no longer shown.
+            litchi_docx::Inline::Unknown(child) => {
+                let removed =
+                    deleted || matches!(child.kind(), InlineKind::Deletion | InlineKind::MoveFrom);
+                match child.children_with_relationships(relationships)? {
+                    Some(children) => {
+                        project_inlines(children, removed, relationships, opc, projection)?;
+                    },
+                    None => return Err(refused_child(child.kind())),
+                }
             },
             _ => {
                 return Err(unrepresentable(
@@ -274,17 +319,50 @@ fn project_paragraph(
             },
         }
     }
+    Ok(())
+}
 
-    let wrapper_run_count = paragraph.runs()?.len();
-    if wrapper_run_count != runs.len() {
-        return Err(invariant(
-            "the DOCX typed inline projection is not aligned with the paragraph runs",
-        ));
-    }
-    Ok(ParagraphProjection {
-        runs,
-        links,
-        equations,
+/// Whether a paragraph child of `kind` is an empty range marker.
+fn is_empty_marker(kind: litchi_docx::InlineKind) -> bool {
+    use litchi_docx::InlineKind;
+
+    matches!(
+        kind,
+        InlineKind::ProofError
+            | InlineKind::PermissionStart
+            | InlineKind::PermissionEnd
+            | InlineKind::BookmarkStart
+            | InlineKind::BookmarkEnd
+            | InlineKind::CommentRangeStart
+            | InlineKind::CommentRangeEnd
+            | InlineKind::MoveFromRangeStart
+            | InlineKind::MoveFromRangeEnd
+            | InlineKind::MoveToRangeStart
+            | InlineKind::MoveToRangeEnd
+            | InlineKind::CustomXmlInsertionRangeStart
+            | InlineKind::CustomXmlInsertionRangeEnd
+            | InlineKind::CustomXmlDeletionRangeStart
+            | InlineKind::CustomXmlDeletionRangeEnd
+            | InlineKind::CustomXmlMoveFromRangeStart
+            | InlineKind::CustomXmlMoveFromRangeEnd
+            | InlineKind::CustomXmlMoveToRangeStart
+            | InlineKind::CustomXmlMoveToRangeEnd
+    )
+}
+
+/// The refusal of a paragraph child of `kind` that Markdown cannot hold.
+fn refused_child(kind: litchi_docx::InlineKind) -> Error {
+    use litchi_docx::InlineKind;
+
+    unrepresentable(match kind {
+        InlineKind::SubDocument => "Markdown export cannot preserve a DOCX subdocument anchor",
+        InlineKind::ContentControl => {
+            "Markdown export cannot preserve an inline DOCX content control"
+        },
+        InlineKind::AlternateContent => {
+            "Markdown export cannot preserve unprocessed DOCX alternate content"
+        },
+        _ => "Markdown export cannot preserve an unmodeled DOCX paragraph child",
     })
 }
 
@@ -298,37 +376,59 @@ fn project_run(
     let mut note = None;
     let mut has_visible_text = false;
     let mut unknown_count = 0usize;
+    // The run's text piece by piece, kept only when the run needs it.
+    let mut pieces = vec![RunPiece::Text(String::new())];
+    let mut needs_pieces = false;
+    let push_text = |pieces: &mut Vec<RunPiece>, text: &str| match pieces.last_mut() {
+        Some(RunPiece::Text(current)) => current.push_str(text),
+        _ => pieces.push(RunPiece::Text(text.to_owned())),
+    };
 
     for content in contents {
         match content {
-            litchi_docx::RunContent::Text(text) => has_visible_text |= !text.is_empty(),
-            litchi_docx::RunContent::Tab
-            | litchi_docx::RunContent::CarriageReturn
-            | litchi_docx::RunContent::NoBreakHyphen
-            | litchi_docx::RunContent::SoftHyphen => has_visible_text = true,
+            litchi_docx::RunContent::Text(text) => {
+                has_visible_text |= !text.is_empty();
+                push_text(&mut pieces, &text);
+            },
+            litchi_docx::RunContent::Tab => {
+                has_visible_text = true;
+                push_text(&mut pieces, "\t");
+            },
+            litchi_docx::RunContent::CarriageReturn => {
+                has_visible_text = true;
+                push_text(&mut pieces, "\n");
+            },
+            litchi_docx::RunContent::NoBreakHyphen => {
+                has_visible_text = true;
+                push_text(&mut pieces, "\u{2011}");
+            },
+            litchi_docx::RunContent::SoftHyphen => {
+                has_visible_text = true;
+                push_text(&mut pieces, "\u{ad}");
+            },
             litchi_docx::RunContent::Break(run_break) => {
-                if !matches!(
+                has_visible_text = true;
+                if matches!(
                     run_break.break_type,
                     litchi_docx::RunBreakType::TextWrapping
                 ) {
-                    return Err(unrepresentable(
-                        "Markdown export cannot preserve a DOCX page or column break inside a run",
-                    ));
+                    push_text(&mut pieces, "\n");
+                } else {
+                    // A page or column break ends the Markdown paragraph;
+                    // the text after it starts a new one.
+                    needs_pieces = true;
+                    pieces.push(RunPiece::ParagraphBreak);
                 }
-                has_visible_text = true;
             },
             litchi_docx::RunContent::Image(image) => {
                 let bytes = image.data(opc, relationships)?;
                 let format = image.format(opc, relationships)?;
-                let mut data_uri = String::from("data:");
-                data_uri.push_str(format.mime_type());
-                data_uri.push_str(";base64,");
-                BASE64.encode_string(&bytes, &mut data_uri);
-                images.push(EmbeddedImage {
-                    alt: image.description().to_owned(),
-                    title: (!image.name().is_empty()).then(|| image.name().to_owned()),
-                    data_uri,
-                });
+                images.push(EmbeddedImage::new(
+                    image.description().to_owned(),
+                    (!image.name().is_empty()).then(|| image.name().to_owned()),
+                    format.mime_type(),
+                    &bytes,
+                ));
             },
             litchi_docx::RunContent::EmbeddedObject(object) => {
                 let preview = object.preview_image();
@@ -342,30 +442,24 @@ fn project_run(
                         })
                         .ok()
                         .map(|(bytes, format)| {
-                            let mut data_uri = String::from("data:");
-                            data_uri.push_str(format.mime_type());
-                            data_uri.push_str(";base64,");
-                            BASE64.encode_string(&bytes, &mut data_uri);
-                            EmbeddedImage {
-                                alt: preview.description().to_owned(),
-                                title: (!preview.name().is_empty())
-                                    .then(|| preview.name().to_owned()),
-                                data_uri,
-                            }
+                            EmbeddedImage::new(
+                                preview.description().to_owned(),
+                                (!preview.name().is_empty()).then(|| preview.name().to_owned()),
+                                format.mime_type(),
+                                &bytes,
+                            )
                         })
                 });
                 // An object whose preview cannot be resolved degrades to an
                 // alt-text placeholder rather than failing the export.
                 images.push(resolved.unwrap_or_else(|| {
-                    EmbeddedImage {
-                        alt: preview
+                    EmbeddedImage::placeholder(
+                        preview
                             .map(|preview| preview.description().to_owned())
                             .filter(|alt| !alt.is_empty())
                             .or_else(|| object.prog_id().map(str::to_owned))
                             .unwrap_or_default(),
-                        title: None,
-                        data_uri: String::new(),
-                    }
+                    )
                 }));
             },
             litchi_docx::RunContent::FootnoteReference(id) => {
@@ -374,10 +468,18 @@ fn project_run(
             litchi_docx::RunContent::EndnoteReference(id) => {
                 set_note(&mut note, NoteKey::Endnote(id))?;
             },
-            litchi_docx::RunContent::Unknown(_) => {
-                unknown_count = unknown_count
-                    .checked_add(1)
-                    .ok_or_else(|| invariant("the DOCX run-content counter overflowed"))?;
+            litchi_docx::RunContent::Unknown(child) => match run_child(child.xml_bytes()) {
+                RunChild::Silent => {},
+                RunChild::Shown(text) => {
+                    has_visible_text = true;
+                    needs_pieces = true;
+                    push_text(&mut pieces, &text);
+                },
+                RunChild::Unmodeled => {
+                    unknown_count = unknown_count
+                        .checked_add(1)
+                        .ok_or_else(|| invariant("the DOCX run-content counter overflowed"))?;
+                },
             },
             _ => {
                 return Err(unrepresentable(
@@ -392,6 +494,11 @@ fn project_run(
         if !one_equation {
             return Err(unrepresentable(
                 "Markdown export cannot preserve an unmodeled DOCX run child",
+            ));
+        }
+        if needs_pieces {
+            return Err(unrepresentable(
+                "Markdown export cannot place a DOCX equation beside breaks or symbols in one run",
             ));
         }
     }
@@ -409,9 +516,72 @@ fn project_run(
         Ok(RunProjection::Images(images))
     } else if let Some(note) = note {
         Ok(RunProjection::Note(note))
+    } else if needs_pieces {
+        pieces.retain(|piece| !matches!(piece, RunPiece::Text(text) if text.is_empty()));
+        Ok(RunProjection::Pieces(pieces))
     } else {
         Ok(RunProjection::Ordinary)
     }
+}
+
+/// What a run child the typed model does not cover shows.
+enum RunChild {
+    /// Nothing: field characters and instructions (a field shows its cached
+    /// result, which the following runs hold), deleted text, the last
+    /// rendered page break, comment anchors and the page number block.
+    Silent,
+    /// Text: a symbol's character or a positional tab.
+    Shown(String),
+    /// Something Markdown cannot place.
+    Unmodeled,
+}
+
+/// Classify the run child `xml` by its WordprocessingML local name.
+fn run_child(xml: &[u8]) -> RunChild {
+    let Some(name) = element_name(xml) else {
+        return RunChild::Unmodeled;
+    };
+    let local = name.rsplit(|byte| *byte == b':').next().unwrap_or(name);
+    match local {
+        b"fldChar"
+        | b"instrText"
+        | b"delInstrText"
+        | b"delText"
+        | b"lastRenderedPageBreak"
+        | b"commentReference"
+        | b"annotationRef"
+        | b"pgNum" => RunChild::Silent,
+        b"ptab" => RunChild::Shown("\t".to_owned()),
+        b"sym" => symbol(xml).map_or(RunChild::Unmodeled, |character| {
+            RunChild::Shown(character.to_string())
+        }),
+        _ => RunChild::Unmodeled,
+    }
+}
+
+/// The qualified name of the element `xml` starts with.
+fn element_name(xml: &[u8]) -> Option<&[u8]> {
+    let start = xml.iter().position(|byte| *byte == b'<')? + 1;
+    let rest = xml.get(start..)?;
+    let end = rest
+        .iter()
+        .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'))
+        .unwrap_or(rest.len());
+    (end > 0).then(|| &rest[..end])
+}
+
+/// The character of a `w:sym` element ([ECMA-376] 17.3.3.30): its `w:char`
+/// code in its symbol font. A code in `F000`-`F0FF` is the private-use
+/// form Word stores for a symbol-font character.
+fn symbol(xml: &[u8]) -> Option<char> {
+    let text = std::str::from_utf8(xml).ok()?;
+    let at = text.find(":char=").or_else(|| text.find(" char="))?;
+    let rest = &text[at..];
+    let quote_at = rest.find(['"', '\''])?;
+    let quote = rest[quote_at..].chars().next()?;
+    let value = &rest[quote_at + 1..];
+    let value = &value[..value.find(quote)?];
+    char::from_u32(u32::from_str_radix(value, 16).ok()?)
 }
 
 fn set_note(slot: &mut Option<NoteKey>, key: NoteKey) -> Result<()> {
@@ -485,11 +655,42 @@ pub(super) fn requires_package_context(paragraph: &litchi_docx::Paragraph) -> Re
 }
 
 fn validate_note_paragraph(paragraph: &litchi_docx::Paragraph) -> Result<()> {
-    for inline in paragraph.inlines()? {
-        let litchi_docx::Inline::Run(run) = inline else {
-            return Err(unrepresentable(
-                "Markdown export cannot preserve a non-run DOCX note child",
-            ));
+    validate_note_inlines(paragraph.inlines()?)
+}
+
+/// Accept note content the plain paragraph writer shows completely: runs of
+/// text, empty range markers, and wrappers of such content.
+fn validate_note_inlines(inlines: Vec<litchi_docx::Inline>) -> Result<()> {
+    for inline in inlines {
+        let run = match inline {
+            litchi_docx::Inline::Run(run) => run,
+            litchi_docx::Inline::BookmarkStart(_) | litchi_docx::Inline::BookmarkEnd(_) => {
+                continue;
+            },
+            litchi_docx::Inline::Unknown(child) if is_empty_marker(child.kind()) => continue,
+            litchi_docx::Inline::Unknown(child)
+                if !matches!(
+                    child.kind(),
+                    litchi_docx::InlineKind::Deletion | litchi_docx::InlineKind::MoveFrom
+                ) =>
+            {
+                match child.children()? {
+                    Some(children) => {
+                        validate_note_inlines(children)?;
+                        continue;
+                    },
+                    None => {
+                        return Err(unrepresentable(
+                            "Markdown export cannot preserve a non-run DOCX note child",
+                        ));
+                    },
+                }
+            },
+            _ => {
+                return Err(unrepresentable(
+                    "Markdown export cannot preserve a non-run DOCX note child",
+                ));
+            },
         };
         for content in run.contents()? {
             match content {
@@ -505,6 +706,8 @@ fn validate_note_paragraph(paragraph: &litchi_docx::Paragraph) -> Result<()> {
                         run_break.break_type,
                         litchi_docx::RunBreakType::TextWrapping
                     ) => {},
+                litchi_docx::RunContent::Unknown(child)
+                    if matches!(run_child(child.xml_bytes()), RunChild::Silent) => {},
                 litchi_docx::RunContent::Unknown(_) => {
                     return Err(unrepresentable(
                         "Markdown export cannot preserve an unmodeled DOCX note run child",
@@ -519,17 +722,4 @@ fn validate_note_paragraph(paragraph: &litchi_docx::Paragraph) -> Result<()> {
         }
     }
     Ok(())
-}
-
-fn append_indented_definition(output: &mut String, body: &str) {
-    let mut first = true;
-    for line in body.split('\n') {
-        if first {
-            first = false;
-        } else {
-            output.push('\n');
-            output.push_str("    ");
-        }
-        output.push_str(line);
-    }
 }

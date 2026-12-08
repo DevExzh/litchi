@@ -10,10 +10,14 @@
 //! goldens, recorded from the deleted types, pin it. What changed is the
 //! error, which is the typed [`Error`] of this crate.
 
+#[cfg(feature = "doc")]
+mod doc;
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
 mod document;
 #[cfg(feature = "docx")]
 mod docx;
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+mod inline;
 #[cfg(any(feature = "pages", feature = "keynote"))]
 mod iwork;
 #[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
