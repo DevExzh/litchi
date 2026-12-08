@@ -14,15 +14,20 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[non_exhaustive]
 pub enum Unsupported {
     /// The two formats belong to different families (for example DOC to
-    /// XLSX), or are not OLE2 or OOXML Office formats.
+    /// XLSX), or one of them is no format this build converts.
     NotAPair,
     /// The pair exists, but this build was compiled without its Cargo feature
-    /// (`word`, `sheet` or `slide`).
+    /// (`word`, `sheet`, `slide`, `odt`, `rtf`, `ods` or `odp`).
     FeatureDisabled,
     /// The pair exists, but its converter is not implemented yet.
     NotImplemented,
     /// Source and target are the same format.
     SameFormat,
+    /// The target names the flat XML or the template form of an
+    /// `OpenDocument` format (`.fodt`, `.fods`, `.fodp`, `.ott`, `.ots` or
+    /// `.otp`); a conversion writes only the packaged document form
+    /// (`.odt`, `.ods` or `.odp`).
+    TargetVariant,
 }
 
 /// A conversion ceiling, as named in [`Error::LimitExceeded`].
@@ -71,6 +76,15 @@ pub enum LeafError {
     #[cfg(feature = "slide")]
     #[error(transparent)]
     Pptx(#[from] litchi_pptx::Error),
+    /// A `litchi-odt`, `litchi-ods`, `litchi-odp` or `litchi-odf-common`
+    /// error; the `OpenDocument` crates share one error type.
+    #[cfg(any(feature = "odt", feature = "ods", feature = "odp"))]
+    #[error(transparent)]
+    Odf(#[from] litchi_odf_common::Error),
+    /// A `litchi-rtf` error.
+    #[cfg(feature = "rtf")]
+    #[error(transparent)]
+    Rtf(#[from] litchi_rtf::Error),
     /// An error assembling a compound file.
     #[error(transparent)]
     Cfb(#[from] litchi_cfb::OleError),
@@ -86,9 +100,9 @@ pub enum Error {
     /// The source is a password-protected OOXML package wrapped in OLE2.
     #[error("the source is encrypted and requires a password or decryption support")]
     PasswordRequired,
-    /// The source format could not be recognized as an OLE2 or OOXML
-    /// Office document.
-    #[error("the source is not a recognized OLE2 or OOXML Office document")]
+    /// The source format could not be recognized as a document this build
+    /// converts.
+    #[error("the source is not a recognized document of a format this build converts")]
     UnknownSource,
     /// The target path has no extension naming a supported format.
     #[error("cannot infer the target format from {}", path.display())]

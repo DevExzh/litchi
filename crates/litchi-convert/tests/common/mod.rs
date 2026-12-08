@@ -56,16 +56,20 @@ pub(crate) fn extension(format: FileFormat) -> &'static str {
         FileFormat::Xlsb => "xlsb",
         FileFormat::Ppt => "ppt",
         FileFormat::Pptx => "pptx",
-        other => panic!("no Office fixture extension for {other:?}"),
+        FileFormat::Odt => "odt",
+        FileFormat::Rtf => "rtf",
+        FileFormat::Ods => "ods",
+        FileFormat::Odp => "odp",
+        other => panic!("no fixture extension for {other:?}"),
     }
 }
 
 fn family_of(format: FileFormat) -> Family {
     match format {
-        FileFormat::Doc | FileFormat::Docx => Family::Word,
-        FileFormat::Xls | FileFormat::Xlsx | FileFormat::Xlsb => Family::Excel,
-        FileFormat::Ppt | FileFormat::Pptx => Family::PowerPoint,
-        other => panic!("no Office fixture family for {other:?}"),
+        FileFormat::Doc | FileFormat::Docx | FileFormat::Odt | FileFormat::Rtf => Family::Word,
+        FileFormat::Xls | FileFormat::Xlsx | FileFormat::Xlsb | FileFormat::Ods => Family::Excel,
+        FileFormat::Ppt | FileFormat::Pptx | FileFormat::Odp => Family::PowerPoint,
+        other => panic!("no fixture family for {other:?}"),
     }
 }
 
@@ -264,4 +268,38 @@ pub(crate) fn snapshot(bytes: &[u8], format: FileFormat) -> Snapshot {
         FileFormat::Ppt | FileFormat::Pptx => slide::snapshot(bytes, format),
         other => panic!("no snapshot extractor for {other:?} in this build"),
     }
+}
+
+/// The word-multiset Dice coefficient of two texts, in `0.0..=1.0`: twice
+/// the number of shared words (counted with multiplicity) over the total
+/// number of words. A word is a maximal run of alphanumeric characters,
+/// lowercased character by character; two texts without words are
+/// identical. The corpus replay scores conversions with the same formula.
+pub(crate) fn dice(a: &str, b: &str) -> f64 {
+    fn words(text: &str) -> std::collections::HashMap<String, u64> {
+        let mut counts = std::collections::HashMap::new();
+        for word in text
+            .split(|character: char| !character.is_alphanumeric())
+            .filter(|word| !word.is_empty())
+        {
+            let word: String = word.chars().flat_map(char::to_lowercase).collect();
+            *counts.entry(word).or_insert(0) += 1;
+        }
+        counts
+    }
+    let (a, b) = (words(a), words(b));
+    let total: u64 = a.values().sum::<u64>() + b.values().sum::<u64>();
+    if total == 0 {
+        return 1.0;
+    }
+    let shared: u64 = a
+        .iter()
+        .map(|(word, count)| b.get(word).copied().unwrap_or(0).min(*count))
+        .sum();
+    #[allow(
+        clippy::cast_precision_loss,
+        reason = "word counts stay far below 2^52"
+    )]
+    let ratio = 2.0 * shared as f64 / total as f64;
+    ratio
 }

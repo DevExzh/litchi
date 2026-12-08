@@ -1,10 +1,13 @@
 //! Source format recognition for the byte-level entry points.
 //!
 //! The workspace's full detector lives in `litchi-ops`, which will itself
-//! call this crate, so this module repeats only the two classifications a
-//! conversion needs: the host stream of an OLE2 compound file and the main
-//! part content type of an OPC package. Both follow the same rules as the
-//! `litchi-ops` detector.
+//! call this crate, so this module repeats only the classifications a
+//! conversion needs: the host stream of an OLE2 compound file, the main
+//! part content type of an OPC package and, in a build with the matching
+//! feature, the MIME type of an `OpenDocument` package or flat XML document
+//! and the header of an RTF document. All follow the same rules as the
+//! `litchi-ops` detector. A format whose feature is disabled is not
+//! recognized at all, so such a source is refused as unknown.
 
 use std::io::Cursor;
 
@@ -12,7 +15,7 @@ use litchi_core::FileFormat;
 use litchi_core::detection::utils::ZIP_SIGNATURE;
 use litchi_opc::constants::content_type as ct;
 
-/// The OLE2 or OOXML Office format of `bytes`, if it is one.
+/// The format of `bytes`, if it is one this build converts.
 #[cfg(test)]
 pub(crate) fn detect(bytes: &[u8]) -> Option<FileFormat> {
     match detect_kind(bytes) {
@@ -32,7 +35,11 @@ pub(crate) fn detect_kind(bytes: &[u8]) -> Option<Detection> {
         return detect_ole2(bytes);
     }
     if bytes.starts_with(ZIP_SIGNATURE) {
-        return detect_opc(bytes).map(Detection::Format);
+        // The OPC classification keeps precedence over an `OpenDocument`
+        // `mimetype` member in the same archive.
+        return detect_opc(bytes)
+            .or_else(|| detect_odf(bytes))
+            .map(Detection::Format);
     }
     // A Word-family file stored without a compound file.
     #[cfg(feature = "word")]
@@ -45,6 +52,30 @@ pub(crate) fn detect_kind(bytes: &[u8]) -> Option<Detection> {
     if litchi_xls::biff4::is_bare_stream(bytes) {
         return Some(Detection::Format(FileFormat::Xls));
     }
+    // A flat `OpenDocument` XML document.
+    if let Some(format) = detect_odf(bytes) {
+        return Some(Detection::Format(format));
+    }
+    #[cfg(feature = "rtf")]
+    if litchi_core::detection::rtf::detect_rtf_format(bytes) == Some(FileFormat::Rtf) {
+        return Some(Detection::Format(FileFormat::Rtf));
+    }
+    None
+}
+
+/// The `OpenDocument` format of a package or flat XML document, by its
+/// MIME type, when this build converts that format. A template MIME type
+/// names its document format.
+#[cfg(any(feature = "odt", feature = "ods", feature = "odp"))]
+fn detect_odf(bytes: &[u8]) -> Option<FileFormat> {
+    litchi_odf_common::detect::bytes(bytes, litchi_odf_common::detect::Limits::default())
+        .ok()
+        .flatten()
+        .filter(|format| crate::convert::family(*format).is_some())
+}
+
+#[cfg(not(any(feature = "odt", feature = "ods", feature = "odp")))]
+const fn detect_odf(_bytes: &[u8]) -> Option<FileFormat> {
     None
 }
 
@@ -166,6 +197,70 @@ mod tests {
             .join("../../test-data/govdocs1/xls/107188.xls");
         let bytes = std::fs::read(&path).unwrap();
         assert_eq!(detect(&bytes), Some(FileFormat::Xls));
+    }
+
+    fn odf_fixture(relative: &str) -> Vec<u8> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data")
+            .join(relative);
+        std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    }
+
+    #[test]
+    fn recognizes_odf_and_rtf_only_with_their_features() {
+        for (relative, format, enabled) in [
+            (
+                "odf/odt/table-cell-column-span.odt",
+                FileFormat::Odt,
+                cfg!(feature = "odt"),
+            ),
+            (
+                "odf/odt/note-nested.fodt",
+                FileFormat::Odt,
+                cfg!(feature = "odt"),
+            ),
+            (
+                "odf/ods/grid-padding-package.ods",
+                FileFormat::Ods,
+                cfg!(feature = "ods"),
+            ),
+            (
+                "odf/ods/grid-padding.fods",
+                FileFormat::Ods,
+                cfg!(feature = "ods"),
+            ),
+            (
+                "odf/odp/cellspan.odp",
+                FileFormat::Odp,
+                cfg!(feature = "odp"),
+            ),
+            (
+                "microsoft-office/word/word-rtf-minimal.rtf",
+                FileFormat::Rtf,
+                cfg!(feature = "rtf"),
+            ),
+        ] {
+            let expected = enabled.then_some(format);
+            assert_eq!(detect(&odf_fixture(relative)), expected, "{relative}");
+        }
+    }
+
+    #[test]
+    fn office_packages_are_never_taken_for_odf() {
+        for relative in [
+            "word/word-text-structure.docx",
+            "excel/excel-values-formulas-chart.xlsx",
+            "powerpoint/powerpoint-text-table.pptx",
+        ] {
+            let detected = detect(&fixture(relative));
+            assert!(
+                !matches!(
+                    detected,
+                    Some(FileFormat::Odt | FileFormat::Ods | FileFormat::Odp)
+                ),
+                "{relative}"
+            );
+        }
     }
 
     #[test]

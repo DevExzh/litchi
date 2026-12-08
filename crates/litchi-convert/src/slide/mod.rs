@@ -4,6 +4,7 @@
 //! from scratch with the target crate's writer, recording every construct
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
+pub(crate) mod ir;
 mod model;
 mod powerpoint95;
 mod ppt_read;

@@ -98,3 +98,20 @@ fn xlsb_snapshot_lists_sheets_and_cells() {
             .any(|block| matches!(block, common::Block::Cell { .. }))
     );
 }
+
+#[test]
+fn dice_counts_shared_words_with_multiplicity() {
+    assert!((common::dice("", "") - 1.0).abs() < f64::EPSILON);
+    assert!((common::dice("a b", "") - 0.0).abs() < f64::EPSILON);
+    assert!((common::dice("The cat, the HAT.", "the cat the hat") - 1.0).abs() < f64::EPSILON);
+    // Two of the four words of each side are shared: 2 * 2 / 8.
+    assert!((common::dice("a a b c", "a d d c") - 0.5).abs() < f64::EPSILON);
+}
+
+#[test]
+fn opendocument_and_rtf_formats_have_fixture_extensions() {
+    assert_eq!(common::extension(FileFormat::Odt), "odt");
+    assert_eq!(common::extension(FileFormat::Rtf), "rtf");
+    assert_eq!(common::extension(FileFormat::Ods), "ods");
+    assert_eq!(common::extension(FileFormat::Odp), "odp");
+}

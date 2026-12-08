@@ -1,0 +1,205 @@
+//! The spreadsheet family's route through its intermediate representation:
+//! read any sheet format into the [`Workbook`](super::model::Workbook) and
+//! write any sheet format out of it.
+//!
+//! The native pairs (see [`crate::route`]) keep their own converters, which
+//! add pair-specific steps: XLS to XLSX carries pivot caches and tables,
+//! XLS to XLSB renames defined names. This route has neither, and serves
+//! every other pair of the family.
+
+use litchi_core::FileFormat;
+
+use super::model::Workbook;
+use super::{
+    finish_xls, finish_xlsx, read_xls, xls, xlsb, xlsb_open_options, xlsx, xlsx_open_options,
+};
+use crate::convert::write_limited;
+use crate::error::{Error, Result};
+use crate::options::Options;
+use crate::report::{Converted, Recorder};
+
+/// Whether this build reads `format` into the workbook model.
+pub(crate) const fn reads(format: FileFormat) -> bool {
+    matches!(
+        format,
+        FileFormat::Xls | FileFormat::Xlsx | FileFormat::Xlsb
+    )
+}
+
+/// Whether this build writes `format` out of the workbook model.
+pub(crate) const fn writes(format: FileFormat) -> bool {
+    matches!(
+        format,
+        FileFormat::Xls | FileFormat::Xlsx | FileFormat::Xlsb
+    )
+}
+
+/// Converts `input` from `source` into `target` through the workbook model.
+///
+/// # Errors
+///
+/// [`Error::Unsupported`] with
+/// [`Unsupported::NotImplemented`](crate::Unsupported::NotImplemented)
+/// before the source is read when `source` has no reader or `target` no
+/// writer yet, and the errors of the reader and the writer.
+pub(crate) fn convert(
+    source: FileFormat,
+    target: FileFormat,
+    input: &[u8],
+    options: &Options,
+) -> Result<Converted<Vec<u8>>> {
+    if !reads(source) || !writes(target) {
+        return Err(Error::not_implemented(source, target));
+    }
+    let mut recorder = Recorder::new(options);
+    let workbook = read(source, target, input, &mut recorder)?;
+    write(workbook, source, target, recorder)
+}
+
+/// Reads `input` as `source` into the workbook model, recording what the
+/// model leaves out. `target` names the format the model is written as.
+fn read(
+    source: FileFormat,
+    target: FileFormat,
+    input: &[u8],
+    recorder: &mut Recorder<'_>,
+) -> Result<Workbook> {
+    match source {
+        FileFormat::Xls => {
+            let package = read_xls(input, recorder.options())?;
+            xls::read::read(&package, target, recorder)
+        },
+        FileFormat::Xlsx => {
+            let package = litchi_xlsx::Package::from_bytes_with_options(
+                input,
+                xlsx_open_options(recorder.options())?,
+            )
+            .map_err(|error| Error::read(source, error))?;
+            xlsx::read::read(&package, recorder)
+        },
+        FileFormat::Xlsb => {
+            let package = litchi_xlsb::Package::from_bytes_with_options(
+                input,
+                xlsb_open_options(recorder.options())?,
+            )
+            .map_err(|error| Error::read(source, error))?;
+            xlsb::read::read(&package, recorder)
+        },
+        _ => Err(Error::not_implemented(source, target)),
+    }
+}
+
+/// Writes `workbook` as `target`, reopens the result with the target's leaf
+/// crate, and serializes it under the output ceiling.
+fn write(
+    workbook: Workbook,
+    source: FileFormat,
+    target: FileFormat,
+    mut recorder: Recorder<'_>,
+) -> Result<Converted<Vec<u8>>> {
+    let options = recorder.options();
+    match target {
+        FileFormat::Xlsx => {
+            let pivots = litchi_xlsx::authoring::PivotParts::default();
+            finish_xlsx(workbook, pivots, recorder)?.try_map(|output| {
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
+            })
+        },
+        FileFormat::Xls => finish_xls(workbook, recorder)?.try_map(|output| {
+            write_limited(
+                options,
+                |sink| output.write_to(sink),
+                |error| Error::write(target, error),
+            )
+        }),
+        FileFormat::Xlsb => {
+            let package = xlsb::write::write(&workbook, &mut recorder)?;
+            recorder.finish(package).try_map(|output| {
+                write_limited(
+                    options,
+                    |sink| output.write_to(sink),
+                    |error| Error::write(target, error),
+                )
+            })
+        },
+        _ => Err(Error::not_implemented(source, target)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture(name: &str) -> Vec<u8> {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/microsoft-office/excel")
+            .join(name);
+        std::fs::read(&path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+    }
+
+    /// A native pair without pair-specific steps produces the same bytes
+    /// and the same report through the workbook model.
+    #[test]
+    fn the_model_route_matches_the_native_pairs_it_shadows() {
+        let pairs = [
+            (FileFormat::Xlsx, FileFormat::Xls, "xlsx"),
+            (FileFormat::Xlsb, FileFormat::Xls, "xlsb"),
+            (FileFormat::Xlsx, FileFormat::Xlsb, "xlsx"),
+            (FileFormat::Xlsb, FileFormat::Xlsx, "xlsb"),
+        ];
+        for (source, target, extension) in pairs {
+            let input = fixture(&format!("excel-values-formulas-chart.{extension}"));
+            let options = Options::new();
+            let native = super::super::convert_bytes(source, target, &input, &options).unwrap();
+            let routed = convert(source, target, &input, &options).unwrap();
+            assert_eq!(native.output, routed.output, "{source:?} -> {target:?}");
+            assert_eq!(
+                native.report.findings(),
+                routed.report.findings(),
+                "{source:?} -> {target:?}"
+            );
+        }
+    }
+
+    /// The identity route reads and writes one format through the model.
+    #[test]
+    fn identity_routes_reopen() {
+        for (format, extension) in [
+            (FileFormat::Xls, "xls"),
+            (FileFormat::Xlsx, "xlsx"),
+            (FileFormat::Xlsb, "xlsb"),
+        ] {
+            let input = fixture(&format!("excel-values-formulas-chart.{extension}"));
+            let routed = convert(format, format, &input, &Options::new()).unwrap();
+            assert_eq!(
+                crate::detect::detect(&routed.output),
+                Some(format),
+                "{format:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_format_without_an_adapter_is_refused_before_reading() {
+        for (source, target) in [
+            (FileFormat::Ods, FileFormat::Xlsx),
+            (FileFormat::Xlsx, FileFormat::Ods),
+        ] {
+            let error = convert(source, target, b"", &Options::new()).unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    Error::Unsupported {
+                        reason: crate::Unsupported::NotImplemented,
+                        ..
+                    }
+                ),
+                "{source:?} -> {target:?}: {error}"
+            );
+        }
+    }
+}
