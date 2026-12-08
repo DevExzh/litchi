@@ -98,7 +98,7 @@ fn add_cell<S: CellStore>(
     maximum: usize,
 ) -> Result<()> {
     let position = (record.row(), record.col());
-    if store.is_occupied(worksheet, position) {
+    let occupied = || {
         if !duplicate_cells.contains(&position) && duplicate_cells.len() >= maximum {
             return Err(Error::InvalidRecord {
                 record_type: 0x0006,
@@ -109,11 +109,13 @@ fn add_cell<S: CellStore>(
             .try_reserve(1)
             .map_err(|_error| Error::Allocation("tracking duplicate worksheet cells"))?;
         duplicate_cells.insert(position);
-    }
+        Ok(())
+    };
     store.store(
         worksheet,
         position,
         matches!(record, CellRecord::Formula { .. }),
+        occupied,
         decode,
     )
 }
