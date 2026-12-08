@@ -278,3 +278,59 @@ fn explicit_empty_text_body_can_be_cleared_and_filled_through_both_verbs() -> Re
     assert_eq!(filled.presentation()?.slides()?[0].text()?, "refilled");
     Ok(())
 }
+
+#[test]
+fn shape_text_distributes_lines_and_inherits_the_last_paragraph_style() -> Result<()> {
+    let mut package = text_box_package(&["old"])?;
+    let xml = slide_xml(&package)?;
+    let (start, end) = (xml.find("<a:p>").unwrap(), xml.find("</a:p>").unwrap() + 6);
+    let mut xml = xml;
+    xml.replace_range(start..end, r#"<a:p><a:pPr algn="l"/><a:r><a:rPr b="1"/><a:t>old</a:t></a:r><a:br/><a:r><a:t>line</a:t></a:r><a:endParaRPr lang="en-US"/></a:p><a:p><a:pPr algn="r"><a:tabLst><a:tab pos="12700"/></a:tabLst></a:pPr><a:r><a:rPr i="1"/><a:t>two</a:t></a:r><a:tab/><a:endParaRPr lang="de-DE"/></a:p>"#);
+    set_slide_xml(&mut package, xml.into_bytes())?;
+    let mut edit = package.edit()?;
+    let text = "one & <two>\n\nthree\t ";
+    edit.set_shape_texts(0, &[ShapeTextReplacement::at(0, text)])?;
+    let package = Package::from_bytes(&edit.commit()?.package().to_bytes()?)?;
+    let xml = slide_xml(&package)?;
+    assert_eq!(xml.matches("<a:p>").count(), 3);
+    assert_eq!(xml.matches(r#"<a:pPr algn="r">"#).count(), 2);
+    assert_eq!(xml.matches(r#"<a:rPr i="1"/>"#).count(), 2);
+    assert_eq!(xml.matches(r#"<a:endParaRPr lang="de-DE"/>"#).count(), 2);
+    assert!(!xml.contains("<a:br") && !xml.contains("<a:tab/>"));
+    assert_eq!(xml.matches(r#"<a:tab pos="12700"/>"#).count(), 2);
+    let slide = package.presentation()?.slides()?.remove(0);
+    assert_eq!(slide.shapes()?.at(0)?.common().text(), Some(text));
+
+    let mut edit = package.edit()?;
+    edit.set_shape_text(0, 0, "")?;
+    let package = Package::from_bytes(&edit.commit()?.package().to_bytes()?)?;
+    assert_eq!(slide_xml(&package)?.matches("<a:p>").count(), 1);
+    assert_eq!(
+        package
+            .presentation()?
+            .slides()?
+            .remove(0)
+            .shapes()?
+            .at(0)?
+            .common()
+            .text(),
+        Some("")
+    );
+    Ok(())
+}
+
+
+#[test]
+fn leading_empty_paragraphs_and_inline_soft_breaks_keep_their_positions() -> Result<()> {
+    let package = text_box_package(&["old"])?;
+    let mut edit = package.edit()?;
+    let text = "\n\nfirst\u{b}second\n";
+    assert!(edit.set_shape_text(0, 0, text)?);
+    let reopened = Package::from_bytes(&edit.commit()?.package().to_bytes()?)?;
+    let slide = reopened.presentation()?.slides()?.remove(0);
+    let body = slide.shapes()?.at(0)?.text_body()?.expect("text body");
+    assert_eq!(body.text(), "\n\nfirst\nsecond\n");
+    assert_eq!(body.paragraphs.len(), 4);
+    assert!(matches!(body.paragraphs[2].runs[1].kind, litchi_drawingml::text::body::RunKind::Break));
+    Ok(())
+}

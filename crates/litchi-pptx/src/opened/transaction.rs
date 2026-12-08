@@ -760,9 +760,11 @@ impl Edit {
 
     /// Replace all visible text runs in one existing semantic shape.
     ///
-    /// The first existing `a:t` run receives the escaped replacement and
-    /// later runs become empty. Shape structure, formatting, unknown XML, and
-    /// relationships remain exact.
+    /// Line feeds separate paragraphs. Each paragraph retains its paragraph
+    /// properties, first run formatting and end mark. Additional paragraphs
+    /// inherit these from the last source paragraph. A vertical tab inserts a
+    /// soft break (`a:br`). Plain text renders soft breaks as LF. The text
+    /// body's run kinds distinguish them from paragraph boundaries.
     ///
     /// # Errors
     ///
@@ -785,7 +787,7 @@ impl Edit {
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
         let selected_shape = scene.shape(key)?;
-        if selected_shape.common().text() == Some(text) {
+        if super::xml::matches_shape_text(selected_shape, text)? {
             return Ok(false);
         }
         if selected_shape.common().text().is_none() {
@@ -812,7 +814,7 @@ impl Edit {
         )?;
         let staged = crate::shape::Scene::read(&xml, shape_limits)?;
         let staged_shape = staged.shape(key)?;
-        if staged_shape.common().text() != Some(text) || staged.len() != scene.len() {
+        if !super::xml::matches_shape_text(staged_shape, text)? || staged.len() != scene.len() {
             return Err(invalid(
                 "opened-presentation shape text did not round-trip semantically",
             ));

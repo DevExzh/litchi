@@ -247,7 +247,9 @@ pub(super) fn admit_shape_props(props: &Props<'_>, limits: &SemanticLimits) -> R
                         value.len(),
                         limits.max_staged_bytes(),
                     )?;
-                    validate_text(value)?;
+                    for segment in value.split('\u{b}') {
+                        validate_text(segment)?;
+                    }
                     let mut owned = String::new();
                     owned.try_reserve_exact(value.len()).map_err(allocation)?;
                     owned.push_str(value);
@@ -420,6 +422,7 @@ impl Pptx {
             .saturating_add(2 * size_of::<usize>());
         let mut targets = Vec::new();
         let mut seen = HashSet::new();
+        let mut requires_opened_text = false;
         let mut append = |node: super::Node<'_>| -> Result<()> {
             let Item::Tree(tree) = node.item() else {
                 return Err(error(
@@ -488,16 +491,21 @@ impl Pptx {
             targets.try_reserve(1).map_err(allocation)?;
             seen.try_reserve(1).map_err(allocation)?;
             seen.insert(target);
+            // The positional source patch proves edits to existing text slots.
+            // Paragraph creation/removal and selected MCE shapes use the
+            // opened owner's reversible part patch.
+            if let Some(new_text) = text {
+                let old = tree.handle.view().text().unwrap_or_default();
+                requires_opened_text |= old != new_text
+                    && (tree.handle.scene().is_rewritten()
+                        || old.is_empty()
+                        || old.contains(['\n', '\u{b}'])
+                        || new_text.contains(['\n', '\u{b}']));
+            }
             targets.push(Target {
                 slide: target.0,
                 position: target.1,
-                // An empty body (a new placeholder) has no run slot for the
-                // text writer; its text goes through the body edit.
-                slot: tree
-                    .handle
-                    .view()
-                    .text()
-                    .is_some_and(|text| !text.is_empty()),
+                slot: tree.handle.view().text().is_some(),
                 bounds,
             });
             Ok(())
@@ -532,9 +540,14 @@ impl Pptx {
         } else {
             self.editable_owner()?
         };
+        let native_source = if requires_opened_text {
+            Editable::Eager(self.eager_base(&source)?)
+        } else {
+            source.clone()
+        };
         let mut operations = 0;
         let native_limit = native_snapshot_budget(limits);
-        let (target, proof, changed) = match &source {
+        let (target, proof, changed) = match &native_source {
             Editable::Source(package) => {
                 let mut edit = package
                     .edit_with_options(source_edit_options(native_limit))

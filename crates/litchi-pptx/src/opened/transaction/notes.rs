@@ -232,7 +232,9 @@ mod tests {
     /// `body` inside a shape, with the shape's range; the inserted XML of the
     /// shape, or `None`.
     fn insert(declaration: &str, body: &str) -> Option<String> {
-        let xml = format!(r#"<root xmlns:p="p"{declaration}><p:sp>{body}</p:sp><p:sp/></root>"#);
+        let xml = format!(
+            r#"<root xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"{declaration}><p:sp>{body}</p:sp><p:sp/></root>"#
+        );
         let start = xml.find("<p:sp>").unwrap();
         let end = xml.find("</p:sp>").unwrap() + "</p:sp>".len();
         insert_run_into_empty_text(xml.as_bytes(), start..end)

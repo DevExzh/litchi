@@ -207,7 +207,7 @@ pub(super) fn stage_shape_properties_admitted_with_limits(
     for replacement in replacements {
         let shape = published.at(replacement.position().get())?;
         if let Some(text) = replacement.text()
-            && shape.common().text() != Some(text)
+            && !super::xml::matches_shape_text(shape, text)?
         {
             return Err(Error::Invalid(
                 "opened-presentation shape property text did not round-trip semantically".into(),
