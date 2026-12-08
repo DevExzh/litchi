@@ -145,6 +145,7 @@ fn rich_deck() -> Deck {
     };
     deck.masters.push(Master {
         layouts: vec![Layout {
+            hide_master_shapes: false,
             name: Some("Title Only".to_owned()),
             role: LayoutRole::TitleOnly,
             shapes: Vec::new(),

@@ -27,7 +27,8 @@ pub(super) fn read(package: &litchi_pptx::Package, recorder: &mut Recorder<'_>) 
 
 /// Writes `deck`, preparing its pictures for PPTX and applying its document
 /// properties.
-pub(super) fn write(mut deck: Deck, recorder: &mut Recorder<'_>) -> Result<litchi_pptx::Package> {
+pub(super) fn write(source: authoring::SourceDeck, recorder: &mut Recorder<'_>) -> Result<litchi_pptx::Package> {
+    let authoring::SourceDeck { mut deck, document_summary } = source;
     for side in [deck.width, deck.height] {
         if !(MIN_SLIDE_SIDE..=MAX_SLIDE_SIDE).contains(&side) {
             recorder.degraded(
@@ -69,57 +70,9 @@ pub(super) fn write(mut deck: Deck, recorder: &mut Recorder<'_>) -> Result<litch
     for (slide, content) in deck.slides.iter().enumerate() {
         connector_text(&content.shapes, ShapeContainer::Slide(slide), recorder)?;
     }
-    let package = authoring::write(&deck).map_err(|error| Error::write(FileFormat::Pptx, error))?;
-    let Some(source_metadata) = &deck.metadata else {
-        return Ok(package);
-    };
-    // The converted deck is authored by litchi, not the source application.
-    let metadata = &litchi_core::Metadata {
-        application: Some(litchi_core::producer::NAME.to_owned()),
-        ..source_metadata.clone()
-    };
-    let apply = |metadata: litchi_core::Metadata| -> Option<litchi_pptx::Package> {
-        let mut edit = package.edit_metadata().ok()?;
-        edit.set(metadata);
-        edit.commit().ok().map(|commit| commit.into_package())
-    };
-    if let Some(done) = apply(metadata.clone()) {
-        return Ok(done);
-    }
-    // The OOXML core and extended properties hold fewer fields than the OLE
-    // property sets; keep the core ones.
-    let core = litchi_core::Metadata {
-        title: metadata.title.clone(),
-        subject: metadata.subject.clone(),
-        author: metadata.author.clone(),
-        keywords: metadata.keywords.clone(),
-        description: metadata.description.clone(),
-        last_modified_by: metadata.last_modified_by.clone(),
-        revision: metadata.revision.clone(),
-        created: metadata.created,
-        modified: metadata.modified,
-        category: metadata.category.clone(),
-        application: metadata.application.clone(),
-        ..litchi_core::Metadata::default()
-    };
-    match apply(core) {
-        Some(done) => {
-            recorder.degraded(
-                Category::Metadata,
-                Location::Document,
-                Reason::NotRepresentable,
-            )?;
-            Ok(done)
-        },
-        None => {
-            recorder.dropped(
-                Category::Metadata,
-                Location::Document,
-                Reason::NotRepresentable,
-            )?;
-            Ok(package)
-        },
-    }
+    let opc = authoring::assemble(&deck).map_err(|error| Error::write(FileFormat::Pptx, error))?;
+    let opc = super::metadata::write(opc, deck.metadata, document_summary.as_ref(), recorder)?;
+    litchi_pptx::Package::from_opc_package(opc).map_err(|error| Error::write(FileFormat::Pptx, error))
 }
 
 /// A connector has no text body in PresentationML.

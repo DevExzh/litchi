@@ -291,6 +291,7 @@ impl Reader<'_> {
             };
             let background = self.background(&master.root, &master.name);
             let mut converted = Master {
+                header_footer: None,
                 theme,
                 shapes,
                 background,
@@ -330,6 +331,7 @@ impl Reader<'_> {
                 let role = role_from(layout.root.attr("type").unwrap_or("cust"));
                 let background = self.background(&layout.root, &layout.name);
                 converted.layouts.push(Layout {
+                    hide_master_shapes: layout.root.attr_bool("showMasterSp") == Some(false),
                     name: layout
                         .root
                         .child("cSld")
@@ -462,6 +464,7 @@ impl Reader<'_> {
                 );
             }
             deck.slides.push(Slide {
+                hide_master_shapes: slide.root.attr_bool("showMasterSp") == Some(false),
                 hidden: slide.root.attr_bool("show") == Some(false),
                 master,
                 layout: Some(layout),

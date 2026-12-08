@@ -5,6 +5,8 @@
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
 pub(crate) mod ir;
+mod headers;
+mod metadata;
 mod model;
 mod powerpoint95;
 mod ppt_read;
@@ -110,7 +112,7 @@ pub fn powerpoint95_to_pptx(
 ) -> Result<Converted<litchi_pptx::Package>> {
     let mut recorder = Recorder::new(options);
     let deck = powerpoint95::read(source, &mut recorder)?;
-    let output = pptx::write(deck, &mut recorder)?;
+    let output = pptx::write(deck.into(), &mut recorder)?;
     Ok(recorder.finish(output))
 }
 

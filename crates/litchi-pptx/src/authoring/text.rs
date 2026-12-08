@@ -192,6 +192,10 @@ fn run(run: &Run, part: &mut PartDraft) -> dml::Run {
                 "{2F2B7C7A-2B4E-4D0D-9D1E-3F9E0F5C7A11}",
                 Some("datetime1".to_owned()),
             )),
+            Some(FieldKind::DateTimeFormat(format)) => RunKind::Field(Field::new(
+                "{2F2B7C7A-2B4E-4D0D-9D1E-3F9E0F5C7A11}",
+                Some(format!("datetime{format}")),
+            )),
             None => RunKind::Text,
         };
         (kind, run.text.clone())

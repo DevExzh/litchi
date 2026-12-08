@@ -37,4 +37,4 @@ mod tests;
 
 pub use model::*;
 pub use reader::read;
-pub use writer::write;
+pub use writer::{assemble, write};

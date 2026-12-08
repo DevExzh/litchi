@@ -297,6 +297,7 @@ fn frame_placeholder(
 fn master(width: i64, height: i64) -> Master {
     let size = (width, height);
     let layout = |role: LayoutRole, shapes: Vec<Shape>| Layout {
+        hide_master_shapes: false,
         name: Some(role_name(role).to_owned()),
         role,
         shapes,

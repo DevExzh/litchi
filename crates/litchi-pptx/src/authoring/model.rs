@@ -18,6 +18,10 @@ pub struct Deck {
     pub theme: Theme,
     /// Slide masters with their layouts.
     pub masters: Vec<Master>,
+    /// The master used when printing handouts.
+    pub handout_master: Option<PrintMaster>,
+    /// The master used when printing speaker notes.
+    pub notes_master: Option<PrintMaster>,
     /// Slides in presentation order.
     pub slides: Vec<Slide>,
     /// Pictures referenced by [`ImageRef`].
@@ -473,6 +477,8 @@ pub struct Run {
 pub enum FieldKind {
     SlideNumber,
     DateTime,
+    /// A numbered DrawingML date/time format (1 through 13).
+    DateTimeFormat(u8),
 }
 
 /// Paragraph formatting; `None` inherits.
@@ -750,6 +756,8 @@ pub struct ListStyle {
 /// A slide layout.
 #[derive(Debug, Clone)]
 pub struct Layout {
+    /// Suppress the slide master's shapes on this layout.
+    pub hide_master_shapes: bool,
     pub name: Option<String>,
     pub role: LayoutRole,
     pub shapes: Vec<Shape>,
@@ -759,6 +767,8 @@ pub struct Layout {
 /// A slide master with its layouts.
 #[derive(Debug, Clone, Default)]
 pub struct Master {
+    /// Header and footer defaults, when explicitly set.
+    pub header_footer: Option<HeaderFooter>,
     pub theme: Theme,
     pub shapes: Vec<Shape>,
     pub background: Option<Fill>,
@@ -766,6 +776,32 @@ pub struct Master {
     pub body_style: ListStyle,
     pub other_style: ListStyle,
     pub layouts: Vec<Layout>,
+}
+
+/// Visibility of the four presentation header/footer placeholders.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HeaderFooter {
+    /// Display the date/time.
+    pub date: bool,
+    /// Display the header.
+    pub header: bool,
+    /// Display the footer.
+    pub footer: bool,
+    /// Display the page or slide number.
+    pub number: bool,
+}
+
+/// Shapes, background and theme shared by notes pages or printed handouts.
+#[derive(Debug, Clone, Default)]
+pub struct PrintMaster {
+    /// The print master's color scheme and fonts.
+    pub theme: Theme,
+    /// Shapes and placeholder positions on the master.
+    pub shapes: Vec<Shape>,
+    /// Background fill.
+    pub background: Option<Fill>,
+    /// Explicit header and footer visibility.
+    pub header_footer: Option<HeaderFooter>,
 }
 
 /// Slide transition effects both formats share.
@@ -847,6 +883,8 @@ pub struct Comment {
 /// One slide.
 #[derive(Debug, Clone, Default)]
 pub struct Slide {
+    /// Suppress master and layout graphics on this slide.
+    pub hide_master_shapes: bool,
     pub hidden: bool,
     /// The master and layout this slide follows, by index.
     pub master: usize,

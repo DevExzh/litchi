@@ -77,6 +77,20 @@ impl PartDraft {
 /// Returns an error when the assembled package cannot be serialized or
 /// reopened.
 pub fn write(deck: &Deck) -> Result<crate::Package> {
+    let opc = assemble(deck)?;
+    let mut bytes = Vec::new();
+    opc.write_to(&mut bytes)
+        .map_err(|error| write_error(error.to_string()))?;
+    crate::Package::from_bytes(&bytes)
+}
+
+/// Assembles the presentation parts and relationships in memory. Callers can
+/// add package-level properties before serializing the completed presentation.
+///
+/// # Errors
+///
+/// Returns an error if a part or relationship cannot be constructed.
+pub fn assemble(deck: &Deck) -> Result<OpcPackage> {
     let mut writer = Writer {
         deck,
         media: HashMap::new(),
@@ -129,10 +143,7 @@ pub fn write(deck: &Deck) -> Result<crate::Package> {
         "rId2".to_owned(),
         false,
     );
-    let mut bytes = Vec::new();
-    opc.write_to(&mut bytes)
-        .map_err(|error| write_error(error.to_string()))?;
-    crate::Package::from_bytes(&bytes)
+    Ok(opc)
 }
 
 struct Writer<'d> {
@@ -175,6 +186,7 @@ impl Writer<'_> {
             let mut layouts = master.layouts.clone();
             if layouts.is_empty() {
                 layouts.push(Layout {
+                    hide_master_shapes: false,
                     name: Some("Blank".to_owned()),
                     role: LayoutRole::Blank,
                     shapes: Vec::new(),
@@ -197,8 +209,9 @@ impl Writer<'_> {
                 let tree = self.tree(&layout.shapes, &mut part)?;
                 let background = self.background(layout.background.as_ref(), &mut part)?;
                 part.body = format!(
-                    "{DECL}<p:sldLayout {NS} type=\"{}\" preserve=\"1\"><p:cSld name=\"{}\">{background}<p:spTree>{}{tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>",
+                    "{DECL}<p:sldLayout {NS} type=\"{}\" preserve=\"1\"{}><p:cSld name=\"{}\">{background}<p:spTree>{}{tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>",
                     layout_type(layout.role),
+                    master_visibility(layout.hide_master_shapes),
                     escape(layout.name.as_deref().unwrap_or("Layout")),
                     group_header(),
                 )
@@ -226,8 +239,9 @@ impl Writer<'_> {
                 text => text,
             };
             master_part.body = format!(
-                "{DECL}<p:sldMaster {NS}><p:cSld>{background}<p:spTree>{}{tree}</p:spTree></p:cSld>{CLR_MAP}<p:sldLayoutIdLst>{layout_ids}</p:sldLayoutIdLst><p:txStyles>{}{}{}</p:txStyles></p:sldMaster>",
+                "{DECL}<p:sldMaster {NS}><p:cSld>{background}<p:spTree>{}{tree}</p:spTree></p:cSld>{CLR_MAP}<p:sldLayoutIdLst>{layout_ids}</p:sldLayoutIdLst>{}<p:txStyles>{}{}{}</p:txStyles></p:sldMaster>",
                 group_header(),
+                header_footer(master.header_footer),
                 list_style("p:titleStyle", &master.title_style, &TITLE_SIZES),
                 list_style("p:bodyStyle", &master.body_style, &BODY_SIZES),
                 list_style("p:otherStyle", &master.other_style, &OTHER_SIZES),
@@ -246,33 +260,35 @@ impl Writer<'_> {
             layout_parts.push(names);
         }
 
-        // Notes master, when any slide has notes.
-        let has_notes = deck.slides.iter().any(|slide| slide.notes.is_some());
-        let notes_master_ref = if has_notes {
-            let theme_number = masters.len() + 1;
-            let mut theme =
-                PartDraft::new(format!("/ppt/theme/theme{theme_number}.xml"), ct::OFC_THEME);
-            theme.body = theme_xml(&deck.theme).into_bytes();
+        let has_notes = deck.notes_master.is_some() || deck.slides.iter().any(|slide| slide.notes.is_some());
+        let mut print_refs = String::new();
+        for (tag, content_type, rel_type, master) in [
+            ("notesMaster", ct::PML_NOTES_MASTER, rt::NOTES_MASTER, deck.notes_master.as_ref()),
+            ("handoutMaster", ct::PML_HANDOUT_MASTER, rt::HANDOUT_MASTER, deck.handout_master.as_ref()),
+        ] {
+            if master.is_none() && !(tag == "notesMaster" && has_notes) {
+                continue;
+            }
+            let theme_number = masters.len() + 1 + usize::from(tag == "handoutMaster" && has_notes);
+            let mut theme = PartDraft::new(format!("/ppt/theme/theme{theme_number}.xml"), ct::OFC_THEME);
+            theme.body = theme_xml(master.map_or(&deck.theme, |m| &m.theme)).into_bytes();
             parts.push(theme);
-            let mut notes_master =
-                PartDraft::new("/ppt/notesMasters/notesMaster1.xml", ct::PML_NOTES_MASTER);
-            notes_master.relate(
-                rt::THEME,
-                format!("../theme/theme{theme_number}.xml"),
-                false,
-            );
-            notes_master.body = format!(
-                "{DECL}<p:notesMaster {NS}><p:cSld><p:spTree>{}{}</p:spTree></p:cSld>{CLR_MAP}</p:notesMaster>",
-                group_header(),
-                notes_placeholder(2, None, &Xfrm { x: 685_800, y: 4_343_400, cx: 5_486_400, cy: 4_114_800, ..Xfrm::default() }),
-            )
-            .into_bytes();
-            parts.push(notes_master);
-            let id = presentation.relate(rt::NOTES_MASTER, "notesMasters/notesMaster1.xml", false);
-            format!("<p:notesMasterIdLst><p:notesMasterId r:id=\"{id}\"/></p:notesMasterIdLst>")
-        } else {
-            String::new()
-        };
+            let path = format!("{tag}s/{tag}1.xml");
+            let mut part = PartDraft::new(format!("/ppt/{path}"), content_type);
+            part.relate(rt::THEME, format!("../theme/theme{theme_number}.xml"), false);
+            let (tree, background, flags) = match master {
+                Some(master) => (
+                    self.tree(&master.shapes, &mut part)?,
+                    self.background(master.background.as_ref(), &mut part)?,
+                    header_footer(master.header_footer),
+                ),
+                None => (notes_placeholder(2, None, &Xfrm { x: 685_800, y: 4_343_400, cx: 5_486_400, cy: 4_114_800, ..Xfrm::default() }), String::new(), String::new()),
+            };
+            part.body = format!("{DECL}<p:{tag} {NS}><p:cSld>{background}<p:spTree>{}{tree}</p:spTree></p:cSld>{CLR_MAP}{flags}</p:{tag}>", group_header()).into_bytes();
+            parts.push(part);
+            let id = presentation.relate(rel_type, path, false);
+            let _ = write!(print_refs, "<p:{tag}IdLst><p:{tag}Id r:id=\"{id}\"/></p:{tag}IdLst>");
+        }
 
         // Comment authors.
         let mut authors: Vec<(String, String)> = Vec::new();
@@ -372,7 +388,8 @@ impl Writer<'_> {
                 );
             }
             part.body = format!(
-                "{DECL}<p:sld {NS}{}><p:cSld>{background}<p:spTree>{}{tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{transition}{timing}</p:sld>",
+                "{DECL}<p:sld {NS}{}{}><p:cSld>{background}<p:spTree>{}{tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{transition}{timing}</p:sld>",
+                master_visibility(slide.hide_master_shapes),
                 if slide.hidden { " show=\"0\"" } else { "" },
                 group_header(),
             )
@@ -449,7 +466,7 @@ impl Writer<'_> {
 
         let (notes_cx, notes_cy) = deck.notes_size.unwrap_or((6_858_000, 9_144_000));
         presentation.body = format!(
-            "{DECL}<p:presentation {NS} saveSubsetFonts=\"1\"{}><p:sldMasterIdLst>{master_ids}</p:sldMasterIdLst>{notes_master_ref}{}<p:sldSz cx=\"{}\" cy=\"{}\"/><p:notesSz cx=\"{notes_cx}\" cy=\"{notes_cy}\"/>{shows}{}</p:presentation>",
+            "{DECL}<p:presentation {NS} saveSubsetFonts=\"1\"{}><p:sldMasterIdLst>{master_ids}</p:sldMasterIdLst>{print_refs}{}<p:sldSz cx=\"{}\" cy=\"{}\"/><p:notesSz cx=\"{notes_cx}\" cy=\"{notes_cy}\"/>{shows}{}</p:presentation>",
             if deck.first_slide_number > 1 { format!(" firstSlideNum=\"{}\"", deck.first_slide_number) } else { String::new() },
             if slide_ids.is_empty() { String::new() } else { format!("<p:sldIdLst>{slide_ids}</p:sldIdLst>") },
             deck.width.clamp(914_400, 51_206_400),
@@ -961,6 +978,17 @@ const CLR_MAP: &str = "<p:clrMap bg1=\"lt1\" tx1=\"dk1\" bg2=\"lt2\" tx2=\"dk2\"
 const TITLE_SIZES: [u32; 9] = [4400; 9];
 const BODY_SIZES: [u32; 9] = [3200, 2800, 2400, 2000, 2000, 2000, 2000, 2000, 2000];
 const OTHER_SIZES: [u32; 9] = [1800; 9];
+
+fn master_visibility(hidden: bool) -> &'static str {
+    if hidden { " showMasterSp=\"0\"" } else { "" }
+}
+
+fn header_footer(flags: Option<super::model::HeaderFooter>) -> String {
+    flags.map_or_else(String::new, |hf| format!(
+        "<p:hf dt=\"{}\" hdr=\"{}\" ftr=\"{}\" sldNum=\"{}\"/>",
+        u8::from(hf.date), u8::from(hf.header), u8::from(hf.footer), u8::from(hf.number)
+    ))
+}
 
 fn group_header() -> &'static str {
     "<p:nvGrpSpPr><p:cNvPr id=\"1\" name=\"\"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/><a:chOff x=\"0\" y=\"0\"/><a:chExt cx=\"0\" cy=\"0\"/></a:xfrm></p:grpSpPr>"

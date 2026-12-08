@@ -995,7 +995,11 @@ impl Presentation {
     /// The parsed live `DocumentContainer`: the one the current persist
     /// directory maps. An incrementally saved presentation keeps superseded
     /// `DocumentContainer` records in the stream.
-    pub(crate) fn live_document_ref(&self) -> Result<&Record> {
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the current document persist reference cannot be resolved.
+    pub fn live_document_ref(&self) -> Result<&Record> {
         let live = self.live_document_record()?;
         self.inner
             .parser

@@ -199,6 +199,7 @@ fn attach_equation(shapes: &mut [Shape], shape_id: u32, omml: String) -> bool {
 enum Host {
     Slide(usize),
     Master(usize),
+    PrintMaster,
 }
 
 impl Host {
@@ -206,6 +207,7 @@ impl Host {
         match self {
             Self::Slide(index) => ShapeContainer::Slide(index),
             Self::Master(index) => ShapeContainer::Master(index),
+            Self::PrintMaster => ShapeContainer::Document,
         }
     }
 
@@ -213,6 +215,7 @@ impl Host {
         match self {
             Self::Slide(slide) => Location::Slide { slide },
             Self::Master(index) => Location::Master { index },
+            Self::PrintMaster => Location::Document,
         }
     }
 }
@@ -232,7 +235,7 @@ struct Reader<'p, 'r, 'o> {
 }
 
 /// Reads `package` into a [`Deck`].
-pub(crate) fn read(package: &litchi_ppt::Package, recorder: &mut Recorder<'_>) -> Result<Deck> {
+pub(crate) fn read(package: &litchi_ppt::Package, recorder: &mut Recorder<'_>) -> Result<super::model::SourceDeck> {
     let presentation = package.presentation().map_err(read_error)?;
     let fonts = presentation
         .fonts()
@@ -273,11 +276,8 @@ pub(crate) fn read(package: &litchi_ppt::Package, recorder: &mut Recorder<'_>) -
     if let Some(stream) = package.unreadable_property_set() {
         reader.recorder.unreadable_property_set(stream, false)?;
     }
-    deck.metadata = Some(package.readable_metadata().map_err(read_error)?);
-    if deck.metadata.is_some() {
-        reader.recorder.converted(Category::Metadata, 1);
-    }
-    Ok(deck)
+    let document_summary = super::metadata::read(package, &mut deck, reader.recorder)?;
+    Ok(super::model::SourceDeck { deck, document_summary })
 }
 
 fn default_scheme() -> [RGBColor; 8] {
@@ -427,6 +427,11 @@ impl Reader<'_, '_, '_> {
         // layout geometry; a title master becomes the title layout of the
         // main master it is based on.
         let inventory = presentation.masters().map_err(read_error)?;
+        let document = presentation.live_document_ref().map_err(read_error)?;
+        let slide_defaults = super::headers::read(document, litchi_ppt::HeaderFooterScope::PresentationSlides, self.recorder, Location::Document)?;
+        let print_defaults = super::headers::read(document, litchi_ppt::HeaderFooterScope::NotesAndHandouts, self.recorder, Location::Document)?;
+        let omit_title = atom.as_ref().is_some_and(|a| a.omit_title_place);
+        let mut master_headers = Vec::new();
         let mut master_ids: Vec<u32> = Vec::new();
         for (index, main) in inventory.main().iter().enumerate() {
             let record = main.record();
@@ -449,7 +454,9 @@ impl Reader<'_, '_, '_> {
                 minor_east_asian: None,
             };
             let background = self.background(record, Host::Master(index))?;
+            let defaults = super::headers::local(record, litchi_ppt::HeaderFooterParent::MainMaster, index, slide_defaults.as_ref(), self.recorder, Location::Master { index })?;
             deck.masters.push(Master {
+                header_footer: defaults.as_ref().map(super::headers::flags),
                 theme,
                 shapes,
                 background,
@@ -458,40 +465,55 @@ impl Reader<'_, '_, '_> {
                 other_style,
                 layouts: Vec::new(),
             });
+            master_headers.push(defaults);
             master_ids.push(main.identity().master_id());
             self.recorder.converted(Category::MastersLayouts, 1);
         }
         if deck.masters.is_empty() {
             deck.masters.push(Master::default());
             master_ids.push(0);
+            master_headers.push(slide_defaults);
         }
         deck.theme = deck.masters[0].theme.clone();
         self.recorder.converted(Category::Themes, 1);
 
-        // Title masters, by master id: (main master index, shapes).
-        let mut title_masters: Vec<(u32, usize, Vec<Shape>, Option<Fill>)> = Vec::new();
+        // Each title master can provide a distinct title layout on the same main master.
+        let mut title_masters = Vec::new();
         for title in inventory.title() {
             let based_on = title.based_on().master_id();
-            let master = master_ids
-                .iter()
-                .position(|id| *id == based_on)
-                .unwrap_or(0);
+            let master = master_ids.iter().position(|id| *id == based_on).unwrap_or(0);
             let record = title.record();
             self.scheme = scheme_from_record(record).unwrap_or_else(default_scheme);
             let shapes = self.drawing(record, Host::Master(master), &[])?;
             let background = self.background(record, Host::Master(master))?;
-            title_masters.push((title.identity().master_id(), master, shapes, background));
+            let layout = deck.masters[master].layouts.len();
+            deck.masters[master].layouts.push(Layout {
+                name: Some(role_name(LayoutRole::Title).to_owned()), role: LayoutRole::Title, shapes, background,
+                hide_master_shapes: !slide_atom(record).follow_master_objects,
+            });
+            title_masters.push((title.identity().master_id(), master, layout));
+            self.recorder.converted(Category::MastersLayouts, 1);
         }
 
-        if inventory.handout().is_some() {
-            self.recorder.dropped(
-                Category::Handouts,
-                Location::Document,
-                Reason::NotYetSupported,
-            )?;
+        for (record, dest) in [
+            (inventory.notes().map(litchi_ppt::master::Notes::record), &mut deck.notes_master),
+            (inventory.handout().map(litchi_ppt::master::Handout::record), &mut deck.handout_master),
+        ] {
+            if let Some(record) = record {
+                self.scheme = scheme_from_record(record).unwrap_or_else(default_scheme);
+                let mut shapes = self.drawing(record, Host::PrintMaster, &[])?;
+                if let Some(hf) = &print_defaults {
+                    super::headers::apply(&mut shapes, &[], hf, None, deck.notes_size.unwrap_or((6_858_000, 9_144_000)), false);
+                }
+                *dest = Some(super::model::PrintMaster {
+                    shapes, background: self.background(record, Host::PrintMaster)?,
+                    theme: Theme { colors: theme_colors(&self.scheme), ..deck.theme.clone() },
+                    header_footer: print_defaults.as_ref().map(super::headers::flags),
+                });
+            }
         }
+        if deck.handout_master.is_some() { self.recorder.converted(Category::Handouts, 1); }
         let custom_shows = presentation.custom_shows().unwrap_or_default();
-        let header_footers = presentation.header_footers().ok();
 
         let slides = presentation.slides().map_err(read_error)?;
         // An equation shape must reference an embedded equation definition in
@@ -512,48 +534,19 @@ impl Reader<'_, '_, '_> {
         let mut equations = equations.into_iter().peekable();
         for (index, slide) in slides.iter().enumerate() {
             let atom = slide_atom(slide.record());
-            let (master, title_master) =
-                match master_ids.iter().position(|id| *id == atom.master_id) {
-                    Some(master) => (master, None),
-                    None => match title_masters
-                        .iter()
-                        .position(|(id, ..)| *id == atom.master_id)
-                    {
-                        Some(title) => (title_masters[title].1, Some(title)),
-                        None => (0, None),
-                    },
-                };
-            let role = if title_master.is_some() {
-                LayoutRole::Title
+            let title = title_masters.iter().find(|(id, ..)| *id == atom.master_id);
+            let master = title.map_or_else(|| master_ids.iter().position(|id| *id == atom.master_id).unwrap_or(0), |t| t.1);
+            let role = if title.is_some() { LayoutRole::Title } else { layout_role(atom.geometry) };
+            let layout = if let Some(title) = title {
+                title.2
+            } else if let Some(layout) = deck.masters[master].layouts.iter().enumerate().position(|(i, l)| l.role == role && !title_masters.iter().any(|t| t.1 == master && t.2 == i)) {
+                layout
             } else {
-                layout_role(atom.geometry)
-            };
-            let layout = match deck.masters[master]
-                .layouts
-                .iter()
-                .position(|layout| layout.role == role)
-            {
-                Some(layout) => layout,
-                None => {
-                    let (shapes, background) = match title_master {
-                        Some(title) => (
-                            title_masters[title].2.clone(),
-                            title_masters[title].3.clone(),
-                        ),
-                        None => (
-                            layout_placeholders(&deck.masters[master].shapes, role),
-                            None,
-                        ),
-                    };
-                    deck.masters[master].layouts.push(Layout {
-                        name: Some(role_name(role).to_owned()),
-                        role,
-                        shapes,
-                        background,
-                    });
-                    self.recorder.converted(Category::MastersLayouts, 1);
-                    deck.masters[master].layouts.len() - 1
-                },
+                let shapes = layout_placeholders(&deck.masters[master].shapes, role);
+                let layouts = &mut deck.masters[master].layouts;
+                layouts.push(Layout { name: Some(role_name(role).to_owned()), role, shapes, background: None, hide_master_shapes: false });
+                self.recorder.converted(Category::MastersLayouts, 1);
+                layouts.len() - 1
             };
 
             self.scheme = if atom.follow_master_scheme {
@@ -606,12 +599,8 @@ impl Reader<'_, '_, '_> {
             } else {
                 self.background(slide.record(), Host::Slide(index))?
             };
-            if !atom.follow_master_objects {
-                self.recorder.degraded(
-                    Category::MastersLayouts,
-                    Location::Slide { slide: index },
-                    Reason::NotYetSupported,
-                )?;
+            if let Some(hf) = super::headers::local(slide.record(), litchi_ppt::HeaderFooterParent::Slide, index, master_headers[master].as_ref(), self.recorder, Location::Slide { slide: index })? {
+                super::headers::apply(&mut shapes, &deck.masters[master].shapes, &hf, Some(deck.first_slide_number.saturating_add(index as u32)), (deck.width, deck.height), omit_title && role == LayoutRole::Title);
             }
             let notes = slide
                 .speaker_notes()
@@ -655,6 +644,7 @@ impl Reader<'_, '_, '_> {
             let animations = legacy_animations(slide, index, self.recorder)?;
             let hidden = timing.as_ref().is_some_and(|timing| timing.hidden);
             deck.slides.push(Slide {
+                hide_master_shapes: !atom.follow_master_objects,
                 hidden,
                 master,
                 layout: Some(layout),
@@ -665,15 +655,6 @@ impl Reader<'_, '_, '_> {
                 timing: animations,
                 comments,
             });
-        }
-        if header_footers.is_some_and(|all| !all.entries().is_empty()) {
-            // Which header and footer elements show is kept by the master
-            // placeholders only.
-            self.recorder.degraded(
-                Category::HeadersFooters,
-                Location::Document,
-                Reason::Approximated,
-            )?;
         }
         if presentation.has_vba_project() {
             // A .pptx cannot hold a VBA project.
@@ -1090,7 +1071,7 @@ impl Reader<'_, '_, '_> {
                         run.field = Some(super::model::FieldKind::SlideNumber);
                         run.text = match host {
                             Host::Slide(index) => (index + 1).to_string(),
-                            Host::Master(_) => "\u{2039}#\u{203A}".to_owned(),
+                            Host::Master(_) | Host::PrintMaster => "\u{2039}#\u{203A}".to_owned(),
                         };
                     }
                 }

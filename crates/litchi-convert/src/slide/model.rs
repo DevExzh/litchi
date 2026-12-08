@@ -2,3 +2,15 @@
 //! typed authoring model of `litchi-pptx`.
 
 pub(crate) use litchi_pptx::authoring::*;
+
+/// A presentation together with the document properties specific to its source.
+pub(crate) struct SourceDeck {
+    pub deck: Deck,
+    pub document_summary: Option<litchi_ole_common::property_set::Stream>,
+}
+
+impl From<Deck> for SourceDeck {
+    fn from(deck: Deck) -> Self {
+        Self { deck, document_summary: None }
+    }
+}
