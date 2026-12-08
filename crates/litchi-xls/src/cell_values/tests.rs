@@ -107,7 +107,11 @@ fn fixed_numeric_family_package(storage: Storage) -> (Vec<u8>, Reference) {
             )
         },
         Storage::Number => panic!("the native package already contains Number records"),
-        Storage::BoolErr | Storage::Blank | Storage::InlineText | Storage::LabelSst | Storage::Formula => {
+        Storage::BoolErr
+        | Storage::Blank
+        | Storage::InlineText
+        | Storage::LabelSst
+        | Storage::Formula => {
             panic!("test fixture requests a nonnumeric storage family")
         },
     };
@@ -3497,10 +3501,25 @@ fn a_placeholder_formula_reads_its_string_in_the_editing_snapshot() {
 
     let mut edit = source.edit();
     let reference = Reference::new(8, 0).unwrap();
-    edit.set_value("Sheet1".into(), reference, Value::Text("replaced".into())).unwrap();
+    edit.set_value("Sheet1".into(), reference, Value::Text("replaced".into()))
+        .unwrap();
     let replaced = edit.commit().unwrap();
-    let inverse = replaced.patch().semantic().inverse().apply(replaced.package()).unwrap();
-    assert_eq!(inverse.package().worksheet("Sheet1".into()).unwrap().unwrap().cell(reference).unwrap(), Some(cell));
+    let inverse = replaced
+        .patch()
+        .semantic()
+        .inverse()
+        .apply(replaced.package())
+        .unwrap();
+    assert_eq!(
+        inverse
+            .package()
+            .worksheet("Sheet1".into())
+            .unwrap()
+            .unwrap()
+            .cell(reference)
+            .unwrap(),
+        Some(cell)
+    );
     let mut edit = source.edit();
     edit.set_number(0usize.into(), Reference::new(3, 2).unwrap(), 9.25)
         .unwrap();

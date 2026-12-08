@@ -147,7 +147,10 @@ fn replacing_a_formula_retains_atomicity_and_reversible_tokens() {
     let target = commit.package();
     assert_eq!(formula_at(target, 3, 0).0.as_deref(), Some("=(A1+2)"));
     let restored = commit.patch().semantic().inverse().apply(target).unwrap();
-    assert_eq!(formula_at(restored.package(), 3, 0), formula_at(&source, 3, 0));
+    assert_eq!(
+        formula_at(restored.package(), 3, 0),
+        formula_at(&source, 3, 0)
+    );
     assert_eq!(
         formula_at(target, 0, 0),
         (Some("=B1".into()), Some(Storage::Formula))

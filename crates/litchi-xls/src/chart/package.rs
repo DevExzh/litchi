@@ -111,7 +111,7 @@ impl Edit {
         if workbook.len() > limits.max_workbook_bytes {
             return invalid(CHART, "Workbook stream exceeds chart editor limit");
         }
-        let charts = parse_workbook_charts(&workbook, limits)?;
+        let charts = parse_workbook_charts(&workbook, limits, None)?;
         Ok(Self {
             base,
             package: Some(package),
@@ -775,7 +775,7 @@ impl Edit {
             return invalid(CHART, "chart count exceeds limit");
         }
         let workbook = rewrite_workbook_charts(&self.workbook, original, &desired, self.limits)?;
-        let reparsed = parse_workbook_charts(&workbook, self.limits)?;
+        let reparsed = parse_workbook_charts(&workbook, self.limits, None)?;
         let actual = reparsed.iter().map(|v| v.entry.clone()).collect::<Vec<_>>();
         if actual != desired {
             return invalid(
@@ -797,7 +797,7 @@ impl Edit {
         if workbook.len() > self.limits.max_workbook_bytes {
             return invalid(CHART, "rewritten Workbook exceeds limit");
         }
-        let charts = parse_workbook_charts(&workbook, self.limits)?;
+        let charts = parse_workbook_charts(&workbook, self.limits, None)?;
         let workbook: Arc<[u8]> = workbook.into();
         self.package
             .as_mut()
@@ -929,6 +929,37 @@ impl Patch {
 }
 
 impl crate::Package {
+    /// Reads chart sheets and embedded charts at a zero-based workbook tab position.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed error for an invalid position, a malformed chart, or a
+    /// workbook or chart exceeding the chart reader's bounds.
+    pub fn sheet_charts(&self, sheet: usize) -> crate::package::Result<Vec<Entry>> {
+        if self.sheet_catalog()?.get(sheet).is_none() {
+            return Err(crate::package::Error::Reader(Error::WorksheetNotFound(
+                sheet.to_string(),
+            )));
+        }
+        if self.legacy_version().is_some() {
+            return Ok(Vec::new());
+        }
+        let bytes = self.workbook_stream()?;
+        let limits = Limits::default();
+        if bytes.len() > limits.max_workbook_bytes {
+            return Err(crate::package::Error::Reader(Error::Limit {
+                kind: crate::LimitKind::StreamBytes,
+                observed: bytes.len() as u64,
+                maximum: limits.max_workbook_bytes as u64,
+            }));
+        }
+        Ok(parse_workbook_charts(&bytes, limits, Some(sheet))
+            .map_err(crate::package::Error::Reader)?
+            .into_iter()
+            .map(|stored| stored.entry)
+            .collect())
+    }
+
     /// Start a chart edit of this package with the default chart bounds.
     ///
     /// # Errors
@@ -1378,10 +1409,17 @@ pub(crate) fn bound_sheet_name(data: &[u8]) -> Result<String> {
     })
 }
 
-fn parse_workbook_charts(input: &[u8], limits: Limits) -> Result<Vec<StoredChart>> {
+fn parse_workbook_charts(
+    input: &[u8],
+    limits: Limits,
+    selected: Option<usize>,
+) -> Result<Vec<StoredChart>> {
     let (_, sheets) = bindings(input)?;
     let mut output = Vec::new();
-    for sheet in &sheets {
+    for sheet in sheets
+        .iter()
+        .filter(|sheet| selected.is_none_or(|i| i == sheet.index))
+    {
         if sheet.kind == 2 {
             let bytes = &input[sheet.start..sheet.end];
             let chart_ref = GraphChartRef::open(bytes, chart_scan_limits(limits))

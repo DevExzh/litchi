@@ -356,18 +356,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
     type Children = Children<'f>;
 
     const FORMAT: FileFormat = FileFormat::Xls;
-    const ABSENT: &'static [&'static str] = &[
-        "table",
-        "chart",
-        "series",
-        "axis",
-        "pivottable",
-        "slicer",
-        "sparkline",
-        "mergeCell",
-        "ole",
-        "run",
-    ];
+    const ABSENT: &'static [&'static str] = &["slicer", "sparkline", "ole", "run"];
 
     fn check_source(&self) -> Result<()> {
         self.file.check_source()
@@ -393,6 +382,21 @@ impl<'f> Navigate<'f> for Nav<'f> {
             match (parent.item(), step.kind) {
                 (Item::Workbook, Kind::Sheet) => self.sheet(step.select),
                 (Item::Workbook, Kind::NamedRange) => self.named_range(step.select),
+                (Item::Feature(chart), kind @ (Kind::Series | Kind::Axis))
+                    if chart.kind == Kind::Chart =>
+                {
+                    super::features::lookup_items(
+                        self.file,
+                        parent.sheet_position(),
+                        chart
+                            .chart_children()
+                            .iter()
+                            .filter(|child| child.kind == kind)
+                            .cloned()
+                            .collect(),
+                        step.select,
+                    )
+                },
                 (Item::Sheet(sheet), kind) => self.in_sheet(sheet, kind, step.select),
                 _ => Ok(Lookup::NotApplicable),
             }
@@ -414,6 +418,18 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 (Item::Workbook, Kind::Sheet) => out.kind("sheet", tab_count(self.file)?),
                 (Item::Workbook, Kind::NamedRange) => {
                     out.kind("namedrange", super::node::defined_names(self.file)?.len());
+                },
+                (Item::Feature(chart), kind @ (Kind::Series | Kind::Axis))
+                    if chart.kind == Kind::Chart =>
+                {
+                    out.kind(
+                        super::features::step_name(kind),
+                        chart
+                            .chart_children()
+                            .iter()
+                            .filter(|item| item.kind == kind)
+                            .count(),
+                    );
                 },
                 (Item::Sheet(sheet), Kind::Row) => {
                     out.kind("row", sheet.grid()?.row_indices().len())

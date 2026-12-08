@@ -304,6 +304,10 @@ impl<'f> Children<'f> {
                     }
                 }
             },
+            Item::Feature(chart) if chart.kind == Kind::Chart => State::Features {
+                sheet: node.sheet_position(),
+                items: chart.chart_children().to_vec().into_iter(),
+            },
             Item::Cell(_) | Item::NamedRange(_) | Item::Feature(_) => State::Done,
         };
         Ok(Self::new(file, state))
@@ -359,6 +363,16 @@ impl<'f> Children<'f> {
             Item::Workbook if kinds.contains(Kind::NamedRange) => State::Names {
                 next: 0,
                 count: super::node::defined_names(file)?.len(),
+            },
+            Item::Feature(chart) if chart.kind == Kind::Chart => State::Features {
+                sheet: node.sheet_position(),
+                items: chart
+                    .chart_children()
+                    .iter()
+                    .filter(|child| kinds.contains(child.kind))
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .into_iter(),
             },
             Item::Sheet(sheet)
                 if super::features::KINDS

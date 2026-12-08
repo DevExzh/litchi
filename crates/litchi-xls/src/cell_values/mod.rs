@@ -2819,9 +2819,7 @@ impl Edit {
                 }
                 self.stage(sheet_index, entry_index, target, value)
             },
-            Err(error)
-                if !matches!(&value, Value::FormulaCache(_)) =>
-            {
+            Err(error) if !matches!(&value, Value::FormulaCache(_)) => {
                 // Fixed-width replacement is the common fast path above.  A
                 // scalar whose BIFF record family cannot be converted in
                 // place is still representable through the native structural
@@ -3090,12 +3088,22 @@ impl Edit {
         }
         if cell.storage == Storage::Formula {
             let mut records = Vec::new();
-            crate::writer::biff::write_formula(&mut records, u32::from(reference.row()), u16::from(reference.column()), cell.style.get(), &tokens)?;
+            crate::writer::biff::write_formula(
+                &mut records,
+                u32::from(reference.row()),
+                u16::from(reference.column()),
+                cell.style.get(),
+                &tokens,
+            )?;
             return self.stage_structural(StructuralChange::Cell {
                 sheet,
                 reference,
                 before: Some((cell.storage, cell.value, cell.style)),
-                after: Some((Storage::Formula, Value::FormulaCache(FormulaCache::Empty), cell.style)),
+                after: Some((
+                    Storage::Formula,
+                    Value::FormulaCache(FormulaCache::Empty),
+                    cell.style,
+                )),
                 records: Some(records),
             });
         }
@@ -4548,7 +4556,14 @@ impl Edit {
 
     fn stage_structural(&mut self, change: StructuralChange) -> Result<()> {
         self.require_no_tab_change()?;
-        if let StructuralChange::Cell { sheet, reference, before, after, records } = &change {
+        if let StructuralChange::Cell {
+            sheet,
+            reference,
+            before,
+            after,
+            records,
+        } = &change
+        {
             if record_group::needs_original(before.as_ref(), after.as_ref(), records.is_some()) {
                 record_group::source(&self.source, *sheet, *reference)?;
             }
@@ -6546,11 +6561,21 @@ fn append_structural_semantic(
         },
     };
     let mut target_group = None;
-    if let StructuralChange::Cell { sheet, reference, before, after, records } = change {
+    if let StructuralChange::Cell {
+        sheet,
+        reference,
+        before,
+        after,
+        records,
+    } = change
+    {
         if record_group::needs_original(before.as_ref(), after.as_ref(), records.is_some()) {
             let original = record_group::source(snapshot, *sheet, *reference)?;
             inverse_value["records"] = bytes_hex(original).into();
-            preconditions.insert("record_group".into(), DiagnosticFingerprint::of(original).as_hex().into());
+            preconditions.insert(
+                "record_group".into(),
+                DiagnosticFingerprint::of(original).as_hex().into(),
+            );
         }
         if let Some(records) = records {
             value["records"] = bytes_hex(records).into();
@@ -6567,10 +6592,20 @@ fn append_structural_semantic(
     if let StructuralChange::Cell { after, .. } = change {
         inverse_preconditions.insert("state".to_string(), optional_cell_state(after.as_ref()));
         if let Some(records) = target_group {
-            inverse_preconditions.insert("record_group".into(), DiagnosticFingerprint::of(records).as_hex().into());
+            inverse_preconditions.insert(
+                "record_group".into(),
+                DiagnosticFingerprint::of(records).as_hex().into(),
+            );
             if matches!(after, Some((Storage::Formula, ..))) {
-                let first = Records::new(records, litchi_biff::Limits::default())?.next().ok_or(Error::Eof("Formula"))??;
-                inverse_preconditions.insert("formula_dependency".into(), DiagnosticFingerprint::of(&first.payload()[14..]).as_hex().into());
+                let first = Records::new(records, litchi_biff::Limits::default())?
+                    .next()
+                    .ok_or(Error::Eof("Formula"))??;
+                inverse_preconditions.insert(
+                    "formula_dependency".into(),
+                    DiagnosticFingerprint::of(&first.payload()[14..])
+                        .as_hex()
+                        .into(),
+                );
             }
         } else if let StructuralChange::Cell {
             reference,
@@ -7860,13 +7895,24 @@ fn apply_structural_cell_semantic(
     if let Some(expected) = operation.preconditions.get("record_group") {
         let actual = record_group::source(source, sheet_index, reference)?;
         if expected.as_str() != Some(&DiagnosticFingerprint::of(actual).as_hex()) {
-            return Err(Error::PatchConflict { operation: "edit cells", reason: "cell record group changed" });
+            return Err(Error::PatchConflict {
+                operation: "edit cells",
+                reason: "cell record group changed",
+            });
         }
     }
     if let Some(records) = operation.value.get("records") {
-        let bytes = parse_hex(records.as_str().ok_or_else(|| Error::InvalidData("cell records must be hexadecimal".into()))?)?;
+        let bytes = parse_hex(
+            records
+                .as_str()
+                .ok_or_else(|| Error::InvalidData("cell records must be hexadecimal".into()))?,
+        )?;
         return transaction.stage_structural(StructuralChange::Cell {
-            sheet: sheet_index, reference, before: current, after, records: Some(bytes),
+            sheet: sheet_index,
+            reference,
+            before: current,
+            after,
+            records: Some(bytes),
         });
     }
     match (current, after) {
@@ -8610,7 +8656,11 @@ fn fixed_numeric_splice(source: &Snapshot, change: &Change) -> Result<SameLength
     let width = match change.storage {
         Storage::Number => 8,
         Storage::Rk | Storage::MulRk => 4,
-        Storage::BoolErr | Storage::Blank | Storage::InlineText | Storage::LabelSst | Storage::Formula => {
+        Storage::BoolErr
+        | Storage::Blank
+        | Storage::InlineText
+        | Storage::LabelSst
+        | Storage::Formula => {
             return Err(Error::refused(
                 RefusalKind::UnsupportedOperation,
                 "edit cells",
@@ -8660,7 +8710,11 @@ fn fixed_numeric_splice(source: &Snapshot, change: &Change) -> Result<SameLength
             })?;
             crate::utils::rk_to_f64(u32::from_le_bytes(raw))
         },
-        Storage::BoolErr | Storage::Blank | Storage::InlineText | Storage::LabelSst | Storage::Formula => {
+        Storage::BoolErr
+        | Storage::Blank
+        | Storage::InlineText
+        | Storage::LabelSst
+        | Storage::Formula => {
             return Err(Error::refused(
                 RefusalKind::UnsupportedOperation,
                 "edit cells",
@@ -8696,7 +8750,11 @@ fn fixed_numeric_splice(source: &Snapshot, change: &Change) -> Result<SameLength
             })?
             .to_le_bytes()
             .to_vec(),
-        Storage::BoolErr | Storage::Blank | Storage::InlineText | Storage::LabelSst | Storage::Formula => {
+        Storage::BoolErr
+        | Storage::Blank
+        | Storage::InlineText
+        | Storage::LabelSst
+        | Storage::Formula => {
             return Err(Error::refused(
                 RefusalKind::UnsupportedOperation,
                 "edit cells",
@@ -8850,9 +8908,7 @@ fn require_macro_free_container(publisher: &SourceBackedOverlayPublisher) -> Res
     Ok(())
 }
 
-fn parse_workbook_stream(
-    source: &Arc<[u8]>,
-) -> Result<(Vec<SheetData>, Vec<Vec<u8>>)> {
+fn parse_workbook_stream(source: &Arc<[u8]>) -> Result<(Vec<SheetData>, Vec<Vec<u8>>)> {
     let mut records = Records::new(source, litchi_biff::Limits::default())?;
     let first = records.next().ok_or(Error::Eof("Workbook globals BOF"))??;
     require_bof(first.payload(), WORKBOOK_GLOBALS)?;
@@ -9146,12 +9202,18 @@ fn parse_worksheet(data: &[u8], base_offset: usize) -> Result<Vec<Entry>> {
                 let payload = record.payload();
                 let reference = parse_reference(payload, kind)?;
                 let style = parse_style(payload, 4)?;
-                push_entry(&mut entries, Cell {
-                    reference,
-                    style,
-                    storage: Storage::InlineText,
-                    value: Value::Text(crate::utils::parse_string_record_lossy(&payload[6..])?),
-                }, None, kind_offset, None)?;
+                push_entry(
+                    &mut entries,
+                    Cell {
+                        reference,
+                        style,
+                        storage: Storage::InlineText,
+                        value: Value::Text(crate::utils::parse_string_record_lossy(&payload[6..])?),
+                    },
+                    None,
+                    kind_offset,
+                    None,
+                )?;
             },
             LABEL_SST => {
                 require_payload(record.payload(), 10)?;

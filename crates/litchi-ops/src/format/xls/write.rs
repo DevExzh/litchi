@@ -31,6 +31,8 @@ use crate::value::Scalar;
 pub(crate) enum StepPatch {
     /// A primary content edit.
     Primary(litchi_xls::Patch),
+    /// A tab visibility edit.
+    Visibility(litchi_xls::sheet_visibility::Patch),
     /// A metadata edit.
     Metadata(litchi_xls::package::metadata::Patch),
     /// A worksheet-feature edit.
@@ -40,6 +42,7 @@ pub(crate) enum StepPatch {
 impl StepPatch {
     pub(crate) fn before(&self) -> &[u8] {
         match self {
+            Self::Visibility(patch) => patch.before(),
             Self::Primary(patch) => patch.before(),
             Self::Metadata(patch) => patch.before_bytes(),
             Self::Features(patch) => patch.before(),
@@ -48,6 +51,7 @@ impl StepPatch {
 
     pub(crate) fn after(&self) -> &[u8] {
         match self {
+            Self::Visibility(patch) => patch.after(),
             Self::Primary(patch) => patch.after(),
             Self::Metadata(patch) => patch.after_bytes(),
             Self::Features(patch) => patch.after(),
@@ -110,6 +114,7 @@ impl CellTarget {
 #[derive(Debug, Clone)]
 enum SheetAssignment {
     Name(String),
+    Visibility(litchi_xls::SheetVisibility),
 }
 
 const WRITE_ENTRY_OVERHEAD: usize = 64;
@@ -132,12 +137,18 @@ pub(crate) fn set_with_limits<'p, 'v>(
     // sheet property: a worksheet named `metadata` stays renamable there.
     let result = if crate::format::ole_metadata::is_target(&target) && !is_sheet_property(&props) {
         file.set_metadata(&props, limits)
+    } else if let Some(commit) = file.try_set_name(&target, &props, limits)? {
+        Ok(commit)
     } else if let Some(commit) = file.try_set_feature(&target, &props, limits)? {
         Ok(commit)
-    } else if is_sheet_property(&props) {
-        set_sheet_with_limits(file, target, &props, limits)
     } else if let Some(commit) = super::layout::set_layout(file, &target, &props, limits)? {
         Ok(commit)
+    } else if is_sheet_property(&props)
+        || props.iter().any(|(key, _)| {
+            key.eq_ignore_ascii_case("visibility") || key.eq_ignore_ascii_case("hidden")
+        })
+    {
+        set_sheet_with_limits(file, target, &props, limits)
     } else {
         set_cells_with_limits(file, target, &props, limits)
     };
@@ -227,7 +238,7 @@ fn set_sheet_with_limits(
     if staged > limits.max_staged_bytes() {
         return Err(staged_limit(staged, limits.max_staged_bytes()));
     }
-    if positions.len() > 1 {
+    if positions.len() > 1 && matches!(assignment, SheetAssignment::Name(_)) {
         return Err(Error::new(
             Code::InvalidArgument,
             "an XLS worksheet rename requires exactly one sheet target",
@@ -235,14 +246,54 @@ fn set_sheet_with_limits(
         .with_format(FileFormat::Xls)
         .with_property_wire("name"));
     }
-    let Some(position) = positions.into_iter().next() else {
+    if positions.is_empty() {
         return no_op(file, limits);
-    };
+    }
     if limits.max_operations() < 1 {
         return Err(operation_limit(1, limits.max_operations()));
     }
-
-    let SheetAssignment::Name(name) = assignment;
+    let name = match assignment {
+        SheetAssignment::Name(name) => name,
+        SheetAssignment::Visibility(state) => {
+            file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
+            // The native selector and publisher also check workbook structure protection,
+            // signed sources and the last visible worksheet.
+            let package =
+                file.editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+            let mut edit = package
+                .edit_sheet_visibility()
+                .map_err(native_value_error)?;
+            edit.set_visibility_batch(positions.iter().map(|&index| {
+                (
+                    litchi_xls::sheet_visibility::Selector::Position(Position::new(index)),
+                    state,
+                )
+            }))
+            .map_err(native_value_error)?;
+            let native = edit.commit().map_err(native_value_error)?;
+            let (package, patch) = native.into_parts();
+            if patch.is_noop() {
+                return no_op(file, limits);
+            }
+            if file.signature() == super::Signature::Signed {
+                return Err(super::signature::refusal(FileFormat::Xls));
+            }
+            let snapshot_bytes = patch.before().len().saturating_add(patch.after().len());
+            if snapshot_bytes > limits.max_snapshot_bytes() {
+                return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
+            }
+            let after = file.with_package(package)?;
+            file.check_source_for_write()?;
+            return Ok(WriteCommit {
+                before: file.clone(),
+                after,
+                patch: StepPatch::Visibility(patch),
+                operations: 1,
+                snapshot_bytes,
+            });
+        },
+    };
+    let position = positions[0];
     super::structure::validate_sheet_name(file, Some(position), &name)?;
     if file
         .worksheet_names()?
@@ -359,7 +410,7 @@ fn admit_sheet_property(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<(SheetAssignment, usize)> {
-    let mut name = None;
+    let mut assignment = None;
     let mut staged_bytes = WRITE_ENTRY_OVERHEAD;
     for (key, value) in props.iter() {
         let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
@@ -370,8 +421,42 @@ fn admit_sheet_property(
         let entry = *entry;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                SheetSetter::Hidden | SheetSetter::Visibility => {
+                    if assignment.is_some() {
+                        return Err(duplicate_sheet_property());
+                    }
+                    use litchi_xls::SheetVisibility::{Hidden, VeryHidden, Visible};
+                    let state = match (setter, value) {
+                        (SheetSetter::Hidden, Some(Scalar::Bool(true))) => Hidden,
+                        (SheetSetter::Hidden, Some(Scalar::Bool(false))) => Visible,
+                        (SheetSetter::Visibility, Some(Scalar::Token(v) | Scalar::Text(v)))
+                            if v.eq_ignore_ascii_case("veryHidden") =>
+                        {
+                            VeryHidden
+                        },
+                        (SheetSetter::Visibility, Some(Scalar::Token(v) | Scalar::Text(v)))
+                            if v.eq_ignore_ascii_case("visible") =>
+                        {
+                            Visible
+                        },
+                        (SheetSetter::Visibility, Some(Scalar::Token(v) | Scalar::Text(v)))
+                            if v.eq_ignore_ascii_case("hidden") =>
+                        {
+                            Hidden
+                        },
+                        _ => {
+                            return Err(Error::new(
+                                Code::InvalidValue,
+                                "invalid worksheet tab visibility",
+                            )
+                            .with_property_wire(entry.spec.name));
+                        },
+                    };
+                    assignment = Some(SheetAssignment::Visibility(state));
+                    Ok(())
+                },
                 SheetSetter::Name => {
-                    if name.is_some() {
+                    if assignment.is_some() {
                         return Err(duplicate_sheet_property());
                     }
                     let Some(Scalar::Text(value)) = value else {
@@ -385,20 +470,20 @@ fn admit_sheet_property(
                     staged_bytes = staged_bytes
                         .checked_add(value.len())
                         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
-                    name = Some(value.to_owned());
+                    assignment = Some(SheetAssignment::Name(value.to_owned()));
                     Ok(())
                 },
             })
             .map_err(|error| error.with_format(FileFormat::Xls))?;
     }
-    let Some(name) = name else {
+    let Some(assignment) = assignment else {
         return Err(Error::new(
             Code::InvalidArgument,
-            "an XLS worksheet write requires the `name` property",
+            "an XLS worksheet write requires a name or tab visibility",
         )
         .with_format(FileFormat::Xls));
     };
-    Ok((SheetAssignment::Name(name), staged_bytes))
+    Ok((assignment, staged_bytes))
 }
 
 fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<CellPlan> {

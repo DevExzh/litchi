@@ -15,6 +15,10 @@
 //! formats are the classic `CondFmt` and the Office 2007 `CondFmt12`
 //! records, in record order. The write verbs live in `feature_write`.
 
+#[path = "summaries.rs"]
+mod summaries;
+pub(super) use summaries::{AXIS, CHART, MERGE, PIVOT, SERIES, TABLE};
+
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -36,7 +40,7 @@ use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{Color, ColorContext, Length, LengthSpec, ValueType};
 
 /// The feature kinds of a worksheet, in listing order.
-pub(super) const KINDS: [Kind; 10] = [
+pub(super) const KINDS: [Kind; 14] = [
     Kind::Comment,
     Kind::Hyperlink,
     Kind::Picture,
@@ -47,6 +51,10 @@ pub(super) const KINDS: [Kind; 10] = [
     Kind::RowBreak,
     Kind::ColBreak,
     Kind::Equation,
+    Kind::Chart,
+    Kind::Table,
+    Kind::PivotTable,
+    Kind::MergeCell,
 ];
 
 /// Whether `kind` is a worksheet feature this module lists.
@@ -66,6 +74,7 @@ pub(crate) struct Feature {
 /// The leaf value of a feature.
 #[derive(Clone)]
 pub(crate) enum Data {
+    Summary(Box<summaries::Summary>),
     Comment(Note),
     Hyperlink(Box<litchi_xls::hyperlinks::Hyperlink>),
     Drawing(Box<sf::Drawing>),
@@ -136,6 +145,7 @@ impl Feature {
     /// The text a query matches and the node view shows.
     pub(super) fn text(&self) -> Option<Cow<'_, str>> {
         Some(match &self.data {
+            Data::Summary(summary) => Cow::Borrowed(summary.text.as_deref()?),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
                 link.display_name()
@@ -158,6 +168,7 @@ impl Feature {
     /// The node view's one-line preview.
     pub(super) fn preview(&self) -> Option<Preview<'_>> {
         Some(Preview::Text(match &self.data {
+            Data::Summary(summary) => Cow::Borrowed(summary.text.as_deref()?),
             Data::Comment(note) => {
                 Cow::Owned(format!("{}: {}", note.reference.as_str(), note.text))
             },
@@ -171,6 +182,18 @@ impl Feature {
         }))
     }
 
+    pub(super) fn chart_children(&self) -> &[Feature] {
+        match &self.data {
+            Data::Summary(summary) => &summary.children,
+            _ => &[],
+        }
+    }
+    pub(super) fn parent_chart(&self) -> Option<u32> {
+        match &self.data {
+            Data::Summary(summary) => summary.parent,
+            _ => None,
+        }
+    }
     /// The property table of the feature's kind.
     pub(super) fn table(&self) -> &'static [PropSpec] {
         props(self.kind)
@@ -180,6 +203,7 @@ impl Feature {
     /// name of the feature's worksheet.
     pub(super) fn value(&self, index: usize, sheet: &str) -> Option<Value<'_>> {
         match &self.data {
+            Data::Summary(summary) => summary.values.get(index)?.clone(),
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => {
                     Some(owned(format!("/{sheet}/{}", note.reference.as_str())))
@@ -208,6 +232,12 @@ impl Feature {
 /// The path step name of a feature kind.
 pub(super) const fn step_name(kind: Kind) -> &'static str {
     match kind {
+        Kind::Chart => "chart",
+        Kind::Series => "series",
+        Kind::Axis => "axis",
+        Kind::Table => "table",
+        Kind::PivotTable => "pivottable",
+        Kind::MergeCell => "mergeCell",
         Kind::Comment => "comment",
         Kind::Hyperlink => "hyperlink",
         Kind::Picture => "picture",
@@ -224,6 +254,12 @@ pub(super) const fn step_name(kind: Kind) -> &'static str {
 /// The property table of a feature kind.
 pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
     match kind {
+        Kind::Chart => CHART,
+        Kind::Series => SERIES,
+        Kind::Axis => AXIS,
+        Kind::Table => TABLE,
+        Kind::PivotTable => PIVOT,
+        Kind::MergeCell => MERGE,
         Kind::Comment => COMMENT_PROPS,
         Kind::Hyperlink => HYPERLINK_PROPS,
         Kind::Picture => PICTURE_PROPS,
@@ -305,6 +341,12 @@ pub(super) fn list_handle(
     handle: &SheetHandle<'_>,
     kind: Kind,
 ) -> Result<Vec<Feature>> {
+    if matches!(
+        kind,
+        Kind::Chart | Kind::MergeCell | Kind::Table | Kind::PivotTable
+    ) {
+        return summaries::list(file, handle, kind);
+    }
     if !handle.is_grid() {
         return Ok(Vec::new());
     }
@@ -391,22 +433,40 @@ pub(super) fn lookup<'f>(
     kind: Kind,
     select: Select<'_>,
 ) -> Result<Lookup<Node<'f>, GapSpec>> {
-    let index = match select {
-        Select::Ordinal(position) => Some(position.get()),
-        Select::None => Some(0),
-        Select::Last => None,
+    lookup_items(file, sheet.position, list(file, sheet, kind)?, select)
+}
+pub(super) fn lookup_items<'f>(
+    file: &'f Xls,
+    sheet: usize,
+    items: Vec<Feature>,
+    select: Select<'_>,
+) -> Result<Lookup<Node<'f>, GapSpec>> {
+    let mut iter = items.into_iter();
+    let item = match select {
+        Select::Ordinal(position) => iter.nth(position.get()),
+        Select::None => iter.next(),
+        Select::Last => iter.next_back(),
+        Select::Name { name, case } => {
+            iter.find(|item| item.text().is_some_and(|text| case.matches(&text, name)))
+        },
+        Select::Identity(ids) => iter.find(|item| {
+            ids.iter().all(|(identity, expected)| {
+                item.table()
+                    .iter()
+                    .position(|prop| prop.name.eq_ignore_ascii_case(identity.key))
+                    .and_then(|index| item.value(index, ""))
+                    .is_some_and(|value| match value {
+                        Value::Text(text) => text.eq_ignore_ascii_case(expected),
+                        Value::Token(text) => text.eq_ignore_ascii_case(expected),
+                        _ => false,
+                    })
+            })
+        }),
         _ => return Ok(Lookup::NotApplicable),
     };
-    let mut features = list(file, sheet, kind)?;
-    let index = index.or_else(|| features.len().checked_sub(1));
-    Ok(match index.filter(|index| *index < features.len()) {
-        Some(index) => Lookup::Found(Node::new_feature(
-            file,
-            sheet.position,
-            features.swap_remove(index),
-        )),
-        None => Lookup::Missing,
-    })
+    Ok(item.map_or(Lookup::Missing, |item| {
+        Lookup::Found(Node::new_feature(file, sheet, item))
+    }))
 }
 
 impl<'f> Node<'f> {
@@ -1386,3 +1446,7 @@ fn equation_value(equation: &sf::Equation, key: EquationKey) -> Option<Value<'_>
         EquationKey::Omml => None,
     }
 }
+
+#[cfg(test)]
+#[path = "breadth_tests.rs"]
+mod breadth_tests;

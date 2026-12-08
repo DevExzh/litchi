@@ -275,11 +275,14 @@ pub(super) fn update_shared_strings(
         ));
     }
 
-    let mut inserted: Vec<_> = resources.iter().filter(|change| {
-        resource_text(change).is_some() && resource_insert(change)
-    }).collect();
+    let mut inserted: Vec<_> = resources
+        .iter()
+        .filter(|change| resource_text(change).is_some() && resource_insert(change))
+        .collect();
     inserted.sort_by_cached_key(|change| super::resource_target(change));
-    let retained = shared_strings.len().checked_sub(inserted.len())
+    let retained = shared_strings
+        .len()
+        .checked_sub(inserted.len())
         .ok_or(Error::Internal("effective SST is missing staged strings"))?;
     if source.inner.shared_strings.get(..retained) != Some(&shared_strings[..retained]) {
         return Err(Error::PatchConflict {
@@ -305,48 +308,76 @@ pub(super) fn update_shared_strings(
         if index >= retained {
             used[index - retained] = true;
         }
-        total = total.checked_add(1).ok_or_else(|| Error::InvalidData("SST reference count overflow".into()))?;
+        total = total
+            .checked_add(1)
+            .ok_or_else(|| Error::InvalidData("SST reference count overflow".into()))?;
     }
-    let mut frames = Records::new(&workbook[sst_start..family_end], litchi_biff::Limits::default())?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    let scan = crate::records::scan_shared_string_records(&frames, &mut crate::ToleranceReport::default())
-        .map_err(|error| match error {
-            crate::records::SharedStringScanError::Biff(error) => error,
-            crate::records::SharedStringScanError::Invalid(message) => Error::InvalidData(message),
-            crate::records::SharedStringScanError::Allocation { resource, .. } => Error::Allocation(resource),
-        })?;
+    let mut frames = Records::new(
+        &workbook[sst_start..family_end],
+        litchi_biff::Limits::default(),
+    )?
+    .collect::<std::result::Result<Vec<_>, _>>()?;
+    let scan =
+        crate::records::scan_shared_string_records(&frames, &mut crate::ToleranceReport::default())
+            .map_err(|error| match error {
+                crate::records::SharedStringScanError::Biff(error) => error,
+                crate::records::SharedStringScanError::Invalid(message) => {
+                    Error::InvalidData(message)
+                },
+                crate::records::SharedStringScanError::Allocation { resource, .. } => {
+                    Error::Allocation(resource)
+                },
+            })?;
     if scan.entries.len() != source.inner.shared_strings.len() {
-        return Err(Error::InvalidData("SST resource count changed before publication".into()));
+        return Err(Error::InvalidData(
+            "SST resource count changed before publication".into(),
+        ));
     }
 
-    let mut encoded = EncodedSst { records: Vec::new(), locations: Vec::new() };
+    let mut encoded = EncodedSst {
+        records: Vec::new(),
+        locations: Vec::new(),
+    };
     let mut length = 0usize;
     if frames.is_empty() {
-        encoded.records.push(vec![0xfc, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        encoded
+            .records
+            .push(vec![0xfc, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         length = 12;
     } else {
         // Drop padding after the last retained entry only when appending or
         // deleting a suffix. Existing Continue breaks (including encoding
         // switches inside character data) stay exactly where the producer put them.
         let end = if retained < scan.entries.len() || used.iter().any(|&used| used) {
-            scan.entries.get(..retained).and_then(|entries| entries.last()).map_or(8, |entry| entry.end)
+            scan.entries
+                .get(..retained)
+                .and_then(|entries| entries.last())
+                .map_or(8, |entry| entry.end)
         } else {
             frames.iter().map(|frame| frame.payload().len()).sum()
         };
         for (frame, segment) in frames.drain(..).zip(&scan.segments) {
-            if segment.logical_offset >= end { break; }
+            if segment.logical_offset >= end {
+                break;
+            }
             let size = segment.len.min(end - segment.logical_offset);
-            let mut bytes = workbook[sst_start + frame.offset()..sst_start + frame.offset() + 4 + size].to_vec();
+            let mut bytes = workbook
+                [sst_start + frame.offset()..sst_start + frame.offset() + 4 + size]
+                .to_vec();
             bytes[2..4].copy_from_slice(&(size as u16).to_le_bytes());
             length += bytes.len();
             encoded.records.push(bytes);
         }
         if ext_sst.is_some() {
             for entry in &scan.entries[..retained] {
-                let i = scan.segments.partition_point(|seg| seg.logical_offset + seg.len <= entry.start);
+                let i = scan
+                    .segments
+                    .partition_point(|seg| seg.logical_offset + seg.len <= entry.start);
                 let segment = &scan.segments[i];
                 let within = entry.start - segment.logical_offset;
-                encoded.locations.push((segment.source_offset as usize + within, (within + 4) as u16));
+                encoded
+                    .locations
+                    .push((segment.source_offset as usize + within, (within + 4) as u16));
             }
         }
     }
@@ -354,10 +385,16 @@ pub(super) fn update_shared_strings(
     let mut remap = Vec::new();
     for (change, used) in inserted.into_iter().zip(&used) {
         remap.push(retained + appended);
-        if !used { continue; }
+        if !used {
+            continue;
+        }
         let (text, runs) = match change {
             super::ResourceChange::SharedString { text, .. } => (text, &[][..]),
-            super::ResourceChange::RichSharedString { text, formatting_runs, .. } => (text, formatting_runs.as_slice()),
+            super::ResourceChange::RichSharedString {
+                text,
+                formatting_runs,
+                ..
+            } => (text, formatting_runs.as_slice()),
             _ => return Err(Error::Internal("expected a staged shared string")),
         };
         encoded.locations.push((length + 4, 4));
@@ -372,7 +409,11 @@ pub(super) fn update_shared_strings(
             let offset = record.start + 10;
             let index = binary::read_u32_le_at(workbook, offset)? as usize;
             if index >= retained {
-                super::write_field(workbook, offset, &(remap[index - retained] as u32).to_le_bytes())?;
+                super::write_field(
+                    workbook,
+                    offset,
+                    &(remap[index - retained] as u32).to_le_bytes(),
+                )?;
             }
         }
     }
@@ -385,7 +426,11 @@ pub(super) fn update_shared_strings(
         replacement.extend_from_slice(record);
     }
     if ext_sst.is_some() {
-        replacement.extend_from_slice(&encoded.ext_sst_index(sst_start, unique as u32)?.to_record_bytes()?);
+        replacement.extend_from_slice(
+            &encoded
+                .ext_sst_index(sst_start, unique as u32)?
+                .to_record_bytes()?,
+        );
     }
     let old_end = ext_sst.as_ref().map_or(family_end, |record| record.end);
     replace_range_and_adjust_bounds(workbook, sst_start, old_end, &replacement)
@@ -3840,11 +3885,13 @@ fn apply_cell_change(
                     stored_extents: None,
                 });
             }
-            let row = rows.get_mut(&reference.row())
+            let row = rows
+                .get_mut(&reference.row())
                 .ok_or(Error::Internal("inserted ROW disappeared"))?;
             let position = cell_insertion_position(&row.cell_records, reference)?;
             if let Some(bytes) = records {
-                row.cell_records.splice(position..position, split_group(bytes)?);
+                row.cell_records
+                    .splice(position..position, split_group(bytes)?);
             } else {
                 let record = encode_cell(reference, after, source, resources, shared_strings)?;
                 row.cell_records.insert(position, record);
@@ -3916,21 +3963,29 @@ fn apply_cell_change(
 }
 
 fn split_group(bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
-    Records::new(bytes, litchi_biff::Limits::default())?.map(|record| {
-        let record = record?;
-        Ok(bytes[record.offset()..record.offset() + 4 + record.payload().len()].to_vec())
-    }).collect()
+    Records::new(bytes, litchi_biff::Limits::default())?
+        .map(|record| {
+            let record = record?;
+            Ok(bytes[record.offset()..record.offset() + 4 + record.payload().len()].to_vec())
+        })
+        .collect()
 }
 
 fn cell_group_end(records: &[Vec<u8>], index: usize) -> Result<usize> {
     let kind = record_kind(&records[index])?;
     let mut end = index + 1;
-    if kind == FORMULA && records.get(end).is_some_and(|record| record_kind(record).is_ok_and(|kind| kind == STRING)) {
+    if kind == FORMULA
+        && records
+            .get(end)
+            .is_some_and(|record| record_kind(record).is_ok_and(|kind| kind == STRING))
+    {
         end += 1;
     }
     if matches!(kind, LABEL | RSTRING) || end > index + 1 {
         while let Some(next) = records.get(end) {
-            if record_kind(next)? != CONTINUE { break; }
+            if record_kind(next)? != CONTINUE {
+                break;
+            }
             end += 1;
         }
     }
@@ -3997,7 +4052,9 @@ fn apply_formula_cell_resource(
             style.get(),
             tokens,
         )?;
-        let row = rows.get_mut(&reference.row()).ok_or(Error::Internal("authored Formula ROW disappeared"))?;
+        let row = rows
+            .get_mut(&reference.row())
+            .ok_or(Error::Internal("authored Formula ROW disappeared"))?;
         let position = cell_insertion_position(&row.cell_records, reference)?;
         row.cell_records.insert(position, record);
         return Ok(());
@@ -5063,7 +5120,8 @@ fn verify_record_state(
     }
     // Snapshot parsing already validated the semantic value. Reconfirm text
     // resources because the structural path can change Workbook offsets.
-    if expected.0 == Storage::LabelSst && let Value::Text(text) = &expected.1
+    if expected.0 == Storage::LabelSst
+        && let Value::Text(text) = &expected.1
         && !source
             .inner
             .shared_strings

@@ -113,6 +113,10 @@ pub(crate) fn add_sheet(
         let entry = *entry;
         entry
             .prepare(Operation::Add, value, |setter, value| match setter {
+                SheetSetter::Hidden | SheetSetter::Visibility => Err(refusal(
+                    Code::UnsupportedCapability,
+                    "set tab visibility after adding a sheet",
+                )),
                 SheetSetter::Name => {
                     if name.is_some() {
                         return Err(refusal(
@@ -378,6 +382,20 @@ impl Xls {
         limits: &SemanticLimits,
     ) -> Result<(WriteCommit, Path<'static>)> {
         self.finish(|| {
+            if node.kind_name().eq_ignore_ascii_case("namedrange")
+                || node.kind_name().eq_ignore_ascii_case("definedname")
+            {
+                self.admit_edit_for_write()?;
+                if crate::path::resolve::get(&Nav::new(self), &parent)?.element() != Kind::Workbook
+                    || node.placement().is_some()
+                {
+                    return Err(refusal(
+                        Code::InvalidArgument,
+                        "XLS defined names append under the workbook root",
+                    ));
+                }
+                return self.add_name(&node, limits);
+            }
             if let Some((kind, implied)) =
                 super::feature_write::feature_kind(node.kind_name(), node.props())
             {

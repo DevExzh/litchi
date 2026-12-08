@@ -2917,13 +2917,13 @@ impl CellRecord {
     /// Returns an error if validation, decoding, encoding, or the requested operation fails.
     pub fn parse(record_type: u16, data: &[u8], encoding: &Encoding) -> Result<Self> {
         match record_type {
-            0x0201 => Self::parse_blank(data),           // Blank
-            0x0203 => Self::parse_number(data),          // Number
+            0x0201 => Self::parse_blank(data),                    // Blank
+            0x0203 => Self::parse_number(data),                   // Number
             0x0204 | 0x00d6 => Self::parse_label(data, encoding), // Label
-            0x0205 => Self::parse_bool_err(data),        // BoolErr
-            0x027E => Self::parse_rk(data),              // RK
-            0x00FD => Self::parse_label_sst(data),       // LabelSst
-            0x0006 => Self::parse_formula(data),         // Formula
+            0x0205 => Self::parse_bool_err(data),                 // BoolErr
+            0x027E => Self::parse_rk(data),                       // RK
+            0x00FD => Self::parse_label_sst(data),                // LabelSst
+            0x0006 => Self::parse_formula(data),                  // Formula
             _ => Err(Error::InvalidRecord {
                 record_type,
                 message: "Unknown cell record type".to_string(),
@@ -2952,13 +2952,13 @@ impl CellRecord {
         encoding: &Encoding,
     ) -> Result<MeasuredCell> {
         match record_type {
-            0x0201 => Self::measure_fixed(data, 6),        // Blank
-            0x0203 => Self::measure_fixed(data, 14),       // Number
+            0x0201 => Self::measure_fixed(data, 6),  // Blank
+            0x0203 => Self::measure_fixed(data, 14), // Number
             0x0204 | 0x00d6 => Self::measure_label(data, encoding), // Label
-            0x0205 => Self::measure_fixed(data, 8),        // BoolErr
-            0x027E => Self::measure_fixed(data, 10),       // RK
-            0x00FD => Self::measure_fixed(data, 10),       // LabelSst
-            0x0006 => Self::measure_formula(data),         // Formula
+            0x0205 => Self::measure_fixed(data, 8),  // BoolErr
+            0x027E => Self::measure_fixed(data, 10), // RK
+            0x00FD => Self::measure_fixed(data, 10), // LabelSst
+            0x0006 => Self::measure_formula(data),   // Formula
             _ => Err(Error::InvalidRecord {
                 record_type,
                 message: "Unknown cell record type".to_string(),

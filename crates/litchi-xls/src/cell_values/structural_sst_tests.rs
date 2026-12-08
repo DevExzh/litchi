@@ -298,8 +298,16 @@ fn replacing_the_last_rich_reference_preserves_every_source_entry_byte() {
     let after = sst_records(commit.package().workbook_stream());
     assert_eq!(before[0].payload()[8..], after[0].payload()[8..]);
     assert_eq!(label_indexes(commit.package().workbook_stream()), [2, 1]);
-    let restored = commit.patch().semantic().inverse().apply(commit.package()).unwrap();
-    assert_eq!(restored.package().workbook_stream(), source.workbook_stream());
+    let restored = commit
+        .patch()
+        .semantic()
+        .inverse()
+        .apply(commit.package())
+        .unwrap();
+    assert_eq!(
+        restored.package().workbook_stream(),
+        source.workbook_stream()
+    );
 }
 
 #[test]

@@ -15,8 +15,16 @@ use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::ValueType;
 pub(crate) use workbook::{
     CELL_PROPS as SHARED_CELL_PROPS, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey, RowKey,
-    SHEET_PROPS, SheetKey, WORKBOOK_PROPS as SHARED_WORKBOOK_PROPS, WorkbookKey,
+    SheetKey, WORKBOOK_PROPS as SHARED_WORKBOOK_PROPS, WorkbookKey,
 };
+
+pub(crate) const SHEET_PROPS: &[PropSpec] = &[
+    workbook::SHEET_PROPS[0],
+    workbook::SHEET_PROPS[1],
+    workbook::SHEET_PROPS[2],
+    PropSpec::new("freeze", ValueType::Text),
+    PropSpec::new("protect", ValueType::Bool),
+];
 
 /// The cell properties projected by the native BIFF reader: the type, the
 /// rendered formula text (without its leading `=`) and its cached result, the
@@ -218,15 +226,31 @@ pub(crate) const CELL_WRITE_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SheetSetter {
     Name,
+    Hidden,
+    Visibility,
 }
 
-pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 1, 0> = Table::new(
-    [Entry {
-        spec: PropSpec::new("name", ValueType::Text),
-        access: Access::SetAndAdd(SheetSetter::Name),
-        constraint: Constraint::None,
-        clear: false,
-    }],
+pub(crate) const SHEET_WRITE_TABLE: Table<SheetSetter, 3, 0> = Table::new(
+    [
+        Entry {
+            spec: PropSpec::new("name", ValueType::Text),
+            access: Access::SetAndAdd(SheetSetter::Name),
+            constraint: Constraint::None,
+            clear: false,
+        },
+        Entry {
+            spec: workbook::SHEET_PROPS[1],
+            access: Access::Set(SheetSetter::Hidden),
+            constraint: Constraint::None,
+            clear: false,
+        },
+        Entry {
+            spec: workbook::SHEET_PROPS[2],
+            access: Access::Set(SheetSetter::Visibility),
+            constraint: Constraint::None,
+            clear: false,
+        },
+    ],
     [],
 );
 
@@ -403,6 +427,38 @@ const fn merged<const N: usize>(read: &[PropSpec], write: &[PropSpec]) -> [PropS
     props
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum NameSetter {
+    Name,
+    Ref,
+    Scope,
+}
+
+pub(super) const NAME_TABLE: Table<NameSetter, 3, 0> = Table::new(
+    [
+        Entry {
+            spec: NAMED_RANGE_PROPS[0],
+            access: Access::SetAndAdd(NameSetter::Name),
+            constraint: Constraint::None,
+            clear: false,
+        },
+        Entry {
+            spec: NAMED_RANGE_PROPS[1],
+            access: Access::SetAndAdd(NameSetter::Ref),
+            constraint: Constraint::None,
+            clear: false,
+        },
+        Entry {
+            spec: NAMED_RANGE_PROPS[2],
+            access: Access::Add(NameSetter::Scope),
+            constraint: Constraint::None,
+            clear: false,
+        },
+    ],
+    [],
+);
+static NAME_CAPABILITIES: [PropSpec; 5] = merged(NAMED_RANGE_PROPS, &NAME_TABLE.readable());
+
 static ROW_CAPABILITY_PROPS: [PropSpec; 5] = merged(ROW_PROPS, ROW_WRITE_PROPS);
 static COLUMN_CAPABILITY_PROPS: [PropSpec; 5] = merged(COLUMN_PROPS, COLUMN_WRITE_PROPS);
 
@@ -410,6 +466,7 @@ static COLUMN_CAPABILITY_PROPS: [PropSpec; 5] = merged(COLUMN_PROPS, COLUMN_WRIT
 /// from the read table.
 pub(crate) fn capability_props(element: &str) -> Option<&'static [PropSpec]> {
     match element {
+        "namedrange" => Some(&NAME_CAPABILITIES),
         "cell" => Some(CELL_CAPABILITY_PROPS),
         "sheet" => Some(SHEET_CAPABILITY_PROPS),
         "row" => Some(&ROW_CAPABILITY_PROPS),
@@ -466,31 +523,6 @@ static ARRAY_REF_GAP: GapSpec = property_gap(
     "array-formula ranges are not projected by the Package read bridge",
 );
 
-static TABLE_GAP: GapSpec = gap(
-    "table",
-    "not supported yet",
-    "the legacy XLS Package read bridge does not project ListObject records into unified nodes yet",
-);
-static CHART_GAP: GapSpec = gap(
-    "chart",
-    "not supported yet",
-    "legacy XLS chart metadata is not projected into unified nodes yet",
-);
-static SERIES_GAP: GapSpec = gap(
-    "series",
-    "not supported yet",
-    "legacy XLS chart series are not projected into unified nodes yet",
-);
-static AXIS_GAP: GapSpec = gap(
-    "axis",
-    "not supported yet",
-    "legacy XLS chart axes are not projected into unified nodes yet",
-);
-static PIVOT_GAP: GapSpec = gap(
-    "pivottable",
-    "not supported yet",
-    "legacy XLS pivot tables are not projected into unified nodes yet",
-);
 static SLICER_GAP: GapSpec = gap(
     "slicer",
     "not supported yet",
@@ -500,11 +532,6 @@ static SPARKLINE_GAP: GapSpec = gap(
     "sparkline",
     "not supported yet",
     "legacy XLS sparkline groups are not projected into unified nodes yet",
-);
-static MERGE_GAP: GapSpec = gap(
-    "mergeCell",
-    "not supported yet",
-    "legacy XLS merged ranges are not projected into unified nodes yet",
 );
 static OLE_GAP: GapSpec = gap(
     "ole",
@@ -555,13 +582,16 @@ static ELEMENTS: [ElementSpec<Kind>; 27] = [
     with_props(&workbook::SPEC.elements[3], &[]),
     with_props(&workbook::SPEC.elements[4], ROW_PROPS),
     with_props(&workbook::SPEC.elements[5], COLUMN_PROPS),
-    with_gap(&workbook::SPEC.elements[6], &TABLE_GAP),
+    with_props(&workbook::SPEC.elements[6], super::features::TABLE),
     with_props(&workbook::SPEC.elements[7], NAMED_RANGE_PROPS),
     with_props(&workbook::SPEC.elements[8], super::features::COMMENT_PROPS),
-    with_gap(&workbook::SPEC.elements[9], &CHART_GAP),
-    with_gap(&workbook::SPEC.elements[10], &SERIES_GAP),
-    with_gap(&workbook::SPEC.elements[11], &AXIS_GAP),
-    with_gap(&workbook::SPEC.elements[12], &PIVOT_GAP),
+    with_props(&workbook::SPEC.elements[9], super::features::CHART),
+    with_props(&workbook::SPEC.elements[10], super::features::SERIES),
+    ElementSpec {
+        identities: &["role"],
+        ..with_props(&workbook::SPEC.elements[11], super::features::AXIS)
+    },
+    with_props(&workbook::SPEC.elements[12], super::features::PIVOT),
     with_gap(&workbook::SPEC.elements[13], &SLICER_GAP),
     with_gap(&workbook::SPEC.elements[14], &SPARKLINE_GAP),
     with_props(
@@ -577,7 +607,7 @@ static ELEMENTS: [ElementSpec<Kind>; 27] = [
         &workbook::SPEC.elements[18],
         super::features::HYPERLINK_PROPS,
     ),
-    with_gap(&workbook::SPEC.elements[19], &MERGE_GAP),
+    with_props(&workbook::SPEC.elements[19], super::features::MERGE),
     with_props(&workbook::SPEC.elements[20], super::features::PICTURE_PROPS),
     with_props(&workbook::SPEC.elements[21], super::features::SHAPE_PROPS),
     with_gap(&workbook::SPEC.elements[22], &OLE_GAP),
@@ -648,6 +678,7 @@ check_format_spec!(SPEC);
 /// Elements whose properties the unified XLS writer sets (the worksheet
 /// features included).
 pub(crate) const SETTABLE: &[&str] = &[
+    "namedrange",
     "cell",
     "sheet",
     "row",
@@ -667,6 +698,7 @@ pub(crate) const SETTABLE: &[&str] = &[
 /// Elements the unified XLS writer adds: worksheet tabs, and empty rows and
 /// columns inserted under a sheet.
 pub(crate) const ADDABLE: &[&str] = &[
+    "namedrange",
     "sheet",
     "row",
     "col",
@@ -723,7 +755,7 @@ const fn operation_gap(
 /// verbs are listed by [`SETTABLE`], [`ADDABLE`] and [`REMOVABLE`]; these rows
 /// keep the remaining families visible so a format-level report never implies
 /// more than the adapter implements.
-pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
+pub(crate) static WRITE_GAPS: [GapSpec; 9] = [
     operation_gap(
         "get",
         "metadata",
@@ -736,7 +768,7 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
         "cell",
         "native-dependency-closure",
         "XLS dependency-complete cell removal",
-        "formula cells and unrepresented range or drawing dependencies remain refused; removing the last rich or opaque string identity requires a semantic inverse that retains its metadata",
+        "formula cells and unrepresented range or drawing dependencies remain refused",
     ),
     operation_gap(
         "set",
@@ -750,21 +782,14 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
         "cell",
         "existing-formula-cells",
         "XLS dependency-aware formula replacement",
-        "an existing Formula record (possibly a shared, array or table owner, or a string-cache group) is not replaced by a value, clear or new formula; authored formulas use the BIFF8 tokenizer, which refuses 3-D, external and name references, and carry an empty cached result with always-recalculate set",
+        "shared, array and data-table formula members require a group edit; new formulas use the BIFF8 cell formula tokenizer",
     ),
     operation_gap(
         "set",
         "cell",
         "native-dependency-closure",
         "XLS dependency-complete scalar replacement",
-        "admitted scalar storage-family replacements preserve the XF and use native row-block and SST rewrites; packed MulBlank cells, unsupported formula ownership, non-adjacent ExtSST records and removal of the last rich or opaque string identity remain typed refusals until their dependency closures and semantic inverses are represented",
-    ),
-    operation_gap(
-        "set",
-        "sheet",
-        "tab-state",
-        "XLS worksheet visibility setters",
-        "the XLS writer renames worksheets but does not change hidden or very-hidden tab state; added tabs are visible",
+        "scalar replacements require an unambiguous cell and a supported row-block layout",
     ),
     operation_gap(
         "remove",
@@ -786,13 +811,6 @@ pub(crate) static WRITE_GAPS: [GapSpec; 11] = [
         "outline-and-defaults",
         "XLS outline and default-layout setters",
         "row height and hidden and column width and hidden are written; outline level, collapsed state, clearing a custom size and worksheet default sizes are read-only",
-    ),
-    operation_gap(
-        "set",
-        "namedrange",
-        "native-editor",
-        "XLS defined-name editor",
-        "defined names are read from the workbook's Lbl records; adding, changing and removing them needs a native Lbl/ExternSheet editor the leaf does not have",
     ),
     operation_gap(
         "add",

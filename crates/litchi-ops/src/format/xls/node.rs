@@ -353,13 +353,23 @@ impl<'f> Node<'f> {
                     },
                 )
             },
-            Item::Sheet(sheet) => (
-                SHEET_PROPS,
-                Props::Sheet {
-                    name: sheet.handle.name().to_owned(),
-                    visibility: sheet.handle.visibility(),
-                },
-            ),
+            Item::Sheet(sheet) => {
+                let worksheet = sheet
+                    .handle
+                    .is_grid()
+                    .then(|| sheet.handle.eager_worksheet())
+                    .transpose()?;
+                (
+                    SHEET_PROPS,
+                    Props::Sheet {
+                        name: sheet.handle.name().to_owned(),
+                        visibility: sheet.handle.visibility(),
+                        frozen: worksheet.and_then(|worksheet| worksheet.frozen_panes()),
+                        protected: worksheet
+                            .is_some_and(|worksheet| worksheet.protection().is_protected()),
+                    },
+                )
+            },
             Item::Cell(_) => {
                 let state = self.cell_state()?;
                 let styles = match state {
@@ -426,6 +436,8 @@ pub(crate) enum Props<'a> {
     Sheet {
         name: String,
         visibility: litchi_xls::SheetVisibility,
+        frozen: Option<(u16, u16)>,
+        protected: bool,
     },
     Cell(CellProps<'a>),
     Row(Option<RowLayout>),
@@ -476,7 +488,17 @@ impl<'a> Props<'a> {
                 metadata,
                 date_1904,
             } => workbook_value(metadata, *date_1904, WorkbookKey::at(index)?),
-            Self::Sheet { name, visibility } => match super::spec::SheetKey::at(index)? {
+            Self::Sheet { frozen, .. } if SHEET_PROPS.get(index)?.name == "freeze" => {
+                frozen.map(|(x, y)| {
+                    Value::Text(Cow::Owned(Label::cell(x.into(), y.into()).as_str().into()))
+                })
+            },
+            Self::Sheet { protected, .. } if SHEET_PROPS.get(index)?.name == "protect" => {
+                protected.then_some(Value::Bool(true))
+            },
+            Self::Sheet {
+                name, visibility, ..
+            } => match super::spec::SheetKey::at(index)? {
                 super::spec::SheetKey::Name => Some(Value::Text(Cow::Owned(name.clone()))),
                 super::spec::SheetKey::Hidden => matches!(
                     visibility,
@@ -667,6 +689,17 @@ impl<'f> Project<'f> for Node<'f> {
         match (&self.item, self.last_step()) {
             (_, None) => NodePath::ROOT,
             (Item::Sheet(_) | Item::NamedRange(_), Some(step)) => NodePath::short(step, None),
+            (Item::Feature(feature), Some(step)) if feature.parent_chart().is_some() => {
+                NodePath::inline(&[
+                    PathStep::at("sheet", Position::new(self.sheet)),
+                    PathStep::at(
+                        "chart",
+                        Position::new(feature.parent_chart().unwrap_or_default() as usize),
+                    ),
+                    step,
+                ])
+                .unwrap_or(NodePath::ROOT)
+            },
             (_, Some(step)) => {
                 NodePath::short(PathStep::at("sheet", Position::new(self.sheet)), Some(step))
             },
@@ -711,7 +744,8 @@ impl<'f> Project<'f> for Node<'f> {
         self.file.finish(|| {
             let count = match &self.item {
                 Item::Workbook => super::nav::tab_count(self.file)?,
-                Item::NamedRange(_) | Item::Feature(_) => 0,
+                Item::Feature(feature) => feature.chart_children().len(),
+                Item::NamedRange(_) => 0,
                 Item::Cell(_) | Item::Range(_) | Item::Column(_) => {
                     if matches!(self.item, Item::Range(_)) {
                         Children::count(self, options)?
