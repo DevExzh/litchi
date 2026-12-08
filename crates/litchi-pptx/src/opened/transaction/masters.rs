@@ -178,7 +178,7 @@ impl Edit {
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
         let selected = scene.shape(key)?;
-        if super::super::xml::matches_shape_text(selected, text)? {
+        if super::super::xml::shape_text_unchanged(selected, text)? {
             return Ok(false);
         }
         if selected.common().text().is_none() {
@@ -201,7 +201,9 @@ impl Edit {
             super::super::xml::TextRefusals::SHAPE,
         )?;
         let staged = crate::shape::Scene::read(&xml, shape_limits)?;
-        if !super::super::xml::matches_shape_text(staged.shape(key)?, text)? || staged.len() != scene.len() {
+        if !super::super::xml::matches_shape_text(staged.shape(key)?, text)?
+            || staged.len() != scene.len()
+        {
             return Err(invalid("the shape text did not round-trip semantically"));
         }
         self.working.get_part_mut(part)?.set_blob(xml);

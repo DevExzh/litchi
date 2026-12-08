@@ -787,7 +787,7 @@ impl Edit {
         let shape_limits = self.semantic_limits().shape();
         let scene = crate::shape::Scene::read(owner.blob(), shape_limits)?;
         let selected_shape = scene.shape(key)?;
-        if super::xml::matches_shape_text(selected_shape, text)? {
+        if super::xml::shape_text_unchanged(selected_shape, text)? {
             return Ok(false);
         }
         if selected_shape.common().text().is_none() {

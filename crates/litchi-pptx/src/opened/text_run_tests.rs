@@ -319,7 +319,6 @@ fn shape_text_distributes_lines_and_inherits_the_last_paragraph_style() -> Resul
     Ok(())
 }
 
-
 #[test]
 fn leading_empty_paragraphs_and_inline_soft_breaks_keep_their_positions() -> Result<()> {
     let package = text_box_package(&["old"])?;
@@ -331,6 +330,9 @@ fn leading_empty_paragraphs_and_inline_soft_breaks_keep_their_positions() -> Res
     let body = slide.shapes()?.at(0)?.text_body()?.expect("text body");
     assert_eq!(body.text(), "\n\nfirst\nsecond\n");
     assert_eq!(body.paragraphs.len(), 4);
-    assert!(matches!(body.paragraphs[2].runs[1].kind, litchi_drawingml::text::body::RunKind::Break));
+    assert!(matches!(
+        body.paragraphs[2].runs[1].kind,
+        litchi_drawingml::text::body::RunKind::Break
+    ));
     Ok(())
 }

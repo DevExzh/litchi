@@ -496,11 +496,11 @@ impl Pptx {
             // opened owner's reversible part patch.
             if let Some(new_text) = text {
                 let old = tree.handle.view().text().unwrap_or_default();
-                requires_opened_text |= old != new_text
-                    && (tree.handle.scene().is_rewritten()
-                        || old.is_empty()
-                        || old.contains(['\n', '\u{b}'])
-                        || new_text.contains(['\n', '\u{b}']));
+                requires_opened_text |= tree.handle.scene().is_rewritten()
+                    || (old != new_text
+                        && (old.is_empty()
+                            || old.contains(['\n', '\u{b}', '\t'])
+                            || new_text.contains(['\n', '\u{b}'])));
             }
             targets.push(Target {
                 slide: target.0,

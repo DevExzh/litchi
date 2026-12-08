@@ -6,6 +6,9 @@
 //! resolver and the node view one stable object without retaining a whole
 //! presentation scene for an unrelated sibling.
 
+#[path = "visual.rs"]
+mod visual;
+
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
 use std::fmt;
@@ -530,18 +533,22 @@ enum PropKind<'a> {
     /// Notes, whose only property is their text.
     Text(Cow<'a, str>),
     /// A paragraph, whose text is its node text, not a property.
-    Paragraph,
+    Paragraph(visual::ParagraphStyle),
     Slide {
         number: usize,
         slide_id: u32,
         persist_id: u32,
         hidden: Option<bool>,
+        background: Option<String>,
+        transition: Option<String>,
     },
     Shape {
         kind: Kind,
         shape: &'a ShapeEnum<'static>,
         /// The map from the shape's anchor coordinates to the slide's.
         space: GroupSpace,
+        style: visual::ShapeStyle,
+        paragraph: visual::ParagraphStyle,
     },
     /// An element's values, in its table's order.
     Element(Values<'a>),
@@ -564,15 +571,50 @@ impl<'a> Props<'a> {
                     slide_id: selected.slide_id(),
                     persist_id: selected.persist_id(),
                     hidden: selected.timing().map(|timing| timing.hidden),
+                    background: visual::background(&selected)?,
+                    transition: selected
+                        .transition()?
+                        .filter(|t| t.has_effect())
+                        .map(|t| visual::transition(t.transition_type).to_owned()),
                 }
             },
-            Item::Shape(shape) => PropKind::Shape {
-                kind: node.property_kind(),
-                shape: resolve_shape(&shape.source, &shape.path).ok_or_else(vanished)?,
-                space: enclosing_space(&shape.source, &shape.path),
+            Item::Shape(item) => {
+                let shape = resolve_shape(&item.source, &item.path).ok_or_else(vanished)?;
+                let slide = node
+                    .file
+                    .reader()?
+                    .slide_at(item.slide)?
+                    .ok_or_else(|| missing_slide(item.slide))?;
+                let kind = node.property_kind();
+                PropKind::Shape {
+                    kind,
+                    shape,
+                    space: enclosing_space(&item.source, &item.path),
+                    style: if matches!(kind, Kind::Picture | Kind::Shape) {
+                        visual::ShapeStyle::read(&slide, shape.id())?
+                    } else {
+                        Default::default()
+                    },
+                    paragraph: if matches!(kind, Kind::Shape | Kind::Placeholder) {
+                        visual::ParagraphStyle::read(&slide, shape, 0)?
+                    } else {
+                        Default::default()
+                    },
+                }
             },
             Item::Notes(_) => PropKind::Text(node.text_member()?.ok_or_else(vanished)?),
-            Item::Paragraph(_) => PropKind::Paragraph,
+            Item::Paragraph(item) => {
+                let slide = node
+                    .file
+                    .reader()?
+                    .slide_at(item.shape.slide)?
+                    .ok_or_else(|| missing_slide(item.shape.slide))?;
+                PropKind::Paragraph(visual::ParagraphStyle::read(
+                    &slide,
+                    node.shape().ok_or_else(vanished)?,
+                    item.index,
+                )?)
+            },
             Item::Element(element) => PropKind::Element(element.values(node)?),
         };
         Ok(Self { kind })
@@ -594,16 +636,38 @@ impl<'a> Props<'a> {
                 slide_id,
                 persist_id,
                 hidden,
+                background,
+                transition,
             } => match Kind::Slide.spec().props.get(index)?.name {
+                "background" => background
+                    .as_deref()
+                    .map(|s| Value::Text(Cow::Owned(s.to_owned()))),
+                "transition" => transition
+                    .as_deref()
+                    .map(|s| Value::Text(Cow::Owned(s.to_owned()))),
                 "slideNumber" => Some(Value::Int(i64::try_from(*number).unwrap_or(i64::MAX))),
                 "slideId" => Some(Value::Int(i64::from(*slide_id))),
                 "persistId" => Some(Value::Int(i64::from(*persist_id))),
                 "hidden" => hidden.as_ref().map(|value| Value::Bool(*value)),
                 _ => None,
             },
-            PropKind::Shape { kind, shape, space } => shape_value(*kind, shape, *space, index),
+            PropKind::Shape {
+                kind,
+                shape,
+                space,
+                style,
+                paragraph,
+            } => {
+                let key = kind.spec().props.get(index)?.name;
+                style
+                    .value(key)
+                    .or_else(|| paragraph.value(key))
+                    .or_else(|| shape_value(*kind, shape, *space, index))
+            },
             PropKind::Text(text) => (index == 0).then(|| Value::Text(text.clone())),
-            PropKind::Paragraph => None,
+            PropKind::Paragraph(style) => {
+                style.value(Kind::Paragraph.spec().props.get(index)?.name)
+            },
             PropKind::Element(values) => values.get(index),
         }
     }
@@ -630,7 +694,7 @@ pub(crate) fn has_text_body(shape: &ShapeEnum<'_>) -> bool {
     matches!(
         shape,
         ShapeEnum::TextBox(_) | ShapeEnum::Placeholder(_) | ShapeEnum::AutoShape(_)
-    )
+    ) || matches!(shape, ShapeEnum::Line(line) if line.text().is_some())
 }
 
 fn vanished() -> Error {

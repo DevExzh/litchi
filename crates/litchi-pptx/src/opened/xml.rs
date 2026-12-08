@@ -1253,20 +1253,49 @@ pub(super) fn matches_shape_text(shape: crate::shape::Shape<'_>, text: &str) -> 
     if !text.starts_with('\n') && !text.contains('\u{b}') {
         return Ok(shape.text() == Some(text));
     }
-    let Some(body) = shape.text_body()? else { return Ok(false); };
+    let Some(body) = shape.text_body()? else {
+        return Ok(false);
+    };
     let mut lines = text.split('\n');
     for paragraph in &body.paragraphs {
-        let Some(mut line) = lines.next() else { return Ok(false); };
+        let Some(mut line) = lines.next() else {
+            return Ok(false);
+        };
         for run in &paragraph.runs {
             let segment = if matches!(run.kind, litchi_drawingml::text::body::RunKind::Break) {
                 "\u{b}"
-            } else { run.text.as_str() };
-            let Some(remaining) = line.strip_prefix(segment) else { return Ok(false); };
+            } else {
+                run.text.as_str()
+            };
+            let Some(remaining) = line.strip_prefix(segment) else {
+                return Ok(false);
+            };
             line = remaining;
         }
-        if !line.is_empty() { return Ok(false); }
+        if !line.is_empty() {
+            return Ok(false);
+        }
     }
     Ok(lines.next().is_none())
+}
+
+/// A flat match can hide leading empty paragraphs in an existing shape.
+pub(super) fn shape_text_unchanged(shape: crate::shape::Shape<'_>, text: &str) -> Result<bool> {
+    if !matches_shape_text(shape, text)? {
+        return Ok(false);
+    }
+    if text.starts_with('\n') || text.contains('\u{b}') {
+        return Ok(true);
+    }
+    Ok(!shape.text_body().is_ok_and(|body| {
+        body.is_some_and(|body| {
+            body.paragraphs.len() > 1
+                && body.paragraphs[0]
+                    .runs
+                    .iter()
+                    .all(|run| run.text.is_empty())
+        })
+    }))
 }
 
 pub(crate) fn rewrite_shape_text_with_limits(
@@ -1692,7 +1721,7 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
             index,
             shape: span,
             text: replacement.text(),
-            changed: !matches_shape_text(shape, replacement.text())?,
+            changed: !shape_text_unchanged(shape, replacement.text())?,
         });
     }
     edits.sort_unstable_by_key(|edit| (edit.shape.start, edit.shape.end));

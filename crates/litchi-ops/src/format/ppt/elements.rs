@@ -464,7 +464,20 @@ impl Element {
                     })
                     .collect()
             },
-            Self::Cell { .. } => Vec::new(),
+            Self::Cell { row, column, .. } => {
+                let span = table(node)?.cell_span(*row, *column);
+                props
+                    .iter()
+                    .map(|prop| {
+                        let (cols, rows) = span?;
+                        match prop.name {
+                            "colspan" if cols > 1 => Some(super::node::count(cols)),
+                            "rowspan" if rows > 1 => Some(super::node::count(rows)),
+                            _ => None,
+                        }
+                    })
+                    .collect()
+            },
             Self::LineBreak { .. } => Vec::new(),
             Self::Frame {
                 program, linked, ..
