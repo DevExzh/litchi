@@ -1,11 +1,8 @@
 //! Inline content in document Markdown: hyperlinks, footnotes, endnotes,
 //! pictures and fields of binary Word and RTF documents.
-#![cfg(feature = "markdown")]
+#![cfg(all(feature = "markdown", any(feature = "doc", feature = "rtf")))]
 
 use std::path::PathBuf;
-
-use litchi_markdown::ToMarkdown;
-use litchi_ops::{Code, open, open_bytes};
 
 fn fixture(path: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -15,7 +12,10 @@ fn fixture(path: &str) -> PathBuf {
 
 #[cfg(feature = "doc")]
 mod doc {
-    use super::*;
+    use litchi_markdown::ToMarkdown;
+    use litchi_ops::open;
+
+    use super::fixture;
 
     #[test]
     fn hyperlinks_become_markdown_links() {
@@ -89,7 +89,10 @@ mod doc {
 
 #[cfg(feature = "rtf")]
 mod rtf {
-    use super::*;
+    use litchi_markdown::ToMarkdown;
+    use litchi_ops::{Code, open, open_bytes};
+
+    use super::fixture;
 
     fn markdown(source: &str) -> litchi_ops::Result<String> {
         open_bytes(source.as_bytes().to_vec())?.to_markdown()

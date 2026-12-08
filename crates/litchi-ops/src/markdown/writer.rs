@@ -943,14 +943,10 @@ impl MarkdownWriter {
         #[cfg(feature = "docx")]
         if let Some(projection) = projection {
             let runs = para.runs()?;
-            let text = self.extract_text_from_runs(&runs)?;
-            let list_info = resolved_list.cloned().or_else(|| {
-                Self::permits_text_list_fallback(para)
-                    .then(|| self.detect_list_item(&text))
-                    .flatten()
-            });
-            if let Some(list_info) = list_info {
-                self.write_list_prefix(&list_info)?;
+            // A DOCX paragraph takes no list from its text, so its text is
+            // not extracted for list detection.
+            if let Some(list_info) = resolved_list {
+                self.write_list_prefix(list_info)?;
             }
             self.write_docx_projected_runs(&runs, projection)?;
             self.close_formatting();
@@ -989,13 +985,15 @@ impl MarkdownWriter {
             } else {
                 // Has runs - process them normally
                 // Derive text from runs for list detection (cheaper than parsing XML again)
-                let text = self.extract_text_from_runs(&runs)?;
-
-                let list_info = resolved_list.cloned().or_else(|| {
-                    Self::permits_text_list_fallback(para)
-                        .then(|| self.detect_list_item(&text))
-                        .flatten()
-                });
+                // Text for list detection is extracted only where a
+                // paragraph's text may make it a list item.
+                let list_info = match resolved_list {
+                    Some(info) => Some(info.clone()),
+                    None if Self::permits_text_list_fallback(para) => {
+                        self.detect_list_item(&self.extract_text_from_runs(&runs)?)
+                    },
+                    None => None,
+                };
                 if let Some(list_info) = list_info {
                     self.write_list_item_from_runs(&runs, &list_info)?;
                 } else {

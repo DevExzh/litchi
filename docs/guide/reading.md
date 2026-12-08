@@ -312,6 +312,17 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+Inline content converts in place. DOC and DOCX hyperlinks become Markdown
+links, footnotes and endnotes become `[^fn-N]` and `[^en-N]` references with
+their definitions after the body, and pictures become images whose bytes are
+a `data:` URI; a picture whose bytes cannot be read becomes its alternative
+text as `![alt]`. RTF hyperlinks, footnotes and endnotes convert the same
+way. A field shows its cached result, not its instruction. A DOCX tracked
+insertion shows and a tracked deletion does not; a page or column break
+starts a new paragraph. What Markdown cannot place, such as a DOCX text box
+or an RTF note in a table cell, returns `unsupported_element`; ODT
+hyperlinks, notes and images still do.
+
 Binary Word documents export list labels in body paragraphs and table cells.
 A missing list override leaves the paragraph's existing numbering in effect.
 A formatting override can define a level by itself. If neither the list nor

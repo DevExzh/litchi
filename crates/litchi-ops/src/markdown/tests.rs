@@ -35,17 +35,22 @@ use crate::{Code, File};
 
 #[cfg(feature = "doc")]
 #[test]
-fn real_doc_inline_images_are_refused_in_plain_output() {
+fn real_doc_inline_images_become_data_uri_images() {
     let file = crate::open(test_data("ole/doc/testPictures.doc")).unwrap();
     for options in [
         MarkdownOptions::new(),
         MarkdownOptions::new().with_styles(false),
     ] {
-        let error = file
-            .to_markdown_with_options(&options)
-            .expect_err("DOC inline images must be refused");
-        assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
-        assert_eq!(error.format(), Some(litchi_core::FileFormat::Doc));
+        let markdown = file.to_markdown_with_options(&options).unwrap();
+        assert!(
+            markdown.contains("Sunset: ![](<data:image/jpeg;base64,/9j/"),
+            "{markdown:.200}"
+        );
+        assert!(
+            markdown
+                .contains("PNG inserted from clipboard:\n\n![](<data:image/png;base64,iVBORw0KGgo"),
+            "{markdown:.200}"
+        );
     }
 }
 
