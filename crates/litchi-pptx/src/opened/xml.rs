@@ -3003,6 +3003,7 @@ fn drawing_text_elements_for_owners(
     let mut active: Option<(usize, usize, usize)> = None;
     let mut body_depth = None;
     let mut paragraph_depth = None;
+    let mut run_depth = None;
     let mut tab_list_depth = None;
     let mut owner_position = 0usize;
     let mut depth = 0usize;
@@ -3045,12 +3046,18 @@ fn drawing_text_elements_for_owners(
                                 }
                             },
                             b"fld" => layout.has_field = true,
+                            b"r" if open && paragraph_depth == Some(depth) => {
+                                run_depth = Some(depth + 1)
+                            },
                             b"br" => layout.has_separator = true,
                             b"tabLst" if open => tab_list_depth = Some(depth + 1),
                             b"tab" if tab_list_depth.is_none() => layout.has_separator = true,
                             _ => {},
                         }
-                    } else if body_depth == Some(depth) || paragraph_depth == Some(depth) {
+                    } else if body_depth == Some(depth)
+                        || paragraph_depth == Some(depth)
+                        || run_depth == Some(depth)
+                    {
                         layout.opaque_body = true;
                     }
                 }
@@ -3157,6 +3164,9 @@ fn drawing_text_elements_for_owners(
                 }
                 if body_depth == Some(depth) {
                     body_depth = None;
+                }
+                if run_depth == Some(depth) {
+                    run_depth = None;
                 }
                 if tab_list_depth == Some(depth) {
                     tab_list_depth = None;

@@ -30,12 +30,20 @@ impl Output {
                 maximum: self.maximum,
             });
         }
-        self.bytes
-            .try_reserve(bytes.len())
-            .map_err(|source| Error::Allocation {
-                resource: "opened-presentation shape text XML",
-                source,
-            })?;
+        if observed > self.bytes.capacity() {
+            let capacity = self
+                .bytes
+                .capacity()
+                .saturating_mul(2)
+                .max(observed)
+                .min(self.maximum);
+            self.bytes
+                .try_reserve_exact(capacity - self.bytes.len())
+                .map_err(|source| Error::Allocation {
+                    resource: "opened-presentation shape text XML",
+                    source,
+                })?;
+        }
         self.bytes.extend_from_slice(bytes);
         Ok(())
     }
@@ -58,6 +66,13 @@ impl Template {
         let p = root(xml)?;
         let kids = children(xml, &p)?;
         for kid in &kids {
+            if kid.local(xml) == b"r"
+                && children(xml, kid)?
+                    .iter()
+                    .any(|child| !matches!(child.local(xml), b"rPr" | b"t" | b"br" | b"tab"))
+            {
+                return Err(dropped_content());
+            }
             if !matches!(
                 kid.local(xml),
                 b"pPr" | b"endParaRPr" | b"r" | b"br" | b"tab"
