@@ -9,6 +9,8 @@ pub(crate) mod ir;
 mod model;
 mod names;
 mod numfmt;
+#[cfg(feature = "ods")]
+mod ods;
 mod xls;
 mod xlsb;
 mod xlsx;

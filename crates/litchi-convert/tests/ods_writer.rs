@@ -1,0 +1,148 @@
+//! Compare the cached value and position of every stored Office cell with ODS.
+#![cfg(feature = "ods")]
+
+mod common;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use litchi_convert::{Error, FileFormat, Options, convert};
+use litchi_core::metadata::Timestamp;
+use litchi_ods::{CellValue, Merge};
+
+fn serial_date(text: &str, date1904: bool) -> f64 {
+    let text = if text.contains('T') {
+        text.to_owned()
+    } else {
+        format!("{text}T00:00:00")
+    };
+    let stamp = Timestamp::parse(&text).unwrap().naive().and_utc();
+    let unix_seconds = stamp.timestamp() as f64 + f64::from(stamp.timestamp_subsec_nanos()) / 1e9;
+    let days = unix_seconds / 86_400. + if date1904 { 24_107. } else { 25_569. };
+    if !date1904 && days < 61. {
+        days - 1.
+    } else {
+        days
+    }
+}
+
+fn serial_time(text: &str) -> f64 {
+    let (h, rest) = text
+        .trim_start_matches('-')
+        .strip_prefix("PT")
+        .unwrap()
+        .split_once('H')
+        .unwrap();
+    let (m, s) = rest.split_once('M').unwrap();
+    let seconds = h.parse::<f64>().unwrap() * 3600.
+        + m.parse::<f64>().unwrap() * 60.
+        + s.trim_end_matches('S').parse::<f64>().unwrap();
+    seconds / 86_400. * if text.starts_with('-') { -1. } else { 1. }
+}
+
+#[test]
+fn office_sheet_values_names_and_merges_survive() {
+    let folder =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/microsoft-office/excel");
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let format = match path.extension().and_then(|s| s.to_str()) {
+            Some("xls") => FileFormat::Xls,
+            Some("xlsx") => FileFormat::Xlsx,
+            Some("xlsb") => FileFormat::Xlsb,
+            _ => continue,
+        };
+        let bytes = std::fs::read(&path).unwrap();
+        let converted = convert(&bytes, FileFormat::Ods, &Options::new());
+        if path.file_stem().unwrap() == "excel-encrypted" {
+            assert!(
+                matches!(
+                    converted,
+                    Err(Error::PasswordRequired
+                        | Error::Read {
+                            format: FileFormat::Xls,
+                            ..
+                        })
+                ),
+                "{}",
+                path.display()
+            );
+            continue;
+        }
+        let source = common::sheet::book(&bytes, format);
+        let converted = converted.unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+        let package = litchi_ods::Package::from_bytes(&converted.output).unwrap();
+        let ods = package.workbook().unwrap();
+        assert_eq!(
+            source.sheets.len(),
+            ods.sheets().len(),
+            "{}",
+            path.display()
+        );
+        for (original, target) in source.sheets.iter().zip(ods.sheets()) {
+            let context = format!("{} / {}", path.display(), original.name);
+            assert_eq!(original.name, target.name, "{context}");
+            let mut merges = BTreeSet::new();
+            let mut actual = BTreeMap::new();
+            let mut row = 0;
+            for r in &target.rows {
+                let mut col = 0;
+                for c in &r.cells {
+                    if let Merge::Span { rows, columns } = c.merge {
+                        merges.insert((
+                            row,
+                            col,
+                            row + rows.get() as u32 - 1,
+                            col + columns.get() as u32 - 1,
+                        ));
+                    }
+                    if !matches!(c.value, CellValue::Empty) {
+                        for y in row..row + r.repeat() as u32 {
+                            for x in col..col + c.repeat() as u32 {
+                                let expected = original
+                                    .cells
+                                    .get(&(y, x))
+                                    .map(|c| c.value.as_str())
+                                    .unwrap_or("");
+                                let value = match &c.value {
+                                    CellValue::Text(text)
+                                        if c.formula.is_some() && expected.starts_with('#') =>
+                                    {
+                                        text.clone()
+                                    },
+                                    CellValue::Text(text) => format!("s:{text}"),
+                                    CellValue::Number(n)
+                                    | CellValue::Percentage(n)
+                                    | CellValue::Currency { value: n, .. } => n.to_string(),
+                                    CellValue::Boolean(b) => {
+                                        if *b { "TRUE" } else { "FALSE" }.to_owned()
+                                    },
+                                    CellValue::Date(date) if expected.starts_with("d:") => {
+                                        format!("d:{date}")
+                                    },
+                                    CellValue::Date(date) => {
+                                        serial_date(date, source.date1904).to_string()
+                                    },
+                                    CellValue::Time(time) => serial_time(time).to_string(),
+                                    other => panic!("{context}: {other:?}"),
+                                };
+                                assert_eq!(expected, value, "{context} ({y},{x})");
+                                actual.insert((y, x), value);
+                            }
+                        }
+                    }
+                    col += c.repeat() as u32;
+                }
+                row += r.repeat() as u32;
+            }
+            let expected: BTreeMap<_, _> = original
+                .cells
+                .iter()
+                .filter(|(_, c)| !c.value.is_empty())
+                .map(|(at, c)| (*at, c.value.clone()))
+                .collect();
+            assert_eq!(expected, actual, "{context}");
+            assert_eq!(original.merges, merges, "{context}");
+        }
+    }
+}

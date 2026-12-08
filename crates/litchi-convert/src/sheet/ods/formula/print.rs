@@ -9,7 +9,7 @@ use litchi_sheet::formula::{
 
 use crate::Reason;
 
-type Printed<T> = std::result::Result<T, Reason>;
+type Printed<T> = Result<T, Reason>;
 
 pub(in crate::sheet::ods) fn formula(expr: &Expr) -> Printed<String> {
     let mut output = String::from("of:=");

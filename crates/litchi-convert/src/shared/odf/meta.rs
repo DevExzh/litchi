@@ -8,6 +8,9 @@ use super::xml::push_escaped;
 fn element(out: &mut String, name: &str, value: &str) {
     out.push('<');
     out.push_str(name);
+    if !value.is_empty() && value.trim().is_empty() {
+        out.push_str(r#" xml:space="preserve""#);
+    }
     out.push('>');
     push_escaped(out, value);
     out.push_str("</");
