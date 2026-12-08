@@ -71,16 +71,24 @@ fn an_ole_frame_under_markup_compatibility_is_removed() {
     let removed = file.remove(ole.as_str()).unwrap();
     let reopened = open_bytes(removed.to_bytes().unwrap()).unwrap();
     assert!(reopened.query("ole").unwrap().next().is_none());
-    // The rectangle beside it stays. Editing it on the slide that holds the
-    // markup compatibility stays refused: only whole-shape removal is
-    // proven on the source bytes.
+    // Editing the neighbouring rectangle preserves the selected OLE frame.
     assert!(reopened.get("/slide[1]/shape[1]").is_ok());
-    let error = file
+    let changed = file
         .set(
             "/slide[1]/shape[1]",
             litchi_ops::props! { litchi_ops::Key::wire("text") => "changed" },
         )
-        .map(drop)
-        .unwrap_err();
-    assert_eq!(error.code().as_str(), "unsupported_capability");
+        .unwrap();
+    let reopened = open_bytes(changed.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        reopened
+            .get("/slide[1]/shape[1]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("changed")
+    );
+    assert_eq!(reopened.query("ole").unwrap().count(), 1);
 }

@@ -2099,7 +2099,7 @@ pub(super) enum SlideProperty {
     /// OfficeCLI's `text` shorthand on add: the body placeholder's text.
     Text,
 }
-const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + 3;
+pub(super) const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len() + 3;
 const fn slide_write_entries() -> [crate::registry::Entry<SlideProperty>; SLIDE_WRITE_COUNT] {
     use crate::registry::{Access, Constraint, Entry};
     let mut entries = [Entry::read(SLIDE_PROPS[0]); SLIDE_WRITE_COUNT];

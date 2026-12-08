@@ -336,3 +336,35 @@ fn leading_empty_paragraphs_and_inline_soft_breaks_keep_their_positions() -> Res
     ));
     Ok(())
 }
+
+#[test]
+fn source_text_proof_folds_only_matching_trailing_plain_paragraphs() -> Result<()> {
+    let package = text_box_package(&["text"])?;
+    let xml = slide_xml(&package)?;
+    let start = xml.find("<a:p>").unwrap();
+    let end = xml.find("</a:p>").unwrap() + "</a:p>".len();
+    let p = &xml[start..end];
+    let digest = |body: &str| {
+        let mut part = xml.clone();
+        part.replace_range(start..end, body);
+        super::xml::shape_text_skeleton_with_limits(part.as_bytes(), crate::shape::Limits::DEFAULT)
+    };
+    assert_eq!(digest(p)?, digest(&p.repeat(3))?);
+    let bold = p.replace("lang=", r#"b="1" lang="#);
+    assert_ne!(digest(p)?, digest(&format!("{p}{bold}"))?);
+    assert_ne!(
+        digest(&format!("{p}{bold}"))?,
+        digest(&format!("{p}{p}{bold}"))?
+    );
+    for unsafe_to_duplicate in [
+        p.replace("<a:r>", r#"<a:r future="opaque">"#),
+        p.replace("lang=", r#"xmlns:x="urn:x" x:id="a" lang="#),
+        p.replace("<a:r>", "<!--keep--><a:r>"),
+    ] {
+        assert_ne!(
+            digest(&unsafe_to_duplicate)?,
+            digest(&unsafe_to_duplicate.repeat(2))?
+        );
+    }
+    Ok(())
+}

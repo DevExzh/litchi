@@ -171,3 +171,68 @@ pub(in crate::opened) fn rewrite(
     }
     Ok(())
 }
+
+/// Admit only a canonical single-run paragraph with scalar DrawingML
+/// formatting. The caller also compares the surrounding markup byte for
+/// byte with its immediate predecessor. Unknown XML cannot be duplicated or
+/// removed by transporting a shape-text patch.
+pub(in crate::opened) fn can_repeat_in_source_patch(
+    xml: &[u8],
+    prefix: &[u8],
+    suffix: &[u8],
+) -> Result<bool> {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let para_prefix = root(xml)?.prefix(xml);
+    loop {
+        match reader
+            .read_event()
+            .map_err(|err| Error::Xml(err.to_string()))?
+        {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let name = tag.name();
+                if name.prefix().map_or(&[][..], |p| p.into_inner()) != para_prefix {
+                    return Ok(false);
+                }
+                let allowed: &[&[u8]] = match tag.local_name().as_ref() {
+                    b"p" | b"r" | b"t" => &[],
+                    b"rPr" | b"endParaRPr" => &[
+                        b"lang",
+                        b"altLang",
+                        b"sz",
+                        b"b",
+                        b"i",
+                        b"u",
+                        b"strike",
+                        b"kern",
+                        b"spc",
+                        b"baseline",
+                        b"dirty",
+                    ],
+                    b"pPr" => &[b"lvl", b"algn", b"marL", b"marR", b"indent", b"rtl"],
+                    _ => return Ok(false),
+                };
+                for attr in tag.checked_attributes() {
+                    let attr = attr.map_err(|err| Error::Xml(err.to_string()))?;
+                    if !allowed.contains(&attr.key.as_ref()) {
+                        return Ok(false);
+                    }
+                }
+            },
+            Event::End(_) | Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) => {},
+            Event::Eof => break,
+            _ => return Ok(false),
+        }
+    }
+    let template = match Template::read(xml) {
+        Ok(template) => template,
+        Err(Error::Refused(_) | Error::Invalid(_)) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    Ok(
+        prefix.strip_prefix(template.before_runs.as_slice()) == Some(template.run_open.as_slice())
+            && suffix.strip_prefix(template.run_close.as_slice())
+                == Some(template.after_runs.as_slice()),
+    )
+}

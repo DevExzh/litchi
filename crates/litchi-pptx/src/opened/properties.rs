@@ -122,7 +122,6 @@ pub(super) fn stage_shape_properties_admitted_with_limits(
         }
         let shape = scene.at(index)?;
         selected_spans.push(shape.common().span()?.range(xml.len())?);
-        let current_text = shape.common().text();
         let current_bounds = shape
             .common()
             .bounds()
@@ -132,7 +131,7 @@ pub(super) fn stage_shape_properties_admitted_with_limits(
                 crate::shape::Key::Index(index),
                 text,
             ));
-            if current_text != Some(text) {
+            if !super::xml::shape_text_unchanged(shape, text)? {
                 changed_shapes.insert(index);
             }
         }

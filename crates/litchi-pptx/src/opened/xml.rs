@@ -1541,23 +1541,79 @@ pub(crate) fn shape_text_skeleton_with_limits(
     hash.update((scene.len() as u64).to_le_bytes());
     hash.update((owners.len() as u64).to_le_bytes());
     let mut cursor = 0;
-    for slot in slots.iter().flat_map(|owner| &owner.slots) {
-        if slot.span.start < cursor || slot.span.end > xml.len() {
-            return Err(invalid("source patch text slots overlap"));
+    for layout in &slots {
+        let duplicates = repeated_plain_paragraphs(xml, layout)?;
+        let mut duplicates = duplicates.iter().peekable();
+        for slot in &layout.slots {
+            // Inserting LF may append an identical, single-run paragraph
+            // with the preceding paragraph's formatting. Its entire markup
+            // must match before the source patch treats it as a separator.
+            if let Some(paragraph) = duplicates.next_if(|p| p.contains(&slot.span.start)) {
+                hash.update(text_span_bytes(xml, cursor..paragraph.start)?);
+                cursor = paragraph.end;
+                continue;
+            }
+            hash.update(text_span_bytes(xml, cursor..slot.span.start)?);
+            if let Some(name) = &slot.empty_name {
+                let raw = text_span_bytes(xml, slot.span.clone())?;
+                let open_end = empty_text_open_end(raw)?;
+                hash.update(&raw[..open_end]);
+                hash.update(b"></");
+                hash.update(name);
+                hash.update(b">");
+            }
+            cursor = slot.span.end;
         }
-        hash.update(text_span_bytes(xml, cursor..slot.span.start)?);
-        if let Some(name) = &slot.empty_name {
-            let raw = text_span_bytes(xml, slot.span.clone())?;
-            let open_end = empty_text_open_end(raw)?;
-            hash.update(&raw[..open_end]);
-            hash.update(b"></");
-            hash.update(name);
-            hash.update(b">");
-        }
-        cursor = slot.span.end;
     }
     hash.update(text_span_bytes(xml, cursor..xml.len())?);
     Ok(hash.finalize().into())
+}
+
+/// Fold a trailing sequence of identical, ordinary paragraphs. The shape
+/// setter creates additional paragraphs only at the end and only with the
+/// properties of the last source paragraph.
+fn repeated_plain_paragraphs(xml: &[u8], layout: &TextLayout) -> Result<Vec<Range<usize>>> {
+    let mut duplicates = Vec::new();
+    if layout.has_field || layout.opaque_body {
+        return Ok(duplicates);
+    }
+    let markup = |p: &Range<usize>| -> Result<Option<(&[u8], &[u8])>> {
+        let first = layout
+            .slots
+            .partition_point(|slot| slot.span.start < p.start);
+        let end = layout.slots.partition_point(|slot| slot.span.start < p.end);
+        let [slot] = &layout.slots[first..end] else {
+            return Ok(None);
+        };
+        if slot.empty_name.is_some() {
+            return Ok(None);
+        }
+        Ok(Some((
+            text_span_bytes(xml, p.start..slot.span.start)?,
+            text_span_bytes(xml, slot.span.end..p.end)?,
+        )))
+    };
+    for pair in layout.paragraphs.windows(2).rev() {
+        let (earlier, later) = (&pair[0], &pair[1]);
+        if earlier.end != later.start {
+            break;
+        }
+        let Some((prefix, suffix)) = markup(later)? else {
+            break;
+        };
+        if markup(earlier)? != Some((prefix, suffix))
+            || !paragraphs::can_repeat_in_source_patch(
+                text_span_bytes(xml, later.clone())?,
+                prefix,
+                suffix,
+            )?
+        {
+            break;
+        }
+        duplicates.push(later.clone());
+    }
+    duplicates.reverse();
+    Ok(duplicates)
 }
 
 // Literal CR is normalized by XML readers, including inside xml:space=preserve.
