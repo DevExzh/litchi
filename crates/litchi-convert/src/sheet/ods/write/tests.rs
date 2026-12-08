@@ -466,3 +466,59 @@ fn scaled_general_engineering_and_year_formats_preserve_the_display() {
         assert!(!xml.contains(absent), "{code}: {xml}");
     }
 }
+
+#[test]
+fn excel_only_errors_keep_their_tokens_without_an_unrecognized_formula() {
+    let mut sheet = Sheet::new("Errors");
+    for error in [ErrorValue::Spill, ErrorValue::Calc, ErrorValue::GettingData] {
+        for expr in [
+            None,
+            Some(Expr::Error(error)),
+            Some(Expr::Array(vec![vec![
+                litchi_sheet::formula::Constant::Error(error),
+            ]])),
+        ] {
+            let mut c = cell(0, sheet.cells.len() as u32, 0, Value::Error(error));
+            c.formula = expr.map(|expr| {
+                Box::new(Formula {
+                    expr,
+                    kind: FormulaKind::Normal,
+                })
+            });
+            sheet.cells.push(c);
+        }
+    }
+    let book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    let options = Options::new();
+    let mut rec = Recorder::new(&options);
+    let bytes = write(&book, &Default::default(), &mut rec).unwrap();
+    let report = rec.finish(()).report;
+    let ods = litchi_ods::Package::from_bytes(&bytes)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    for c in &book.sheets[0].cells {
+        let Value::Error(e) = c.value else {
+            unreachable!()
+        };
+        let at = Location::Cell {
+            sheet: 0,
+            row: 0,
+            column: c.column,
+        };
+        let target = ods.sheets()[0].cell(0, c.column as usize).unwrap();
+        assert_eq!(target.value, litchi_ods::CellValue::Text(e.text().into()));
+        assert!(target.formula.is_none());
+        assert!(report.findings().iter().any(|f| f.location == at
+            && f.category == Category::Cells
+            && f.reason == Reason::NotRepresentable));
+        if c.formula.is_some() {
+            assert!(report.findings().iter().any(|f| f.location == at
+                && f.category == Category::Formulas
+                && f.reason == Reason::FormulaNotTranslatable));
+        }
+    }
+}

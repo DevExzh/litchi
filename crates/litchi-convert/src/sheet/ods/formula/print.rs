@@ -35,7 +35,7 @@ fn expression(out: &mut String, expr: &Expr, minimum: u8) -> Printed<()> {
         Expr::Number(value) => number(out, *value)?,
         Expr::Text(value) => string(out, value),
         Expr::Bool(value) => boolean(out, *value),
-        Expr::Error(value) => error(out, *value)?,
+        Expr::Error(value) => out.push_str(error_literal(*value)?),
         Expr::Missing => {},
         Expr::Array(rows) => {
             let columns = rows.first().map_or(0, Vec::len);
@@ -55,7 +55,7 @@ fn expression(out: &mut String, expr: &Expr, minimum: u8) -> Printed<()> {
                         Constant::Number(n) => number(out, *n)?,
                         Constant::Text(s) => string(out, s),
                         Constant::Bool(b) => boolean(out, *b),
-                        Constant::Error(e) => error(out, *e)?,
+                        Constant::Error(e) => out.push_str(error_literal(*e)?),
                         Constant::Empty => return Err(Reason::FormulaNotTranslatable),
                     }
                 }
@@ -118,12 +118,13 @@ fn boolean(out: &mut String, value: bool) {
     out.push_str(if value { "TRUE()" } else { "FALSE()" });
 }
 
-fn error(out: &mut String, value: ErrorValue) -> Printed<()> {
-    if value == ErrorValue::GettingData {
-        return Err(Reason::FormulaNotTranslatable);
+pub(in crate::sheet::ods) fn error_literal(value: ErrorValue) -> Printed<&'static str> {
+    match value {
+        ErrorValue::GettingData | ErrorValue::Spill | ErrorValue::Calc => {
+            Err(Reason::FormulaNotTranslatable)
+        },
+        error => Ok(error.text()),
     }
-    out.push_str(value.text());
-    Ok(())
 }
 
 fn string(out: &mut String, value: &str) {

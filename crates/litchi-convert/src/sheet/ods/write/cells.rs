@@ -8,7 +8,10 @@ use litchi_sheet::formula::text::number;
 
 use super::{numfmt::Kind, styles::Styles};
 use crate::shared::odf::xml::{push_attribute, push_text};
-use crate::sheet::{model::*, ods::formula::formula};
+use crate::sheet::{
+    model::*,
+    ods::formula::{error_literal, formula},
+};
 use crate::{Category, Location, Reason, Result, report::Recorder};
 
 pub(super) struct Cells<'a> {
@@ -126,12 +129,10 @@ impl Cells<'_> {
                 // ODF stores a cached error as a string. The Calc extension
                 // distinguishes it from a string that happens to look like an error.
                 let text = e.text();
-                if !stored_formula {
-                    if *e == litchi_sheet::formula::ErrorValue::GettingData {
-                        rec.degraded(Category::Cells, loc, Reason::NotRepresentable)?;
-                    } else {
-                        formula_attr(out, &format!("of:={text}"));
-                    }
+                match error_literal(*e) {
+                    Ok(literal) if !stored_formula => formula_attr(out, &format!("of:={literal}")),
+                    Err(_) => rec.degraded(Category::Cells, loc, Reason::NotRepresentable)?,
+                    Ok(_) => {},
                 }
                 let _ = write!(
                     out,
