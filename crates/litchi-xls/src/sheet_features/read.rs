@@ -354,7 +354,6 @@ fn rgb_of(palette: &crate::Palette, icv: u32) -> Option<u32> {
     Some((u32::from(color.red()) << 16) | (u32::from(color.green()) << 8) | u32::from(color.blue()))
 }
 
-/// Every feature `select` names on the worksheet at catalog position `sheet`.
 /// The first worksheet window's freeze geometry and the protection of its grid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -388,6 +387,7 @@ pub(super) fn settings(bytes: &[u8], sheet: usize) -> Result<SheetSettings> {
     })
 }
 
+/// Every feature `select` names on the worksheet at catalog position `sheet`.
 pub(super) fn features(
     stream_bytes: &[u8],
     sheet: usize,
