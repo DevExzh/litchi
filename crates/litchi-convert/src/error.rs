@@ -17,7 +17,7 @@ pub enum Unsupported {
     /// XLSX), or one of them is no format this build converts.
     NotAPair,
     /// The pair exists, but this build was compiled without its Cargo feature
-    /// (`word`, `sheet`, `slide`, `odt`, `rtf`, `ods` or `odp`).
+    /// (`word`, `sheet` or `slide`).
     FeatureDisabled,
     /// The pair exists, but its converter is not implemented yet.
     NotImplemented,

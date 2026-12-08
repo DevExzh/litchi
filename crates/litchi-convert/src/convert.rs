@@ -149,7 +149,7 @@ pub(crate) fn check_pair(from: FileFormat, to: FileFormat) -> Result<Family> {
 pub fn convert(input: &[u8], target: FileFormat, options: &Options) -> Result<Converted<Vec<u8>>> {
     let input_len = u64::try_from(input.len()).unwrap_or(u64::MAX);
     charge(LimitKind::InputBytes, input_len, options)?;
-    let source = match crate::detect::detect_kind(input) {
+    let source = match crate::detect::detect_kind(input, options) {
         Some(crate::detect::Detection::Format(format)) => format,
         Some(crate::detect::Detection::Encrypted) => return Err(Error::PasswordRequired),
         None => return Err(Error::UnknownSource),
@@ -232,11 +232,14 @@ fn refuse_variant(input: &[u8], packaged: FileFormat, options: &Options) -> Erro
     if let Err(error) = check_limit(LimitKind::InputBytes, input_len, options) {
         return error;
     }
-    match crate::detect::detect_kind(input) {
-        Some(crate::detect::Detection::Format(source)) => Error::Unsupported {
-            from: source,
-            to: packaged,
-            reason: Unsupported::TargetVariant,
+    match crate::detect::detect_kind(input, options) {
+        Some(crate::detect::Detection::Format(source)) => match check_pair(source, packaged) {
+            Ok(_) => Error::Unsupported {
+                from: source,
+                to: packaged,
+                reason: Unsupported::TargetVariant,
+            },
+            Err(error) => error,
         },
         Some(crate::detect::Detection::Encrypted) => Error::PasswordRequired,
         None => Error::UnknownSource,
@@ -605,6 +608,19 @@ mod tests {
             }
             assert!(!target.exists());
         }
+    }
+
+    #[cfg(feature = "odt")]
+    #[test]
+    fn a_cross_family_variant_is_not_a_pair() {
+        let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-metadata.xlsx");
+        assert!(matches!(
+            refuse_variant(input, FileFormat::Odt, &Options::new()),
+            Error::Unsupported {
+                reason: Unsupported::NotAPair,
+                ..
+            }
+        ));
     }
 
     /// An `OpenDocument` source is unknown without its feature, and refused

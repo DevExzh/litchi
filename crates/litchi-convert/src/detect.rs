@@ -18,7 +18,7 @@ use litchi_opc::constants::content_type as ct;
 /// The format of `bytes`, if it is one this build converts.
 #[cfg(test)]
 pub(crate) fn detect(bytes: &[u8]) -> Option<FileFormat> {
-    match detect_kind(bytes) {
+    match detect_kind(bytes, &crate::Options::new()) {
         Some(Detection::Format(format)) => Some(format),
         Some(Detection::Encrypted) | None => None,
     }
@@ -30,7 +30,7 @@ pub(crate) enum Detection {
     Encrypted,
 }
 
-pub(crate) fn detect_kind(bytes: &[u8]) -> Option<Detection> {
+pub(crate) fn detect_kind(bytes: &[u8], options: &crate::Options) -> Option<Detection> {
     if litchi_cfb::is_ole_file(bytes) {
         return detect_ole2(bytes);
     }
@@ -38,7 +38,7 @@ pub(crate) fn detect_kind(bytes: &[u8]) -> Option<Detection> {
         // The OPC classification keeps precedence over an `OpenDocument`
         // `mimetype` member in the same archive.
         return detect_opc(bytes)
-            .or_else(|| detect_odf(bytes))
+            .or_else(|| detect_odf(bytes, options))
             .map(Detection::Format);
     }
     // A Word-family file stored without a compound file.
@@ -53,7 +53,7 @@ pub(crate) fn detect_kind(bytes: &[u8]) -> Option<Detection> {
         return Some(Detection::Format(FileFormat::Xls));
     }
     // A flat `OpenDocument` XML document.
-    if let Some(format) = detect_odf(bytes) {
+    if let Some(format) = detect_odf(bytes, options) {
         return Some(Detection::Format(format));
     }
     #[cfg(feature = "rtf")]
@@ -67,15 +67,17 @@ pub(crate) fn detect_kind(bytes: &[u8]) -> Option<Detection> {
 /// MIME type, when this build converts that format. A template MIME type
 /// names its document format.
 #[cfg(any(feature = "odt", feature = "ods", feature = "odp"))]
-fn detect_odf(bytes: &[u8]) -> Option<FileFormat> {
-    litchi_odf_common::detect::bytes(bytes, litchi_odf_common::detect::Limits::default())
+fn detect_odf(bytes: &[u8], options: &crate::Options) -> Option<FileFormat> {
+    use litchi_odf_common::detect::{DEFAULT_MAX_INPUT_BYTES, Limits};
+    let ceiling = options.limits.max_input_bytes.min(DEFAULT_MAX_INPUT_BYTES);
+    litchi_odf_common::detect::bytes(bytes, Limits::new(ceiling))
         .ok()
         .flatten()
         .filter(|format| crate::convert::family(*format).is_some())
 }
 
 #[cfg(not(any(feature = "odt", feature = "ods", feature = "odp")))]
-const fn detect_odf(_bytes: &[u8]) -> Option<FileFormat> {
+const fn detect_odf(_bytes: &[u8], _options: &crate::Options) -> Option<FileFormat> {
     None
 }
 
@@ -243,6 +245,18 @@ mod tests {
             let expected = enabled.then_some(format);
             assert_eq!(detect(&odf_fixture(relative)), expected, "{relative}");
         }
+    }
+
+    #[cfg(feature = "ods")]
+    #[test]
+    fn odf_probe_uses_the_conversion_input_ceiling() {
+        let input = odf_fixture("odf/ods/grid-padding-package.ods");
+        let options = crate::Options::new().limits(crate::Limits::new().max_input_bytes(4));
+        assert_eq!(detect_odf(&input, &options), None);
+        assert_eq!(
+            detect_odf(&input, &crate::Options::new()),
+            Some(FileFormat::Ods)
+        );
     }
 
     #[test]
