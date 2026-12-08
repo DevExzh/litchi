@@ -3633,3 +3633,42 @@ fn an_uppercase_workbook_stream_is_edited() {
     let worksheet = reopened.worksheet("Sheet1".into()).unwrap().unwrap();
     assert_eq!(worksheet.number(reference).unwrap().unwrap().value(), 9.25);
 }
+
+#[test]
+fn replacing_a_long_continued_formula_cache_preserves_its_semantic_inverse() {
+    let mut records = placeholder_formula_with_string();
+    let formula = matrix_worksheet_index(&records, FORMULA);
+    let text = "x".repeat(32_767);
+    let mut parts = vec![(STRING, vec![0xff, 0x7f, 0])];
+    for &byte in text.as_bytes() {
+        if parts.last().unwrap().1.len() == 8_224 {
+            parts.push((CONTINUE, vec![0]));
+        }
+        parts.last_mut().unwrap().1.push(byte);
+    }
+    records.splice(formula + 1..formula + 2, parts);
+    let source = Snapshot::from_bytes(matrix_repackage(&records, true), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    let reference = Reference::new(8, 0).unwrap();
+    edit.set_value("Sheet1".into(), reference, Value::Number(2.0))
+        .unwrap();
+    let changed = edit.commit().unwrap();
+    let restored = changed
+        .patch()
+        .semantic()
+        .inverse()
+        .apply(changed.package())
+        .unwrap();
+    let entry = restored
+        .package()
+        .worksheet("Sheet1".into())
+        .unwrap()
+        .unwrap()
+        .cell(reference)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        entry.value(),
+        &Value::FormulaCache(FormulaCache::String(text))
+    );
+}

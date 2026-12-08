@@ -6630,14 +6630,14 @@ fn append_structural_semantic(
             || record_group::needs_original(before.as_ref(), after.as_ref(), records.is_some())
         {
             let original = record_group::source(snapshot, *sheet, *reference)?;
-            inverse_value["records"] = bytes_hex(original).into();
+            inverse_value["records"] = record_group::encode_patch(original);
             preconditions.insert(
                 "record_group".into(),
                 DiagnosticFingerprint::of(original).as_hex().into(),
             );
         }
         if let Some(records) = records {
-            value["records"] = bytes_hex(records).into();
+            value["records"] = record_group::encode_patch(records);
             target_group = Some(records.as_slice());
         }
     }
@@ -7994,11 +7994,7 @@ fn apply_structural_cell_semantic(
         }
     }
     if let Some(records) = operation.value.get("records") {
-        let bytes = parse_hex(
-            records
-                .as_str()
-                .ok_or_else(|| Error::InvalidData("cell records must be hexadecimal".into()))?,
-        )?;
+        let bytes = record_group::decode_patch(records)?;
         return transaction.stage_structural(StructuralChange::Cell {
             sheet: sheet_index,
             reference,

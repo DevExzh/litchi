@@ -9,6 +9,42 @@ use litchi_core::edit::RefusalKind;
 
 type State = (Storage, Value, StyleIndex);
 
+/// Keep the raw BIFF record group inside the durable patch's per-string
+/// limit even when a cached STRING spans several CONTINUE records.
+pub(super) fn encode_patch(bytes: &[u8]) -> serde_json::Value {
+    const CHUNK: usize = 8_224;
+    if bytes.len() <= CHUNK {
+        return super::bytes_hex(bytes).into();
+    }
+    serde_json::Value::Array(
+        bytes
+            .chunks(CHUNK)
+            .map(|chunk| super::bytes_hex(chunk).into())
+            .collect(),
+    )
+}
+
+pub(super) fn decode_patch(value: &serde_json::Value) -> Result<Vec<u8>> {
+    if let Some(text) = value.as_str() {
+        return super::parse_hex(text);
+    }
+    let chunks = value.as_array().ok_or_else(|| {
+        Error::InvalidData("cell record group requires hexadecimal strings".into())
+    })?;
+    let mut bytes = Vec::new();
+    for chunk in chunks {
+        let text = chunk
+            .as_str()
+            .ok_or_else(|| Error::InvalidData("cell record chunk is not a string".into()))?;
+        let raw = super::parse_hex(text)?;
+        bytes
+            .try_reserve(raw.len())
+            .map_err(|_| Error::Allocation("restoring a cell record group"))?;
+        bytes.extend_from_slice(&raw);
+    }
+    Ok(bytes)
+}
+
 pub(super) fn needs_original(
     before: Option<&State>,
     after: Option<&State>,
