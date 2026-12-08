@@ -195,7 +195,7 @@ pub(super) fn rows<'a>(
             return Ok(false);
         };
         out.clear();
-        out.push_str("<table:table-row");
+        out.push_str("<table-row");
         repeat_attr(out, "rows", next - row);
         let info = sheet.rows.get(&row).copied().unwrap_or_default();
         let height = info.height.or(sheet.default_row_height);
@@ -230,7 +230,7 @@ pub(super) fn rows<'a>(
             )?;
             reported_partial_row = true;
         }
-        out.push_str("</table:table-row>");
+        out.push_str("</table-row>");
         row = next;
         Ok(true)
     }
@@ -244,7 +244,7 @@ fn default_style(out: &mut String, name: &str) {
 
 fn repeat_attr(out: &mut String, axis: &str, repeat: u32) {
     if repeat > 1 {
-        let _ = write!(out, r#" table:number-{axis}-repeated="{repeat}""#);
+        let _ = write!(out, r#" t:number-{axis}-repeated="{repeat}""#);
     }
 }
 
@@ -396,9 +396,9 @@ fn empty(out: &mut String, covered: bool, repeat: u32, style: &str) {
         return;
     }
     out.push_str(if covered {
-        "<table:covered-table-cell"
+        "<covered-table-cell"
     } else {
-        "<table:table-cell"
+        "<table-cell"
     });
     cell_style(out, style);
     repeat_attr(out, "columns", repeat);
@@ -468,7 +468,7 @@ fn row_cells(
             cells = &cells[run as usize..];
             col += run;
         } else if let Some(r) = anchor {
-            out.push_str("<table:table-cell");
+            out.push_str("<table-cell");
             let style = if let Some(span) = defaults.column_styles_from(col).first() {
                 model.styles.cell(span.xf).0
             } else {

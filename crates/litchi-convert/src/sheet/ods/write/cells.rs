@@ -59,9 +59,9 @@ impl Cells<'_> {
             column: cell.column,
         };
         let tag = if covered {
-            "t:covered-table-cell"
+            "covered-table-cell"
         } else {
-            "t:table-cell"
+            "table-cell"
         };
         let _ = write!(out, "<{tag}");
         let (style, kind) = self.styles.cell(cell.xf);
@@ -69,7 +69,7 @@ impl Cells<'_> {
             let _ = write!(out, r#" t:style-name="{style}""#);
         }
         if repeat > 1 {
-            let _ = write!(out, r#" table:number-columns-repeated="{repeat}""#);
+            let _ = write!(out, r#" t:number-columns-repeated="{repeat}""#);
         }
         if let Some(r) = span {
             span_attrs(out, r, false);

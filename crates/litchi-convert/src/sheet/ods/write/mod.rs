@@ -105,8 +105,10 @@ fn content(
     limits: GeneratedXmlLimits,
     rec: &mut Recorder<'_>,
 ) -> Result<GeneratedXmlReport> {
+    // Row and cell elements inherit the table namespace. Repeating a prefix at
+    // every position can put otherwise admissible sheets over the member limit.
     let mut prefix = format!(
-        r#"<office:document-content{NAMESPACES} xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:automatic-styles>{}</office:automatic-styles><office:body><office:spreadsheet>"#,
+        r#"<office:document-content{NAMESPACES} xmlns:t="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:automatic-styles>{}</office:automatic-styles><office:body><office:spreadsheet xmlns="urn:oasis:names:tc:opendocument:xmlns:table:1.0">"#,
         styles.xml
     );
     let suffix = "</office:spreadsheet></office:body></office:document-content>";

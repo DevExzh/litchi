@@ -35,8 +35,8 @@ fn sparse_rows_columns_and_vertical_merges_stay_compact() {
     let bytes = write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
     let xml = part(&bytes, "content.xml");
     assert!(xml.len() < 8_000);
-    assert!(xml.contains(r#"table:number-rows-repeated="499999""#));
-    assert!(xml.contains(r#"table:number-columns-repeated="16383""#));
+    assert!(xml.contains(r#"t:number-rows-repeated="499999""#));
+    assert!(xml.contains(r#"t:number-columns-repeated="16383""#));
     let reopened = litchi_ods::Package::from_bytes(&bytes)
         .unwrap()
         .workbook()
@@ -289,7 +289,7 @@ fn consecutive_styled_blank_rows_are_one_run() {
         &mut Recorder::new(&Options::new()),
     )
     .unwrap();
-    assert!(part(&bytes, "content.xml").contains(r#"table:number-rows-repeated="10000""#));
+    assert!(part(&bytes, "content.xml").contains(r#"t:number-rows-repeated="10000""#));
 }
 
 #[test]
@@ -724,7 +724,7 @@ fn formatted_columns_cover_short_and_empty_rows_to_the_grid_edge() {
     let styles = styles::Styles::new(&book, &mut Recorder::new(&options)).unwrap();
     let plain = styles.cell(0).0;
     let default_columns = format!(
-        r#"<table:table-column table:number-columns-repeated="16381" table:default-cell-style-name="{plain}"/>"#
+        r#"<table:table-column t:number-columns-repeated="16381" table:default-cell-style-name="{plain}"/>"#
     );
     assert_eq!(
         part(&bytes, "content.xml")
