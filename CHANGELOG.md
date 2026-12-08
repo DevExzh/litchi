@@ -11,9 +11,11 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - `litchi-convert` features `odt`, `rtf`, `ods` and `odp` recognize OpenDocument and RTF
-  sources and targets within their family. The `ods` feature converts XLS, XLSX and XLSB to ODS.
+  sources and targets within their family.
   Pairs awaiting an adapter return `Unsupported::NotImplemented`. `Unsupported::TargetVariant` refuses flat
   and template OpenDocument targets, and `LeafError::{Odf, Rtf}` carry those crates' errors.
+- The `litchi-convert` feature `ods` writes XLS, XLSX and XLSB as ODS with OpenFormula statistical functions, dotted defined names, Excel comparison settings and common number formats, including scaled and engineering displays.
+  ODS keeps pre-epoch serials numeric and writes explicit cell styles on sheets with row defaults. Conversion reports unsupported Excel errors, macro sheet kinds and format approximations. Attribute-limit refusals expose `litchi_convert::LimitKind::XmlAttributes` and the effective ceiling.
 - DOC exposes table list labels through `Paragraph::list_label` and nested
   cell content through `Cell::paragraphs_including_nested`. Markdown renders
   the visible numbers and bullets.
@@ -523,8 +525,6 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- ODS conversion preserves dotted defined names, Excel comparison settings, statistical formulas and scaled, engineering and year formats. It reports unsupported Excel errors and macro sheet kinds, and retains pre-epoch date serials as numbers.
-- ODS cells inherit row and column styles to reduce XML size. Attribute-limit refusals expose `litchi_convert::LimitKind::XmlAttributes` and the effective ceiling.
 - XLS PivotTable edits return an error if a worksheet lacks its own EOF and an added view
   would be lost.
 - An XLS workbook opened from a path is checked against its external-link
