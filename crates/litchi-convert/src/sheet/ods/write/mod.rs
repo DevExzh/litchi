@@ -161,6 +161,9 @@ fn content(
 }
 
 fn losses(book: &Workbook, rec: &mut Recorder<'_>) -> Result<()> {
+    if !book.external_books.is_empty() {
+        rec.dropped_fallback(Category::ExternalLinks)?;
+    }
     let meta = &book.properties;
     for (present, category) in [
         (
@@ -178,7 +181,6 @@ fn losses(book: &Workbook, rec: &mut Recorder<'_>) -> Result<()> {
                 || meta.security.is_some(),
             Category::Metadata,
         ),
-        (!book.external_books.is_empty(), Category::ExternalLinks),
         (
             book.protection != WorkbookProtection::default(),
             Category::Protection,

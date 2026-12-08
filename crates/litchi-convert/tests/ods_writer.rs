@@ -232,3 +232,49 @@ fn excel_macro_sheet_loses_its_kind_at_its_own_tab_position() {
         .unwrap();
     assert_eq!(workbook.sheets()[0].name, "Macro_016");
 }
+
+#[test]
+fn package_fallbacks_do_not_duplicate_reader_or_writer_findings() {
+    use litchi_convert::{Category, Location, Severity};
+    let folder =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data/microsoft-office/excel");
+    for (file, category, location) in [
+        (
+            "excel-chart-families.xlsx",
+            Category::Charts,
+            Location::Sheet { sheet: 0 },
+        ),
+        (
+            "excel-links-objects.xlsb",
+            Category::Comments,
+            Location::Sheet { sheet: 0 },
+        ),
+        (
+            "excel-links-objects.xlsx",
+            Category::ExternalLinks,
+            Location::Document,
+        ),
+    ] {
+        let bytes = std::fs::read(folder.join(file)).unwrap();
+        let report = convert(&bytes, FileFormat::Ods, &Options::new())
+            .unwrap()
+            .report;
+        let found: Vec<_> = report
+            .findings()
+            .iter()
+            .filter(|f| f.severity == Severity::Dropped && f.category == category)
+            .map(|f| f.location)
+            .collect();
+        if category == Category::Charts {
+            assert!(
+                found
+                    .iter()
+                    .all(|loc| matches!(loc, Location::Sheet { .. }))
+                    && !found.is_empty(),
+                "{file}: {found:?}"
+            );
+        } else {
+            assert_eq!(found, vec![location], "{file}");
+        }
+    }
+}

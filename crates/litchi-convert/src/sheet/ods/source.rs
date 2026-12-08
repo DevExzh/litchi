@@ -30,6 +30,7 @@ pub(in crate::sheet) fn xls(package: &litchi_xls::Package, rec: &mut Recorder<'_
 pub(in crate::sheet) fn opc(
     pkg: &litchi_opc::OpcPackage,
     source: FileFormat,
+    workbook: &crate::sheet::model::Workbook,
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
     let mut categories = std::collections::BTreeSet::new();
@@ -57,8 +58,16 @@ pub(in crate::sheet) fn opc(
     if source == FileFormat::Xlsx && has_xlsx_sparklines(pkg, rec)? {
         categories.insert(Category::Sparklines);
     }
+    // The writer reports these IR features at the workbook or sheet that
+    // owns them. Keep a relationship-only finding for otherwise unseen data.
+    if !workbook.external_books.is_empty() {
+        categories.remove(&Category::ExternalLinks);
+    }
+    if workbook.sheets.iter().any(|s| !s.comments.is_empty()) {
+        categories.remove(&Category::Comments);
+    }
     for category in categories {
-        rec.dropped(category, Location::Document, Reason::NotYetSupported)?;
+        rec.dropped_fallback(category)?;
     }
     Ok(())
 }
@@ -69,6 +78,7 @@ fn has_xlsx_sparklines(pkg: &litchi_opc::OpcPackage, rec: &mut Recorder<'_>) -> 
     use litchi_opc::constants::relationship_type::{STRICT_WORKSHEET, WORKSHEET};
     let read = |e| Error::read(FileFormat::Xlsx, litchi_xlsx::Error::from(e));
     let main = pkg.main_document_part().map_err(read)?;
+    let mut found = false;
     for rel in main
         .rels()
         .iter()
@@ -80,7 +90,7 @@ fn has_xlsx_sparklines(pkg: &litchi_opc::OpcPackage, rec: &mut Recorder<'_>) -> 
             && xml.contains("sparklineGroups")
         {
             match litchi_xlsx::sheet::sparklines::parse_groups(xml) {
-                Ok(groups) if !groups.is_empty() => return Ok(true),
+                Ok(groups) if !groups.is_empty() => found = true,
                 Err(_) => rec.degraded(
                     Category::Sparklines,
                     Location::Document,
@@ -90,5 +100,5 @@ fn has_xlsx_sparklines(pkg: &litchi_opc::OpcPackage, rec: &mut Recorder<'_>) -> 
             }
         }
     }
-    Ok(false)
+    Ok(found)
 }

@@ -69,6 +69,10 @@ pub(crate) fn convert(
         return Err(Error::not_implemented(source, target));
     }
     let mut recorder = Recorder::new(options);
+    #[cfg(feature = "ods")]
+    if target == FileFormat::Ods {
+        recorder.track_dropped_categories();
+    }
     let workbook = read(source, target, input, &mut recorder)?;
     write(workbook, source, target, recorder)
 }
@@ -102,7 +106,7 @@ fn read(
                 let workbook = xlsx::read::read_with_dates(&package, recorder, |id| {
                     iso_dates.insert(id);
                 })?;
-                super::ods::source::opc(&package.into_plain_opc(), source, recorder)?;
+                super::ods::source::opc(&package.into_plain_opc(), source, &workbook, recorder)?;
                 return Ok(Model {
                     workbook,
                     iso_dates,
@@ -116,11 +120,12 @@ fn read(
                 xlsb_open_options(recorder.options())?,
             )
             .map_err(|error| Error::read(source, error))?;
+            let workbook = xlsb::read::read(&package, target, recorder)?;
             #[cfg(feature = "ods")]
             if target == FileFormat::Ods {
-                super::ods::source::opc(package.opc_package(), source, recorder)?;
+                super::ods::source::opc(package.opc_package(), source, &workbook, recorder)?;
             }
-            xlsb::read::read(&package, target, recorder).map(Model::from)
+            Ok(Model::from(workbook))
         },
         _ => Err(Error::not_implemented(source, target)),
     }
