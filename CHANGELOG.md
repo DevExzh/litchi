@@ -276,6 +276,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOCX, XLSX and PPTX readers spend less time and retain less buffer capacity
+  when applying markup compatibility to large XML parts.
 - **Breaking for callers handling missing DOC list labels.** Markdown repairs list bindings, preserves numbered nested cells, and displays reserved levels 9–11 as body text. Detached DOC `Paragraph::to_markdown` and `Table::to_markdown` return `unsupported_element` when numbering requires document context. Check `litchi_doc::Paragraph::needs_list_label_context()` or export the document.
 - `File::tolerance_report()` exposes `Defect::ListLabel` and `ListTableDefect::PlaceholderPosition`. A repair without a paragraph position returns `ListLabelError::MissingParagraphPosition`. A one-byte `PlfLfo` discards the list tables. A two- or three-byte `PlfLfo` keeps the definitions with empty overrides and records `AuxiliaryTableDefect::ListOverrides`.
 - DOC-to-DOCX conversion cancels numbering for list levels 9–12, including numbering inherited from paragraph styles. Reserved levels 9–11 produce a degraded numbering finding for `sprmPIlvl`.
