@@ -2142,45 +2142,45 @@ impl<'a> Writer<'a> {
         array: Option<Range>,
     ) {
         let xf = self.cell_xf(cell.xf);
-        let mut head = Vec::with_capacity(6);
-        head.extend_from_slice(&u16_of(cell.row as usize).to_le_bytes());
-        head.extend_from_slice(&u16_of(cell.column as usize).to_le_bytes());
-        head.extend_from_slice(&xf.to_le_bytes());
+        let [row_low, row_high] = u16_of(cell.row as usize).to_le_bytes();
+        let [column_low, column_high] = u16_of(cell.column as usize).to_le_bytes();
+        let [xf_low, xf_high] = xf.to_le_bytes();
+        let head = [row_low, row_high, column_low, column_high, xf_low, xf_high];
         let array_member = cell.formula.is_none() && array.is_some();
         if encoded.is_some() || array_member {
-            self.formula_record(records, sheet_index, cell, head, encoded, array);
+            self.formula_record(records, sheet_index, cell, &head, encoded, array);
             return;
         }
-        match &cell.value {
-            Value::Blank => records.push(0x0201, &head),
+        // The fixed-size cell records: the head, then at most eight bytes.
+        let mut payload = [0u8; 14];
+        payload[..6].copy_from_slice(&head);
+        let (kind, length) = match &cell.value {
+            Value::Blank => (0x0201, 6),
             Value::Number(number) => {
-                let mut payload = head;
                 if let Some(rk) = rk(*number) {
-                    payload.extend_from_slice(&rk.to_le_bytes());
-                    records.push(0x027E, &payload);
+                    payload[6..10].copy_from_slice(&rk.to_le_bytes());
+                    (0x027E, 10)
                 } else {
-                    payload.extend_from_slice(&number.to_le_bytes());
-                    records.push(0x0203, &payload);
+                    payload[6..14].copy_from_slice(&number.to_le_bytes());
+                    (0x0203, 14)
                 }
             },
             Value::Text(text) => {
                 let text = self.text(text, sheet_index, cell);
                 let isst = self.string_index(text);
-                let mut payload = head;
-                payload.extend_from_slice(&isst.to_le_bytes());
-                records.push(0x00FD, &payload);
+                payload[6..10].copy_from_slice(&isst.to_le_bytes());
+                (0x00FD, 10)
             },
             Value::Bool(flag) => {
-                let mut payload = head;
-                payload.extend_from_slice(&[u8::from(*flag), 0]);
-                records.push(0x0205, &payload);
+                payload[6..8].copy_from_slice(&[u8::from(*flag), 0]);
+                (0x0205, 8)
             },
             Value::Error(error) => {
-                let mut payload = head;
-                payload.extend_from_slice(&[biff8_error(*error), 1]);
-                records.push(0x0205, &payload);
+                payload[6..8].copy_from_slice(&[biff8_error(*error), 1]);
+                (0x0205, 8)
             },
-        }
+        };
+        records.push(kind, &payload[..length]);
     }
 
     /// The text of a cell, shortened to the BIFF8 cell-text limit.
@@ -2214,11 +2214,12 @@ impl<'a> Writer<'a> {
         records: &mut Records,
         sheet_index: usize,
         cell: &Cell,
-        head: Vec<u8>,
+        head: &[u8; 6],
         encoded: Option<&Encoded>,
         array: Option<Range>,
     ) {
-        let mut payload = head;
+        let mut payload = Vec::with_capacity(32);
+        payload.extend_from_slice(head);
         let mut string = None;
         match &cell.value {
             Value::Number(number) => payload.extend_from_slice(&number.to_le_bytes()),
