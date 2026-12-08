@@ -142,6 +142,8 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
                     &table,
                     #[cfg(feature = "doc")]
                     doc_context.as_ref(),
+                    #[cfg(feature = "rtf")]
+                    rtf_context.as_ref(),
                 )?;
             },
         }
@@ -154,7 +156,17 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
         },
         None => String::new(),
     };
+    #[cfg(not(feature = "rtf"))]
     let content_md = writer.finish();
+    // RTF field results after the last paragraph mark end the body.
+    #[cfg(feature = "rtf")]
+    let content_md = {
+        let mut content = writer.finish();
+        if let Some(context) = &rtf_context {
+            content.push_str(&context.trailing_markdown());
+        }
+        content
+    };
 
     // Combine metadata and content
     let mut markdown = String::with_capacity(metadata_md.len().saturating_add(content_md.len()));
@@ -166,6 +178,7 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
     }
     #[cfg(feature = "rtf")]
     if let Some(context) = &rtf_context {
+        context.check_cells_placed()?;
         for (key, body) in context.notes() {
             if !body.is_empty() {
                 super::inline::append_note_definition(&mut markdown, *key, body);
@@ -652,7 +665,12 @@ fn doc_note_definitions(
                     #[cfg(feature = "rtf")]
                     None,
                 )?,
-                DocumentElement::Table(table) => writer.write_table_in(&table, Some(context))?,
+                DocumentElement::Table(table) => writer.write_table_in(
+                    &table,
+                    Some(context),
+                    #[cfg(feature = "rtf")]
+                    None,
+                )?,
             }
         }
         let body = writer.finish();

@@ -1,15 +1,17 @@
-//! RTF inline projection: hyperlinks and note references placed in the body
-//! paragraphs by their offsets in the body text.
+//! RTF inline projection: hyperlinks, field results and note references
+//! placed in the body paragraphs, table cells and notes by their offsets.
 //!
-//! An RTF field keeps its cached result apart from the body text and records
-//! where it stands. A `HYPERLINK` field becomes a Markdown link around its
-//! result at that place, and another field shows its result as plain text
-//! there, with the results of fields nested in it. A field result the body
-//! paragraphs cannot hold (in a table cell or note, outside every
-//! paragraph, or spanning lines) is refused unless it is blank. A footnote or endnote reference becomes a note
-//! reference, and the note's text its definition after the body.
+//! An RTF field keeps its cached result apart from the text around it and
+//! records where it stands. A `HYPERLINK` field becomes a Markdown link
+//! around its result at that place, and another field shows its result as
+//! plain text there, with the results of the fields nested in it. A result
+//! that spans lines continues as new paragraphs (as lines in a table cell or
+//! note), and a result after the last paragraph mark ends the document. A
+//! footnote or endnote reference becomes a note reference, and the note's
+//! text its definition after the body.
 
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use litchi_markdown::escape;
@@ -26,16 +28,44 @@ pub(super) struct RtfContext {
     /// The note definitions, in source order: each note's key and its
     /// escaped Markdown text.
     notes: Vec<(NoteKey, String)>,
+    /// What the fields in table cells show, by field index.
+    cells: HashMap<usize, Vec<Segment>>,
+    /// The cell fields written so far.
+    placed_cells: RefCell<HashSet<usize>>,
+    /// What the fields after the last paragraph mark show.
+    trailing: Vec<Segment>,
 }
 
-/// Something the projection places between the characters of a paragraph.
-enum Insert {
-    /// A hyperlink with its shown text.
+/// A part of what a field shows.
+enum Segment {
+    /// Plain text on one line.
+    Text(String),
+    /// A paragraph mark between lines of the result.
+    Break,
+    /// A hyperlink with its shown text and escaped destination.
     Link {
         text: String,
         destination: String,
         title: Option<String>,
     },
+}
+
+/// A part of an RTF table cell's content.
+pub(super) enum CellSegment {
+    /// Text, its paragraphs separated by line feeds.
+    Text(String),
+    /// A hyperlink with its shown text and escaped destination.
+    Link {
+        text: String,
+        destination: String,
+        title: Option<String>,
+    },
+}
+
+/// Something the projection places between the characters of a paragraph.
+enum Insert {
+    /// What a field shows.
+    Result(Vec<Segment>),
     /// A note reference.
     Note(NoteKey),
 }
@@ -45,10 +75,10 @@ impl RtfContext {
     ///
     /// # Errors
     ///
-    /// Refuses a hyperlink or note reference the body paragraphs cannot
-    /// hold: one in a table cell, a note or another field's result, one at a
-    /// position outside every paragraph, and a hyperlink whose shown text
-    /// spans lines.
+    /// Refuses what Markdown cannot place: a note referenced from a table
+    /// cell or a field result, a field result in a story the export does not
+    /// hold, a hyperlink inside another hyperlink and a hyperlink whose shown
+    /// text spans lines.
     pub(super) fn new(document: &litchi_rtf::raw::Tree<'_>) -> Result<Self> {
         let ranges = document.paragraph_text_ranges();
         let mut inserts: HashMap<usize, Vec<(usize, Insert)>> = HashMap::new();
@@ -67,73 +97,73 @@ impl RtfContext {
         };
 
         let fields = document.fields();
+        let mut cells = HashMap::new();
+        let mut trailing = Vec::new();
+        let mut in_notes: HashMap<usize, Vec<Segment>> = HashMap::new();
         for (field_index, field) in fields.iter().enumerate() {
             match field.owner {
                 // Header and footer stories are not part of the export.
                 litchi_rtf::FieldOwner::Header | litchi_rtf::FieldOwner::Footer => continue,
                 // A field in another field's result shows inside that
-                // field's text.
-                litchi_rtf::FieldOwner::FieldResult => continue,
+                // field's text, and a form field's result is already part
+                // of the text around it.
+                litchi_rtf::FieldOwner::FieldResult | litchi_rtf::FieldOwner::FormField => {
+                    continue;
+                },
                 _ => {},
             }
             if hides_result(&field.instruction) {
                 continue;
             }
-            let text = displayed_result(fields, field_index, 0)?;
-            if text.is_empty() {
+            let segments = displayed(fields, field_index, 0)?;
+            if segments.is_empty() {
                 // A field with no cached result shows nothing.
                 continue;
             }
-            // A hyperlink whose instruction cannot be read, or another
-            // field, shows its result as plain text.
-            let link = field.hyperlink();
-            let what = if link.is_some() {
-                "hyperlink"
-            } else {
-                "field result"
-            };
-            let spans_lines = text.contains(['\n', '\r']);
-            if (field.owner != litchi_rtf::FieldOwner::Body || spans_lines)
-                && text.trim().is_empty()
-            {
-                // Blank space, such as a form field's placeholder, where
-                // the body paragraphs cannot hold it carries no content.
-                continue;
+            let blank = segments.iter().all(|segment| match segment {
+                Segment::Text(text) => text.trim().is_empty(),
+                Segment::Break => true,
+                Segment::Link { .. } => false,
+            });
+            let spans_lines = segments
+                .iter()
+                .any(|segment| matches!(segment, Segment::Break));
+            match field.owner {
+                litchi_rtf::FieldOwner::Body => {
+                    if spans_lines && blank {
+                        continue;
+                    }
+                    let what = if field.hyperlink().is_some() {
+                        "hyperlink"
+                    } else {
+                        "field result"
+                    };
+                    if ranges.last().is_none_or(|last| field.position > last.end) {
+                        // A result after the last paragraph mark ends the
+                        // document.
+                        if !trailing.is_empty() {
+                            trailing.push(Segment::Break);
+                        }
+                        trailing.extend(segments);
+                    } else {
+                        place(&mut inserts, field.position, Insert::Result(segments), what)?;
+                    }
+                },
+                // Blank space, such as a placeholder, where the body
+                // paragraphs cannot hold it carries no content.
+                _ if blank => {},
+                litchi_rtf::FieldOwner::TableCell(_) => {
+                    cells.insert(field_index, segments);
+                },
+                litchi_rtf::FieldOwner::Footnote | litchi_rtf::FieldOwner::Endnote => {
+                    in_notes.insert(field_index, segments);
+                },
+                _ => {
+                    return Err(unrepresentable(
+                        "Markdown export cannot place an RTF field result outside the document's text",
+                    ));
+                },
             }
-            if field.owner != litchi_rtf::FieldOwner::Body {
-                return Err(unrepresentable(format!(
-                    "Markdown export cannot place an RTF {what} outside the body paragraphs"
-                )));
-            }
-            if spans_lines {
-                return Err(unrepresentable(format!(
-                    "Markdown export cannot keep an RTF {what} whose text spans lines"
-                )));
-            }
-            let mut destination = String::new();
-            if let Some(link) = &link {
-                if let Some(target) = link.external_target() {
-                    destination.push_str(target);
-                }
-                if let Some(bookmark) = link.bookmark() {
-                    destination.push('#');
-                    destination.push_str(bookmark);
-                }
-            }
-            let insert = if destination.is_empty() {
-                Insert::Link {
-                    text,
-                    destination,
-                    title: None,
-                }
-            } else {
-                Insert::Link {
-                    text,
-                    destination: escape::link_destination(&destination).into_owned(),
-                    title: link.and_then(|link| link.screen_tip().map(str::to_owned)),
-                }
-            };
-            place(&mut inserts, field.position, insert, what)?;
         }
 
         let mut notes = Vec::new();
@@ -157,24 +187,39 @@ impl RtfContext {
                 Insert::Note(key),
                 "note reference",
             )?;
-            let body = note
-                .content
-                .trim()
-                .lines()
-                .map(|line| escape::text(line.trim_end()).into_owned())
-                .collect::<Vec<_>>()
-                .join("\n");
-            notes.push((key, body));
+            let mut results = Vec::new();
+            for event in &note.story_events {
+                if let litchi_rtf::StoryEvent::Field(field) = event
+                    && let Some(segments) = in_notes.remove(&field.field_index)
+                {
+                    results.push((field.position, segments));
+                }
+            }
+            notes.push((key, note_markdown(&note.content, results)?));
+        }
+        if !in_notes.is_empty() {
+            return Err(unrepresentable(
+                "Markdown export cannot place an RTF field result in a note it does not export",
+            ));
         }
         for paragraph in inserts.values_mut() {
             paragraph.sort_by_key(|(offset, _)| *offset);
         }
-        Ok(Self { inserts, notes })
+        Ok(Self {
+            inserts,
+            notes,
+            cells,
+            placed_cells: RefCell::new(HashSet::new()),
+            trailing,
+        })
     }
 
     /// Whether the document has nothing to place.
     pub(super) fn is_empty(&self) -> bool {
-        self.inserts.is_empty() && self.notes.is_empty()
+        self.inserts.is_empty()
+            && self.notes.is_empty()
+            && self.cells.is_empty()
+            && self.trailing.is_empty()
     }
 
     /// The pieces of the body paragraph at `index` whose runs show `texts`,
@@ -220,7 +265,108 @@ impl RtfContext {
         for (_, insert) in inserts {
             push_insert(&mut pieces, 0, insert);
         }
+        // A paragraph mark ending a field result at the end of the
+        // paragraph is the paragraph's own.
+        while matches!(pieces.last(), Some((_, Piece::Break))) {
+            pieces.pop();
+        }
         Ok(Some(pieces))
+    }
+
+    /// The parts of the RTF table cell `cell`: its text, with the results of
+    /// the fields in it at their places.
+    pub(super) fn cell_parts(&self, cell: &litchi_rtf::Cell<'_>) -> Vec<CellSegment> {
+        let text = cell.text();
+        let mut results: Vec<(usize, &[Segment])> = Vec::new();
+        for event in cell.story_events() {
+            if let litchi_rtf::CellStoryEvent::Field(field) = event
+                && let Some(segments) = self.cells.get(&field.field_index)
+            {
+                self.placed_cells.borrow_mut().insert(field.field_index);
+                results.push((field.position, segments));
+            }
+        }
+        if results.is_empty() {
+            return vec![CellSegment::Text(text.to_owned())];
+        }
+        results.sort_by_key(|(position, _)| *position);
+        let mut parts = Vec::new();
+        let mut current = String::new();
+        let mut at = 0usize;
+        for (position, segments) in results {
+            let position = floor_boundary(text, position.clamp(at, text.len()));
+            current.push_str(&text[at..position]);
+            at = position;
+            for segment in segments {
+                match segment {
+                    Segment::Text(piece) => current.push_str(piece),
+                    Segment::Break => current.push('\n'),
+                    Segment::Link {
+                        text,
+                        destination,
+                        title,
+                    } => {
+                        parts.push(CellSegment::Text(std::mem::take(&mut current)));
+                        parts.push(CellSegment::Link {
+                            text: text.clone(),
+                            destination: destination.clone(),
+                            title: title.clone(),
+                        });
+                    },
+                }
+            }
+        }
+        current.push_str(&text[at..]);
+        parts.push(CellSegment::Text(current));
+        parts.retain(|part| !matches!(part, CellSegment::Text(text) if text.is_empty()));
+        parts
+    }
+
+    /// Refuse a field result in a table cell that no written cell placed,
+    /// such as one in a nested table.
+    ///
+    /// # Errors
+    ///
+    /// Returns `unsupported_element` when a cell's field result was not
+    /// written.
+    pub(super) fn check_cells_placed(&self) -> Result<()> {
+        if self.placed_cells.borrow().len() < self.cells.len() {
+            return Err(unrepresentable(
+                "Markdown export cannot place an RTF field result in a nested table cell",
+            ));
+        }
+        Ok(())
+    }
+
+    /// The Markdown of the field results after the document's last
+    /// paragraph mark, as paragraphs, or an empty string.
+    pub(super) fn trailing_markdown(&self) -> String {
+        let mut markdown = String::new();
+        for segment in &self.trailing {
+            match segment {
+                Segment::Text(text) => markdown.push_str(&escape::text(text)),
+                Segment::Break => {
+                    let kept = markdown.trim_end().len();
+                    markdown.truncate(kept);
+                    markdown.push_str("\n\n");
+                },
+                Segment::Link {
+                    text,
+                    destination,
+                    title,
+                } => {
+                    markdown.push('[');
+                    markdown.push_str(&escape::text(text));
+                    super::writer::write_link_end(&mut markdown, destination, title.as_deref());
+                },
+            }
+        }
+        let kept = markdown.trim_end().len();
+        markdown.truncate(kept);
+        if !markdown.is_empty() {
+            markdown.push_str("\n\n");
+        }
+        markdown
     }
 
     /// The note definitions, in source order.
@@ -229,13 +375,15 @@ impl RtfContext {
     }
 }
 
-/// The text field `index` of `fields` shows: its cached result, with the
-/// results of the fields nested in it at their places.
-fn displayed_result(
-    fields: &[litchi_rtf::Field<'_>],
-    index: usize,
-    depth: usize,
-) -> Result<String> {
+/// What field `index` of `fields` shows: its cached result, with the
+/// results of the fields nested in it at their places, split into lines;
+/// a `HYPERLINK` field with a target shows it as one link.
+fn displayed(fields: &[litchi_rtf::Field<'_>], index: usize, depth: usize) -> Result<Vec<Segment>> {
+    if depth >= MAX_FIELD_DEPTH {
+        return Err(unrepresentable(
+            "Markdown export cannot show RTF fields nested this deeply",
+        ));
+    }
     let field = fields
         .get(index)
         .ok_or_else(|| super::invariant("an RTF nested field refers to a missing field"))?;
@@ -248,44 +396,167 @@ fn displayed_result(
             _ => None,
         })
         .collect();
-    if nested.is_empty() {
-        return Ok(result.to_owned());
-    }
-    if depth >= MAX_FIELD_DEPTH {
-        return Err(unrepresentable(
-            "Markdown export cannot show RTF fields nested this deeply",
-        ));
-    }
     nested.sort_by_key(|(position, _)| *position);
-    let mut text = String::new();
+    let mut segments = Vec::new();
     let mut at = 0usize;
     for (position, nested) in nested {
-        let position = position.clamp(at, result.len());
-        let before = result
-            .get(at..position)
-            .ok_or_else(|| super::invariant("an RTF nested field stands inside a character"))?;
-        text.push_str(before);
+        let position = floor_boundary(result, position.clamp(at, result.len()));
+        push_lines(&mut segments, &result[at..position]);
         at = position;
-        let Some(inner) = fields.get(nested) else {
-            continue;
-        };
-        if hides_result(&inner.instruction) {
-            continue;
-        }
-        let shown = displayed_result(fields, nested, depth + 1)?;
-        if !shown.is_empty()
-            && inner
-                .hyperlink()
-                .is_some_and(|link| link.external_target().is_some() || link.bookmark().is_some())
+        if fields
+            .get(nested)
+            .is_some_and(|inner| !hides_result(&inner.instruction))
         {
-            return Err(unrepresentable(
-                "Markdown export cannot place an RTF hyperlink inside another field's result",
-            ));
+            segments.extend(displayed(fields, nested, depth + 1)?);
         }
-        text.push_str(&shown);
     }
-    text.push_str(&result[at..]);
-    Ok(text)
+    push_lines(&mut segments, &result[at..]);
+    let segments = normalize(segments);
+    let Some(link) = field.hyperlink() else {
+        return Ok(segments);
+    };
+    let mut destination = String::new();
+    if let Some(target) = link.external_target() {
+        destination.push_str(target);
+    }
+    if let Some(bookmark) = link.bookmark() {
+        destination.push('#');
+        destination.push_str(bookmark);
+    }
+    if destination.is_empty() {
+        // A field with no target shows its result as plain text.
+        return Ok(segments);
+    }
+    let mut text = String::new();
+    for segment in segments {
+        match segment {
+            Segment::Text(piece) => text.push_str(&piece),
+            Segment::Break => {
+                return Err(unrepresentable(
+                    "Markdown export cannot keep an RTF hyperlink whose text spans lines",
+                ));
+            },
+            Segment::Link { .. } => {
+                return Err(unrepresentable(
+                    "Markdown export cannot place an RTF hyperlink inside another hyperlink",
+                ));
+            },
+        }
+    }
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(vec![Segment::Link {
+        text,
+        destination: escape::link_destination(&destination).into_owned(),
+        title: link.screen_tip().map(str::to_owned),
+    }])
+}
+
+/// Append `text` to `segments`, a paragraph mark between its lines.
+fn push_lines(segments: &mut Vec<Segment>, text: &str) {
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            segments.push(Segment::Break);
+        }
+        for (part, piece) in line.split('\r').enumerate() {
+            if part > 0 {
+                segments.push(Segment::Break);
+            }
+            if !piece.is_empty() {
+                segments.push(Segment::Text(piece.to_owned()));
+            }
+        }
+    }
+}
+
+/// `segments` with adjacent text joined, and no paragraph mark at the start
+/// or after another.
+fn normalize(segments: Vec<Segment>) -> Vec<Segment> {
+    let mut normalized: Vec<Segment> = Vec::with_capacity(segments.len());
+    for segment in segments {
+        match (normalized.last_mut(), segment) {
+            (Some(Segment::Text(previous)), Segment::Text(text)) => previous.push_str(&text),
+            (None | Some(Segment::Break), Segment::Break) => {},
+            (_, segment) => normalized.push(segment),
+        }
+    }
+    normalized
+}
+
+/// The largest character boundary of `text` at or before `index`.
+fn floor_boundary(text: &str, mut index: usize) -> usize {
+    index = index.min(text.len());
+    while !text.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+/// The Markdown text of a note's `content`, with field `results` placed at
+/// their offsets in it.
+fn note_markdown(content: &str, mut results: Vec<(usize, Vec<Segment>)>) -> Result<String> {
+    if results.is_empty() {
+        return Ok(content
+            .trim()
+            .lines()
+            .map(|line| escape::text(line.trim_end()).into_owned())
+            .collect::<Vec<_>>()
+            .join("\n"));
+    }
+    results.sort_by_key(|(position, _)| *position);
+    // Each line as text to escape and Markdown to keep.
+    let mut lines: Vec<Vec<(bool, String)>> = vec![Vec::new()];
+    let push_text = |lines: &mut Vec<Vec<(bool, String)>>, text: &str| {
+        for (index, line) in text.split('\n').enumerate() {
+            if index > 0 {
+                lines.push(Vec::new());
+            }
+            if let Some(current) = lines.last_mut() {
+                current.push((false, line.trim_end_matches('\r').to_owned()));
+            }
+        }
+    };
+    let mut at = 0usize;
+    for (position, segments) in results {
+        let position = floor_boundary(content, position.clamp(at, content.len()));
+        push_text(&mut lines, &content[at..position]);
+        at = position;
+        for segment in segments {
+            match segment {
+                Segment::Text(text) => push_text(&mut lines, &text),
+                Segment::Break => lines.push(Vec::new()),
+                Segment::Link {
+                    text,
+                    destination,
+                    title,
+                } => {
+                    let mut link = String::from("[");
+                    link.push_str(&escape::text(&text));
+                    super::writer::write_link_end(&mut link, &destination, title.as_deref());
+                    if let Some(current) = lines.last_mut() {
+                        current.push((true, link));
+                    }
+                },
+            }
+        }
+    }
+    push_text(&mut lines, &content[at..]);
+    let rendered: Vec<String> = lines
+        .into_iter()
+        .map(|line| {
+            let mut out = String::new();
+            for (markdown, piece) in line {
+                if markdown {
+                    out.push_str(&piece);
+                } else {
+                    out.push_str(&escape::text(&piece));
+                }
+            }
+            out.trim_end().to_owned()
+        })
+        .collect();
+    Ok(rendered.join("\n").trim().to_owned())
 }
 
 /// The deepest nesting of field results the export reads.
@@ -330,22 +601,29 @@ fn push_text(
 
 fn push_insert(pieces: &mut Vec<(usize, Piece)>, run: usize, insert: &Insert) {
     match insert {
-        Insert::Link {
-            text,
-            destination,
-            title,
-        } if !destination.is_empty() => {
-            pieces.push((run, Piece::LinkStart));
-            pieces.push((run, Piece::Plain(text.clone())));
-            pieces.push((
-                run,
-                Piece::LinkEnd {
-                    destination: destination.clone(),
-                    title: title.clone(),
-                },
-            ));
+        Insert::Result(segments) => {
+            for segment in segments {
+                match segment {
+                    Segment::Text(text) => pieces.push((run, Piece::Plain(text.clone()))),
+                    Segment::Break => pieces.push((run, Piece::Break)),
+                    Segment::Link {
+                        text,
+                        destination,
+                        title,
+                    } => {
+                        pieces.push((run, Piece::LinkStart));
+                        pieces.push((run, Piece::Plain(text.clone())));
+                        pieces.push((
+                            run,
+                            Piece::LinkEnd {
+                                destination: destination.clone(),
+                                title: title.clone(),
+                            },
+                        ));
+                    },
+                }
+            }
         },
-        Insert::Link { text, .. } => pieces.push((run, Piece::Plain(text.clone()))),
         Insert::Note(key) => pieces.push((run, Piece::Note(*key))),
     }
 }

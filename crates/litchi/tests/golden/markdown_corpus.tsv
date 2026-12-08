@@ -61,10 +61,11 @@
 # shows its cached result as plain text: tdf150267.rtf gains "Jeff Smith",
 # barcode_display_fields.rtf its two barcode results and
 # typed_hyperlinks_and_references.rtf its REF, PAGEREF and NOTEREF results.
-# Reviewed behaviour change: an RTF field result Markdown cannot place is refused
-# instead of dropped: tdf169298.rtf, whose DOCVARIABLE result spans two lines, and
-# rtf/field-status-dirty-private.rtf, field-status-edited.rtf and field-status-locked.rtf,
-# whose STATUS result stands outside every paragraph.
+# Reviewed behaviour change: RTF field results show where they stand, results that
+# span lines as paragraphs: tdf169298.rtf shows its two-line DOCVARIABLE result,
+# rtf/field-status-dirty-private.rtf, field-status-edited.rtf and field-status-locked.rtf
+# their STATUS result after the last paragraph mark, and fdo82071.rtf (both copies) and
+# tdf134614_toc_indent.rtf their TOC entries, each a link to its heading.
 govdocs1/doc/381233.doc	3388:ca6d8ca33c1f3f80	=	3315:d7953d0c3d9ca739	=	3779:c98fde79e44546b3	=
 govdocs1/doc/387660.doc	11026:f37d3cae9910fffa	=	11007:7c7a56b8f3604187	=	14152:d847f2ee5aa5d96f	=
 govdocs1/doc/532241.doc	827:a5f0cf67c1f6fac7	=	816:cdcfaffd9fa274f6	=	1205:e6494cdad400f7d9	=
@@ -186,7 +187,7 @@ libreoffice-core/sw/qa/extras/rtfimport/data/165717.rtf	92:bb0e50e14b51479c	=	=	
 libreoffice-core/sw/qa/extras/rtfimport/data/fdo44984.rtf	28:93da492864d8d0d1	=	=	=	55:518c7498f724e6b8	=
 libreoffice-core/sw/qa/extras/rtfimport/data/fdo53556.rtf	!ParseError	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfimport/data/fdo57708.rtf	14:72ca9a21e1ae312b	=	10:e78dccbcd1019bcb	=	116:a5b835c8e45148ea	=
-libreoffice-core/sw/qa/extras/rtfimport/data/fdo82071.rtf	!Unsupported	=	=	=	=	=
+libreoffice-core/sw/qa/extras/rtfimport/data/fdo82071.rtf	33:d1f764f67570a2b7	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfimport/data/fdo85179.rtf	2:08547e07b5084555	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfimport/data/hidden-para-separator.rtf	26:2daf406f38dd1295	=	14:269c5027b9c20335	=	279:b1ce10cf74348cbd	=
 libreoffice-core/sw/qa/extras/rtfimport/data/ole-inline.rtf	2:08547e07b5084555	=	=	=	=	=
@@ -199,7 +200,7 @@ libreoffice-core/sw/qa/extras/rtfimport/data/tdf148544.rtf	445:5bcbccb1090529a5	
 libreoffice-core/sw/qa/extras/rtfimport/data/tdf163003.rtf	59:0c9179561ed54812	=	55:b0203fcf1f2c181e	=	382:e3abe5ad9118bbf2	=
 libreoffice-core/sw/qa/extras/rtfimport/data/tdf165923.rtf	43:61eb88b805e267a7	=	=	=	275:7f4fb9cec4bd93d8	=
 libreoffice-core/sw/qa/extras/rtfimport/data/tdf167710.rtf	2:08547e07b5084555	=	=	=	=	=
-libreoffice-core/sw/qa/extras/rtfimport/data/tdf169298.rtf	!Unsupported	=	=	=	=	=
+libreoffice-core/sw/qa/extras/rtfimport/data/tdf169298.rtf	59:289a1a03148ec932	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfimport/data/tdf91684.rtf	2:08547e07b5084555	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfimport/data/tdf96308-tabpos.rtf	63:26f9bea4a0948737	=	=	=	95:11d5606e7cb76fcf	=
 libreoffice-core/sw/qa/extras/rtfimport/data/tdf96326.rtf	40:730a679d79a972f2	=	=	=	=	=
@@ -458,11 +459,11 @@ rtf/cjklist16.rtf	460:92427f6a952a1e25	=	=	=	710:43c9f645aff960ba	=
 rtf/cjklist20.rtf	460:92427f6a952a1e25	=	=	=	710:43c9f645aff960ba	=
 rtf/cjklist21.rtf	460:92427f6a952a1e25	=	=	=	710:43c9f645aff960ba	=
 rtf/column-break.rtf	7:8a7794b77af2325b	=	=	=	=	=
-rtf/fdo82071.rtf	!Unsupported	=	=	=	=	=
+rtf/fdo82071.rtf	33:d1f764f67570a2b7	=	=	=	=	=
 rtf/fdo86750.rtf	28:ea205d96a24a6bdb	=	=	=	=	=
-rtf/field-status-dirty-private.rtf	!Unsupported	=	=	=	=	=
-rtf/field-status-edited.rtf	!Unsupported	=	=	=	=	=
-rtf/field-status-locked.rtf	!Unsupported	=	=	=	=	=
+rtf/field-status-dirty-private.rtf	22:d62044371958403d	=	=	=	=	=
+rtf/field-status-edited.rtf	15:5295a850c770b08e	=	=	=	=	=
+rtf/field-status-locked.rtf	15:9ff40df9ed2f77db	=	=	=	=	=
 rtf/hex-crlf-text.rtf	19:d80194be3d775d64	=	=	=	=	=
 rtf/hidden-linebreaks.rtf	32:4dd8309de63570f3	=	=	=	304:680f0dc973ed5e6f	=
 rtf/hyperlink-target.rtf	54:8ef71d552a7e7dc6	=	=	=	=	=
@@ -483,7 +484,7 @@ rtf/repeated-deftab-cjk.rtf	106:38752727c85fcaab	=	=	=	379:7864ae041fcebe52	=
 rtf/repeated-deftab.rtf	106:0b22d37e95258bb9	=	76:dbbc6214446a9e79	=	305:2cfa8859574a689e	=
 rtf/table-cell-horizontal-merge.rtf	38:8e3f69cd5685d647	=	=	=	65:a09ce36ed68cd387	=
 rtf/table-cell-vertical-merge.rtf	103:4d01ca3836c665d8	=	=	=	145:55ff6cc09c8a6bb6	=
-rtf/tdf134614_toc_indent.rtf	!Unsupported	=	=	=	=	=
+rtf/tdf134614_toc_indent.rtf	164:b60ab87cf74e9e24	=	156:14d3d77f5220c6d4	=	164:b60ab87cf74e9e24	=
 rtf/test10001Encoding.rtf	!ParseError	=	=	=	=	=
 rtf/test10007Encoding.rtf	!ParseError	=	=	=	=	=
 rtf/test437Encoding.rtf	92:0d46dccb0f30a64f	=	80:99623e9142037b7b	=	92:0d46dccb0f30a64f	=

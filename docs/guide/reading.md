@@ -318,7 +318,9 @@ their definitions after the body, and pictures become images whose bytes are
 a `data:` URI; a picture whose bytes cannot be read, or that would take
 the export past 64 MiB of image data, becomes its alternative text as
 `![alt]`. RTF hyperlinks, footnotes and endnotes convert the same way, and
-other RTF fields show their results as plain text. A field with a cached
+other RTF fields show their results as plain text, in body paragraphs,
+table cells and notes alike; a result that spans lines, such as a table of
+contents, continues as new paragraphs. A field with a cached
 result shows that result, not its instruction. A field without one shows
 nothing, except a `MACROBUTTON` or `GOTOBUTTON` field, which shows its
 button text, and a `SYMBOL` field, which shows its character; an `EQ` field
@@ -326,7 +328,7 @@ without a result, which Word draws from its instruction, returns
 `unsupported_element`. A DOCX tracked
 insertion shows and a tracked deletion does not; a page or column break
 starts a new paragraph. What Markdown cannot place, such as a DOCX text box,
-an RTF note in a table cell or an RTF field result that spans lines,
+an RTF note in a table cell or an RTF hyperlink whose text spans lines,
 returns `unsupported_element`; ODT
 hyperlinks, notes and images still do.
 

@@ -14,12 +14,14 @@ use memchr::memchr;
 use super::doc::DocContext;
 #[cfg(feature = "docx")]
 use super::docx::{ParagraphProjection, RunPiece, RunProjection};
+#[cfg(feature = "doc")]
+use super::inline::EmbeddedImage;
 #[cfg(any(feature = "doc", feature = "rtf"))]
 use super::inline::NoteKey;
 #[cfg(any(feature = "doc", feature = "rtf"))]
 use super::inline::Piece;
-#[cfg(feature = "doc")]
-use super::inline::{EmbeddedImage, escape_html_attribute};
+#[cfg(any(feature = "doc", feature = "rtf"))]
+use super::inline::escape_html_attribute;
 #[cfg(feature = "rtf")]
 use super::rtf::RtfContext;
 use super::{invariant, unrepresentable};
@@ -316,12 +318,12 @@ enum CellPart {
     Text(String),
     #[cfg(any(feature = "doc", feature = "docx"))]
     Math(String),
-    #[cfg(feature = "doc")]
+    #[cfg(any(feature = "doc", feature = "rtf"))]
     LinkStart {
         destination: String,
         title: Option<String>,
     },
-    #[cfg(feature = "doc")]
+    #[cfg(any(feature = "doc", feature = "rtf"))]
     LinkEnd,
     #[cfg(feature = "doc")]
     Note(NoteKey),
@@ -335,6 +337,7 @@ enum CellPart {
 fn extract_table_cell_data(
     table: &Table,
     #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
+    #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
 ) -> Result<Vec<Vec<Vec<CellPart>>>> {
     let rows = table.rows()?;
     if rows.is_empty() {
@@ -351,6 +354,8 @@ fn extract_table_cell_data(
                         cell,
                         #[cfg(feature = "doc")]
                         doc,
+                        #[cfg(feature = "rtf")]
+                        rtf,
                     )
                 })
                 .collect()
@@ -367,7 +372,32 @@ fn extract_table_cell_data(
 fn cell_parts(
     cell: &crate::view::document::Cell,
     #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
+    #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
 ) -> Result<Vec<CellPart>> {
+    #[cfg(feature = "rtf")]
+    if let Some(context) = rtf
+        && let crate::view::document::Cell::Rtf(cell) = cell
+    {
+        let mut parts = Vec::new();
+        for segment in context.cell_parts(cell) {
+            match segment {
+                super::rtf::CellSegment::Text(text) => parts.push(CellPart::Text(text)),
+                super::rtf::CellSegment::Link {
+                    text,
+                    destination,
+                    title,
+                } => {
+                    parts.push(CellPart::LinkStart { destination, title });
+                    parts.push(CellPart::Text(text));
+                    parts.push(CellPart::LinkEnd);
+                },
+            }
+        }
+        if parts.is_empty() {
+            parts.push(CellPart::Text(String::new()));
+        }
+        return Ok(parts);
+    }
     #[cfg(feature = "docx")]
     if let crate::view::document::Cell::Docx(cell) = cell {
         let paragraphs = cell.paragraphs()?;
@@ -485,6 +515,8 @@ fn doc_cell_parts(
                     parts.push(CellPart::Math(latex.to_owned()));
                 }
             },
+            #[cfg(feature = "rtf")]
+            Piece::Break => text.push('\n'),
             Piece::LinkStart => {
                 flush(text, parts);
                 let (destination, title) = ends
@@ -1248,6 +1280,15 @@ impl MarkdownWriter {
                 },
                 #[cfg(feature = "doc")]
                 Piece::Run => self.write_run(run_at(index)?)?,
+                #[cfg(feature = "rtf")]
+                Piece::Break => {
+                    self.close_formatting();
+                    let kept = self.buffer.trim_end_matches([' ', '\t']).len();
+                    self.buffer.truncate(kept);
+                    if !self.buffer.is_empty() && !self.buffer.ends_with("\n\n") {
+                        self.buffer.push_str("\n\n");
+                    }
+                },
                 Piece::LinkStart => {
                     self.close_formatting();
                     self.buffer.push('[');
@@ -1708,6 +1749,8 @@ impl MarkdownWriter {
             table,
             #[cfg(feature = "doc")]
             None,
+            #[cfg(feature = "rtf")]
+            None,
         )
     }
 
@@ -1717,6 +1760,7 @@ impl MarkdownWriter {
         &mut self,
         table: &Table,
         #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
+        #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
     ) -> Result<()> {
         // Check if table has merged cells
         let has_merged_cells = self.table_has_merged_cells(table)?;
@@ -1724,6 +1768,8 @@ impl MarkdownWriter {
             table,
             #[cfg(feature = "doc")]
             doc,
+            #[cfg(feature = "rtf")]
+            rtf,
         )?;
 
         match self.options.table_style {
@@ -1825,7 +1871,7 @@ impl MarkdownWriter {
     /// whose `|` is written `\vert`, and links, note references and images
     /// with their `|` escaped, so that nothing ends the cell.
     fn write_markdown_cell(&mut self, parts: &[CellPart]) {
-        #[cfg(feature = "doc")]
+        #[cfg(any(feature = "doc", feature = "rtf"))]
         let mut link: Option<(&str, Option<&str>)> = None;
         for part in parts {
             match part {
@@ -1836,12 +1882,12 @@ impl MarkdownWriter {
                     let equation = self.format_equation(&latex, true);
                     self.buffer.push_str(&equation);
                 },
-                #[cfg(feature = "doc")]
+                #[cfg(any(feature = "doc", feature = "rtf"))]
                 CellPart::LinkStart { destination, title } => {
                     link = Some((destination, title.as_deref()));
                     self.buffer.push('[');
                 },
-                #[cfg(feature = "doc")]
+                #[cfg(any(feature = "doc", feature = "rtf"))]
                 CellPart::LinkEnd => {
                     let mut end = String::new();
                     if let Some((destination, title)) = link.take() {
@@ -1875,7 +1921,7 @@ impl MarkdownWriter {
                 CellPart::Math(latex) => {
                     Self::escape_html_to_buffer(&mut html, &self.format_equation(latex, true));
                 },
-                #[cfg(feature = "doc")]
+                #[cfg(any(feature = "doc", feature = "rtf"))]
                 CellPart::LinkStart { destination, title } => {
                     html.push_str("<a href=\"");
                     escape_html_attribute(&mut html, destination);
@@ -1887,7 +1933,7 @@ impl MarkdownWriter {
                     }
                     html.push('>');
                 },
-                #[cfg(feature = "doc")]
+                #[cfg(any(feature = "doc", feature = "rtf"))]
                 CellPart::LinkEnd => html.push_str("</a>"),
                 #[cfg(feature = "doc")]
                 CellPart::Note(key) => {
@@ -2596,7 +2642,7 @@ mod odt_tests {
 /// Append the end of a link, `](<destination> "title")`, to `output`. The
 /// destination is already escaped.
 #[cfg(any(feature = "doc", feature = "rtf"))]
-fn write_link_end(output: &mut String, destination: &str, title: Option<&str>) {
+pub(super) fn write_link_end(output: &mut String, destination: &str, title: Option<&str>) {
     output.push_str("](<");
     output.push_str(destination);
     output.push('>');

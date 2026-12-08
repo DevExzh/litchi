@@ -177,43 +177,63 @@ mod rtf {
     }
 
     #[test]
-    fn hyperlinks_nested_in_another_field_result_are_refused() {
+    fn hyperlinks_nested_in_another_field_result_become_links() {
         let source = r#"{\rtf1\ansi Go {\field{\*\fldinst REF ch2}{\fldrslt see {\field{\*\fldinst HYPERLINK "https://example.org/"}{\fldrslt site}} now}}.\par}"#;
-        let error = markdown(source).unwrap_err();
+        assert_eq!(
+            markdown(source).unwrap(),
+            "Go see [site](<https://example.org/>) now.\n\n"
+        );
+
+        let nested = r#"{\rtf1\ansi Go {\field{\*\fldinst HYPERLINK "https://example.org/"}{\fldrslt see {\field{\*\fldinst HYPERLINK "https://example.net/"}{\fldrslt site}}}}.\par}"#;
+        let error = markdown(nested).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
         assert!(
-            error.message().contains("inside another field"),
+            error.message().contains("inside another hyperlink"),
             "{error:?}"
         );
     }
 
     #[test]
-    fn field_results_the_body_cannot_hold_are_refused() {
-        let lines = r#"{\rtf1\ansi A {\field{\*\fldinst INCLUDETEXT "part.rtf"}{\fldrslt one\par two}} B\par}"#;
-        let error = markdown(lines).unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
-        assert!(error.message().contains("spans lines"), "{error:?}");
+    fn field_results_spanning_lines_become_paragraphs() {
+        let source = r#"{\rtf1\ansi A {\field{\*\fldinst INCLUDETEXT "part.rtf"}{\fldrslt one\par two}} B\par}"#;
+        assert_eq!(markdown(source).unwrap(), "A one\n\ntwo B\n\n");
 
-        let cell = r#"{\rtf1\ansi Before\par\trowd\cellx2000\intbl A {\field{\*\fldinst PAGE}{\fldrslt 3}}\cell\row\pard After\par}"#;
-        let error = markdown(cell).unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
-        assert!(error.message().contains("RTF field result"), "{error:?}");
+        let toc = r#"{\rtf1\ansi {\field{\*\fldinst TOC \\o "1-3"}{\fldrslt {\field{\*\fldinst HYPERLINK \\l "_Toc1"}{\fldrslt Intro\tab {\field{\*\fldinst PAGEREF _Toc1}{\fldrslt 1}}}}\par Scope\tab 2\par}}Body\par}"#;
+        assert_eq!(
+            markdown(toc).unwrap(),
+            "[Intro\t1](<#_Toc1>)\n\nScope\t2\n\nBody\n\n"
+        );
+    }
+
+    #[test]
+    fn field_results_in_table_cells_and_notes_are_placed() {
+        let cell = r#"{\rtf1\ansi Before\par\trowd\cellx2000\intbl A {\field{\*\fldinst PAGE}{\fldrslt 3}} B\cell\row\pard After\par}"#;
+        let output = markdown(cell).unwrap();
+        assert!(output.contains("A 3 B"), "{output:?}");
+
+        let link = r#"{\rtf1\ansi Before\par\trowd\cellx2000\intbl A {\field{\*\fldinst HYPERLINK "https://example.org/"}{\fldrslt site}}\cell\row\pard After\par}"#;
+        let output = markdown(link).unwrap();
+        assert!(
+            output.contains("A [site](<https://example.org/>)"),
+            "{output:?}"
+        );
+
+        let note = r#"{\rtf1\ansi Text{\footnote\pard\plain {\super\chftn} See page {\field{\*\fldinst PAGE}{\fldrslt 7}}.}\par}"#;
+        assert_eq!(
+            markdown(note).unwrap(),
+            "Text[^fn-1]\n\n[^fn-1]: See page 7.\n"
+        );
 
         // A blank form-field placeholder in a cell carries no content.
-        let blank = r#"{\rtf1\ansi Before\par\trowd\cellx2000\intbl A {\field{\*\fldinst FORMTEXT}{\fldrslt \u8194\'20\u8194\'20}}\cell\row\pard After\par}"#;
+        let blank = r#"{\rtf1\ansi Before\par\trowd\cellx2000\intbl A {\field{\*\fldinst FORMTEXT}{\fldrslt 膔\'20膔\'20}}\cell\row\pard After\par}"#;
         assert!(markdown(blank).is_ok());
     }
 
     #[test]
-    fn notes_and_hyperlinks_in_table_cells_are_refused() {
+    fn notes_in_table_cells_are_refused() {
         let note = r#"{\rtf1\ansi Before\par\trowd\cellx2000\intbl A{\footnote X}\cell\row\pard After\par}"#;
         let error = markdown(note).unwrap_err();
         assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
         assert!(error.message().contains("table cell"), "{error:?}");
-
-        let link = r#"{\rtf1\ansi Before\par\trowd\cellx2000\intbl A{\field{\*\fldinst HYPERLINK "https://example.org/"}{\fldrslt site}}\cell\row\pard After\par}"#;
-        let error = markdown(link).unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
-        assert!(error.message().contains("RTF hyperlink"), "{error:?}");
     }
 }

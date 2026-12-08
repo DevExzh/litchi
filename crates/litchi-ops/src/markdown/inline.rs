@@ -211,7 +211,7 @@ fn data_uri(mime: &str, bytes: &[u8]) -> String {
 }
 
 /// Escape `text` for a double-quoted HTML attribute value.
-#[cfg(feature = "doc")]
+#[cfg(any(feature = "doc", feature = "rtf"))]
 pub(super) fn escape_html_attribute(output: &mut String, text: &str) {
     for character in text.chars() {
         match character {
@@ -393,6 +393,10 @@ pub(super) enum Piece {
     /// The whole run, through the ordinary run writer (an equation).
     #[cfg(feature = "doc")]
     Run,
+    /// A paragraph mark inside a field's result: what follows starts a
+    /// new paragraph.
+    #[cfg(feature = "rtf")]
+    Break,
     /// The start of a link.
     LinkStart,
     /// The end of a link and its destination.
