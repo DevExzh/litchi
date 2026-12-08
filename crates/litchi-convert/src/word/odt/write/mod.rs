@@ -297,6 +297,13 @@ fn literal(out: &mut String, text: &str) -> bool {
 fn element(name: &str, attrs: &str, children: &str) -> String {
     if children.is_empty() {
         format!("<{name}{attrs}/>")
+    } else if children.as_bytes()[0].is_ascii_whitespace()
+        && children.bytes().all(|b| b.is_ascii_whitespace())
+    {
+        let mut out = format!("<{name}{attrs}>");
+        literal(&mut out, children);
+        let _ = write!(out, "</{name}>");
+        out
     } else {
         format!("<{name}{attrs}>{children}</{name}>")
     }
@@ -315,5 +322,37 @@ fn styled(out: &mut String, tag: &str, attr_name: &str, style: &str) {
     out.push_str(tag);
     if !style.is_empty() {
         attr(out, attr_name, style);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn whitespace_only_revision_author_is_preserved() {
+        let revision = Revision {
+            kind: RevisionKind::Inserted,
+            author: " ".into(),
+            date: None,
+        };
+        let doc = Document {
+            body: vec![Block::Paragraph(Paragraph {
+                inlines: vec![Inline::Text {
+                    text: "inserted".into(),
+                    props: RunProps {
+                        revision: Some(revision),
+                        ..Default::default()
+                    },
+                }],
+                ..Default::default()
+            })],
+            ..Default::default()
+        };
+        let options = crate::Options::new();
+        let bytes = write(&doc, &mut Recorder::new(&options)).unwrap();
+        let pkg = litchi_odf_common::core::OwnedPackage::from_bytes(bytes).unwrap();
+        let content = String::from_utf8(pkg.get_file("content.xml").unwrap()).unwrap();
+        assert!(content.contains("<dc:creator>&#32;</dc:creator>"));
     }
 }
