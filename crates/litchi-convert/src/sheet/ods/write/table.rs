@@ -6,7 +6,7 @@ use std::fmt::Write as _;
 use std::io::Write;
 
 use super::{
-    cells::{Cells, span_attrs},
+    cells::{CellRun, Cells, span_attrs},
     names,
     styles::{Styles, width_twips},
 };
@@ -20,13 +20,14 @@ pub(super) fn write_table(
     sheet: &Sheet,
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
-    let mut out = opening(&model, sheet);
+    let columns = columns(sheet);
+    let mut out = opening(&model, sheet, &columns);
     let send = |sink: &mut dyn Write, s: &str| {
         sink.write_all(s.as_bytes())
             .map_err(|e| Error::write(FileFormat::Ods, litchi_core::Error::Io(e)))
     };
     send(sink, &out)?;
-    let mut next = rows(&model, sheet);
+    let mut next = rows(&model, sheet, &columns);
     while next(&mut out, rec)? {
         send(sink, &out)?;
     }
@@ -36,7 +37,7 @@ pub(super) fn write_table(
     send(sink, &out)
 }
 
-pub(super) fn opening(model: &Cells<'_>, sheet: &Sheet) -> String {
+pub(super) fn opening(model: &Cells<'_>, sheet: &Sheet, columns: &[ColumnSpan]) -> String {
     let mut out = format!(r#"<table:table table:name="{}""#, escaped(&sheet.name));
     if sheet.visibility != Visibility::Visible {
         out.push_str(r#" table:style-name="hidden""#);
@@ -45,7 +46,20 @@ pub(super) fn opening(model: &Cells<'_>, sheet: &Sheet) -> String {
         let _ = write!(out, r#" table:print-ranges="{}""#, escaped(&ranges));
     }
     out.push('>');
-    columns(&mut out, sheet, model.styles);
+    let mut first = 0;
+    for col in columns {
+        out.push_str("<table:table-column");
+        repeat_attr(&mut out, "columns", col.end - first);
+        if let Some(width) = col.width.filter(|w| width_twips(*w) != 0) {
+            let _ = write!(out, r#" table:style-name="co{}""#, width_twips(width));
+        }
+        if col.hidden || col.width == Some(0.) {
+            out.push_str(r#" table:visibility="collapse""#);
+        }
+        default_style(&mut out, model.styles, col.xf);
+        out.push_str("/>");
+        first = col.end;
+    }
     out
 }
 
@@ -53,6 +67,7 @@ pub(super) fn opening(model: &Cells<'_>, sheet: &Sheet) -> String {
 pub(super) fn rows<'a>(
     model: &'a Cells<'a>,
     sheet: &'a Sheet,
+    columns: &'a [ColumnSpan],
 ) -> impl FnMut(&mut String, &mut Recorder<'_>) -> Result<bool> + 'a {
     let mut starts = sheet.merges.clone();
     starts.sort_unstable();
@@ -171,7 +186,7 @@ pub(super) fn rows<'a>(
             default_style(out, model.styles, xf);
         }
         out.push('>');
-        row_cells(out, model, row, this_row, &active, rec)?;
+        row_cells(out, model, row, this_row, &active, columns, rec)?;
         out.push_str("</table:table-row>");
         row = next;
         Ok(true)
@@ -191,53 +206,39 @@ fn repeat_attr(out: &mut String, axis: &str, repeat: u32) {
     }
 }
 
-fn columns(out: &mut String, sheet: &Sheet, styles: &Styles) {
-    fn column(
-        out: &mut String,
-        n: u32,
-        width: Option<f64>,
-        hidden: bool,
-        xf: Option<u32>,
-        styles: &Styles,
-    ) {
-        out.push_str("<table:table-column");
-        repeat_attr(out, "columns", n);
-        if let Some(width) = width.filter(|w| width_twips(*w) != 0) {
-            let _ = write!(out, r#" table:style-name="co{}""#, width_twips(width));
-        }
-        if hidden || width == Some(0.) {
-            out.push_str(r#" table:visibility="collapse""#);
-        }
-        if let Some(xf) = xf {
-            default_style(out, styles, xf);
-        }
-        out.push_str("/>");
-    }
-    let mut cols: Vec<_> = sheet.columns.iter().collect();
-    cols.sort_by_key(|c| c.first);
+/// Column declarations in document order, including gaps. Their default
+/// cell styles are also used to decide which direct overrides to emit.
+pub(super) struct ColumnSpan {
+    end: u32,
+    width: Option<f64>,
+    hidden: bool,
+    xf: u32,
+}
+
+pub(super) fn columns(sheet: &Sheet) -> Vec<ColumnSpan> {
+    let default = |end| ColumnSpan {
+        end,
+        width: sheet.default_column_width,
+        hidden: false,
+        xf: 0,
+    };
+    let mut declared: Vec<_> = sheet.columns.iter().collect();
+    declared.sort_by_key(|c| c.first);
+    let mut spans = Vec::new();
     let mut pos = 0;
-    for c in cols {
+    for c in declared {
         if c.first > pos {
-            column(
-                out,
-                c.first - pos,
-                sheet.default_column_width,
-                false,
-                None,
-                styles,
-            );
+            spans.push(default(c.first));
+            pos = c.first;
         }
-        let first = pos.max(c.first);
-        if first <= c.last {
-            column(
-                out,
-                c.last - first + 1,
-                c.width.or(sheet.default_column_width),
-                c.hidden,
-                c.xf,
-                styles,
-            );
+        if pos <= c.last {
             pos = c.last + 1;
+            spans.push(ColumnSpan {
+                end: pos,
+                width: c.width.or(sheet.default_column_width),
+                hidden: c.hidden,
+                xf: c.xf.unwrap_or(0),
+            });
         }
     }
     let extent = if sheet.default_column_width.is_some() {
@@ -253,15 +254,9 @@ fn columns(out: &mut String, sheet: &Sheet, styles: &Styles) {
             + 1
     };
     if extent > pos {
-        column(
-            out,
-            extent - pos,
-            sheet.default_column_width,
-            false,
-            None,
-            styles,
-        );
+        spans.push(default(extent));
     }
+    spans
 }
 
 fn empty(out: &mut String, covered: bool, repeat: u32) {
@@ -283,8 +278,14 @@ fn row_cells(
     row: u32,
     mut cells: &[Cell],
     active: &BTreeMap<u32, Range>,
+    columns: &[ColumnSpan],
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
+    let row_xf = model.book.sheets[model.sheet]
+        .rows
+        .get(&row)
+        .and_then(|info| info.xf);
+    let mut columns = columns.iter().peekable();
     let mut merges = active.values().peekable();
     let mut col = 0;
     loop {
@@ -324,7 +325,18 @@ fn row_cells(
                     run += 1;
                 }
             }
-            model.write(out, cell, covered, anchor.copied(), run, rec)?;
+            while columns.next_if(|c| c.end <= col).is_some() {}
+            // A direct style is needed for a repeated cell crossing two
+            // column defaults, unless the row itself supplies the default.
+            let inherited =
+                row_xf.or_else(|| columns.peek().filter(|c| col + run <= c.end).map(|c| c.xf));
+            let layout = CellRun {
+                covered,
+                span: anchor.copied(),
+                repeat: run,
+                inherited,
+            };
+            model.write(out, cell, layout, rec)?;
             cells = &cells[run as usize..];
             col += run;
         } else if let Some(r) = anchor {

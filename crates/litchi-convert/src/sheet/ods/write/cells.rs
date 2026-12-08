@@ -21,6 +21,13 @@ pub(super) struct Cells<'a> {
     pub sheet: usize,
 }
 
+pub(super) struct CellRun {
+    pub covered: bool,
+    pub span: Option<Range>,
+    pub repeat: u32,
+    pub inherited: Option<u32>,
+}
+
 impl Cells<'_> {
     pub(super) fn equal_values(&self, a: &Value, b: &Value) -> bool {
         match (a, b) {
@@ -37,11 +44,15 @@ impl Cells<'_> {
         &self,
         out: &mut String,
         cell: &Cell,
-        covered: bool,
-        span: Option<Range>,
-        repeat: u32,
+        layout: CellRun,
         rec: &mut Recorder<'_>,
     ) -> Result<()> {
+        let CellRun {
+            covered,
+            span,
+            repeat,
+            inherited,
+        } = layout;
         let loc = Location::Cell {
             sheet: self.sheet,
             row: cell.row,
@@ -54,7 +65,7 @@ impl Cells<'_> {
         };
         let _ = write!(out, "<{tag}");
         let (style, kind) = self.styles.cell(cell.xf);
-        if !style.is_empty() {
+        if !style.is_empty() && inherited.is_none_or(|xf| self.styles.cell(xf).0 != style) {
             let _ = write!(out, r#" t:style-name="{style}""#);
         }
         if repeat > 1 {
@@ -153,7 +164,15 @@ impl Cells<'_> {
                     if !rich.text.chars().all(crate::shared::odf::xml::is_xml_char) {
                         rec.degraded(Category::Text, loc, Reason::NotRepresentable)?;
                     }
-                    if rich.text.contains(char::is_whitespace) {
+                    // Paragraph text is already the string value. Supply an
+                    // explicit attribute when ODF whitespace folding or a
+                    // rich-text run boundary could change that value.
+                    if rich.text.starts_with(' ')
+                        || rich.text.ends_with(' ')
+                        || rich.text.contains("  ")
+                        || rich.text.contains(['\t', '\r', '\n'])
+                        || (!rich.runs.is_empty() && rich.text.contains(' '))
+                    {
                         out.push_str(r#" o:string-value=""#);
                         push_attribute(out, &rich.text);
                         out.push_str(r#""><text:p>"#);

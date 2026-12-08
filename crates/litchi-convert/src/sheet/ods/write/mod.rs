@@ -64,11 +64,21 @@ pub(in crate::sheet) fn write(
         .and_then(|b| b.build())
         .map_err(|e| Error::write(FileFormat::Ods, e))?;
     let open = litchi_ods::OpenOptions::new().source_limits(source_limits);
-    let pkg = litchi_ods::Package::from_bytes_with_options(&output, open)
-        .map_err(|e| Error::write(FileFormat::Ods, e))?;
-    let reopened = pkg
-        .workbook()
-        .map_err(|e| Error::write(FileFormat::Ods, e))?;
+    let reopen_error = |error| match error {
+        litchi_odf_common::Error::Limit {
+            kind:
+                litchi_odf_common::LimitKind::RawXml(litchi_odf_common::RawXmlLimitKind::Attributes),
+            observed,
+            maximum,
+        } => Error::LimitExceeded {
+            limit: crate::LimitKind::XmlAttributes,
+            observed,
+            maximum,
+        },
+        other => Error::write(FileFormat::Ods, other),
+    };
+    let pkg = litchi_ods::Package::from_bytes_with_options(&output, open).map_err(reopen_error)?;
+    let reopened = pkg.workbook().map_err(reopen_error)?;
     audit::check(book, reopened.sheets(), &styles, iso_dates)?;
     Ok(output)
 }
@@ -102,7 +112,7 @@ fn content(
     };
     let envelope = |start: &str, end: &str| {
         GeneratedXmlEnvelope::try_new_with_prelude(start.as_bytes(), end.as_bytes())
-            .map_err(|e| Error::write(FileFormat::Ods, e))
+            .map_err(|e| pkg.error(litchi_odf_common::core::PackageWriterError::Core(e)))
     };
     let send = |sink: &mut dyn std::io::Write, xml: &str| {
         sink.write_all(xml.as_bytes())
@@ -112,14 +122,15 @@ fn content(
         && book.names.is_empty()
     {
         let model = model(0);
+        let columns = table::columns(sheet);
         prefix.push_str(&calculation);
-        prefix.push_str(&table::opening(&model, sheet));
+        prefix.push_str(&table::opening(&model, sheet, &columns));
         prefix.push_str("<table:table-rows>");
         let shell = envelope(
             &prefix,
             &format!("</table:table-rows></table:table>{suffix}"),
         )?;
-        let mut next = table::rows(&model, sheet);
+        let mut next = table::rows(&model, sheet, &columns);
         let mut row = String::new();
         return pkg.generated_xml("content.xml", shell, limits, |sink| {
             if !next(&mut row, rec)? {

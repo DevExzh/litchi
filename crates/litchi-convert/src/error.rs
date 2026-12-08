@@ -38,6 +38,8 @@ pub enum LimitKind {
     InputBytes,
     /// [`Limits::max_output_bytes`](crate::Limits::max_output_bytes).
     OutputBytes,
+    /// Aggregate attributes in a generated XML member.
+    XmlAttributes,
 }
 
 /// The error of a leaf format crate, with the crate it came from.

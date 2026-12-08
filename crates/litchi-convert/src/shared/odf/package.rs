@@ -169,7 +169,16 @@ impl<'sink> Package<'sink> {
         self.kind
     }
 
-    fn error(&self, error: PackageWriterError) -> Error {
+    pub(crate) fn error(&self, error: PackageWriterError) -> Error {
+        if let Some(limit) = error.xml_limit()
+            && limit.resource() == litchi_odf_common::core::GeneratedXmlLimitResource::Attributes
+        {
+            return Error::LimitExceeded {
+                limit: crate::LimitKind::XmlAttributes,
+                observed: limit.actual() as u64,
+                maximum: limit.maximum() as u64,
+            };
+        }
         Error::write(self.kind.format(), error.into_core_error())
     }
 

@@ -259,6 +259,7 @@ fn check_limit(limit: LimitKind, observed: u64, options: &Options) -> Result<()>
     let maximum = match limit {
         LimitKind::InputBytes => options.limits.max_input_bytes,
         LimitKind::OutputBytes => options.limits.max_output_bytes,
+        LimitKind::XmlAttributes => options.limits.max_xml_attributes as u64,
     };
     if observed > maximum {
         return Err(Error::LimitExceeded {
@@ -276,6 +277,7 @@ fn charge(limit: LimitKind, observed: u64, options: &Options) -> Result<()> {
         let resource = match limit {
             LimitKind::InputBytes => Resource::InputBytes,
             LimitKind::OutputBytes => Resource::OutputBytes,
+            LimitKind::XmlAttributes => Resource::Objects,
         };
         budget.consume(resource, observed)?;
     }

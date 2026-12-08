@@ -578,3 +578,71 @@ fn pre_epoch_date_cells_retain_the_exact_serial_and_report_the_format_loss() {
         );
     }
 }
+
+#[test]
+fn inherited_cell_styles_reduce_attribute_usage_and_report_the_caller_limit() {
+    let mut sheet = Sheet::new("Grid");
+    sheet.columns.push(ColumnInfo {
+        first: 2,
+        last: 3,
+        width: None,
+        hidden: false,
+        outline: 0,
+        collapsed: false,
+        xf: Some(1),
+    });
+    sheet.rows.insert(
+        1,
+        RowInfo {
+            xf: Some(1),
+            ..Default::default()
+        },
+    );
+    for (row, styles) in [(0, [0, 1, 1, 0]), (1, [1, 0, 1, 1])] {
+        for (col, xf) in styles.into_iter().enumerate() {
+            sheet
+                .cells
+                .push(cell(row, col as u32, xf, Value::Number(col as f64)));
+        }
+    }
+    let mut book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    book.styles.cell_xfs.push(Xf {
+        number_format: 2,
+        ..Xf::default()
+    });
+    let opts = Options::new();
+    let b = write(&book, &Default::default(), &mut Recorder::new(&opts)).unwrap();
+    let xml = part(&b, "content.xml");
+    assert!(xml.contains("table:default-cell-style-name="));
+    let ods = litchi_ods::Package::from_bytes(&b)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    let sheet = &ods.sheets()[0];
+    for (row, col, needs_style) in [
+        (0, 0, false),
+        (0, 1, true),
+        (0, 2, false),
+        (0, 3, true),
+        (1, 0, false),
+        (1, 1, true),
+        (1, 2, false),
+    ] {
+        assert_eq!(
+            sheet.cell(row, col).unwrap().style_name.is_some(),
+            needs_style,
+            "{row}/{col}"
+        );
+    }
+    // Admit the shell and the first row, then exceed the aggregate budget.
+    let budget = xml.matches(r#"=""#).count() - 2;
+    let opts = Options::new().limits(Limits::new().max_xml_attributes(budget));
+    let err = write(&book, &Default::default(), &mut Recorder::new(&opts)).unwrap_err();
+    assert!(
+        matches!(err,Error::LimitExceeded{limit:crate::LimitKind::XmlAttributes,observed,maximum} if maximum==budget as u64 && observed>maximum),
+        "{err:?}"
+    );
+}
