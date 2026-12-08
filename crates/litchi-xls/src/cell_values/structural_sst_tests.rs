@@ -187,7 +187,16 @@ fn replacing_the_last_reference_retains_the_source_sst_entry() {
     .unwrap();
     let commit = edit.commit().unwrap();
     let target = commit.package();
-    assert_eq!(sst_counts(target.workbook_stream()), (1, 2));
+    assert_eq!(sst_counts(target.workbook_stream()), (2, 2));
+    let report = crate::Package::from_bytes(target.bytes())
+        .unwrap()
+        .workbook()
+        .tolerance_report()
+        .unwrap();
+    assert_eq!(
+        report.count(crate::leniency::WorkbookDefect::SharedStringReferenceCount),
+        0
+    );
     assert_eq!(sst_table(target).strings, ["old", "new"]);
     assert_eq!(label_indexes(target.workbook_stream()), [1]);
     assert_eq!(
@@ -215,7 +224,7 @@ fn clearing_the_last_reference_keeps_the_unreferenced_entry() {
         .unwrap();
     let commit = edit.commit().unwrap();
     let target = commit.package();
-    assert_eq!(sst_counts(target.workbook_stream()), (0, 1));
+    assert_eq!(sst_counts(target.workbook_stream()), (1, 1));
     assert_eq!(sst_table(target).strings, ["old"]);
     assert!(label_indexes(target.workbook_stream()).is_empty());
     assert!(
@@ -232,7 +241,7 @@ fn clearing_the_last_reference_keeps_the_unreferenced_entry() {
 #[test]
 fn shared_references_keep_the_old_unique_entry_and_remap_labels() {
     let source = Snapshot::from_bytes(
-        package(&["old", "old"]),
+        package(&["old", "old", "old"]),
         litchi_ole_common::object::Limits::default(),
     )
     .unwrap();
@@ -244,9 +253,9 @@ fn shared_references_keep_the_old_unique_entry_and_remap_labels() {
     )
     .unwrap();
     let target = edit.commit().unwrap().package().clone();
-    assert_eq!(sst_counts(target.workbook_stream()), (2, 2));
+    assert_eq!(sst_counts(target.workbook_stream()), (3, 2));
     assert_eq!(sst_table(&target).strings, ["old", "new"]);
-    assert_eq!(label_indexes(target.workbook_stream()), [1, 0]);
+    assert_eq!(label_indexes(target.workbook_stream()), [1, 0, 0]);
 }
 
 #[test]
@@ -433,7 +442,7 @@ fn wide_continuation_after_a_changed_preceding_cell_remains_lossless() {
     )
     .unwrap();
     let target = edit.commit().unwrap().package().clone();
-    assert_eq!(sst_counts(target.workbook_stream()), (2, 3));
+    assert_eq!(sst_counts(target.workbook_stream()), (3, 3));
     assert_eq!(
         sst_table(&target).strings,
         vec!["a".to_string(), long_wide.clone(), "new".to_string()]

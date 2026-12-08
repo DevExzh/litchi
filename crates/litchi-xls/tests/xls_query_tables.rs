@@ -103,7 +103,13 @@ fn text_query_mr_extra_lines() {
 fn web_query_57456_is_blocked_by_an_unrelated_sst_defect() {
     // Its SST payload is too short for the declared string count.
     let result = Reader::new(File::open(poi_fixture("57456.xls")).unwrap());
-    assert!(result.is_err());
+    let error = result.err().expect("the declared entries are missing");
+    assert!(
+        error
+            .to_string()
+            .contains("SST declares 1761 strings but its records are too short"),
+        "{error}"
+    );
 }
 
 #[test]

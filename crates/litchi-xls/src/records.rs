@@ -7,7 +7,7 @@
 use crate::error::{Error, Result};
 use crate::leniency::{
     Leniency, SharedStringDefect, SheetDefect, SheetNameDefect, ToleranceLog, ToleranceReport,
-    first_unpaired_surrogate,
+    WorkbookDefect, first_unpaired_surrogate,
 };
 use crate::utils;
 use litchi_biff::RecordRef;
@@ -506,7 +506,7 @@ pub struct SharedStringTable {
     ///
     /// Boxed sparse entries keep the common plain-string case compact.
     pub properties: Vec<Option<Box<SharedStringProperties>>>,
-    /// Total number of references to shared strings in the workbook.
+    /// Number of shared-string references declared by the workbook.
     pub total_count: u32,
 }
 
@@ -635,6 +635,7 @@ impl SharedStringTable {
             ));
         }
 
+        cursor.check_reference_count(total_count, unique_count);
         let unique_count = unique_count as usize;
         let available = segments.iter().map(|segment| segment.len()).sum::<usize>();
         if unique_count > available.saturating_sub(8) / 3 {
@@ -910,6 +911,13 @@ struct SstPosition {
 }
 
 impl<'a> SstCursor<'a> {
+    fn check_reference_count(&mut self, total: u32, unique: u32) {
+        if total < unique {
+            self.repairs
+                .record(WorkbookDefect::SharedStringReferenceCount, 0, total);
+        }
+    }
+
     fn new(segments: &'a [&'a [u8]]) -> Self {
         Self {
             segments: SstSegments::Slices(segments),
@@ -1632,6 +1640,7 @@ fn scan_shared_string_records_as<T: SharedStringText>(
             "SST counts must be non-negative signed integers".to_owned(),
         ));
     }
+    cursor.check_reference_count(total_count, unique_count);
     let unique_count = usize::try_from(unique_count).map_err(|_| {
         SharedStringScanError::Invalid("SST unique count does not fit in usize".to_owned())
     })?;
@@ -1777,6 +1786,37 @@ mod sst_measure_tests {
         let frames = sst_frames(payloads);
         let records: Vec<RecordRef<'_>> = frames.iter().map(Frame::as_ref).collect();
         scan_both_ways(&records)
+    }
+
+    #[test]
+    fn a_complete_sst_with_too_few_declared_references_reports_its_original_count() {
+        let mut payload = sst_header(1, 2);
+        payload.extend_from_slice(b"\x01\x00\x00a\x01\x00\x00b");
+        let mut eager = ToleranceReport::default();
+        let table =
+            SharedStringTable::parse_segments(&[&payload], &Encoding::Utf16Le, &mut eager).unwrap();
+        assert_eq!(table.total_count, 1);
+        assert_eq!(table.strings, ["a", "b"]);
+
+        let frames = sst_frames(&[payload]);
+        let records: Vec<_> = frames.iter().map(Frame::as_ref).collect();
+        let mut indexed = ToleranceReport::default();
+        assert_eq!(
+            scan_shared_string_records(&records, &mut indexed)
+                .unwrap()
+                .entries
+                .len(),
+            2
+        );
+        for report in [&eager, &indexed] {
+            assert_eq!(report.total(), 1);
+            assert_eq!(report.count(WorkbookDefect::SharedStringReferenceCount), 1);
+            let defect = report.defects()[0];
+            assert_eq!(
+                (defect.record_type(), defect.ordinal(), defect.observed()),
+                (Some(0x00fc), 0, 1)
+            );
+        }
     }
 
     /// One uncompressed string of `units`, entirely inside the `SST` record.

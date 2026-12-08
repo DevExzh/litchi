@@ -1222,6 +1222,10 @@ const STRING_RECORD: u16 = 0x0207;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WorkbookDefect {
+    /// The shared-string table (MS-XLS 2.4.265) declared fewer references
+    /// than stored entries. All entries are readable and retain their indices.
+    /// The ordinal is zero and the observed value is the declared `cstTotal`.
+    SharedStringReferenceCount,
     /// A `Prot4Rev` record (MS-XLS 2.4.205) had no `Prot4RevPass`.
     ///
     /// The revision password reads as absent (a zero verifier), the value
@@ -1365,6 +1369,7 @@ impl WorkbookDefect {
     #[must_use]
     pub fn record_type(self) -> Option<u16> {
         match self {
+            WorkbookDefect::SharedStringReferenceCount => Some(SST_RECORD),
             WorkbookDefect::RevisionPasswordMissing => Some(PROT4REV_RECORD),
             WorkbookDefect::RecalcIdHeader => Some(RECALC_ID_RECORD),
             WorkbookDefect::BookBoolEnvelope => Some(BOOK_BOOL_RECORD),
@@ -1390,6 +1395,9 @@ impl WorkbookDefect {
     #[must_use]
     pub fn description(self) -> &'static str {
         match self {
+            WorkbookDefect::SharedStringReferenceCount => {
+                "SST declares fewer references than stored entries"
+            },
             WorkbookDefect::RevisionPasswordMissing => "Prot4Rev has no Prot4RevPass",
             WorkbookDefect::RecalcIdHeader => {
                 "RecalcId header type is wrong or its reserved field is nonzero"

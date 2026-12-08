@@ -204,9 +204,7 @@ fn needs_sst_rebuild(
         })
 }
 
-/// Keep source entries at their original indices and append new strings. The
-/// two signed counts in [MS-XLS] 2.4.265 are independent: a string can lose
-/// its last reference without losing its formatting or phonetic annotation.
+/// Keep source entries at their original indices and append new strings.
 pub(super) fn update_shared_strings(
     workbook: &mut Vec<u8>,
     source: &super::Snapshot,
@@ -413,7 +411,10 @@ pub(super) fn update_shared_strings(
     }
     let unique = i32::try_from(retained + appended)
         .map_err(|_| Error::InvalidData("SST unique count overflow".into()))?;
-    encoded.records[0][4..8].copy_from_slice(&total.to_le_bytes());
+    // Count live LabelSst references, with one lower bound for compatibility:
+    // retaining an entry after its last reference disappears must not produce
+    // a table that declares fewer references than it has entries.
+    encoded.records[0][4..8].copy_from_slice(&total.max(unique).to_le_bytes());
     encoded.records[0][8..12].copy_from_slice(&unique.to_le_bytes());
     let mut replacement = Vec::with_capacity(encoded.bytes_len());
     for record in &encoded.records {
