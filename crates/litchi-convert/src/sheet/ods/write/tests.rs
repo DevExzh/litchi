@@ -380,3 +380,29 @@ fn valid_defined_names_recalculate_and_unprintable_references_keep_the_cache() {
             && f.reason == Reason::FormulaNotTranslatable));
     }
 }
+
+#[test]
+fn case_comparisons_and_criteria_use_excel_calculation_settings() {
+    for sheets in [
+        vec![Sheet::new("One")],
+        vec![Sheet::new("One"), Sheet::new("Two")],
+    ] {
+        let book = Workbook {
+            sheets,
+            ..Default::default()
+        };
+        let options = Options::new();
+        let bytes = write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
+        let xml = part(&bytes, "content.xml");
+        let (_, settings) = xml.split_once("<table:calculation-settings ").unwrap();
+        let (settings, _) = settings.split_once('>').unwrap();
+        for attribute in [
+            r#"table:case-sensitive="false""#,
+            r#"table:automatic-find-labels="false""#,
+            r#"table:use-regular-expressions="false""#,
+            r#"table:use-wildcards="true""#,
+        ] {
+            assert!(settings.contains(attribute), "{attribute}");
+        }
+    }
+}

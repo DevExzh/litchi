@@ -92,7 +92,7 @@ fn content(
         "1899-12-30"
     };
     let calculation = format!(
-        r#"<table:calculation-settings table:use-regular-expressions="false" table:use-wildcards="true"><table:null-date table:date-value="{epoch}"/></table:calculation-settings>"#
+        r#"<table:calculation-settings table:case-sensitive="false" table:automatic-find-labels="false" table:use-regular-expressions="false" table:use-wildcards="true"><table:null-date table:date-value="{epoch}"/></table:calculation-settings>"#
     );
     let model = |sheet| cells::Cells {
         book,
