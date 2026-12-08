@@ -4,24 +4,27 @@
 //!
 //! A field ([MS-DOC] 2.8.25 `PlcFld`) shows its cached result: the
 //! characters between its begin mark (0x13) and its separator (0x14) are the
-//! instruction and are not shown, nor is a field without a separator. A
+//! instruction and are not shown. A field without a separator has no
+//! result: a `MACROBUTTON` or `GOTOBUTTON` field shows its button text, a
+//! `SYMBOL` field its character, an `EQ` field, which Word draws from its
+//! instruction, is refused, and any other field shows the objects its
+//! instruction holds and none of its text. A `SYMBOL` or `EQ` field whose
+//! stored result is empty is read the same way. A
 //! `HYPERLINK` field whose result ends in its paragraph becomes a Markdown
 //! link around the result. A footnote or endnote reference character (0x02)
 //! becomes a note reference, an inline picture character (0x01) its picture,
 //! and a floating-shape anchor (0x08) the pictures it anchors.
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::io::Read as _;
 
 use litchi_doc::body_text::Story;
 use litchi_doc::writer::PictureKind as Kind;
 
-use super::inline::{EmbeddedImage, NoteKey, Piece};
+use super::inline::{EmbeddedImage, ImageBudget, NoteKey, Piece};
 use super::unrepresentable;
 use crate::Result;
-
-/// The largest metafile the adapter inflates into a `data:` URI.
-const MAX_INFLATED_PICTURE: usize = 64 << 20;
 
 /// The document-wide tables the DOC projection reads.
 pub(super) struct DocContext<'d> {
@@ -35,6 +38,8 @@ pub(super) struct DocContext<'d> {
     endnote_starts: Vec<(u32, NoteKey)>,
     footnote_story: Option<litchi_doc::CpRange>,
     endnote_story: Option<litchi_doc::CpRange>,
+    /// What the export may spend on its pictures.
+    images: ImageBudget,
 }
 
 /// A hyperlink field's Markdown destination.
@@ -53,6 +58,13 @@ struct Frame<'c> {
     link: Option<&'c Link>,
     /// Whether its link was opened.
     opened: bool,
+    /// What its instruction holds, kept until the field shows whether it
+    /// has a result: a field without a separator can show part of it.
+    held: Vec<(usize, Held)>,
+    /// For a field that draws its text from its instruction, the
+    /// instruction and how many pieces its parent held at its separator:
+    /// an empty result shows what the instruction draws.
+    drawn: Option<(String, usize)>,
 }
 
 impl<'d> DocContext<'d> {
@@ -104,6 +116,7 @@ impl<'d> DocContext<'d> {
             endnote_starts,
             footnote_story: document.story_range(Story::Footnote).ok().flatten(),
             endnote_story: document.story_range(Story::Endnote).ok().flatten(),
+            images: ImageBudget::new(),
         })
     }
 
@@ -130,7 +143,8 @@ impl<'d> DocContext<'d> {
     /// The picture `image` as Markdown: its bytes as a `data:` URI of its
     /// MIME type, a deflated metafile inflated first ([MS-ODRAW] 2.2.31),
     /// and a device-independent bitmap given its BMP file header. A picture
-    /// of another kind, or whose bytes cannot be read, is its placeholder.
+    /// of another kind, whose bytes cannot be read or inflated, or past the
+    /// export's image budget, is its placeholder.
     fn image(&self, image: &litchi_doc::Image) -> EmbeddedImage {
         let alt = self
             .document
@@ -156,64 +170,67 @@ impl<'d> DocContext<'d> {
             Kind::Emf => "image/x-emf",
             Kind::Wmf => "image/x-wmf",
             Kind::Pict => "image/x-pict",
-            Kind::Dib => {
-                return match bmp(data) {
-                    Some(bytes) => EmbeddedImage::new(alt, title, "image/bmp", &bytes),
-                    None => EmbeddedImage::placeholder(alt),
-                };
-            },
+            Kind::Dib => "image/bmp",
             Kind::Error | Kind::Unknown | Kind::Other(_) => {
                 return EmbeddedImage::placeholder(alt);
             },
         };
-        if kind.is_meta() && is_zlib(data) {
-            let size = file
-                .blip()
-                .ok()
-                .and_then(|blip| blip.meta().map(|meta| meta.header().size));
-            if let Some(bytes) = size.and_then(|size| inflate(data, size)) {
-                return EmbeddedImage::new(alt, title, mime, &bytes);
-            }
-        }
-        EmbeddedImage::new(alt, title, mime, data)
+        let compressed = kind.is_meta() && is_zlib(data);
+        let size = compressed
+            .then(|| {
+                file.blip()
+                    .ok()
+                    .and_then(|blip| blip.meta().map(|meta| meta.header().size))
+            })
+            .flatten();
+        self.images
+            .image(alt, title, mime, data, |budget, data| match kind {
+                Kind::Dib => bmp(data).map(Cow::Owned),
+                // A deflated metafile that cannot be inflated has no bytes
+                // a reader can show.
+                _ if compressed => {
+                    let size = usize::try_from(size?).ok()?;
+                    if !budget.spend(size) {
+                        return None;
+                    }
+                    inflate(data, size).map(Cow::Owned)
+                },
+                _ => Some(Cow::Borrowed(data)),
+            })
     }
 
     /// Project `paragraph` into pieces, each with the index of its run in
     /// the runs returned beside them.
+    ///
+    /// The field stack starts empty in each paragraph: a field whose
+    /// instruction runs past its paragraph mark is not shown after it, and
+    /// its instruction is not shown before it. Word ends an instruction in
+    /// its paragraph, so this only affects damaged field structures.
     pub(super) fn project(
         &self,
         paragraph: &litchi_doc::Paragraph,
     ) -> Result<(Vec<litchi_doc::Run>, Vec<(usize, Piece)>)> {
         let runs = paragraph.runs()?;
         let paragraph_end = paragraph.cp_range().map(litchi_doc::CpRange::end);
-        let mut pieces = Vec::new();
+        let mut output: Vec<(usize, Held)> = Vec::new();
         let mut stack: Vec<Frame<'_>> = Vec::new();
         let mut link_open = false;
         let mut deferred_notes = Vec::new();
-        let hidden = |stack: &[Frame<'_>]| stack.iter().any(|frame| frame.instruction);
 
         for (index, run) in runs.iter().enumerate() {
             if run.has_mtef_equation() {
-                if !hidden(&stack) {
-                    pieces.push((index, Piece::Run));
-                }
+                sink(&mut stack, &mut output).push((index, Held::Piece(Piece::Run)));
                 continue;
             }
             let properties = run.properties();
             if properties.is_spec && properties.symbol.is_some() {
-                if !hidden(&stack) {
-                    pieces.push((index, Piece::Text(run.displayed_text().into_owned())));
-                }
+                let text = run.displayed_text().into_owned();
+                sink(&mut stack, &mut output).push((index, Held::Piece(Piece::Text(text))));
                 continue;
             }
             let mut position = run.cp_range().map(litchi_doc::CpRange::start);
             let mut text = String::new();
             let mut inline_pictures = 0usize;
-            let flush = |text: &mut String, pieces: &mut Vec<(usize, Piece)>| {
-                if !text.is_empty() {
-                    pieces.push((index, Piece::Text(std::mem::take(text))));
-                }
-            };
             for character in run.text()?.chars() {
                 let here = position;
                 position = position.and_then(|cp| {
@@ -222,33 +239,32 @@ impl<'d> DocContext<'d> {
                         .and_then(|width| cp.checked_add(width))
                 });
                 // A field whose end mark is missing from the text still ends
-                // where the field table says: close its link there.
+                // where the field table says: close its link there. Fields
+                // nested in it keep their frames, which their own end marks
+                // close.
                 if link_open
                     && character != '\u{15}'
                     && let Some(cp) = here
-                    && stack
-                        .iter()
-                        .any(|frame| frame.opened && frame.link.is_some_and(|link| cp >= link.end))
+                    && let Some(at) = stack.iter().position(|frame| {
+                        frame.opened && frame.link.is_some_and(|link| cp >= link.end)
+                    })
                 {
-                    flush(&mut text, &mut pieces);
-                    while let Some(frame) = stack.pop() {
-                        if frame.opened
-                            && let Some(link) = frame.link
-                        {
-                            link_open = false;
-                            pieces.push((index, link_end(link)));
-                            pieces.extend(
-                                deferred_notes
-                                    .drain(..)
-                                    .map(|key| (index, Piece::Note(key))),
-                            );
-                            break;
-                        }
+                    flush(&mut text, &mut stack, &mut output, index);
+                    let frame = stack.remove(at);
+                    link_open = false;
+                    if let Some(link) = frame.link {
+                        output.push((index, Held::Piece(link_end(link))));
                     }
+                    output.extend(
+                        deferred_notes
+                            .drain(..)
+                            .map(|key| (index, Held::Piece(Piece::Note(key)))),
+                    );
                 }
+                let hidden = stack.iter().any(|frame| frame.instruction);
                 match character {
                     '\u{13}' => {
-                        flush(&mut text, &mut pieces);
+                        flush(&mut text, &mut stack, &mut output, index);
                         let link = here
                             .and_then(|cp| self.links.get(&cp))
                             .filter(|link| paragraph_end.is_some_and(|end| link.end < end));
@@ -256,98 +272,273 @@ impl<'d> DocContext<'d> {
                             instruction: true,
                             link,
                             opened: false,
+                            held: Vec::new(),
+                            drawn: None,
                         });
                     },
                     '\u{14}' => {
-                        flush(&mut text, &mut pieces);
-                        if let Some(frame) = stack.last_mut() {
+                        flush(&mut text, &mut stack, &mut output, index);
+                        let Some(frame) = stack.last_mut() else {
+                            continue;
+                        };
+                        if frame.instruction {
+                            // The instruction is not shown: the result is.
                             frame.instruction = false;
+                            let instruction = held_text(&std::mem::take(&mut frame.held));
+                            let keyword = super::inline::field_keyword(&instruction);
+                            if keyword == "SYMBOL"
+                                || super::inline::draws_from_instruction(&keyword)
+                            {
+                                let shown = sink(&mut stack, &mut output).len();
+                                if let Some(frame) = stack.last_mut() {
+                                    frame.drawn = Some((instruction, shown));
+                                }
+                            }
                         }
-                        if !hidden(&stack)
+                        if !stack.iter().any(|frame| frame.instruction)
                             && !link_open
                             && let Some(frame) = stack.last_mut()
                             && frame.link.is_some()
                         {
                             frame.opened = true;
                             link_open = true;
-                            pieces.push((index, Piece::LinkStart));
+                            output.push((index, Held::Piece(Piece::LinkStart)));
                         }
                     },
                     '\u{15}' => {
-                        flush(&mut text, &mut pieces);
-                        if let Some(frame) = stack.pop()
-                            && frame.opened
+                        flush(&mut text, &mut stack, &mut output, index);
+                        let Some(frame) = stack.pop() else {
+                            continue;
+                        };
+                        if frame.opened
                             && let Some(link) = frame.link
                         {
                             link_open = false;
-                            pieces.push((index, link_end(link)));
-                            pieces.extend(
+                            output.push((index, Held::Piece(link_end(link))));
+                            output.extend(
                                 deferred_notes
                                     .drain(..)
-                                    .map(|key| (index, Piece::Note(key))),
+                                    .map(|key| (index, Held::Piece(Piece::Note(key)))),
                             );
+                        } else if frame.instruction {
+                            let shown = unseparated(frame.held)?;
+                            sink(&mut stack, &mut output).extend(shown);
+                        } else if let Some((instruction, shown)) = frame.drawn {
+                            // A field Word draws whose stored result is empty.
+                            let destination = sink(&mut stack, &mut output);
+                            if destination.len() == shown {
+                                destination.extend(drawn(&instruction, index)?);
+                            }
                         }
                     },
-                    _ if hidden(&stack) => {},
                     '\u{1}' if properties.is_spec => {
-                        flush(&mut text, &mut pieces);
+                        flush(&mut text, &mut stack, &mut output, index);
                         if let Some(image) = run.image() {
                             if inline_pictures > 0 {
+                                if hidden {
+                                    continue;
+                                }
                                 return Err(unrepresentable(
                                     "Markdown export cannot place several DOC pictures that share one run",
                                 ));
                             }
                             inline_pictures += 1;
-                            pieces.push((index, Piece::Image(self.image(image))));
+                            sink(&mut stack, &mut output).push((index, Held::Picture(*image)));
                         }
                     },
                     '\u{2}' if properties.is_spec => {
-                        flush(&mut text, &mut pieces);
+                        flush(&mut text, &mut stack, &mut output, index);
                         if let Some(key) = here.and_then(|cp| self.notes.get(&cp)) {
-                            if link_open {
+                            if link_open && !hidden {
                                 deferred_notes.push(*key);
                             } else {
-                                pieces.push((index, Piece::Note(*key)));
+                                sink(&mut stack, &mut output)
+                                    .push((index, Held::Piece(Piece::Note(*key))));
                             }
                         }
                     },
                     '\u{8}' if properties.is_spec => {
-                        flush(&mut text, &mut pieces);
+                        flush(&mut text, &mut stack, &mut output, index);
                         let floating = here
                             .and_then(|cp| self.document.floating_images_at(cp).ok())
                             .unwrap_or_default();
+                        let destination = sink(&mut stack, &mut output);
                         if floating.is_empty() {
                             if inline_pictures == 0
                                 && let Some(image) = run.image()
                             {
                                 inline_pictures += 1;
-                                pieces.push((index, Piece::Image(self.image(image))));
+                                destination.push((index, Held::Picture(*image)));
                             }
                         } else {
-                            for image in &floating {
-                                pieces.push((index, Piece::Image(self.image(image))));
-                            }
+                            destination.extend(
+                                floating
+                                    .into_iter()
+                                    .map(|image| (index, Held::Picture(image))),
+                            );
                         }
                     },
                     '\0' if properties.is_spec => {},
                     other => text.push(other),
                 }
             }
-            flush(&mut text, &mut pieces);
+            flush(&mut text, &mut stack, &mut output, index);
         }
         if link_open {
             return Err(super::invariant(
                 "a DOC hyperlink that ends in its paragraph was not closed",
             ));
         }
+        // The instruction of a field still open at the paragraph mark is
+        // not shown.
         let last = runs.len().saturating_sub(1);
-        pieces.extend(
+        output.extend(
             deferred_notes
                 .into_iter()
-                .map(|key| (last, Piece::Note(key))),
+                .map(|key| (last, Held::Piece(Piece::Note(key)))),
         );
+        let pieces = output
+            .into_iter()
+            .map(|(index, held)| {
+                let piece = match held {
+                    Held::Piece(piece) => piece,
+                    Held::Picture(image) => Piece::Image(self.image(&image)),
+                };
+                (index, piece)
+            })
+            .collect();
         Ok((runs, pieces))
     }
+}
+
+/// A projected piece, with pictures not read until the projection knows
+/// they are shown.
+enum Held {
+    Piece(Piece),
+    Picture(litchi_doc::Image),
+}
+
+/// Where the projection puts what it reads next: the held instruction of
+/// the innermost field whose instruction is being read, else the output.
+fn sink<'a>(
+    stack: &'a mut [Frame<'_>],
+    output: &'a mut Vec<(usize, Held)>,
+) -> &'a mut Vec<(usize, Held)> {
+    match stack.iter_mut().rev().find(|frame| frame.instruction) {
+        Some(frame) => &mut frame.held,
+        None => output,
+    }
+}
+
+/// Put the text read so far of run `index` where it belongs.
+fn flush(
+    text: &mut String,
+    stack: &mut [Frame<'_>],
+    output: &mut Vec<(usize, Held)>,
+    index: usize,
+) {
+    if !text.is_empty() {
+        sink(stack, output).push((index, Held::Piece(Piece::Text(std::mem::take(text)))));
+    }
+}
+
+/// What a field without a separator shows, from its instruction `held`.
+///
+/// Such a field has no cached result. A `MACROBUTTON` or `GOTOBUTTON`
+/// field shows its button text, the instruction after its two leading
+/// words (ECMA-376 Part 1 §17.16.5.23 and §17.16.5.34 define the
+/// arguments), and a `SYMBOL` field its character; an `EQ` field, which
+/// Word draws from its instruction, is refused. Any other field shows the
+/// objects its instruction holds, such as an `EMBED` field's equation,
+/// and none of its text.
+fn unseparated(held: Vec<(usize, Held)>) -> Result<Vec<(usize, Held)>> {
+    let keyword = held
+        .iter()
+        .find_map(|(_, held)| match held {
+            Held::Piece(Piece::Text(text)) if !text.trim().is_empty() => {
+                Some(super::inline::field_keyword(text))
+            },
+            _ => None,
+        })
+        .unwrap_or_default();
+    match keyword.as_str() {
+        "MACROBUTTON" | "GOTOBUTTON" => Ok(after_words(held, 2)),
+        "SYMBOL" => drawn(
+            &held_text(&held),
+            held.first().map_or(0, |(index, _)| *index),
+        ),
+        keyword if super::inline::draws_from_instruction(keyword) => drawn(&held_text(&held), 0),
+        // The instruction's text is not shown; an object it holds, such
+        // as the equation of an `EMBED` field, is.
+        _ => Ok(held
+            .into_iter()
+            .filter(|(_, held)| !matches!(held, Held::Piece(Piece::Text(_))))
+            .collect()),
+    }
+}
+
+/// The text of the instruction `held`.
+fn held_text(held: &[(usize, Held)]) -> String {
+    held.iter()
+        .filter_map(|(_, held)| match held {
+            Held::Piece(Piece::Text(text)) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What a field shows that Word draws from its `instruction` when it has
+/// no result, in run `index`: the character of a `SYMBOL` field. An `EQ`
+/// field, or a `SYMBOL` field whose character cannot be read, is refused.
+fn drawn(instruction: &str, index: usize) -> Result<Vec<(usize, Held)>> {
+    let keyword = super::inline::field_keyword(instruction);
+    if keyword == "SYMBOL"
+        && let Some(text) = super::inline::symbol_field_text(instruction)
+    {
+        return Ok(vec![(index, Held::Piece(Piece::Text(text)))]);
+    }
+    Err(unrepresentable(format!(
+        "Markdown export cannot show a DOC {keyword} field, which draws its text from its instruction"
+    )))
+}
+
+/// `held` without its first `words` whitespace-separated words and the
+/// whitespace after them.
+fn after_words(held: Vec<(usize, Held)>, words: usize) -> Vec<(usize, Held)> {
+    let mut remaining = words;
+    let mut in_word = false;
+    let mut shown = Vec::new();
+    for (index, piece) in held {
+        if !shown.is_empty() {
+            shown.push((index, piece));
+            continue;
+        }
+        match piece {
+            Held::Piece(Piece::Text(text)) => {
+                let mut start = None;
+                for (at, character) in text.char_indices() {
+                    if character.is_whitespace() {
+                        if in_word {
+                            in_word = false;
+                            remaining = remaining.saturating_sub(1);
+                        }
+                    } else if remaining == 0 {
+                        start = Some(at);
+                        break;
+                    } else {
+                        in_word = true;
+                    }
+                }
+                if let Some(at) = start {
+                    shown.push((index, Held::Piece(Piece::Text(text[at..].to_owned()))));
+                }
+            },
+            // A picture or other piece as the button.
+            other if remaining == 0 => shown.push((index, other)),
+            _ => {},
+        }
+    }
+    shown
 }
 
 /// The 1-based number of the note at `index` in reference order.
@@ -410,9 +601,8 @@ fn is_zlib(data: &[u8]) -> bool {
 }
 
 /// The zlib stream `data` inflated to at most `size` bytes.
-fn inflate(data: &[u8], size: u32) -> Option<Vec<u8>> {
-    let size = usize::try_from(size).ok()?;
-    if size == 0 || size > MAX_INFLATED_PICTURE {
+fn inflate(data: &[u8], size: usize) -> Option<Vec<u8>> {
+    if size == 0 {
         return None;
     }
     let mut output = Vec::new();

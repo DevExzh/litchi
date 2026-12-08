@@ -30,6 +30,38 @@ mod doc {
     }
 
     #[test]
+    fn macro_buttons_without_a_result_show_their_button_text() {
+        // An HTML anchor converted to Word: a `PRIVATE` field holding the
+        // address, then `MACROBUTTON HtmlResAnchor` and the anchor text.
+        let markdown = open(fixture("govdocs1/doc/532241.doc"))
+            .unwrap()
+            .to_markdown()
+            .unwrap();
+        assert!(
+            markdown.contains("is described in <u>AO 96\\-OSS\\-03</u>.\n"),
+            "{markdown:?}"
+        );
+        assert!(!markdown.contains("MACROBUTTON"), "{markdown:?}");
+        assert!(!markdown.contains("HREF"), "{markdown:?}");
+    }
+
+    #[test]
+    fn symbol_fields_show_their_character() {
+        // `SYMBOL 221 \f "Symbol"` fields around a heading, each with an
+        // empty stored result: the Symbol-font character in its
+        // private-use form.
+        let markdown = open(fixture("govdocs1/doc/065707.doc"))
+            .unwrap()
+            .to_markdown()
+            .unwrap();
+        assert!(
+            markdown.contains("\n\u{f0dd} The Inner D\\-ring \u{f0dd}\n"),
+            "{markdown:?}"
+        );
+        assert!(!markdown.contains("symbol 221"), "{markdown:?}");
+    }
+
+    #[test]
     fn footnotes_and_endnotes_become_note_definitions() {
         let markdown = open(fixture("ole/doc/inline-endnote-and-footnote.doc"))
             .unwrap()

@@ -860,6 +860,14 @@ impl MarkdownWriter {
                     "Markdown export cannot combine a semantic list item with a code-block paragraph style",
                 ));
             }
+            #[cfg(feature = "doc")]
+            if let Some(doc) = doc
+                && let Paragraph::Doc(paragraph) = para
+            {
+                let text = doc_code_text(doc, paragraph)?;
+                self.write_code_block(&text);
+                return Ok(());
+            }
             self.write_code_block(&displayed_paragraph_text(para)?);
             return Ok(());
         }
@@ -1152,6 +1160,7 @@ impl MarkdownWriter {
                                 }
                             },
                             RunPiece::ParagraphBreak => paragraph_break = true,
+                            RunPiece::FieldEnd => {},
                         }
                     }
                 },
@@ -2611,6 +2620,31 @@ fn displayed_run_text(run: &Run) -> Result<String> {
         )]
         _ => run.text(),
     }
+}
+
+/// The text of the DOC paragraph `paragraph` styled as a code block: its
+/// projected text, without field instructions. A paragraph with a link, a
+/// note reference or a picture is refused, as a code block holds text only.
+#[cfg(feature = "doc")]
+fn doc_code_text(doc: &DocContext<'_>, paragraph: &litchi_doc::Paragraph) -> Result<String> {
+    let (runs, pieces) = doc.project(paragraph)?;
+    let mut text = String::new();
+    for (index, piece) in pieces {
+        match piece {
+            Piece::Text(piece) | Piece::Plain(piece) => text.push_str(&piece),
+            Piece::Run => {
+                if let Some(run) = runs.get(index) {
+                    text.push_str(&run.displayed_text());
+                }
+            },
+            _ => {
+                return Err(unrepresentable(
+                    "Markdown export cannot combine DOC inline semantics with a code-block paragraph style",
+                ));
+            },
+        }
+    }
+    Ok(text)
 }
 
 /// A paragraph's text as the document displays it; see [`displayed_run_text`].

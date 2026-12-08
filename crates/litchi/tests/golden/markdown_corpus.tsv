@@ -55,9 +55,12 @@
 # cfb-v3-uninitialized-size-high-word.doc, endingnote.doc, saved-by-table.doc and
 # test.doc lose leaked field instructions or gain placed endnotes, and
 # endnote-at-section-end.rtf gains its endnote, which was dropped.
+# Reviewed behaviour change: a DOC MACROBUTTON or GOTOBUTTON field without a result
+# shows its button text, so govdocs1/doc/532241.doc shows the anchor text "AO 96-OSS-03"
+# of an HTML link converted to Word.
 govdocs1/doc/381233.doc	3388:ca6d8ca33c1f3f80	=	3315:d7953d0c3d9ca739	=	3779:c98fde79e44546b3	=
 govdocs1/doc/387660.doc	11026:f37d3cae9910fffa	=	11007:7c7a56b8f3604187	=	14152:d847f2ee5aa5d96f	=
-govdocs1/doc/532241.doc	806:5a0ea898fad77bc5	=	802:a8afcab26ea8c935	=	1184:21e0b877400ed24f	=
+govdocs1/doc/532241.doc	827:a5f0cf67c1f6fac7	=	816:cdcfaffd9fa274f6	=	1205:e6494cdad400f7d9	=
 govdocs1/doc/894533.doc	2610:995326f0a792bb8f	=	2590:3655d66e8a52458f	=	3289:c0d6ce7b19c94035	=
 libreoffice-core/embeddedobj/qa/cppunit/data/insert-file-config.doc	7:8a7794b77af2325b	=	=	=	318:4e260bdec9bb7b2d	=
 libreoffice-core/oox/qa/unit/data/chart-data-label-char-color.docx	!Unsupported	=	=	=	=	=
