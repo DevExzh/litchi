@@ -447,6 +447,27 @@ impl Ppt {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
+    #[cfg(feature = "conversion")]
+    pub(crate) fn conversion_package(&self) -> Option<litchi_convert::opened::Package<'_>> {
+        if self.signature() != Signature::Unsigned
+            || self.is_encrypted()
+            || self.0.source_limits != self.0.source_limits.constrained_by(Default::default())
+        {
+            return None;
+        }
+        match &self.0.owner {
+            PptOwner::Source(p) | PptOwner::Eager(p)
+                if p.leniency() == litchi_ppt::Leniency::default() =>
+            {
+                Some(litchi_convert::opened::Package::Ppt(p))
+            },
+            PptOwner::PowerPoint95 => self
+                .powerpoint95()
+                .map(litchi_convert::opened::Package::PowerPoint95),
+            _ => None,
+        }
+    }
+
     /// The retained compound-file length, when an edit owner exists. This
     /// O(1) lower bound is checked before private native-editor allocation;
     /// the exact before/after patch remains the hard post-commit charge.

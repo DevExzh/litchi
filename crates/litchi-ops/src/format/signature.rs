@@ -97,6 +97,10 @@ impl Signature {
 pub(crate) struct Opened<S> {
     signature: Signature,
     state: Arc<S>,
+    /// Exact archive passed to the byte opener. A newly committed state starts
+    /// without one, so edits always serialize their current contents.
+    #[cfg(feature = "conversion")]
+    pub(crate) conversion_input: std::sync::OnceLock<Arc<Vec<u8>>>,
     /// Stable path origin, when this state came from a path opener. This is
     /// handle metadata rather than format state, so signature transitions and
     /// immutable owner replacements can carry it without duplicating fields
@@ -145,6 +149,8 @@ impl<S> Opened<S> {
         Arc::new(Self {
             signature,
             state,
+            #[cfg(feature = "conversion")]
+            conversion_input: std::sync::OnceLock::new(),
             origin,
         })
     }

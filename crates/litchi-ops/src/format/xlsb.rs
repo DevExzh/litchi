@@ -184,6 +184,11 @@ impl XlsbOwner {
 }
 
 impl Xlsb {
+    #[cfg(feature = "conversion")]
+    pub(crate) fn conversion_input(&self) -> &OnceLock<Arc<Vec<u8>>> {
+        &self.0.conversion_input
+    }
+
     /// The stable path origin captured by a path open, if any.
     pub(crate) fn origin(&self) -> Option<Arc<Path>> {
         self.0.origin()

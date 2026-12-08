@@ -84,6 +84,24 @@ fn snapshot_bytes(file: &File, options: &Options) -> Result<Vec<u8>> {
     }
 }
 
+fn charge_input(options: &Options, amount: u64) -> Result<()> {
+    if amount > options.limits.max_input_bytes {
+        return Err(Error::from_conversion(
+            litchi_convert::Error::LimitExceeded {
+                limit: litchi_convert::LimitKind::InputBytes,
+                observed: amount,
+                maximum: options.limits.max_input_bytes,
+            },
+        ));
+    }
+    if let Some(budget) = &options.budget {
+        budget
+            .consume(Resource::InputBytes, amount)
+            .map_err(|error| Error::from_conversion(litchi_convert::Error::Budget(error)))?;
+    }
+    Ok(())
+}
+
 fn charge_output(options: &Options, bytes: &[u8]) -> Result<()> {
     let Some(budget) = &options.budget else {
         return Ok(());
@@ -174,13 +192,7 @@ impl File {
         {
             handle.refuse_word6(&format!("converting to {target:?}"))?;
         }
-        let input = snapshot_bytes(self, options)?;
-        // The snapshot sink owns the shared input-byte charge.  The direct
-        // converter keeps its public accounting contract, so this operation
-        // omits only the shared budget while converting and charges the
-        // resulting output below.
         let mut conversion_options = options.clone();
-        conversion_options.budget = None;
         // A workbook opened under raised external-link bounds is read again
         // under them, unless the caller chose bounds of its own.
         #[cfg(feature = "xls")]
@@ -189,14 +201,96 @@ impl File {
         {
             conversion_options.xls_external_link_limits = handle.external_link_limits();
         }
-        let converted = litchi_convert::convert(&input, target, &conversion_options)
-            .map_err(Error::from_conversion)?;
-        charge_output(options, &converted.output)?;
+        let converted = if let Some(input) = self.original_conversion_bytes() {
+            litchi_convert::convert(input, target, &conversion_options)
+                .map_err(Error::from_conversion)?
+        } else if let Some((source, length)) =
+            self.conversion_package(target, &conversion_options)?
+        {
+            charge_input(options, length)?;
+            let converted = source
+                .convert(target, &conversion_options)
+                .map_err(Error::from_conversion);
+            // Lazy OLE streams may have changed while converting a path-backed source.
+            match self {
+                Self::Doc(handle) => handle.check_source()?,
+                Self::Ppt(handle) => handle.check_source()?,
+                _ => {},
+            }
+            let converted = converted?;
+            charge_output(options, &converted.output)?;
+            converted
+        } else {
+            let input = snapshot_bytes(self, options)?;
+            // The sink charges each input chunk before retaining it.
+            conversion_options.budget = None;
+            let converted = litchi_convert::convert(&input, target, &conversion_options)
+                .map_err(Error::from_conversion)?;
+            charge_output(options, &converted.output)?;
+            converted
+        };
         Ok(Converted {
             output: converted.output,
             report: converted.report,
             target,
         })
+    }
+
+    fn original_conversion_bytes(&self) -> Option<&[u8]> {
+        self.conversion_input()?.get().map(|bytes| bytes.as_slice())
+    }
+
+    pub(crate) fn conversion_input(&self) -> Option<&std::sync::OnceLock<std::sync::Arc<Vec<u8>>>> {
+        match self {
+            Self::Docx(handle) => Some(handle.conversion_input()),
+            Self::Pptx(handle) => Some(handle.conversion_input()),
+            Self::Xlsb(handle) => Some(handle.conversion_input()),
+            Self::Xlsx(handle) => Some(handle.conversion_input()),
+            _ => None,
+        }
+    }
+
+    fn conversion_package(
+        &self,
+        target: FileFormat,
+        options: &Options,
+    ) -> Result<Option<(litchi_convert::opened::Package<'_>, u64)>> {
+        use litchi_convert::opened::Package;
+        // Custom reader ceilings require admission of the serialized source
+        // under that profile, even when its model is already available.
+        if options.reopen_limits != ReopenLimits::default() {
+            return Ok(None);
+        }
+        match (self, target) {
+            (Self::Doc(handle), FileFormat::Docx) => {
+                handle.check_source()?;
+                Ok(handle
+                    .conversion_package()
+                    .map(|p| (Package::Doc(p), p.source_len())))
+            },
+            (Self::Ppt(handle), FileFormat::Pptx) => {
+                handle.check_source()?;
+                Ok(handle
+                    .conversion_package()
+                    .zip(handle.retained_source_len())
+                    .map(|(p, n)| (p, n as u64)))
+            },
+            (Self::Xls(handle), FileFormat::Xlsx | FileFormat::Xlsb) => {
+                let Some(p) = handle.conversion_package(options.xls_external_link_limits) else {
+                    return Ok(None);
+                };
+                // An eager BIFF reader publishes its retained slice in one
+                // write. For older releases that slice is the original file,
+                // whose length differs from its in-memory BIFF8 image.
+                let mut count = crate::write::Counted {
+                    sink: io::sink(),
+                    bytes: 0,
+                };
+                p.write_to(&mut count)?;
+                Ok(Some((Package::Xls(p), count.bytes)))
+            },
+            _ => Ok(None),
+        }
     }
 
     /// Convert and publish this snapshot atomically to the destination path.
@@ -251,6 +345,34 @@ impl File {
 mod tests {
     use super::*;
     use litchi_core::Limits as BudgetLimits;
+
+    #[test]
+    fn an_edit_replaces_the_byte_openers_conversion_source() {
+        let bytes = crate::create(FileFormat::Docx).unwrap().to_bytes().unwrap();
+        let allocation = bytes.as_ptr();
+        let source = crate::open_bytes(bytes).unwrap();
+        assert_eq!(
+            source.original_conversion_bytes().unwrap().as_ptr(),
+            allocation
+        );
+        let edited = source
+            .add(
+                "/body",
+                crate::NewNode::new(crate::ElementKind::Paragraph)
+                    .prop(crate::keys::TEXT, "updated"),
+            )
+            .unwrap()
+            .file;
+        assert!(edited.original_conversion_bytes().is_none());
+        let converted = edited.convert_to(FileFormat::Doc).unwrap();
+        assert!(
+            crate::open_bytes(converted.output)
+                .unwrap()
+                .text()
+                .unwrap()
+                .contains("updated")
+        );
+    }
 
     #[test]
     fn unsupported_family_is_reported_before_publication() {
