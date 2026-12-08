@@ -108,9 +108,20 @@ impl Reader<'_, '_, '_> {
                 let Some(paragraphs) = all.get(range) else {
                     continue;
                 };
-                let paragraphs = paragraphs.to_vec();
-                let table = self.table(&paragraphs, 1, context)?;
+                let table = self.table(paragraphs, 1, context)?;
                 out.push((cp.end(), Block::Table(table)));
+                continue;
+            }
+            // Reading a table can already have decoded every paragraph in this
+            // story. Its ordinary blocks use the same indexed paragraph spans.
+            if let Some(paragraph) = story_paragraphs
+                .as_ref()
+                .and_then(|all| all.get(block.paragraph_range().start))
+            {
+                out.push((
+                    cp.end(),
+                    Block::Paragraph(self.paragraph(paragraph, context)?),
+                ));
                 continue;
             }
             let element = match blocks.element(position(block.position())) {
@@ -286,12 +297,12 @@ impl Reader<'_, '_, '_> {
         let pap = paragraph.properties();
         let style_index = pap.style_index.unwrap_or(0);
         let (base_para, base_pap) = self.para_base(style_index);
-        let mut props = super::props::para_props(pap).minus(&base_para);
+        let mut props = super::props::para_props(pap).minus(base_para);
+        let direct_numbering = pap.list_format_override != base_pap.list_format_override
+            || pap.list_level != base_pap.list_level;
         props.style = self.styles.get(&style_index).copied();
         // The style already carries its converted numbering and any finding.
-        if pap.list_format_override != base_pap.list_format_override
-            || pap.list_level != base_pap.list_level
-        {
+        if direct_numbering {
             let numbering = self.numbering_ref(pap, location)?;
             let inherited = props
                 .style

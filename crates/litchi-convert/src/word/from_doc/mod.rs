@@ -255,19 +255,16 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
     }
 
     /// The base paragraph formatting of paragraph style `style`.
-    fn para_base(&mut self, style: u16) -> (ParaProps, ParagraphProperties) {
-        if let Some(base) = self.para_bases.get(&style) {
-            return base.clone();
-        }
-        let pap = self
-            .document
-            .stylesheet()
-            .and_then(|stylesheet| stylesheet.resolve_paragraph_style_sprms(style).ok())
-            .and_then(|(_, papx, _)| ParagraphProperties::from_sprm(&papx).ok())
-            .unwrap_or_default();
-        let base = (props::para_props(&pap), pap);
-        self.para_bases.insert(style, base.clone());
-        base
+    fn para_base(&mut self, style: u16) -> &(ParaProps, ParagraphProperties) {
+        self.para_bases.entry(style).or_insert_with(|| {
+            let pap = self
+                .document
+                .stylesheet()
+                .and_then(|stylesheet| stylesheet.resolve_paragraph_style_sprms(style).ok())
+                .and_then(|(_, papx, _)| ParagraphProperties::from_sprm(&papx).ok())
+                .unwrap_or_default();
+            (props::para_props(&pap), pap)
+        })
     }
 
     fn read_notes_and_comments(&mut self) -> Result<()> {
