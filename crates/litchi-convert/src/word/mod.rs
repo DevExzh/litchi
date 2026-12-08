@@ -100,32 +100,31 @@ fn audit_source_doc_shape(
             Story::Comment => litchi_doc::body_text::Story::Comment,
             _ => continue,
         };
-        record_text_loss(
+        record_story_loss(
             story,
-            doc_story_content(&source, source_story),
-            target_content,
+            &doc_story_content(&source, source_story),
+            &target_content,
             recorder,
         )?;
     }
-    let source_header_footer = doc_story_content(&source, litchi_doc::body_text::Story::Header);
     let mut target_header_footer = compose_header_footer_content(target, Story::Header);
     target_header_footer.push_str(&compose_header_footer_content(target, Story::Footer));
-    record_text_loss(
+    record_story_loss(
         Story::Header,
-        source_header_footer,
-        target_header_footer,
+        &doc_header_footer_content(&source),
+        &target_header_footer,
         recorder,
     )?;
-    record_text_loss(
+    record_story_loss(
         Story::TextBox,
-        doc_main_textbox_content(&source),
-        compose_main_textbox_content(target),
+        &doc_textbox_content(source.text_boxes()),
+        &compose_main_textbox_content(target),
         recorder,
     )?;
-    record_text_loss(
+    record_story_loss(
         Story::TextBox,
-        doc_header_textbox_content(&source),
-        compose_header_textbox_content(target),
+        &doc_textbox_content(source.header_text_boxes()),
+        &compose_header_textbox_content(target),
         recorder,
     )?;
     Ok(())
@@ -162,18 +161,18 @@ fn audit_compose_shape(
             .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
     for story in [Story::Main, Story::Footnote, Story::Endnote, Story::Comment] {
-        record_text_loss(
+        record_written_loss(
             story,
-            compose_story_content(source, story),
-            compose_story_content(&target, story),
+            &compose_story_content_as(source, story, Form::Written),
+            &compose_story_content_as(&target, story, Form::Written),
             recorder,
         )?;
     }
     for story in [Story::Header, Story::Footer] {
-        record_text_loss(
+        record_written_loss(
             story,
-            compose_header_footer_content(source, story),
-            compose_header_footer_content(&target, story),
+            &compose_header_footer_content_as(source, story, Form::Written),
+            &compose_header_footer_content_as(&target, story, Form::Written),
             recorder,
         )?;
     }
@@ -271,7 +270,8 @@ fn record_text_loss(
     target: String,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
-    if source != target {
+    // Paragraph and break marks are compared by the shape checks.
+    if source.replace('\r', "") != target.replace('\r', "") {
         recorder.degraded(
             Category::Text,
             Location::Paragraph { story, index: 0 },
@@ -281,7 +281,107 @@ fn record_text_loss(
     Ok(())
 }
 
+/// Records a text loss when the package written from a model does not read
+/// back as the same text, in the same order. The text is compared as
+/// [`text_tokens`]: a paragraph mark that the writer turns into a line
+/// break, or a run of white space it reflows, is the same word break.
+fn record_written_loss(
+    story: Story,
+    source: &str,
+    target: &str,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    if !text_tokens(source).eq(text_tokens(target)) {
+        recorder.degraded(
+            Category::Text,
+            Location::Paragraph { story, index: 0 },
+            Reason::NotRepresentable,
+        )?;
+    }
+    Ok(())
+}
+
+/// Records a text loss when `target` lacks text of `source`: some shown
+/// character, or a word break, occurs more often in `source` than in
+/// `target`.
+///
+/// The order of the text is not compared. A DOC story and its converted
+/// form hold the same text in a different order wherever a construct moves:
+/// the reader writes headers before footers, and a text box or a frame
+/// joins the story at its anchor. Moves and flattening are reported by the
+/// construct's own findings. The converted model and the package written
+/// from it are compared in order, by [`record_written_loss`].
+fn record_story_loss(
+    story: Story,
+    source: &str,
+    target: &str,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    if text_lost(source, target) {
+        recorder.degraded(
+            Category::Text,
+            Location::Paragraph { story, index: 0 },
+            Reason::NotRepresentable,
+        )?;
+    }
+    Ok(())
+}
+
+/// Whether a token of `source` occurs more often than in `target`. The
+/// tokens are the shown characters and the word breaks: a run of white
+/// space between two shown characters counts once, whatever it holds, so a
+/// line break that becomes a space is kept but a lost space is not. Other
+/// control characters are not text.
+fn text_lost(source: &str, target: &str) -> bool {
+    let mut available: std::collections::HashMap<char, usize> = std::collections::HashMap::new();
+    for token in text_tokens(target) {
+        *available.entry(token).or_insert(0) += 1;
+    }
+    text_tokens(source).any(|token| match available.get_mut(&token) {
+        Some(count) if *count > 0 => {
+            *count -= 1;
+            false
+        },
+        _ => true,
+    })
+}
+
+/// The shown characters of `text`, with `' '` for each word break.
+fn text_tokens(text: &str) -> impl Iterator<Item = char> + '_ {
+    let mut shown = false;
+    let mut pending = false;
+    text.chars().flat_map(move |character| {
+        let mut tokens = [None, None];
+        if character.is_whitespace() {
+            pending = shown;
+        } else if !character.is_control() {
+            if pending {
+                tokens[0] = Some(' ');
+                pending = false;
+            }
+            tokens[1] = Some(character);
+            shown = true;
+        }
+        tokens.into_iter().flatten()
+    })
+}
+
+/// How model text is collected for an audit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// Each story's own text: main-story text boxes are audited as their
+    /// own story.
+    Story,
+    /// The text as the DOCX writer lays it out: a text box joins the story
+    /// at its anchor.
+    Written,
+}
+
 fn compose_story_content(document: &model::Document, story: Story) -> String {
+    compose_story_content_as(document, story, Form::Story)
+}
+
+fn compose_story_content_as(document: &model::Document, story: Story, form: Form) -> String {
     let blocks = match story {
         Story::Main => &document.body,
         Story::Footnote => {
@@ -289,7 +389,7 @@ fn compose_story_content(document: &model::Document, story: Story) -> String {
                 .footnotes
                 .iter()
                 .fold(String::new(), |mut content, note| {
-                    content.push_str(&compose_blocks_content(&note.blocks, false));
+                    content.push_str(&compose_blocks_content(&note.blocks, false, form));
                     content
                 });
         },
@@ -298,7 +398,7 @@ fn compose_story_content(document: &model::Document, story: Story) -> String {
                 .endnotes
                 .iter()
                 .fold(String::new(), |mut content, note| {
-                    content.push_str(&compose_blocks_content(&note.blocks, false));
+                    content.push_str(&compose_blocks_content(&note.blocks, false, form));
                     content
                 });
         },
@@ -307,16 +407,24 @@ fn compose_story_content(document: &model::Document, story: Story) -> String {
                 .comments
                 .iter()
                 .fold(String::new(), |mut content, comment| {
-                    content.push_str(&compose_blocks_content(&comment.blocks, false));
+                    content.push_str(&compose_blocks_content(&comment.blocks, false, form));
                     content
                 });
         },
         _ => return String::new(),
     };
-    compose_blocks_content(blocks, true)
+    compose_blocks_content(blocks, true, form)
 }
 
 fn compose_header_footer_content(document: &model::Document, story: Story) -> String {
+    compose_header_footer_content_as(document, story, Form::Story)
+}
+
+fn compose_header_footer_content_as(
+    document: &model::Document,
+    story: Story,
+    form: Form,
+) -> String {
     let mut content = String::new();
     for section in &document.sections {
         let set = match story {
@@ -325,22 +433,23 @@ fn compose_header_footer_content(document: &model::Document, story: Story) -> St
             _ => continue,
         };
         for blocks in [&set.default, &set.first, &set.even].into_iter().flatten() {
-            content.push_str(&compose_blocks_content(blocks, false));
+            content.push_str(&compose_blocks_content(blocks, false, form));
         }
     }
     content
 }
 
-fn compose_blocks_content(blocks: &[model::Block], main_story: bool) -> String {
+fn compose_blocks_content(blocks: &[model::Block], main_story: bool, form: Form) -> String {
     let mut content = String::new();
     let mut in_field_code = Vec::new();
-    append_model_blocks(blocks, main_story, &mut in_field_code, &mut content);
+    append_model_blocks(blocks, main_story, form, &mut in_field_code, &mut content);
     content
 }
 
 fn append_model_blocks(
     blocks: &[model::Block],
     main_story: bool,
+    form: Form,
     in_field_code: &mut Vec<bool>,
     content: &mut String,
 ) {
@@ -377,21 +486,25 @@ fn append_model_blocks(
                         model::Inline::TextBox { text, .. }
                             if !in_field_code.iter().any(|code| *code) =>
                         {
-                            if main_story {
+                            if main_story && form == Form::Story {
                                 // Main-story text boxes are compared through their
                                 // dedicated textbox story below.
                             } else {
                                 content.push_str(text);
                             }
                         },
+                        model::Inline::Break { .. } if !in_field_code.iter().any(|code| *code) => {
+                            content.push('\r');
+                        },
                         _ => {},
                     }
                 }
+                content.push('\r');
             },
             model::Block::Table(table) => {
                 for row in &table.rows {
                     for cell in &row.cells {
-                        append_model_blocks(&cell.blocks, main_story, in_field_code, content);
+                        append_model_blocks(&cell.blocks, main_story, form, in_field_code, content);
                     }
                 }
             },
@@ -431,20 +544,62 @@ fn doc_story_content(
         },
         _ => {},
     }
-    let mut in_field_code = Vec::new();
     if let Ok(paragraphs) = document.story_paragraphs(story) {
-        for paragraph in paragraphs {
-            if let Ok(runs) = paragraph.runs() {
-                for run in runs {
-                    if run.properties().symbol.is_some() {
-                        continue;
-                    }
-                    if let Ok(text) = run.text() {
-                        append_doc_text(text, &mut in_field_code, &mut content);
-                    }
+        append_doc_paragraphs(&paragraphs, &mut content);
+    }
+    content
+}
+
+/// The text of `paragraphs`, without field instructions.
+fn append_doc_paragraphs(paragraphs: &[litchi_doc::Paragraph], content: &mut String) {
+    let mut in_field_code = Vec::new();
+    for paragraph in paragraphs {
+        if let Ok(runs) = paragraph.runs() {
+            for run in runs {
+                if run.properties().symbol.is_some() {
+                    continue;
+                }
+                if let Ok(text) = run.text() {
+                    append_doc_text(text, &mut in_field_code, content);
                 }
             }
         }
+    }
+}
+
+/// The text of every header and footer story a section slot holds. The
+/// separator stories that share the header story hold no section's text.
+fn doc_header_footer_content(document: &litchi_doc::Document) -> String {
+    let ranges: Vec<_> = document
+        .header_footer_slots()
+        .iter()
+        .filter_map(litchi_doc::HeaderFooterSlot::cp_range)
+        .collect();
+    let mut content = String::new();
+    if ranges.is_empty() {
+        return content;
+    }
+    if let Ok(paragraphs) = document.story_paragraphs(litchi_doc::body_text::Story::Header) {
+        let held: Vec<litchi_doc::Paragraph> = paragraphs
+            .into_iter()
+            .filter(|paragraph| {
+                paragraph.cp_range().is_some_and(|range| {
+                    ranges
+                        .iter()
+                        .any(|slot| range.start() >= slot.start() && range.start() < slot.end())
+                })
+            })
+            .collect();
+        append_doc_paragraphs(&held, &mut content);
+    }
+    content
+}
+
+/// The shown text of DOC text boxes, without field instructions.
+fn doc_textbox_content(text_boxes: Vec<litchi_doc::parts::textbox::TextBox>) -> String {
+    let mut content = String::new();
+    for textbox in text_boxes {
+        append_doc_text(&textbox.text, &mut Vec::new(), &mut content);
     }
     content
 }
@@ -464,6 +619,12 @@ fn append_doc_text(text: &str, in_field_code: &mut Vec<bool>, content: &mut Stri
             '\u{1e}' if !in_field_code.iter().any(|code| *code) => content.push('\u{2011}'),
             '\u{1f}' if !in_field_code.iter().any(|code| *code) => content.push('\u{ad}'),
             '\u{9}' if !in_field_code.iter().any(|code| *code) => content.push('\t'),
+            // Paragraph, line, page, section and cell marks end a word.
+            '\r' | '\u{7}' | '\u{b}' | '\u{c}' | '\u{e}'
+                if !in_field_code.iter().any(|code| *code) =>
+            {
+                content.push('\r');
+            },
             character if character >= ' ' && !in_field_code.iter().any(|code| *code) => {
                 content.push(character);
             },
@@ -502,14 +663,6 @@ fn append_model_textboxes(blocks: &[model::Block], content: &mut String) {
 fn doc_main_textbox_content(document: &litchi_doc::Document) -> String {
     document
         .text_boxes()
-        .into_iter()
-        .map(|textbox| textbox.text.trim_end_matches('\r').to_owned())
-        .collect()
-}
-
-fn doc_header_textbox_content(document: &litchi_doc::Document) -> String {
-    document
-        .header_text_boxes()
         .into_iter()
         .map(|textbox| textbox.text.trim_end_matches('\r').to_owned())
         .collect()
@@ -689,5 +842,382 @@ mod tests {
         );
         append_doc_text("value\u{1e}\u{1f}", &mut target_fields, &mut target);
         assert_eq!(source, target);
+    }
+
+    #[test]
+    fn story_audit_ignores_order_and_breaks_but_not_lost_text() {
+        assert!(!text_lost("Header\rFooter", "Footer Header"));
+        assert!(!text_lost("line\rnext", "line\nnext"));
+        assert!(!text_lost("a \r\t b", "a b"));
+        assert!(text_lost("New York", "NewYork"));
+        assert!(!text_lost(" lead and trail\r", "lead and trail"));
+        assert!(!text_lost("kept", "kept and more"));
+        assert!(text_lost("Page 2", "Page "));
+        assert!(text_lost("aa", "a"));
+    }
+
+    fn fixture(name: &str) -> litchi_doc::Package {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/ole/doc")
+            .join(name);
+        litchi_doc::Package::from_bytes(&std::fs::read(path).unwrap()).unwrap()
+    }
+
+    fn converted_images(name: &str) -> (Vec<model::ImageData>, crate::report::Report) {
+        let converted = doc_to_docx(&fixture(name), &Options::new()).unwrap();
+        let (document, _) = litchi_docx::compose::read(&converted.output).unwrap();
+        (document.images, converted.report)
+    }
+
+    /// Word stores these metafile pictures deflated, and the WMF without its
+    /// placeable header; the DOCX part must be the standalone file.
+    #[test]
+    fn compressed_metafile_pictures_become_standalone_files() {
+        for (name, kind) in [
+            ("testPictures.doc", model::ImageKind::Wmf),
+            ("FloatingPictures.doc", model::ImageKind::Emf),
+        ] {
+            let (images, report) = converted_images(name);
+            let metafiles = images
+                .iter()
+                .filter(|image| image.kind == kind)
+                .collect::<Vec<_>>();
+            assert!(!metafiles.is_empty(), "{name}");
+            for image in metafiles {
+                let magic: &[u8] = match kind {
+                    model::ImageKind::Wmf => &[0xD7, 0xCD, 0xC6, 0x9A],
+                    _ => &[1, 0, 0, 0],
+                };
+                assert!(image.bytes.starts_with(magic), "{name}");
+            }
+            assert!(
+                !report.findings_in(Category::Images).any(|finding| matches!(
+                    finding.reason,
+                    Reason::ImageConversionFailed { .. }
+                ) || finding.reason
+                    == Reason::NotRepresentable),
+                "{name}"
+            );
+        }
+    }
+
+    fn note_texts(document: &model::Document) -> (Vec<String>, Vec<String>) {
+        let text = |blocks: &[model::Block]| compose_blocks_content(blocks, false, Form::Story);
+        (
+            document
+                .footnotes
+                .iter()
+                .map(|note| text(&note.blocks))
+                .collect(),
+            document
+                .comments
+                .iter()
+                .map(|comment| text(&comment.blocks))
+                .collect(),
+        )
+    }
+
+    /// Each note and comment keeps its own text, including the first
+    /// paragraph, which starts at the story's mark character.
+    #[test]
+    fn doc_notes_and_comments_keep_their_own_text() {
+        let mut builder = litchi_doc::Builder::new();
+        builder.add_paragraph("first second third").unwrap();
+        builder.add_footnote(litchi_doc::writer::FootnoteEntry::new(5, "note one", 1));
+        builder.add_footnote(litchi_doc::writer::FootnoteEntry::new(12, "note two", 2));
+        builder.add_comment(litchi_doc::writer::CommentEntry::new(
+            17, "remark", "Author", "A",
+        ));
+        let source = builder.build().unwrap();
+        let converted = doc_to_docx(&source, &Options::new()).unwrap();
+        let (document, _) = litchi_docx::compose::read(&converted.output).unwrap();
+        let (notes, comments) = note_texts(&document);
+        assert_eq!(notes.len(), 2);
+        assert!(
+            notes[0].contains("note one") && !notes[0].contains("two"),
+            "{notes:?}"
+        );
+        assert!(notes[1].contains("note two"), "{notes:?}");
+        assert_eq!(comments.len(), 1);
+        assert!(comments[0].contains("remark"), "{comments:?}");
+        assert_eq!(converted.report.findings_in(Category::Text).count(), 0);
+    }
+
+    /// Bits written least significant first, as DEFLATE packs them.
+    #[derive(Default)]
+    struct Bits {
+        bytes: Vec<u8>,
+        used: u32,
+    }
+
+    impl Bits {
+        fn push(&mut self, value: u32, count: u32) {
+            for bit in 0..count {
+                if self.used % 8 == 0 {
+                    self.bytes.push(0);
+                }
+                let last = self.bytes.len() - 1;
+                self.bytes[last] |= u8::from(value >> bit & 1 == 1) << (self.used % 8);
+                self.used += 1;
+            }
+        }
+
+        /// A fixed Huffman code, sent most significant bit first.
+        fn code(&mut self, code: u32, length: u32) {
+            self.push(code.reverse_bits() >> (32 - length), length);
+        }
+    }
+
+    /// A zlib stream of `head` followed by `zeros` zero bytes, in one fixed
+    /// Huffman block: literals for `head`, then runs of 258 zeros.
+    fn zlib_of_zeros(head: &[u8], zeros: usize) -> Vec<u8> {
+        let mut bits = Bits::default();
+        bits.push(1, 1);
+        bits.push(1, 2);
+        let literal = |bits: &mut Bits, value: u8| match value {
+            0..=143 => bits.code(0x30 + u32::from(value), 8),
+            _ => bits.code(0x190 + u32::from(value) - 144, 9),
+        };
+        for &byte in head {
+            literal(&mut bits, byte);
+        }
+        literal(&mut bits, 0);
+        let mut left = zeros - 1;
+        while left >= 258 {
+            bits.code(0xC5, 8);
+            bits.code(0, 5);
+            left -= 258;
+        }
+        for _ in 0..left {
+            literal(&mut bits, 0);
+        }
+        bits.code(0, 7);
+        let (mut a, mut b) = (1u32, 0u32);
+        for byte in head.iter().copied().chain(std::iter::repeat_n(0, zeros)) {
+            a = (a + u32::from(byte)) % 65_521;
+            b = (b + a) % 65_521;
+        }
+        let mut stream = vec![0x78, 0x01];
+        stream.extend_from_slice(&bits.bytes);
+        stream.extend_from_slice(&(b << 16 | a).to_be_bytes());
+        stream
+    }
+
+    /// An EMF header record that `litchi-doc` and the sniffer accept.
+    fn emf_header(total: usize) -> Vec<u8> {
+        let mut header = vec![0u8; 108];
+        header[0] = 1;
+        header[4] = 108;
+        header[40..44].copy_from_slice(b" EMF");
+        header[44..48].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+        header[48..52].copy_from_slice(&u32::try_from(total).unwrap().to_le_bytes());
+        header
+    }
+
+    const SHARED_PICTURES: usize = 20;
+    const INFLATED_BYTES: usize = 2 << 20;
+
+    /// A DOC whose inline pictures all store one deflated EMF BLIP that
+    /// inflates to [`INFLATED_BYTES`]. The writer stores metafiles
+    /// uncompressed, so each placeholder payload is replaced by the zlib
+    /// stream of the same length and marked compressed.
+    fn shared_compressed_emf_doc() -> litchi_doc::Package {
+        let header = emf_header(INFLATED_BYTES);
+        shared_emf_doc(&zlib_of_zeros(&header, INFLATED_BYTES - header.len()))
+    }
+
+    /// A DOC whose inline pictures all store `stream` as one deflated EMF.
+    fn shared_emf_doc(stream: &[u8]) -> litchi_doc::Package {
+        let mut placeholder = emf_header(stream.len());
+        while placeholder.len() < stream.len() {
+            placeholder.push(b"LITCHI-PAD"[placeholder.len() % 10]);
+        }
+        let mut builder = litchi_doc::Builder::new();
+        for _ in 0..SHARED_PICTURES {
+            let picture =
+                litchi_doc::writer::Picture::from_parts(placeholder.clone(), 1440, 1440).unwrap();
+            builder.insert_picture(picture).unwrap();
+        }
+        let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+        let mut patched = 0;
+        let mut at = 0;
+        while let Some(found) = bytes[at..]
+            .windows(placeholder.len())
+            .position(|window| window == placeholder.as_slice())
+        {
+            let start = at + found;
+            assert_eq!(bytes[start - 2], 0xFE, "uncompressed metafile marker");
+            bytes[start - 2] = 0x00;
+            bytes[start..start + stream.len()].copy_from_slice(stream);
+            patched += 1;
+            at = start + stream.len();
+        }
+        assert_eq!(patched, SHARED_PICTURES);
+        litchi_doc::Package::from_bytes(&bytes).unwrap()
+    }
+
+    fn picture_count(blocks: &[model::Block]) -> usize {
+        blocks
+            .iter()
+            .filter_map(|block| match block {
+                model::Block::Paragraph(paragraph) => Some(paragraph),
+                model::Block::Table(_) => None,
+            })
+            .flat_map(|paragraph| &paragraph.inlines)
+            .filter(|inline| matches!(inline, model::Inline::Picture(_)))
+            .count()
+    }
+
+    /// Pictures that store one BLIP share one decoded image, so a budget
+    /// that holds the BLIP once keeps every picture.
+    #[test]
+    fn a_blip_shared_by_many_pictures_is_decoded_once() {
+        let source = shared_compressed_emf_doc();
+        let limits = crate::Limits::new().max_output_bytes(2 * INFLATED_BYTES as u64);
+        from_doc::BLIP_DECODES.with(|count| count.set(0));
+        let converted = doc_to_docx(&source, &Options::new().limits(limits)).unwrap();
+        assert_eq!(from_doc::BLIP_DECODES.with(std::cell::Cell::get), 1);
+        let (document, _) = litchi_docx::compose::read(&converted.output).unwrap();
+        assert_eq!(document.images.len(), 1);
+        assert_eq!(document.images[0].bytes.len(), INFLATED_BYTES);
+        assert_eq!(picture_count(&document.body), SHARED_PICTURES);
+    }
+
+    /// A picture the decoded-picture budget cannot hold is dropped with a
+    /// finding, and the conversion goes on.
+    #[test]
+    fn pictures_past_the_decoding_budget_are_dropped_with_findings() {
+        let source = shared_compressed_emf_doc();
+        let limits = crate::Limits::new().max_output_bytes(INFLATED_BYTES as u64 / 2);
+        let converted = doc_to_docx(&source, &Options::new().limits(limits)).unwrap();
+        let (document, _) = litchi_docx::compose::read(&converted.output).unwrap();
+        assert!(document.images.is_empty());
+        let dropped = converted
+            .report
+            .findings_in(Category::Images)
+            .filter(|finding| {
+                finding.reason
+                    == Reason::ImageConversionFailed {
+                        from: crate::report::ImageKind::Emf,
+                    }
+            })
+            .count();
+        assert_eq!(dropped, SHARED_PICTURES);
+    }
+
+    fn inlines(document: &model::Document) -> Vec<&model::Inline> {
+        document
+            .body
+            .iter()
+            .filter_map(|block| match block {
+                model::Block::Paragraph(paragraph) => Some(paragraph),
+                model::Block::Table(_) => None,
+            })
+            .flat_map(|paragraph| &paragraph.inlines)
+            .collect()
+    }
+
+    /// A note whose reference is a custom mark keeps the mark's text and
+    /// gets an automatic reference in front of it.
+    #[test]
+    fn a_custom_mark_note_keeps_its_mark_and_is_referenced() {
+        let mut builder = litchi_doc::Builder::new();
+        builder.add_paragraph("Seehere").unwrap();
+        builder.add_footnote(litchi_doc::writer::FootnoteEntry::new(7, "the note", 1));
+        let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+        // The writer marks the reference with the automatic mark character;
+        // a custom mark is ordinary text at the reference position.
+        let automatic = "Seehere\u{2}"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect::<Vec<_>>();
+        let at = bytes
+            .windows(automatic.len())
+            .position(|window| window == automatic.as_slice())
+            .expect("the main text");
+        bytes[at + 14] = b'*';
+        let source = litchi_doc::Package::from_bytes(&bytes).unwrap();
+        let converted = doc_to_docx(&source, &Options::new()).unwrap();
+        let (document, _) = litchi_docx::compose::read(&converted.output).unwrap();
+        assert_eq!(
+            compose_story_content(&document, Story::Main).trim(),
+            "Seehere*"
+        );
+        let inlines = inlines(&document);
+        let reference = inlines
+            .iter()
+            .position(|inline| matches!(inline, model::Inline::NoteReference { .. }))
+            .expect("the note is referenced");
+        let after = inlines[reference + 1..]
+            .iter()
+            .find_map(|inline| match inline {
+                model::Inline::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .expect("text follows the reference");
+        assert!(after.starts_with('*'), "{after:?}");
+        assert_eq!(note_texts(&document).0.len(), 1);
+        assert_eq!(
+            converted
+                .report
+                .findings_in(Category::FootnotesEndnotes)
+                .filter(|finding| finding.reason == Reason::Approximated)
+                .count(),
+            1
+        );
+    }
+
+    /// A header the last header group inherits from an earlier section is
+    /// kept when the section table cannot be read.
+    #[test]
+    fn an_inherited_header_survives_an_unreadable_section_table() {
+        let mut builder = litchi_doc::Builder::new();
+        builder.add_paragraph("one").unwrap();
+        builder.add_section_break_at_cp(4).unwrap();
+        builder.add_paragraph("two").unwrap();
+        builder
+            .set_section_header_footer(
+                0,
+                litchi_doc::writer::SectionHeaderFooterKind::OddHeader,
+                vec![litchi_doc::writer::HeaderFooterParagraph::plain(
+                    "inherited",
+                )],
+            )
+            .unwrap();
+        let mut bytes = builder.build().unwrap().to_bytes().unwrap();
+        // Zero lcbPlcfSed ([MS-DOC] 2.5.6 FibRgFcLcb97) in the FIB, which
+        // starts the WordDocument stream at a sector boundary.
+        let fib = (512..bytes.len())
+            .step_by(512)
+            .find(|&at| bytes[at..at + 2] == [0xEC, 0xA5])
+            .expect("FIB");
+        bytes[fib + 206..fib + 210].fill(0);
+        let source = litchi_doc::Package::from_bytes(&bytes).unwrap();
+        assert!(source.document().sections().is_empty());
+        let converted = doc_to_docx(&source, &Options::new()).unwrap();
+        let (document, _) = litchi_docx::compose::read(&converted.output).unwrap();
+        let headers = compose_header_footer_content(&document, Story::Header);
+        assert!(headers.contains("inherited"), "{headers:?}");
+    }
+
+    /// A BLIP that cannot be decoded is tried once, however many pictures
+    /// store it.
+    #[test]
+    fn an_undecodable_blip_shared_by_many_pictures_is_tried_once() {
+        let header = emf_header(INFLATED_BYTES);
+        let mut stream = zlib_of_zeros(&header, INFLATED_BYTES - header.len());
+        // A wrong Adler-32 checksum: the stream inflates, then fails.
+        let last = stream.len() - 1;
+        stream[last] ^= 0xFF;
+        let source = shared_emf_doc(&stream);
+        from_doc::BLIP_DECODES.with(|count| count.set(0));
+        let converted = doc_to_docx(&source, &Options::new()).unwrap();
+        assert_eq!(from_doc::BLIP_DECODES.with(std::cell::Cell::get), 1);
+        let unreadable = converted
+            .report
+            .findings_in(Category::Images)
+            .filter(|finding| finding.reason == Reason::UnreadableSource)
+            .count();
+        assert_eq!(unreadable, SHARED_PICTURES);
     }
 }

@@ -3,10 +3,12 @@
 //! This facade owns the format grammar shared by DOC, PPT, and XLS.  The
 //! implementation is layered by responsibility: `model` contains borrowed
 //! typed objects, `codec` performs wire decoding and lazy traversal, and
-//! `validation` enforces cross-record `OfficeArt` invariants.  Image payloads
-//! are never decompressed or rendered here.
+//! `validation` enforces cross-record `OfficeArt` invariants.  Images are
+//! never rendered here; `decode` only restores a metafile payload to the
+//! standalone file it was stored from.
 
 mod codec;
+mod decode;
 mod file;
 mod model;
 mod validation;

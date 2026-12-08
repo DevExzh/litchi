@@ -2,6 +2,8 @@
 
 mod props;
 mod stories;
+#[cfg(test)]
+pub(crate) use stories::BLIP_DECODES;
 mod styles;
 mod tables;
 
@@ -169,9 +171,20 @@ struct Reader<'d, 'r, 'o> {
     footnote_refs: HashMap<u32, usize>,
     endnote_refs: HashMap<u32, usize>,
     comment_refs: HashMap<u32, usize>,
+    /// The first character position of each footnote, endnote and comment
+    /// text, by index; `None` for an empty one.
+    note_starts: [Vec<Option<u32>>; 3],
+    /// For each header and footer kind, the section whose story the last
+    /// converted section shows.
+    header_sources: [Option<usize>; 6],
     marks: BTreeMap<u32, Vec<Mark>>,
     /// Picture offset or drawing shape id to model image index.
     images: HashMap<(bool, u32), usize>,
+    /// What decoding each stored BLIP gave, so that each is decoded once.
+    blips: HashMap<stories::BlipKey, stories::BlipState>,
+    blip_hasher: std::collections::hash_map::RandomState,
+    /// Decoded picture bytes the conversion may still hold.
+    image_budget: u64,
     paragraph_counter: HashMap<Story, usize>,
     /// Character positions of section marks.
     section_marks: std::collections::HashSet<u32>,
@@ -181,6 +194,7 @@ struct Reader<'d, 'r, 'o> {
 
 impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
     fn new(document: &'d litchi_doc::Document, recorder: &'r mut Recorder<'o>) -> Self {
+        let image_budget = recorder.options().limits.max_output_bytes;
         Self {
             document,
             recorder,
@@ -193,8 +207,13 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             footnote_refs: HashMap::new(),
             endnote_refs: HashMap::new(),
             comment_refs: HashMap::new(),
+            note_starts: Default::default(),
+            header_sources: [None; 6],
             marks: BTreeMap::new(),
             images: HashMap::new(),
+            blips: HashMap::new(),
+            blip_hasher: std::collections::hash_map::RandomState::new(),
+            image_budget,
             paragraph_counter: HashMap::new(),
             section_marks: document
                 .sections()
@@ -257,6 +276,10 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                 for (index, note) in notes.iter().enumerate() {
                     self.footnote_refs.insert(note.reference_position, index);
                 }
+                self.note_starts[NoteStory::Footnote.slot()] = notes
+                    .iter()
+                    .map(|note| text_start(&note.paragraphs))
+                    .collect();
                 self.model.footnotes = vec![Default::default(); notes.len()];
             },
             Err(_) => self.unreadable(Category::FootnotesEndnotes)?,
@@ -266,12 +289,20 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                 for (index, note) in notes.iter().enumerate() {
                     self.endnote_refs.insert(note.reference_position, index);
                 }
+                self.note_starts[NoteStory::Endnote.slot()] = notes
+                    .iter()
+                    .map(|note| text_start(&note.paragraphs))
+                    .collect();
                 self.model.endnotes = vec![Default::default(); notes.len()];
             },
             Err(_) => self.unreadable(Category::FootnotesEndnotes)?,
         }
         match self.document.comments() {
             Ok(comments) => {
+                self.note_starts[NoteStory::Comment.slot()] = comments
+                    .iter()
+                    .map(|comment| text_start(&comment.paragraphs))
+                    .collect();
                 for (index, comment) in comments.iter().enumerate() {
                     self.comment_refs.insert(comment.reference_position, index);
                     if let (Some(start), Some(end)) = (comment.range_start, comment.range_end) {
@@ -598,6 +629,24 @@ enum NoteStory {
     Footnote,
     Endnote,
     Comment,
+}
+
+impl NoteStory {
+    const fn slot(self) -> usize {
+        match self {
+            Self::Footnote => 0,
+            Self::Endnote => 1,
+            Self::Comment => 2,
+        }
+    }
+}
+
+/// The character position a note's or comment's text starts at.
+fn text_start(paragraphs: &[litchi_doc::Paragraph]) -> Option<u32> {
+    paragraphs
+        .first()
+        .and_then(litchi_doc::Paragraph::cp_range)
+        .map(|range| range.start())
 }
 
 fn section_props(section: &litchi_doc::section::Section) -> SectionProps {

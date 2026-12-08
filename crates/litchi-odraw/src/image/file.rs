@@ -148,6 +148,52 @@ impl<'data> File<'data> {
         }
     }
 
+    /// Returns the image as a standalone file of its [`File::kind`].
+    ///
+    /// A metafile is inflated and a WMF given its placeable header, as
+    /// [`super::Meta::file_data`] describes, within this file's BLIP byte
+    /// ceiling; any other kind is its stored bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`File::data`], `Error::ImageLimitExceeded`
+    /// when the decoded file exceeds the BLIP byte ceiling, and
+    /// `Error::MalformedImage` when a compressed payload is corrupt.
+    pub fn file_data(&self) -> Result<std::borrow::Cow<'_, [u8]>> {
+        self.file_data_within(u64::MAX)
+            .map(|data| data.unwrap_or_default())
+    }
+
+    /// Like [`File::file_data`], but `None` when the file is larger than
+    /// `max_bytes`, a budget the caller shares between pictures. A metafile
+    /// is not inflated past the budget.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`File::file_data`].
+    pub fn file_data_within(&self, max_bytes: u64) -> Result<Option<std::borrow::Cow<'_, [u8]>>> {
+        let (blip, max_blip_bytes) = match &self.source {
+            Source::View {
+                blip,
+                max_blip_bytes,
+            } => (blip.clone(), *max_blip_bytes),
+            Source::Owned { max_blip_bytes, .. } => (self.blip()?, *max_blip_bytes),
+        };
+        let budget = u32::try_from(max_bytes)
+            .ok()
+            .filter(|max| *max < max_blip_bytes);
+        let data = match blip.meta() {
+            Some(meta) => match meta.file_data(budget.unwrap_or(max_blip_bytes)) {
+                Err(Error::ImageLimitExceeded { .. }) if budget.is_some() => return Ok(None),
+                result => result?,
+            },
+            None => std::borrow::Cow::Borrowed(self.data()?),
+        };
+        Ok(u64::try_from(data.len())
+            .is_ok_and(|length| length <= max_bytes)
+            .then_some(data))
+    }
+
     /// Consumes this view into an independently owned `OfficeArt` record.
     ///
     /// # Errors

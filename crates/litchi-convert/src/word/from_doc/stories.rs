@@ -73,6 +73,21 @@ impl Reader<'_, '_, '_> {
         range: Option<(u32, u32)>,
         context: Context,
     ) -> Result<Vec<Block>> {
+        Ok(self
+            .read_story_blocks(story, range, context)?
+            .into_iter()
+            .map(|(_, block)| block)
+            .collect())
+    }
+
+    /// Like [`Self::read_story_as`], with the character position each
+    /// block ends at, exclusive.
+    fn read_story_blocks(
+        &mut self,
+        story: DocStory,
+        range: Option<(u32, u32)>,
+        context: Context,
+    ) -> Result<Vec<(u32, Block)>> {
         let blocks = self.document.story_blocks(story).map_err(read_error)?;
         let mut story_paragraphs: Option<Vec<DocParagraph>> = None;
         let mut out = Vec::new();
@@ -95,7 +110,7 @@ impl Reader<'_, '_, '_> {
                 };
                 let paragraphs = paragraphs.to_vec();
                 let table = self.table(&paragraphs, 1, context)?;
-                out.push(Block::Table(table));
+                out.push((cp.end(), Block::Table(table)));
                 continue;
             }
             let element = match blocks.element(position(block.position())) {
@@ -111,7 +126,7 @@ impl Reader<'_, '_, '_> {
             match element {
                 Element::Paragraph(paragraph) => {
                     let paragraph = self.paragraph(&paragraph, context)?;
-                    out.push(Block::Paragraph(paragraph));
+                    out.push((cp.end(), Block::Paragraph(paragraph)));
                 },
                 Element::Table(_) => {},
             }
@@ -119,8 +134,8 @@ impl Reader<'_, '_, '_> {
         Ok(out)
     }
 
-    /// Splits a note or comment story into its notes: each starts at a
-    /// paragraph whose first character is the note's mark.
+    /// Splits a note or comment story into its notes at the text start
+    /// positions the note tables give.
     pub(super) fn read_note_story(&mut self, story: DocStory, kind: NoteStory) -> Result<()> {
         let expected = match kind {
             NoteStory::Footnote => self.model.footnotes.len(),
@@ -130,37 +145,28 @@ impl Reader<'_, '_, '_> {
         if expected == 0 {
             return Ok(());
         }
-        let marker = if kind == NoteStory::Comment {
-            '\u{5}'
-        } else {
-            '\u{2}'
-        };
         let context = match kind {
             NoteStory::Footnote => Context::Note(NoteKind::Footnote),
             NoteStory::Endnote => Context::Note(NoteKind::Endnote),
             NoteStory::Comment => Context::Comment,
         };
-        let starts: Vec<bool> = {
-            let blocks = self.document.story_blocks(story).map_err(read_error)?;
-            blocks
-                .iter()
-                .map(|block| {
-                    block.kind() == litchi_doc::StoryBlockKind::Paragraph
-                        && blocks
-                            .paragraph_text(position(block.ordinal()))
-                            .is_some_and(|text| text.starts_with(marker))
-                })
-                .collect()
-        };
-        let blocks = self.read_story_as(story, None, context)?;
-        let mut current: Option<usize> = None;
-        let mut next = 0usize;
-        for (block, starts_note) in blocks.into_iter().zip(starts) {
-            if starts_note && next < expected {
-                current = Some(next);
-                next += 1;
-            }
-            let Some(index) = current else { continue };
+        // Each block belongs to the last note whose text starts before the
+        // block ends. A note with a custom mark starts with that mark's text
+        // rather than the automatic mark character, so the starts come from
+        // the note tables, not from the story text.
+        let mut starts: Vec<(u32, usize)> = std::mem::take(&mut self.note_starts[kind.slot()])
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, start)| start.map(|start| (start, index)))
+            .filter(|(_, index)| *index < expected)
+            .collect();
+        starts.sort_unstable();
+        let blocks = self.read_story_blocks(story, None, context)?;
+        for (end, block) in blocks {
+            let after = starts.partition_point(|(start, _)| *start < end);
+            let Some(&(_, index)) = after.checked_sub(1).and_then(|last| starts.get(last)) else {
+                continue;
+            };
             let target = match kind {
                 NoteStory::Footnote => &mut self.model.footnotes[index].blocks,
                 NoteStory::Endnote => &mut self.model.endnotes[index].blocks,
@@ -211,14 +217,31 @@ impl Reader<'_, '_, '_> {
     ) -> Result<(HeaderFooterSet, HeaderFooterSet)> {
         let mut headers = HeaderFooterSet::default();
         let mut footers = HeaderFooterSet::default();
-        for &kind in HeaderFooterType::all_types() {
+        for (slot_index, &kind) in HeaderFooterType::all_types().iter().enumerate() {
             let Some(slot) = self.document.header_footer_slot(position(section), kind) else {
                 continue;
             };
             // Preserve link-to-previous semantics by materializing only this
-            // slot's own story. An omitted slot remains omitted in the target
+            // slot's own story: an omitted slot remains omitted in the target
             // package, where the target format applies the inherited story.
-            let Some(range) = slot.cp_range() else {
+            // When the section it inherits from was not converted, as when
+            // the document lists fewer sections than header slot groups, the
+            // inherited story is materialized here instead.
+            let source = slot.source_section().map(|source| source.get());
+            let inherited = self.header_sources.get(slot_index).copied().flatten();
+            let range = match slot.cp_range() {
+                Some(range) => Some(range),
+                None if source.is_some() && source != inherited => source.and_then(|source| {
+                    self.document
+                        .header_footer_slot(position(source), kind)
+                        .and_then(|slot| slot.cp_range())
+                }),
+                None => None,
+            };
+            if let Some(entry) = self.header_sources.get_mut(slot_index) {
+                *entry = source;
+            }
+            let Some(range) = range else {
                 continue;
             };
             let header = matches!(
@@ -390,6 +413,24 @@ impl Reader<'_, '_, '_> {
                 self.flush_marks(here, here + 1, inlines);
             }
             let code = u32::from(character);
+            // A note with a custom mark has the mark's own text at its
+            // reference position instead of the automatic mark character.
+            // The target has no custom marks, so the note gets an automatic
+            // reference in front of the kept mark text.
+            if context == Context::Main
+                && !(code == 0x02 && special)
+                && !fields.in_code()
+                && let Some(here) = cp
+                && let Some(reference) = self.note_reference_at(here, &props)
+            {
+                flush(&mut pending, inlines, false);
+                inlines.push(reference);
+                self.recorder.degraded(
+                    Category::FootnotesEndnotes,
+                    location,
+                    Reason::Approximated,
+                )?;
+            }
             match code {
                 0x13 => {
                     flush(&mut pending, inlines, fields.in_code());
@@ -430,19 +471,10 @@ impl Reader<'_, '_, '_> {
                     flush(&mut pending, inlines, false);
                     match context {
                         Context::Main => {
-                            let here = cp.unwrap_or(u32::MAX);
-                            if let Some(&index) = self.footnote_refs.get(&here) {
-                                inlines.push(Inline::NoteReference {
-                                    kind: NoteKind::Footnote,
-                                    index,
-                                    props: props.clone(),
-                                });
-                            } else if let Some(&index) = self.endnote_refs.get(&here) {
-                                inlines.push(Inline::NoteReference {
-                                    kind: NoteKind::Endnote,
-                                    index,
-                                    props: props.clone(),
-                                });
+                            if let Some(reference) =
+                                cp.and_then(|here| self.note_reference_at(here, &props))
+                            {
+                                inlines.push(reference);
                             }
                         },
                         Context::Note(kind) => inlines.push(Inline::NoteMark {
@@ -525,6 +557,20 @@ impl Reader<'_, '_, '_> {
         Ok(())
     }
 
+    /// The footnote or endnote reference at main-story position `cp`.
+    fn note_reference_at(&self, cp: u32, props: &RunProps) -> Option<Inline> {
+        let (kind, index) = if let Some(&index) = self.footnote_refs.get(&cp) {
+            (NoteKind::Footnote, index)
+        } else {
+            (NoteKind::Endnote, *self.endnote_refs.get(&cp)?)
+        };
+        Some(Inline::NoteReference {
+            kind,
+            index,
+            props: props.clone(),
+        })
+    }
+
     /// Converts an embedded MTEF equation to the model's LaTeX form.
     fn inline_equation(
         &mut self,
@@ -567,6 +613,12 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The model image index of a DOC picture, reading it once.
+    ///
+    /// Pictures that store the same BLIP share one model image, so each
+    /// BLIP is decoded once. Decoded pictures share a budget of
+    /// [`Limits::max_output_bytes`](crate::Limits::max_output_bytes), the
+    /// most the converted package can hold; a picture past it is dropped
+    /// with a finding.
     fn image_index(
         &mut self,
         picture: &litchi_doc::Image,
@@ -587,12 +639,43 @@ impl Reader<'_, '_, '_> {
                 return Ok(None);
             },
         };
-        let Ok(data) = file.data() else {
+        let Ok(stored) = file.data() else {
             self.recorder
                 .dropped(Category::Images, location, Reason::UnreadableSource)?;
             return Ok(None);
         };
-        let mut bytes = data.to_vec();
+        let blip = BlipKey::new(&self.blip_hasher, file.kind(), stored);
+        match self.blips.get(&blip) {
+            Some(&BlipState::Decoded(index)) => {
+                self.images.insert(key, index);
+                return Ok(Some((index, size)));
+            },
+            Some(&state) => {
+                self.drop_blip(state, file.kind(), location)?;
+                return Ok(None);
+            },
+            None => {},
+        }
+        // A metafile is stored compressed and a WMF without its placeable
+        // header; the package part is the standalone file.
+        let budget = self.image_budget;
+        #[cfg(test)]
+        BLIP_DECODES.with(|count| count.set(count.get() + 1));
+        let data = match file.file_data_within(budget) {
+            Ok(Some(data)) => data,
+            failed => {
+                // Remembered, so that no other reference decodes it again.
+                let state = if failed.is_ok() {
+                    BlipState::OverBudget
+                } else {
+                    BlipState::Unreadable
+                };
+                self.blips.insert(blip, state);
+                self.drop_blip(state, file.kind(), location)?;
+                return Ok(None);
+            },
+        };
+        let mut bytes = data.into_owned();
         let mut kind = crate::word::bridge::model_kind(image::sniff(&bytes));
         if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Dib {
             bytes = bitmap_file(&bytes);
@@ -600,10 +683,28 @@ impl Reader<'_, '_, '_> {
         } else if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Pict {
             kind = ImageKind::Pict;
         }
+        self.image_budget = budget.saturating_sub(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
         let index = self.model.images.len();
         self.model.images.push(ImageData { bytes, kind });
         self.images.insert(key, index);
+        self.blips.insert(blip, BlipState::Decoded(index));
         Ok(Some((index, size)))
+    }
+
+    /// Records a picture whose BLIP was not decoded as dropped.
+    fn drop_blip(
+        &mut self,
+        state: BlipState,
+        kind: litchi_doc::writer::PictureKind,
+        location: Location,
+    ) -> Result<()> {
+        let reason = match state {
+            BlipState::OverBudget => Reason::ImageConversionFailed {
+                from: report_kind(kind),
+            },
+            BlipState::Decoded(_) | BlipState::Unreadable => Reason::UnreadableSource,
+        };
+        self.recorder.dropped(Category::Images, location, reason)
     }
 
     /// The displayed size of an inline picture in EMUs, from its `PICF`.
@@ -862,6 +963,8 @@ fn flatten_text_box(story: &str) -> FlattenedTextBox {
                 flattened.text.push('\t');
             },
             '\t' | '\n' | '\r' => flattened.text.push(character),
+            // A line, page or column break keeps its place as a line break.
+            '\u{b}' | '\u{c}' | '\u{e}' => flattened.text.push('\r'),
             control if control < ' ' => {},
             other => flattened.text.push(other),
         }
@@ -1039,6 +1142,8 @@ mod tests {
                 drawings: true,
             }
         );
+        let breaks = flatten_text_box("line\u{b}page\u{c}column\u{e}end");
+        assert_eq!(breaks.text, "line\rpage\rcolumn\rend\r");
         let plain = flatten_text_box("plain\rtext");
         assert_eq!(plain.text, "plain\rtext\r");
         assert!(
@@ -1047,5 +1152,65 @@ mod tests {
         let linked = flatten_text_box("\u{13} INCLUDEPICTURE \"x.png\" \u{14}\u{1}\u{15}");
         assert!(linked.pictures && !linked.objects);
         assert_eq!(linked.text, "");
+    }
+}
+
+/// A stored BLIP, by its kind and a digest of its stored bytes: pictures
+/// that store the same BLIP, in the BStore or each after its own `PICF`,
+/// share one decoded model image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct BlipKey {
+    kind: litchi_doc::writer::PictureKind,
+    length: usize,
+    digest: u64,
+}
+
+impl BlipKey {
+    /// The key of `stored`, digested with a per-conversion random key so
+    /// that a document cannot make two different BLIPs collide.
+    fn new(
+        hasher: &std::collections::hash_map::RandomState,
+        kind: litchi_doc::writer::PictureKind,
+        stored: &[u8],
+    ) -> Self {
+        use std::hash::BuildHasher as _;
+        Self {
+            kind,
+            length: stored.len(),
+            digest: hasher.hash_one(stored),
+        }
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// BLIP decodes this thread attempted, for tests.
+    pub(crate) static BLIP_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// What decoding a stored BLIP gave.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BlipState {
+    /// The model image index of the decoded picture.
+    Decoded(usize),
+    /// The decoded-picture budget could not hold it.
+    OverBudget,
+    /// It could not be decoded.
+    Unreadable,
+}
+
+/// The report's image kind of a stored BLIP kind.
+fn report_kind(kind: litchi_doc::writer::PictureKind) -> crate::report::ImageKind {
+    use crate::report::ImageKind as Report;
+    use litchi_doc::writer::PictureKind as Stored;
+    match kind {
+        Stored::Emf => Report::Emf,
+        Stored::Wmf => Report::Wmf,
+        Stored::Pict => Report::Pict,
+        Stored::Jpeg | Stored::CmykJpeg => Report::Jpeg,
+        Stored::Png => Report::Png,
+        Stored::Dib => Report::Bmp,
+        Stored::Tiff => Report::Tiff,
+        _ => Report::Other,
     }
 }

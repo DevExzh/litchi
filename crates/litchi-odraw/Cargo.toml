@@ -10,6 +10,7 @@ rust-version.workspace = true
 
 [dependencies]
 bitflags = { workspace = true }
+flate2 = { workspace = true }
 litchi-core = { workspace = true }
 zerocopy = { workspace = true }
 zerocopy-derive = { workspace = true }
