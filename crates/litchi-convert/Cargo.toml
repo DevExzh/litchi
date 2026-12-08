@@ -1,6 +1,6 @@
 [package]
 name        = "litchi-convert"
-description = "Conversion between the OLE2 and OOXML Office formats for the Litchi office-formats library."
+description = "Conversion between the Office document formats of one family for the Litchi office-formats library."
 version.workspace      = true
 edition.workspace      = true
 authors.workspace      = true
@@ -31,6 +31,13 @@ slide = [
     "dep:litchi-pptx",
     "dep:litchi-slide",
 ]
+# OpenDocument Text and Rich Text Format within the word family.
+odt = ["word", "dep:litchi-odt", "dep:litchi-odf-common"]
+rtf = ["word", "dep:litchi-rtf"]
+# OpenDocument Spreadsheet within the sheet family.
+ods = ["sheet", "dep:litchi-ods", "dep:litchi-odf-common"]
+# OpenDocument Presentation within the slide family.
+odp = ["slide", "dep:litchi-odp", "dep:litchi-odf-common"]
 
 [dependencies]
 image           = { workspace = true }
@@ -40,11 +47,16 @@ litchi-doc      = { workspace = true, optional = true }
 litchi-docx     = { workspace = true, optional = true }
 litchi-equation = { workspace = true }
 litchi-imgconv  = { workspace = true }
+litchi-odf-common = { workspace = true, optional = true }
+litchi-odp      = { workspace = true, optional = true }
+litchi-ods      = { workspace = true, optional = true }
+litchi-odt      = { workspace = true, optional = true }
 litchi-ole-common = { workspace = true }
 litchi-ooxml-common = { workspace = true }
 litchi-opc      = { workspace = true }
 litchi-ppt      = { workspace = true, optional = true }
 litchi-pptx     = { workspace = true, optional = true }
+litchi-rtf      = { workspace = true, optional = true }
 litchi-sheet    = { workspace = true, optional = true }
 litchi-slide    = { workspace = true, optional = true }
 litchi-xls      = { workspace = true, optional = true }

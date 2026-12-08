@@ -1,9 +1,13 @@
 //! Conversion between the OLE2 and OOXML Office formats: DOC and DOCX; XLS,
 //! XLSX and XLSB; PPT and PPTX.
 //!
-//! Each pair is behind a Cargo feature: `word`, `sheet` and `slide`. A
-//! converter reads the typed source package of its leaf crate and builds the
-//! target from scratch with the target crate's writer. Constructs that the
+//! Each family is behind a Cargo feature: `word`, `sheet` and `slide`. The
+//! features `odt` and `rtf` (word), `ods` (sheet) and `odp` (slide) add the
+//! `OpenDocument` and RTF formats to the recognized sources, targets and
+//! pairs of their family; their converters are not implemented yet, so
+//! such a pair fails with [`Unsupported::NotImplemented`]. A converter
+//! reads the typed source package of its leaf crate and builds the target
+//! from scratch with the target crate's writer. Constructs that the
 //! target cannot represent exactly are recorded as [`Finding`] values in the
 //! [`Report`], or refused under [`OnLoss::Fail`]. Source content outside the
 //! modeled conversion surface can still be preserved only when the target
@@ -24,6 +28,7 @@ mod detect;
 mod error;
 mod options;
 mod report;
+mod route;
 #[allow(
     dead_code,
     reason = "the family converters call these helpers as they land"

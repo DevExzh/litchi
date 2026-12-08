@@ -5,6 +5,7 @@
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
 mod formula;
+pub(crate) mod ir;
 mod model;
 mod names;
 mod numfmt;

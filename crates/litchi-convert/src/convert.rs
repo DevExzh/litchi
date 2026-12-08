@@ -12,41 +12,78 @@ use crate::report::Converted;
 
 /// The format family a format converts within.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Family {
+pub(crate) enum Family {
     Word,
     Sheet,
     Slide,
 }
 
-const fn family(format: FileFormat) -> Option<Family> {
+/// The family of `format`. An `OpenDocument` or RTF format joins its family
+/// only in a build with its own Cargo feature; without it the format stays
+/// outside every family, as in a build that predates its feature.
+pub(crate) const fn family(format: FileFormat) -> Option<Family> {
     match format {
         FileFormat::Doc | FileFormat::Docx => Some(Family::Word),
+        FileFormat::Odt if cfg!(feature = "odt") => Some(Family::Word),
+        FileFormat::Rtf if cfg!(feature = "rtf") => Some(Family::Word),
         FileFormat::Xls | FileFormat::Xlsx | FileFormat::Xlsb => Some(Family::Sheet),
+        FileFormat::Ods if cfg!(feature = "ods") => Some(Family::Sheet),
         FileFormat::Ppt | FileFormat::Pptx => Some(Family::Slide),
+        FileFormat::Odp if cfg!(feature = "odp") => Some(Family::Slide),
         _ => None,
     }
 }
 
-/// The format a file extension names, compared case-insensitively.
-///
-/// Only the canonical document extensions are recognized: `doc`, `docx`,
-/// `xls`, `xlsx`, `xlsb`, `ppt` and `pptx`. Template and macro-enabled
-/// variants are not, because the converters write ordinary documents.
-#[must_use]
-pub fn format_for_extension(extension: &str) -> Option<FileFormat> {
-    const TABLE: [(&str, FileFormat); 7] = [
-        ("doc", FileFormat::Doc),
-        ("docx", FileFormat::Docx),
-        ("xls", FileFormat::Xls),
-        ("xlsx", FileFormat::Xlsx),
-        ("xlsb", FileFormat::Xlsb),
-        ("ppt", FileFormat::Ppt),
-        ("pptx", FileFormat::Pptx),
-    ];
-    TABLE
+/// The canonical document extensions and their formats.
+const EXTENSIONS: [(&str, FileFormat); 11] = [
+    ("doc", FileFormat::Doc),
+    ("docx", FileFormat::Docx),
+    ("odt", FileFormat::Odt),
+    ("rtf", FileFormat::Rtf),
+    ("xls", FileFormat::Xls),
+    ("xlsx", FileFormat::Xlsx),
+    ("xlsb", FileFormat::Xlsb),
+    ("ods", FileFormat::Ods),
+    ("ppt", FileFormat::Ppt),
+    ("pptx", FileFormat::Pptx),
+    ("odp", FileFormat::Odp),
+];
+
+/// The flat XML and template extensions of the `OpenDocument` formats, and
+/// the packaged format each one is a variant of.
+const VARIANT_EXTENSIONS: [(&str, FileFormat); 6] = [
+    ("fodt", FileFormat::Odt),
+    ("ott", FileFormat::Odt),
+    ("fods", FileFormat::Ods),
+    ("ots", FileFormat::Ods),
+    ("fodp", FileFormat::Odp),
+    ("otp", FileFormat::Odp),
+];
+
+fn lookup(table: &[(&str, FileFormat)], extension: &str) -> Option<FileFormat> {
+    table
         .iter()
         .find(|(name, _)| extension.eq_ignore_ascii_case(name))
         .map(|(_, format)| *format)
+        .filter(|format| family(*format).is_some())
+}
+
+/// The format a file extension names, compared case-insensitively.
+///
+/// Only the canonical document extensions of the formats this build
+/// converts are recognized: `doc`, `docx`, `xls`, `xlsx`, `xlsb`, `ppt` and
+/// `pptx`, plus `odt`, `rtf`, `ods` and `odp` when their Cargo features are
+/// enabled. Template, macro-enabled and flat XML variants are not, because
+/// the converters write ordinary documents.
+#[must_use]
+pub fn format_for_extension(extension: &str) -> Option<FileFormat> {
+    lookup(&EXTENSIONS, extension)
+}
+
+/// The packaged `OpenDocument` format whose flat XML or template variant
+/// `extension` names, when this build converts that format.
+fn variant_for_extension(extension: &str) -> Option<FileFormat> {
+    lookup(&VARIANT_EXTENSIONS, extension)
 }
 
 /// Whether this build can convert `from` into `to`.
@@ -54,13 +91,14 @@ pub fn format_for_extension(extension: &str) -> Option<FileFormat> {
 /// `false` for a pair outside one family, for the same format twice and for
 /// a pair whose Cargo feature is disabled. A pair whose converter is not
 /// implemented yet still reports `true`; it fails with
-/// [`Unsupported::NotImplemented`].
+/// [`Unsupported::NotImplemented`]. A pair involving `odt`, `rtf`, `ods` or
+/// `odp` needs that format's Cargo feature as well as its family's.
 #[must_use]
 pub fn is_supported(from: FileFormat, to: FileFormat) -> bool {
     check_pair(from, to).is_ok()
 }
 
-fn check_pair(from: FileFormat, to: FileFormat) -> Result<Family> {
+pub(crate) fn check_pair(from: FileFormat, to: FileFormat) -> Result<Family> {
     let unsupported = |reason| Error::Unsupported { from, to, reason };
     let (Some(source), Some(target)) = (family(from), family(to)) else {
         return Err(unsupported(Unsupported::NotAPair));
@@ -86,7 +124,9 @@ fn check_pair(from: FileFormat, to: FileFormat) -> Result<Family> {
 /// Converts an Office document held in memory into `target`.
 ///
 /// The source format is recognized from the bytes: an OLE2 compound file by
-/// its host stream, an OPC package by its main part content type.
+/// its host stream, an OPC package by its main part content type, and, in a
+/// build with the matching feature, an `OpenDocument` package or flat XML
+/// document by its MIME type and an RTF document by its header.
 ///
 /// ```no_run
 /// use litchi_convert::{Options, convert};
@@ -103,9 +143,9 @@ fn check_pair(from: FileFormat, to: FileFormat) -> Result<Family> {
 ///
 /// # Errors
 ///
-/// [`Error::UnknownSource`] when the bytes are no OLE2 or OOXML Office
-/// document, [`Error::Unsupported`] for a pair this build cannot convert, and
-/// the errors of the pair's converter.
+/// [`Error::UnknownSource`] when the bytes are no document of a format this
+/// build converts, [`Error::Unsupported`] for a pair this build cannot
+/// convert, and the errors of the pair's converter.
 pub fn convert(input: &[u8], target: FileFormat, options: &Options) -> Result<Converted<Vec<u8>>> {
     let input_len = u64::try_from(input.len()).unwrap_or(u64::MAX);
     charge(LimitKind::InputBytes, input_len, options)?;
@@ -114,7 +154,8 @@ pub fn convert(input: &[u8], target: FileFormat, options: &Options) -> Result<Co
         Some(crate::detect::Detection::Encrypted) => return Err(Error::PasswordRequired),
         None => return Err(Error::UnknownSource),
     };
-    let converted = dispatch(check_pair(source, target)?, source, target, input, options)?;
+    let family = check_pair(source, target)?;
+    let converted = crate::route::convert(family, source, target, input, options)?;
     let output_len = u64::try_from(converted.output.len()).unwrap_or(u64::MAX);
     charge(LimitKind::OutputBytes, output_len, options)?;
     Ok(converted)
@@ -126,21 +167,30 @@ pub fn convert(input: &[u8], target: FileFormat, options: &Options) -> Result<Co
 /// # Errors
 ///
 /// [`Error::UnknownTarget`] when the extension of `target` names no
-/// supported format, [`Error::Io`] when a file cannot be read or written,
-/// and the errors of [`convert`].
+/// supported format, [`Error::Unsupported`] with
+/// [`Unsupported::TargetVariant`] when it names the flat XML or template
+/// form of an `OpenDocument` format, [`Error::Io`] when a file cannot be
+/// read or written, and the errors of [`convert`].
 pub fn convert_file(
     source: impl AsRef<Path>,
     target: impl AsRef<Path>,
     options: &Options,
 ) -> Result<Converted<()>> {
     let (source, target) = (source.as_ref(), target.as_ref());
-    let format = target
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .and_then(format_for_extension)
-        .ok_or_else(|| Error::UnknownTarget {
-            path: target.to_path_buf(),
-        })?;
+    let extension = target.extension().and_then(|extension| extension.to_str());
+    // `Err` holds the packaged format of a flat XML or template target.
+    let format = match (
+        extension.and_then(format_for_extension),
+        extension.and_then(variant_for_extension),
+    ) {
+        (Some(format), _) => Ok(format),
+        (None, Some(packaged)) => Err(packaged),
+        (None, None) => {
+            return Err(Error::UnknownTarget {
+                path: target.to_path_buf(),
+            });
+        },
+    };
     let io = |path: &Path| {
         let path = path.to_path_buf();
         move |source| Error::Io { path, source }
@@ -148,6 +198,7 @@ pub fn convert_file(
     let size = std::fs::metadata(source).map_err(io(source))?.len();
     check_limit(LimitKind::InputBytes, size, options)?;
     let input = std::fs::read(source).map_err(io(source))?;
+    let format = format.map_err(|packaged| refuse_variant(&input, packaged, options))?;
     let converted = convert(&input, format, options)?;
     atomic::save::<(), Publish, _, _>(
         target,
@@ -172,6 +223,24 @@ pub fn convert_file(
         },
     })?;
     Ok(converted.map(|_| ()))
+}
+
+/// The refusal of a flat XML or template target whose packaged form is
+/// `packaged`, named with the detected source format.
+fn refuse_variant(input: &[u8], packaged: FileFormat, options: &Options) -> Error {
+    let input_len = u64::try_from(input.len()).unwrap_or(u64::MAX);
+    if let Err(error) = check_limit(LimitKind::InputBytes, input_len, options) {
+        return error;
+    }
+    match crate::detect::detect_kind(input) {
+        Some(crate::detect::Detection::Format(source)) => Error::Unsupported {
+            from: source,
+            to: packaged,
+            reason: Unsupported::TargetVariant,
+        },
+        Some(crate::detect::Detection::Encrypted) => Error::PasswordRequired,
+        None => Error::UnknownSource,
+    }
 }
 
 /// The error type of the atomic publication.
@@ -282,11 +351,12 @@ pub(crate) fn write_limited<E>(
     }
 }
 
+/// Runs the native converter of a pair; see [`crate::route`].
 #[allow(
     unused_variables,
     reason = "a build without some family features leaves their arguments unused"
 )]
-fn dispatch(
+pub(crate) fn dispatch(
     family: Family,
     source: FileFormat,
     target: FileFormat,
@@ -320,14 +390,50 @@ mod tests {
     fn extensions_map_case_insensitively() {
         assert_eq!(format_for_extension("DOCX"), Some(FileFormat::Docx));
         assert_eq!(format_for_extension("xlsb"), Some(FileFormat::Xlsb));
-        assert_eq!(format_for_extension("odt"), None);
+        assert_eq!(
+            format_for_extension("ODT"),
+            cfg!(feature = "odt").then_some(FileFormat::Odt)
+        );
+        assert_eq!(
+            format_for_extension("rtf"),
+            cfg!(feature = "rtf").then_some(FileFormat::Rtf)
+        );
+        assert_eq!(
+            format_for_extension("ods"),
+            cfg!(feature = "ods").then_some(FileFormat::Ods)
+        );
+        assert_eq!(
+            format_for_extension("odp"),
+            cfg!(feature = "odp").then_some(FileFormat::Odp)
+        );
+        for variant in ["fodt", "ott", "fods", "ots", "fodp", "otp", "dotx"] {
+            assert_eq!(format_for_extension(variant), None, "{variant}");
+        }
     }
 
     #[test]
     fn pairs_stay_within_one_family() {
         assert!(!is_supported(FileFormat::Doc, FileFormat::Xlsx));
         assert!(!is_supported(FileFormat::Docx, FileFormat::Docx));
-        assert!(!is_supported(FileFormat::Odt, FileFormat::Docx));
+        assert_eq!(
+            is_supported(FileFormat::Odt, FileFormat::Docx),
+            cfg!(feature = "odt")
+        );
+        assert_eq!(
+            is_supported(FileFormat::Doc, FileFormat::Rtf),
+            cfg!(feature = "rtf")
+        );
+        assert_eq!(
+            is_supported(FileFormat::Xlsb, FileFormat::Ods),
+            cfg!(feature = "ods")
+        );
+        assert_eq!(
+            is_supported(FileFormat::Odp, FileFormat::Ppt),
+            cfg!(feature = "odp")
+        );
+        assert!(!is_supported(FileFormat::Odt, FileFormat::Ods));
+        assert!(!is_supported(FileFormat::Rtf, FileFormat::Rtf));
+        assert!(!is_supported(FileFormat::Odg, FileFormat::Odp));
         assert_eq!(
             is_supported(FileFormat::Doc, FileFormat::Docx),
             cfg!(feature = "word")
@@ -463,6 +569,65 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    /// A flat XML or template `OpenDocument` target is refused by name; a
+    /// build without the format's feature does not know the extension.
+    #[test]
+    fn flat_and_template_targets_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("a.docx");
+        std::fs::write(
+            &source,
+            include_bytes!("../../../test-data/microsoft-office/word/word-text-structure.docx"),
+        )
+        .unwrap();
+        for extension in ["fodt", "OTT"] {
+            let target = dir.path().join(format!("b.{extension}"));
+            let error = convert_file(&source, &target, &Options::new()).unwrap_err();
+            if cfg!(feature = "odt") {
+                assert!(
+                    matches!(
+                        error,
+                        Error::Unsupported {
+                            from: FileFormat::Docx,
+                            to: FileFormat::Odt,
+                            reason: Unsupported::TargetVariant,
+                        }
+                    ),
+                    "{extension}: {error}"
+                );
+            } else {
+                assert!(
+                    matches!(error, Error::UnknownTarget { .. }),
+                    "{extension}: {error}"
+                );
+            }
+            assert!(!target.exists());
+        }
+    }
+
+    /// An `OpenDocument` source is unknown without its feature, and refused
+    /// as not implemented with it until its reader lands.
+    #[test]
+    fn odf_sources_follow_their_feature() {
+        let input = include_bytes!("../../../test-data/odf/odt/table-cell-column-span.odt");
+        let error = convert(input, FileFormat::Docx, &Options::new()).unwrap_err();
+        if cfg!(feature = "odt") {
+            assert!(
+                matches!(
+                    error,
+                    Error::Unsupported {
+                        from: FileFormat::Odt,
+                        to: FileFormat::Docx,
+                        reason: Unsupported::NotImplemented,
+                    }
+                ),
+                "{error}"
+            );
+        } else {
+            assert!(matches!(error, Error::UnknownSource), "{error}");
+        }
     }
 
     #[test]
