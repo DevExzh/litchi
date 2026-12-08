@@ -10,6 +10,67 @@ use litchi_convert::{Error, FileFormat, Options, convert};
 use litchi_core::metadata::Timestamp;
 use litchi_ods::{CellValue, Merge};
 
+#[test]
+fn an_omitted_xlsx_cell_style_uses_the_row_then_column_default() {
+    use litchi_xlsx::authoring::{
+        self,
+        model::{Sheet, Workbook, Xf},
+    };
+
+    let mut book = Workbook {
+        sheets: vec![Sheet::new("Formats")],
+        ..Default::default()
+    };
+    book.styles
+        .cell_xfs
+        .extend([10, 14].map(|number_format| Xf {
+            number_format,
+            ..Default::default()
+        }));
+    let template = authoring::write(&book, &authoring::Options::new()).unwrap();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&template, Default::default()).unwrap();
+    // The OOXML authoring writer omits XF zero. Use both spellings to
+    // distinguish an inherited style from an explicit base-style override.
+    let xml = concat!(
+        r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">"#,
+        r#"<cols><col min="2" max="2" style="2"/></cols><sheetData>"#,
+        r#"<row r="1"><c r="A1"><v>0.5</v></c><c r="B1"><v>45292</v></c></row>"#,
+        r#"<row r="2" s="1" customFormat="1"><c r="A2"><v>0.25</v></c><c r="B2"><v>0.5</v></c>"#,
+        r#"<c r="C2" s="0"><v>0.5</v></c><c r="D2" s="2"><v>45292</v></c></row>"#,
+        r#"<row r="3" customFormat="1"><c r="B3"><v>45292</v></c></row>"#,
+        r#"<row r="4" s="1" customFormat="0"><c r="B4"><v>45292</v></c></row>"#,
+        "</sheetData></worksheet>",
+    );
+    package
+        .replace_part_payloads(vec![(
+            litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap(),
+            xml.as_bytes().to_vec(),
+        )])
+        .unwrap();
+    let mut input = Vec::new();
+    package.write_to(&mut input).unwrap();
+    let converted = convert(&input, FileFormat::Ods, &Options::new()).unwrap();
+    let ods = litchi_ods::Package::from_bytes(&converted.output)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    let sheet = &ods.sheets()[0];
+    for (row, column, expected) in [
+        (0, 0, CellValue::Number(0.5)),
+        (0, 1, CellValue::Date("2024-01-01".into())),
+        (1, 0, CellValue::Percentage(0.25)),
+        (1, 1, CellValue::Percentage(0.5)),
+        (1, 2, CellValue::Number(0.5)),
+        (1, 3, CellValue::Date("2024-01-01".into())),
+        (2, 1, CellValue::Number(45292.)),
+        (3, 1, CellValue::Date("2024-01-01".into())),
+    ] {
+        let cell = sheet.cell(row, column).unwrap();
+        assert_eq!(cell.value, expected, "row {row}, column {column}");
+        assert!(cell.style_name.is_some());
+    }
+}
+
 fn serial_date(text: &str, date1904: bool) -> f64 {
     let text = if text.contains('T') {
         text.to_owned()

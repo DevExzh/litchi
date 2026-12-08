@@ -23,14 +23,30 @@ use crate::sheet::model::{
 
 /// Reads `package` into a workbook.
 pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Workbook> {
-    read_with_dates(package, recorder, |_| {})
+    read_workbook(package, recorder, StyleReader::default(), |_| {})
 }
 
-/// Records ISO date string IDs as their values enter the shared string
-/// table. Ordinary text with the same spelling keeps its string type.
-pub(in crate::sheet) fn read_with_dates(
+/// ODS needs both the effective cell format and the original type of ISO date strings.
+#[cfg(feature = "ods")]
+pub(in crate::sheet) fn read_for_ods(
     package: &Package,
     recorder: &mut Recorder<'_>,
+    record_date: impl FnMut(u32),
+) -> Result<Workbook> {
+    read_workbook(
+        package,
+        recorder,
+        StyleReader {
+            resolve_defaults: true,
+        },
+        record_date,
+    )
+}
+
+fn read_workbook(
+    package: &Package,
+    recorder: &mut Recorder<'_>,
+    mut styles: StyleReader,
     mut record_date: impl FnMut(u32),
 ) -> Result<Workbook> {
     let source = package.workbook();
@@ -60,7 +76,6 @@ pub(in crate::sheet) fn read_with_dates(
         .iter()
         .map(differential)
         .collect();
-    let mut styles = StyleReader;
     let positions = styles.read(&source, &mut workbook.styles);
     let xf_index: HashMap<litchi_xlsx::Style, u32> = source
         .styles()
@@ -402,7 +417,9 @@ fn intern<T: PartialEq>(table: &mut Vec<T>, value: T) -> u32 {
 
 /// Converts the shared cell formats.
 #[derive(Default)]
-struct StyleReader;
+struct StyleReader {
+    resolve_defaults: bool,
+}
 
 impl StyleReader {
     /// Fills `styles` and returns the model XF of each source XF index.
@@ -464,13 +481,29 @@ impl StyleReader {
         worksheet: &litchi_xlsx::Worksheet,
         styles: &HashMap<litchi_xlsx::Style, u32>,
         at: litchi_xlsx::Address,
+        sheet: &Sheet,
     ) -> u32 {
-        worksheet
-            .style(at)
-            .ok()
-            .flatten()
-            .and_then(|style| styles.get(&style).copied())
-            .unwrap_or(0)
+        match worksheet.local_style(at) {
+            Ok(Some(litchi_xlsx::LocalStyle::Shared(style))) => {
+                styles.get(&style).copied().unwrap_or(0)
+            },
+            Ok(Some(litchi_xlsx::LocalStyle::Default)) if self.resolve_defaults => {
+                // An explicit reference to XF zero overrides both defaults.
+                // Only a missing cell style reaches this branch.
+                if let Some(xf) = sheet.rows.get(&at.row().get()).and_then(|info| info.xf) {
+                    return xf;
+                }
+                let col = at.column().get();
+                let index = sheet.columns.partition_point(|span| span.last < col);
+                sheet
+                    .columns
+                    .get(index)
+                    .filter(|span| span.first <= col)
+                    .and_then(|span| span.xf)
+                    .unwrap_or(0)
+            },
+            _ => 0,
+        }
     }
 }
 
@@ -511,6 +544,88 @@ fn error_value(error: &litchi_xlsx::ErrorValue) -> Option<ErrorValue> {
     })
 }
 
+fn read_dimensions(
+    worksheet: &litchi_xlsx::Worksheet,
+    sheet: &mut Sheet,
+    style_handles: &HashMap<litchi_xlsx::Style, u32>,
+    resolve_defaults: bool,
+) -> std::result::Result<(), ReadError> {
+    if let Some(defaults) = worksheet.defaults()? {
+        sheet.default_row_height = Some((defaults.height().get() * 20.0).round() as u16);
+        sheet.default_column_width = Some(f64::from(defaults.base_width()));
+    }
+    for row in worksheet.rows()? {
+        if !row.stored() {
+            continue;
+        }
+        let style = worksheet
+            .row_style(row.index())
+            .ok()
+            .flatten()
+            .and_then(|local| match local {
+                litchi_xlsx::LocalStyle::Shared(style) => style_handles.get(&style).copied(),
+                _ => None,
+            });
+        let info = RowInfo {
+            height: row
+                .custom_height()
+                .then(|| {
+                    row.height()
+                        .map(|height| (height.get() * 20.0).round() as u16)
+                })
+                .flatten(),
+            hidden: row.hidden(),
+            outline: row.outline().get(),
+            collapsed: row.collapsed(),
+            xf: if resolve_defaults {
+                row.custom_format().then_some(style.unwrap_or(0))
+            } else {
+                style
+            },
+        };
+        if info != RowInfo::default() {
+            sheet.rows.insert(row.index().get(), info);
+        }
+    }
+    for column in worksheet.columns()? {
+        if !column.stored() {
+            continue;
+        }
+        let position = column.index().get();
+        let style = worksheet
+            .column_style(column.index())
+            .ok()
+            .flatten()
+            .and_then(|local| match local {
+                litchi_xlsx::LocalStyle::Shared(style) => style_handles.get(&style).copied(),
+                _ => None,
+            });
+        let info = ColumnInfo {
+            first: position,
+            last: position,
+            width: column.width().map(|width| width.get()),
+            hidden: column.hidden(),
+            outline: column.outline().get(),
+            collapsed: column.collapsed(),
+            xf: style,
+        };
+        match sheet.columns.last_mut() {
+            Some(last)
+                if last.last + 1 == position
+                    && ColumnInfo {
+                        first: position,
+                        last: position,
+                        ..*last
+                    } == info =>
+            {
+                last.last = position;
+            },
+            _ => sheet.columns.push(info),
+        }
+    }
+    Ok(())
+}
+
 #[allow(
     clippy::too_many_arguments,
     reason = "the sheet reader threads the workbook-wide tables it fills"
@@ -528,11 +643,12 @@ fn read_sheet(
     recorder: &mut Recorder<'_>,
 ) -> std::result::Result<(), ReadError> {
     let style_handles = xf_index;
+    read_dimensions(worksheet, sheet, style_handles, reader.resolve_defaults)?;
     if let Some(extent) = worksheet.stored_extent()? {
         for (at, cell) in worksheet.cells(extent)? {
             let row = at.row().get();
             let column = at.column().get();
-            let xf = reader.style_index(worksheet, style_handles, at);
+            let xf = reader.style_index(worksheet, style_handles, at, sheet);
             let (cell_value, formula) = match cell {
                 XCell::Empty => (Value::Blank, None),
                 XCell::Value(XValue::Text(text)) if worksheet.has_rich_text(at)? => {
@@ -613,75 +729,6 @@ fn read_sheet(
             last_row.saturating_sub(1),
             last_column.saturating_sub(1),
         ));
-    }
-    if let Some(defaults) = worksheet.defaults()? {
-        sheet.default_row_height = Some((defaults.height().get() * 20.0).round() as u16);
-        sheet.default_column_width = Some(f64::from(defaults.base_width()));
-    }
-    for row in worksheet.rows()? {
-        if !row.stored() {
-            continue;
-        }
-        let style = worksheet
-            .row_style(row.index())
-            .ok()
-            .flatten()
-            .and_then(|local| match local {
-                litchi_xlsx::LocalStyle::Shared(style) => style_handles.get(&style).copied(),
-                _ => None,
-            });
-        let info = RowInfo {
-            height: row
-                .custom_height()
-                .then(|| {
-                    row.height()
-                        .map(|height| (height.get() * 20.0).round() as u16)
-                })
-                .flatten(),
-            hidden: row.hidden(),
-            outline: row.outline().get(),
-            collapsed: row.collapsed(),
-            xf: style,
-        };
-        if info != RowInfo::default() {
-            sheet.rows.insert(row.index().get(), info);
-        }
-    }
-    for column in worksheet.columns()? {
-        if !column.stored() {
-            continue;
-        }
-        let position = column.index().get();
-        let style = worksheet
-            .column_style(column.index())
-            .ok()
-            .flatten()
-            .and_then(|local| match local {
-                litchi_xlsx::LocalStyle::Shared(style) => style_handles.get(&style).copied(),
-                _ => None,
-            });
-        let info = ColumnInfo {
-            first: position,
-            last: position,
-            width: column.width().map(|width| width.get()),
-            hidden: column.hidden(),
-            outline: column.outline().get(),
-            collapsed: column.collapsed(),
-            xf: style,
-        };
-        match sheet.columns.last_mut() {
-            Some(last)
-                if last.last + 1 == position
-                    && ColumnInfo {
-                        first: position,
-                        last: position,
-                        ..*last
-                    } == info =>
-            {
-                last.last = position;
-            },
-            _ => sheet.columns.push(info),
-        }
     }
     if let Some(views) = worksheet.views()?
         && let Some(entry) = views.entries().first()

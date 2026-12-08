@@ -103,7 +103,7 @@ fn read(
             #[cfg(feature = "ods")]
             if target == FileFormat::Ods {
                 let mut iso_dates = std::collections::HashSet::new();
-                let workbook = xlsx::read::read_with_dates(&package, recorder, |id| {
+                let workbook = xlsx::read::read_for_ods(&package, recorder, |id| {
                     iso_dates.insert(id);
                 })?;
                 super::ods::source::opc(&package.into_plain_opc(), source, &workbook, recorder)?;
