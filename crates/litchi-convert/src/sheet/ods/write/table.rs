@@ -222,7 +222,7 @@ pub(super) fn rows<'a>(
             } else {
                 &[]
             },
-            column_end: if next == litchi_sheet::ROWS && column_end != 0 {
+            column_end: if info.xf.is_none() && next == litchi_sheet::ROWS && column_end != 0 {
                 litchi_sheet::COLUMNS
             } else {
                 column_end
@@ -480,7 +480,13 @@ fn row_cells(
     let end = if defaults.row.is_empty() {
         defaults.column_end
     } else {
-        partial |= col.max(defaults.width) < litchi_sheet::COLUMNS;
+        // A plain row only needs to override columns with a different format.
+        let required = if defaults.row == model.styles.cell(0).0 {
+            defaults.column_end
+        } else {
+            litchi_sheet::COLUMNS
+        };
+        partial |= col.max(defaults.width) < required;
         defaults.width
     };
     partial |= defaults.gap(out, model.styles, false, col, end.max(col).max(1));

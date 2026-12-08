@@ -902,3 +902,49 @@ fn formatted_blank_runs_leave_room_for_source_cells_and_merges() {
         litchi_ods::CellValue::Number(7.)
     );
 }
+
+#[test]
+fn plain_row_defaults_only_report_truncated_column_overrides() {
+    let mut sheet = Sheet::new("Plain rows");
+    for row in 0..300 {
+        sheet.rows.insert(
+            row,
+            RowInfo {
+                xf: Some(row % 2),
+                ..Default::default()
+            },
+        );
+    }
+    let mut book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    book.styles.cell_xfs.extend([
+        Xf::default(),
+        Xf {
+            number_format: 9,
+            ..Default::default()
+        },
+    ]);
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let convert = |book: &Workbook| write(book, &Default::default(), &mut Recorder::new(&strict));
+    convert(&book).unwrap();
+
+    book.sheets[0].columns.push(ColumnInfo {
+        first: 1,
+        last: 1,
+        width: None,
+        hidden: false,
+        outline: 0,
+        collapsed: false,
+        xf: Some(2),
+    });
+    convert(&book).unwrap();
+    book.sheets[0].columns[0].first = MAX_COLUMN;
+    book.sheets[0].columns[0].last = MAX_COLUMN;
+    assert!(matches!(
+        convert(&book),
+        Err(Error::LossRefused { finding }) if finding.category == Category::CellStyles
+            && finding.reason == Reason::Approximated && finding.location == Location::Sheet { sheet: 0 }
+    ));
+}
