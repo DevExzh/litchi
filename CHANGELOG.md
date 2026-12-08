@@ -523,6 +523,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- ODS conversion preserves dotted defined names, Excel comparison settings, statistical formulas and scaled, engineering and year formats. It reports unsupported Excel errors and macro sheet kinds, and retains pre-epoch date serials as numbers.
+- ODS cells inherit row and column styles to reduce XML size. Attribute-limit refusals expose `litchi_convert::LimitKind::XmlAttributes` and the effective ceiling.
 - XLS PivotTable edits return an error if a worksheet lacks its own EOF and an added view
   would be lost.
 - An XLS workbook opened from a path is checked against its external-link
