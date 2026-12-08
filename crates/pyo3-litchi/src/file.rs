@@ -1178,6 +1178,8 @@ impl File {
     /// The returned ``Converted`` contains target bytes and a typed fidelity
     /// report. ``on_loss=OnLoss.Fail`` refuses the first degraded or dropped
     /// construct. Resource limits are applied while the target is serialized.
+    /// ``verify_output=False`` skips the output fidelity check. For DOC to DOCX,
+    /// it also skips the read-back that can reject unreadable generated DOCX content.
     #[pyo3(signature = (target, *, on_loss = OnLoss::Degrade, verify_output = true, max_input_bytes = None, max_output_bytes = None, max_findings = None, max_xml_attributes = None))]
     fn convert_to(
         &self,
@@ -1210,6 +1212,8 @@ impl File {
     ///
     /// The destination extension selects the target format. The existing
     /// destination is left untouched when conversion or publication fails.
+    /// ``verify_output=False`` skips the output fidelity check. For DOC to DOCX,
+    /// it also skips the read-back that can reject unreadable generated DOCX content.
     #[pyo3(signature = (path, *, on_loss = OnLoss::Degrade, verify_output = true, max_input_bytes = None, max_output_bytes = None, max_findings = None, max_xml_attributes = None))]
     fn export(
         &self,

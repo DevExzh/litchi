@@ -52,9 +52,15 @@ as bytes.
 Converters check the generated output by default. Use
 `litchi::ConversionOptions::new().verify_output(false)` to skip the output
 fidelity check. The report still includes losses found while reading the source
-and writing the target. Native writers still validate the packages they build,
-including the worksheets in an XLSB workbook. A loss visible only in the generated output can then go
+and writing the target. A loss visible only in the generated output can go
 unreported, including under `ConversionOnLoss::Fail`.
+
+For DOC to DOCX, this opt-out also skips re-reading the generated DOCX. A
+read-back error normally stops conversion, and the loss policy applies to
+findings about unreadable parts. Skipping the read-back can therefore return
+unreadable DOCX output. Native writers still validate the packages they build,
+including XLSB worksheets. For PPTX to PPT, the shape check precedes equation
+edits in both modes.
 
 The CLI accepts `--no-verify-output` and `--fail-on-loss` on
 `litchi convert INPUT OUTPUT`.

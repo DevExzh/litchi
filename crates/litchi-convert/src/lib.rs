@@ -51,8 +51,9 @@ pub use report::{
     ShapeContainer, Story, TargetLimit,
 };
 
-/// Integration with the unified file handle, which admits and charges the
-/// input snapshot before passing its already opened package to the converter.
+/// Integration with the unified file handle. Callers must check the source and
+/// target as `check_pair` does and enforce the input byte limit. They must charge
+/// the shared budget for input bytes before dispatch and output bytes on success.
 #[doc(hidden)]
 #[cfg(any(feature = "word", feature = "sheet", feature = "slide"))]
 pub mod opened {

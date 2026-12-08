@@ -508,6 +508,7 @@ impl Reader<'_, '_, '_> {
         } else {
             Vec::new()
         };
+        debug_assert!(equations.is_sorted_by_key(litchi_ppt::equation::Equation::slide));
         let mut equations = equations.into_iter().peekable();
         for (index, slide) in slides.iter().enumerate() {
             let atom = slide_atom(slide.record());

@@ -902,6 +902,29 @@ mod tests {
     }
 
     #[test]
+    fn strict_loss_policy_refuses_an_unreadable_docx_part_unless_readback_is_skipped() {
+        let mut opc = litchi_docx::Package::new().unwrap().opc_package().clone();
+        let main = litchi_opc::PackURI::new("/word/document.xml").unwrap();
+        opc.get_part_mut(&main)
+            .unwrap()
+            .set_blob(b"<document></invalid>".to_vec());
+        let output = litchi_docx::Package::from_opc_package(opc).unwrap();
+        let check = |verify| {
+            let options = Options::new()
+                .on_loss(crate::OnLoss::Fail)
+                .verify_output(verify);
+            audit_compose_shape(
+                model::Document::default(),
+                &output,
+                &mut Recorder::new(&options),
+            )
+        };
+        assert!(matches!(check(true), Err(Error::LossRefused { finding })
+            if finding.category == Category::Text && finding.reason == Reason::UnreadableSource));
+        check(false).unwrap();
+    }
+
+    #[test]
     fn text_audit_reports_short_drops_and_substitutions() {
         for (source, target) in [("A", ""), ("😀", ""), ("A", "B")] {
             let options = Options::new();

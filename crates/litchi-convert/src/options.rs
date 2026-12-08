@@ -191,8 +191,10 @@ pub struct Options {
     /// The loss policy.
     pub on_loss: OnLoss,
     /// Check the generated output for fidelity losses. Enabled by default.
-    /// A disabled check omits findings discovered only by inspecting the output.
-    /// Native writers still apply their package and record validation.
+    /// With the check disabled, losses visible only in the output can go unreported.
+    /// For DOC to DOCX, disabling it also skips the read-back that can reject
+    /// unreadable generated DOCX content. Native writer validation and the
+    /// PPT shape check run in both modes.
     pub verify_output: bool,
     /// The policy for pictures the target cannot hold.
     pub images: ImagePolicy,
@@ -248,6 +250,7 @@ impl Options {
 
     /// Controls the converter's output fidelity check. The source reader and
     /// writer still enforce their limits and report representability losses.
+    /// For DOC to DOCX, `false` also skips the read-back that can reject unreadable output.
     #[must_use]
     pub fn verify_output(mut self, verify: bool) -> Self {
         self.verify_output = verify;

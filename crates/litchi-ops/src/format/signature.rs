@@ -97,8 +97,9 @@ impl Signature {
 pub(crate) struct Opened<S> {
     signature: Signature,
     state: Arc<S>,
-    /// Exact archive passed to the byte opener. A newly committed state starts
-    /// without one, so edits always serialize their current contents.
+    /// Exact archive passed to the byte opener. Its source-backed path holds
+    /// a `ReadAt` and has no eager `OpcPackage` to supply `exact_source_shared`.
+    /// A new edit state clears this slot so conversion uses the edited contents.
     #[cfg(feature = "conversion")]
     pub(crate) conversion_input: std::sync::OnceLock<Arc<Vec<u8>>>,
     /// Stable path origin, when this state came from a path opener. This is
