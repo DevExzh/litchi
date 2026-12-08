@@ -291,3 +291,36 @@ fn consecutive_styled_blank_rows_are_one_run() {
     .unwrap();
     assert!(part(&bytes, "content.xml").contains(r#"table:number-rows-repeated="10000""#));
 }
+
+#[test]
+fn an_untranslatable_formula_keeps_an_error_cache_as_an_error() {
+    let mut sheet = Sheet::new("Data");
+    sheet.cells.push(Cell {
+        formula: Some(Box::new(Formula {
+            expr: Expr::Structured("T[Q]".into()),
+            kind: FormulaKind::Normal,
+        })),
+        ..cell(0, 0, 0, Value::Error(ErrorValue::NA))
+    });
+    let book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    let opts = Options::new();
+    let mut rec = Recorder::new(&opts);
+    let bytes = write(&book, &Default::default(), &mut rec).unwrap();
+    assert!(
+        rec.finish(())
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.reason == Reason::ReferenceNotTranslatable)
+    );
+    let ods = litchi_ods::Package::from_bytes(&bytes)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    let cell = ods.sheets()[0].cell(0, 0).unwrap();
+    assert_eq!(cell.value, litchi_ods::CellValue::Text("#N/A".into()));
+    assert_eq!(cell.formula.as_deref(), Some("of:=#N/A"));
+}

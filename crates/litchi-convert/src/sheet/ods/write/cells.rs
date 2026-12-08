@@ -126,7 +126,7 @@ impl Cells<'_> {
                 // ODF stores a cached error as a string. The Calc extension
                 // distinguishes it from a string that happens to look like an error.
                 let text = e.text();
-                if !stored_formula && cell.formula.is_none() {
+                if !stored_formula {
                     if *e == litchi_sheet::formula::ErrorValue::GettingData {
                         rec.degraded(Category::Cells, loc, Reason::NotRepresentable)?;
                     } else {
