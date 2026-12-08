@@ -181,3 +181,18 @@ fn a_workbook_encrypted_with_excels_default_password_records_it() {
         );
     }
 }
+
+#[test]
+fn dense_text_places_each_cell_in_its_grid_column() {
+    let mut builder = Builder::new();
+    let sheet = builder.add_worksheet("Data").unwrap();
+    builder.write_string(sheet, 1, 2, "c2").unwrap();
+    builder.write_number(sheet, 0, 1, 1.5).unwrap();
+    builder.write_string(sheet, 3, 0, "a4").unwrap();
+    builder.write_string(sheet, 1, 0, "a2").unwrap();
+    let package = builder.build().unwrap();
+    assert_eq!(
+        package.workbook().text().unwrap(),
+        "\t1.5\t\na2\t\tc2\n\t\t\na4\t\t\n"
+    );
+}

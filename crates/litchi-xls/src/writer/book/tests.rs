@@ -386,3 +386,131 @@ fn unwritable_properties_are_recorded() {
     assert!(property_streams(Some(&empty), &mut findings).is_none());
     assert!(findings.is_empty());
 }
+
+/// A small deterministic generator for the order-independence tests.
+struct Lcg(u64);
+
+impl Lcg {
+    fn below(&mut self, bound: u32) -> u32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        u32::try_from((self.0 >> 33) % u64::from(bound)).unwrap()
+    }
+}
+
+fn array_cell(row: u32, column: u32, range: Range) -> Cell {
+    let mut formula = Formula::parse("1").unwrap();
+    formula.kind = FormulaKind::Array(range);
+    Cell {
+        formula: Some(Box::new(formula)),
+        ..cell(row, column, Value::Number(1.0))
+    }
+}
+
+/// The cells of one sheet in four orders: row-major, reversed, shuffled and
+/// row-major with a few cells moved.
+fn cell_orders(seed: u64) -> Vec<Vec<Cell>> {
+    let mut random = Lcg(seed);
+    let mut sorted = Vec::new();
+    for row in 0..40 {
+        for column in 0..6 {
+            if random.below(3) != 0 {
+                sorted.push(cell(row * 2, column, Value::Blank));
+            }
+        }
+    }
+    let reversed: Vec<Cell> = sorted.iter().rev().cloned().collect();
+    let mut shuffled = sorted.clone();
+    for index in (1..shuffled.len()).rev() {
+        let other = random.below(u32::try_from(index + 1).unwrap()) as usize;
+        shuffled.swap(index, other);
+    }
+    let mut moved = sorted.clone();
+    for _ in 0..5 {
+        let from = random.below(u32::try_from(moved.len()).unwrap()) as usize;
+        let to = random.below(u32::try_from(moved.len()).unwrap()) as usize;
+        let cell = moved.remove(from);
+        moved.insert(to, cell);
+    }
+    vec![sorted, reversed, shuffled, moved]
+}
+
+#[test]
+fn row_runs_match_a_scan_from_the_first_cell_in_any_cell_order() {
+    for seed in 1..20 {
+        for order in cell_orders(seed) {
+            let cells: Vec<&Cell> = order.iter().collect();
+            let mut rows: Vec<u32> = cells.iter().map(|cell| cell.row).collect();
+            rows.extend([1, 3, 200]);
+            rows.sort_unstable();
+            rows.dedup();
+            let mut runs = RowRuns::new(&cells);
+            for row in rows {
+                let expected: Vec<(u32, u32)> = cells
+                    .iter()
+                    .skip_while(|cell| cell.row < row)
+                    .take_while(|cell| cell.row == row)
+                    .map(|cell| (cell.row, cell.column))
+                    .collect();
+                let actual: Vec<(u32, u32)> = runs
+                    .run(row)
+                    .iter()
+                    .map(|cell| (cell.row, cell.column))
+                    .collect();
+                assert_eq!(actual, expected, "seed {seed}, row {row}");
+            }
+        }
+    }
+}
+
+#[test]
+fn array_index_finds_the_first_containing_range_in_cell_order() {
+    for seed in 1..20 {
+        let mut random = Lcg(seed);
+        let mut cells: Vec<Cell> = Vec::new();
+        for _ in 0..30 {
+            let first_row = random.below(60);
+            let first_column = random.below(8);
+            let range = Range::new(
+                first_row,
+                first_column,
+                first_row + random.below(6),
+                first_column + random.below(4),
+            );
+            cells.push(array_cell(first_row, first_column, range));
+        }
+        for row in 0..70 {
+            if random.below(2) == 0 {
+                cells.push(cell(row, random.below(12), Value::Blank));
+            }
+        }
+        let cells: Vec<&Cell> = cells.iter().collect();
+        let ranges: Vec<Range> = cells
+            .iter()
+            .filter_map(
+                |cell| match cell.formula.as_deref().map(|formula| &formula.kind) {
+                    Some(FormulaKind::Array(range)) => Some(*range),
+                    _ => None,
+                },
+            )
+            .collect();
+        let mut rows: Vec<u32> = cells.iter().map(|cell| cell.row).collect();
+        rows.sort_unstable();
+        rows.dedup();
+        let index = ArrayIndex::new(&cells, &rows);
+        assert!(index.by_row.is_some());
+        for row in 0..75 {
+            for column in 0..14 {
+                let expected = ranges
+                    .iter()
+                    .find(|range| range.contains(row, column))
+                    .copied();
+                if rows.binary_search(&row).is_ok() {
+                    assert_eq!(index.find(&rows, row, column), expected, "seed {seed}");
+                }
+            }
+        }
+    }
+}

@@ -32,21 +32,25 @@ pub(crate) enum CellSlot<'w> {
 /// Keeps the cell records one worksheet parse has validated.
 pub(crate) trait CellStore {
     /// Whether an earlier cell record occupies `position`.
+    #[cfg(test)]
     fn is_occupied(&self, worksheet: &Worksheet, position: Position) -> bool;
 
     /// Keeps one validated cell record. `formula` says whether it is a
     /// `Formula` record; `decode` builds exactly the cell the public reader
     /// keeps for it, and a store that does not keep `position` never calls
-    /// it.
+    /// it. When an earlier record occupies `position`, `occupied` runs first
+    /// and its error is returned before anything is stored.
     ///
     /// # Errors
     ///
-    /// Returns an allocation error when the store cannot record the position.
+    /// Returns the error of `occupied`, or an allocation error when the store
+    /// cannot record the position.
     fn store(
         &mut self,
         worksheet: &mut Worksheet,
         position: Position,
         formula: bool,
+        occupied: impl FnOnce() -> Result<()>,
         decode: impl FnOnce() -> Cell,
     ) -> Result<()>;
 
@@ -59,6 +63,7 @@ pub(crate) trait CellStore {
 pub(crate) struct DecodeEveryCell;
 
 impl CellStore for DecodeEveryCell {
+    #[cfg(test)]
     fn is_occupied(&self, worksheet: &Worksheet, position: Position) -> bool {
         worksheet
             .get_cell(u32::from(position.0), u32::from(position.1))
@@ -70,14 +75,21 @@ impl CellStore for DecodeEveryCell {
         worksheet: &mut Worksheet,
         position: Position,
         _formula: bool,
+        occupied: impl FnOnce() -> Result<()>,
         decode: impl FnOnce() -> Cell,
     ) -> Result<()> {
-        let cell = decode();
-        debug_assert_eq!(
-            (cell.row(), cell.column()),
-            (u32::from(position.0), u32::from(position.1))
-        );
-        worksheet.add_cell(cell)
+        worksheet.insert_decoded_cell(
+            (u32::from(position.0), u32::from(position.1)),
+            occupied,
+            || {
+                let cell = decode();
+                debug_assert_eq!(
+                    (cell.row(), cell.column()),
+                    (u32::from(position.0), u32::from(position.1))
+                );
+                cell
+            },
+        )
     }
 
     fn slot<'w>(&self, worksheet: &'w mut Worksheet, position: Position) -> CellSlot<'w> {
@@ -121,6 +133,7 @@ impl<'k> ValidateCells<'k> {
 }
 
 impl CellStore for ValidateCells<'_> {
+    #[cfg(test)]
     fn is_occupied(&self, _worksheet: &Worksheet, position: Position) -> bool {
         self.occupancy.get(position).is_some()
     }
@@ -130,8 +143,12 @@ impl CellStore for ValidateCells<'_> {
         worksheet: &mut Worksheet,
         position: Position,
         formula: bool,
+        occupied: impl FnOnce() -> Result<()>,
         decode: impl FnOnce() -> Cell,
     ) -> Result<()> {
+        if self.occupancy.get(position).is_some() {
+            occupied()?;
+        }
         self.occupancy.insert(position, formula)?;
         if self.keeps(position) {
             let cell = decode();
@@ -481,14 +498,20 @@ mod tests {
         let mut decoded = Vec::new();
         for position in [(0_u16, 0_u16), (1, 1), (2, 2)] {
             store
-                .store(&mut worksheet, position, false, || {
-                    decoded.push(position);
-                    Cell::new(
-                        u32::from(position.0),
-                        u32::from(position.1),
-                        litchi_core::sheet::CellValue::Float(1.0),
-                    )
-                })
+                .store(
+                    &mut worksheet,
+                    position,
+                    false,
+                    || Ok(()),
+                    || {
+                        decoded.push(position);
+                        Cell::new(
+                            u32::from(position.0),
+                            u32::from(position.1),
+                            litchi_core::sheet::CellValue::Float(1.0),
+                        )
+                    },
+                )
                 .unwrap();
         }
         assert_eq!(decoded, vec![(1, 1)]);

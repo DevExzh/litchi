@@ -1,5 +1,6 @@
 //! Worksheet implementation for XLS files
 
+mod cell_map;
 pub mod layout;
 
 use crate::autofilter::{AutoFilterColumn, AutoFilterInfo, SortInfo};
@@ -32,7 +33,7 @@ pub struct Worksheet {
     /// create-only mutators therefore refuse rather than accepting edits that
     /// a caller could only drop.
     source_bound: bool,
-    cells: BTreeMap<(u32, u32), Cell>,
+    cells: cell_map::CellMap,
     array_formulas: Vec<Arc<ArrayFormula>>,
     /// Shared-formula templates (`ShrFmla`), ordered by anchor cell.
     shared_formulas: Vec<crate::shared_formula::SharedFormula>,
@@ -103,7 +104,7 @@ impl Worksheet {
         Worksheet {
             name,
             source_bound: false,
-            cells: BTreeMap::new(),
+            cells: cell_map::CellMap::default(),
             array_formulas: Vec::new(),
             shared_formulas: Vec::new(),
             max_row: 0,
@@ -156,7 +157,7 @@ impl Worksheet {
         Worksheet {
             name,
             source_bound: false,
-            cells: BTreeMap::new(),
+            cells: cell_map::CellMap::default(),
             array_formulas: Vec::new(),
             shared_formulas: Vec::new(),
             max_row: 0,
@@ -212,10 +213,33 @@ impl Worksheet {
     /// Returns an error if validation, decoding, encoding, or the requested operation fails.
     pub fn add_cell(&mut self, cell: Cell) -> Result<()> {
         self.ensure_authored("add_cell")?;
-        let pos = (cell.row(), cell.column());
         self.max_row = self.max_row.max(cell.row());
         self.max_col = self.max_col.max(cell.column());
-        self.cells.insert(pos, cell);
+        self.cells.insert(cell);
+        Ok(())
+    }
+
+    /// Stores a decoded cell at `position` with one map lookup: `occupied`
+    /// runs first when a cell is already there, and its error leaves the
+    /// worksheet unchanged; `decode` then builds the cell that replaces it.
+    pub(crate) fn insert_decoded_cell(
+        &mut self,
+        position: (u32, u32),
+        occupied: impl FnOnce() -> Result<()>,
+        decode: impl FnOnce() -> Cell,
+    ) -> Result<()> {
+        if self.source_bound {
+            // As for `add_cell`, a duplicate is reported before the refusal.
+            if self.cells.get(position).is_some() {
+                occupied()?;
+            }
+            return Err(Error::SourceBoundWorksheetMutation {
+                operation: "add_cell",
+            });
+        }
+        self.cells.insert_with(position, occupied, decode)?;
+        self.max_row = self.max_row.max(position.0);
+        self.max_col = self.max_col.max(position.1);
         Ok(())
     }
 
@@ -325,7 +349,7 @@ impl Worksheet {
     /// Decoded cell positions in row-major order, for tests.
     #[cfg(test)]
     pub(crate) fn cell_positions_for_tests(&self) -> Vec<(u32, u32)> {
-        self.cells.keys().copied().collect()
+        self.cells.keys()
     }
 
     /// Borrow a stored cell at zero-based native BIFF coordinates.
@@ -333,7 +357,7 @@ impl Worksheet {
     #[must_use]
     #[inline]
     pub fn get_cell(&self, row: u32, col: u32) -> Option<&Cell> {
-        self.cells.get(&(row, col))
+        self.cells.get((row, col))
     }
 
     /// Borrow stored cells in row-major order without collecting their references.
@@ -346,7 +370,7 @@ impl Worksheet {
     }
 
     pub(crate) fn get_cell_mut(&mut self, row: u32, col: u32) -> Option<&mut Cell> {
-        self.cells.get_mut(&(row, col))
+        self.cells.get_mut((row, col))
     }
 
     /// Structurally valid BIFF8 Array owners in workbook record order.
@@ -967,7 +991,7 @@ impl WorksheetTrait for Worksheet {
 
     fn cell(&self, row: u32, column: u32) -> Result<Cow<'_, Cell>> {
         let (row, column) = trait_cell_position(row, column)?;
-        match self.cells.get(&(row, column)) {
+        match self.cells.get((row, column)) {
             // Return reference instead of clone - zero-copy!
             Some(cell) => Ok(Cow::Borrowed(cell)),
             // Return empty cell for missing positions (owned, unavoidable)
@@ -1002,7 +1026,7 @@ impl WorksheetTrait for Worksheet {
         let mut row_data = Vec::new();
 
         for col in 0..=self.max_col {
-            match self.cells.get(&(row_idx, col)) {
+            match self.cells.get((row_idx, col)) {
                 Some(cell) => row_data.push(cell.value().clone()),
                 None => row_data.push(CellValue::Empty),
             }
@@ -1014,7 +1038,7 @@ impl WorksheetTrait for Worksheet {
 
     fn cell_value(&self, row: u32, column: u32) -> Result<Cow<'_, CellValue>> {
         let (row, column) = trait_cell_position(row, column)?;
-        match self.cells.get(&(row, column)) {
+        match self.cells.get((row, column)) {
             Some(cell) => Ok(Cow::Borrowed(cell.value())),
             None => Ok(Cow::Borrowed(CellValue::EMPTY)),
         }
@@ -1027,7 +1051,7 @@ impl WorksheetTrait for Worksheet {
 /// callers that need to retain it across an adapter state transition. The
 /// cell map remains owned by the worksheet; no cell data is copied.
 pub struct StoredCells<'a> {
-    cells: std::collections::btree_map::Values<'a, (u32, u32), Cell>,
+    cells: cell_map::Values<'a>,
 }
 
 impl<'a> Iterator for StoredCells<'a> {
@@ -1042,7 +1066,7 @@ impl<'a> Iterator for StoredCells<'a> {
 /// The stored cells of an XLS worksheet, in row-major order: the iterator
 /// [`Worksheet::cells`](WorksheetTrait::cells) returns.
 pub struct Cells<'a> {
-    cells: std::collections::btree_map::Values<'a, (u32, u32), Cell>,
+    cells: cell_map::Values<'a>,
 }
 
 impl<'a> Iterator for Cells<'a> {
