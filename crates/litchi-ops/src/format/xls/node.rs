@@ -354,7 +354,16 @@ impl<'f> Node<'f> {
                 )
             },
             Item::Sheet(sheet) => {
-                let view = sheet.handle.is_grid().then(|| self.file.owner().sheet_features(sheet.position,litchi_xls::sheet_features::FeatureSet::VIEW)).transpose()?;
+                let view = sheet
+                    .handle
+                    .is_grid()
+                    .then(|| {
+                        self.file.owner().sheet_features(
+                            sheet.position,
+                            litchi_xls::sheet_features::FeatureSet::VIEW,
+                        )
+                    })
+                    .transpose()?;
                 (
                     SHEET_PROPS,
                     Props::Sheet {

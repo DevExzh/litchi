@@ -1471,8 +1471,7 @@ pub(crate) mod coalesce {
                 } else {
                     (target, signed.then(|| current.clone()).flatten())
                 };
-                // Formula cells are deliberately left to the ordinary setter,
-                // which reports the dependency-aware unsupported capability.
+                // The ordinary setter checks the ownership of the formula group.
                 if target.formula {
                     return Ok(None);
                 }
@@ -1671,10 +1670,8 @@ pub(crate) mod coalesce {
         }
 
         pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
-            // A signed cancellation may repeat an originally stored cell
-            // even after an intermediate remove made the staged target
-            // absent. Original absence stays a barrier so insertion is never
-            // mistaken for restoring a missing coordinate.
+            // Repeated edits to stored cells and removal of a just-inserted
+            // cell can prove a signed batch is an exact cancellation.
             (self.seen.contains(&plan.key())
                 && !(self.allow_repeated
                     && (plan.original.is_present() || matches!(plan.action, Action::Remove))))

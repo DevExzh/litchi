@@ -1,15 +1,12 @@
 //! Lossless opened-workbook edits for BIFF8 cell records and sheets.
 //!
-//! The owner covers `Number` (`[MS-XLS]` 2.4.180), standalone and packed `RK`,
-//! `BoolErr`, `Blank`, `LabelSst`, and non-string `Formula` caches. Every
-//! fixed-width changes retain their source slots. Structural cell insertion,
-//! removal (including packed `MulRk`/`MulBlank` members), row/column movement,
-//! and sheet rename regenerate the complete
-//! affected row-block/`INDEX`/`DBCELL`/dimension closure. Operations that meet
-//! an unsupported formula, range, or drawing dependency are refused
-//! before bytes are changed. The complete CFB package is reopened
-//! before publication, and every other captured stream retains its exact
-//! payload.
+//! Fixed-width changes retain their source slots. Structural replacements
+//! split packed RK and blank runs, intern inline text in the shared-string
+//! table, and replace independent formulas together with their string caches.
+//! Source shared strings retain their indices, rich runs and phonetic data.
+//! Changes to the cell table rebuild its affected row blocks, INDEX, DBCELL
+//! and dimensions. The editor reopens the complete CFB package before
+//! publication and preserves the payloads of its other streams.
 
 #![cfg_attr(
     not(test),
@@ -6062,6 +6059,11 @@ impl SemanticPatch {
                 &sheet.entries[change.entry],
                 &mut forward_preconditions,
             )?;
+            let mut original = cell_state(source.storage, &source.value);
+            if let Some(slot) = ambiguous_sst_slot(snapshot, &sheet.entries[change.entry]) {
+                original["sst_slot"] = slot.into();
+                forward_preconditions.insert("sst_slot".into(), slot.into());
+            }
             let forward = PatchOperation::new(
                 limits,
                 "cell.set",
@@ -6084,14 +6086,9 @@ impl SemanticPatch {
                 &sheet.entries[change.entry],
                 &mut inverse_preconditions,
             )?;
-            let inverse = PatchOperation::new(
-                limits,
-                "cell.set",
-                target,
-                inverse_preconditions,
-                cell_state(source.storage, &source.value),
-            )
-            .map_err(patch_error)?;
+            let inverse =
+                PatchOperation::new(limits, "cell.set", target, inverse_preconditions, original)
+                    .map_err(patch_error)?;
             operations.push(ReversibleOperation::new(forward, inverse));
         }
         for change in structural_changes {
@@ -6479,6 +6476,15 @@ impl TransferPlan {
     }
 }
 
+/// Plain text cannot select a later SST entry when several rich or repaired
+/// strings decode to the same text. Preserve that cell's precise index on replay.
+fn ambiguous_sst_slot(snapshot: &Snapshot, entry: &Entry) -> Option<u32> {
+    let index = entry.sst_index?;
+    let strings = &snapshot.inner.shared_strings;
+    let text = strings.get(index as usize)?;
+    strings[..index as usize].contains(text).then_some(index)
+}
+
 fn append_structural_semantic(
     snapshot: &Snapshot,
     change: &StructuralChange,
@@ -6614,7 +6620,15 @@ fn append_structural_semantic(
         records,
     } = change
     {
-        if record_group::needs_original(before.as_ref(), after.as_ref(), records.is_some()) {
+        let duplicate = matches!(before, Some((Storage::LabelSst, ..)))
+            && sheet_data
+                .unique_entry_index(*reference)?
+                .is_some_and(|index| {
+                    ambiguous_sst_slot(snapshot, &sheet_data.entries[index]).is_some()
+                });
+        if duplicate
+            || record_group::needs_original(before.as_ref(), after.as_ref(), records.is_some())
+        {
             let original = record_group::source(snapshot, *sheet, *reference)?;
             inverse_value["records"] = bytes_hex(original).into();
             preconditions.insert(
@@ -7840,10 +7854,43 @@ fn apply_fixed_semantic(
     }
     verify_formula_dependency(source, &sheet.entries[entry_index], operation)?;
     let (storage, value) = parse_cell_state(&operation.value)?;
-    // A durable inverse may remove the forward-only SST resource before it
-    // restores the original text. Let the native setter re-intern that text
-    // atomically, rather than requiring the compacted target to retain a dead
-    // shared-string entry solely for semantic replay.
+    if let Some(slot) = operation.preconditions.get("sst_slot")
+        && slot.as_u64() != sheet.entries[entry_index].sst_index.map(u64::from)
+    {
+        return Err(Error::PatchConflict {
+            operation: "edit cells",
+            reason: "the shared-string identity changed",
+        });
+    }
+    if let Some(slot) = operation.value.get("sst_slot") {
+        let slot = slot
+            .as_u64()
+            .and_then(|slot| u32::try_from(slot).ok())
+            .ok_or_else(|| Error::InvalidData("invalid shared-string index".into()))?;
+        if storage != Storage::LabelSst
+            || !matches!(&value, Value::Text(text) if source.inner.shared_strings.get(slot as usize) == Some(text))
+        {
+            return Err(Error::PatchConflict {
+                operation: "edit cells",
+                reason: "the shared-string identity is absent",
+            });
+        }
+        let mut bytes = Vec::new();
+        crate::writer::biff::write_labelsst(
+            &mut bytes,
+            u32::from(reference.row()),
+            u16::from(reference.column()),
+            cell.style.get(),
+            slot,
+        )?;
+        return transaction.stage_structural(StructuralChange::Cell {
+            sheet: sheet_index,
+            reference,
+            before: Some((cell.storage, cell.value.clone(), cell.style)),
+            after: Some((storage, value, cell.style)),
+            records: Some(bytes),
+        });
+    }
     if matches!(cell.storage, Storage::LabelSst | Storage::Rk)
         && storage == Storage::LabelSst
         && matches!(&value, Value::Text(_))

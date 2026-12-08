@@ -49,9 +49,11 @@ fn name_end(payload: &[u8], count: usize, start: usize) -> Result<usize> {
 }
 
 fn user_name(payload: &[u8]) -> Result<String> {
-    let count = *payload.get(3).ok_or_else(|| invalid("truncated Lbl header"))?;
-    let mut text = vec![count,0];
-    text.extend_from_slice(&payload[14..name_end(payload,usize::from(count),14)?]);
+    let count = *payload
+        .get(3)
+        .ok_or_else(|| invalid("truncated Lbl header"))?;
+    let mut text = vec![count, 0];
+    text.extend_from_slice(&payload[14..name_end(payload, usize::from(count), 14)?]);
     Ok(crate::utils::parse_string_record_lossy(&text)?)
 }
 
@@ -213,7 +215,9 @@ impl Edit {
         let itab = stream::u16_at(&payload, 8);
         let old_name = selected.map(|_| user_name(&payload)).transpose()?;
         let name = name.filter(|name| Some(*name) != old_name.as_deref());
-        if selected.is_some() && name.is_none() && formula.is_none() { return Ok(()); }
+        if selected.is_some() && name.is_none() && formula.is_none() {
+            return Ok(());
+        }
         let encoded = name.map(name_bytes).transpose()?;
         if let Some(name) = name {
             for &(i, r) in &labels {

@@ -1,8 +1,8 @@
 //! Original inline strings and independent formulas retained by reversible cell edits.
 
 use super::{
-    CONTINUE, Entry, Error, FORMULA, LABEL, RSTRING, Reference, Result, STRING, Snapshot, Storage,
-    StyleIndex, Value,
+    CONTINUE, Entry, Error, FORMULA, LABEL, LABEL_SST, RSTRING, Reference, Result, STRING,
+    Snapshot, Storage, StyleIndex, Value,
 };
 use litchi_biff::Records;
 use litchi_core::edit::RefusalKind;
@@ -57,13 +57,19 @@ fn group_len(
     let payload = first.payload();
     if !matches!(
         (kind, storage),
-        (FORMULA, Storage::Formula) | (LABEL | RSTRING, Storage::InlineText)
+        (FORMULA, Storage::Formula)
+            | (LABEL | RSTRING, Storage::InlineText)
+            | (LABEL_SST, Storage::LabelSst)
     ) || super::parse_reference(payload, kind)? != reference
         || super::parse_style(payload, 4)? != style
     {
         return Err(Error::InvalidData(
             "cell record group has a different kind, coordinate or XF".into(),
         ));
+    }
+    if kind == LABEL_SST {
+        super::require_payload(payload, 10)?;
+        return Ok(14);
     }
     let mut end = 4 + payload.len();
     let mut string = false;

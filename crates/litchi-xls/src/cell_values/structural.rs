@@ -5684,21 +5684,34 @@ pub(super) fn replace_range_and_adjust_bounds(
         })
         .ok_or_else(|| Error::InvalidData("Workbook replacement delta overflow".into()))?;
     let old_bounds = bound_sheets(workbook)?;
-    if delta != 0 && old_bounds.iter().any(|bound| start < bound.position as usize) {
+    if delta != 0
+        && old_bounds
+            .iter()
+            .any(|bound| start < bound.position as usize)
+    {
         // A global edit preceding SST moves every indexed string by the
         // same amount. Its offset within the containing BIFF record is stable.
-        let first_sheet = old_bounds.iter().map(|b| b.position as usize).min().unwrap_or(0);
+        let first_sheet = old_bounds
+            .iter()
+            .map(|b| b.position as usize)
+            .min()
+            .unwrap_or(0);
         if end <= first_sheet {
             let globals = workbook_globals(&workbook[..first_sheet])?;
-            if globals.iter().any(|r| r.kind == super::SST && r.start >= end)
-                && let Some(ext) = globals.iter().find(|r| r.kind == EXT_SST) {
-                let payload = &mut workbook[ext.start+4..ext.end];
-                if payload.len() < 2 || !(payload.len()-2).is_multiple_of(8) {
+            if globals
+                .iter()
+                .any(|r| r.kind == super::SST && r.start >= end)
+                && let Some(ext) = globals.iter().find(|r| r.kind == EXT_SST)
+            {
+                let payload = &mut workbook[ext.start + 4..ext.end];
+                if payload.len() < 2 || !(payload.len() - 2).is_multiple_of(8) {
                     return Err(Error::InvalidData("ExtSST has an incomplete bucket".into()));
                 }
                 for bucket in payload[2..].chunks_exact_mut(8) {
-                    let old = binary::read_u32_le_at(bucket,0)?;
-                    let new = u32::try_from(i64::from(old)+delta).map_err(|_| Error::InvalidData("ExtSST position exceeds the workbook".into()))?;
+                    let old = binary::read_u32_le_at(bucket, 0)?;
+                    let new = u32::try_from(i64::from(old) + delta).map_err(|_| {
+                        Error::InvalidData("ExtSST position exceeds the workbook".into())
+                    })?;
                     bucket[..4].copy_from_slice(&new.to_le_bytes());
                 }
             }

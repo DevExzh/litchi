@@ -564,12 +564,15 @@ fn new_text_across_an_ext_sst_bucket_size_boundary_preserves_existing_frames() {
     for (before, after) in original.iter().zip(&frames).skip(1) {
         assert_eq!(before.payload(), after.payload());
     }
-    for (i,bucket) in index.buckets().iter().enumerate() {
-        let at=bucket.stream_position() as usize;
-        let record_start=at-usize::from(bucket.record_offset());
-        assert!(frames.iter().any(|frame|frame.offset()==record_start));
-        let bytes=&target.workbook_stream()[at..];
-        assert_eq!(crate::utils::parse_string_record_lossy(bytes).unwrap(),expected[i*9]);
+    for (i, bucket) in index.buckets().iter().enumerate() {
+        let at = bucket.stream_position() as usize;
+        let record_start = at - usize::from(bucket.record_offset());
+        assert!(frames.iter().any(|frame| frame.offset() == record_start));
+        let bytes = &target.workbook_stream()[at..];
+        assert_eq!(
+            crate::utils::parse_string_record_lossy(bytes).unwrap(),
+            expected[i * 9]
+        );
     }
     assert_eq!(
         target
@@ -658,4 +661,41 @@ fn a_refused_text_insertion_leaves_no_shared_string_resource() {
     );
     assert_eq!(edit.resource_changes.len(), resources);
     assert!(!edit.has_shared_string("fresh"));
+}
+
+#[test]
+fn semantic_undo_selects_the_original_rich_entry_among_equal_texts() {
+    let rich = SharedStringProperties {
+        formatting_runs: vec![SharedStringFormatRun {
+            character_index: 0,
+            font_index: 0,
+        }],
+        phonetic: None,
+    };
+    let entries = [None, Some(Box::new(rich))].map(|properties| SstEntry {
+        text: "same".into(),
+        properties,
+        source_index: None,
+        raw: None,
+    });
+    let encoded = encode_sst_records(&entries, 2).unwrap();
+    let bytes = replace_sst_family(&package(&["first", "second"]), &encoded.records.concat());
+    let source = Snapshot::from_bytes(bytes, Default::default()).unwrap();
+    for value in [Value::Text("new".into()), Value::Boolean(true)] {
+        let mut edit = source.edit();
+        edit.set_value("Sheet1".into(), Reference::new(1, 0).unwrap(), value)
+            .unwrap();
+        let changed = edit.commit().unwrap();
+        let inverse = changed
+            .patch()
+            .semantic()
+            .inverse()
+            .apply(changed.package())
+            .unwrap();
+        assert_eq!(label_indexes(inverse.package().workbook_stream()), [0, 1]);
+        assert_eq!(
+            sst_table(inverse.package()).properties,
+            sst_table(&source).properties
+        );
+    }
 }

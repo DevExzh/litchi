@@ -384,15 +384,22 @@ pub(super) fn read(
         let mut views = crate::view::ViewCollector::new();
         let mut protection = crate::protection::SheetProtectionCollector::new();
         for record in &layout.records {
-            let offset = u32::try_from(record.start).map_err(|_| crate::Error::InvalidData("worksheet record offset exceeds u32".into()))?;
+            let offset = u32::try_from(record.start).map_err(|_| {
+                crate::Error::InvalidData("worksheet record offset exceeds u32".into())
+            })?;
             let payload = record.payload(stream_bytes);
-            views.feed_record_at(record.kind,payload,offset)?;
-            protection.feed_record(record.kind,payload,offset)?;
+            views.feed_record_at(record.kind, payload, offset)?;
+            protection.feed_record(record.kind, payload, offset)?;
         }
-        let (views,_) = views.finish_reporting()?;
-        out.frozen_panes = views.first().filter(|view| view.has_frozen_panes()).and_then(|view| view.pane())
-            .map(|p| (p.horizontal_split(),p.vertical_split()));
-        out.protected = protection.finish(&mut crate::ToleranceReport::default())?.is_protected();
+        let (views, _) = views.finish_reporting()?;
+        out.frozen_panes = views
+            .first()
+            .filter(|view| view.has_frozen_panes())
+            .and_then(|view| view.pane())
+            .map(|p| (p.horizontal_split(), p.vertical_split()));
+        out.protected = protection
+            .finish(&mut crate::ToleranceReport::default())?
+            .is_protected();
     }
     let needs_context =
         select.contains(FeatureSet::FORMATS) || select.contains(FeatureSet::VALIDATIONS);

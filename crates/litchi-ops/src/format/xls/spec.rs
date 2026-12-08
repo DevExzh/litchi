@@ -122,15 +122,9 @@ const fn cell_props() -> [PropSpec; CELL_KEYS.len()] {
 
 pub(crate) static CELL_PROPS: &[PropSpec] = &cell_props();
 
-/// The scalar cell payloads admitted by the initial unified XLS writer.
-///
-/// `value` accepts the common scalar union and treats `null` as a clear for
-/// non-formula cells. The explicit `clear` flag accepts only `true`; its
-/// `null` form is deliberately refused by the registry rather than being
-/// confused with a value clear. Existing formula cells are a separate
-/// operation gap until formula-token and formula-cache writes are integrated.
-/// Admission also depends on the native storage and dependency closure:
-/// packed `MulBlank` cells and non-adjacent `ExtSST` records remain refused.
+/// Cell payload and XF assignments. A null value clears the existing cell.
+/// The native edit checks whether a formula belongs to a shared group, an
+/// array, or a data table before replacing its record group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CellSetter {
     Value,
@@ -220,9 +214,7 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 15, 1> = Table::new(
 /// introspection only.
 pub(crate) const CELL_WRITE_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 
-/// Sheet properties supported by the initial unified XLS writer.  Legacy XLS
-/// can rename a worksheet while preserving its catalog identity; visibility
-/// changes remain a separate capability gap.
+/// Worksheet names and tab visibility.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SheetSetter {
     Name,
@@ -302,8 +294,7 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + 2] {
 
 pub(crate) static CELL_CAPABILITY_PROPS: &[PropSpec] = &cell_capability_array();
 
-/// Capability projection for sheets: only `name` gains a set flag; `hidden`
-/// and `visibility` remain read-only until the native tab-state policy lands.
+/// Sheet read properties with their corresponding mutation flags.
 const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len()] {
     let mut props = [PropSpec::new("", ValueType::Text); SHEET_PROPS.len()];
     let mut index = 0;

@@ -265,21 +265,37 @@ fn array_owners_and_members_refuse_replacement_before_publication() {
 fn renaming_a_name_updates_its_comment_and_keeps_builtin_slots() {
     let mut writer = litchi_xls::Builder::new();
     writer.add_worksheet("Data").unwrap();
-    writer.define_name_with_comment("Sales","A1:B3","Regional totals").unwrap();
+    writer
+        .define_name_with_comment("Sales", "A1:B3", "Regional totals")
+        .unwrap();
     let package = writer.build().unwrap();
     let mut features = package.edit_sheet_features().unwrap();
-    features.set_auto_filter(0,Some(litchi_xls::sheet_features::Area::new(0,0,2,1))).unwrap();
-    let package=features.commit().unwrap().into_package();
-    let symbols=package.reader_ref().unwrap().defined_names();
-    let sales=symbols.iter().find(|n|n.name=="Sales").unwrap();
-    let builtin=symbols.iter().find(|n|matches!(n.kind,litchi_xls::DefinedNameKind::BuiltIn(_))).unwrap();
-    let mut edit=package.edit_sheet_features().unwrap();
-    assert!(edit.set_defined_name(builtin.record_index,Some("Renamed"),None).is_err());
-    edit.set_defined_name(sales.record_index,Some("総計"),None).unwrap();
-    let target=edit.commit().unwrap().into_package();
-    let symbols=target.reader_ref().unwrap().defined_names();
-    let renamed=symbols.iter().find(|n|n.name=="総計").unwrap();
-    assert_eq!(renamed.comment.as_deref(),Some("Regional totals"));
-    assert_eq!(renamed.formula_tokens,sales.formula_tokens);
-    assert_eq!(symbols.iter().find(|n|n.record_index==builtin.record_index),Some(builtin));
+    features
+        .set_auto_filter(0, Some(litchi_xls::sheet_features::Area::new(0, 0, 2, 1)))
+        .unwrap();
+    let package = features.commit().unwrap().into_package();
+    let symbols = package.reader_ref().unwrap().defined_names();
+    let sales = symbols.iter().find(|n| n.name == "Sales").unwrap();
+    let builtin = symbols
+        .iter()
+        .find(|n| matches!(n.kind, litchi_xls::DefinedNameKind::BuiltIn(_)))
+        .unwrap();
+    let mut edit = package.edit_sheet_features().unwrap();
+    assert!(
+        edit.set_defined_name(builtin.record_index, Some("Renamed"), None)
+            .is_err()
+    );
+    edit.set_defined_name(sales.record_index, Some("総計"), None)
+        .unwrap();
+    let target = edit.commit().unwrap().into_package();
+    let symbols = target.reader_ref().unwrap().defined_names();
+    let renamed = symbols.iter().find(|n| n.name == "総計").unwrap();
+    assert_eq!(renamed.comment.as_deref(), Some("Regional totals"));
+    assert_eq!(renamed.formula_tokens, sales.formula_tokens);
+    assert_eq!(
+        symbols
+            .iter()
+            .find(|n| n.record_index == builtin.record_index),
+        Some(builtin)
+    );
 }
