@@ -324,3 +324,59 @@ fn an_untranslatable_formula_keeps_an_error_cache_as_an_error() {
     assert_eq!(cell.value, litchi_ods::CellValue::Text("#N/A".into()));
     assert_eq!(cell.formula.as_deref(), Some("of:=#N/A"));
 }
+
+#[test]
+fn valid_defined_names_recalculate_and_unprintable_references_keep_the_cache() {
+    use litchi_sheet::formula::{NameRef, SheetScope};
+    let mut sheet = Sheet::new("Data");
+    let mut book = Workbook::default();
+    for (column, name) in [(0, "Tax.Rate"), (1, r"\Price")] {
+        book.names.push(DefinedName {
+            name: name.into(),
+            scope: NameScope::Workbook,
+            builtin: None,
+            hidden: false,
+            function: false,
+            comment: None,
+            formula: Some(Expr::Number(0.5)),
+        });
+        sheet.cells.push(Cell {
+            formula: Some(Box::new(Formula {
+                expr: Expr::Name(NameRef {
+                    scope: SheetScope::Local,
+                    name: name.into(),
+                }),
+                kind: FormulaKind::Normal,
+            })),
+            ..cell(0, column, 0, Value::Number(0.5))
+        });
+    }
+    book.sheets.push(sheet);
+    let options = Options::new();
+    let mut rec = Recorder::new(&options);
+    let bytes = write(&book, &Default::default(), &mut rec).unwrap();
+    let sheet = litchi_ods::Package::from_bytes(&bytes)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    let cells = &sheet.sheets()[0].rows[0].cells;
+    assert_eq!(cells[0].formula.as_deref(), Some("of:=Tax.Rate"));
+    assert_eq!(cells[1].formula, None);
+    assert_eq!(cells[1].value, litchi_ods::CellValue::Number(0.5));
+    let report = rec.finish(()).report;
+    for (category, location) in [
+        (
+            Category::Formulas,
+            Location::Cell {
+                sheet: 0,
+                row: 0,
+                column: 1,
+            },
+        ),
+        (Category::DefinedNames, Location::DefinedName { index: 1 }),
+    ] {
+        assert!(report.findings().iter().any(|f| f.category == category
+            && f.location == location
+            && f.reason == Reason::FormulaNotTranslatable));
+    }
+}

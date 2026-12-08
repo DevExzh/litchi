@@ -197,7 +197,14 @@ fn reference_text(out: &mut String, reference: &Reference) -> Printed<()> {
     Ok(())
 }
 
+pub(in crate::sheet::ods) fn valid_name(name: &str) -> bool {
+    crate::sheet::names::is_valid(name) && !name.contains(['\\', '?'])
+}
+
 fn defined_name(out: &mut String, name: &NameRef) -> Printed<()> {
+    if !valid_name(&name.name) {
+        return Err(Reason::FormulaNotTranslatable);
+    }
     match &name.scope {
         SheetScope::Local => {},
         SheetScope::Sheet(sheet) => {
@@ -208,11 +215,7 @@ fn defined_name(out: &mut String, name: &NameRef) -> Printed<()> {
         },
         _ => return Err(Reason::ReferenceNotTranslatable),
     }
-    if !name.name.is_empty() && name.name.chars().all(|c| c.is_alphanumeric() || c == '_') {
-        out.push_str(&name.name);
-    } else {
-        let _ = write!(out, "$$'{}'", name.name.replace('\'', "''"));
-    }
+    out.push_str(&name.name);
     Ok(())
 }
 
@@ -304,6 +307,8 @@ mod tests {
             ("IF(A1,,B1)", "IF([.A1];;[.B1])"),
             ("NOW()", "NOW()"),
             ("Named_Total", "Named_Total"),
+            ("Tax.Rate*2", "Tax.Rate*2"),
+            ("_Total", "_Total"),
             ("MAX(A1,MIN(B1,4))", "MAX([.A1];MIN([.B1];4))"),
             ("CEILING(3,2)", "COM.MICROSOFT.CEILING(3;2)"),
             ("FLOOR(3,2)", "COM.MICROSOFT.FLOOR(3;2)"),

@@ -3,7 +3,7 @@
 use crate::shared::odf::xml::escaped;
 use crate::sheet::{
     model::*,
-    ods::formula::{formula, sheet_name},
+    ods::formula::{formula, sheet_name, valid_name},
 };
 use crate::{Category, Location, Reason, Result, report::Recorder};
 use litchi_sheet::formula::{BinaryOp, Expr};
@@ -74,6 +74,14 @@ pub(super) fn write_names(
             continue;
         };
         let base = sheet_name(&base.name);
+        if !valid_name(&name.name) {
+            rec.dropped(
+                Category::DefinedNames,
+                location,
+                Reason::FormulaNotTranslatable,
+            )?;
+            continue;
+        }
         if name.function {
             rec.dropped(
                 Category::DefinedNames,
