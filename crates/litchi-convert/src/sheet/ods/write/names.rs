@@ -10,11 +10,20 @@ use litchi_sheet::formula::{BinaryOp, Expr};
 use std::fmt::Write as _;
 
 fn address(expr: &Expr, base: &str) -> Option<String> {
-    let Expr::Reference(_) = expr else {
+    let Expr::Reference(reference) = expr else {
         return None;
     };
+    if !matches!(
+        reference.target,
+        litchi_sheet::formula::Target::Cell(_) | litchi_sheet::formula::Target::Area(..)
+    ) {
+        return None;
+    }
     let printed = formula(expr).ok()?;
     let address = printed.strip_prefix("of:=[")?.strip_suffix(']')?;
+    if address == "#REF!" {
+        return None;
+    }
     Some(if address.starts_with('.') {
         format!("{base}{address}")
     } else {
@@ -98,7 +107,10 @@ pub(super) fn write_names(
         if name.hidden || name.comment.is_some() {
             rec.degraded(Category::DefinedNames, location, Reason::NotYetSupported)?;
         }
-        if name.builtin == Some(BuiltinName::PrintTitles) {
+        if name.builtin == Some(BuiltinName::PrintTitles)
+            || (name.builtin == Some(BuiltinName::PrintArea)
+                && !matches!(scope, NameScope::Sheet(s) if print_ranges(book,s).is_some()))
+        {
             rec.dropped(Category::PrintSettings, location, Reason::NotYetSupported)?;
         }
         rec.converted(Category::DefinedNames, 1);

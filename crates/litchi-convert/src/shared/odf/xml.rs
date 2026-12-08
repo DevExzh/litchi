@@ -58,10 +58,29 @@ pub(crate) fn push_text(out: &mut String, text: &str) {
     plain(out, &text[start..]);
 }
 
-/// `text` escaped as by [`push_escaped`].
+/// Escapes the text of an attribute, including XML-normalized whitespace.
+pub(crate) fn push_attribute(out: &mut String, text: &str) -> bool {
+    use std::fmt::Write as _;
+    let mut dropped = false;
+    for chunk in text.split_inclusive(['\n', '\r', '\t']) {
+        if let Some(last) = chunk
+            .as_bytes()
+            .last()
+            .filter(|c| matches!(c, b'\n' | b'\r' | b'\t'))
+        {
+            dropped |= push_escaped(out, &chunk[..chunk.len() - 1]);
+            let _ = write!(out, "&#{last};");
+        } else {
+            dropped |= push_escaped(out, chunk);
+        }
+    }
+    dropped
+}
+
+/// Escaped text ready to place between attribute quotes.
 pub(crate) fn escaped(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    push_escaped(&mut out, text);
+    push_attribute(&mut out, text);
     out
 }
 

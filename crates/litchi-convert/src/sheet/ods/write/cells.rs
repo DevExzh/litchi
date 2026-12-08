@@ -7,7 +7,7 @@ use litchi_core::metadata::Timestamp;
 use litchi_sheet::formula::text::number;
 
 use super::{numfmt::Kind, styles::Styles};
-use crate::shared::odf::xml::{push_escaped, push_text};
+use crate::shared::odf::xml::{push_attribute, push_text};
 use crate::sheet::{model::*, ods::formula::formula};
 use crate::{Category, Location, Reason, Result, report::Recorder};
 
@@ -154,7 +154,7 @@ impl Cells<'_> {
                     }
                     if rich.text.contains(char::is_whitespace) {
                         out.push_str(r#" o:string-value=""#);
-                        attribute_text(out, &rich.text);
+                        push_attribute(out, &rich.text);
                         out.push_str(r#""><text:p>"#);
                     } else {
                         out.push_str("><text:p>");
@@ -222,26 +222,9 @@ fn numeric(out: &mut String, ty: &str, n: f64) {
     let _ = write!(out, r#" o:value-type="{ty}" o:value="{}""#, number(n));
 }
 
-pub(super) fn attribute_text(out: &mut String, text: &str) -> bool {
-    let mut dropped = false;
-    for chunk in text.split_inclusive(['\n', '\r', '\t']) {
-        if let Some(last) = chunk
-            .as_bytes()
-            .last()
-            .filter(|c| matches!(c, b'\n' | b'\r' | b'\t'))
-        {
-            dropped |= push_escaped(out, &chunk[..chunk.len() - 1]);
-            let _ = write!(out, "&#{last};");
-        } else {
-            dropped |= push_escaped(out, chunk);
-        }
-    }
-    dropped
-}
-
 fn formula_attr(out: &mut String, f: &str) {
     out.push_str(r#" table:formula=""#);
-    attribute_text(out, f);
+    push_attribute(out, f);
     out.push('"');
 }
 
