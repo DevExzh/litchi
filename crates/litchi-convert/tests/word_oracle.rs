@@ -30,11 +30,6 @@ const EXPECTED_DOC_TO_DOCX: &[(&str, &str, &str)] = &[
     ),
     (
         "word-math-navigation",
-        "images",
-        "the DOC shows each equation through a QUOTE field whose result is an EMF picture, which the converter carries; Word writes OMML instead",
-    ),
-    (
-        "word-math-navigation",
         "hyperlinks",
         "one TOC entry hyperlink lives inside the content control the snapshot skips",
     ),
@@ -60,11 +55,6 @@ const EXPECTED_DOC_TO_DOCX: &[(&str, &str, &str)] = &[
     ),
     (
         "word-visual-objects",
-        "images",
-        "an embedded object's EMF result picture in the DOC is carried as a picture; Word writes the object with its own preview",
-    ),
-    (
-        "word-visual-objects",
         "body",
         "text-box content is flattened into the DOC story while the surrounding drawing is reported",
     ),
@@ -72,6 +62,21 @@ const EXPECTED_DOC_TO_DOCX: &[(&str, &str, &str)] = &[
         "word-visual-objects",
         "fields",
         "embedded OLE objects stay EMBED fields with their picture result (reported as degraded)",
+    ),
+];
+
+/// Fixtures whose converted document holds more pictures than its native
+/// twin: how many more, exactly, and why.
+const EXTRA_DOC_TO_DOCX_IMAGES: &[(&str, usize, &str)] = &[
+    (
+        "word-math-navigation",
+        2,
+        "the DOC shows each equation through a QUOTE field whose result is an EMF picture, which the converter carries; Word writes OMML instead",
+    ),
+    (
+        "word-visual-objects",
+        1,
+        "an embedded object's EMF result picture in the DOC is carried as a picture; Word writes the object with its own preview",
     ),
 ];
 
@@ -107,13 +112,20 @@ fn doc_to_docx_matches_native_twins() {
             .unwrap_or_else(|error| panic!("{}: {error}", pair.stem));
         let ours = word_snapshot(&converted.output, FileFormat::Docx);
         let native = word_snapshot(&pair.twin_bytes(), FileFormat::Docx);
-        compare(
-            &pair.stem,
-            &ours,
-            &native,
-            EXPECTED_DOC_TO_DOCX,
-            &mut failures,
-        );
+        let mut table = EXPECTED_DOC_TO_DOCX.to_vec();
+        if let Some((_, extra, _)) = EXTRA_DOC_TO_DOCX_IMAGES
+            .iter()
+            .find(|(stem, _, _)| *stem == pair.stem)
+        {
+            if ours.images != native.images + extra {
+                failures.push(format!(
+                    "{} images: converted {}, native {} plus {extra}",
+                    pair.stem, ours.images, native.images
+                ));
+            }
+            table.push((pair.stem.as_str(), "images", "counted above"));
+        }
+        compare(&pair.stem, &ours, &native, &table, &mut failures);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
