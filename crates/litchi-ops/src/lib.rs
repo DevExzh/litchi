@@ -58,10 +58,13 @@
 //!   table by table, in document order. DOC and DOCX write hyperlinks as
 //!   links, footnotes and endnotes as `[^fn-N]` and `[^en-N]` references
 //!   with their definitions after the body, and pictures as `data:` URI
-//!   images (an `![alt]` placeholder when the bytes cannot be read); RTF
-//!   writes hyperlinks and notes the same way. A field shows its cached
-//!   result, never its instruction. A page or column break starts a new
-//!   paragraph. A Pages document
+//!   images (an `![alt]` placeholder when the bytes cannot be read or the
+//!   export's 64 MiB of image data is spent); RTF writes hyperlinks and
+//!   notes the same way, and other fields' results as plain text. A field
+//!   shows its cached result, never its instruction; a field without a
+//!   result shows nothing, except the button text of a `MACROBUTTON` or
+//!   `GOTOBUTTON` field and the character of a `SYMBOL` field. A page or column break starts a new paragraph. A
+//!   Pages document
 //!   converts its body paragraphs and refuses body tables, which the
 //!   paragraph text does not place.
 //! - Presentations (PPT, PPTX, ODP, Keynote) convert to one `# Slide N`
@@ -74,7 +77,7 @@
 //!
 //! | Condition | Code |
 //! |---|---|
-//! | Content Markdown cannot represent faithfully: unresolved list numbering, active `altChunk` blocks, text boxes and content controls inside a DOCX paragraph, hyperlinks, notes or images it cannot place (an RTF note in a table cell, an ODT hyperlink, note or image), equations without a LaTeX form | [`Code::UnsupportedElement`] |
+//! | Content Markdown cannot represent faithfully: unresolved list numbering, active `altChunk` blocks, text boxes and content controls inside a DOCX paragraph, hyperlinks, notes or images it cannot place (an RTF note in a table cell, an ODT hyperlink, note or image), `EQ` fields without a cached result, equations without a LaTeX form | [`Code::UnsupportedElement`] |
 //! | Output that needs a cargo feature this build lacks (`equation` for equations, `yaml` for front matter) | [`Code::UnsupportedCapability`], with a suggestion |
 //! | Malformed content met while converting, such as a note the body references but the package lacks | [`Code::CorruptFile`] |
 //! | A failed internal invariant of the conversion | [`Code::InternalError`] |

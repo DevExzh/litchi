@@ -315,9 +315,15 @@ fn main() -> litchi::Result<()> {
 Inline content converts in place. DOC and DOCX hyperlinks become Markdown
 links, footnotes and endnotes become `[^fn-N]` and `[^en-N]` references with
 their definitions after the body, and pictures become images whose bytes are
-a `data:` URI; a picture whose bytes cannot be read becomes its alternative
-text as `![alt]`. RTF hyperlinks, footnotes and endnotes convert the same
-way. A field shows its cached result, not its instruction. A DOCX tracked
+a `data:` URI; a picture whose bytes cannot be read, or that would take
+the export past 64 MiB of image data, becomes its alternative text as
+`![alt]`. RTF hyperlinks, footnotes and endnotes convert the same way, and
+other RTF fields show their results as plain text. A field with a cached
+result shows that result, not its instruction. A field without one shows
+nothing, except a `MACROBUTTON` or `GOTOBUTTON` field, which shows its
+button text, and a `SYMBOL` field, which shows its character; an `EQ` field
+without a result, which Word draws from its instruction, returns
+`unsupported_element`. A DOCX tracked
 insertion shows and a tracked deletion does not; a page or column break
 starts a new paragraph. What Markdown cannot place, such as a DOCX text box
 or an RTF note in a table cell, returns `unsupported_element`; ODT
