@@ -792,6 +792,14 @@ pub(crate) fn read_ir(
             .map_err(|error| Error::read(source, error))?;
             let document = from_doc::read(&package, recorder)?;
             audit_source_doc_shape(&package, &document, recorder)?;
+            // The DOC reader counts paragraphs, styles, lists and tables while
+            // lowering them. Include its field and drawing placements as well.
+            let mut counts = Recorder::new(recorder.options());
+            bridge::count(&document, &mut counts);
+            let counts = counts.finish(()).report;
+            for category in [Category::Fields, Category::Images, Category::Shapes] {
+                recorder.converted(category, counts.converted(category));
+            }
             Ok(document)
         },
         FileFormat::Docx => {

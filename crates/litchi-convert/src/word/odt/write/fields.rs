@@ -88,6 +88,13 @@ impl Fields {
                     v.link = None;
                 }
             }
+            if field
+                .wrapper
+                .as_ref()
+                .is_some_and(|v| v.tag == "text:a" || v.link.is_some())
+            {
+                w.rec.converted(Category::Hyperlinks, 1);
+            }
             field.open(out);
         }
         Ok(())

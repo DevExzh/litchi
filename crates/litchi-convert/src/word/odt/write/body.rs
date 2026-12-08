@@ -532,6 +532,7 @@ impl Writer<'_, '_, '_> {
     }
 
     fn revision(&mut self, out: &mut String, content: &str, r: &Revision) {
+        self.rec.converted(Category::TrackedChanges, 1);
         self.change_id += 1;
         let id = format!("change{}", self.change_id);
         let kind = match r.kind {

@@ -111,6 +111,12 @@ fn all_office_word_sources_keep_their_structural_features() {
             0,
             "per-story audit for {stem} {ext:?}"
         );
+        if stem == "word-visual-objects" {
+            assert!(converted.report.converted(Category::Images) >= 3);
+        }
+        if stem == "word-review-controls" {
+            assert_eq!(converted.report.converted(Category::TrackedChanges), 2);
+        }
         let bytes = converted.output;
         let doc = litchi_odt::Package::from_bytes(&bytes)
             .unwrap()
