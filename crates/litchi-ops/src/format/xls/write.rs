@@ -1293,7 +1293,7 @@ pub(crate) mod coalesce {
     use litchi_core::sheet::CellValue;
     use litchi_xls::Package;
     use litchi_xls::cell_values::{Reference, Selector};
-    use std::collections::HashSet;
+    use std::collections::HashMap;
     use std::mem::size_of;
 
     #[derive(Debug, Clone)]
@@ -1395,7 +1395,8 @@ pub(crate) mod coalesce {
         source: Package,
         edit: litchi_xls::package::edit::Edit,
         items: Vec<Item>,
-        seen: HashSet<CellIdentity>,
+        /// For each staged cell, whether its latest operation inserted it.
+        inserted: HashMap<CellIdentity, bool>,
         staged_bytes: usize,
         max_staged_bytes: usize,
         limits: SemanticLimits,
@@ -1621,7 +1622,7 @@ pub(crate) mod coalesce {
                 source,
                 edit,
                 items: Vec::new(),
-                seen: HashSet::new(),
+                inserted: HashMap::new(),
                 staged_bytes: 0,
                 max_staged_bytes: limits.max_staged_bytes(),
                 limits: *limits,
@@ -1649,14 +1650,8 @@ pub(crate) mod coalesce {
                 .base
                 .remove_plan_with_source(target, limits, Some(&self.edit))?;
             if let Some(plan) = &mut plan
-                && self.allow_repeated
-                && !plan.original.is_present()
-                && self
-                    .items
-                    .iter()
-                    .rev()
-                    .find(|item| item.plan.key() == plan.key())
-                    .is_some_and(|item| matches!(item.plan.action, Action::Set(_)))
+                && !plan.target.present
+                && self.inserted.get(&plan.key()) == Some(&true)
             {
                 plan.target.present = true;
                 plan.action = Action::Remove;
@@ -1669,12 +1664,17 @@ pub(crate) mod coalesce {
             self.items.first().map(|item| item.index)
         }
 
+        fn repeat_needs_barrier(&self, plan: &Plan) -> bool {
+            // Removing an insertion in the same native edit also cancels
+            // its ROW and any newly allocated string.
+            self.inserted.get(&plan.key()).is_some_and(|inserted| {
+                !((self.allow_repeated && plan.original.is_present())
+                    || (*inserted && matches!(plan.action, Action::Remove)))
+            })
+        }
+
         pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
-            // Repeated edits to stored cells and removal of a just-inserted
-            // cell can prove a signed batch is an exact cancellation.
-            (self.seen.contains(&plan.key())
-                && !(self.allow_repeated
-                    && (plan.original.is_present() || matches!(plan.action, Action::Remove))))
+            self.repeat_needs_barrier(plan)
                 || self
                     .staged_bytes
                     .checked_add(plan.charge())
@@ -1682,9 +1682,7 @@ pub(crate) mod coalesce {
         }
 
         pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
-            if (self.seen.contains(&plan.key())
-                && !(self.allow_repeated
-                    && (plan.original.is_present() || matches!(plan.action, Action::Remove))))
+            if self.repeat_needs_barrier(&plan)
                 || self
                     .staged_bytes
                     .checked_add(plan.charge())
@@ -1716,7 +1714,7 @@ pub(crate) mod coalesce {
             self.items
                 .try_reserve(1)
                 .map_err(|source| TransactionError::Allocation { source })?;
-            self.seen
+            self.inserted
                 .try_reserve(1)
                 .map_err(|source| TransactionError::Allocation { source })?;
             match &plan.action {
@@ -1753,7 +1751,10 @@ pub(crate) mod coalesce {
                 },
                 Action::Noop => {},
             }
-            self.seen.insert(plan.key());
+            self.inserted.insert(
+                plan.key(),
+                !plan.target.present && matches!(plan.action, Action::Set(_)),
+            );
             self.staged_bytes = self.staged_bytes.saturating_add(plan.charge());
             let changed = plan.changed;
             self.items.push(Item { plan, index });
@@ -1816,8 +1817,8 @@ pub(crate) mod coalesce {
     }
 
     fn logical_noop(items: &[Item]) -> bool {
-        let mut final_values = std::collections::HashMap::<CellIdentity, CellProofState>::new();
-        let mut originals = std::collections::HashMap::<CellIdentity, CellProofState>::new();
+        let mut final_values = HashMap::<CellIdentity, CellProofState>::new();
+        let mut originals = HashMap::<CellIdentity, CellProofState>::new();
         for item in items {
             let plan = &item.plan;
             let key = plan.key();

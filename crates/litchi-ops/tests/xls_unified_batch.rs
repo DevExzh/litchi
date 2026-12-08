@@ -650,6 +650,37 @@ fn atomic_batch_reports_each_scalar_noop_before_changed_items() {
 }
 
 #[test]
+fn insert_then_remove_in_an_atomic_batch_preserves_the_absent_row() {
+    let bytes = fixture();
+    let absent = "/sheet[1]/B60";
+    for eager in [false, true] {
+        let original = open_owner(&bytes, eager);
+        for change_neighbor in [false, true] {
+            let mut items = vec![batch_set(
+                absent,
+                Props::new().with(litchi_ops::Key::wire("value"), "temporary"),
+            )];
+            let expected = if change_neighbor {
+                let neighbor = Props::new().with(litchi_ops::Key::wire("value"), 7);
+                items.push(batch_set(B1, neighbor.clone()));
+                original.set(B1, neighbor).unwrap().to_bytes().unwrap()
+            } else {
+                bytes.clone()
+            };
+            items.push(batch_remove(absent));
+            let result = original.batch(items, BatchMode::Atomic).unwrap();
+            assert!(
+                result
+                    .value()
+                    .iter()
+                    .all(|item| matches!(item, ItemResult::Applied(_)))
+            );
+            assert_eq!(result.file().to_bytes().unwrap(), expected);
+        }
+    }
+}
+
+#[test]
 fn removing_the_last_rich_reference_succeeds_in_both_batch_modes() {
     for eager in [false, true] {
         let original = open_owner(&rich_fixture(), eager);
