@@ -11,8 +11,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - `litchi-convert` features `odt`, `rtf`, `ods` and `odp` recognize OpenDocument and RTF
-  sources and targets within their family (their converters are not implemented yet, so such
-  pairs fail with `Unsupported::NotImplemented`); `Unsupported::TargetVariant` refuses flat
+  sources and targets within their family. The `ods` feature converts XLS, XLSX and XLSB to ODS.
+  Pairs awaiting an adapter return `Unsupported::NotImplemented`. `Unsupported::TargetVariant` refuses flat
   and template OpenDocument targets, and `LeafError::{Odf, Rtf}` carry those crates' errors.
 - DOC exposes table list labels through `Paragraph::list_label` and nested
   cell content through `Cell::paragraphs_including_nested`. Markdown renders
@@ -280,6 +280,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- `litchi_convert::Error::UnknownSource` now says “the source is not a recognized document of a format this build converts”.
 - DOCX, XLSX and PPTX readers spend less time and retain less buffer capacity
   when applying markup compatibility to large XML parts.
 - **Breaking for callers handling missing DOC list labels.** Markdown repairs list bindings, preserves numbered nested cells, and displays reserved levels 9–11 as body text. Detached DOC `Paragraph::to_markdown` and `Table::to_markdown` return `unsupported_element` when numbering requires document context. Check `litchi_doc::Paragraph::needs_list_label_context()` or export the document.
