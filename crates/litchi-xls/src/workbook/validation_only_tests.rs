@@ -434,7 +434,7 @@ impl XorShift {
 fn is_cell(kind: u16) -> bool {
     matches!(
         kind,
-        NUMBER | RK | LABEL_SST | BLANK | BOOL_ERR | FORMULA | 0x0204
+        NUMBER | RK | LABEL_SST | BLANK | BOOL_ERR | FORMULA | 0x0204 | 0x00d6
     )
 }
 

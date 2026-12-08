@@ -2919,7 +2919,7 @@ impl CellRecord {
         match record_type {
             0x0201 => Self::parse_blank(data),           // Blank
             0x0203 => Self::parse_number(data),          // Number
-            0x0204 => Self::parse_label(data, encoding), // Label
+            0x0204 | 0x00d6 => Self::parse_label(data, encoding), // Label
             0x0205 => Self::parse_bool_err(data),        // BoolErr
             0x027E => Self::parse_rk(data),              // RK
             0x00FD => Self::parse_label_sst(data),       // LabelSst
@@ -2954,7 +2954,7 @@ impl CellRecord {
         match record_type {
             0x0201 => Self::measure_fixed(data, 6),        // Blank
             0x0203 => Self::measure_fixed(data, 14),       // Number
-            0x0204 => Self::measure_label(data, encoding), // Label
+            0x0204 | 0x00d6 => Self::measure_label(data, encoding), // Label
             0x0205 => Self::measure_fixed(data, 8),        // BoolErr
             0x027E => Self::measure_fixed(data, 10),       // RK
             0x00FD => Self::measure_fixed(data, 10),       // LabelSst
@@ -3121,7 +3121,7 @@ impl CellRecord {
         record_type: u16,
         data: &[u8],
     ) -> Option<(u16, u16, u16)> {
-        if record_type != 0x0204 || data.len() < 8 {
+        if !matches!(record_type, 0x0204 | 0x00d6) || data.len() < 8 {
             return None;
         }
         let unit = utils::string_record_unpaired_surrogate(&data[6..])?;

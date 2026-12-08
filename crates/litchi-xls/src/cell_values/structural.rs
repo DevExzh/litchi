@@ -2962,6 +2962,7 @@ fn apply_rebuild_operation(
             reference,
             before,
             after,
+            records,
             ..
         } => {
             apply_cell_change(
@@ -2969,6 +2970,7 @@ fn apply_rebuild_operation(
                 *reference,
                 before.as_ref(),
                 after.as_ref(),
+                records.as_deref(),
                 source,
                 resources,
                 shared_strings,
@@ -3790,6 +3792,7 @@ fn apply_cell_change(
     reference: Reference,
     before: Option<&(Storage, Value, StyleIndex)>,
     after: Option<&(Storage, Value, StyleIndex)>,
+    records: Option<&[u8]>,
     source: &super::Snapshot,
     resources: &[super::ResourceChange],
     shared_strings: &[String],
@@ -3827,11 +3830,15 @@ fn apply_cell_change(
                     stored_extents: None,
                 });
             }
-            let record = encode_cell(reference, after, source, resources, shared_strings)?;
-            rows.get_mut(&reference.row())
-                .ok_or_else(|| Error::InvalidData("inserted ROW disappeared".into()))?
-                .cell_records
-                .push(record);
+            let row = rows.get_mut(&reference.row())
+                .ok_or(Error::Internal("inserted ROW disappeared"))?;
+            let position = cell_insertion_position(&row.cell_records, reference)?;
+            if let Some(bytes) = records {
+                row.cell_records.splice(position..position, split_group(bytes)?);
+            } else {
+                let record = encode_cell(reference, after, source, resources, shared_strings)?;
+                row.cell_records.insert(position, record);
+            }
         },
         (Some(expected), None, Some(index)) => {
             verify_record_state(
@@ -3850,7 +3857,10 @@ fn apply_cell_change(
                 .get_mut(&reference.row())
                 .ok_or_else(|| Error::InvalidData("styled ROW disappeared".into()))?;
             verify_record_state(&row.cell_records[index], reference, expected, source)?;
-            if expected.0 == Storage::Formula
+            if let Some(bytes) = records {
+                let end = cell_group_end(&row.cell_records, index)?;
+                row.cell_records.splice(index..end, split_group(bytes)?);
+            } else if expected.0 == Storage::Formula
                 && after.0 == Storage::Formula
                 && !super::values_equal(&expected.1, &after.1)
             {
@@ -3867,7 +3877,8 @@ fn apply_cell_change(
                         .map_err(|_error| Error::Allocation("retaining scalar replacement"))?;
                     row.cell_records.insert(insertion, replacement);
                 } else {
-                    row.cell_records[index] = replacement;
+                    let end = cell_group_end(&row.cell_records, index)?;
+                    row.cell_records.splice(index..end, [replacement]);
                 }
             } else {
                 patch_record_style(&mut row.cell_records[index], reference, after.2)?;
@@ -3892,6 +3903,37 @@ fn apply_cell_change(
         },
     }
     Ok(())
+}
+
+fn split_group(bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
+    Records::new(bytes, litchi_biff::Limits::default())?.map(|record| {
+        let record = record?;
+        Ok(bytes[record.offset()..record.offset() + 4 + record.payload().len()].to_vec())
+    }).collect()
+}
+
+fn cell_group_end(records: &[Vec<u8>], index: usize) -> Result<usize> {
+    let kind = record_kind(&records[index])?;
+    let mut end = index + 1;
+    if kind == FORMULA && records.get(end).is_some_and(|record| record_kind(record).is_ok_and(|kind| kind == STRING)) {
+        end += 1;
+    }
+    if matches!(kind, LABEL | RSTRING) || end > index + 1 {
+        while let Some(next) = records.get(end) {
+            if record_kind(next)? != CONTINUE { break; }
+            end += 1;
+        }
+    }
+    Ok(end)
+}
+
+fn cell_insertion_position(records: &[Vec<u8>], reference: Reference) -> Result<usize> {
+    for (index, record) in records.iter().enumerate() {
+        if is_cell_record(record_kind(record)?) && cell_column(record)? > reference.column() {
+            return Ok(index);
+        }
+    }
+    Ok(records.len())
 }
 
 fn apply_formula_cell_resource(
@@ -3945,10 +3987,9 @@ fn apply_formula_cell_resource(
             style.get(),
             tokens,
         )?;
-        rows.get_mut(&reference.row())
-            .ok_or_else(|| Error::InvalidData("authored Formula ROW disappeared".into()))?
-            .cell_records
-            .push(record);
+        let row = rows.get_mut(&reference.row()).ok_or(Error::Internal("authored Formula ROW disappeared"))?;
+        let position = cell_insertion_position(&row.cell_records, reference)?;
+        row.cell_records.insert(position, record);
         return Ok(());
     }
     let index = found.ok_or_else(|| {
@@ -4000,7 +4041,8 @@ fn remove_cell_record(
         MUL_RK => remove_packed_rk(records, index, reference),
         MUL_BLANK => remove_packed_blank(records, index, reference),
         _ => {
-            records.remove(index);
+            let end = cell_group_end(records, index)?;
+            records.drain(index..end);
             Ok(())
         },
     }
@@ -5011,7 +5053,7 @@ fn verify_record_state(
     }
     // Snapshot parsing already validated the semantic value. Reconfirm text
     // resources because the structural path can change Workbook offsets.
-    if let Value::Text(text) = &expected.1
+    if expected.0 == Storage::LabelSst && let Value::Text(text) = &expected.1
         && !source
             .inner
             .shared_strings
@@ -5032,6 +5074,7 @@ fn record_storage_matches(kind: u16, expected: Storage) -> bool {
         // neighboring member is removed. Likewise, a packed blank record can
         // reduce to a standalone BLANK. Both forms retain the same cell
         // state and are valid intermediate owners for a multi-cell edit.
+        Storage::InlineText => matches!(kind, LABEL | RSTRING),
         Storage::MulRk => matches!(kind, RK | MUL_RK),
         Storage::Blank => matches!(kind, BLANK | MUL_BLANK),
         _ => kind == super::storage_record_kind(expected),
@@ -6687,6 +6730,7 @@ mod tests {
         let mut worksheet = raw_record(SELECTION, &payload);
         let original = worksheet.clone();
         let scalar = StructuralChange::Cell {
+            records: None,
             sheet: 0,
             reference: Reference { row: 3, column: 2 },
             before: None,
@@ -6705,6 +6749,7 @@ mod tests {
         let payload = vec![3, 3, 0, 2, 0, 0, 0, 1, 0, 3, 0, 4, 0, 2, 5];
         let mut worksheet = raw_record(SELECTION, &payload);
         let scalar = StructuralChange::Cell {
+            records: None,
             sheet: 0,
             reference: Reference { row: 3, column: 2 },
             before: None,

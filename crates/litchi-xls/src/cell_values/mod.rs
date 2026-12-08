@@ -25,6 +25,7 @@
 
 mod format;
 mod layout;
+mod record_group;
 mod structural;
 mod tabs;
 
@@ -73,6 +74,8 @@ const BLANK: u16 = 0x0201;
 const NUMBER: u16 = 0x0203;
 const BOOL_ERR: u16 = 0x0205;
 const RK: u16 = 0x027e;
+const LABEL: u16 = 0x0204;
+const RSTRING: u16 = 0x00d6;
 const LABEL_SST: u16 = 0x00fd;
 const MAX_FORMULA_TOKEN_BYTES: usize = 8_202;
 const BIFF8: u16 = 0x0600;
@@ -297,9 +300,11 @@ pub enum Storage {
     BoolErr,
     /// Formatting-only `Blank` record or member of a `MulBlank` record.
     Blank,
+    /// Inline text in a BIFF8 `Label` or `RString` record.
+    InlineText,
     /// Shared-string reference `LabelSst` record.
     LabelSst,
-    /// Inert formula with an editable non-string cached result.
+    /// Formula record with a numeric, Boolean, error, empty or string cache.
     Formula,
 }
 
@@ -1478,6 +1483,7 @@ struct Change {
 #[derive(Debug, Clone)]
 enum StructuralChange {
     Cell {
+        records: Option<Vec<u8>>,
         sheet: usize,
         reference: Reference,
         before: Option<(Storage, Value, StyleIndex)>,
@@ -2147,6 +2153,7 @@ impl Edit {
                 continue;
             }
             if self.structural_index.overlaps(&StructuralChange::Cell {
+                records: None,
                 sheet: right.sheet,
                 reference: right.reference,
                 before: None,
@@ -2712,10 +2719,8 @@ impl Edit {
     /// row-block closure. A standalone `RK` and `LabelSst` can be converted
     /// into each other because both have the same ten-byte payload; the SST
     /// reference count is updated atomically. Missing simple text is interned
-    /// into a bounded SST tail resource when an absent or canonical adjacent
-    /// `ExtSST` can be updated without changing its bucket size. Formula
-    /// records accept cached-result edits only and are never converted into
-    /// ordinary scalar cells.
+    /// into a bounded SST tail resource. A value replaces an independent
+    /// formula together with its cached string records.
     ///
     /// # Errors
     ///
@@ -2766,6 +2771,7 @@ impl Edit {
             })?;
         let source_cell = entries[entry_index].cell.clone();
         if source_cell.storage == Storage::Formula
+            && matches!(&value, Value::FormulaCache(_))
             && (matches!(
                 &source_cell.value,
                 Value::FormulaCache(FormulaCache::String(_))
@@ -2786,6 +2792,7 @@ impl Edit {
                 ));
             }
             return self.stage_structural(StructuralChange::Cell {
+                records: None,
                 sheet: sheet_index,
                 reference,
                 before: Some((
@@ -2813,16 +2820,13 @@ impl Edit {
                 self.stage(sheet_index, entry_index, target, value)
             },
             Err(error)
-                if source_cell.storage != Storage::Formula
-                    && !matches!(&value, Value::FormulaCache(_)) =>
+                if !matches!(&value, Value::FormulaCache(_)) =>
             {
                 // Fixed-width replacement is the common fast path above.  A
                 // scalar whose BIFF record family cannot be converted in
                 // place is still representable through the native structural
                 // cell rewrite; retain the existing XF/style while replacing
-                // the record and row-block closure atomically.  Formula
-                // records stay on the dependency-checked cache path and are
-                // never silently converted into ordinary scalar cells.
+                // the record and row-block closure atomically.
                 let target = storage_for_new_value(&value, text_present).map_err(|_| error)?;
                 if let Some(text) = missing_text {
                     self.stage_resource(ResourceChange::SharedString { text, insert: true })?;
@@ -2831,6 +2835,7 @@ impl Edit {
                     return self.restore_removed_cell(sheet_index, reference, target, value);
                 }
                 self.stage_structural(StructuralChange::Cell {
+                    records: None,
                     sheet: sheet_index,
                     reference,
                     before: Some((
@@ -3025,8 +3030,8 @@ impl Edit {
     /// authored with the cell's existing XF. The authored record carries an
     /// empty cached result and `fAlwaysCalc`, so a spreadsheet application
     /// recalculates it; this crate does not evaluate the expression.
-    /// Existing Formula records are refused because shared, array and table
-    /// owners and string caches need a dependency-aware rewrite.
+    /// Independent formulas can be replaced, including their string caches.
+    /// Shared, array and data-table formulas retain their owner records.
     ///
     /// ```
     /// use litchi_core::Position;
@@ -3069,13 +3074,6 @@ impl Edit {
                 expression,
             );
         };
-        if cell.storage == Storage::Formula {
-            return Err(Error::refused(
-                RefusalKind::UnsupportedOperation,
-                "edit cells",
-                "existing Formula records require a dependency-aware formula rewrite",
-            ));
-        }
         if expression.is_empty() {
             return Err(Error::InvalidData(
                 "authored Formula expression must be nonempty".into(),
@@ -3090,8 +3088,20 @@ impl Edit {
                 "authored Formula token bytes are empty or exceed the BIFF8 record limit",
             ));
         }
+        if cell.storage == Storage::Formula {
+            let mut records = Vec::new();
+            crate::writer::biff::write_formula(&mut records, u32::from(reference.row()), u16::from(reference.column()), cell.style.get(), &tokens)?;
+            return self.stage_structural(StructuralChange::Cell {
+                sheet,
+                reference,
+                before: Some((cell.storage, cell.value, cell.style)),
+                after: Some((Storage::Formula, Value::FormulaCache(FormulaCache::Empty), cell.style)),
+                records: Some(records),
+            });
+        }
         let mut staged = self.clone();
         staged.stage_structural(StructuralChange::Cell {
+            records: None,
             sheet,
             reference,
             before: Some((cell.storage, cell.value.clone(), cell.style)),
@@ -3257,6 +3267,7 @@ impl Edit {
         }
         let storage = storage_for_new_value(&value, |text| self.has_shared_string(text))?;
         self.stage_structural(StructuralChange::Cell {
+            records: None,
             sheet,
             reference,
             before: None,
@@ -3300,6 +3311,7 @@ impl Edit {
             ));
         }
         self.stage_structural(StructuralChange::Cell {
+            records: None,
             sheet,
             reference,
             before: Some((cell.storage, cell.value.clone(), cell.style)),
@@ -3331,6 +3343,7 @@ impl Edit {
             })?;
         let cell = &self.source.inner.sheets[sheet].entries[entry].cell;
         self.stage_structural(StructuralChange::Cell {
+            records: None,
             sheet,
             reference,
             before: Some((cell.storage, cell.value.clone(), cell.style)),
@@ -4535,6 +4548,14 @@ impl Edit {
 
     fn stage_structural(&mut self, change: StructuralChange) -> Result<()> {
         self.require_no_tab_change()?;
+        if let StructuralChange::Cell { sheet, reference, before, after, records } = &change {
+            if record_group::needs_original(before.as_ref(), after.as_ref(), records.is_some()) {
+                record_group::source(&self.source, *sheet, *reference)?;
+            }
+            if let Some(records) = records {
+                record_group::validate(records, *reference, after.as_ref())?;
+            }
+        }
         if matches!(
             change,
             StructuralChange::Rows { .. } | StructuralChange::Columns { .. }
@@ -4641,6 +4662,7 @@ impl Edit {
             .cell
             .reference;
         if self.structural_index.overlaps(&StructuralChange::Cell {
+            records: None,
             sheet: sheet_index,
             reference,
             before: None,
@@ -6411,7 +6433,7 @@ fn append_structural_semantic(
         "sheet_name".to_string(),
         serde_json::Value::String(sheet_data.name.clone()),
     );
-    let (op, value, inverse_op, inverse_value, inverse_name) = match change {
+    let (op, mut value, inverse_op, mut inverse_value, inverse_name) = match change {
         StructuralChange::Cell {
             reference,
             before,
@@ -6523,6 +6545,18 @@ fn append_structural_semantic(
             )
         },
     };
+    let mut target_group = None;
+    if let StructuralChange::Cell { sheet, reference, before, after, records } = change {
+        if record_group::needs_original(before.as_ref(), after.as_ref(), records.is_some()) {
+            let original = record_group::source(snapshot, *sheet, *reference)?;
+            inverse_value["records"] = bytes_hex(original).into();
+            preconditions.insert("record_group".into(), DiagnosticFingerprint::of(original).as_hex().into());
+        }
+        if let Some(records) = records {
+            value["records"] = bytes_hex(records).into();
+            target_group = Some(records.as_slice());
+        }
+    }
     let forward = PatchOperation::new(limits, op, target.clone(), preconditions, value)
         .map_err(patch_error)?;
     let mut inverse_preconditions = BTreeMap::new();
@@ -6532,7 +6566,13 @@ fn append_structural_semantic(
     );
     if let StructuralChange::Cell { after, .. } = change {
         inverse_preconditions.insert("state".to_string(), optional_cell_state(after.as_ref()));
-        if let StructuralChange::Cell {
+        if let Some(records) = target_group {
+            inverse_preconditions.insert("record_group".into(), DiagnosticFingerprint::of(records).as_hex().into());
+            if matches!(after, Some((Storage::Formula, ..))) {
+                let first = Records::new(records, litchi_biff::Limits::default())?.next().ok_or(Error::Eof("Formula"))??;
+                inverse_preconditions.insert("formula_dependency".into(), DiagnosticFingerprint::of(&first.payload()[14..]).as_hex().into());
+            }
+        } else if let StructuralChange::Cell {
             reference,
             after: Some((Storage::Formula, _, _)),
             ..
@@ -7817,6 +7857,18 @@ fn apply_structural_cell_semantic(
             });
         }
     }
+    if let Some(expected) = operation.preconditions.get("record_group") {
+        let actual = record_group::source(source, sheet_index, reference)?;
+        if expected.as_str() != Some(&DiagnosticFingerprint::of(actual).as_hex()) {
+            return Err(Error::PatchConflict { operation: "edit cells", reason: "cell record group changed" });
+        }
+    }
+    if let Some(records) = operation.value.get("records") {
+        let bytes = parse_hex(records.as_str().ok_or_else(|| Error::InvalidData("cell records must be hexadecimal".into()))?)?;
+        return transaction.stage_structural(StructuralChange::Cell {
+            sheet: sheet_index, reference, before: current, after, records: Some(bytes),
+        });
+    }
     match (current, after) {
         (None, Some((storage, value, style))) => {
             if storage == Storage::MulRk {
@@ -7831,6 +7883,7 @@ fn apply_structural_cell_semantic(
                     ));
                 }
                 return transaction.stage_structural(StructuralChange::Cell {
+                    records: None,
                     sheet: sheet_index,
                     reference,
                     before: None,
@@ -7883,6 +7936,7 @@ fn apply_structural_cell_semantic(
                 ));
             }
             transaction.stage_structural(StructuralChange::Cell {
+                records: None,
                 sheet: sheet_index,
                 reference,
                 before: Some(before),
@@ -7913,6 +7967,7 @@ fn apply_structural_cell_semantic(
                 ));
             }
             transaction.stage_structural(StructuralChange::Cell {
+                records: None,
                 sheet: sheet_index,
                 reference,
                 before: Some(before),
@@ -8555,7 +8610,7 @@ fn fixed_numeric_splice(source: &Snapshot, change: &Change) -> Result<SameLength
     let width = match change.storage {
         Storage::Number => 8,
         Storage::Rk | Storage::MulRk => 4,
-        Storage::BoolErr | Storage::Blank | Storage::LabelSst | Storage::Formula => {
+        Storage::BoolErr | Storage::Blank | Storage::InlineText | Storage::LabelSst | Storage::Formula => {
             return Err(Error::refused(
                 RefusalKind::UnsupportedOperation,
                 "edit cells",
@@ -8605,7 +8660,7 @@ fn fixed_numeric_splice(source: &Snapshot, change: &Change) -> Result<SameLength
             })?;
             crate::utils::rk_to_f64(u32::from_le_bytes(raw))
         },
-        Storage::BoolErr | Storage::Blank | Storage::LabelSst | Storage::Formula => {
+        Storage::BoolErr | Storage::Blank | Storage::InlineText | Storage::LabelSst | Storage::Formula => {
             return Err(Error::refused(
                 RefusalKind::UnsupportedOperation,
                 "edit cells",
@@ -8641,7 +8696,7 @@ fn fixed_numeric_splice(source: &Snapshot, change: &Change) -> Result<SameLength
             })?
             .to_le_bytes()
             .to_vec(),
-        Storage::BoolErr | Storage::Blank | Storage::LabelSst | Storage::Formula => {
+        Storage::BoolErr | Storage::Blank | Storage::InlineText | Storage::LabelSst | Storage::Formula => {
             return Err(Error::refused(
                 RefusalKind::UnsupportedOperation,
                 "edit cells",
@@ -9086,6 +9141,17 @@ fn parse_worksheet(data: &[u8], base_offset: usize) -> Result<Vec<Entry>> {
                     kind_offset,
                     None,
                 )?;
+            },
+            LABEL | RSTRING => {
+                let payload = record.payload();
+                let reference = parse_reference(payload, kind)?;
+                let style = parse_style(payload, 4)?;
+                push_entry(&mut entries, Cell {
+                    reference,
+                    style,
+                    storage: Storage::InlineText,
+                    value: Value::Text(crate::utils::parse_string_record_lossy(&payload[6..])?),
+                }, None, kind_offset, None)?;
             },
             LABEL_SST => {
                 require_payload(record.payload(), 10)?;
@@ -9887,17 +9953,20 @@ fn structural_changes_equal(left: &StructuralChange, right: &StructuralChange) -
             StructuralChange::Cell {
                 sheet: left_sheet,
                 reference: left_reference,
+                records: left_records,
                 before: left_before,
                 after: left_after,
             },
             StructuralChange::Cell {
                 sheet: right_sheet,
                 reference: right_reference,
+                records: right_records,
                 before: right_before,
                 after: right_after,
             },
         ) => {
-            left_sheet == right_sheet
+            left_records == right_records
+                && left_sheet == right_sheet
                 && left_reference == right_reference
                 && optional_cell_states_equal(left_before.as_ref(), right_before.as_ref())
                 && optional_cell_states_equal(left_after.as_ref(), right_after.as_ref())
@@ -10126,6 +10195,7 @@ fn storage_record_kind(storage: Storage) -> u16 {
         Storage::MulRk => MUL_RK,
         Storage::BoolErr => BOOL_ERR,
         Storage::Blank => BLANK,
+        Storage::InlineText => LABEL,
         Storage::LabelSst => LABEL_SST,
         Storage::Formula => FORMULA,
     }
@@ -10330,6 +10400,7 @@ fn storage_name(storage: Storage) -> &'static str {
         Storage::MulRk => "mul_rk",
         Storage::BoolErr => "bool_err",
         Storage::Blank => "blank",
+        Storage::InlineText => "inline_text",
         Storage::LabelSst => "label_sst",
         Storage::Formula => "formula",
     }
@@ -10342,6 +10413,7 @@ fn parse_storage(value: &serde_json::Value) -> Result<Storage> {
         Some("mul_rk") => Ok(Storage::MulRk),
         Some("bool_err") => Ok(Storage::BoolErr),
         Some("blank") => Ok(Storage::Blank),
+        Some("inline_text") => Ok(Storage::InlineText),
         Some("label_sst") => Ok(Storage::LabelSst),
         Some("formula") => Ok(Storage::Formula),
         _ => Err(Error::InvalidData("invalid cell patch storage".into())),

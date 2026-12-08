@@ -1,0 +1,61 @@
+//! Original inline strings and independent formulas retained by reversible cell edits.
+
+use super::{Entry, Error, FORMULA, LABEL, RSTRING, Reference, Result, STRING, Snapshot, Storage, StyleIndex, Value, CONTINUE};
+use litchi_biff::Records;
+use litchi_core::edit::RefusalKind;
+
+type State = (Storage, Value, StyleIndex);
+
+pub(super) fn needs_original(before: Option<&State>, after: Option<&State>, replacing_records: bool) -> bool {
+    before.is_some_and(|state| matches!(state.0, Storage::InlineText | Storage::Formula)
+        && (replacing_records || after.is_none_or(|next| next.0 != state.0)))
+}
+
+pub(super) fn source(snapshot: &Snapshot, sheet: usize, reference: Reference) -> Result<&[u8]> {
+    let sheet = &snapshot.inner.sheets[sheet];
+    let entry: &Entry = sheet.unique_entry_index(reference)?.map(|index| &sheet.entries[index])
+        .ok_or(Error::PatchConflict { operation: "edit cells", reason: "cell record group is absent" })?;
+    let bytes = &snapshot.inner.workbook_stream[entry.kind_offset..];
+    let end = group_len(bytes, reference, entry.cell.storage, entry.cell.style)?;
+    Ok(&bytes[..end])
+}
+
+pub(super) fn validate(bytes: &[u8], reference: Reference, state: Option<&State>) -> Result<()> {
+    let (storage, _, style) = state.ok_or_else(|| Error::InvalidData("cell records require a target state".into()))?;
+    if group_len(bytes, reference, *storage, *style)? != bytes.len() {
+        return Err(Error::InvalidData("unexpected record follows the cell record group".into()));
+    }
+    Ok(())
+}
+
+fn group_len(bytes: &[u8], reference: Reference, storage: Storage, style: StyleIndex) -> Result<usize> {
+    let mut records = Records::new(bytes, litchi_biff::Limits::default())?;
+    let first = records.next().ok_or(Error::Eof("cell record group"))??;
+    let kind = first.kind().get();
+    let payload = first.payload();
+    if !matches!((kind, storage), (FORMULA, Storage::Formula) | (LABEL | RSTRING, Storage::InlineText))
+        || super::parse_reference(payload, kind)? != reference || super::parse_style(payload, 4)? != style {
+        return Err(Error::InvalidData("cell record group has a different kind, coordinate or XF".into()));
+    }
+    let mut end = 4 + payload.len();
+    let mut string = false;
+    if kind == FORMULA {
+        let (tokens, _) = crate::formula_metadata::formula_payload_parts(payload)?;
+        if matches!(tokens.first(), Some(1 | 2)) { return Err(grouped()); }
+    }
+    for next in records {
+        let next = next?;
+        match next.kind().get() {
+            0x0221 | 0x0236 | 0x04bc | 0x0091 if kind == FORMULA => return Err(grouped()),
+            STRING if kind == FORMULA && !string => string = true,
+            CONTINUE if kind != FORMULA || string => {},
+            _ => break,
+        }
+        end = next.offset() + 4 + next.payload().len();
+    }
+    Ok(end)
+}
+
+fn grouped() -> Error {
+    Error::refused(RefusalKind::UnsupportedOperation, "edit cells", "shared, array and data-table formula members must retain their formula owner")
+}

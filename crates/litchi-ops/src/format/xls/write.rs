@@ -305,23 +305,6 @@ fn set_cells_with_limits(
         let native = edit.commit().map_err(native_edit_error)?;
         return finish_commit(file, native, 1, limits);
     }
-    if targets
-        .iter()
-        .any(|target| target.present && target.formula)
-    {
-        let property = match &plan.assignment {
-            CellAssignment::Clear => "clear",
-            CellAssignment::Formula(_) => "formula",
-            CellAssignment::Value(_) | CellAssignment::Format(_) | CellAssignment::Noop => "value",
-        };
-        return Err(Error::new(
-            Code::UnsupportedCapability,
-            "formula cells require formula-cache or formula-token editing",
-        )
-        .with_format(FileFormat::Xls)
-        .with_property_wire(property));
-    }
-
     file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
     let mut edit = file
         .editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
