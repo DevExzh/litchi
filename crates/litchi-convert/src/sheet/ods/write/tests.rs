@@ -689,6 +689,72 @@ fn column_defaults_reduce_attribute_usage_and_report_the_caller_limit() {
 }
 
 #[test]
+fn formatted_columns_cover_short_and_empty_rows_to_the_grid_edge() {
+    let mut book = Workbook::default();
+    book.styles.cell_xfs.extend([
+        Xf {
+            number_format: 9,
+            ..Default::default()
+        },
+        Xf::default(),
+    ]);
+    for (name, xf, last) in [
+        ("Empty", 1, None),
+        ("Short rows", 1, Some(9)),
+        ("Last row", 1, Some(MAX_ROW)),
+        ("Plain", 2, None),
+    ] {
+        let mut sheet = Sheet::new(name);
+        sheet.columns.push(ColumnInfo {
+            first: 1,
+            last: 2,
+            width: None,
+            hidden: false,
+            outline: 0,
+            collapsed: false,
+            xf: Some(xf),
+        });
+        if let Some(row) = last {
+            sheet.cells.push(cell(row, 0, 0, Value::Number(7.)));
+        }
+        book.sheets.push(sheet);
+    }
+    let options = Options::new().on_loss(OnLoss::Fail);
+    let bytes = write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
+    let doc = litchi_ods::Package::from_bytes(&bytes)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    for (sheet, last) in doc.sheets()[..3].iter().zip([None, Some(9), Some(MAX_ROW)]) {
+        assert_eq!(
+            sheet.rows.iter().map(|r| r.repeat()).sum::<usize>(),
+            litchi_sheet::ROWS as usize
+        );
+        assert!(sheet.rows.len() <= 3);
+        for row in [0, 8, 9, MAX_ROW] {
+            let cell = sheet.cell(row as usize, 2).unwrap();
+            assert_eq!(cell.value, litchi_ods::CellValue::Empty);
+            assert!(cell.style_name.is_none());
+        }
+        let final_row = sheet.row(MAX_ROW as usize).unwrap();
+        assert_eq!(
+            final_row.logical_cell_count(),
+            litchi_sheet::COLUMNS as usize
+        );
+        assert!(final_row.default_cell_style_name.is_none());
+        if last != Some(MAX_ROW) {
+            assert_eq!(final_row.cells.len(), 1);
+            assert_eq!(
+                final_row.repeat(),
+                (litchi_sheet::ROWS - last.map_or(0, |i| i + 1)) as usize
+            );
+        }
+    }
+    assert_eq!(doc.sheets()[3].rows.len(), 1);
+    assert_eq!(doc.sheets()[3].rows[0].repeat(), 1);
+}
+
+#[test]
 fn mixed_row_and_column_defaults_keep_explicit_styles_on_stored_cells() {
     let mut sheet = Sheet::new("Formats");
     sheet.columns.push(ColumnInfo {
@@ -752,6 +818,11 @@ fn mixed_row_and_column_defaults_keep_explicit_styles_on_stored_cells() {
         );
     }
     let row_style = Some(styles.cell(1).0);
+    assert_eq!(
+        sheet.cell(36, 1).unwrap().style_name.as_deref(),
+        Some(styles.cell(0).0)
+    );
+    assert!(sheet.cell(35, 2).unwrap().style_name.is_none());
     assert_eq!(sheet.cell(37, 3).unwrap().style_name.as_deref(), row_style);
     for (row, used) in [(37, 5), (40, 0)] {
         let run = sheet.cell(row, MAX_COLUMN as usize).unwrap();

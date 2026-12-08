@@ -8,7 +8,7 @@ use std::io::Write;
 use super::{
     cells::{CellRun, Cells, span_attrs},
     names,
-    styles::width_twips,
+    styles::{Styles, width_twips},
 };
 use crate::shared::odf::xml::escaped;
 use crate::sheet::model::*;
@@ -73,11 +73,24 @@ pub(super) fn rows<'a>(
     // preceding row. Use column inheritance only on sheets without row defaults.
     let styled_rows = sheet.rows.values().filter(|info| info.xf.is_some()).count();
     let column_defaults = if styled_rows == 0 { columns } else { &[] };
-    let row_style_width = row_style_width(sheet, styled_rows);
+    let plain = model.styles.cell(0).0;
+    let column_end = columns
+        .iter()
+        .rfind(|span| {
+            let name = model.styles.cell(span.xf).0;
+            !name.is_empty() && name != plain
+        })
+        .map_or(0, |span| span.end);
     let mut reported_partial_row = false;
     let mut starts = sheet.merges.clone();
     starts.sort_unstable();
-    let mut bounds = BTreeSet::from([0, 1]);
+    // Calc applies column defaults only where a row contains cell elements.
+    // An unstyled empty row and cell can repeat to both grid boundaries.
+    let mut bounds = BTreeSet::from([if column_end == 0 {
+        1
+    } else {
+        litchi_sheet::ROWS
+    }]);
     for r in &starts {
         bounds.extend([
             r.first_row,
@@ -86,7 +99,18 @@ pub(super) fn rows<'a>(
         ]);
     }
     let mut previous = None;
+    let mut preceding_rows = BTreeSet::new();
     for (&row, &info) in &sheet.rows {
+        if column_end != 0
+            && info.xf.is_some()
+            && let Some(before) = row.checked_sub(1)
+            && sheet.rows.get(&before).is_none_or(|info| info.xf.is_none())
+        {
+            // A repeated blank band must not acquire the next row's format.
+            // Isolate its last row and give its blanks their own column styles.
+            bounds.insert(before);
+            preceding_rows.insert(before);
+        }
         if previous != Some((row, info)) {
             bounds.insert(row);
         }
@@ -100,6 +124,7 @@ pub(super) fn rows<'a>(
     if let Some((next, _)) = previous {
         bounds.insert(next);
     }
+    let row_style_width = row_style_width(sheet, styled_rows + preceding_rows.len());
     let mut starts = starts.into_iter().peekable();
     let mut active = BTreeMap::<u32, Range>::new();
     let mut ends = BTreeSet::new();
@@ -192,6 +217,16 @@ pub(super) fn rows<'a>(
             row: info.xf.map_or("", |xf| model.styles.cell(xf).0),
             columns: column_defaults,
             width: row_style_width,
+            explicit_columns: if preceding_rows.contains(&row) {
+                columns
+            } else {
+                &[]
+            },
+            column_end: if next == litchi_sheet::ROWS && column_end != 0 {
+                litchi_sheet::COLUMNS
+            } else {
+                column_end
+            },
         };
         default_style(out, defaults.row);
         out.push('>');
@@ -305,6 +340,42 @@ struct CellDefaults<'a> {
     row: &'a str,
     columns: &'a [ColumnSpan],
     width: u32,
+    explicit_columns: &'a [ColumnSpan],
+    column_end: u32,
+}
+
+impl CellDefaults<'_> {
+    fn column_styles_from(&self, col: u32) -> &[ColumnSpan] {
+        let start = self
+            .explicit_columns
+            .partition_point(|span| span.end <= col);
+        &self.explicit_columns[start..]
+    }
+
+    /// Write a gap in column-style runs on the row immediately before a row
+    /// default. An unstyled remainder uses no logical-cell budget on reopen.
+    fn gap(
+        &self,
+        out: &mut String,
+        styles: &Styles,
+        covered: bool,
+        mut col: u32,
+        end: u32,
+    ) -> bool {
+        let explicit_end = if covered { end } else { end.min(self.width) };
+        if col < explicit_end && !self.explicit_columns.is_empty() {
+            for span in self.column_styles_from(col) {
+                let next = span.end.min(explicit_end);
+                empty(out, covered, next - col, styles.cell(span.xf).0);
+                col = next;
+                if col == explicit_end {
+                    break;
+                }
+            }
+        }
+        empty(out, covered, end - col, self.row);
+        col < end && !self.explicit_columns.is_empty()
+    }
 }
 
 fn cell_style(out: &mut String, name: &str) {
@@ -339,6 +410,7 @@ fn row_cells(
     let mut columns = defaults.columns.iter().peekable();
     let mut merges = active.values().peekable();
     let mut col = 0;
+    let mut partial = false;
     loop {
         while merges.next_if(|r| r.last_column < col).is_some() {}
         let range = merges.peek().copied();
@@ -347,7 +419,7 @@ fn row_cells(
         let Some(next) = next_cell.into_iter().chain(next_merge).min() else {
             break;
         };
-        empty(out, false, next - col, defaults.row);
+        partial |= defaults.gap(out, model.styles, false, col, next);
         col = next;
         let inside = range.filter(|r| r.first_column <= col);
         let anchor = inside.filter(|r| r.first_row == row && r.first_column == col);
@@ -390,23 +462,29 @@ fn row_cells(
             col += run;
         } else if let Some(r) = anchor {
             out.push_str("<table:table-cell");
-            cell_style(out, defaults.row);
+            let style = if let Some(span) = defaults.column_styles_from(col).first() {
+                model.styles.cell(span.xf).0
+            } else {
+                defaults.row
+            };
+            cell_style(out, style);
             span_attrs(out, *r, false);
             out.push_str("/>");
             col += 1;
         } else if let Some(r) = inside {
             let end = next_cell.unwrap_or(u32::MAX).min(r.last_column + 1);
-            empty(out, true, end - col, defaults.row);
+            partial |= defaults.gap(out, model.styles, true, col, end);
             col = end;
         }
     }
-    if !defaults.row.is_empty() && col < defaults.width {
-        // Calc applies a row's fill, border and font through its last written cell.
-        empty(out, false, defaults.width - col, defaults.row);
-    } else if col == 0 {
-        empty(out, false, 1, defaults.row);
-    }
-    Ok(!defaults.row.is_empty() && col.max(defaults.width) < litchi_sheet::COLUMNS)
+    let end = if defaults.row.is_empty() {
+        defaults.column_end
+    } else {
+        partial |= col.max(defaults.width) < litchi_sheet::COLUMNS;
+        defaults.width
+    };
+    partial |= defaults.gap(out, model.styles, false, col, end.max(col).max(1));
+    Ok(partial)
 }
 
 /// The worksheet facade admits only blank covered cells. If a source keeps
