@@ -118,9 +118,9 @@ fn read(
             .map_err(|error| Error::read(source, error))?;
             #[cfg(feature = "ods")]
             if target == FileFormat::Ods {
-                super::ods::source::xlsb(&package, recorder)?;
+                super::ods::source::opc(package.opc_package(), source, recorder)?;
             }
-            xlsb::read::read(&package, recorder).map(Model::from)
+            xlsb::read::read(&package, target, recorder).map(Model::from)
         },
         _ => Err(Error::not_implemented(source, target)),
     }

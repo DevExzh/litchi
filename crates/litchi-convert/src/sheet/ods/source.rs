@@ -27,28 +27,6 @@ pub(in crate::sheet) fn xls(package: &litchi_xls::Package, rec: &mut Recorder<'_
     Ok(())
 }
 
-pub(in crate::sheet) fn xlsb(package: &litchi_xlsb::Package, rec: &mut Recorder<'_>) -> Result<()> {
-    opc(package.opc_package(), FileFormat::Xlsb, rec)?;
-    let book = package
-        .workbook()
-        .map_err(|e| Error::read(FileFormat::Xlsb, e))?;
-    for tab in book.sheets() {
-        if tab.worksheet_position().is_some() {
-            let location = Location::Sheet {
-                sheet: tab.position().get(),
-            };
-            match book.sparklines_by_name(tab.name()) {
-                Ok(s) if s.has_block() => {
-                    rec.dropped(Category::Sparklines, location, Reason::NotYetSupported)?
-                },
-                Err(_) => rec.degraded(Category::Sparklines, location, Reason::UnreadableSource)?,
-                _ => {},
-            }
-        }
-    }
-    Ok(())
-}
-
 pub(in crate::sheet) fn opc(
     pkg: &litchi_opc::OpcPackage,
     source: FileFormat,
@@ -75,30 +53,42 @@ pub(in crate::sheet) fn opc(
             };
             categories.insert(category);
         }
-        if source == FileFormat::Xlsx && part.content_type().ends_with("worksheet+xml") {
-            let bytes = pkg
-                .get_part(part.partname())
-                .map_err(|e| Error::read(source, litchi_xlsx::Error::from(e)))?
-                .blob();
-            if let Ok(xml) = std::str::from_utf8(bytes)
-                && xml.contains("sparklineGroup")
-            {
-                match litchi_xlsx::sheet::sparklines::parse_groups(xml) {
-                    Ok(groups) if !groups.is_empty() => {
-                        categories.insert(Category::Sparklines);
-                    },
-                    Err(_) => rec.degraded(
-                        Category::Sparklines,
-                        Location::Document,
-                        Reason::UnreadableSource,
-                    )?,
-                    _ => {},
-                }
-            }
-        }
+    }
+    if source == FileFormat::Xlsx && has_xlsx_sparklines(pkg, rec)? {
+        categories.insert(Category::Sparklines);
     }
     for category in categories {
         rec.dropped(category, Location::Document, Reason::NotYetSupported)?;
     }
     Ok(())
+}
+
+/// Inspect the worksheets linked to the workbook. The cell reader has
+/// already decoded these parts. Detached worksheet members stay compressed.
+fn has_xlsx_sparklines(pkg: &litchi_opc::OpcPackage, rec: &mut Recorder<'_>) -> Result<bool> {
+    use litchi_opc::constants::relationship_type::{STRICT_WORKSHEET, WORKSHEET};
+    let read = |e| Error::read(FileFormat::Xlsx, litchi_xlsx::Error::from(e));
+    let main = pkg.main_document_part().map_err(read)?;
+    for rel in main
+        .rels()
+        .iter()
+        .filter(|rel| !rel.is_external() && matches!(rel.reltype(), WORKSHEET | STRICT_WORKSHEET))
+    {
+        let uri = rel.target_partname().map_err(read)?;
+        let bytes = pkg.get_part(&uri).map_err(read)?.blob();
+        if let Ok(xml) = std::str::from_utf8(bytes)
+            && xml.contains("sparklineGroups")
+        {
+            match litchi_xlsx::sheet::sparklines::parse_groups(xml) {
+                Ok(groups) if !groups.is_empty() => return Ok(true),
+                Err(_) => rec.degraded(
+                    Category::Sparklines,
+                    Location::Document,
+                    Reason::UnreadableSource,
+                )?,
+                _ => {},
+            }
+        }
+    }
+    Ok(false)
 }

@@ -82,7 +82,11 @@ fn page_setup(setup: XlsbPageSetup) -> crate::sheet::model::PageSetup {
 }
 
 /// Reads `package` into a workbook.
-pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Workbook> {
+pub(crate) fn read(
+    package: &Package,
+    target: FileFormat,
+    recorder: &mut Recorder<'_>,
+) -> Result<Workbook> {
     let source = package
         .workbook()
         .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
@@ -188,6 +192,22 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
             .worksheet_position()
             .and_then(|_| source.grid(index).ok().flatten());
         let Some(grid) = grid else {
+            if target == FileFormat::Ods
+                && let Some(position) = tab.worksheet_position()
+            {
+                // If another worksheet feature prevented loading the grid,
+                // the separate sparkline projection can still report a loss.
+                let loc = Location::Sheet { sheet: index };
+                match source.sparklines(position.get()) {
+                    Ok(groups) if groups.has_block() => {
+                        recorder.dropped(Category::Sparklines, loc, Reason::NotYetSupported)?
+                    },
+                    Err(_) => {
+                        recorder.degraded(Category::Sparklines, loc, Reason::UnreadableSource)?
+                    },
+                    _ => {},
+                }
+            }
             if sheet.kind != SheetKind::Worksheet {
                 recorder.dropped(
                     Category::SheetKinds,
@@ -199,6 +219,13 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
             continue;
         };
         let worksheet = grid.worksheet();
+        if target == FileFormat::Ods && worksheet.sparkline_groups().is_some() {
+            recorder.dropped(
+                Category::Sparklines,
+                Location::Sheet { sheet: index },
+                Reason::NotYetSupported,
+            )?;
+        }
         let page_features = source
             .sheet_features(index, FeatureSet::PAGE_SETUP)
             .map_err(|error| Error::read(FileFormat::Xlsb, error))?;
