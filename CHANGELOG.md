@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- PPT and PPTX presentation nodes expose list styles, paragraph indentation, shape fills and outlines, table cell spans, picture crops, slide transitions and direct backgrounds.
 - `litchi-convert` features `odt`, `rtf`, `ods` and `odp` recognize OpenDocument and RTF
   sources and targets within their family (their converters are not implemented yet, so such
   pairs fail with `Unsupported::NotImplemented`); `Unsupported::TargetVariant` refuses flat
@@ -526,6 +527,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- PPTX shape text edits preserve paragraph formatting and distinguish paragraphs from soft breaks. PPT shape text edits support empty placeholders and line labels, adjust text annotations, and report removal of the PowerPoint 95 copy when promoting a dual-format file.
 - DOC to DOCX keeps compressed WMF, EMF and PICT pictures, decoding each
   BLIP once within `Limits::max_output_bytes`, the text of comments and
   custom-mark notes, line breaks in text boxes, and headers inherited from
