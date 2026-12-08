@@ -10,6 +10,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- BIFF8 XLS cell edits replace packed cells, inline strings and independent formulas while retaining shared-string formatting and phonetic data.
+- XLS supports defined-name and sheet-visibility writes, chart, series, axis, table, pivot and merged-range queries, and worksheet freeze and protection properties.
+
 - `litchi-convert` features `odt`, `rtf`, `ods` and `odp` recognize OpenDocument and RTF
   sources and targets within their family (their converters are not implemented yet, so such
   pairs fail with `Unsupported::NotImplemented`); `Unsupported::TargetVariant` refuses flat
