@@ -143,7 +143,7 @@ impl PapBinTable {
                     start_cp: r.start_cp,
                     end_cp: r.end_cp,
                     height: r.paragraph_height,
-                    format: std::sync::Arc::new(ParagraphFormat {
+                    format: Arc::new(ParagraphFormat {
                         properties: Arc::new(r.properties),
                         direct_grpprl: r.direct_grpprl,
                         initial_style_index: r.initial_style_index,
@@ -368,8 +368,7 @@ impl PapBinTable {
             (Some(u16::from(grpprl_and_istd[0])), &[][..])
         };
 
-        // Both arms below opened by parsing `direct_sprms`, so the entry is
-        // parsed once here and every later consumer reads that one parse.
+        // Validate the full direct group before following any indirection.
         let parsed = Grpprl::parse(direct_sprms)?;
         let expanded = if let Some(data) = data_stream {
             visited.clear();

@@ -67,8 +67,8 @@ impl ParagraphProperties {
 
     /// [`Self::from_sprm_context`] over an already parsed `grpprl`.
     ///
-    /// `sprms` must be `Grpprl::parse(grpprl)` for the very same bytes; the whole
-    /// body below, including the exact-consumption check, reads only that parse.
+    /// `sprms` is the validated group for `grpprl`. The table parser also
+    /// needs the raw bytes for conditional formatting.
     fn from_sprm_parsed(
         grpprl: &[u8],
         sprms: Grpprl<'_>,
@@ -131,9 +131,8 @@ impl ParagraphProperties {
     /// A direct `sprmPIstd` or permutation still resolves from the document
     /// baseline, exactly as [`Self::cascade_styles`] does.
     ///
-    /// `pre_parsed`, when present, must be `Grpprl::parse(direct_sprms)` for the
-    /// very same bytes. It lets a caller that has already parsed the run hand
-    /// that parse over instead of repeating it; `None` parses here as before.
+    /// `pre_parsed`, when present, has already validated the framing of
+    /// `direct_sprms`.
     pub(crate) fn cascade_styles_from_resolved_baseline(
         resolved_initial: &Self,
         direct_sprms: &[u8],
@@ -211,9 +210,7 @@ impl ParagraphProperties {
             }
         }
 
-        // The table and table-revision state is derived from the very same
-        // `grpprl` this function just walked, so it reuses that parse rather
-        // than parsing the run a third time.
+        // Resolve table and revision state against the same direct group.
         let table_state = Self::from_sprm_parsed(direct_sprms, sprms, Some(stylesheet), tolerance)?;
         current.table_properties = table_state.table_properties;
         current.has_table_formatting_revision = table_state.has_table_formatting_revision;

@@ -172,8 +172,7 @@ impl Sprm {
 ///
 /// Based on Apache POI's `SprmBuffer.findSprms()` and `SprmIterator`.
 ///
-/// **Important:** Apache POI always uses 2-byte SPRM opcodes for all Word versions,
-/// including Word 6/7. This is the standard format used by Microsoft Word.
+/// Reads the two-byte opcodes used in Word 97 and later property groups.
 ///
 /// # Arguments
 ///

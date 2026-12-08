@@ -70,7 +70,7 @@ pub(crate) struct SharedParagraph {
     pub(crate) marked: bool,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(crate) struct SharedRun {
     pub(crate) text: String,
     pub(crate) properties: Arc<CharacterProperties>,
@@ -845,8 +845,8 @@ impl<'a> ParagraphExtractor<'a> {
         Ok(runs)
     }
 
-    /// Adjacent character runs share a Markdown span only when every property,
-    /// including revision and object metadata, agrees.
+    /// Merge neighboring runs only when all properties agree, including
+    /// revision and object metadata.
     fn push_run(runs: &mut Vec<SharedRun>, run: SharedRun) {
         if let Some(previous) = runs.last_mut()
             && previous.properties == run.properties
@@ -869,7 +869,11 @@ impl CharacterFormat {
         // With no direct style switch the bytes of the two style layers
         // completely determine the result. Cache one ordinary paragraph
         // style per direct format. Table conditions use their own cascade.
-        let cacheable = table.is_empty() && self.direct_only;
+        // Keep long inherited groups transient when many distinct CHPX runs
+        // select different paragraph styles in succession.
+        const MAX_CACHED_STYLE_BYTES: usize = 128;
+        let cacheable =
+            table.is_empty() && self.direct_only && paragraph.len() <= MAX_CACHED_STYLE_BYTES;
         if cacheable {
             if paragraph.is_empty() {
                 return Ok(Arc::clone(&self.properties));

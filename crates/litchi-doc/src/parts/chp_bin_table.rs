@@ -318,7 +318,7 @@ mod tests {
         let table =
             ChpBinTable::parse(&[0, 0, 0, 0, 20, 0, 0, 0, 1, 0, 0, 0], &word, &pieces).unwrap();
         let runs = table.stored_runs_in_range(0, 10);
-        assert!(std::sync::Arc::ptr_eq(&runs[0].format, &runs[1].format));
+        assert!(Arc::ptr_eq(&runs[0].format, &runs[1].format));
         assert!(table.owned_runs.get().is_none());
         let mut owned = table.runs()[0].clone();
         owned.properties.is_bold = Some(false);
