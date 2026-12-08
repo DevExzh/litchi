@@ -530,6 +530,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- BIFF8 XLS batches and the CLI can add defined names with sheet-qualified formulas. Hiding an active or first-visible tab moves the workbook view to a visible tab.
+- XLS readers report a shared-string table that declares fewer references than entries. Cell edits retain existing string entries and their formatting.
 - DOC to DOCX keeps compressed WMF, EMF and PICT pictures, decoding each
   BLIP once within `Limits::max_output_bytes`, the text of comments and
   custom-mark notes, line breaks in text boxes, and headers inherited from
