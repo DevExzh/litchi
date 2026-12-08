@@ -903,6 +903,9 @@ pub enum Defect {
     /// enclosed any surviving character (MS-PPT 2.9.56–2.9.59). The location
     /// identifies the shape, and the context is the range atom type.
     RemovedEmptyTextInteraction,
+    /// A click or hover action and its range were removed because both endpoints
+    /// lay strictly inside the replaced text (MS-PPT 2.9.56–2.9.59).
+    RemovedReplacedTextInteraction,
     /// A changed dual-format file published the PowerPoint 97 presentation
     /// as a standalone file and discarded its PowerPoint 95 representation.
     RemovedPowerPoint95Copy,
@@ -949,6 +952,9 @@ impl Defect {
         match self {
             Self::RemovedEmptyTextInteraction => {
                 "removed a text interaction whose range became empty"
+            },
+            Self::RemovedReplacedTextInteraction => {
+                "removed a text interaction whose linked text was replaced"
             },
             Self::EditedTextRange => "adjusted text annotation coverage to the edited text",
             Self::RemovedPowerPoint95Copy => {

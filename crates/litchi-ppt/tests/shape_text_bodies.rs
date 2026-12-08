@@ -210,7 +210,7 @@ fn a_shorter_linked_shape_keeps_the_surviving_utf16_range_and_records_its_repair
     let mut builder = Builder::new();
     let slide = builder.add_slide().unwrap();
     builder
-        .add_textbox(slide, 10, 10, 200, 100, "a long link label")
+        .add_textbox(slide, 10, 10, 200, 100, "ax long link label")
         .unwrap();
     let link = builder.add_hyperlink(Hyperlink::url("https://example.org"));
     builder
@@ -218,7 +218,7 @@ fn a_shorter_linked_shape_keeps_the_surviving_utf16_range_and_records_its_repair
         .unwrap();
     let source = Package::from_bytes(&encode(builder)).unwrap();
     let mut edit = source.edit().unwrap();
-    edit.set_shape_text(target(0), "x😀y").unwrap();
+    edit.set_shape_text(target(0), "ax😀y").unwrap();
     let edited = edit.commit().unwrap().into_package();
     let p = edited.presentation().unwrap();
     let repair = p
@@ -237,7 +237,54 @@ fn a_shorter_linked_shape_keeps_the_surviving_utf16_range_and_records_its_repair
     );
     let reopened = Package::from_bytes(&edited.to_bytes().unwrap()).unwrap();
     let runs = runs(&reopened, 0);
-    assert_eq!((runs.links()[0].start, runs.links()[0].end), (1, 4));
+    assert_eq!((runs.links()[0].start, runs.links()[0].end), (1, 5));
+}
+
+#[test]
+fn a_link_strictly_inside_replaced_text_is_removed_even_at_equal_length() {
+    use litchi_ppt::{TextRange, leniency::Defect, writer::Hyperlink};
+    let original = "Visit example.com today";
+    let mut builder = Builder::new();
+    let slide = builder.add_slide().unwrap();
+    builder
+        .add_textbox(slide, 10, 10, 200, 100, original)
+        .unwrap();
+    let id = builder.add_hyperlink(Hyperlink::url("https://example.com"));
+    builder
+        .set_last_shape_text_hyperlink(slide, TextRange::new(6, 17).unwrap(), id)
+        .unwrap();
+    let source = Package::from_bytes(&encode(builder)).unwrap();
+    for replacement in ["Call 555 1234 tomorrow", "Call 555 12345 tomorrow"] {
+        let mut edit = source.edit().unwrap();
+        edit.set_shape_text(target(0), replacement).unwrap();
+        let edited = edit.commit().unwrap().into_package();
+        let presentation = edited.presentation().unwrap();
+        assert!(
+            presentation
+                .tolerance_report()
+                .defects()
+                .iter()
+                .any(|d| d.defect == Defect::RemovedReplacedTextInteraction
+                    && d.context
+                        == u32::from(litchi_ppt::RecordType::TextInteractiveInfoAtom as u16)
+                    && d.location.shape_id
+                        == Some(presentation.slides().unwrap()[0].shapes().unwrap()[0].id()))
+        );
+        let reopened = Package::from_bytes(&edited.to_bytes().unwrap()).unwrap();
+        let body = runs(&reopened, 0);
+        assert_eq!(body.text(), replacement);
+        assert!(body.links().is_empty());
+        assert_eq!(
+            reopened
+                .presentation()
+                .unwrap()
+                .hyperlinks()
+                .unwrap()
+                .hyperlinks
+                .len(),
+            1
+        );
+    }
 }
 
 #[test]

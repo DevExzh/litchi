@@ -13,7 +13,8 @@
 //! the replacement takes the formatting of the run where the replaced span
 //! starts. Bookmarks and interactions keep their UTF-16 offsets within the
 //! replacement up to its end. A complete click or hover pair is removed when
-//! its whole range disappears. Collapsed bookmarks, ambiguous interactions
+//! its range collapses or both endpoints lie strictly inside the replaced
+//! span. Collapsed bookmarks, ambiguous interactions
 //! and replacements that erase a metacharacter raise typed refusals.
 
 use super::{Error, Refusal, Result, TextKind, drawing_payload, record_type};
@@ -142,14 +143,21 @@ impl TextChange {
         self.clipped_range(begin, end).filter(|(a, b, _)| a < b)
     }
 
-    fn collapses(&self, begin: usize, end: usize) -> bool {
-        end <= self.old_len.saturating_add(1)
-            && self
-                .clipped_range(begin, end)
-                .is_some_and(|(a, b, _)| a == b)
+    fn removed_interaction(&self, begin: usize, end: usize) -> Option<crate::Defect> {
+        if begin >= end || end > self.old_len.saturating_add(1) {
+            return None;
+        }
+        if self
+            .clipped_range(begin, end)
+            .is_some_and(|(a, b, _)| a == b)
+        {
+            return Some(crate::Defect::RemovedEmptyTextInteraction);
+        }
+        (self.start < begin && end < self.old_end)
+            .then_some(crate::Defect::RemovedReplacedTextInteraction)
     }
 
-    /// A validated text action has no subject when its entire range is deleted.
+    /// An action may be removed only together with its validated range.
     pub(super) fn deletes_interaction(&self, info: &[u8], anchor: &[u8]) -> Result<bool> {
         if !paired_interaction(info, anchor)? {
             return Ok(false);
@@ -165,7 +173,7 @@ impl TextChange {
                 .try_into()
                 .map_err(|_| PackageError::Corrupted("invalid interaction end".into()))?,
         ) as usize;
-        if !self.collapses(begin, end) {
+        if self.removed_interaction(begin, end).is_none() {
             return Ok(false);
         }
         // A malformed action is never discarded as an empty hyperlink.
@@ -708,11 +716,17 @@ impl PositionedRange {
                 record,
                 paired,
             } => {
-                if paired && change.collapses(begin, end) {
-                    return Ok(Some((
-                        crate::leniency::Defect::RemovedEmptyTextInteraction,
-                        RecordType::TextInteractiveInfoAtom as u16,
-                    )));
+                if record == "TextInteractiveInfoAtom"
+                    && let Some(defect) = change.removed_interaction(begin, end)
+                {
+                    return if paired {
+                        Ok(Some((defect, RecordType::TextInteractiveInfoAtom as u16)))
+                    } else {
+                        Err(Error::Refused(Refusal::TextRangeDependency { record }))
+                    };
+                }
+                if change.old_len == change.new_len() {
+                    return Ok(None);
                 }
                 let (_, _, clamped) = change
                     .range(begin, end)

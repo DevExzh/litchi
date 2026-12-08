@@ -4153,8 +4153,8 @@ fn check_replacement(
     let mut report = crate::leniency::ToleranceReport::default();
     let mut moved_field = false;
     for pin in pins {
-        // A same-length replacement moves no range; only fields are checked.
-        if (resized || matches!(pin, body::PositionedRange::Field { .. }))
+        // Fields and links can lose their subject even if the length is unchanged.
+        if (resized || !matches!(pin, body::PositionedRange::CoverageRepair { .. }))
             && let Some((defect, record)) = pin.check(&change)?
         {
             if matches!(pin, body::PositionedRange::Field { .. })
@@ -4808,16 +4808,15 @@ fn rewrite_text_records<'a>(
             };
             data.extend_from_slice(&rewritten);
         } else if count > 0
+            && record_type == RecordType::InteractiveInfo as u16
+            && let Some(Ok(anchor)) = records.peek()
+            && change.deletes_interaction(child, anchor)?
+        {
+            records.next();
+        } else if count > 0
             && (old_text_units != new_text_units
                 || (change.moves_marker() && body::field_record_name(record_type).is_some()))
         {
-            if record_type == RecordType::InteractiveInfo as u16
-                && let Some(Ok(anchor)) = records.peek()
-                && change.deletes_interaction(child, anchor)?
-            {
-                records.next();
-                continue;
-            }
             data.extend_from_slice(&annotations.resize(child, &change)?);
         } else {
             data.extend_from_slice(child);
