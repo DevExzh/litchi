@@ -1646,8 +1646,24 @@ pub(crate) mod coalesce {
             target: &TargetArg<'_>,
             limits: &SemanticLimits,
         ) -> Result<Option<Plan>> {
-            self.base
-                .remove_plan_with_source(target, limits, Some(&self.edit))
+            let mut plan = self
+                .base
+                .remove_plan_with_source(target, limits, Some(&self.edit))?;
+            if let Some(plan) = &mut plan
+                && self.allow_repeated
+                && !plan.original.is_present()
+                && self
+                    .items
+                    .iter()
+                    .rev()
+                    .find(|item| item.plan.key() == plan.key())
+                    .is_some_and(|item| matches!(item.plan.action, Action::Set(_)))
+            {
+                plan.target.present = true;
+                plan.action = Action::Remove;
+                plan.changed = true;
+            }
+            Ok(plan)
         }
 
         pub(crate) fn first_index(&self) -> Option<usize> {
@@ -1660,7 +1676,8 @@ pub(crate) mod coalesce {
             // absent. Original absence stays a barrier so insertion is never
             // mistaken for restoring a missing coordinate.
             (self.seen.contains(&plan.key())
-                && !(self.allow_repeated && plan.original.is_present()))
+                && !(self.allow_repeated
+                    && (plan.original.is_present() || matches!(plan.action, Action::Remove))))
                 || self
                     .staged_bytes
                     .checked_add(plan.charge())
@@ -1669,7 +1686,8 @@ pub(crate) mod coalesce {
 
         pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
             if (self.seen.contains(&plan.key())
-                && !(self.allow_repeated && plan.original.is_present()))
+                && !(self.allow_repeated
+                    && (plan.original.is_present() || matches!(plan.action, Action::Remove))))
                 || self
                     .staged_bytes
                     .checked_add(plan.charge())

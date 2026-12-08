@@ -2321,6 +2321,21 @@ fn structural_scalar_replacement_splits_packed_numeric_cells() {
     assert!(matches!(remaining.value(), Value::Number(_)));
     let restored = commit.patch().inverse().apply(commit.package()).unwrap();
     assert_eq!(restored.bytes(), source.bytes());
+    let semantic = commit
+        .patch()
+        .semantic()
+        .inverse()
+        .apply(commit.package())
+        .unwrap();
+    let original = source.worksheet("Sheet1".into()).unwrap().unwrap();
+    let result = semantic
+        .package()
+        .worksheet("Sheet1".into())
+        .unwrap()
+        .unwrap();
+    for cell in [reference, neighbor] {
+        assert_eq!(result.cell(cell).unwrap(), original.cell(cell).unwrap());
+    }
 }
 
 #[test]

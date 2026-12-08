@@ -161,3 +161,9 @@
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
 - Upstream path: `by_type/xls.zip`, member `510/510875.xls`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`xls/719570.xls` is a BIFF8 workbook with inline labels stored in column order without row headers.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/xls.zip`, member `719/719570.xls`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.

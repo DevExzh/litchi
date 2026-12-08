@@ -558,6 +558,19 @@ fn new_text_across_an_ext_sst_bucket_size_boundary_preserves_existing_frames() {
     let index = ext_sst(target.workbook_stream(), 1_024);
     assert_eq!(index.strings_per_bucket(), 9);
     assert_eq!(index.buckets().len(), 114);
+    let frames = sst_records(target.workbook_stream());
+    let original = sst_records(source.workbook_stream());
+    assert_eq!(frames[0].payload()[8..], original[0].payload()[8..]);
+    for (before, after) in original.iter().zip(&frames).skip(1) {
+        assert_eq!(before.payload(), after.payload());
+    }
+    for (i,bucket) in index.buckets().iter().enumerate() {
+        let at=bucket.stream_position() as usize;
+        let record_start=at-usize::from(bucket.record_offset());
+        assert!(frames.iter().any(|frame|frame.offset()==record_start));
+        let bytes=&target.workbook_stream()[at..];
+        assert_eq!(crate::utils::parse_string_record_lossy(bytes).unwrap(),expected[i*9]);
+    }
     assert_eq!(
         target
             .worksheet(Selector::Name("Sheet1"))

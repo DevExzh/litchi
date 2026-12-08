@@ -354,19 +354,14 @@ impl<'f> Node<'f> {
                 )
             },
             Item::Sheet(sheet) => {
-                let worksheet = sheet
-                    .handle
-                    .is_grid()
-                    .then(|| sheet.handle.eager_worksheet())
-                    .transpose()?;
+                let view = sheet.handle.is_grid().then(|| self.file.owner().sheet_features(sheet.position,litchi_xls::sheet_features::FeatureSet::VIEW)).transpose()?;
                 (
                     SHEET_PROPS,
                     Props::Sheet {
                         name: sheet.handle.name().to_owned(),
                         visibility: sheet.handle.visibility(),
-                        frozen: worksheet.and_then(|worksheet| worksheet.frozen_panes()),
-                        protected: worksheet
-                            .is_some_and(|worksheet| worksheet.protection().is_protected()),
+                        frozen: view.as_ref().and_then(|view| view.frozen_panes),
+                        protected: view.is_some_and(|view| view.protected),
                     },
                 )
             },

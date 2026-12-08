@@ -28,6 +28,7 @@ fn a_scalar_set_preserves_every_other_stored_cell_and_its_format() {
         "libreoffice-core/sc/qa/unit/data/xls/cellformat.xls",
         "poi/test-data/spreadsheet/unicodeNameRecord.xls",
         "govdocs1/xls/510875.xls",
+        "govdocs1/xls/719570.xls",
         "biff8/inline-rich.xls",
         "biff8/surrogate-sst.xls",
         "libreoffice-core/sc/qa/unit/data/xls/external-ref.xls",
@@ -49,6 +50,18 @@ fn a_scalar_set_preserves_every_other_stored_cell_and_its_format() {
                 };
                 let left = src.xls_worksheet(i).unwrap();
                 let right = dst.xls_worksheet(i).unwrap();
+                if tab == 0
+                    && (left.row_block_index().is_ok_and(|idx| idx.is_some())
+                        || name == "govdocs1/xls/510875.xls")
+                {
+                    assert!(
+                        right
+                            .row_block_index()
+                            .expect("valid INDEX/DBCELL references")
+                            .is_some(),
+                        "{name}"
+                    );
+                }
                 assert_eq!(
                     left.stored_cells().count(),
                     right.stored_cells().count(),
@@ -177,4 +190,96 @@ fn names_and_tab_state_round_trip_through_the_facade() {
             .unwrap()
             .contains("2+3")
     );
+}
+
+#[test]
+fn frozen_protected_grid_exposes_its_table_and_pivot_summaries() {
+    use litchi_xls::writer::{Column, FrozenPanes, Row};
+    use litchi_xls::{
+        ListColumnId, ListObject, ListObjectColumn, ListObjectId, ListObjectRange,
+        ListObjectStyleOptions,
+    };
+    let mut w = litchi_xls::Builder::new();
+    let tab = w.add_worksheet("Data").unwrap();
+    w.add_list_object(
+        tab,
+        ListObject::try_new(
+            ListObjectId::try_new(1).unwrap(),
+            "Sales",
+            ListObjectRange::try_new(0, 4, 0, 0).unwrap(),
+            vec![ListObjectColumn::try_new(ListColumnId::try_new(1).unwrap(), "Units").unwrap()],
+            ListObjectStyleOptions::try_new("TableStyleMedium2").unwrap(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    w.freeze_panes(
+        tab,
+        FrozenPanes::new(Row::new(2).unwrap(), Column::new(1).unwrap()),
+    )
+    .unwrap();
+    w.protect_sheet(tab, None, true, true).unwrap();
+    let file = open_bytes(w.build().unwrap().to_bytes().unwrap()).unwrap();
+    assert_eq!(property(&file, "/Data", "freeze").as_deref(), Some("B3"));
+    assert_eq!(property(&file, "/Data", "protect").as_deref(), Some("true"));
+    assert_eq!(
+        property(&file, "/Data/table[1]", "ref").as_deref(),
+        Some("A1:A5")
+    );
+    assert_eq!(
+        property(&file, "/table[@name=Sales]", "columns").as_deref(),
+        Some("Units")
+    );
+    let file = crate::open(fixture(
+        "libreoffice-core/sc/qa/unit/data/xls/pivottable_empty_item.xls",
+    ))
+    .unwrap();
+    let p = file.query("pivottable").unwrap().next().unwrap().unwrap();
+    assert!(
+        property(&file, p.path().to_string().as_str(), "ref")
+            .unwrap()
+            .contains(':')
+    );
+}
+
+#[test]
+fn array_owners_and_members_refuse_replacement_before_publication() {
+    let mut w = litchi_xls::Builder::new();
+    let tab = w.add_worksheet("Data").unwrap();
+    w.write_array_formula(
+        tab,
+        litchi_xls::formula_metadata::Range::try_new(0, 0, 1, 0).unwrap(),
+        "B1+1",
+    )
+    .unwrap();
+    let bytes = w.build().unwrap().to_bytes().unwrap();
+    let f = open_bytes(bytes.clone()).unwrap();
+    for path in ["/Data/A1", "/Data/A2"] {
+        assert!(f.set(path, props! {Key::wire("value")=> "x"}).is_err());
+        assert!(f.set(path, props! {Key::wire("formula")=> "B2"}).is_err());
+    }
+    assert_eq!(f.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn renaming_a_name_updates_its_comment_and_keeps_builtin_slots() {
+    let mut writer = litchi_xls::Builder::new();
+    writer.add_worksheet("Data").unwrap();
+    writer.define_name_with_comment("Sales","A1:B3","Regional totals").unwrap();
+    let package = writer.build().unwrap();
+    let mut features = package.edit_sheet_features().unwrap();
+    features.set_auto_filter(0,Some(litchi_xls::sheet_features::Area::new(0,0,2,1))).unwrap();
+    let package=features.commit().unwrap().into_package();
+    let symbols=package.reader_ref().unwrap().defined_names();
+    let sales=symbols.iter().find(|n|n.name=="Sales").unwrap();
+    let builtin=symbols.iter().find(|n|matches!(n.kind,litchi_xls::DefinedNameKind::BuiltIn(_))).unwrap();
+    let mut edit=package.edit_sheet_features().unwrap();
+    assert!(edit.set_defined_name(builtin.record_index,Some("Renamed"),None).is_err());
+    edit.set_defined_name(sales.record_index,Some("総計"),None).unwrap();
+    let target=edit.commit().unwrap().into_package();
+    let symbols=target.reader_ref().unwrap().defined_names();
+    let renamed=symbols.iter().find(|n|n.name=="総計").unwrap();
+    assert_eq!(renamed.comment.as_deref(),Some("Regional totals"));
+    assert_eq!(renamed.formula_tokens,sales.formula_tokens);
+    assert_eq!(symbols.iter().find(|n|n.record_index==builtin.record_index),Some(builtin));
 }

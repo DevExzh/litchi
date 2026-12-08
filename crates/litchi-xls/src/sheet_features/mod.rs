@@ -128,8 +128,10 @@ impl FeatureSet {
     pub const AUTO_FILTER: Self = Self(1 << 5);
     /// Manual page breaks.
     pub const PAGE_BREAKS: Self = Self(1 << 6);
+    /// Window freeze geometry and worksheet protection.
+    pub const VIEW: Self = Self(1 << 7);
     /// Every kind.
-    pub const ALL: Self = Self(0x7f);
+    pub const ALL: Self = Self(0xff);
 
     /// Whether every kind of `other` is selected.
     #[must_use]

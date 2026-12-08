@@ -786,11 +786,12 @@ impl Edit {
             .map_err(Error::from)
     }
 
-    /// Write one formula cell, replacing an existing scalar cell in place.
+    /// Write a formula into an absent cell or replace a scalar or independent
+    /// formula, retaining the XF of an existing cell.
     ///
     /// # Errors
     ///
-    /// Returns a tokenizer, token-size, existing-formula, style, dependency
+    /// Returns a tokenizer, token-size, shared/array/table ownership, style, dependency
     /// or transaction-bound refusal without partially staging.
     pub fn set_formula<'a>(
         &mut self,

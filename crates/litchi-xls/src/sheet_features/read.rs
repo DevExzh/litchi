@@ -12,6 +12,10 @@ use crate::{Result, SourceLimits};
 /// The features of one worksheet a [`FeatureSet`] selected.
 #[derive(Debug, Clone, Default)]
 pub struct Features {
+    /// Frozen column and row counts of the first worksheet window.
+    pub frozen_panes: Option<(u16, u16)>,
+    /// Whether the worksheet contents are protected.
+    pub protected: bool,
     /// Legacy notes, in record order.
     pub notes: Vec<Note>,
     /// Hyperlinks, in record order.
@@ -376,6 +380,20 @@ pub(super) fn read(
     limits: &SourceLimits,
 ) -> Result<Features> {
     let mut out = Features::default();
+    if select.contains(FeatureSet::VIEW) {
+        let mut views = crate::view::ViewCollector::new();
+        let mut protection = crate::protection::SheetProtectionCollector::new();
+        for record in &layout.records {
+            let offset = u32::try_from(record.start).map_err(|_| crate::Error::InvalidData("worksheet record offset exceeds u32".into()))?;
+            let payload = record.payload(stream_bytes);
+            views.feed_record_at(record.kind,payload,offset)?;
+            protection.feed_record(record.kind,payload,offset)?;
+        }
+        let (views,_) = views.finish_reporting()?;
+        out.frozen_panes = views.first().filter(|view| view.has_frozen_panes()).and_then(|view| view.pane())
+            .map(|p| (p.horizontal_split(),p.vertical_split()));
+        out.protected = protection.finish(&mut crate::ToleranceReport::default())?.is_protected();
+    }
     let needs_context =
         select.contains(FeatureSet::FORMATS) || select.contains(FeatureSet::VALIDATIONS);
     let context = needs_context.then(|| formula_context(stream_bytes, globals));

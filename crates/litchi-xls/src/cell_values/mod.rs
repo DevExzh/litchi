@@ -1711,6 +1711,20 @@ impl StructuralChangeIndex {
             .sort_unstable_by_key(|item| (item.sheet, item.change));
     }
 
+    fn remove_cell(&mut self, change: usize) {
+        self.cells.retain(|cell| cell.change != change);
+        for index in self.cells.iter_mut().map(|cell| &mut cell.change).chain(
+            self.axes
+                .iter_mut()
+                .chain(self.renames.iter_mut())
+                .map(|sheet| &mut sheet.change),
+        ) {
+            if *index > change {
+                *index -= 1;
+            }
+        }
+    }
+
     fn cell(&self, sheet: usize, reference: Reference) -> Option<usize> {
         let index = self
             .cells
@@ -3301,6 +3315,37 @@ impl Edit {
         reference: Reference,
     ) -> Result<()> {
         let sheet = self.require_sheet(selector, "cell removal")?;
+        if let Some(index) = self.structural_index.cell(sheet, reference)
+            && matches!(
+                self.structural_changes[index],
+                StructuralChange::Cell {
+                    before: None,
+                    after: Some(_),
+                    ..
+                }
+            )
+        {
+            let removed = self.structural_changes.remove(index);
+            self.structural_index.remove_cell(index);
+            if let StructuralChange::Cell {
+                after: Some((Storage::LabelSst, Value::Text(text), _)),
+                ..
+            } = removed
+                && !self
+                    .changes
+                    .iter()
+                    .any(|change| matches!(&change.value, Value::Text(value) if *value == text))
+                && !self.structural_changes.iter().any(|change| {
+                    matches!(change, StructuralChange::Cell {
+                    after: Some((Storage::LabelSst, Value::Text(value), _)), .. } if *value == text)
+                })
+            {
+                self.resource_changes.retain(|change| !matches!(change,
+                    ResourceChange::SharedString { text: value, insert: true }
+                    | ResourceChange::RichSharedString { text: value, insert: true, .. } if *value == text));
+            }
+            return Ok(());
+        }
         let entry = self.source.inner.sheets[sheet]
             .unique_entry_index(reference)?
             .ok_or_else(|| {

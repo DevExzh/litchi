@@ -102,6 +102,20 @@ impl<'f> Nav<'f> {
         })
     }
 
+    fn workbook_table(self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
+        let mut tables = Vec::new();
+        for position in 0..tab_count(self.file)? {
+            if let Some(handle) = SheetHandle::at(self.file, position)? {
+                tables.extend(
+                    super::features::list_handle(self.file, &handle, Kind::Table)?
+                        .into_iter()
+                        .map(|table| (position, table)),
+                );
+            }
+        }
+        super::features::lookup_scoped(self.file, tables.into_iter(), select)
+    }
+
     fn in_sheet(
         self,
         sheet: &Sheet<'f>,
@@ -382,6 +396,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
             match (parent.item(), step.kind) {
                 (Item::Workbook, Kind::Sheet) => self.sheet(step.select),
                 (Item::Workbook, Kind::NamedRange) => self.named_range(step.select),
+                (Item::Workbook, Kind::Table) => self.workbook_table(step.select),
                 (Item::Feature(chart), kind @ (Kind::Series | Kind::Axis))
                     if chart.kind == Kind::Chart =>
                 {

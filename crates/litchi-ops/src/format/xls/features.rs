@@ -441,15 +441,22 @@ pub(super) fn lookup_items<'f>(
     items: Vec<Feature>,
     select: Select<'_>,
 ) -> Result<Lookup<Node<'f>, GapSpec>> {
-    let mut iter = items.into_iter();
+    lookup_scoped(file, items.into_iter().map(|item| (sheet, item)), select)
+}
+
+pub(super) fn lookup_scoped<'f>(
+    file: &'f Xls,
+    mut iter: impl DoubleEndedIterator<Item = (usize, Feature)>,
+    select: Select<'_>,
+) -> Result<Lookup<Node<'f>, GapSpec>> {
     let item = match select {
         Select::Ordinal(position) => iter.nth(position.get()),
         Select::None => iter.next(),
         Select::Last => iter.next_back(),
         Select::Name { name, case } => {
-            iter.find(|item| item.text().is_some_and(|text| case.matches(&text, name)))
+            iter.find(|(_, item)| item.text().is_some_and(|text| case.matches(&text, name)))
         },
-        Select::Identity(ids) => iter.find(|item| {
+        Select::Identity(ids) => iter.find(|(_, item)| {
             ids.iter().all(|(identity, expected)| {
                 item.table()
                     .iter()
@@ -464,7 +471,7 @@ pub(super) fn lookup_items<'f>(
         }),
         _ => return Ok(Lookup::NotApplicable),
     };
-    Ok(item.map_or(Lookup::Missing, |item| {
+    Ok(item.map_or(Lookup::Missing, |(sheet, item)| {
         Lookup::Found(Node::new_feature(file, sheet, item))
     }))
 }

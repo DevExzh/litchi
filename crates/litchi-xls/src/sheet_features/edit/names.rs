@@ -48,6 +48,13 @@ fn name_end(payload: &[u8], count: usize, start: usize) -> Result<usize> {
     Ok(end)
 }
 
+fn user_name(payload: &[u8]) -> Result<String> {
+    let count = *payload.get(3).ok_or_else(|| invalid("truncated Lbl header"))?;
+    let mut text = vec![count,0];
+    text.extend_from_slice(&payload[14..name_end(payload,usize::from(count),14)?]);
+    Ok(crate::utils::parse_string_record_lossy(&text)?)
+}
+
 fn compile(stream: &mut Vec<u8>, scope: Option<usize>, expression: &str) -> Result<Vec<u8>> {
     let expression = expression
         .trim()
@@ -204,6 +211,9 @@ impl Edit {
             payload[8..10].copy_from_slice(&(scope.map_or(0, |i| i as u16 + 1)).to_le_bytes());
         }
         let itab = stream::u16_at(&payload, 8);
+        let old_name = selected.map(|_| user_name(&payload)).transpose()?;
+        let name = name.filter(|name| Some(*name) != old_name.as_deref());
+        if selected.is_some() && name.is_none() && formula.is_none() { return Ok(()); }
         let encoded = name.map(name_bytes).transpose()?;
         if let Some(name) = name {
             for &(i, r) in &labels {
@@ -217,12 +227,7 @@ impl Edit {
                 if stream::u16_at(p, 8) != itab || p[0] & 0x20 != 0 {
                     continue;
                 }
-                let mut text = vec![p[3], 0];
-                text.extend_from_slice(&p[14..name_end(p, usize::from(p[3]), 14)?]);
-                if crate::defined_names::unicode_name_eq(
-                    &crate::utils::parse_string_record_lossy(&text)?,
-                    name,
-                ) {
+                if crate::defined_names::unicode_name_eq(&user_name(p)?, name) {
                     return Err(invalid("a defined name already exists in this scope"));
                 }
             }

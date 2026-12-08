@@ -90,13 +90,10 @@ pub(super) fn apply(
     let mut inserted_resources: Vec<_> = resources
         .iter()
         .filter(|resource| {
-            resource_insert(resource)
-                && !(rebuild_sst
-                    && matches!(
-                        resource,
-                        super::ResourceChange::SharedString { .. }
-                            | super::ResourceChange::RichSharedString { .. }
-                    ))
+            matches!(
+                resource,
+                super::ResourceChange::ExtendedFormat { insert: true, .. }
+            )
         })
         .collect();
     inserted_resources.sort_by_cached_key(|resource| super::resource_target(resource));
@@ -151,13 +148,10 @@ pub(super) fn apply(
     let mut removed_resources: Vec<_> = resources
         .iter()
         .filter(|resource| {
-            !resource_insert(resource)
-                && !(rebuild_sst
-                    && matches!(
-                        resource,
-                        super::ResourceChange::SharedString { .. }
-                            | super::ResourceChange::RichSharedString { .. }
-                    ))
+            matches!(
+                resource,
+                super::ResourceChange::ExtendedFormat { insert: false, .. }
+            )
         })
         .collect();
     removed_resources
@@ -266,12 +260,10 @@ pub(super) fn update_shared_strings(
             }
         })?;
     if let Some(ext_sst) = &ext_sst
-        && ext_sst.start != family_end
+        && ext_sst.start < family_end
     {
-        return Err(Error::refused(
-            RefusalKind::UnsupportedContent,
-            "edit cells",
-            "ExtSST is not adjacent to its SST record family",
+        return Err(Error::InvalidData(
+            "ExtSST precedes the end of its shared-string table".into(),
         ));
     }
 
@@ -425,15 +417,17 @@ pub(super) fn update_shared_strings(
     for record in &encoded.records {
         replacement.extend_from_slice(record);
     }
-    if ext_sst.is_some() {
-        replacement.extend_from_slice(
-            &encoded
-                .ext_sst_index(sst_start, unique as u32)?
-                .to_record_bytes()?,
-        );
+    if let Some(ext) = ext_sst {
+        let index = encoded
+            .ext_sst_index(sst_start, unique as u32)?
+            .to_record_bytes()?;
+        if ext.start == family_end {
+            replacement.extend_from_slice(&index);
+            return replace_range_and_adjust_bounds(workbook, sst_start, ext.end, &replacement);
+        }
+        replace_range_and_adjust_bounds(workbook, ext.start, ext.end, &index)?;
     }
-    let old_end = ext_sst.as_ref().map_or(family_end, |record| record.end);
-    replace_range_and_adjust_bounds(workbook, sst_start, old_end, &replacement)
+    replace_range_and_adjust_bounds(workbook, sst_start, family_end, &replacement)
 }
 
 #[derive(Clone)]
@@ -1099,22 +1093,15 @@ fn resource_insert(resource: &super::ResourceChange) -> bool {
 }
 
 fn apply_resource(workbook: &mut Vec<u8>, resource: &super::ResourceChange) -> Result<()> {
-    match resource {
-        super::ResourceChange::SharedString { text, insert } => {
-            apply_shared_string_resource(workbook, text, &[], *insert)
-        },
-        super::ResourceChange::RichSharedString {
-            text,
-            formatting_runs,
-            insert,
-        } => apply_shared_string_resource(workbook, text, formatting_runs, *insert),
-        super::ResourceChange::ExtendedFormat {
-            index,
-            payload,
-            insert,
-        } => apply_xf_resource(workbook, *index, payload, *insert),
-        super::ResourceChange::FormulaCell { .. } => Ok(()),
+    if let super::ResourceChange::ExtendedFormat {
+        index,
+        payload,
+        insert,
+    } = resource
+    {
+        apply_xf_resource(workbook, *index, payload, *insert)?;
     }
+    Ok(())
 }
 
 fn workbook_globals(workbook: &[u8]) -> Result<Vec<RawRecord>> {
@@ -1129,219 +1116,10 @@ fn workbook_globals(workbook: &[u8]) -> Result<Vec<RawRecord>> {
     Ok(globals)
 }
 
-fn apply_shared_string_resource(
-    workbook: &mut Vec<u8>,
-    text: &str,
-    formatting_runs: &[crate::records::SharedStringFormatRun],
-    insert: bool,
-) -> Result<()> {
-    let globals = workbook_globals(workbook)?;
-    let sst_index = unique_kind(&globals, super::SST, "SST")?;
-    let sst = &globals[sst_index];
-    if sst.end - sst.start < 12 {
-        return Err(Error::InvalidData("SST header is truncated".into()));
-    }
-    let unique = binary::read_u32_le_at(workbook, sst.start + 8)?;
-    let mut family_end = sst.end;
-    let mut last = sst;
-    for record in &globals[sst_index + 1..] {
-        if record.kind != CONTINUE {
-            break;
-        }
-        family_end = record.end;
-        last = record;
-    }
-    let ext_sst = globals
-        .iter()
-        .filter(|record| record.kind == EXT_SST)
-        .try_fold(None, |found, record| {
-            if found.is_some() {
-                Err(Error::InvalidData("duplicate ExtSST record".into()))
-            } else {
-                Ok(Some(record.clone()))
-            }
-        })?;
-    if let Some(ext_sst) = &ext_sst
-        && ext_sst.start != family_end
-    {
-        return Err(Error::refused(
-            RefusalKind::UnsupportedContent,
-            "edit cells",
-            "ExtSST is not adjacent to its SST record family",
-        ));
-    }
-    if insert {
-        let records = encode_sst_tail_records(text, formatting_runs)?;
-        let total = records
-            .iter()
-            .try_fold(0_usize, |total, record| total.checked_add(record.len()));
-        let mut bytes = Vec::new();
-        bytes
-            .try_reserve_exact(
-                total.ok_or_else(|| Error::InvalidData("SST tail length overflow".into()))?,
-            )
-            .map_err(|_error| Error::Allocation("retaining continued SST tail"))?;
-        for record in records {
-            bytes.extend_from_slice(&record);
-        }
-        let updated = unique
-            .checked_add(1)
-            .ok_or_else(|| Error::InvalidData("SST unique count overflow".into()))?;
-        let updated_ext_sst = ext_sst
-            .as_ref()
-            .map(|record| {
-                let string_position = family_end
-                    .checked_add(4)
-                    .and_then(|value| u32::try_from(value).ok())
-                    .ok_or_else(|| {
-                        Error::InvalidData("ExtSST string position exceeds u32".into())
-                    })?;
-                update_ext_sst_record(workbook, record, unique, updated, Some(string_position))
-            })
-            .transpose()?;
-        replace_range_and_adjust_bounds(workbook, family_end, family_end, &bytes)?;
-        workbook[sst.start + 8..sst.start + 12].copy_from_slice(&updated.to_le_bytes());
-        if let (Some(record), Some(updated_record)) = (&ext_sst, updated_ext_sst) {
-            let start = record
-                .start
-                .checked_add(bytes.len())
-                .ok_or_else(|| Error::InvalidData("shifted ExtSST offset overflow".into()))?;
-            let end = record
-                .end
-                .checked_add(bytes.len())
-                .ok_or_else(|| Error::InvalidData("shifted ExtSST range overflow".into()))?;
-            replace_range_and_adjust_bounds(workbook, start, end, &updated_record)?;
-        }
-        return Ok(());
-    }
-    let expected = encode_sst_tail_records(text, formatting_runs)?;
-    let authored_count = expected.len();
-    let family: Vec<_> = globals[sst_index + 1..]
-        .iter()
-        .take_while(|record| record.kind == CONTINUE)
-        .collect();
-    if authored_count == 0 || family.len() < authored_count {
-        return Err(Error::refused(
-            RefusalKind::UnsupportedOperation,
-            "edit cells",
-            "SST inverse cannot locate its complete tail resource",
-        ));
-    }
-    let tail = &family[family.len() - authored_count..];
-    for (record, expected) in tail.iter().zip(&expected) {
-        if &workbook[record.start..record.end] != expected.as_slice() {
-            return Err(Error::PatchConflict {
-                operation: "edit cells",
-                reason: "SST inverse tail resource precondition is stale",
-            });
-        }
-    }
-    let removed_index = unique
-        .checked_sub(1)
-        .ok_or_else(|| Error::InvalidData("SST unique count underflow".into()))?;
-    if label_sst_reference_exists(workbook, removed_index)? {
-        return Err(Error::refused(
-            RefusalKind::UnsupportedOperation,
-            "edit cells",
-            "SST inverse resource is still referenced by a LabelSst cell",
-        ));
-    }
-    let updated_ext_sst = ext_sst
-        .as_ref()
-        .map(|record| update_ext_sst_record(workbook, record, unique, removed_index, None))
-        .transpose()?;
-    let tail_start = tail
-        .first()
-        .ok_or_else(|| Error::InvalidData("SST inverse tail is empty".into()))?
-        .start;
-    let removed_len = last
-        .end
-        .checked_sub(tail_start)
-        .ok_or_else(|| Error::InvalidData("SST inverse tail range is reversed".into()))?;
-    workbook[sst.start + 8..sst.start + 12].copy_from_slice(&removed_index.to_le_bytes());
-    replace_range_and_adjust_bounds(workbook, tail_start, last.end, &[])?;
-    if let (Some(record), Some(updated_record)) = (&ext_sst, updated_ext_sst) {
-        let start = record
-            .start
-            .checked_sub(removed_len)
-            .ok_or_else(|| Error::InvalidData("restored ExtSST offset underflow".into()))?;
-        let end = record
-            .end
-            .checked_sub(removed_len)
-            .ok_or_else(|| Error::InvalidData("restored ExtSST range underflow".into()))?;
-        replace_range_and_adjust_bounds(workbook, start, end, &updated_record)?;
-    }
-    Ok(())
-}
-
-fn update_ext_sst_record(
-    workbook: &[u8],
-    record: &RawRecord,
-    current_unique: u32,
-    target_unique: u32,
-    appended_string_position: Option<u32>,
-) -> Result<Vec<u8>> {
-    let payload_start = record
-        .start
-        .checked_add(4)
-        .ok_or_else(|| Error::InvalidData("ExtSST payload offset overflow".into()))?;
-    let payload = workbook
-        .get(payload_start..record.end)
-        .ok_or_else(|| Error::InvalidData("ExtSST payload is truncated".into()))?;
-    let current =
-        crate::shared_string_index::SharedStringIndex::parse_payload(current_unique, payload)?;
-    let target_bucket_size = ext_sst_bucket_size(target_unique)?;
-    if target_bucket_size != current.strings_per_bucket() {
-        return Err(Error::refused(
-            RefusalKind::UnsupportedOperation,
-            "edit cells",
-            "SST authoring crosses an ExtSST bucket-size boundary",
-        ));
-    }
-    let required = ext_sst_bucket_count(target_unique, target_bucket_size)?;
-    let mut buckets = current.buckets().to_vec();
-    match required.cmp(&buckets.len()) {
-        std::cmp::Ordering::Equal => {},
-        std::cmp::Ordering::Greater if required == buckets.len().saturating_add(1) => {
-            let position = appended_string_position.ok_or_else(|| {
-                Error::InvalidData("ExtSST insertion has no appended string position".into())
-            })?;
-            buckets.push(crate::shared_string_index::SharedStringBucket::try_new(
-                position, 4,
-            )?);
-        },
-        std::cmp::Ordering::Less if buckets.len() == required.saturating_add(1) => {
-            buckets.pop();
-        },
-        _ => {
-            return Err(Error::refused(
-                RefusalKind::UnsupportedOperation,
-                "edit cells",
-                "SST authoring changes unsupported ExtSST bucket geometry",
-            ));
-        },
-    }
-    crate::shared_string_index::SharedStringIndex::try_new(target_unique, buckets)?
-        .to_record_bytes()
-}
-
 fn ext_sst_bucket_size(unique: u32) -> Result<u16> {
     let size = (unique / 128 + 1).max(8);
     u16::try_from(size)
         .map_err(|_error| Error::InvalidData("ExtSST bucket size exceeds u16".into()))
-}
-
-fn ext_sst_bucket_count(unique: u32, size: u16) -> Result<usize> {
-    if size == 0 {
-        return Err(Error::InvalidData("ExtSST bucket size is zero".into()));
-    }
-    let count = if unique == 0 {
-        0
-    } else {
-        (unique - 1) / u32::from(size) + 1
-    };
-    usize::try_from(count)
-        .map_err(|_error| Error::InvalidData("ExtSST bucket count exceeds usize".into()))
 }
 
 fn encode_sst_tail_records(
@@ -1915,16 +1693,6 @@ fn encode_phonetic_extension(phonetic: &crate::records::PhoneticString) -> Resul
         .map_err(|_error| Error::InvalidData("ExtRst payload exceeds u16".into()))?;
     data[2..4].copy_from_slice(&payload_length.to_le_bytes());
     Ok(data)
-}
-
-fn label_sst_reference_exists(workbook: &[u8], index: u32) -> Result<bool> {
-    for record in raw_records(workbook)? {
-        if record.kind == LABEL_SST && binary::read_u32_le_at(workbook, record.start + 10)? == index
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 fn apply_xf_resource(
@@ -2591,6 +2359,11 @@ fn rebuild_sheet(
     // INDEX; readers do not). The row table is then regenerated in the same
     // row blocks and written back without either record.
     let unindexed = !top.iter().any(|(_, record)| record.kind == INDEX) && last_dbcell.is_none();
+    if unindexed && first_row.is_none() && !operations.is_empty() && layout.is_empty()
+        && operations.iter().all(|op| matches!(op, StructuralChange::Cell { before: Some(_), after: Some(_), .. }))
+        && !resources.iter().any(|r| matches!(r, super::ResourceChange::FormulaCell { sheet: owner, .. } if *owner == sheet)) {
+        return replace_rowless_cells(worksheet, &top, operations, source, resources, shared_strings);
+    }
     let index = if unindexed {
         def_col
     } else {
@@ -2752,12 +2525,30 @@ fn rebuild_sheet(
         .ok_or_else(|| Error::InvalidData("INDEX-to-row range is invalid".into()))?;
     // Column layout rewrites the ColInfo run after DefColWidth, which can
     // change the length of this region; DIMENSIONS is located again below.
-    let between = super::layout::apply_columns(source_between, layout)?;
-    let between = between.as_slice();
-    let def_offset = records[def_col]
-        .start
+    let width_position = if has_default_width || unindexed {
+        records[def_col].start
+    } else {
+        top.iter()
+            .map(|(_, record)| record)
+            .find(|record| record.kind == COL_INFO && record.start < records[dimensions].start)
+            .map_or(records[dimensions].start, |record| record.start)
+    };
+    let def_offset = width_position
         .checked_sub(index_end)
         .ok_or_else(|| Error::InvalidData("DEFCOLWIDTH precedes INDEX".into()))?;
+    let with_width;
+    let layout_source = if !has_default_width && !unindexed {
+        // The older INDEX layout omitted ibXF. A new BIFF8 INDEX needs a
+        // DefColWidth owner, even when the producer used the default 8.
+        let mut bytes = source_between.to_vec();
+        bytes.splice(def_offset..def_offset, [0x55, 0, 2, 0, 8, 0]);
+        with_width = bytes;
+        &with_width[..]
+    } else {
+        source_between
+    };
+    let between = super::layout::apply_columns(layout_source, layout)?;
+    let between = between.as_slice();
     let layout_rows = rows
         .into_iter()
         .map(|(row, data)| {
@@ -2790,11 +2581,7 @@ fn rebuild_sheet(
     let (mut new_index, new_rows) = plan.into_records();
     // A producer INDEX whose `ibXF` does not locate DEFCOLWIDTH keeps its
     // value; readers locate DEFCOLWIDTH by record order.
-    if !has_default_width {
-        // Some BIFF8 producers use the older INDEX header without ibXF
-        // and omit DefColWidth. Emit the BIFF8 header with no width pointer.
-        new_index[16..20].copy_from_slice(&0_u32.to_le_bytes());
-    } else if !unindexed {
+    if has_default_width && !unindexed {
         let source_ibxf = worksheet
             .get(records[index].start + 16..records[index].start + 20)
             .ok_or_else(|| Error::InvalidData("INDEX record is truncated".into()))?;
@@ -2929,6 +2716,88 @@ fn rebuild_sheet(
 }
 
 /// Whether a regenerated row table holds a `ROW` record.
+/// A worksheet with no ROW, INDEX or DBCELL can store cells in column order.
+/// A replacement keeps each group in its source position and preserves the
+/// worksheet's dimensions, since all affected coordinates remain occupied.
+fn replace_rowless_cells(
+    worksheet: &[u8],
+    top: &[(usize, RawRecord)],
+    operations: &[&StructuralChange],
+    source: &super::Snapshot,
+    resources: &[super::ResourceChange],
+    shared_strings: &[String],
+) -> Result<Vec<u8>> {
+    let mut pending = BTreeMap::new();
+    for op in operations {
+        if let StructuralChange::Cell { reference, .. } = op {
+            pending.insert(*reference, *op);
+        }
+    }
+    let mut output = Vec::with_capacity(worksheet.len());
+    let mut copied = 0;
+    for (i, (_, record)) in top.iter().enumerate() {
+        if !is_cell_record(record.kind) {
+            continue;
+        }
+        let bytes = &worksheet[record.start..record.end];
+        let row = binary::read_u16_le_at(bytes, 4)?;
+        let first = cell_column(bytes)?;
+        let last = if matches!(record.kind, MUL_BLANK | MUL_RK) {
+            u8::try_from(binary::read_u16_le_at(bytes, bytes.len() - 2)?)
+                .map_err(|_| Error::InvalidData("packed range exceeds the BIFF8 grid".into()))?
+        } else {
+            first
+        };
+        if last < first {
+            return Err(Error::InvalidData("packed cell range is reversed".into()));
+        }
+        let in_group = Reference { row, column: first }..=Reference { row, column: last };
+        let selected: Vec<_> = pending
+            .range(in_group)
+            .map(|(&cell, &op)| (cell, op))
+            .collect();
+        if selected.is_empty() {
+            continue;
+        }
+        let mut frames = vec![bytes.to_vec()];
+        let mut end = record.end;
+        for (_, next) in &top[i + 1..] {
+            if !(next.kind == CONTINUE
+                || (next.kind == STRING && record.kind == FORMULA && frames.len() == 1))
+            {
+                break;
+            }
+            frames.push(worksheet[next.start..next.end].to_vec());
+            end = next.end;
+        }
+        let mut rows = BTreeMap::from([(
+            row,
+            RowData {
+                row_record: Vec::new(),
+                cell_records: frames,
+                stored_extents: None,
+            },
+        )]);
+        for (cell, op) in selected {
+            apply_rebuild_operation(&mut rows, op, source, resources, shared_strings)?;
+            pending.remove(&cell);
+        }
+        output.extend_from_slice(&worksheet[copied..record.start]);
+        for cell in &rows[&row].cell_records {
+            output.extend_from_slice(cell);
+        }
+        copied = end;
+    }
+    if !pending.is_empty() {
+        return Err(Error::PatchConflict {
+            operation: "edit cells",
+            reason: "rowless worksheet cell is absent",
+        });
+    }
+    output.extend_from_slice(&worksheet[copied..]);
+    Ok(output)
+}
+
 fn new_rows_hold_rows(rows: &[u8]) -> Result<bool> {
     Ok(raw_records(rows)?.iter().any(|record| record.kind == ROW))
 }
@@ -3914,6 +3783,10 @@ fn apply_cell_change(
                 .get_mut(&reference.row())
                 .ok_or_else(|| Error::InvalidData("styled ROW disappeared".into()))?;
             verify_record_state(&row.cell_records[index], reference, expected, source)?;
+            if after.0 == Storage::MulRk && expected.0 != Storage::MulRk {
+                remove_cell_record(&mut row.cell_records, index, reference)?;
+                return insert_packed_rk(rows, reference, after);
+            }
             if let Some(bytes) = records {
                 let end = cell_group_end(&row.cell_records, index)?;
                 row.cell_records.splice(index..end, split_group(bytes)?);
@@ -5811,6 +5684,26 @@ pub(super) fn replace_range_and_adjust_bounds(
         })
         .ok_or_else(|| Error::InvalidData("Workbook replacement delta overflow".into()))?;
     let old_bounds = bound_sheets(workbook)?;
+    if delta != 0 && old_bounds.iter().any(|bound| start < bound.position as usize) {
+        // A global edit preceding SST moves every indexed string by the
+        // same amount. Its offset within the containing BIFF record is stable.
+        let first_sheet = old_bounds.iter().map(|b| b.position as usize).min().unwrap_or(0);
+        if end <= first_sheet {
+            let globals = workbook_globals(&workbook[..first_sheet])?;
+            if globals.iter().any(|r| r.kind == super::SST && r.start >= end)
+                && let Some(ext) = globals.iter().find(|r| r.kind == EXT_SST) {
+                let payload = &mut workbook[ext.start+4..ext.end];
+                if payload.len() < 2 || !(payload.len()-2).is_multiple_of(8) {
+                    return Err(Error::InvalidData("ExtSST has an incomplete bucket".into()));
+                }
+                for bucket in payload[2..].chunks_exact_mut(8) {
+                    let old = binary::read_u32_le_at(bucket,0)?;
+                    let new = u32::try_from(i64::from(old)+delta).map_err(|_| Error::InvalidData("ExtSST position exceeds the workbook".into()))?;
+                    bucket[..4].copy_from_slice(&new.to_le_bytes());
+                }
+            }
+        }
+    }
     workbook.splice(start..end, replacement.iter().copied());
     if delta == 0 {
         return Ok(());
@@ -6592,46 +6485,6 @@ mod tests {
         shift_columns(&mut rows, 0, 1, false).unwrap();
         patch_row_extents(&mut rows).unwrap();
         assert_eq!(rows[&0].row_record, row);
-    }
-
-    #[test]
-    fn ext_sst_tail_resource_updates_bucket_and_inverts_exactly() {
-        let mut workbook = raw_record(0x0809, &[0; 12]);
-        let sst_start = workbook.len();
-        let mut sst_payload = Vec::new();
-        sst_payload.extend_from_slice(&8_u32.to_le_bytes());
-        sst_payload.extend_from_slice(&8_u32.to_le_bytes());
-        for _ in 0..8 {
-            sst_payload.extend_from_slice(&[0, 0, 0]);
-        }
-        workbook.extend_from_slice(&raw_record(super::super::SST, &sst_payload));
-        let bucket = crate::shared_string_index::SharedStringBucket::try_new(
-            u32::try_from(sst_start + 12).unwrap(),
-            12,
-        )
-        .unwrap();
-        let ext = crate::shared_string_index::SharedStringIndex::try_new(8, vec![bucket])
-            .unwrap()
-            .to_record_bytes()
-            .unwrap();
-        workbook.extend_from_slice(&ext);
-        workbook.extend_from_slice(&raw_record(0x000a, &[]));
-        let original = workbook.clone();
-
-        apply_shared_string_resource(&mut workbook, "ninth", &[], true).unwrap();
-        let globals = workbook_globals(&workbook).unwrap();
-        let ext = globals
-            .iter()
-            .find(|record| record.kind == EXT_SST)
-            .unwrap();
-        let index = crate::shared_string_index::SharedStringIndex::parse_payload(
-            9,
-            &workbook[ext.start + 4..ext.end],
-        )
-        .unwrap();
-        assert_eq!(index.buckets().len(), 2);
-        apply_shared_string_resource(&mut workbook, "ninth", &[], false).unwrap();
-        assert_eq!(workbook, original);
     }
 
     #[test]
