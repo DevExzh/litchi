@@ -168,6 +168,43 @@ mod rtf {
     }
 
     #[test]
+    fn nested_field_results_show_inside_their_field() {
+        let source = r#"{\rtf1\ansi Go {\field{\*\fldinst HYPERLINK "https://example.org/"}{\fldrslt see {\field{\*\fldinst REF ch2}{\fldrslt Chapter 2}} now}}.\par}"#;
+        assert_eq!(
+            markdown(source).unwrap(),
+            "Go [see Chapter 2 now](<https://example.org/>).\n\n"
+        );
+    }
+
+    #[test]
+    fn hyperlinks_nested_in_another_field_result_are_refused() {
+        let source = r#"{\rtf1\ansi Go {\field{\*\fldinst REF ch2}{\fldrslt see {\field{\*\fldinst HYPERLINK "https://example.org/"}{\fldrslt site}} now}}.\par}"#;
+        let error = markdown(source).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
+        assert!(
+            error.message().contains("inside another field"),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn field_results_the_body_cannot_hold_are_refused() {
+        let lines = r#"{\rtf1\ansi A {\field{\*\fldinst INCLUDETEXT "part.rtf"}{\fldrslt one\par two}} B\par}"#;
+        let error = markdown(lines).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
+        assert!(error.message().contains("spans lines"), "{error:?}");
+
+        let cell = r#"{\rtf1\ansi Before\par\trowd\cellx2000\intbl A {\field{\*\fldinst PAGE}{\fldrslt 3}}\cell\row\pard After\par}"#;
+        let error = markdown(cell).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
+        assert!(error.message().contains("RTF field result"), "{error:?}");
+
+        // A blank form-field placeholder in a cell carries no content.
+        let blank = r#"{\rtf1\ansi Before\par\trowd\cellx2000\intbl A {\field{\*\fldinst FORMTEXT}{\fldrslt \u8194\'20\u8194\'20}}\cell\row\pard After\par}"#;
+        assert!(markdown(blank).is_ok());
+    }
+
+    #[test]
     fn notes_and_hyperlinks_in_table_cells_are_refused() {
         let note = r#"{\rtf1\ansi Before\par\trowd\cellx2000\intbl A{\footnote X}\cell\row\pard After\par}"#;
         let error = markdown(note).unwrap_err();

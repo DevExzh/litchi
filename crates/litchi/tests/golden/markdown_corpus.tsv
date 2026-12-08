@@ -61,6 +61,10 @@
 # shows its cached result as plain text: tdf150267.rtf gains "Jeff Smith",
 # barcode_display_fields.rtf its two barcode results and
 # typed_hyperlinks_and_references.rtf its REF, PAGEREF and NOTEREF results.
+# Reviewed behaviour change: an RTF field result Markdown cannot place is refused
+# instead of dropped: tdf169298.rtf, whose DOCVARIABLE result spans two lines, and
+# rtf/field-status-dirty-private.rtf, field-status-edited.rtf and field-status-locked.rtf,
+# whose STATUS result stands outside every paragraph.
 govdocs1/doc/381233.doc	3388:ca6d8ca33c1f3f80	=	3315:d7953d0c3d9ca739	=	3779:c98fde79e44546b3	=
 govdocs1/doc/387660.doc	11026:f37d3cae9910fffa	=	11007:7c7a56b8f3604187	=	14152:d847f2ee5aa5d96f	=
 govdocs1/doc/532241.doc	827:a5f0cf67c1f6fac7	=	816:cdcfaffd9fa274f6	=	1205:e6494cdad400f7d9	=
@@ -195,7 +199,7 @@ libreoffice-core/sw/qa/extras/rtfimport/data/tdf148544.rtf	445:5bcbccb1090529a5	
 libreoffice-core/sw/qa/extras/rtfimport/data/tdf163003.rtf	59:0c9179561ed54812	=	55:b0203fcf1f2c181e	=	382:e3abe5ad9118bbf2	=
 libreoffice-core/sw/qa/extras/rtfimport/data/tdf165923.rtf	43:61eb88b805e267a7	=	=	=	275:7f4fb9cec4bd93d8	=
 libreoffice-core/sw/qa/extras/rtfimport/data/tdf167710.rtf	2:08547e07b5084555	=	=	=	=	=
-libreoffice-core/sw/qa/extras/rtfimport/data/tdf169298.rtf	51:99715ff1d055e527	=	=	=	=	=
+libreoffice-core/sw/qa/extras/rtfimport/data/tdf169298.rtf	!Unsupported	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfimport/data/tdf91684.rtf	2:08547e07b5084555	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfimport/data/tdf96308-tabpos.rtf	63:26f9bea4a0948737	=	=	=	95:11d5606e7cb76fcf	=
 libreoffice-core/sw/qa/extras/rtfimport/data/tdf96326.rtf	40:730a679d79a972f2	=	=	=	=	=
@@ -456,9 +460,9 @@ rtf/cjklist21.rtf	460:92427f6a952a1e25	=	=	=	710:43c9f645aff960ba	=
 rtf/column-break.rtf	7:8a7794b77af2325b	=	=	=	=	=
 rtf/fdo82071.rtf	!Unsupported	=	=	=	=	=
 rtf/fdo86750.rtf	28:ea205d96a24a6bdb	=	=	=	=	=
-rtf/field-status-dirty-private.rtf	0:cbf29ce484222325	=	=	=	=	=
-rtf/field-status-edited.rtf	0:cbf29ce484222325	=	=	=	=	=
-rtf/field-status-locked.rtf	0:cbf29ce484222325	=	=	=	=	=
+rtf/field-status-dirty-private.rtf	!Unsupported	=	=	=	=	=
+rtf/field-status-edited.rtf	!Unsupported	=	=	=	=	=
+rtf/field-status-locked.rtf	!Unsupported	=	=	=	=	=
 rtf/hex-crlf-text.rtf	19:d80194be3d775d64	=	=	=	=	=
 rtf/hidden-linebreaks.rtf	32:4dd8309de63570f3	=	=	=	304:680f0dc973ed5e6f	=
 rtf/hyperlink-target.rtf	54:8ef71d552a7e7dc6	=	=	=	=	=

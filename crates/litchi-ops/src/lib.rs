@@ -77,7 +77,7 @@
 //!
 //! | Condition | Code |
 //! |---|---|
-//! | Content Markdown cannot represent faithfully: unresolved list numbering, active `altChunk` blocks, text boxes and content controls inside a DOCX paragraph, hyperlinks, notes or images it cannot place (an RTF note in a table cell, an ODT hyperlink, note or image), `EQ` fields without a cached result, equations without a LaTeX form | [`Code::UnsupportedElement`] |
+//! | Content Markdown cannot represent faithfully: unresolved list numbering, active `altChunk` blocks, text boxes and content controls inside a DOCX paragraph, hyperlinks, notes, field results or images it cannot place (an RTF note or field result in a table cell, an RTF field result spanning lines, an ODT hyperlink, note or image), `EQ` fields without a cached result, equations without a LaTeX form | [`Code::UnsupportedElement`] |
 //! | Output that needs a cargo feature this build lacks (`equation` for equations, `yaml` for front matter) | [`Code::UnsupportedCapability`], with a suggestion |
 //! | Malformed content met while converting, such as a note the body references but the package lacks | [`Code::CorruptFile`] |
 //! | A failed internal invariant of the conversion | [`Code::InternalError`] |

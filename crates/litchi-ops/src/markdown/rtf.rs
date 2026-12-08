@@ -4,7 +4,9 @@
 //! An RTF field keeps its cached result apart from the body text and records
 //! where it stands. A `HYPERLINK` field becomes a Markdown link around its
 //! result at that place, and another field shows its result as plain text
-//! there. A footnote or endnote reference becomes a note
+//! there, with the results of fields nested in it. A field result the body
+//! paragraphs cannot hold (in a table cell or note, outside every
+//! paragraph, or spanning lines) is refused unless it is blank. A footnote or endnote reference becomes a note
 //! reference, and the note's text its definition after the body.
 
 use std::collections::HashMap;
@@ -64,73 +66,74 @@ impl RtfContext {
             Ok(())
         };
 
-        for field in document.fields() {
-            let Some(link) = field.hyperlink() else {
-                // Another field, or a hyperlink whose instruction cannot be
-                // read, shows its cached result as plain text where it
-                // stands in a body paragraph, unless Word hides it. A
-                // result that spans lines cannot stand inside one.
-                let text = field.result.as_ref();
-                if field.owner == litchi_rtf::FieldOwner::Body
-                    && !text.is_empty()
-                    && !hides_result(&field.instruction)
-                    && !text.contains(['\n', '\r'])
-                    && let Some((index, offset)) = locate(&ranges, field.position)
-                {
-                    inserts.entry(index).or_default().push((
-                        offset,
-                        Insert::Link {
-                            text: text.to_owned(),
-                            destination: String::new(),
-                            title: None,
-                        },
-                    ));
-                }
-                continue;
-            };
+        let fields = document.fields();
+        for (field_index, field) in fields.iter().enumerate() {
             match field.owner {
-                litchi_rtf::FieldOwner::Body => {},
                 // Header and footer stories are not part of the export.
                 litchi_rtf::FieldOwner::Header | litchi_rtf::FieldOwner::Footer => continue,
-                _ => {
-                    return Err(unrepresentable(
-                        "Markdown export cannot place an RTF hyperlink outside the body paragraphs",
-                    ));
-                },
+                // A field in another field's result shows inside that
+                // field's text.
+                litchi_rtf::FieldOwner::FieldResult => continue,
+                _ => {},
             }
-            let text = field.result.as_ref();
-            if text.is_empty() {
-                // A hyperlink with no cached result shows nothing.
+            if hides_result(&field.instruction) {
                 continue;
             }
-            if text.contains(['\n', '\r']) {
-                return Err(unrepresentable(
-                    "Markdown export cannot keep an RTF hyperlink whose text spans lines",
-                ));
+            let text = displayed_result(fields, field_index, 0)?;
+            if text.is_empty() {
+                // A field with no cached result shows nothing.
+                continue;
+            }
+            // A hyperlink whose instruction cannot be read, or another
+            // field, shows its result as plain text.
+            let link = field.hyperlink();
+            let what = if link.is_some() {
+                "hyperlink"
+            } else {
+                "field result"
+            };
+            let spans_lines = text.contains(['\n', '\r']);
+            if (field.owner != litchi_rtf::FieldOwner::Body || spans_lines)
+                && text.trim().is_empty()
+            {
+                // Blank space, such as a form field's placeholder, where
+                // the body paragraphs cannot hold it carries no content.
+                continue;
+            }
+            if field.owner != litchi_rtf::FieldOwner::Body {
+                return Err(unrepresentable(format!(
+                    "Markdown export cannot place an RTF {what} outside the body paragraphs"
+                )));
+            }
+            if spans_lines {
+                return Err(unrepresentable(format!(
+                    "Markdown export cannot keep an RTF {what} whose text spans lines"
+                )));
             }
             let mut destination = String::new();
-            if let Some(target) = link.external_target() {
-                destination.push_str(target);
-            }
-            if let Some(bookmark) = link.bookmark() {
-                destination.push('#');
-                destination.push_str(bookmark);
+            if let Some(link) = &link {
+                if let Some(target) = link.external_target() {
+                    destination.push_str(target);
+                }
+                if let Some(bookmark) = link.bookmark() {
+                    destination.push('#');
+                    destination.push_str(bookmark);
+                }
             }
             let insert = if destination.is_empty() {
-                // A field with no target shows its result as plain text.
                 Insert::Link {
-                    text: text.to_owned(),
-                    destination: String::new(),
+                    text,
+                    destination,
                     title: None,
                 }
             } else {
                 Insert::Link {
-                    text: text.to_owned(),
+                    text,
                     destination: escape::link_destination(&destination).into_owned(),
-                    title: link.screen_tip().map(str::to_owned),
+                    title: link.and_then(|link| link.screen_tip().map(str::to_owned)),
                 }
             };
-            place(&mut inserts, field.position, insert, "hyperlink")?;
+            place(&mut inserts, field.position, insert, what)?;
         }
 
         let mut notes = Vec::new();
@@ -225,6 +228,68 @@ impl RtfContext {
         &self.notes
     }
 }
+
+/// The text field `index` of `fields` shows: its cached result, with the
+/// results of the fields nested in it at their places.
+fn displayed_result(
+    fields: &[litchi_rtf::Field<'_>],
+    index: usize,
+    depth: usize,
+) -> Result<String> {
+    let field = fields
+        .get(index)
+        .ok_or_else(|| super::invariant("an RTF nested field refers to a missing field"))?;
+    let result = field.result.as_ref();
+    let mut nested: Vec<(usize, usize)> = field
+        .result_events
+        .iter()
+        .filter_map(|event| match event {
+            litchi_rtf::StoryEvent::Field(nested) => Some((nested.position, nested.field_index)),
+            _ => None,
+        })
+        .collect();
+    if nested.is_empty() {
+        return Ok(result.to_owned());
+    }
+    if depth >= MAX_FIELD_DEPTH {
+        return Err(unrepresentable(
+            "Markdown export cannot show RTF fields nested this deeply",
+        ));
+    }
+    nested.sort_by_key(|(position, _)| *position);
+    let mut text = String::new();
+    let mut at = 0usize;
+    for (position, nested) in nested {
+        let position = position.clamp(at, result.len());
+        let before = result
+            .get(at..position)
+            .ok_or_else(|| super::invariant("an RTF nested field stands inside a character"))?;
+        text.push_str(before);
+        at = position;
+        let Some(inner) = fields.get(nested) else {
+            continue;
+        };
+        if hides_result(&inner.instruction) {
+            continue;
+        }
+        let shown = displayed_result(fields, nested, depth + 1)?;
+        if !shown.is_empty()
+            && inner
+                .hyperlink()
+                .is_some_and(|link| link.external_target().is_some() || link.bookmark().is_some())
+        {
+            return Err(unrepresentable(
+                "Markdown export cannot place an RTF hyperlink inside another field's result",
+            ));
+        }
+        text.push_str(&shown);
+    }
+    text.push_str(&result[at..]);
+    Ok(text)
+}
+
+/// The deepest nesting of field results the export reads.
+const MAX_FIELD_DEPTH: usize = 32;
 
 /// Whether Word hides the result of the field whose instruction is
 /// `instruction`: a `SEQ` field with the `\\h` switch.

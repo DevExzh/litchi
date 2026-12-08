@@ -325,8 +325,9 @@ button text, and a `SYMBOL` field, which shows its character; an `EQ` field
 without a result, which Word draws from its instruction, returns
 `unsupported_element`. A DOCX tracked
 insertion shows and a tracked deletion does not; a page or column break
-starts a new paragraph. What Markdown cannot place, such as a DOCX text box
-or an RTF note in a table cell, returns `unsupported_element`; ODT
+starts a new paragraph. What Markdown cannot place, such as a DOCX text box,
+an RTF note in a table cell or an RTF field result that spans lines,
+returns `unsupported_element`; ODT
 hyperlinks, notes and images still do.
 
 Binary Word documents export list labels in body paragraphs and table cells.
