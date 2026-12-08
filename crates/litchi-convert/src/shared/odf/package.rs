@@ -169,7 +169,20 @@ impl<'sink> Package<'sink> {
         self.kind
     }
 
-    fn error(&self, error: PackageWriterError) -> Error {
+    pub(crate) fn error(&self, error: PackageWriterError) -> Error {
+        if let Some(limit) = error.xml_limit() {
+            use litchi_odf_common::core::GeneratedXmlLimitResource as Resource;
+            let kind = match limit.resource() {
+                Resource::Bytes => crate::LimitKind::EntryBytes,
+                Resource::Attributes => crate::LimitKind::XmlAttributes,
+                _ => return Error::write(self.kind.format(), error.into_core_error()),
+            };
+            return Error::LimitExceeded {
+                limit: kind,
+                observed: limit.actual() as u64,
+                maximum: limit.maximum() as u64,
+            };
+        }
         Error::write(self.kind.format(), error.into_core_error())
     }
 
@@ -179,6 +192,35 @@ impl<'sink> Package<'sink> {
         self.writer
             .add_authored_xml(path, xml, "text/xml")
             .map_err(|error| self.error(error))
+    }
+
+    /// Audits and streams successive XML elements into one package member,
+    /// preserving a converter's typed refusal from inside the producer.
+    pub(crate) fn generated_xml(
+        &mut self,
+        path: &str,
+        envelope: litchi_odf_common::core::GeneratedXmlEnvelope,
+        limits: litchi_odf_common::core::GeneratedXmlLimits,
+        mut next: impl FnMut(&mut dyn std::io::Write) -> Result<bool>,
+    ) -> Result<litchi_odf_common::core::GeneratedXmlReport> {
+        let mut failure = None;
+        let result = self.writer.add_generated_xml(
+            path,
+            "text/xml",
+            envelope,
+            limits,
+            limits.max_bytes(),
+            |sink| {
+                next(sink).map_err(|e| {
+                    failure = Some(e);
+                    litchi_core::Error::InvalidFormat("cannot write generated XML element".into())
+                })
+            },
+        );
+        if let Some(error) = failure {
+            return Err(error);
+        }
+        result.map_err(|e| self.error(e))
     }
 
     /// Adds the binary member `path`, such as `Pictures/1.png`, with its

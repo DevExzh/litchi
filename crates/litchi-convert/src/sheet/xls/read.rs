@@ -22,6 +22,12 @@ use litchi_core::FileFormat;
 
 type Reader = litchi_xls::raw::Reader<std::io::Cursor<Vec<u8>>>;
 
+// ODS carries the grid of a macro sheet as an ordinary table. The native
+// writers handle kind conversion themselves when the reader retains a grid.
+fn sheet_kind_finding(kind: SheetKind, target: FileFormat, has_grid: bool) -> bool {
+    kind != SheetKind::Worksheet && (target == FileFormat::Ods || !has_grid)
+}
+
 /// Reads `package` into a workbook.
 pub(crate) fn read(
     package: &Package,
@@ -84,9 +90,17 @@ pub(crate) fn read(
             litchi_xls::SheetKind::ChartSheet => SheetKind::Chart,
             litchi_xls::SheetKind::VbaModule => SheetKind::Macro,
         };
-        if let Some(index) = tab.parsed_worksheet_index()
-            && let Ok(worksheet) = reader.xls_worksheet(index)
-        {
+        let worksheet = tab
+            .parsed_worksheet_index()
+            .and_then(|index| reader.xls_worksheet(index).ok());
+        if sheet_kind_finding(sheet.kind, target, worksheet.is_some()) {
+            recorder.dropped(
+                Category::SheetKinds,
+                Location::Sheet { sheet: tab_index },
+                Reason::NotYetSupported,
+            )?;
+        }
+        if let Some(worksheet) = worksheet {
             read_sheet(
                 target,
                 reader,
@@ -97,12 +111,6 @@ pub(crate) fn read(
                 &mut sheet,
                 &mut workbook.strings,
                 recorder,
-            )?;
-        } else if sheet.kind != SheetKind::Worksheet {
-            recorder.dropped(
-                Category::SheetKinds,
-                Location::Sheet { sheet: tab_index },
-                Reason::NotYetSupported,
             )?;
         }
         workbook.sheets.push(sheet);
@@ -1453,4 +1461,35 @@ fn any_overlap(merges: &[Range]) -> bool {
         expiry.push(Reverse((range.last_row, range.first_column)));
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_parsed_macro_grid_still_loses_its_kind_in_ods() {
+        for has_grid in [true, false] {
+            assert!(sheet_kind_finding(
+                SheetKind::Macro,
+                FileFormat::Ods,
+                has_grid
+            ));
+            assert!(!sheet_kind_finding(
+                SheetKind::Worksheet,
+                FileFormat::Ods,
+                has_grid
+            ));
+        }
+        assert!(!sheet_kind_finding(
+            SheetKind::Macro,
+            FileFormat::Xlsx,
+            true
+        ));
+        assert!(sheet_kind_finding(
+            SheetKind::Macro,
+            FileFormat::Xlsx,
+            false
+        ));
+    }
 }

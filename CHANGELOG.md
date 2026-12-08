@@ -13,13 +13,15 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Conversion output fidelity checks are enabled by default. Use Rust's `ConversionOptions::new().verify_output(false)`, CLI `--no-verify-output` or Python `verify_output=False` to skip them.
   For DOC to DOCX, disabling verification also skips the read-back that can reject unreadable output. PPT shapes are checked before equation edits in both modes.
 - `litchi-convert` features `odt`, `rtf`, `ods` and `odp` recognize OpenDocument and RTF
-  sources and targets within their family (their converters are not implemented yet, so such
-  pairs fail with `Unsupported::NotImplemented`); `Unsupported::TargetVariant` refuses flat
+  sources and targets within their family.
+  Pairs awaiting an adapter return `Unsupported::NotImplemented`. `Unsupported::TargetVariant` refuses flat
   and template OpenDocument targets, and `LeafError::{Odf, Rtf}` carry those crates' errors.
 - `litchi_odraw` `Meta::file_data`, `File::file_data` and
   `File::file_data_within` restore a metafile BLIP as a standalone file:
   inflated, with a placeable header for WMF and a file header for PICT.
 - Document Markdown places inline content it used to refuse: DOC hyperlinks, footnotes, endnotes and pictures, RTF hyperlinks, footnotes and endnotes, and DOCX VML pictures, proofing and comment markers, smart tags, custom XML, tracked changes, field results and page or column breaks. DOC and DOCX field instructions no longer appear in the text; a field without a result shows the button text of `MACROBUTTON` and `GOTOBUTTON` and the character of `SYMBOL`, and `EQ` is refused. DOCX `HYPERLINK` fields become links, other RTF fields show their results in body paragraphs, table cells and notes (a result spanning lines, such as a table of contents, as paragraphs), and the images of one export share a 64 MiB budget, past which they become `![alt]` placeholders. `OpaqueInline::{children, children_with_relationships}`, `OpaqueRunContent::legacy_picture` and `object::LegacyPicture` (`litchi_docx`) and `Tree::{paragraph_text_ranges, notes_with_placement}` (`litchi_rtf`) expose the placement data.
+- The `litchi-convert` feature `ods` writes XLS, XLSX and XLSB as ODS with OpenFormula statistical functions, dotted defined names, Excel comparison settings and common number formats, including scaled and engineering displays.
+  ODS keeps pre-epoch serials numeric, writes explicit styles for row defaults and carries column formatting through the last row. Conversion reports unsupported Excel errors, macro sheet kinds and format approximations. Limit errors identify the attribute count (`litchi_convert::LimitKind::XmlAttributes`) or uncompressed member size (`litchi_convert::LimitKind::EntryBytes`) and the effective ceiling.
 - DOC exposes table list labels through `Paragraph::list_label` and nested
   cell content through `Cell::paragraphs_including_nested`. Markdown renders
   the visible numbers and bullets.
@@ -288,6 +290,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Legacy Word reads, Markdown exports and conversions share repeated formatting. DOCX-to-DOC conversion applies equations and page setup in a single document edit.
 
+- `litchi_convert::Error::UnknownSource` now says “the source is not a recognized document of a format this build converts”.
 - DOCX, XLSX and PPTX readers spend less time and retain less buffer capacity
   when applying markup compatibility to large XML parts.
 - XLS opens, text extraction and XLS writes (XLSX to XLS, BIFF2-5 opens) take much less time and memory on large sheets: the writer lays out rows and cells in one pass, worksheet cells are stored in arrival order, and formulas render into one buffer. Written bytes and extracted text are unchanged.

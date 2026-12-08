@@ -18,6 +18,23 @@ use crate::error::{Error, Result};
 use crate::options::Options;
 use crate::report::{Converted, Recorder};
 
+struct Model {
+    workbook: Workbook,
+    // SpreadsheetML ISO dates occupy string slots in the authoring model.
+    #[cfg(feature = "ods")]
+    iso_dates: std::collections::HashSet<u32>,
+}
+
+impl From<Workbook> for Model {
+    fn from(workbook: Workbook) -> Self {
+        Self {
+            workbook,
+            #[cfg(feature = "ods")]
+            iso_dates: Default::default(),
+        }
+    }
+}
+
 /// Whether this build reads `format` into the workbook model.
 pub(crate) const fn reads(format: FileFormat) -> bool {
     matches!(
@@ -31,7 +48,7 @@ pub(crate) const fn writes(format: FileFormat) -> bool {
     matches!(
         format,
         FileFormat::Xls | FileFormat::Xlsx | FileFormat::Xlsb
-    )
+    ) || (cfg!(feature = "ods") && matches!(format, FileFormat::Ods))
 }
 
 /// Converts `input` from `source` into `target` through the workbook model.
@@ -52,6 +69,10 @@ pub(crate) fn convert(
         return Err(Error::not_implemented(source, target));
     }
     let mut recorder = Recorder::new(options);
+    #[cfg(feature = "ods")]
+    if target == FileFormat::Ods {
+        recorder.track_dropped_categories();
+    }
     let workbook = read(source, target, input, &mut recorder)?;
     write(workbook, source, target, recorder)
 }
@@ -63,11 +84,15 @@ fn read(
     target: FileFormat,
     input: &[u8],
     recorder: &mut Recorder<'_>,
-) -> Result<Workbook> {
+) -> Result<Model> {
     match source {
         FileFormat::Xls => {
             let package = read_xls(input, recorder.options())?;
-            xls::read::read(&package, target, recorder)
+            #[cfg(feature = "ods")]
+            if target == FileFormat::Ods {
+                super::ods::source::xls(&package, recorder)?;
+            }
+            xls::read::read(&package, target, recorder).map(Model::from)
         },
         FileFormat::Xlsx => {
             let package = litchi_xlsx::Package::from_bytes_with_options(
@@ -75,7 +100,19 @@ fn read(
                 xlsx_open_options(recorder.options())?,
             )
             .map_err(|error| Error::read(source, error))?;
-            xlsx::read::read(&package, recorder)
+            #[cfg(feature = "ods")]
+            if target == FileFormat::Ods {
+                let mut iso_dates = std::collections::HashSet::new();
+                let workbook = xlsx::read::read_for_ods(&package, recorder, |id| {
+                    iso_dates.insert(id);
+                })?;
+                super::ods::source::opc(&package.into_plain_opc(), source, &workbook, recorder)?;
+                return Ok(Model {
+                    workbook,
+                    iso_dates,
+                });
+            }
+            xlsx::read::read(&package, recorder).map(Model::from)
         },
         FileFormat::Xlsb => {
             let package = litchi_xlsb::Package::from_bytes_with_options(
@@ -83,7 +120,12 @@ fn read(
                 xlsb_open_options(recorder.options())?,
             )
             .map_err(|error| Error::read(source, error))?;
-            xlsb::read::read(&package, recorder)
+            let workbook = xlsb::read::read(&package, target, recorder)?;
+            #[cfg(feature = "ods")]
+            if target == FileFormat::Ods {
+                super::ods::source::opc(package.opc_package(), source, &workbook, recorder)?;
+            }
+            Ok(Model::from(workbook))
         },
         _ => Err(Error::not_implemented(source, target)),
     }
@@ -92,13 +134,19 @@ fn read(
 /// Writes `workbook` as `target`, reopens the result with the target's leaf
 /// crate, and serializes it under the output ceiling.
 fn write(
-    workbook: Workbook,
+    model: Model,
     source: FileFormat,
     target: FileFormat,
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<Vec<u8>>> {
+    let workbook = model.workbook;
     let options = recorder.options();
     match target {
+        #[cfg(feature = "ods")]
+        FileFormat::Ods => {
+            let bytes = super::ods::write(&workbook, &model.iso_dates, &mut recorder)?;
+            Ok(recorder.finish(bytes))
+        },
         FileFormat::Xlsx => {
             let pivots = litchi_xlsx::authoring::PivotParts::default();
             finish_xlsx(workbook, pivots, recorder)?.try_map(|output| {
@@ -187,7 +235,7 @@ mod tests {
     fn a_format_without_an_adapter_is_refused_before_reading() {
         for (source, target) in [
             (FileFormat::Ods, FileFormat::Xlsx),
-            (FileFormat::Xlsx, FileFormat::Ods),
+            (FileFormat::Ods, FileFormat::Xlsb),
         ] {
             let error = convert(source, target, b"", &Options::new()).unwrap_err();
             assert!(

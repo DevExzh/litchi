@@ -17,7 +17,7 @@ pub enum Unsupported {
     /// XLSX), or one of them is no format this build converts.
     NotAPair,
     /// The pair exists, but this build was compiled without its Cargo feature
-    /// (`word`, `sheet`, `slide`, `odt`, `rtf`, `ods` or `odp`).
+    /// (`word`, `sheet` or `slide`).
     FeatureDisabled,
     /// The pair exists, but its converter is not implemented yet.
     NotImplemented,
@@ -38,6 +38,11 @@ pub enum LimitKind {
     InputBytes,
     /// [`Limits::max_output_bytes`](crate::Limits::max_output_bytes).
     OutputBytes,
+    /// Aggregate attributes in a generated XML member.
+    XmlAttributes,
+    /// Uncompressed bytes in one package member. A target reader can impose
+    /// a lower ceiling than [`ReopenLimits::max_entry_bytes`](crate::ReopenLimits::max_entry_bytes).
+    EntryBytes,
 }
 
 /// The error of a leaf format crate, with the crate it came from.
