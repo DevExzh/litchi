@@ -97,6 +97,11 @@ impl Signature {
 pub(crate) struct Opened<S> {
     signature: Signature,
     state: Arc<S>,
+    /// Exact archive passed to the byte opener. Its source-backed path holds
+    /// a `ReadAt` and has no eager `OpcPackage` to supply `exact_source_shared`.
+    /// A new edit state clears this slot so conversion uses the edited contents.
+    #[cfg(feature = "conversion")]
+    pub(crate) conversion_input: std::sync::OnceLock<Arc<Vec<u8>>>,
     /// Stable path origin, when this state came from a path opener. This is
     /// handle metadata rather than format state, so signature transitions and
     /// immutable owner replacements can carry it without duplicating fields
@@ -145,6 +150,8 @@ impl<S> Opened<S> {
         Arc::new(Self {
             signature,
             state,
+            #[cfg(feature = "conversion")]
+            conversion_input: std::sync::OnceLock::new(),
             origin,
         })
     }
@@ -213,7 +220,13 @@ impl<S> Opened<S> {
         feature = "xls"
     ))]
     pub(crate) fn with_origin(&self, origin: Option<Arc<Path>>) -> Arc<Self> {
-        Self::from_parts_with_origin(self.signature, Arc::clone(&self.state), origin)
+        Arc::new(Self {
+            signature: self.signature,
+            state: Arc::clone(&self.state),
+            #[cfg(feature = "conversion")]
+            conversion_input: self.conversion_input.clone(),
+            origin,
+        })
     }
 
     /// The stable path origin retained by this open, if any.

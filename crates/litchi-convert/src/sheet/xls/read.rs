@@ -134,9 +134,18 @@ pub(crate) fn read(
             Reason::NotYetSupported,
         )?;
     }
-    if package.source_bytes().is_ok_and(|bytes| {
+    // An eager BIFF8 reader already owns the exact input. Earlier BIFF
+    // versions have a lowered reader image, so inspect their original file.
+    let source_bytes = if package.legacy_version().is_none() && !package.is_source_backed() {
+        Some(std::borrow::Cow::Borrowed(
+            reader.get_ref().get_ref().as_slice(),
+        ))
+    } else {
+        package.source_bytes().ok().map(std::borrow::Cow::Owned)
+    };
+    if source_bytes.is_some_and(|bytes| {
         litchi_cfb::OleFile::open(
-            std::io::Cursor::new(bytes),
+            std::io::Cursor::new(bytes.as_ref()),
             litchi_cfb::OleFileLimits::default(),
         )
         .is_ok_and(|file| file.exists(&["_VBA_PROJECT_CUR"]))

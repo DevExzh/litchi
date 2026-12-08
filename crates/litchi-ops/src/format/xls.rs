@@ -478,6 +478,18 @@ impl Xls {
         self.0.signature()
     }
 
+    #[cfg(feature = "conversion")]
+    pub(crate) fn conversion_package(&self, links: crate::ExternalLinkLimits) -> Option<&Package> {
+        let package = self.owner();
+        let limits = package.source_limits()?;
+        (self.signature() == Signature::Unsigned
+            && !self.is_encrypted()
+            && limits == Default::default()
+            && package.external_link_limits() == links
+            && package.compatibility_profile() == Some(Default::default()))
+        .then_some(package)
+    }
+
     pub(super) fn owner(&self) -> &Package {
         &self.0.package
     }

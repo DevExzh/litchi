@@ -266,9 +266,16 @@ fn ooxml(
         let shared = Arc::new(bytes);
         return match litchi_opc::OpcPackage::from_shared_vec(Arc::clone(&shared), limits) {
             Ok(package) => match crate::detect::ooxml::detect_ooxml_format_from_package(&package) {
-                Some(format) => Ok(Ok(super::ooxml_from_eager_package(
-                    format, package, options,
-                )?)),
+                Some(format) => {
+                    let file = super::ooxml_from_eager_package(format, package, options)?;
+                    #[cfg(feature = "conversion")]
+                    if options.retain_source
+                        && let Some(slot) = file.conversion_input()
+                    {
+                        let _ = slot.set(shared);
+                    }
+                    Ok(Ok(file))
+                },
                 None => {
                     drop(package);
                     Ok(Err(reclaim(shared)))
@@ -308,10 +315,14 @@ fn ooxml(
                 &package,
             )? {
                 Some(format) => {
-                    drop(shared);
-                    Ok(Ok(super::ooxml_from_source_package(
-                        format, package, options,
-                    )?))
+                    let file = super::ooxml_from_source_package(format, package, options)?;
+                    #[cfg(feature = "conversion")]
+                    if options.retain_source
+                        && let Some(slot) = file.conversion_input()
+                    {
+                        let _ = slot.set(shared);
+                    }
+                    Ok(Ok(file))
                 },
                 None => {
                     drop(package);

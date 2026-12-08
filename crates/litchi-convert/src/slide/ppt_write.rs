@@ -138,6 +138,11 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
     let package = builder
         .build()
         .map_err(|error| Error::write(FileFormat::Ppt, error))?;
+    drop(builder);
+    finish(package, deck, recorder)
+}
+
+fn verify_shapes(package: &litchi_ppt::Package, recorder: &mut Recorder<'_>) -> Result<()> {
     let presentation = package
         .presentation()
         .map_err(|error| Error::write(FileFormat::Ppt, error))?;
@@ -155,15 +160,24 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
             litchi_ppt::Error::Corrupted("generated PPT contains unreadable shape records".into()),
         ));
     }
-    write_equations(package, deck, recorder)
+    Ok(())
 }
 
-fn write_equations(
+fn finish(
     mut package: litchi_ppt::Package,
     deck: &Deck,
     recorder: &mut Recorder<'_>,
 ) -> Result<litchi_ppt::Package> {
+    // A shape failure takes precedence over a loss reported by an equation edit.
+    verify_shapes(&package, recorder)?;
     let equation_limits = recorder.options().equation_limits;
+    let mut equations = Vec::new();
+    for (slide_index, slide) in deck.slides.iter().enumerate() {
+        collect_equations(slide_index, &slide.shapes, &mut equations);
+    }
+    if equations.is_empty() {
+        return Ok(package);
+    }
     let mut edit = package.edit_equations().map_err(|error| {
         Error::write(
             FileFormat::Ppt,
@@ -171,40 +185,36 @@ fn write_equations(
         )
     })?;
     let mut changed = false;
-    for (slide_index, slide) in deck.slides.iter().enumerate() {
-        let mut equations = Vec::new();
-        collect_equations(&slide.shapes, &mut equations);
-        for (shape, omml) in equations {
-            let Some(xfrm) = shape.xfrm else {
+    for (slide_index, shape, omml) in equations {
+        let Some(xfrm) = shape.xfrm else {
+            recorder.dropped(
+                Category::Equations,
+                Location::Slide { slide: slide_index },
+                Reason::NotRepresentable,
+            )?;
+            continue;
+        };
+        let left = i32::try_from(xfrm.x.saturating_mul(2) / 3175).unwrap_or(0);
+        let top = i32::try_from(xfrm.y.saturating_mul(2) / 3175).unwrap_or(0);
+        match edit.add(
+            Position::new(slide_index),
+            left,
+            top,
+            12.0,
+            litchi_ppt::equation::Source::Omml(omml),
+            &equation_limits,
+        ) {
+            Ok(_) => {
+                recorder.converted(Category::Equations, 1);
+                changed = true;
+            },
+            Err(_) => {
                 recorder.dropped(
                     Category::Equations,
                     Location::Slide { slide: slide_index },
-                    Reason::NotRepresentable,
+                    Reason::EquationConversionFailed,
                 )?;
-                continue;
-            };
-            let left = i32::try_from(xfrm.x.saturating_mul(2) / 3175).unwrap_or(0);
-            let top = i32::try_from(xfrm.y.saturating_mul(2) / 3175).unwrap_or(0);
-            match edit.add(
-                Position::new(slide_index),
-                left,
-                top,
-                12.0,
-                litchi_ppt::equation::Source::Omml(omml),
-                &equation_limits,
-            ) {
-                Ok(_) => {
-                    recorder.converted(Category::Equations, 1);
-                    changed = true;
-                },
-                Err(_) => {
-                    recorder.dropped(
-                        Category::Equations,
-                        Location::Slide { slide: slide_index },
-                        Reason::EquationConversionFailed,
-                    )?;
-                },
-            }
+            },
         }
     }
     if changed {
@@ -214,18 +224,22 @@ fn write_equations(
                 litchi_ppt::Error::InvalidFormat(error.to_string()),
             )
         })?;
-        package = commit.package().clone();
+        package = commit.into_parts().0;
     }
     Ok(package)
 }
 
-fn collect_equations<'a>(shapes: &'a [Shape], output: &mut Vec<(&'a Shape, &'a str)>) {
+fn collect_equations<'a>(
+    slide: usize,
+    shapes: &'a [Shape],
+    output: &mut Vec<(usize, &'a Shape, &'a str)>,
+) {
     for shape in shapes {
         if let Some(equation) = shape.equation.as_deref() {
-            output.push((shape, equation));
+            output.push((slide, shape, equation));
         }
         if let ShapeKind::Group { children, .. } = &shape.kind {
-            collect_equations(children, output);
+            collect_equations(slide, children, output);
         }
     }
 }
@@ -1695,4 +1709,78 @@ fn ppt_placeholder(kind: PlaceholderKind) -> Option<litchi_ppt::PlaceholderKind>
         | PlaceholderKind::Header
         | PlaceholderKind::SlideImage => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{LeafError, OnLoss, Options};
+    use litchi_pptx::authoring::Slide;
+
+    #[test]
+    fn bad_shapes_are_refused_before_equation_losses_in_both_modes() {
+        let mut builder = Builder::new();
+        let slide = builder.add_slide().unwrap();
+        builder
+            .add_rich_textbox(slide, 10, 10, 200, 40, vec![PptParagraph::new("abcd")])
+            .unwrap();
+        let clean = builder.build().unwrap();
+        let mut bytes = clean.to_bytes().unwrap();
+
+        // An equation without a transform cannot be placed on the slide.
+        let mut equation = Shape::new(1, ShapeKind::Shape { text_box: true });
+        equation.equation = Some(
+            r#"<oMath xmlns="http://schemas.openxmlformats.org/officeDocument/2006/math"><r><t>x</t></r></oMath>"#.into(),
+        );
+        let deck = Deck {
+            slides: vec![Slide::new(vec![equation])],
+            ..Deck::default()
+        };
+        let strict = Options::new().on_loss(OnLoss::Fail);
+        let check =
+            |package, options: &Options| finish(package, &deck, &mut Recorder::new(options));
+        assert!(
+            matches!(check(clean, &strict), Err(Error::LossRefused { finding })
+            if finding.category == Category::Equations && finding.reason == Reason::NotRepresentable)
+        );
+
+        // Overstate the first paragraph run's character count in the only
+        // StyleTextPropAtom. The PPT reader reports this repair when it reads the shape.
+        let header = [0, 0, 0xA1, 0x0F];
+        let mut atoms = bytes
+            .windows(header.len())
+            .enumerate()
+            .filter(|(_, part)| *part == header);
+        let count = atoms.next().unwrap().0 + 8;
+        assert!(atoms.next().is_none());
+        assert_eq!(&bytes[count..count + 4], &5_u32.to_le_bytes());
+        bytes[count..count + 4].copy_from_slice(&9_u32.to_le_bytes());
+        let damaged = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+        for verify in [true, false] {
+            let options = strict.clone().verify_output(verify);
+            assert!(
+                matches!(check(damaged.clone(), &options), Err(Error::LossRefused { finding })
+                if finding.category == Category::Shapes)
+            );
+        }
+        let unchecked = Options::new().verify_output(false);
+        assert!(matches!(
+            check(damaged, &unchecked),
+            Err(Error::Write {
+                format: FileFormat::Ppt,
+                source: LeafError::Ppt(litchi_ppt::Error::Corrupted(_))
+            })
+        ));
+
+        // A record that extends past its enclosing textbox causes a hard read-back error.
+        bytes[count - 4..count].copy_from_slice(&0xFFFF_u32.to_le_bytes());
+        let unreadable = litchi_ppt::Package::from_bytes(&bytes).unwrap();
+        assert!(matches!(
+            check(unreadable, &strict),
+            Err(Error::Write {
+                format: FileFormat::Ppt,
+                ..
+            })
+        ));
+    }
 }

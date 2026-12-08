@@ -18,6 +18,7 @@ class ConversionExportTests(unittest.TestCase):
             "/body", L.ElementKind.Paragraph, {"text": "converted"}
         )[0]
         converted = source.convert_to(L.FileFormat.Doc)
+        self.assertEqual(source.convert_to(L.FileFormat.Doc, verify_output=False).output, converted.output)
         self.assertIsInstance(converted.output, bytes)
         self.assertEqual(converted.target, L.FileFormat.Doc)
         self.assertEqual(L.open_bytes(converted.output).text().rstrip("\r\n"), source.text().rstrip("\r\n"))
@@ -28,7 +29,7 @@ class ConversionExportTests(unittest.TestCase):
         )[0]
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "converted.doc")
-            exported = source.export(path)
+            exported = source.export(path, verify_output=False)
             self.assertEqual(exported.path, path)
             self.assertEqual(exported.target, L.FileFormat.Doc)
             self.assertEqual(L.open(path).text().rstrip("\r\n"), source.text().rstrip("\r\n"))
@@ -41,6 +42,18 @@ class ConversionExportTests(unittest.TestCase):
                     os.path.join(directory, "converted.doc"),
                     on_loss=L.OnLoss.Fail,
                 )
+
+    def test_output_check_controls_output_only_findings(self) -> None:
+        source = L.open(fixture("microsoft-office/word/word-recorded-macro.doc"))
+        verified = source.convert_to(L.FileFormat.Docx)
+        self.assertTrue(verified.report.findings)
+        with self.assertRaises(L.LitchiError):
+            source.convert_to(L.FileFormat.Docx, on_loss=L.OnLoss.Fail)
+        unchecked = source.convert_to(
+            L.FileFormat.Docx, on_loss=L.OnLoss.Fail, verify_output=False
+        )
+        self.assertFalse(unchecked.report.findings)
+        self.assertEqual(unchecked.output, verified.output)
 
     def test_loss_finding_keeps_typed_category_location_and_reason(self) -> None:
         source = L.open(fixture("microsoft-office/powerpoint/powerpoint-visual-objects.pptx"))

@@ -44,13 +44,26 @@ bound the audit of untrusted input. The setting applies to `convert_to_with`
 and `export_with`; it does not change source-backed exact publication.
 
 An XLS workbook opened with raised external-link bounds
-(`OpenOptions::xls_external_link_limits`) is read again under the same
-bounds when it converts. `litchi::ConversionOptions::xls_external_link_limits`
+(`OpenOptions::xls_external_link_limits`) uses the same bounds during
+conversion. `litchi::ConversionOptions::xls_external_link_limits`
 selects other bounds; the converter also applies them to an XLS source given
 as bytes.
 
-The CLI exposes the same operation with `litchi convert INPUT OUTPUT` and
-`--fail-on-loss`.
+Converters check the generated output by default. Use
+`litchi::ConversionOptions::new().verify_output(false)` to skip the output
+fidelity check. The report still includes losses found while reading the source
+and writing the target. A loss visible only in the generated output can go
+unreported, including under `ConversionOnLoss::Fail`.
+
+For DOC to DOCX, this opt-out also skips re-reading the generated DOCX. A
+read-back error normally stops conversion, and the loss policy applies to
+findings about unreadable parts. Skipping the read-back can therefore return
+unreadable DOCX output. Native writers still validate the packages they build,
+including XLSB worksheets. For PPTX to PPT, the shape check precedes equation
+edits in both modes.
+
+The CLI accepts `--no-verify-output` and `--fail-on-loss` on
+`litchi convert INPUT OUTPUT`.
 
 ## Fidelity findings
 

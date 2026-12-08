@@ -615,6 +615,18 @@ impl Doc {
         Self::from_package(package, true).with_origin(self.origin())
     }
 
+    #[cfg(feature = "conversion")]
+    pub(crate) fn conversion_package(&self) -> Option<&litchi_doc::Package> {
+        let DocSource::Retained(package) = &self.0.source else {
+            return None;
+        };
+        (self.signature() == Signature::Unsigned
+            && !package.document().fib().is_encrypted()
+            && package.leniency() == litchi_doc::Leniency::default()
+            && package.source_limits() == Default::default())
+        .then_some(package)
+    }
+
     /// The length of the retained input, or `None` when it was released.
     /// This is an O(1) lower-bound probe used before a source-backed native
     /// editor is allocated; the commit path still checks the exact retained

@@ -47,9 +47,41 @@ fn write_error(error: litchi_doc::writer::WriteError) -> Error {
 }
 
 /// Writes `model` as a DOC package.
-pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<litchi_doc::Package> {
+pub(crate) fn write(model: Document, recorder: &mut Recorder<'_>) -> Result<litchi_doc::Package> {
+    let (mut builder, pending_equations, sections) = prepare(model, recorder)?;
+    let package = builder.build().map_err(write_error)?;
+    drop(builder);
+    // Each equation changes the physical piece and ObjectPool layout used
+    // by subsequent edits. Preserve those intermediate layouts.
+    let package = apply_equations(package, &pending_equations, recorder)?;
+    if sections.is_empty() {
+        return Ok(package);
+    }
+    let mut edit = match package.edit() {
+        Ok(edit) => edit,
+        Err(error) => {
+            recorder.degraded(
+                Category::Sections,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+            return Err(edit_error(error));
+        },
+    };
+    drop(package);
+    apply_sections(&mut edit, &sections, recorder)?;
+    edit.commit()
+        .map(|commit| commit.into_package())
+        .map_err(edit_error)
+}
+
+/// Release the source stories and picture cache before rendering the CFB.
+fn prepare(
+    model: Document,
+    recorder: &mut Recorder<'_>,
+) -> Result<(litchi_doc::Builder, Vec<PendingEquation>, Vec<SectionProps>)> {
     let mut writer = Writer {
-        model,
+        model: &model,
         recorder,
         builder: litchi_doc::Builder::new(),
         style_slots: Vec::new(),
@@ -81,14 +113,16 @@ pub(crate) fn write(model: &Document, recorder: &mut Recorder<'_>) -> Result<lit
         )?;
     }
     let Writer {
-        mut builder,
+        builder,
         pending_equations,
         ..
     } = writer;
-    let package = builder.build().map_err(write_error)?;
-    let package = apply_equations(package, &pending_equations, recorder)?;
-    let package = apply_section(package, model, recorder)?;
-    Ok(package)
+    let sections = model
+        .sections
+        .into_iter()
+        .map(|section| section.props)
+        .collect();
+    Ok((builder, pending_equations, sections))
 }
 
 #[derive(Debug, Clone)]
@@ -97,6 +131,13 @@ struct PendingEquation {
     offset: u32,
     latex: String,
     location: Location,
+}
+
+fn edit_error(error: litchi_doc::package::edit::Error) -> Error {
+    Error::write(
+        FileFormat::Doc,
+        litchi_doc::Error::InvalidFormat(error.to_string()),
+    )
 }
 
 fn apply_equations(
@@ -121,63 +162,28 @@ fn apply_equations(
         if !losses.is_empty() {
             recorder.degraded(Category::Equations, equation.location, Reason::Approximated)?;
         }
-        let mut edit = package.edit().map_err(|error| {
-            Error::write(
-                FileFormat::Doc,
-                litchi_doc::Error::InvalidFormat(error.to_string()),
-            )
-        })?;
+        let mut edit = package.edit().map_err(edit_error)?;
+        drop(package);
         edit.insert_equation(
             Position::new(equation.paragraph),
             equation.offset,
             litchi_doc::EquationKind::MathType,
             &content,
         )
-        .map_err(|error| {
-            Error::write(
-                FileFormat::Doc,
-                litchi_doc::Error::InvalidFormat(error.to_string()),
-            )
-        })?;
-        package = edit
-            .commit()
-            .map_err(|error| {
-                Error::write(
-                    FileFormat::Doc,
-                    litchi_doc::Error::InvalidFormat(error.to_string()),
-                )
-            })?
-            .into_package();
+        .map_err(edit_error)?;
+        package = edit.commit().map_err(edit_error)?.into_package();
     }
     Ok(package)
 }
 
-/// Applies the page setup of the first section through the package edit
-/// family; the DOC writer produces one section.
-fn apply_section(
-    package: litchi_doc::Package,
-    model: &Document,
+/// Applies page setup to the finished document.
+fn apply_sections(
+    edit: &mut litchi_doc::Edit<'_>,
+    sections: &[SectionProps],
     recorder: &mut Recorder<'_>,
-) -> Result<litchi_doc::Package> {
-    if model.sections.is_empty() {
-        return Ok(package);
-    }
-    let mut edit = match package.edit() {
-        Ok(edit) => edit,
-        Err(error) => {
-            recorder.degraded(
-                Category::Sections,
-                Location::Document,
-                Reason::NotRepresentable,
-            )?;
-            return Err(Error::write(
-                FileFormat::Doc,
-                litchi_doc::Error::InvalidFormat(error.to_string()),
-            ));
-        },
-    };
-    for (index, section) in model.sections.iter().enumerate() {
-        let values = section_values(&section.props);
+) -> Result<()> {
+    for (index, section) in sections.iter().enumerate() {
+        let values = section_values(section);
         if let Err(error) = edit.set_section_values(Position::new(index), &values) {
             recorder.degraded(
                 Category::Sections,
@@ -189,7 +195,7 @@ fn apply_section(
                 litchi_doc::Error::InvalidFormat(error.to_string()),
             ));
         }
-        if !section.props.columns.explicit.is_empty() {
+        if !section.columns.explicit.is_empty() {
             recorder.degraded(
                 Category::Sections,
                 Location::Section { index },
@@ -198,14 +204,7 @@ fn apply_section(
         }
         recorder.converted(Category::Sections, 1);
     }
-    edit.commit()
-        .map(|commit| commit.into_package())
-        .map_err(|error| {
-            Error::write(
-                FileFormat::Doc,
-                litchi_doc::Error::InvalidFormat(error.to_string()),
-            )
-        })
+    Ok(())
 }
 
 fn section_values(props: &SectionProps) -> Vec<SectionValue> {

@@ -27,6 +27,13 @@ use crate::sheet::model::{
 /// explicit areas.
 fn xlsb_text(expr: &crate::sheet::formula::Expr) -> String {
     use crate::sheet::formula::{CellRef, Expr, MAX_COLUMN, MAX_ROW, Target};
+    let mut whole_axis = false;
+    expr.walk(&mut |node| {
+        whole_axis |= matches!(node, Expr::Reference(reference) if matches!(reference.target, Target::Columns(..) | Target::Rows(..)));
+    });
+    if !whole_axis {
+        return text::print(expr);
+    }
     let mut expr = expr.clone();
     expr.walk_mut(&mut |node| {
         if let Expr::Reference(reference) = node {
@@ -267,9 +274,9 @@ fn register_styles(
     Ok(indexes)
 }
 
-fn cached(workbook: &Workbook, value: &Value) -> Option<Box<CellValue>> {
-    Some(Box::new(match value {
-        Value::Blank => return None,
+fn cell_value(workbook: &Workbook, value: &Value) -> CellValue {
+    match value {
+        Value::Blank => CellValue::Empty,
         Value::Number(number) => CellValue::Float(*number),
         Value::Text(index) => CellValue::String(
             workbook
@@ -280,7 +287,7 @@ fn cached(workbook: &Workbook, value: &Value) -> Option<Box<CellValue>> {
         ),
         Value::Bool(flag) => CellValue::Bool(*flag),
         Value::Error(error) => CellValue::Error(error.text().to_owned()),
-    }))
+    }
 }
 
 /// Writes `workbook` as an XLSB package.
@@ -352,7 +359,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                 row: cell.row,
                 column: cell.column,
             };
-            let plain = cached(workbook, &cell.value).map_or(CellValue::Empty, |value| *value);
+            let plain = cell_value(workbook, &cell.value);
             if let Some(formula) = &cell.formula {
                 let text = xlsb_text(&formula.expr);
                 if context.compile(&text, current).is_err() {
@@ -369,7 +376,8 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                             cell.column,
                             CellValue::Formula {
                                 formula: text,
-                                cached_value: cached(workbook, &cell.value),
+                                cached_value: (!matches!(cell.value, Value::Blank))
+                                    .then(|| Box::new(plain)),
                                 is_array: false,
                                 array_range: None,
                             },
@@ -635,17 +643,14 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
         let mut cache: std::collections::HashMap<u32, (Format, bool)> =
             std::collections::HashMap::new();
         for (row, column, xf) in cells {
-            let (cell_format, lossy) = cache
-                .entry(*xf)
-                .or_insert_with(|| {
-                    workbook
-                        .styles
-                        .cell_xfs
-                        .get(*xf as usize)
-                        .map_or((Format::default(), false), |model| format(workbook, model))
-                })
-                .clone();
-            if lossy && !lossy_reported {
+            let (cell_format, lossy) = cache.entry(*xf).or_insert_with(|| {
+                workbook
+                    .styles
+                    .cell_xfs
+                    .get(*xf as usize)
+                    .map_or((Format::default(), false), |model| format(workbook, model))
+            });
+            if *lossy && !lossy_reported {
                 lossy_reported = true;
                 recorder.degraded(
                     Category::CellStyles,
@@ -654,7 +659,7 @@ pub(crate) fn write(workbook: &Workbook, recorder: &mut Recorder<'_>) -> Result<
                 )?;
             }
             let reference = Reference::new(*row, *column).map_err(write_error)?;
-            if edit.set_format(reference, &cell_format).is_err() {
+            if edit.set_format(reference, cell_format).is_err() {
                 recorder.degraded(
                     Category::CellStyles,
                     Location::Cell {

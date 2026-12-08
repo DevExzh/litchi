@@ -297,6 +297,22 @@ fn normalize_transaction_limit<T>(result: Result<T>) -> Result<T> {
 }
 
 impl Docx {
+    #[cfg(feature = "conversion")]
+    pub(crate) fn conversion_package(&self) -> Option<&litchi_docx::Package> {
+        if let DocxOwner::Eager(package) = &self.0.owner
+            && self.0.ooxml_limits == Default::default()
+        {
+            Some(package)
+        } else {
+            None
+        }
+    }
+
+    #[cfg(feature = "conversion")]
+    pub(crate) fn conversion_input(&self) -> &OnceLock<Arc<Vec<u8>>> {
+        &self.0.conversion_input
+    }
+
     /// Stream native document text, including table-cell paragraphs.
     pub(crate) fn write_text_to<W: std::io::Write + ?Sized>(
         &self,

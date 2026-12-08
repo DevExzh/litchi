@@ -402,6 +402,22 @@ pub(crate) enum Editable {
 }
 
 impl Pptx {
+    #[cfg(feature = "conversion")]
+    pub(crate) fn conversion_package(&self) -> Option<&litchi_pptx::Package> {
+        if let PptxOwner::Eager(package) = &self.0.owner
+            && self.0.ooxml_limits == Default::default()
+        {
+            Some(package)
+        } else {
+            None
+        }
+    }
+
+    #[cfg(feature = "conversion")]
+    pub(crate) fn conversion_input(&self) -> &OnceLock<Arc<Vec<u8>>> {
+        &self.0.conversion_input
+    }
+
     /// Stream the leaf's canonical slide text without materializing the
     /// complete presentation string. The leaf owns the source-backed and
     /// eager traversal differences, including its historical separators.

@@ -1,7 +1,7 @@
 //! Fidelity report of one conversion.
 //!
-//! A conversion never loses content silently: every construct the target
-//! cannot hold, or holds only approximately, is recorded as a [`Finding`].
+//! A conversion records each detected loss of fidelity as a [`Finding`].
+//! The default [`Options`] include the output fidelity check.
 //! Every construct carried over faithfully is counted per [`Category`].
 
 use std::collections::BTreeMap;

@@ -51,12 +51,20 @@ pub(super) fn write(mut deck: Deck, recorder: &mut Recorder<'_>) -> Result<litch
             FileFormat::Pptx,
             location,
             recorder,
-        )?
-        .map(|picture| (picture.bytes.into_owned(), picture_format(picture.kind)));
-        // A dropped picture is left out with the shapes showing it.
-        let (bytes, kind) = prepared.unwrap_or((Vec::new(), PictureFormat::Other));
-        image.bytes = bytes;
-        image.kind = kind;
+        )?;
+        match prepared {
+            Some(picture) => {
+                let kind = picture_format(picture.kind);
+                if let std::borrow::Cow::Owned(bytes) = picture.bytes {
+                    image.bytes = bytes;
+                }
+                image.kind = kind;
+            },
+            None => {
+                image.bytes = Vec::new();
+                image.kind = PictureFormat::Other;
+            },
+        }
     }
     for (slide, content) in deck.slides.iter().enumerate() {
         connector_text(&content.shapes, ShapeContainer::Slide(slide), recorder)?;

@@ -494,6 +494,22 @@ impl Reader<'_, '_, '_> {
         let header_footers = presentation.header_footers().ok();
 
         let slides = presentation.slides().map_err(read_error)?;
+        // An equation shape must reference an embedded equation definition in
+        // the document object list. Most presentations have none.
+        use litchi_ppt::embedded::object::{ContainerKind, ExternalObject, ObjectSubtype};
+        let has_equations = presentation.ole_objects().ok().flatten().is_some_and(|list| {
+            list.objects.iter().any(|object| matches!(object, ExternalObject::Object(definition)
+                if matches!(definition.kind, ContainerKind::Embedded(_))
+                    && (definition.object.subtype == ObjectSubtype::Equation
+                        || definition.program_id.as_deref().is_some_and(|id| id.starts_with("Equation.")))))
+        });
+        let equations = if has_equations {
+            presentation.equations().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        debug_assert!(equations.is_sorted_by_key(litchi_ppt::equation::Equation::slide));
+        let mut equations = equations.into_iter().peekable();
         for (index, slide) in slides.iter().enumerate() {
             let atom = slide_atom(slide.record());
             let (master, title_master) =
@@ -558,12 +574,7 @@ impl Reader<'_, '_, '_> {
                 slide.outline_text_bodies(),
             )?;
             let mut shapes = shapes;
-            for equation in presentation
-                .equations()
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|equation| equation.slide() == index)
-            {
+            while let Some(equation) = equations.next_if(|equation| equation.slide() == index) {
                 let native = match equation.equation_native() {
                     Ok(native) => native,
                     Err(_) => {

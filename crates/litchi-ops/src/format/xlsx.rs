@@ -233,6 +233,22 @@ impl XlsxOwner {
 }
 
 impl Xlsx {
+    #[cfg(feature = "conversion")]
+    pub(crate) fn conversion_package(&self) -> Option<&litchi_xlsx::Package> {
+        if let XlsxOwner::Eager(package) = &self.0.owner
+            && self.0.ooxml_limits == Default::default()
+        {
+            Some(package)
+        } else {
+            None
+        }
+    }
+
+    #[cfg(feature = "conversion")]
+    pub(crate) fn conversion_input(&self) -> &OnceLock<Arc<Vec<u8>>> {
+        &self.0.conversion_input
+    }
+
     /// Check the retained source before an operation that will not otherwise
     /// touch the owner. Write transactions use this at their outer fence so a
     /// stale source wins over target/property admission and native errors.

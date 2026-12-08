@@ -133,6 +133,10 @@ pub(crate) struct Convert {
     /// Refuse conversions that would report a fidelity finding.
     #[arg(long)]
     pub(crate) fail_on_loss: bool,
+    /// Skip the output fidelity check. For DOC to DOCX, this also skips the
+    /// read-back that can reject unreadable generated DOCX content.
+    #[arg(long)]
+    pub(crate) no_verify_output: bool,
 }
 
 /// What `set`, `add` and `batch` do with a property the target does not

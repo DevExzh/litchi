@@ -50,3 +50,124 @@ pub use report::{
     Category, Converted, Finding, ImageKind, Location, PropertyGroup, Reason, Report, Severity,
     ShapeContainer, Story, TargetLimit,
 };
+
+/// Integration with the unified file handle. Callers must check the source and
+/// target as `check_pair` does and enforce the input byte limit. They must charge
+/// the shared budget for input bytes before dispatch and output bytes on success.
+#[doc(hidden)]
+#[cfg(any(feature = "word", feature = "sheet", feature = "slide"))]
+pub mod opened {
+    use super::{Converted, Error, FileFormat, Options, Result, Unsupported};
+    use crate::convert::write_limited;
+
+    /// A native source admitted under the converter's reader policy.
+    pub enum Package<'a> {
+        /// A Word document.
+        #[cfg(feature = "word")]
+        Doc(&'a litchi_doc::Package),
+        /// An Excel workbook with an eager BIFF reader.
+        #[cfg(feature = "sheet")]
+        Xls(&'a litchi_xls::Package),
+        /// A PowerPoint 97 or later presentation.
+        #[cfg(feature = "slide")]
+        Ppt(&'a litchi_ppt::Package),
+        /// An Office Open XML Word document.
+        #[cfg(feature = "word")]
+        Docx(&'a litchi_docx::Package),
+        /// An Office Open XML workbook.
+        #[cfg(feature = "sheet")]
+        Xlsx(&'a litchi_xlsx::Package),
+        /// A binary Excel workbook in an OPC package.
+        #[cfg(feature = "sheet")]
+        Xlsb(&'a litchi_xlsb::Package),
+        /// An Office Open XML presentation.
+        #[cfg(feature = "slide")]
+        Pptx(&'a litchi_pptx::Package),
+        /// A PowerPoint 4 or 95 presentation.
+        #[cfg(feature = "slide")]
+        PowerPoint95(&'a litchi_ppt::powerpoint95::Presentation),
+    }
+
+    impl Package<'_> {
+        /// Converts the admitted source and bounds publication of the output.
+        pub fn convert(self, target: FileFormat, options: &Options) -> Result<Converted<Vec<u8>>> {
+            macro_rules! publish {
+                ($converted:expr) => {
+                    $converted?.try_map(|output| {
+                        write_limited(
+                            options,
+                            |sink| output.write_to(sink),
+                            |error| Error::write(target, error),
+                        )
+                    })
+                };
+            }
+            match (self, target) {
+                #[cfg(feature = "word")]
+                (Self::Doc(doc), FileFormat::Docx) => {
+                    publish!(crate::word::doc_to_docx(doc, options))
+                },
+                #[cfg(feature = "sheet")]
+                (Self::Xls(book), FileFormat::Xlsb) => {
+                    publish!(crate::sheet::xls_to_xlsb(book, options))
+                },
+                #[cfg(feature = "sheet")]
+                (Self::Xls(book), FileFormat::Xlsx) => {
+                    publish!(crate::sheet::xls_to_xlsx(book, options))
+                },
+                #[cfg(feature = "slide")]
+                (Self::Ppt(ppt), FileFormat::Pptx) => {
+                    publish!(crate::slide::ppt_to_pptx(ppt, options))
+                },
+                #[cfg(feature = "slide")]
+                (Self::PowerPoint95(ppt), FileFormat::Pptx) => {
+                    publish!(crate::slide::powerpoint95_to_pptx(ppt, options))
+                },
+                #[cfg(feature = "word")]
+                (Self::Docx(doc), FileFormat::Doc) => {
+                    publish!(crate::word::docx_to_doc(doc, options))
+                },
+                #[cfg(feature = "sheet")]
+                (Self::Xlsx(book), FileFormat::Xlsb) => {
+                    publish!(crate::sheet::xlsx_to_xlsb(book, options))
+                },
+                #[cfg(feature = "sheet")]
+                (Self::Xlsx(book), FileFormat::Xls) => {
+                    publish!(crate::sheet::xlsx_to_xls(book, options))
+                },
+                #[cfg(feature = "sheet")]
+                (Self::Xlsb(book), FileFormat::Xlsx) => {
+                    publish!(crate::sheet::xlsb_to_xlsx(book, options))
+                },
+                #[cfg(feature = "sheet")]
+                (Self::Xlsb(book), FileFormat::Xls) => {
+                    publish!(crate::sheet::xlsb_to_xls(book, options))
+                },
+                #[cfg(feature = "slide")]
+                (Self::Pptx(ppt), FileFormat::Ppt) => {
+                    publish!(crate::slide::pptx_to_ppt(ppt, options))
+                },
+                (source, to) => Err(Error::Unsupported {
+                    from: match source {
+                        #[cfg(feature = "word")]
+                        Self::Docx(_) => FileFormat::Docx,
+                        #[cfg(feature = "sheet")]
+                        Self::Xlsx(_) => FileFormat::Xlsx,
+                        #[cfg(feature = "sheet")]
+                        Self::Xlsb(_) => FileFormat::Xlsb,
+                        #[cfg(feature = "slide")]
+                        Self::Pptx(_) => FileFormat::Pptx,
+                        #[cfg(feature = "word")]
+                        Self::Doc(_) => FileFormat::Doc,
+                        #[cfg(feature = "sheet")]
+                        Self::Xls(_) => FileFormat::Xls,
+                        #[cfg(feature = "slide")]
+                        Self::Ppt(_) | Self::PowerPoint95(_) => FileFormat::Ppt,
+                    },
+                    to,
+                    reason: Unsupported::NotAPair,
+                }),
+            }
+        }
+    }
+}

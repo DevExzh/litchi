@@ -82,7 +82,7 @@ fn convert_publishes_a_reported_target() {
         0,
         [
             "convert",
-            arg(&fixture("ooxml/docx/documentProperties.docx")),
+            arg(&fixture("ooxml/docx/comment.docx")),
             arg(&output),
             "--json",
         ],
@@ -92,7 +92,22 @@ fn convert_publishes_a_reported_target() {
     assert!(json["findings_retained"].is_number());
     assert!(json["findings_omitted"].is_number());
     assert_eq!(json["path"], output.display().to_string());
-    assert!(output.is_file());
+    let verified = std::fs::read(&output).unwrap();
+    let unchecked = expect(
+        0,
+        [
+            "convert",
+            arg(&fixture("ooxml/docx/comment.docx")),
+            arg(&output),
+            "--no-verify-output",
+            "--json",
+        ],
+    );
+    assert_eq!(std::fs::read(&output).unwrap(), verified);
+    assert!(
+        unchecked.json()["findings_retained"].as_u64().unwrap()
+            < json["findings_retained"].as_u64().unwrap()
+    );
 }
 
 /// An edit of a read-only legacy file suggests the `convert` command, not

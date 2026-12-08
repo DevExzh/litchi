@@ -1178,12 +1178,15 @@ impl File {
     /// The returned ``Converted`` contains target bytes and a typed fidelity
     /// report. ``on_loss=OnLoss.Fail`` refuses the first degraded or dropped
     /// construct. Resource limits are applied while the target is serialized.
-    #[pyo3(signature = (target, *, on_loss = OnLoss::Degrade, max_input_bytes = None, max_output_bytes = None, max_findings = None, max_xml_attributes = None))]
+    /// ``verify_output=False`` skips the output fidelity check. For DOC to DOCX,
+    /// it also skips the read-back that can reject unreadable generated DOCX content.
+    #[pyo3(signature = (target, *, on_loss = OnLoss::Degrade, verify_output = true, max_input_bytes = None, max_output_bytes = None, max_findings = None, max_xml_attributes = None))]
     fn convert_to(
         &self,
         py: Python<'_>,
         target: FileFormat,
         on_loss: OnLoss,
+        verify_output: bool,
         #[pyo3(from_py_with = ints::max_input_bytes)] max_input_bytes: Option<u64>,
         #[pyo3(from_py_with = ints::max_output_bytes)] max_output_bytes: Option<u64>,
         #[pyo3(from_py_with = ints::max_findings)] max_findings: Option<usize>,
@@ -1192,6 +1195,7 @@ impl File {
         let file = self.handle()?;
         let options = conversion::options(
             on_loss,
+            verify_output,
             max_input_bytes,
             max_output_bytes,
             max_findings,
@@ -1208,12 +1212,15 @@ impl File {
     ///
     /// The destination extension selects the target format. The existing
     /// destination is left untouched when conversion or publication fails.
-    #[pyo3(signature = (path, *, on_loss = OnLoss::Degrade, max_input_bytes = None, max_output_bytes = None, max_findings = None, max_xml_attributes = None))]
+    /// ``verify_output=False`` skips the output fidelity check. For DOC to DOCX,
+    /// it also skips the read-back that can reject unreadable generated DOCX content.
+    #[pyo3(signature = (path, *, on_loss = OnLoss::Degrade, verify_output = true, max_input_bytes = None, max_output_bytes = None, max_findings = None, max_xml_attributes = None))]
     fn export(
         &self,
         py: Python<'_>,
         path: PathBuf,
         on_loss: OnLoss,
+        verify_output: bool,
         #[pyo3(from_py_with = ints::max_input_bytes)] max_input_bytes: Option<u64>,
         #[pyo3(from_py_with = ints::max_output_bytes)] max_output_bytes: Option<u64>,
         #[pyo3(from_py_with = ints::max_findings)] max_findings: Option<usize>,
@@ -1222,6 +1229,7 @@ impl File {
         let file = self.handle()?;
         let options = conversion::options(
             on_loss,
+            verify_output,
             max_input_bytes,
             max_output_bytes,
             max_findings,
