@@ -1101,7 +1101,7 @@ fn directive_refusal(local: &[u8]) -> Refusal {
 
 /// Split a qualified name at its colon, refusing anything that is not one
 /// by the processor's rule: an `NCName`, optionally a colon and another.
-fn split_name(name: &[u8]) -> Result<(&[u8], &[u8]), Refusal> {
+pub(super) fn split_name(name: &[u8]) -> Result<(&[u8], &[u8]), Refusal> {
     let mut colon = None;
     let mut at_start = true;
     for (index, &byte) in name.iter().enumerate() {

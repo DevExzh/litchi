@@ -19,6 +19,11 @@ use super::scope::{Scope, Uri, UriId, has_duplicate_prefix, sorted_prefixes};
 use crate::xml::attributes::BytesStartExt as _;
 use crate::xml_name;
 
+mod ordinary;
+#[cfg(test)]
+mod ordinary_tests;
+use ordinary::OrdinaryTags;
+
 type R<T> = Result<T, Error>;
 
 const ACTIVE_MARKER_TEMPLATE: &[u8; 38] = b"litchi-mce-active-0000000000000000-00:";
@@ -463,12 +468,12 @@ pub(crate) fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 
 #[derive(Clone, Default)]
 struct Namespaces {
-    head: Option<Arc<NamespaceLayer>>,
+    head: Option<Rc<NamespaceLayer>>,
     bindings: usize,
 }
 
 struct NamespaceLayer {
-    parent: Option<Arc<NamespaceLayer>>,
+    parent: Option<Rc<NamespaceLayer>>,
     local: Vec<(String, String)>,
 }
 
@@ -546,7 +551,7 @@ impl Namespaces {
             ));
         }
         Ok(Self {
-            head: Some(Arc::new(NamespaceLayer {
+            head: Some(Rc::new(NamespaceLayer {
                 parent: self.head.clone(),
                 local,
             })),
@@ -584,11 +589,11 @@ impl<'a> Resolver<'a> {
 /// `with_local` shares the parent layer verbatim when an element declares
 /// nothing, so distinct pointers imply at least one intervening declaration.
 #[inline]
-fn hoists(head: Option<&Arc<NamespaceLayer>>, stop: Option<&Arc<NamespaceLayer>>) -> bool {
+fn hoists(head: Option<&Rc<NamespaceLayer>>, stop: Option<&Rc<NamespaceLayer>>) -> bool {
     match (head, stop) {
         (None, _) => false,
         (Some(_), None) => true,
-        (Some(head), Some(stop)) => !Arc::ptr_eq(head, stop),
+        (Some(head), Some(stop)) => !Rc::ptr_eq(head, stop),
     }
 }
 
@@ -681,13 +686,13 @@ fn frame_hoists(frame: &Frame) -> bool {
 /// The namespace scope an element's output already carries at its nearest
 /// emitted ancestor; [`hoisted_for_children`] re-declares the difference.
 struct Inherited<'a> {
-    emitted: Option<&'a Arc<NamespaceLayer>>,
+    emitted: Option<&'a Rc<NamespaceLayer>>,
 }
 
 impl Inherited<'_> {
     /// The scope children inherit as already emitted: this element's own scope
     /// when it reached the output, otherwise the scope it inherited.
-    fn after(&self, ctx: &Ctx, emitted: bool) -> Option<Arc<NamespaceLayer>> {
+    fn after(&self, ctx: &Ctx, emitted: bool) -> Option<Rc<NamespaceLayer>> {
         if emitted {
             ctx.ns.head.clone()
         } else {
@@ -697,7 +702,7 @@ impl Inherited<'_> {
 }
 
 struct DirectiveLayer {
-    parent: Option<Arc<DirectiveLayer>>,
+    parent: Option<Rc<DirectiveLayer>>,
     ignorable: HashSet<UriId>,
     process: Patterns<UriId>,
     preserve_elements: Patterns<UriId>,
@@ -707,7 +712,7 @@ struct DirectiveLayer {
 #[derive(Clone)]
 struct Ctx {
     ns: Namespaces,
-    directives: Option<Arc<DirectiveLayer>>,
+    directives: Option<Rc<DirectiveLayer>>,
     opaque: bool,
 }
 
@@ -745,7 +750,7 @@ impl Ctx {
 }
 
 /// Whether a directive layer from `head` outward makes `namespace` ignorable.
-fn ignorable_in(head: &Option<Arc<DirectiveLayer>>, namespace: UriId) -> bool {
+fn ignorable_in(head: &Option<Rc<DirectiveLayer>>, namespace: UriId) -> bool {
     let mut layer = head.as_deref();
     while let Some(current) = layer {
         if current.ignorable.contains(&namespace) {
@@ -757,7 +762,7 @@ fn ignorable_in(head: &Option<Arc<DirectiveLayer>>, namespace: UriId) -> bool {
 }
 
 fn pattern_directive_matches(
-    head: &Option<Arc<DirectiveLayer>>,
+    head: &Option<Rc<DirectiveLayer>>,
     namespace: UriId,
     local: &str,
     select: impl Fn(&DirectiveLayer) -> &Patterns<UriId>,
@@ -775,25 +780,79 @@ fn pattern_directive_matches(
     false
 }
 
-struct BoundedOutput {
+struct BoundedOutput<'a> {
+    source: &'a [u8],
+    /// Consecutive source events awaiting a single copy into the output.
+    pending: std::ops::Range<usize>,
+    grew: bool,
     bytes: Vec<u8>,
     length: usize,
     max: usize,
     retain: bool,
 }
 
-impl BoundedOutput {
-    fn new(hint: usize, max: usize, retain: bool) -> R<Self> {
+impl<'a> BoundedOutput<'a> {
+    fn new(xml: &'a [u8], max: usize, retain: bool) -> R<Self> {
         let mut bytes = Vec::new();
         if retain {
-            reserve_exact(&mut bytes, hint.min(max), "MCE output")?;
+            reserve_exact(&mut bytes, xml.len().min(max), "MCE output")?;
         }
+        let origin = litchi_core::xml::ReaderOrigin::of(xml);
         Ok(Self {
+            source: &xml[origin.skipped()..],
+            pending: 0..0,
+            grew: false,
             bytes,
             length: 0,
             max,
             retain,
         })
+    }
+
+    /// Accumulate a verbatim event. When the whole event would cross the
+    /// bound, the caller uses the normal writer so the first surplus write
+    /// reports exactly the same observed byte count.
+    fn copy_source(&mut self, start: usize, len: usize) -> R<bool> {
+        if len > self.max - self.length {
+            return Ok(false);
+        }
+        if self.retain {
+            let end = start
+                .checked_add(len)
+                .filter(|&end| end <= self.source.len())
+                .ok_or_else(|| bad("MCE source event is outside the input"))?;
+            if self.pending.end != start {
+                self.reserve(0)?;
+                self.pending.start = start;
+            }
+            self.pending.end = end;
+        }
+        self.length += len;
+        Ok(true)
+    }
+
+    /// The projection spells an empty element as a start and an end. Reserve
+    /// both together when they fit, preserving the original refusal otherwise.
+    fn empty_tag(&mut self, tag: &[u8], name: &[u8]) -> R<()> {
+        if let Some(size) = tag
+            .len()
+            .checked_add(name.len())
+            .and_then(|n| n.checked_add(5))
+            && size <= self.max - self.length
+        {
+            self.reserve(size)?;
+            if self.retain {
+                self.bytes.push(b'<');
+                self.bytes.extend_from_slice(tag);
+                self.bytes.extend_from_slice(b"></");
+                self.bytes.extend_from_slice(name);
+                self.bytes.push(b'>');
+            }
+            self.length += size;
+            return Ok(());
+        }
+        write_plain_start(self, tag)?;
+        write_end(self, name)
     }
 
     #[inline]
@@ -824,26 +883,31 @@ impl BoundedOutput {
         if len > self.max {
             return Err(limit(LimitKind::OutputBytes, len, self.max));
         }
-        if self.retain && additional > self.bytes.capacity().saturating_sub(self.length) {
-            // Grow geometrically so a document that outgrows the input-sized
-            // hint costs a logarithmic number of reallocations instead of one
-            // per written run, and clamp the request to the configured output
-            // bound so the reservation never asks for more than the limit
-            // already admits.
-            let target = self
-                .bytes
-                .capacity()
-                .saturating_mul(2)
-                .min(self.max)
-                .max(len);
-            let grow = target.saturating_sub(self.length);
+        if self.retain && len > self.bytes.capacity() {
+            // A few expanded empty tags can put a large part just over the
+            // input-sized reservation. On the first spill, leave room for the
+            // remaining input and its markup, up to ordinary geometric growth.
+            // Further spills grow geometrically even if that estimate was low.
+            let geometric = self.bytes.capacity().saturating_mul(2).max(len);
+            let target = if self.grew {
+                geometric
+            } else {
+                self.grew = true;
+                let remaining = self.source.len() - self.pending.end;
+                geometric.min(
+                    len.saturating_add(remaining.saturating_mul(2))
+                        .saturating_add(4096),
+                )
+            }
+            .min(self.max);
+            let grow = target - self.bytes.len();
             self.bytes
                 .try_reserve_exact(grow)
                 // Spare capacity is optional: under allocator pressure, retry
                 // the minimum allocation needed for this admitted write.
                 .or_else(|source| {
                     if target > len {
-                        self.bytes.try_reserve_exact(additional)
+                        self.bytes.try_reserve_exact(len - self.bytes.len())
                     } else {
                         Err(source)
                     }
@@ -853,15 +917,21 @@ impl BoundedOutput {
                     source,
                 })?;
         }
+        if !self.pending.is_empty() {
+            self.bytes
+                .extend_from_slice(&self.source[self.pending.clone()]);
+            self.pending.start = self.pending.end;
+        }
         Ok(())
     }
 
-    fn into_inner(self) -> Vec<u8> {
-        self.bytes
+    fn into_inner(mut self) -> R<Vec<u8>> {
+        self.reserve(0)?;
+        Ok(self.bytes)
     }
 }
 enum Mode {
-    Emit(String),
+    Emit,
     Unwrap,
     Skip,
     Alt {
@@ -872,13 +942,15 @@ enum Mode {
     Branch,
 }
 struct Frame {
+    depth: usize,
+    changes_names: bool,
     ctx: Ctx,
     mode: Mode,
     active: bool,
     /// Namespace scope already present in the output at this frame's nearest
     /// emitted ancestor; declarations between it and `ctx.ns` are hoisted onto
     /// the first emitted descendant.
-    emitted_ns: Option<Arc<NamespaceLayer>>,
+    emitted_ns: Option<Rc<NamespaceLayer>>,
     /// Whether the element declared namespaces: its declarations are then the
     /// layer at `ctx.ns.head`, and [`Scope`] holds them until it closes.
     declares: bool,
@@ -887,15 +959,108 @@ struct Frame {
     hoisted: Option<Hoisted>,
 }
 
-/// One source attribute: its qualified name borrowed from the event, its
-/// normalized value borrowed unless quick-xml had to unescape or normalize it,
-/// and whether the compatibility filter keeps it in the output.
+/// An attribute on a tag that reached the full compatibility handler.
 struct Attr<'a> {
     key: &'a str,
-    value: Cow<'a, str>,
+    value: AttributeValue<'a>,
     keep: bool,
 }
 
+enum AttributeValue<'a> {
+    /// ASCII with no references or normalization. A copied or discarded
+    /// attribute never needs to turn these bytes into text.
+    Plain(&'a [u8]),
+    /// Other values pass through the decoder immediately, so an invalid
+    /// reference or UTF-8 sequence still fails in source attribute order.
+    Normalized(Cow<'a, str>),
+}
+
+impl AttributeValue<'_> {
+    fn text(&self) -> R<&str> {
+        match self {
+            Self::Plain(bytes) => str::from_utf8(bytes).map_err(xerr),
+            Self::Normalized(value) => Ok(value),
+        }
+    }
+
+    fn unchanged(&self) -> bool {
+        matches!(self, Self::Plain(_) | Self::Normalized(Cow::Borrowed(_)))
+    }
+}
+
+impl Attr<'_> {
+    const EMPTY: Self = Self {
+        key: "",
+        value: AttributeValue::Plain(b""),
+        keep: true,
+    };
+}
+
+fn read_attributes<'a, 's>(
+    e: &'a BytesStart<'_>,
+    d: Decoder,
+    lim: &Limits,
+    inline: &'s mut [Attr<'a>; 8],
+    overflow: &'s mut Vec<Attr<'a>>,
+) -> R<&'s mut [Attr<'a>]> {
+    let max_attributes = lim
+        .max_attributes_per_element
+        .min(ATTRIBUTES_PER_ELEMENT_CEILING);
+    let mut attributes = 0usize;
+    for a in e.checked_attributes() {
+        // Counted before the item is inspected: the first 32 names use
+        // quick-xml's bounded linear check and later names use the ordered
+        // map check, so the limit bounds all duplicate-check work for the
+        // tag.
+        attributes = attributes
+            .checked_add(1)
+            .ok_or_else(|| limit_lower_bound(LimitKind::Attributes, max_attributes))?;
+        if attributes > max_attributes {
+            return Err(limit(LimitKind::Attributes, attributes, max_attributes));
+        }
+        let a = a.map_err(xerr)?;
+        let item = Attr {
+            key: str::from_utf8(a.key.into_inner()).map_err(xerr)?,
+            value: match a.value {
+                Cow::Borrowed(bytes) if bytes.iter().copied().all(ordinary::plain_byte) => {
+                    AttributeValue::Plain(bytes)
+                },
+                _ => AttributeValue::Normalized(
+                    a.decoded_and_normalized_value(XmlVersion::Explicit1_0, d)
+                        .map_err(xerr)?,
+                ),
+            },
+            keep: true,
+        };
+        if let Some(slot) = inline.get_mut(attributes - 1) {
+            *slot = item;
+        } else {
+            if overflow.is_empty() {
+                reserve_amortized(overflow, attributes, "MCE attributes")?;
+                overflow.extend(
+                    inline
+                        .iter_mut()
+                        .map(|slot| std::mem::replace(slot, Attr::EMPTY)),
+                );
+            }
+            reserve_amortized(overflow, 1, "MCE attributes")?;
+            overflow.push(item);
+        }
+    }
+    Ok(if overflow.is_empty() {
+        &mut inline[..attributes]
+    } else {
+        overflow.as_mut_slice()
+    })
+}
+
+/// Apply the compatibility profile to an OOXML part.
+///
+/// The namespace pre-scan recognizes literal and reference-encoded namespace
+/// declarations. When it rules out MCE, the input and output byte bounds
+/// apply and the result borrows the entire input. Parts that enter the XML
+/// processor also enforce the structural limits on ordinary descendants.
+///
 /// # Errors
 ///
 /// Returns an error when input violates OOXML constraints, exceeds a configured
@@ -912,7 +1077,7 @@ fn process_markup_compatibility_inner<'a>(
     xml: &'a [u8],
     caps: &Capabilities,
     lim: &Limits,
-    mut observer: Option<&mut OffsetObserver>,
+    observer: Option<&mut OffsetObserver>,
     retain_output: bool,
 ) -> R<Output<'a>> {
     if xml.len() > lim.max_input_bytes {
@@ -933,72 +1098,136 @@ fn process_markup_compatibility_inner<'a>(
             report: Report::default(),
         });
     }
+    process_bound_xml::<true>(xml, caps, lim, observer, retain_output)
+}
+
+fn process_bound_xml<'a, const COPY_ORDINARY: bool>(
+    xml: &'a [u8],
+    caps: &Capabilities,
+    lim: &Limits,
+    mut observer: Option<&mut OffsetObserver>,
+    retain_output: bool,
+) -> R<Output<'a>> {
     let mut r = Reader::from_reader(xml);
     r.config_mut().trim_text(false);
     let mut stack = Vec::new();
-    let mut out = BoundedOutput::new(xml.len(), lim.max_output_bytes, retain_output)?;
+    let mut out = BoundedOutput::new(xml, lim.max_output_bytes, retain_output)?;
     let mut rep = Report::default();
     let mut root = false;
     let mut scope = Scope::new(caps);
-    let mut buf = Vec::new();
+    let mut ordinary = OrdinaryTags::new();
+    let mut depth = 0;
     loop {
         let event_start = usize::try_from(r.buffer_position())
             .map_err(|_| bad("MCE source event offset overflowed"))?;
         let d = r.decoder();
-        match r.read_event_into(&mut buf) {
-            Ok(Event::Start(e)) => {
-                let active = start(
-                    &e, d, false, caps, lim, &mut stack, &mut out, &mut rep, &mut root, &mut scope,
-                )?;
+        let event = r.read_event().map_err(xerr)?;
+        let empty = matches!(event, Event::Empty(_));
+        match event {
+            Event::Start(e) | Event::Empty(e) => {
+                if depth >= lim.max_depth {
+                    return Err(limit(
+                        LimitKind::Depth,
+                        depth.saturating_add(1),
+                        lim.max_depth,
+                    ));
+                }
+                let element_depth = depth + 1;
+                let active = if COPY_ORDINARY
+                    && let Some(parent) = stack.last()
+                    && let Some(tag) = out
+                        .source
+                        .get(event_start..)
+                        .and_then(|tail| tail.get(1..)?.get(..e.len()))
+                        .filter(|&tag| std::ptr::eq(tag, e.as_ref()))
+                    && ordinary.can_copy(&e, tag, parent, &scope, lim)
+                {
+                    if empty {
+                        out.empty_tag(e.as_ref(), e.name().as_ref())?;
+                    } else if !out.copy_source(event_start, e.len() + 2)? {
+                        write_plain_start(&mut out, e.as_ref())?;
+                    }
+                    true
+                } else {
+                    let active = start(
+                        &e,
+                        d,
+                        empty,
+                        caps,
+                        lim,
+                        &mut stack,
+                        &mut out,
+                        &mut rep,
+                        &mut root,
+                        &mut scope,
+                        element_depth,
+                    )?;
+                    if !empty && stack.last().is_some_and(|frame| frame.changes_names) {
+                        ordinary.reset();
+                    }
+                    active
+                };
                 if let Some(observer) = observer.as_deref_mut() {
                     observer.observe(event_start, active);
                 }
-            },
-            Ok(Event::Empty(e)) => {
-                let active = start(
-                    &e, d, true, caps, lim, &mut stack, &mut out, &mut rep, &mut root, &mut scope,
-                )?;
-                if let Some(observer) = observer.as_deref_mut() {
-                    observer.observe(event_start, active);
+                if !empty {
+                    depth = element_depth;
                 }
             },
-            Ok(Event::End(_)) => {
-                let f: Frame = stack.pop().ok_or_else(|| bad("unexpected end"))?;
-                // The frame was at depth `stack.len() + 1`.
-                scope.truncate(stack.len() + 1);
-                match f.mode {
-                    Mode::Alt { choices: 0, .. } => {
-                        return Err(bad("AlternateContent requires Choice"));
-                    },
-                    Mode::Emit(q) if f.active => {
-                        out.extend_from_slice(b"</")?;
-                        out.extend_from_slice(q.as_bytes())?;
-                        out.push(b'>')?;
-                    },
-                    Mode::Emit(_) | Mode::Unwrap | Mode::Skip | Mode::Alt { .. } | Mode::Branch => {
-                    },
+            Event::End(e) => {
+                let frame = stack.last().ok_or_else(|| bad("unexpected end"))?;
+                if frame.depth == depth {
+                    let frame = stack.pop().ok_or_else(|| bad("unexpected end"))?;
+                    if frame.declares {
+                        scope.truncate(depth);
+                    }
+                    if frame.changes_names {
+                        ordinary.reset();
+                    }
+                    match frame.mode {
+                        Mode::Alt { choices: 0, .. } => {
+                            return Err(bad("AlternateContent requires Choice"));
+                        },
+                        Mode::Emit if frame.active => write_end(&mut out, e.name().as_ref())?,
+                        Mode::Emit
+                        | Mode::Unwrap
+                        | Mode::Skip
+                        | Mode::Alt { .. }
+                        | Mode::Branch => {},
+                    }
+                } else {
+                    let name = e.name();
+                    let len = name.as_ref().len() + 3;
+                    // quick-xml trims whitespace inside a closing tag. The
+                    // full processor emits its checked name without that space.
+                    if r.buffer_position() - event_start as u64 != len as u64
+                        || !out.copy_source(event_start, len)?
+                    {
+                        write_end(&mut out, name.as_ref())?;
+                    }
                 }
+                depth -= 1;
             },
-            Ok(Event::Text(e)) => {
-                if visible(&stack) {
+            Event::Text(e) => {
+                if visible(&stack) && (!COPY_ORDINARY || !out.copy_source(event_start, e.len())?) {
                     out.extend_from_slice(e.as_ref())?;
                 }
             },
-            Ok(Event::CData(e)) => {
+            Event::CData(e) => {
                 if visible(&stack) {
                     out.extend_from_slice(b"<![CDATA[")?;
                     out.extend_from_slice(e.as_ref())?;
                     out.extend_from_slice(b"]]>")?;
                 }
             },
-            Ok(Event::Comment(e)) => {
+            Event::Comment(e) => {
                 if visible(&stack) {
                     out.extend_from_slice(b"<!--")?;
                     out.extend_from_slice(e.as_ref())?;
                     out.extend_from_slice(b"-->")?;
                 }
             },
-            Ok(Event::Decl(e)) => {
+            Event::Decl(e) => {
                 if stack.is_empty() && !root {
                     out.extend_from_slice(b"<?")?;
                     out.extend_from_slice(e.as_ref())?;
@@ -1007,7 +1236,7 @@ fn process_markup_compatibility_inner<'a>(
                     return Err(bad("late XML declaration"));
                 }
             },
-            Ok(Event::GeneralRef(e)) => {
+            Event::GeneralRef(e) => {
                 if visible(&stack) {
                     let n = e.decode().map_err(xerr)?;
                     if e.resolve_char_ref().map_err(xerr)?.is_none()
@@ -1020,19 +1249,17 @@ fn process_markup_compatibility_inner<'a>(
                     out.push(b';')?;
                 }
             },
-            Ok(Event::DocType(_) | Event::PI(_)) => {
+            Event::DocType(_) | Event::PI(_) => {
                 return Err(bad("DTD and processing instructions are rejected"));
             },
-            Ok(Event::Eof) => break,
-            Err(e) => return Err(Error::Xml(e.to_string())),
+            Event::Eof => break,
         }
-        buf.clear();
     }
-    if !stack.is_empty() {
+    if depth != 0 {
         return Err(bad("unterminated XML"));
     }
     Ok(Output {
-        xml: Cow::Owned(out.into_inner()),
+        xml: Cow::Owned(out.into_inner()?),
         report: rep,
     })
 }
@@ -1043,58 +1270,29 @@ fn start(
     caps: &Capabilities,
     lim: &Limits,
     st: &mut Vec<Frame>,
-    out: &mut BoundedOutput,
+    out: &mut BoundedOutput<'_>,
     rep: &mut Report,
     root: &mut bool,
     scope: &mut Scope,
+    depth: usize,
 ) -> R<bool> {
-    if st.len() >= lim.max_depth {
-        return Err(limit(
-            LimitKind::Depth,
-            st.len().checked_add(1).unwrap_or(usize::MAX),
-            lim.max_depth,
-        ));
-    }
-    let depth = st.len() + 1;
     let q = str::from_utf8(e.name().into_inner()).map_err(xerr)?;
-    let mut raw = Vec::new();
-    let max_attributes = lim
-        .max_attributes_per_element
-        .min(ATTRIBUTES_PER_ELEMENT_CEILING);
-    let mut attributes = 0usize;
-    for a in e.checked_attributes() {
-        // Counted before the item is inspected: the first 32 names use
-        // quick-xml's bounded linear check and later names use the ordered
-        // map check, so the limit bounds all duplicate-check work for the
-        // tag.
-        attributes = attributes
-            .checked_add(1)
-            .ok_or_else(|| limit_lower_bound(LimitKind::Attributes, max_attributes))?;
-        if attributes > max_attributes {
-            return Err(limit(LimitKind::Attributes, attributes, max_attributes));
-        }
-        let a = a.map_err(xerr)?;
-        reserve_amortized(&mut raw, 1, "MCE attributes")?;
-        raw.push(Attr {
-            key: str::from_utf8(a.key.into_inner()).map_err(xerr)?,
-            value: a
-                .decoded_and_normalized_value(XmlVersion::Explicit1_0, d)
-                .map_err(xerr)?,
-            keep: true,
-        });
-    }
+    let mut inline = [const { Attr::EMPTY }; 8];
+    let mut overflow = Vec::new();
+    let raw = read_attributes(e, d, lim, &mut inline, &mut overflow)?;
     let mut c = st.last().map_or_else(Ctx::root, |f| f.ctx.clone());
     let mut local_namespaces = Vec::new();
-    for a in &raw {
+    for a in raw.iter() {
         if a.key == "xmlns" {
             reserve_amortized(&mut local_namespaces, 1, "MCE namespace declarations")?;
-            local_namespaces.push((String::new(), a.value.as_ref().to_owned()));
+            local_namespaces.push((String::new(), a.value.text()?.to_owned()));
         } else if let Some(p) = a.key.strip_prefix("xmlns:") {
-            if !xml_name::is_ncname(p) || a.value.is_empty() {
+            let namespace = a.value.text()?;
+            if !xml_name::is_ncname(p) || namespace.is_empty() {
                 return Err(bad("invalid namespace"));
             }
             reserve_amortized(&mut local_namespaces, 1, "MCE namespace declarations")?;
-            local_namespaces.push((p.into(), a.value.as_ref().to_owned()));
+            local_namespaces.push((p.into(), namespace.to_owned()));
         }
     }
     let declares = !local_namespaces.is_empty();
@@ -1105,7 +1303,7 @@ fn start(
         }
     }
     let (namespace, local) = expand_parts(q, resolver(scope, &c.ns), true)?;
-    validate_expanded_attribute_duplicates(&raw, resolver(scope, &c.ns))?;
+    validate_expanded_attribute_duplicates(raw, resolver(scope, &c.ns))?;
     let parent_active = st.last().is_none_or(|f| f.active);
     if c.opaque {
         let hoisted = if parent_active {
@@ -1123,7 +1321,7 @@ fn start(
                     out,
                     q,
                     &c,
-                    &mut raw,
+                    raw,
                     false,
                     rep,
                     e.as_ref(),
@@ -1133,21 +1331,23 @@ fn start(
                 )?;
             }
             Frame {
+                depth,
+                changes_names: declares,
                 emitted_ns: inherited.after(&c, parent_active),
                 ctx: c,
-                mode: Mode::Emit(q.to_owned()),
+                mode: Mode::Emit,
                 active: parent_active,
                 declares,
                 hoisted: None,
             }
         };
-        close(st, frame, empty, out, scope)?;
+        close(st, frame, empty, q, out, scope)?;
         return Ok(parent_active);
     }
 
     let mut directives = Vec::new();
     let mut tokens = 0usize;
-    for a in &raw {
+    for a in raw.iter() {
         if a.key == "xmlns" || a.key.starts_with("xmlns:") {
             continue;
         }
@@ -1165,8 +1365,9 @@ fn start(
         ) {
             return Err(bad("unknown MCE attribute"));
         }
+        let value = a.value.text()?;
         tokens = tokens
-            .checked_add(a.value.split_whitespace().count())
+            .checked_add(value.split_whitespace().count())
             .ok_or_else(|| {
                 limit_lower_bound(LimitKind::DirectiveTokens, lim.max_directive_tokens)
             })?;
@@ -1178,9 +1379,10 @@ fn start(
             ));
         }
         reserve_amortized(&mut directives, 1, "MCE directives")?;
-        directives.push((local, a.value.as_ref()));
+        directives.push((local, value));
     }
 
+    let changes_names = declares || !directives.is_empty();
     if !directives.is_empty() {
         apply_directives(&c.ns, &mut c.directives, &directives, scope)?;
     }
@@ -1195,13 +1397,13 @@ fn start(
     if scope.is_mce(namespace.id) {
         match local {
             "AlternateContent" => {
-                validate_alternate_attributes(&raw, &c, scope, AlternateKind::Container)?;
+                validate_alternate_attributes(raw, &c, scope, AlternateKind::Container)?;
             },
             "Choice" => {
-                validate_alternate_attributes(&raw, &c, scope, AlternateKind::Choice)?;
+                validate_alternate_attributes(raw, &c, scope, AlternateKind::Choice)?;
             },
             "Fallback" => {
-                validate_alternate_attributes(&raw, &c, scope, AlternateKind::Fallback)?;
+                validate_alternate_attributes(raw, &c, scope, AlternateKind::Fallback)?;
             },
             _ => {},
         }
@@ -1237,8 +1439,7 @@ fn start(
                             lim.max_choices_per_alternate,
                         ));
                     }
-                    let req =
-                        attr(&raw, "Requires")?.ok_or_else(|| bad("Choice lacks Requires"))?;
+                    let req = attr(raw, "Requires")?.ok_or_else(|| bad("Choice lacks Requires"))?;
                     let mut ok = true;
                     let mut count = 0;
                     for p in req.split_whitespace() {
@@ -1288,6 +1489,8 @@ fn start(
                 emitted: parent.and_then(|f| f.emitted_ns.as_ref()),
             };
             Frame {
+                depth,
+                changes_names,
                 emitted_ns: inherited.after(&c, false),
                 ctx: c,
                 mode,
@@ -1296,7 +1499,7 @@ fn start(
                 hoisted: None,
             }
         };
-        close(st, frame, empty, out, scope)?;
+        close(st, frame, empty, q, out, scope)?;
         return Ok(active);
     }
     let mut active = parent_active;
@@ -1315,9 +1518,9 @@ fn start(
     } else if c.is_ignorable(namespace.id) && !scope.understood(namespace.id) {
         if c.preserves_element(namespace.id, local) {
             rep.preserved_elements += 1;
-            Mode::Emit(q.to_owned())
+            Mode::Emit
         } else if c.processes(namespace.id, local) {
-            for a in &raw {
+            for a in raw.iter() {
                 let (namespace, local) = expand_parts(a.key, resolver(scope, &c.ns), false)?;
                 if scope.is_xml(namespace.id) && matches!(local, "base" | "lang" | "space") {
                     return Err(bad("xml context attribute on unwrapped element"));
@@ -1331,9 +1534,9 @@ fn start(
             Mode::Skip
         }
     } else {
-        Mode::Emit(q.to_owned())
+        Mode::Emit
     };
-    let emitted = matches!(mode, Mode::Emit(_)) && active;
+    let emitted = matches!(mode, Mode::Emit) && active;
     let hoisted = if emitted { hoisted_if_any(st)? } else { None };
     let frame = {
         let parent = st.last();
@@ -1345,7 +1548,7 @@ fn start(
                 out,
                 q,
                 &c,
-                &mut raw,
+                raw,
                 true,
                 rep,
                 e.as_ref(),
@@ -1361,6 +1564,8 @@ fn start(
             *root = true;
         }
         Frame {
+            depth,
+            changes_names,
             emitted_ns: inherited.after(&c, emitted),
             ctx: c,
             mode,
@@ -1369,7 +1574,7 @@ fn start(
             hoisted: None,
         }
     };
-    close(st, frame, empty, out, scope)?;
+    close(st, frame, empty, q, out, scope)?;
     Ok(emitted)
 }
 
@@ -1381,7 +1586,7 @@ fn start(
 /// element builds none of these sets.
 fn apply_directives(
     ns: &Namespaces,
-    head: &mut Option<Arc<DirectiveLayer>>,
+    head: &mut Option<Rc<DirectiveLayer>>,
     directives: &[(&str, &str)],
     scope: &Scope,
 ) -> R<()> {
@@ -1484,7 +1689,7 @@ fn apply_directives(
         || !local_preserve_elements.is_empty()
         || !local_preserve_attributes.is_empty()
     {
-        *head = Some(Arc::new(DirectiveLayer {
+        *head = Some(Rc::new(DirectiveLayer {
             parent: head.take(),
             ignorable: new_ignorable,
             process: local_process,
@@ -1519,20 +1724,18 @@ fn close(
     st: &mut Vec<Frame>,
     f: Frame,
     empty: bool,
-    out: &mut BoundedOutput,
+    q: &str,
+    out: &mut BoundedOutput<'_>,
     scope: &mut Scope,
 ) -> R<()> {
     if empty {
-        // The element would have been at depth `st.len() + 1`.
-        scope.truncate(st.len() + 1);
+        if f.declares {
+            scope.truncate(f.depth);
+        }
         match f.mode {
-            Mode::Emit(q) if f.active => {
-                out.extend_from_slice(b"</")?;
-                out.extend_from_slice(q.as_bytes())?;
-                out.push(b'>')?;
-            },
+            Mode::Emit if f.active => write_end(out, q.as_bytes())?,
             Mode::Alt { .. } => return Err(bad("empty AlternateContent")),
-            Mode::Emit(_) | Mode::Unwrap | Mode::Skip | Mode::Branch => {},
+            Mode::Emit | Mode::Unwrap | Mode::Skip | Mode::Branch => {},
         }
     } else {
         reserve_amortized(st, 1, "MCE element stack")?;
@@ -1570,7 +1773,7 @@ fn attr<'a>(r: &'a [Attr<'_>], n: &str) -> R<Option<&'a str>> {
             if v.is_some() {
                 return Err(bad("duplicate attribute"));
             }
-            v = Some(a.value.as_ref());
+            v = Some(a.value.text()?);
         }
     }
     Ok(v)
@@ -1739,7 +1942,7 @@ fn parse_qname_target(token: &str, ns: Resolver<'_>, wildcard: bool) -> R<NamePa
     Ok(NamePattern::Exact(namespace, local.into()))
 }
 fn write_start(
-    o: &mut BoundedOutput,
+    o: &mut BoundedOutput<'_>,
     q: &str,
     ctx: &Ctx,
     raw: &mut [Attr<'_>],
@@ -1793,15 +1996,13 @@ fn write_start(
 
     if !rewrite
         && hoisted.is_none()
-        && raw.iter().all(|a| matches!(a.value, Cow::Borrowed(_)))
+        && raw.iter().all(|a| a.value.unchanged())
         && !tag.iter().any(|byte| matches!(*byte, b'&' | b'<'))
     {
         // Nothing is dropped, nothing has to be re-declared, no value was
         // unescaped or normalized and no value holds markup: the source start
         // tag already is the output start tag, so copy its bytes.
-        o.push(b'<')?;
-        o.extend_from_slice(tag)?;
-        return o.push(b'>');
+        return write_plain_start(o, tag);
     }
 
     o.push(b'<')?;
@@ -1835,11 +2036,23 @@ fn write_start(
         o.push(b' ')?;
         o.extend_from_slice(a.key.as_bytes())?;
         o.extend_from_slice(b"=\"")?;
-        esc(o, &a.value)?;
+        esc(o, a.value.text()?)?;
         o.push(b'\"')?;
     }
     o.push(b'>')?;
     Ok(())
+}
+
+fn write_plain_start(out: &mut BoundedOutput<'_>, tag: &[u8]) -> R<()> {
+    out.push(b'<')?;
+    out.extend_from_slice(tag)?;
+    out.push(b'>')
+}
+
+fn write_end(out: &mut BoundedOutput<'_>, name: &[u8]) -> R<()> {
+    out.extend_from_slice(b"</")?;
+    out.extend_from_slice(name)?;
+    out.push(b'>')
 }
 
 /// Whether the element already declares `prefix` itself, in which case the
@@ -1856,7 +2069,7 @@ fn declares(raw: &[Attr<'_>], prefix: &str) -> bool {
         }
     })
 }
-fn esc(o: &mut BoundedOutput, s: &str) -> R<()> {
+fn esc(o: &mut BoundedOutput<'_>, s: &str) -> R<()> {
     for c in s.chars() {
         match c {
             '&' => o.extend_from_slice(b"&amp;")?,
