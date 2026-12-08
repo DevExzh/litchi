@@ -249,12 +249,15 @@ impl Writer<'_, '_, '_> {
         if let Some(b) = p.border {
             self.border(&mut a, "", b, loc, cat)?;
         }
-        if let Some(size) = p.size {
+        if p.size == Some(0) || p.size_cs == Some(0) {
+            self.loss(cat, loc)?;
+        }
+        if let Some(size) = p.size.filter(|v| *v > 0) {
             let size = half_points_to_pt(i64::from(size));
             attr(&mut a, "fo:font-size", &size);
             attr(&mut a, "style:font-size-asian", &size);
         }
-        if let Some(size) = p.size_cs {
+        if let Some(size) = p.size_cs.filter(|v| *v > 0) {
             attr(
                 &mut a,
                 "style:font-size-complex",
@@ -578,9 +581,6 @@ impl Writer<'_, '_, '_> {
                     }
                 }
             }
-            if style.hidden {
-                attr(&mut a, "style:hidden", "true");
-            }
             let mut children = String::new();
             match style.kind {
                 StyleKind::Paragraph => {
@@ -625,7 +625,8 @@ impl Writer<'_, '_, '_> {
                 },
                 StyleKind::Numbering => unreachable!(),
             }
-            if style.linked.is_some()
+            if style.hidden
+                || style.linked.is_some()
                 || style.semi_hidden
                 || style.unhide_when_used
                 || style.quick_format
@@ -640,12 +641,7 @@ impl Writer<'_, '_, '_> {
     }
 
     pub(super) fn paragraph_parent(&self, p: &Paragraph) -> Option<usize> {
-        p.props.style.or_else(|| {
-            self.doc
-                .styles
-                .iter()
-                .position(|s| s.is_default && s.kind == StyleKind::Paragraph)
-        })
+        p.props.style.or(self.default_paragraph)
     }
 
     pub(super) fn outline_and_list(&self, p: &Paragraph) -> (Option<u8>, Option<NumberingRef>) {

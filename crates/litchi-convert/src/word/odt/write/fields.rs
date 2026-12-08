@@ -14,6 +14,7 @@ struct Wrapper {
     tag: &'static str,
     attrs: String,
     scalar: bool,
+    link: Option<String>,
 }
 
 #[derive(Default)]
@@ -62,6 +63,18 @@ impl Fields {
                 return w.loss(Category::Fields, loc);
             }
             field.wrapper = wrapper(&field.code, w, loc)?;
+            if parents.iter().any(|p| {
+                p.wrapper
+                    .as_ref()
+                    .is_some_and(|v| v.tag == "text:a" || v.link.is_some())
+            }) {
+                if field.wrapper.as_ref().is_some_and(|v| v.tag == "text:a") {
+                    field.wrapper = None;
+                    w.loss(Category::Hyperlinks, loc)?;
+                } else if let Some(v) = &mut field.wrapper {
+                    v.link = None;
+                }
+            }
             if let Some(v) = &field.wrapper {
                 v.open(out);
             }
@@ -106,10 +119,18 @@ impl Fields {
 
 impl Wrapper {
     fn open(&self, out: &mut String) {
+        if let Some(href) = &self.link {
+            out.push_str("<text:a xlink:type=\"simple\"");
+            attr(out, "xlink:href", href);
+            out.push('>');
+        }
         let _ = write!(out, "<{}{}>", self.tag, self.attrs);
     }
     fn close(&self, out: &mut String) {
         let _ = write!(out, "</{}>", self.tag);
+        if self.link.is_some() {
+            out.push_str("</text:a>");
+        }
     }
 }
 
@@ -146,8 +167,9 @@ fn wrapper(code: &str, w: &mut Writer<'_, '_, '_>, loc: Location) -> Result<Opti
         .map(|v| v.to_ascii_uppercase())
         .unwrap_or_default();
     let mut a = String::new();
-    let args = &words.get(1..).unwrap_or_default();
+    let args = words.get(1..).unwrap_or_default();
     let mut used = 0;
+    let mut link = None;
     let tag = match keyword.as_str() {
         "PAGE" => "text:page-number",
         "NUMPAGES" => "text:page-count",
@@ -192,15 +214,19 @@ fn wrapper(code: &str, w: &mut Writer<'_, '_, '_>, loc: Location) -> Result<Opti
             if let Some(name) = args.first() {
                 attr(&mut a, "text:ref-name", name);
                 used = 1;
-                attr(
-                    &mut a,
-                    "text:reference-format",
-                    if args.iter().any(|s| s == "\\p") {
-                        "direction"
-                    } else {
-                        "text"
-                    },
-                );
+                let mut format = "text";
+                for option in &args[1..] {
+                    match option.as_str() {
+                        "\\p" => format = "direction",
+                        "\\w" => format = "number-all-superior",
+                        "\\n" => format = "number-no-superior",
+                        "\\r" => format = "number",
+                        "\\h" => link = Some(format!("#{name}")),
+                        _ => break,
+                    }
+                    used += 1;
+                }
+                attr(&mut a, "text:reference-format", format);
             } else {
                 w.rec
                     .degraded(Category::Fields, loc, Reason::CachedValueOnly)?;
@@ -233,12 +259,13 @@ fn wrapper(code: &str, w: &mut Writer<'_, '_, '_>, loc: Location) -> Result<Opti
         tag,
         attrs: a,
         scalar: tag != "text:a",
+        link,
     }))
 }
 
 /// Block-level extents of TOC fields. The cache can contain paragraphs,
 /// hyperlinks and nested page-reference fields of its own.
-pub(super) fn toc_ranges(blocks: &[Block]) -> HashMap<usize, usize> {
+pub(super) fn toc_ranges(blocks: &[Block]) -> HashMap<usize, (usize, String)> {
     let mut stack = Vec::<(usize, String, bool)>::new();
     let mut ranges = HashMap::new();
     for (i, block) in blocks.iter().enumerate() {
@@ -265,7 +292,7 @@ pub(super) fn toc_ranges(blocks: &[Block]) -> HashMap<usize, usize> {
                             .next()
                             .is_some_and(|s| s.eq_ignore_ascii_case("TOC"))
                     {
-                        ranges.insert(start, i);
+                        ranges.insert(start, (i, code));
                     }
                 },
                 _ => {},
@@ -273,4 +300,67 @@ pub(super) fn toc_ranges(blocks: &[Block]) -> HashMap<usize, usize> {
         }
     }
     ranges
+}
+
+pub(super) fn toc_source(code: &str, w: &mut Writer<'_, '_, '_>, loc: Location) -> Result<String> {
+    let words = arguments(code);
+    let mut args = words.iter().skip(1);
+    let mut levels = 3;
+    let mut links = false;
+    while let Some(s) = args.next() {
+        match s.as_str() {
+            "\\o" => match args
+                .next()
+                .and_then(|v| v.strip_prefix("1-"))
+                .and_then(|v| v.parse::<u8>().ok())
+                .filter(|n| (1..=9).contains(n))
+            {
+                Some(n) => levels = n,
+                None => w.loss(Category::Fields, loc)?,
+            },
+            "\\h" => links = true,
+            "\\u" => {}, // Paragraph outline levels are also emitted as headings.
+            _ => w.loss(Category::Fields, loc)?,
+        }
+    }
+    let mut templates = String::new();
+    for level in 1..=levels {
+        let id = format!("TOC{level}");
+        let style = w
+            .doc
+            .styles
+            .iter()
+            .position(|s| s.id.eq_ignore_ascii_case(&id))
+            .or_else(|| {
+                w.doc
+                    .styles
+                    .iter()
+                    .position(|s| s.is_default && s.kind == StyleKind::Paragraph)
+            });
+        let Some(style) = style.and_then(|i| w.named.get(i)) else {
+            // Without an entry style, retain the cache and let the consumer
+            // supply its default template when the index is updated.
+            if links {
+                w.loss(Category::Fields, loc)?;
+            }
+            continue;
+        };
+        let _ = write!(
+            templates,
+            "<text:table-of-content-entry-template text:outline-level=\"{level}\" text:style-name=\"{style}\">"
+        );
+        if links {
+            templates.push_str("<text:index-entry-link-start/>");
+        }
+        templates.push_str("<text:index-entry-text/><text:index-entry-tab-stop style:type=\"right\" style:leader-char=\".\"/><text:index-entry-page-number/>");
+        if links {
+            templates.push_str("<text:index-entry-link-end/>");
+        }
+        templates.push_str("</text:table-of-content-entry-template>");
+    }
+    Ok(element(
+        "text:table-of-content-source",
+        &format!(" text:outline-level=\"{levels}\""),
+        &templates,
+    ))
 }

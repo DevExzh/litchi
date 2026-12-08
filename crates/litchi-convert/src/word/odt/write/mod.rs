@@ -1,6 +1,7 @@
 //! Publishing a Word composition as an OpenDocument Text package.
 
 mod body;
+mod equations;
 mod fields;
 mod lists;
 mod meta;
@@ -20,6 +21,12 @@ use crate::word::model::*;
 use litchi_core::FileFormat;
 
 pub(in crate::word) fn write(doc: &Document, rec: &mut Recorder<'_>) -> Result<Vec<u8>> {
+    let bytes = package_bytes(doc, rec)?;
+    super::audit::verify(doc, &bytes, rec)?;
+    Ok(bytes)
+}
+
+fn package_bytes(doc: &Document, rec: &mut Recorder<'_>) -> Result<Vec<u8>> {
     let mut w = Writer::new(doc, rec);
     let mut shell = StylesXml::default();
     w.prepare_media()?;
@@ -32,16 +39,7 @@ pub(in crate::word) fn write(doc: &Document, rec: &mut Recorder<'_>) -> Result<V
     let mut body = String::new();
     w.main_story(&mut body)?;
     w.check_references()?;
-    if !w.changes.is_empty() || doc.settings.track_revisions {
-        let tracking = doc.settings.track_revisions;
-        body.insert_str(
-            0,
-            &format!(
-                "<text:tracked-changes text:track-changes=\"{tracking}\">{}</text:tracked-changes>",
-                w.changes
-            ),
-        );
-    }
+    w.prepend_changes(&mut body, doc.settings.track_revisions);
     for font in &w.fonts {
         let font = escaped(font);
         let _ = write!(
@@ -50,22 +48,27 @@ pub(in crate::word) fn write(doc: &Document, rec: &mut Recorder<'_>) -> Result<V
         );
     }
     let content = package::content_xml(Kind::Text, &shell.font_faces, &w.automatic_xml(), &body);
+    drop(body);
     let metadata = meta::document_meta(doc, w.rec)?;
     let options = w.rec.options();
-    let bytes = package::write(Kind::Text, options, |pkg| {
+    package::write(Kind::Text, options, |pkg| {
         pkg.add_xml("content.xml", content.as_bytes())?;
         pkg.add_xml("styles.xml", shell.to_xml().as_bytes())?;
         pkg.add_xml("meta.xml", metadata.as_bytes())?;
+        for (i, math) in w.equations.iter().enumerate() {
+            let path = format!("Formula{}/", i + 1);
+            pkg.writer()
+                .add_manifest_directory(&path, litchi_odf_common::constants::ODF_FORMULA)
+                .map_err(|e| crate::Error::write(FileFormat::Odt, e))?;
+            pkg.add_xml(&format!("{path}content.xml"), math.as_bytes())?;
+        }
         for (index, image) in w.media.iter().enumerate() {
             if let Some(image) = image {
                 pkg.add_media(&image.path(index), &image.bytes, image.mime)?;
             }
         }
         Ok(())
-    })?;
-    drop(w);
-    super::audit::verify(doc, &bytes, rec)?;
-    Ok(bytes)
+    })
 }
 
 struct Media<'d> {
@@ -92,6 +95,7 @@ struct Writer<'d, 'r, 'o> {
     rec: &'r mut Recorder<'o>,
     names: Names,
     named: Vec<String>,
+    default_paragraph: Option<usize>,
     list_names: Vec<String>,
     masters: Vec<String>,
     auto: AutoStyles<Automatic>,
@@ -100,6 +104,7 @@ struct Writer<'d, 'r, 'o> {
     bookmarks: HashMap<u32, String>,
     notes: HashSet<(Story, usize)>,
     comments: HashSet<usize>,
+    equations: Vec<String>,
     changes: String,
     change_id: usize,
     list_id: usize,
@@ -128,6 +133,10 @@ impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
             rec,
             names,
             named,
+            default_paragraph: doc
+                .styles
+                .iter()
+                .position(|s| s.is_default && s.kind == StyleKind::Paragraph),
             list_names,
             masters,
             auto: AutoStyles::new("A"),
@@ -136,6 +145,7 @@ impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
             bookmarks: HashMap::new(),
             notes: HashSet::new(),
             comments: HashSet::new(),
+            equations: Vec::new(),
             changes: String::new(),
             change_id: 0,
             list_id: 0,
@@ -187,6 +197,36 @@ impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
         self.rec.degraded(category, loc, Reason::Approximated)
     }
 
+    /// Repeated story references can expand one source header into many page
+    /// masters. Stop assembling a part as soon as it exceeds its reopen limit.
+    fn check_part_size(&self, length: usize) -> Result<()> {
+        let maximum = self
+            .rec
+            .options()
+            .reopen_limits
+            .max_entry_bytes
+            .min(litchi_odf_common::SourceLimits::MAXIMUM.max_entry_bytes());
+        let observed = length as u64;
+        if observed > maximum {
+            return Err(crate::Error::write(
+                FileFormat::Odt,
+                litchi_odf_common::Error::Limit {
+                    kind: litchi_odf_common::SourceLimitKind::EntryBytes.into(),
+                    observed,
+                    maximum,
+                },
+            ));
+        }
+        Ok(())
+    }
+
+    fn prepend_changes(&mut self, xml: &mut String, tracking: bool) {
+        if tracking || !self.changes.is_empty() {
+            let changes = std::mem::take(&mut self.changes);
+            xml.insert_str(0,&format!("<text:tracked-changes text:track-changes=\"{tracking}\">{changes}</text:tracked-changes>"));
+        }
+    }
+
     fn prepare_media(&mut self) -> Result<()> {
         for (index, image) in self.doc.images.iter().enumerate() {
             let location = Location::Image { index };
@@ -236,6 +276,22 @@ fn attr(out: &mut String, name: &str, value: &str) {
     let _ = write!(out, " {name}=\"");
     push_escaped(out, value);
     out.push('"');
+}
+
+/// A whitespace-only scalar is significant character data. References preserve
+/// it in compact XML even for elements whose schema does not admit xml:space.
+fn literal(out: &mut String, text: &str) -> bool {
+    if text
+        .bytes()
+        .all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
+    {
+        for b in text.bytes() {
+            let _ = write!(out, "&#{b};");
+        }
+        false
+    } else {
+        push_escaped(out, text)
+    }
 }
 
 fn element(name: &str, attrs: &str, children: &str) -> String {

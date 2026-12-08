@@ -6,9 +6,7 @@ use litchi_ooxml_common::custom::Value;
 
 pub(super) fn document_meta(doc: &Document, rec: &mut Recorder<'_>) -> Result<String> {
     let m = &doc.metadata;
-    // A whitespace-only metadata value is data. Declare it significant to the
-    // compact XML publisher as well as to the consumer.
-    let mut xml = meta_xml(m).replacen("<office:meta>", "<office:meta xml:space=\"preserve\">", 1);
+    let mut xml = meta_xml(m);
     let mut extra = String::new();
     if let Some(t) = m.last_printed {
         extra.push_str(&element("meta:print-date", "", &t.to_string()));
@@ -84,5 +82,19 @@ pub(super) fn document_meta(doc: &Document, rec: &mut Recorder<'_>) -> Result<St
             Reason::NotYetSupported,
         )?;
     }
-    Ok(xml)
+    // meta_xml escapes markup in every scalar. Preserve any whitespace-only
+    // scalar explicitly when passing its output to the compact XML publisher.
+    let mut compact = String::with_capacity(xml.len());
+    for fragment in xml.split_inclusive('>') {
+        if let Some((text, tag)) = fragment.split_once('<') {
+            if text.trim().is_empty() {
+                literal(&mut compact, text);
+            } else {
+                compact.push_str(text);
+            }
+            compact.push('<');
+            compact.push_str(tag);
+        }
+    }
+    Ok(compact)
 }

@@ -50,6 +50,15 @@ fn covered(out: &mut String, count: usize) {
     }
 }
 
+fn empty_columns(out: &mut String, count: usize) {
+    if count > 0 {
+        let _ = write!(
+            out,
+            "<table:table-column table:number-columns-repeated=\"{count}\"/>"
+        );
+    }
+}
+
 impl Writer<'_, '_, '_> {
     pub(super) fn table_properties(
         &mut self,
@@ -124,27 +133,40 @@ impl Writer<'_, '_, '_> {
             .max()
             .unwrap_or(0)
             .max(t.grid.len());
-        for &width in &t.grid {
-            let props = if width > 0 {
-                element(
-                    "style:table-column-properties",
-                    &format!(" style:column-width=\"{}\"", twips_to_cm(width.into())),
-                    "",
-                )
-            } else {
-                String::new()
-            };
+        // Missing grid definitions can often be recovered from the preferred
+        // widths of ordinary cells. Keep missing runs sparse even for large spans.
+        let mut widths: std::collections::BTreeMap<usize, i32> = t
+            .grid
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, w)| *w > 0)
+            .collect();
+        for row in &t.rows {
+            let mut col = 0;
+            for c in &row.cells {
+                if span(c) == 1
+                    && let Some(w) = c.props.width.filter(|w| *w > 0)
+                {
+                    widths.entry(col).or_insert(w);
+                }
+                col += span(c);
+            }
+        }
+        let mut last = 0;
+        for (&column, &width) in &widths {
+            empty_columns(out, column - last);
+            let props = element(
+                "style:table-column-properties",
+                &format!(" style:column-width=\"{}\"", twips_to_cm(width.into())),
+                "",
+            );
             let name = self.optional_style("table-column", None, String::new(), props);
             styled(out, "table:table-column", "table:style-name", &name);
             out.push_str("/>");
+            last = column + 1;
         }
-        if columns > t.grid.len() {
-            let extra = columns - t.grid.len();
-            let _ = write!(
-                out,
-                "<table:table-column table:number-columns-repeated=\"{extra}\"/>"
-            );
-        }
+        empty_columns(out, columns - last);
         let spans = vertical_spans(t);
         let header_rows = t.rows.iter().take_while(|r| r.props.header).count();
         let mut merged = HashMap::new();
@@ -182,6 +204,15 @@ impl Writer<'_, '_, '_> {
                     row: r,
                     column: col,
                 };
+                if let Some(preferred) = cell.props.width.filter(|w| *w > 0) {
+                    let actual: i64 = widths
+                        .range(col..col + width)
+                        .map(|(_, w)| i64::from(*w))
+                        .sum();
+                    if i64::from(preferred) != actual {
+                        self.loss(Category::Tables, cell_loc)?;
+                    }
+                }
                 if cell.props.vertical_merge == Some(VerticalMerge::Continue)
                     && merged.get(&(col, width)).is_some_and(|&last| r <= last)
                 {

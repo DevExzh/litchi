@@ -156,7 +156,7 @@ impl Writer<'_, '_, '_> {
                         "",
                         &element(
                             "style:header-footer-properties",
-                            &format!(" fo:min-height=\"{height}\""),
+                            &format!(" xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" fo:min-height=\"{height}\""),
                             "",
                         ),
                     ));
@@ -191,16 +191,20 @@ impl Writer<'_, '_, '_> {
                         }
                         continue;
                     }
-                    if blocks.is_none() && (suffix.is_empty() || !regions.any()) {
+                    if !regions.any() {
                         continue;
                     }
                     let tag = format!("{prefix}{suffix}");
                     let _ = write!(shell.master_styles, "<{tag}>");
-                    self.blocks(blocks.unwrap_or_default(), story, &mut shell.master_styles)?;
+                    let mut content = String::new();
+                    self.blocks(blocks.unwrap_or_default(), story, &mut content)?;
+                    self.prepend_changes(&mut content, false);
+                    shell.master_styles.push_str(&content);
                     let _ = write!(shell.master_styles, "</{tag}>");
                 }
             }
             shell.master_styles.push_str("</style:master-page>");
+            self.check_part_size(shell.master_styles.len() + shell.automatic_styles.len())?;
             if p.vertical_align != SectionVerticalAlign::Top
                 || p.text_direction.is_some()
                 || p.margin_top < 0

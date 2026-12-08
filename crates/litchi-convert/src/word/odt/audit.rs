@@ -68,8 +68,11 @@ pub(super) fn verify(source: &Document, output: &[u8], rec: &mut Recorder<'_>) -
     }
     use litchi_odt::body::{Parts, parts::RegionKind as Region};
     let parts = Parts::build(body).map_err(write_error)?;
-    let regions: std::collections::HashMap<_,_> = parts.view(body).regions()
-        .map(|r| ((r.master_index(), r.kind()), r)).collect();
+    let regions: std::collections::HashMap<_, _> = parts
+        .view(body)
+        .regions()
+        .map(|r| ((r.master_index(), r.kind()), r))
+        .collect();
     for (i, s) in source.sections.iter().enumerate() {
         for (story, slot, kind) in [
             (Story::Header, &s.headers.default, Region::Header),
@@ -82,7 +85,12 @@ pub(super) fn verify(source: &Document, output: &[u8], rec: &mut Recorder<'_>) -
             if let Some(blocks) = slot {
                 let mut expected = Expected::default();
                 expected.blocks(blocks);
-                let actual = regions.get(&(i,kind)).map(|r| r.text()).transpose().map_err(write_error)?.unwrap_or_default();
+                let actual = regions
+                    .get(&(i, kind))
+                    .map(|r| r.text())
+                    .transpose()
+                    .map_err(write_error)?
+                    .unwrap_or_default();
                 record_written_loss(story, &expected.text, &actual, rec)?;
             }
         }
@@ -134,9 +142,6 @@ impl Expected {
                                 self.boxes.push_str(text);
                                 self.boxes.push('\n');
                             },
-                            Inline::Equation { latex, props } if visible(props) => {
-                                self.text.push_str(latex)
-                            },
                             _ => {},
                         }
                     }
@@ -158,4 +163,86 @@ fn visible(p: &RunProps) -> bool {
     p.revision
         .as_ref()
         .is_none_or(|r| r.kind != RevisionKind::Deleted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::word::odt::write;
+    use crate::{Category, Location, OnLoss, Options, ReopenLimits};
+
+    fn block(text: &str) -> Block {
+        Block::Paragraph(Paragraph {
+            inlines: vec![Inline::Text {
+                text: text.into(),
+                props: RunProps::default(),
+            }],
+            ..Default::default()
+        })
+    }
+
+    #[test]
+    fn missing_note_text_is_found_after_reopen_even_when_the_body_contains_it() {
+        let source = Document {
+            body: vec![block("body and note")],
+            footnotes: vec![Note {
+                blocks: vec![block("note")],
+            }],
+            ..Default::default()
+        };
+        let changed = Document {
+            body: source.body.clone(),
+            ..Default::default()
+        };
+        let options = Options::new();
+        let output = write::write(&changed, &mut Recorder::new(&options)).unwrap();
+        let mut recorder = Recorder::new(&options);
+        verify(&source, &output, &mut recorder).unwrap();
+        assert!(
+            recorder
+                .finish(())
+                .report
+                .findings_in(Category::Text)
+                .any(|f| matches!(
+                    f.location,
+                    Location::Paragraph {
+                        story: Story::Footnote,
+                        ..
+                    }
+                ))
+        );
+        let strict = Options::new().on_loss(OnLoss::Fail);
+        assert!(matches!(
+            verify(&source, &output, &mut Recorder::new(&strict)),
+            Err(Error::LossRefused { .. })
+        ));
+        verify(
+            &source,
+            &output,
+            &mut Recorder::new(&strict.verify_output(false)),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn both_modes_enforce_the_output_reopen_ceiling() {
+        let options = Options::new();
+        let source = Document {
+            body: vec![block("hello")],
+            ..Default::default()
+        };
+        let output = write::write(&source, &mut Recorder::new(&options)).unwrap();
+        for verify_output in [true, false] {
+            let limited = Options::new()
+                .verify_output(verify_output)
+                .reopen_limits(ReopenLimits::new().max_entry_bytes(16));
+            assert!(matches!(
+                verify(&source, &output, &mut Recorder::new(&limited)),
+                Err(Error::Write {
+                    format: FileFormat::Odt,
+                    ..
+                })
+            ));
+        }
+    }
 }

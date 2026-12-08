@@ -18,6 +18,17 @@ pub(super) fn number_format(n: NumberFormat) -> Option<&'static str> {
 
 impl Writer<'_, '_, '_> {
     pub(super) fn list_styles(&mut self, out: &mut String) -> Result<()> {
+        // Heading level and list membership are independent in Word. Prevent
+        // consumers from synthesizing chapter numbers on unnumbered headings.
+        let outline = self.names.automatic("Outline");
+        let _ = write!(out, "<text:outline-style style:name=\"{outline}\">");
+        for level in 1..=10 {
+            let _ = write!(
+                out,
+                "<text:outline-level-style text:level=\"{level}\" style:num-format=\"\"/>"
+            );
+        }
+        out.push_str("</text:outline-style>");
         let mut used = HashSet::new();
         for (i, instance) in self.doc.numbering.instances.iter().enumerate() {
             if let Some(def) = self.doc.numbering.definitions.get(instance.definition) {

@@ -78,7 +78,11 @@ fn text_content(out: &mut String, text: &str) -> bool {
                 let n = offset - i;
                 if n > 1 {
                     let _ = write!(out, "<text:s text:c=\"{n}\"/>");
-                } else if i == 0 || offset == text.len() {
+                } else if i == 0
+                    || offset == text.len()
+                    || text.as_bytes()[i - 1].is_ascii_control()
+                    || text.as_bytes()[offset].is_ascii_control()
+                {
                     out.push_str("<text:s/>");
                 } else {
                     out.push(' ');
@@ -121,16 +125,21 @@ impl Writer<'_, '_, '_> {
         let regular = Transition::default();
         for (i, block) in blocks.iter().enumerate() {
             if toc_end.is_none()
-                && let Some(&end) = tocs.get(&i)
+                && let Some((end, code)) = tocs.get(&i)
             {
                 flow.close_lists(out);
                 self.toc_id += 1;
+                let loc = Location::Paragraph {
+                    story,
+                    index: *self.paragraph_counts.get(&story).unwrap_or(&0),
+                };
+                let source = fields::toc_source(code, self, loc)?;
                 let _ = write!(
                     out,
-                    "<text:table-of-content text:name=\"Contents{}\"><text:table-of-content-source text:outline-level=\"10\"/><text:index-body>",
+                    "<text:table-of-content text:name=\"Contents{}\">{source}<text:index-body>",
                     self.toc_id
                 );
-                toc_end = Some(end);
+                toc_end = Some(*end);
             }
             let transition = if i == 0 { first } else { &regular };
             match block {
@@ -142,6 +151,7 @@ impl Writer<'_, '_, '_> {
                     }
                 },
             }
+            self.check_part_size(out.len())?;
             if toc_end == Some(i) {
                 flow.close_lists(out);
                 out.push_str("</text:index-body></text:table-of-content>");
@@ -172,7 +182,8 @@ impl Writer<'_, '_, '_> {
         } else {
             "text:p"
         };
-        self.open_paragraph(out, p, tag, outline, transition, loc)?;
+        let numbered = numbering.and_then(|r| r.instance).is_some();
+        self.open_paragraph(out, p, outline, numbered, transition, loc)?;
         flow.fields.reopen(out);
         for inline in &p.inlines {
             match inline {
@@ -195,7 +206,7 @@ impl Writer<'_, '_, '_> {
                         }),
                         ..Default::default()
                     };
-                    self.open_paragraph(out, p, tag, outline, &transition, loc)?;
+                    self.open_paragraph(out, p, outline, numbered, &transition, loc)?;
                     flow.fields.reopen(out);
                 },
                 inline => self.inline(out, inline, story, loc, flow.fields.scalar())?,
@@ -210,8 +221,8 @@ impl Writer<'_, '_, '_> {
         &mut self,
         out: &mut String,
         p: &Paragraph,
-        tag: &str,
         outline: Option<u8>,
+        numbered: bool,
         transition: &Transition<'_>,
         loc: Location,
     ) -> Result<()> {
@@ -223,9 +234,21 @@ impl Writer<'_, '_, '_> {
         }
         let parent = self.paragraph_parent(p);
         let style = self.optional_style("paragraph", parent, a, children);
-        styled(out, tag, "text:style-name", &style);
+        styled(
+            out,
+            if outline.is_some() {
+                "text:h"
+            } else {
+                "text:p"
+            },
+            "text:style-name",
+            &style,
+        );
         if let Some(level) = outline {
             attr(out, "text:outline-level", &(level + 1).to_string());
+            if !numbered {
+                attr(out, "text:is-list-header", "true");
+            }
         }
         out.push('>');
         Ok(())
@@ -245,16 +268,20 @@ impl Writer<'_, '_, '_> {
         match inline {
             Inline::Text { text, .. } => {
                 if if scalar {
-                    push_escaped(&mut xml, text)
+                    literal(&mut xml, text)
                 } else {
                     text_content(&mut xml, text)
                 } {
                     self.loss(Category::Text, loc)?;
                 }
             },
-            Inline::Tab(_) => xml.push_str(if scalar { "\t" } else { "<text:tab/>" }),
+            Inline::Tab(_) => xml.push_str(if scalar { "&#9;" } else { "<text:tab/>" }),
             Inline::Break { kind, .. } => {
-                xml.push_str(if scalar { "\n" } else { "<text:line-break/>" });
+                xml.push_str(if scalar {
+                    "&#10;"
+                } else {
+                    "<text:line-break/>"
+                });
                 if *kind != BreakKind::Line {
                     self.loss(Category::ParagraphFormatting, loc)?;
                 }
@@ -278,7 +305,7 @@ impl Writer<'_, '_, '_> {
                 if let Some(c) = char::from_u32((*character).into())
                     && !c.is_control()
                 {
-                    push_escaped(&mut xml, &c.to_string());
+                    text_content(&mut xml, &c.to_string());
                 } else {
                     self.rec
                         .dropped(Category::Text, loc, Reason::UnreadableSource)?;
@@ -353,11 +380,22 @@ impl Writer<'_, '_, '_> {
                 xml = self.frame(
                     *floating,
                     None,
-                    &element("draw:text-box", "", &content),
+                    &element(
+                        "draw:text-box",
+                        " fo:min-width=\"0.1cm\" fo:min-height=\"0.1cm\"",
+                        &content,
+                    ),
                     loc,
                 )?;
             },
-            Inline::Equation { latex, .. } => self.equation(&mut xml, latex, loc)?,
+            Inline::Equation { latex, .. } => {
+                self.equations
+                    .push(equations::equation(latex, loc, self.rec)?);
+                let index = self.equations.len();
+                xml = format!(
+                    r#"<draw:frame text:anchor-type="as-char"><draw:object xlink:href="./Formula{index}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>"#
+                );
+            },
             Inline::FieldBegin(_)
             | Inline::FieldCode { .. }
             | Inline::FieldSeparator(_)
@@ -374,7 +412,7 @@ impl Writer<'_, '_, '_> {
                 }
             }
             if let Some(revision) = &p.revision {
-                if matches!(story, Story::Header | Story::Footer) || scalar {
+                if scalar {
                     self.loss(Category::TrackedChanges, loc)?;
                 } else {
                     self.revision(out, &xml, revision);
@@ -467,10 +505,6 @@ impl Writer<'_, '_, '_> {
             if width <= 0 || height <= 0 {
                 self.loss(Category::Images, loc)?;
             }
-        } else {
-            // The text-box model carries no extent. Let Writer grow the box around its text.
-            attr(&mut a, "fo:min-width", "0.1cm");
-            attr(&mut a, "fo:min-height", "0.1cm");
         }
         Ok(element("draw:frame", &a, child))
     }
@@ -573,13 +607,6 @@ impl Writer<'_, '_, '_> {
         }
         self.blocks(&c.blocks, Story::Comment, out)?;
         out.push_str("</office:annotation>");
-        Ok(())
-    }
-
-    fn equation(&mut self, out: &mut String, latex: &str, loc: Location) -> Result<()> {
-        self.rec
-            .degraded(Category::Equations, loc, Reason::FlattenedToText)?;
-        text_content(out, latex);
         Ok(())
     }
 
