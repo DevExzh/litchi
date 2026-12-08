@@ -442,15 +442,24 @@ impl RevisionEditor {
     /// Point section `index` at a new SEPX holding `grpprl`, appended to the
     /// `WordDocument` stream; the old SEPX bytes stay unreferenced.
     pub(crate) fn set_section_grpprl(&mut self, index: usize, grpprl: &[u8]) -> Result<()> {
+        let mut candidate = self.clone();
+        candidate.append_section_grpprl(index, grpprl)?;
+        candidate.commit()?;
+        *self = candidate;
+        Ok(())
+    }
+
+    /// Append the native SEPX and the directory of CP tables in their historical
+    /// order. Callers either discard this editor on failure or work on a clone.
+    pub(crate) fn append_section_grpprl(&mut self, index: usize, grpprl: &[u8]) -> Result<()> {
         let _ = papx_sprms(grpprl)?;
         let length = u16::try_from(grpprl.len()).map_err(|_error| corrupted("SEPX too long"))?;
-        let mut candidate = self.clone();
-        let fc = align2(candidate.word.len())?;
-        candidate.word.resize(fc, 0);
-        candidate.word.extend_from_slice(&length.to_le_bytes());
-        candidate.word.extend_from_slice(grpprl);
+        let fc = align2(self.word.len())?;
+        self.word.resize(fc, 0);
+        self.word.extend_from_slice(&length.to_le_bytes());
+        self.word.extend_from_slice(grpprl);
         let fc = u32::try_from(fc).map_err(|_error| corrupted("SEPX FC exceeds u32"))?;
-        let table = candidate
+        let table = self
             .cp_tables
             .iter_mut()
             .find(|table| table.index == PLCFSED)
@@ -460,10 +469,8 @@ impl RevisionEditor {
             .get_mut(index * 12 + 2..index * 12 + 6)
             .ok_or_else(|| corrupted("section index is out of range"))?;
         record.copy_from_slice(&fc.to_le_bytes());
-        candidate.append_clx_and_cp_tables()?;
-        candidate.patch_sizes()?;
-        candidate.commit()?;
-        *self = candidate;
+        self.append_clx_and_cp_tables()?;
+        self.patch_sizes()?;
         Ok(())
     }
 

@@ -1014,50 +1014,30 @@ impl Edit {
         let (_, _, before) = sections
             .get(section.get())
             .ok_or(Error::Refused(Refusal::SectionNotFound))?;
-        let mut encoded = Vec::with_capacity(values.len());
-        for value in values {
-            encoded.push(value.sprm()?);
+        if let Some(after) = encoded_section_values(before, values)? {
+            self.set_section_grpprl(section, &after)?;
         }
-        let requested_columns = encoded
-            .iter()
-            .find(|(opcode, _)| *opcode == SPRM_S_C_COLUMNS)
-            .and_then(|(_, operand)| {
-                (operand.len() == 2)
-                    .then(|| u16::from_le_bytes([operand[0], operand[1]]).saturating_add(1))
-            });
-        let existing_columns = section_column_count(before)?;
-        let columns_changed =
-            requested_columns.is_some_and(|requested| requested != existing_columns.unwrap_or(1));
-        let mut opcodes = encoded
-            .iter()
-            .map(|(opcode, _)| *opcode)
-            .collect::<Vec<_>>();
-        if requested_columns.is_some() && !columns_changed {
-            // Keep the producer's original column records, including an
-            // implicit one-column default and unequal geometry. This makes a
-            // semantic no-op byte-identical and avoids changing layout merely
-            // because another section property is edited alongside it.
-            encoded.retain(|(opcode, _)| *opcode != SPRM_S_C_COLUMNS);
-            opcodes.retain(|opcode| *opcode != SPRM_S_C_COLUMNS);
-        } else if columns_changed {
-            // A count change selects the leaf's safe equal-width layout. Old
-            // indexed unequal-width records would otherwise describe stale
-            // columns after the new count is written.
-            opcodes.extend([SPRM_S_DXA_COL_WIDTH, SPRM_S_DXA_COL_SPACING]);
-            opcodes.push(SPRM_S_F_EVENLY_SPACED);
-            encoded.push((SPRM_S_F_EVENLY_SPACED, vec![1]));
-        }
-        let mut after = grpprl_without(before, &opcodes)?;
-        for (opcode, operand) in &encoded {
-            after.extend_from_slice(&opcode.to_le_bytes());
-            after.extend_from_slice(operand);
-        }
-        // Equal properties with the same encoding are an exact no-op, even
-        // when the stored order differs.
-        if same_sprms(before, &after)? {
-            return Ok(());
-        }
-        self.set_section_grpprl(section, &after)
+        Ok(())
+    }
+
+    pub(crate) fn stage_authored_section(
+        &mut self,
+        section: Position,
+        values: &[SectionValue],
+    ) -> Result<bool> {
+        let sections = self.editor.sections().map_err(Error::Invalid)?;
+        let (_, _, before) = sections
+            .get(section.get())
+            .ok_or(Error::Refused(Refusal::SectionNotFound))?;
+        let Some(after) = encoded_section_values(before, values)? else {
+            return Ok(false);
+        };
+        self.ensure_operation_capacity()?;
+        self.editor
+            .append_section_grpprl(section.get(), &after)
+            .map_err(Error::Invalid)?;
+        self.auxiliary_operations += 1;
+        Ok(true)
     }
 
     fn set_section_grpprl(&mut self, section: Position, after: &[u8]) -> Result<()> {
@@ -1079,6 +1059,53 @@ impl Edit {
         }));
         Ok(())
     }
+}
+
+fn encoded_section_values(before: &[u8], values: &[SectionValue]) -> Result<Option<Vec<u8>>> {
+    let mut encoded = Vec::with_capacity(values.len());
+    for value in values {
+        encoded.push(value.sprm()?);
+    }
+    let requested_columns = encoded
+        .iter()
+        .find(|(opcode, _)| *opcode == SPRM_S_C_COLUMNS)
+        .and_then(|(_, operand)| {
+            (operand.len() == 2)
+                .then(|| u16::from_le_bytes([operand[0], operand[1]]).saturating_add(1))
+        });
+    let existing_columns = section_column_count(before)?;
+    let columns_changed =
+        requested_columns.is_some_and(|requested| requested != existing_columns.unwrap_or(1));
+    let mut opcodes = encoded
+        .iter()
+        .map(|(opcode, _)| *opcode)
+        .collect::<Vec<_>>();
+    if requested_columns.is_some() && !columns_changed {
+        // Keep the producer's original column records, including an
+        // implicit one-column default and unequal geometry. This makes a
+        // semantic no-op byte-identical and avoids changing layout merely
+        // because another section property is edited alongside it.
+        encoded.retain(|(opcode, _)| *opcode != SPRM_S_C_COLUMNS);
+        opcodes.retain(|opcode| *opcode != SPRM_S_C_COLUMNS);
+    } else if columns_changed {
+        // A count change selects the leaf's safe equal-width layout. Old
+        // indexed unequal-width records would otherwise describe stale
+        // columns after the new count is written.
+        opcodes.extend([SPRM_S_DXA_COL_WIDTH, SPRM_S_DXA_COL_SPACING]);
+        opcodes.push(SPRM_S_F_EVENLY_SPACED);
+        encoded.push((SPRM_S_F_EVENLY_SPACED, vec![1]));
+    }
+    let mut after = grpprl_without(before, &opcodes)?;
+    for (opcode, operand) in &encoded {
+        after.extend_from_slice(&opcode.to_le_bytes());
+        after.extend_from_slice(operand);
+    }
+    // Equal properties with the same encoding are an exact no-op, even
+    // when the stored order differs.
+    if same_sprms(before, &after)? {
+        return Ok(None);
+    }
+    Ok(Some(after))
 }
 
 /// The effective column count in one stored SEPX, where an omitted

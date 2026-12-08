@@ -130,6 +130,48 @@ fn builder_doc() -> Vec<u8> {
     output.into_inner()
 }
 
+#[test]
+fn finalizing_equations_and_sections_preserves_the_staged_file_layout() {
+    use litchi_doc::body_text::SectionValue;
+    use litchi_doc::writer::BookmarkEntry;
+
+    let build = || {
+        let mut writer = Builder::new();
+        writer.add_paragraph("First paragraph.").unwrap();
+        writer.add_paragraph("Second paragraph.").unwrap();
+        writer.add_section_break_at_cp(17).unwrap();
+        writer.add_bookmark(BookmarkEntry::new("Intro", 0, 4));
+        writer
+    };
+    let content = latex_content("x", &MtefTarget::MathType);
+    let mut separate = build().build().unwrap();
+    let mut together = build().into_finalizer().unwrap();
+    for paragraph in [1, 0] {
+        let position = Position::new(paragraph);
+        let mut edit = separate.edit().unwrap();
+        edit.insert_equation(position, 5, EquationKind::MathType, &content)
+            .unwrap();
+        separate = edit.commit().unwrap().into_package();
+        together = together
+            .insert_equation(position, 5, EquationKind::MathType, &content)
+            .unwrap();
+    }
+    let mut edit = separate.edit().unwrap();
+    for section in [0, 1] {
+        let position = Position::new(section);
+        let values = [SectionValue::MarginLeft(1234)];
+        edit.set_section_values(position, &values).unwrap();
+        together = together.set_section_values(position, &values).unwrap();
+    }
+    let expected = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let actual = together.finish().unwrap().to_bytes().unwrap();
+    assert!(
+        actual == expected,
+        "changed streams: {:?}",
+        changed_streams(&expected, &actual)
+    );
+}
+
 /// The streams of `after` that differ from `before`, and those only one of
 /// them has.
 fn changed_streams(before: &[u8], after: &[u8]) -> Vec<Vec<String>> {

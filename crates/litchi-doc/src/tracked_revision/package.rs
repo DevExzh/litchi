@@ -6,12 +6,11 @@ use super::codec::{
     PLCFATNBKF, PLCFATNBKL, PLCFBKF, PLCFBKL, PLCFBTE_CHPX, PLCFBTE_PAPX, PLCFFLD_MOM, PLCFTCH,
     ParsedMetadata, STTBFRMARK, align2, align512, append_table_block, build_papx_pages, corrupted,
     delete_piece_range, encode_revision, fib_pair, infer_moves, insert_piece, kind_order,
-    merge_adjacent, metadata_from_sprms, papx_sprms, parse_authors, parse_chpx, parse_clx,
-    parse_cp_table, parse_papx, property_metadata, put_fib_pair, put_u32, read_units,
-    replace_papx_revision_sprms, replace_revision_sprms, restore_before_wall, retain_sprms,
-    revision_opcodes, serialize_authors, serialize_clx, slice, split_transform_chpx,
-    split_transform_papx, strict_sprms, u16_at, u32_at, undefined_table_char_cache,
-    validate_metadata, validate_range,
+    merge_adjacent, metadata_from_sprms, papx_sprms, parse_authors, parse_chpx, parse_clx, parse_cp_table,
+    parse_papx, property_metadata, put_fib_pair, put_u32, read_units, replace_papx_revision_sprms,
+    replace_revision_sprms, restore_before_wall, retain_sprms, revision_opcodes, serialize_authors,
+    serialize_clx, slice, split_transform_chpx, split_transform_papx, strict_sprms, u16_at, u32_at,
+    undefined_table_char_cache, validate_metadata, validate_range,
 };
 use super::model::{CpTable, FcRun, PapxRun, RawPiece, Revision, RevisionKind, RevisionMetadata};
 use crate::package::{Error as PackageError, Result};
@@ -21,11 +20,12 @@ use crate::parts::protection::{EditProtection, ProtectionPolicy};
 use crate::parts::saved_selection::{Patch as SavedSelectionPatch, SavedSelection, table_range};
 use crate::sprm_operations::{
     SPRM_C_DTTM_RMARK, SPRM_C_DTTM_RMARK_DEL, SPRM_C_F_BOLD, SPRM_C_F_ITALIC, SPRM_C_F_OBJ,
-    SPRM_C_F_OLE2, SPRM_C_F_SPEC, SPRM_C_IBST_RMARK, SPRM_C_IBST_RMARK_DEL, SPRM_C_IDSL_RMARK,
-    SPRM_C_IDSL_RMARK_DEL, SPRM_C_KUL, SPRM_C_PIC_LOCATION, SPRM_C_PROP_RMARK_CURRENT,
-    SPRM_C_PROP_RMARK90, SPRM_C_RSID_PROP, SPRM_C_RSID_RM_DEL, SPRM_C_RSID_TEXT, SPRM_C_WALL,
-    SPRM_P_PROP_RMARK, SPRM_P_PROP_RMARK_CURRENT, SPRM_P_PROP_RMARK90, SPRM_P_WALL,
-    SPRM_T_PROP_RMARK, SPRM_T_RSID, SPRM_T_WALL,
+    SPRM_C_F_OLE2, SPRM_C_F_RMARK, SPRM_C_F_RMARK_DEL, SPRM_C_F_SPEC, SPRM_C_IBST_RMARK,
+    SPRM_C_IBST_RMARK_DEL, SPRM_C_IDSL_RMARK, SPRM_C_IDSL_RMARK_DEL, SPRM_C_KUL,
+    SPRM_C_PIC_LOCATION, SPRM_C_PROP_RMARK_CURRENT, SPRM_C_PROP_RMARK90, SPRM_C_RSID_PROP,
+    SPRM_C_RSID_RM_DEL, SPRM_C_RSID_TEXT, SPRM_C_WALL, SPRM_P_PROP_RMARK,
+    SPRM_P_PROP_RMARK_CURRENT, SPRM_P_PROP_RMARK90, SPRM_P_WALL, SPRM_T_PROP_RMARK, SPRM_T_RSID,
+    SPRM_T_WALL,
 };
 use crate::writer::ChpxFkpBuilder;
 use litchi_cfb::{OleFile, directory_names_equal};
@@ -970,7 +970,8 @@ pub(crate) struct RevisionEditor {
     data_path: Vec<String>,
     word: Vec<u8>,
     table: Vec<u8>,
-    data: Vec<u8>,
+    /// A private copy exists only while an edit changes the captured Data stream.
+    pending_data: Option<Vec<u8>>,
     pieces: Vec<RawPiece>,
     chpx: Vec<FcRun>,
     chpx_dirty: bool,
@@ -988,7 +989,6 @@ pub(crate) struct RevisionEditor {
     signed: bool,
     protection: EditProtection,
     protection_policy: ProtectionPolicy,
-    data_changed: bool,
     changed: bool,
     retained_render_limit: usize,
     retained_render: RetainedRender,
@@ -1104,9 +1104,6 @@ impl RevisionEditor {
             .ok_or_else(|| corrupted("selected Table stream is missing"))?
             .to_vec();
         let data_path = vec!["Data".to_string()];
-        let data = package
-            .stream(&data_path)
-            .map_or_else(Vec::new, <[u8]>::to_vec);
         let signed = package_has_binary_signature(ole) || word_vba_signature_state(&word, &table);
         let fib = FileInformationBlock::parse(&word)?;
         let protection = crate::parts::protection::classify(&fib, &table)?;
@@ -1193,7 +1190,7 @@ impl RevisionEditor {
             data_path,
             word,
             table,
-            data,
+            pending_data: None,
             pieces,
             chpx,
             chpx_dirty: false,
@@ -1209,7 +1206,6 @@ impl RevisionEditor {
             signed,
             protection,
             protection_policy,
-            data_changed: false,
             changed: false,
             retained_render_limit: 0,
             retained_render: RetainedRender::default(),
@@ -2641,7 +2637,7 @@ impl RevisionEditor {
         let picture_offset = self.picture_location_at_cp(cp)?;
         let block_start = usize::try_from(picture_offset)
             .map_err(|error| corrupted(format!("picture offset exceeds usize: {error}")))?;
-        let fields = crate::image::PictureFields::try_parse(&self.data, block_start)
+        let fields = crate::image::PictureFields::try_parse(self.data(), block_start)
             .ok_or_else(|| corrupted("picture PICF is missing or truncated"))?;
         let picture_lcb = fields.lcb;
         let goal_width = fields.dxa_goal;
@@ -2671,12 +2667,12 @@ impl RevisionEditor {
             .checked_add(block_len)
             .ok_or_else(|| corrupted("picture block extent overflow"))?;
         let picture_block = self
-            .data
+            .data()
             .get(block_start..block_end)
             .ok_or_else(|| corrupted("picture block extends past the Data stream"))?;
         let shape_id = picture_shape_id(picture_block)?;
         let image = crate::image::Image::new(picture_offset)
-            .data(&self.data, &self.word)
+            .data(self.data(), &self.word)
             .map_err(|error| corrupted(format!("picture BLIP is invalid: {error}")))?;
         if !matches!(
             image.kind(),
@@ -2842,10 +2838,9 @@ impl RevisionEditor {
 
         let paragraph = self.paragraph_papx_of_text(start);
         let mut candidate = self.clone();
-        let picture_offset = u32::try_from(candidate.data.len())
+        let picture_offset = u32::try_from(candidate.data().len())
             .map_err(|error| corrupted(format!("Data stream exceeds u32: {error}")))?;
-        candidate.data.extend_from_slice(&graph.picture_block);
-        candidate.data_changed = true;
+        candidate.data_mut().extend_from_slice(&graph.picture_block);
         let removed = end - start;
         delete_piece_range(&mut candidate.pieces, start, end)?;
         let fc = align2(candidate.word.len())?;
@@ -2953,8 +2948,8 @@ impl RevisionEditor {
         let data_end = data_start
             .checked_add(graph.picture_block.len())
             .ok_or_else(|| corrupted("installed picture Data extent overflow"))?;
-        if data_end != self.data.len()
-            || self.data.get(data_start..data_end) != Some(graph.picture_block.as_slice())
+        if data_end != self.data().len()
+            || self.data().get(data_start..data_end) != Some(graph.picture_block.as_slice())
         {
             return Err(corrupted(
                 "installed picture is no longer the append-only Data tail",
@@ -2987,8 +2982,7 @@ impl RevisionEditor {
 
         let paragraph = self.paragraph_papx_of_text(start);
         let mut candidate = self.clone();
-        candidate.data.truncate(data_start);
-        candidate.data_changed = true;
+        candidate.data_mut().truncate(data_start);
         delete_piece_range(&mut candidate.pieces, start, end)?;
         let fc = align2(candidate.word.len())?;
         candidate.word.resize(fc, 0);
@@ -3125,7 +3119,19 @@ impl RevisionEditor {
     pub(crate) fn revisions(&self) -> Result<Vec<Revision>> {
         let mut output = Vec::new();
         for run in &self.chpx {
-            let sprms = strict_sprms(&run.grpprl)?;
+            let group = super::codec::strict_grpprl(&run.grpprl)?;
+            if !group.iter().any(|r| {
+                matches!(
+                    r.opcode,
+                    SPRM_C_F_RMARK
+                        | SPRM_C_F_RMARK_DEL
+                        | SPRM_C_PROP_RMARK90
+                        | SPRM_C_PROP_RMARK_CURRENT
+                )
+            }) {
+                continue;
+            }
+            let sprms: Vec<_> = group.iter().map(crate::sprm::SprmRef::to_owned).collect();
             let (inserted, deleted) = super::codec::revision_flags(&sprms)?;
             for (kind, enabled, author_op, time_op, reason_op, rsid_op) in [
                 (
@@ -3185,7 +3191,19 @@ impl RevisionEditor {
                 .grpprl
                 .get(2..)
                 .ok_or_else(|| corrupted("PAPX has no style index"))?;
-            let sprms = papx_sprms(body)?;
+            let group = super::codec::papx_grpprl(body)?;
+            if !group.iter().any(|r| {
+                matches!(
+                    r.opcode,
+                    SPRM_P_PROP_RMARK
+                        | SPRM_P_PROP_RMARK90
+                        | SPRM_P_PROP_RMARK_CURRENT
+                        | SPRM_T_PROP_RMARK
+                )
+            }) {
+                continue;
+            }
+            let sprms: Vec<_> = group.iter().map(crate::sprm::SprmRef::to_owned).collect();
             for (kind, op, rsid) in [
                 (
                     RevisionKind::ParagraphFormatting,
@@ -3907,70 +3925,69 @@ impl RevisionEditor {
         put_u32(target, 64, size)
     }
 
-    fn commit(&mut self) -> Result<()> {
-        self.flush_pending_chpx()?;
-        self.protection_policy.authorize(self.protection)?;
-        self.sync_attached_glossary_fib()?;
-        // The package mutation below invalidates every render for the prior
-        // editor state, including the Data-stream add path. Mutation callers
-        // are clone-first, but clearing here keeps the ownership rule local
-        // to the sole package publication boundary as well.
+    fn data(&self) -> &[u8] {
+        self.pending_data
+            .as_deref()
+            .or_else(|| self.package.stream(&self.data_path))
+            .unwrap_or_default()
+    }
+
+    fn data_mut(&mut self) -> &mut Vec<u8> {
+        self.pending_data.get_or_insert_with(|| {
+            self.package
+                .stream(&self.data_path)
+                .unwrap_or_default()
+                .to_vec()
+        })
+    }
+
+    /// Subsequent edits use the sector allocation of the added ObjectPool
+    /// storage. The common editor already captured and validated that layout.
+    pub(crate) fn adopt_equation_layout(&mut self) -> Result<()> {
+        let package = self.package.clone().commit()?.into_package();
+        self.package = package.edit()?;
+        // A newly created field PLCF was appended to the edit's list. A fresh
+        // editor visits the FIB slots in index order when appending the next CLX.
+        self.cp_tables.sort_by_key(|table| table.index);
+        // FKP serialization fills physical gaps and pads PAPX records. Use the
+        // serialized run boundaries if another object insertion rewrites them.
+        self.chpx = parse_chpx(&self.word, &self.table)?;
+        self.papx = parse_papx(&self.word, &self.table)?;
         self.release_retained_render();
-        let mut replacements: SmallVec<[(&[String], Arc<[u8]>); 3]> = SmallVec::new();
-        replacements.push((
-            self.word_path.as_slice(),
-            Arc::<[u8]>::from(self.word.clone()),
-        ));
-        replacements.push((
-            self.table_path.as_slice(),
-            Arc::<[u8]>::from(self.table.clone()),
-        ));
-        if self.data_changed {
-            if self.package.stream(&self.data_path).is_some() {
-                replacements.push((
-                    self.data_path.as_slice(),
-                    Arc::<[u8]>::from(self.data.clone()),
-                ));
-            } else {
-                self.package
-                    .add_stream(self.data_path.clone(), self.data.clone())
-                    .map_err(PackageError::from)?;
-            }
-        }
-        self.package
-            .put_streams_shared(replacements)
-            .map_err(PackageError::from)?;
-        if self.retained_render_limit != 0 {
-            let rendered = crate::package::object_edit_bytes(&self.package)?;
-            if rendered.capacity() <= self.retained_render_limit {
-                self.retained_render.0 = Some(rendered);
-            }
-        }
-        self.changed = true;
         Ok(())
     }
 
-    /// Publishes a final pending CHPX edit from the owned stream buffers.
-    /// This path is private to the consuming finish route. Reusable mutation
-    /// paths keep the failure-atomic clone-and-publish behavior of `commit`.
-    fn commit_in_place(&mut self) -> Result<()> {
+    pub(crate) fn commit(&mut self) -> Result<()> {
+        self.publish_streams(false)
+    }
+
+    /// Move the Word and table streams to their package when the editor is consumed.
+    pub(crate) fn commit_in_place(&mut self) -> Result<()> {
+        self.publish_streams(true)
+    }
+
+    fn publish_streams(&mut self, consuming: bool) -> Result<()> {
         self.flush_pending_chpx()?;
         self.protection_policy.authorize(self.protection)?;
         self.sync_attached_glossary_fib()?;
         self.release_retained_render();
 
+        let share = |stream: &mut Vec<u8>| -> Arc<[u8]> {
+            if consuming {
+                std::mem::take(stream).into()
+            } else {
+                Arc::from(stream.as_slice())
+            }
+        };
         let mut replacements: SmallVec<[(&[String], Arc<[u8]>); 3]> = SmallVec::new();
-        let word = Arc::<[u8]>::from(std::mem::take(&mut self.word));
-        let table = Arc::<[u8]>::from(std::mem::take(&mut self.table));
-        replacements.push((self.word_path.as_slice(), word));
-        replacements.push((self.table_path.as_slice(), table));
-        if self.data_changed {
+        replacements.push((self.word_path.as_slice(), share(&mut self.word)));
+        replacements.push((self.table_path.as_slice(), share(&mut self.table)));
+        if let Some(data) = self.pending_data.take() {
             if self.package.stream(&self.data_path).is_some() {
-                let data = Arc::<[u8]>::from(std::mem::take(&mut self.data));
-                replacements.push((self.data_path.as_slice(), data));
+                replacements.push((self.data_path.as_slice(), data.into()));
             } else {
                 self.package
-                    .add_stream(self.data_path.clone(), std::mem::take(&mut self.data))
+                    .add_stream(self.data_path.clone(), data)
                     .map_err(PackageError::from)?;
             }
         }
