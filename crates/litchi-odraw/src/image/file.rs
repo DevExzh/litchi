@@ -148,6 +148,31 @@ impl<'data> File<'data> {
         }
     }
 
+    /// Returns the image as a standalone file of its [`File::kind`].
+    ///
+    /// A metafile is inflated and a WMF given its placeable header, as
+    /// [`super::Meta::file_data`] describes, within this file's BLIP byte
+    /// ceiling; any other kind is its stored bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`File::data`], `Error::ImageLimitExceeded`
+    /// when the decoded file exceeds the BLIP byte ceiling, and
+    /// `Error::MalformedImage` when a compressed payload is corrupt.
+    pub fn file_data(&self) -> Result<std::borrow::Cow<'_, [u8]>> {
+        let (blip, max_blip_bytes) = match &self.source {
+            Source::View {
+                blip,
+                max_blip_bytes,
+            } => (blip.clone(), *max_blip_bytes),
+            Source::Owned { max_blip_bytes, .. } => (self.blip()?, *max_blip_bytes),
+        };
+        match blip.meta() {
+            Some(meta) => meta.file_data(max_blip_bytes),
+            None => self.data().map(std::borrow::Cow::Borrowed),
+        }
+    }
+
     /// Consumes this view into an independently owned `OfficeArt` record.
     ///
     /// # Errors

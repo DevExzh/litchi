@@ -442,3 +442,171 @@ fn bounds_headerless_delay_block_count_and_fuses_after_error() {
     ));
     assert!(blocks.next().is_none());
 }
+
+fn zlib(data: &[u8]) -> Vec<u8> {
+    use std::io::Write as _;
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).expect("in-memory zlib");
+    encoder.finish().expect("in-memory zlib")
+}
+
+/// A metafile BLIP body: one UID, the `OfficeArtMetafileHeader`, the payload.
+fn meta_body(
+    size: usize,
+    bounds: [i32; 4],
+    extent: [i32; 2],
+    compressed: bool,
+    payload: &[u8],
+) -> Vec<u8> {
+    let mut body = vec![7; 16];
+    body.extend_from_slice(&u32::try_from(size).unwrap().to_le_bytes());
+    for value in bounds.into_iter().chain(extent) {
+        body.extend_from_slice(&value.to_le_bytes());
+    }
+    body.extend_from_slice(&u32::try_from(payload.len()).unwrap().to_le_bytes());
+    body.push(if compressed { 0x00 } else { 0xFE });
+    body.push(0xFE);
+    body.extend_from_slice(payload);
+    body
+}
+
+/// A standard WMF that sets its window to (-10, 20) + (400, 300).
+fn bare_wmf() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    for word in [1u16, 9, 0x0300, 0, 0, 0, 5, 0, 0] {
+        bytes.extend_from_slice(&word.to_le_bytes());
+    }
+    // META_SETWINDOWORG y=20 x=-10, META_SETWINDOWEXT y=300 x=400, META_EOF.
+    for (function, y, x) in [(0x020Bu16, 20i16, -10i16), (0x020C, 300, 400)] {
+        bytes.extend_from_slice(&5u32.to_le_bytes());
+        bytes.extend_from_slice(&function.to_le_bytes());
+        bytes.extend_from_slice(&y.to_le_bytes());
+        bytes.extend_from_slice(&x.to_le_bytes());
+    }
+    bytes.extend_from_slice(&3u32.to_le_bytes());
+    bytes.extend_from_slice(&0u16.to_le_bytes());
+    bytes
+}
+
+fn u16_at(bytes: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
+}
+
+#[test]
+fn compressed_wmf_becomes_a_placeable_wmf_file() {
+    let wmf = bare_wmf();
+    // ptSize: 400 units shown 2 inches wide, so 200 units per inch.
+    let body = meta_body(
+        wmf.len(),
+        [0; 4],
+        [2 * 914_400, 1_371_600],
+        true,
+        &zlib(&wmf),
+    );
+    let bytes = record(0, 0x216, 0xF01B, &body);
+    let blip = Blip::parse(&bytes, Limits::default()).expect("valid WMF BLIP");
+    let file = File::new(blip, None, 0, Limits::default());
+    let data = file.file_data().expect("decodable WMF");
+    assert_eq!(&data[..4], &0x9AC6_CDD7u32.to_le_bytes());
+    let bounds: Vec<i16> = (0..4)
+        .map(|index| i16::from_le_bytes(u16_at(&data, 6 + 2 * index).to_le_bytes()))
+        .collect();
+    assert_eq!(bounds, [-10, 20, 390, 320]);
+    assert_eq!(u16_at(&data, 14), 200);
+    let checksum = (0..10).fold(0u16, |sum, index| sum ^ u16_at(&data, 2 * index));
+    assert_eq!(u16_at(&data, 20), checksum);
+    assert_eq!(&data[22..], wmf.as_slice());
+}
+
+#[test]
+fn bare_wmf_without_window_is_framed_by_its_record_bounds() {
+    let mut wmf = Vec::new();
+    for word in [1u16, 9, 0x0300, 0, 0, 0, 3, 0, 0, 3, 0, 0] {
+        wmf.extend_from_slice(&word.to_le_bytes());
+    }
+    let body = meta_body(wmf.len(), [0, 0, 1440, 720], [0, 0], false, &wmf);
+    let bytes = record(0, 0x216, 0xF01B, &body);
+    let Blip::Wmf(meta) = Blip::parse(&bytes, Limits::default()).expect("valid WMF") else {
+        panic!("expected WMF")
+    };
+    let data = meta.file_data(u32::MAX).expect("decodable WMF");
+    assert_eq!(u16_at(&data, 10), 1440);
+    assert_eq!(u16_at(&data, 12), 720);
+    assert_eq!(u16_at(&data, 14), 1440);
+    assert_eq!(&data[22..], wmf.as_slice());
+}
+
+#[test]
+fn compressed_emf_inflates_unchanged_and_ignores_trailing_bytes() {
+    let mut emf = vec![1, 0, 0, 0, 108, 0, 0, 0];
+    emf.resize(40, 0);
+    emf.extend_from_slice(b" EMF");
+    emf.resize(108, 3);
+    let mut payload = zlib(&emf);
+    payload.extend_from_slice(b"junk");
+    // A wrong `cbSize` only sizes the buffer.
+    let body = meta_body(10, [0; 4], [914_400, 914_400], true, &payload);
+    let bytes = record(0, 0x3D4, 0xF01A, &body);
+    let Blip::Emf(meta) = Blip::parse(&bytes, Limits::default()).expect("valid EMF") else {
+        panic!("expected EMF")
+    };
+    assert_eq!(
+        meta.file_data(u32::MAX).expect("decodable EMF").as_ref(),
+        emf.as_slice()
+    );
+}
+
+#[test]
+fn placeable_and_uncompressed_payloads_stay_borrowed() {
+    let mut wmf = 0x9AC6_CDD7u32.to_le_bytes().to_vec();
+    wmf.resize(40, 0);
+    let body = meta_body(wmf.len(), [0; 4], [0; 2], false, &wmf);
+    let bytes = record(0, 0x216, 0xF01B, &body);
+    let Blip::Wmf(meta) = Blip::parse(&bytes, Limits::default()).expect("valid WMF") else {
+        panic!("expected WMF")
+    };
+    assert!(
+        matches!(meta.file_data(u32::MAX), Ok(std::borrow::Cow::Borrowed(data)) if data == wmf.as_slice())
+    );
+}
+
+#[test]
+fn metafile_decoding_is_bounded_and_rejects_broken_streams() {
+    let emf = vec![9; 4096];
+    let compressed = zlib(&emf);
+    let body = meta_body(emf.len(), [0; 4], [0; 2], true, &compressed);
+    let bytes = record(0, 0x3D4, 0xF01A, &body);
+    let Blip::Emf(meta) = Blip::parse(&bytes, Limits::default()).expect("valid EMF") else {
+        panic!("expected EMF")
+    };
+    assert_eq!(meta.file_data(4096).expect("fits").len(), 4096);
+    assert!(matches!(
+        meta.file_data(4095),
+        Err(Error::ImageLimitExceeded {
+            limit: LimitKind::BlipBytes,
+            maximum: 4095,
+            ..
+        })
+    ));
+
+    let truncated = &compressed[..compressed.len() - 6];
+    let body = meta_body(emf.len(), [0; 4], [0; 2], true, truncated);
+    let bytes = record(0, 0x3D4, 0xF01A, &body);
+    let Blip::Emf(meta) = Blip::parse(&bytes, Limits::default()).expect("valid EMF") else {
+        panic!("expected EMF")
+    };
+    assert!(matches!(
+        meta.file_data(u32::MAX),
+        Err(Error::MalformedImage { .. })
+    ));
+
+    let body = meta_body(4, [0; 4], [0; 2], true, b"\x00\x01\x02\x03");
+    let bytes = record(0, 0x3D4, 0xF01A, &body);
+    let Blip::Emf(meta) = Blip::parse(&bytes, Limits::default()).expect("valid EMF") else {
+        panic!("expected EMF")
+    };
+    assert!(matches!(
+        meta.file_data(u32::MAX),
+        Err(Error::MalformedImage { .. })
+    ));
+}

@@ -587,12 +587,14 @@ impl Reader<'_, '_, '_> {
                 return Ok(None);
             },
         };
-        let Ok(data) = file.data() else {
+        // A metafile is stored compressed and a WMF without its placeable
+        // header; the package part is the standalone file.
+        let Ok(data) = file.file_data() else {
             self.recorder
                 .dropped(Category::Images, location, Reason::UnreadableSource)?;
             return Ok(None);
         };
-        let mut bytes = data.to_vec();
+        let mut bytes = data.into_owned();
         let mut kind = crate::word::bridge::model_kind(image::sniff(&bytes));
         if kind == ImageKind::Other && file.kind() == litchi_doc::writer::PictureKind::Dib {
             bytes = bitmap_file(&bytes);
