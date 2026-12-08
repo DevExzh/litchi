@@ -315,7 +315,7 @@ with open("presentation.pptx", "rb") as f:
 - **`File.convert_to(target, ...)`**: Convert an immutable snapshot to target
   bytes and return a typed `Converted` record with a `ConversionReport`
 - **`File.export(path, ...)`**: Convert and atomically publish to the target
-  extension. Use `OnLoss.Fail` to refuse degraded or dropped content
+  extension. Use `OnLoss.Fail` to refuse degraded or dropped content. Both conversion methods accept `verify_output=False` to skip the default output fidelity check
 - **`OnLoss`**: `OnLoss.Degrade` records representability findings and
   continues; `OnLoss.Fail` refuses the first degraded or dropped construct.
 - **`Converted`**: `output` (`bytes`), `target` (`FileFormat`) and `report`

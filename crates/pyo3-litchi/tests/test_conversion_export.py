@@ -18,6 +18,7 @@ class ConversionExportTests(unittest.TestCase):
             "/body", L.ElementKind.Paragraph, {"text": "converted"}
         )[0]
         converted = source.convert_to(L.FileFormat.Doc)
+        self.assertEqual(source.convert_to(L.FileFormat.Doc, verify_output=False).output, converted.output)
         self.assertIsInstance(converted.output, bytes)
         self.assertEqual(converted.target, L.FileFormat.Doc)
         self.assertEqual(L.open_bytes(converted.output).text().rstrip("\r\n"), source.text().rstrip("\r\n"))
@@ -28,7 +29,7 @@ class ConversionExportTests(unittest.TestCase):
         )[0]
         with tempfile.TemporaryDirectory() as directory:
             path = os.path.join(directory, "converted.doc")
-            exported = source.export(path)
+            exported = source.export(path, verify_output=False)
             self.assertEqual(exported.path, path)
             self.assertEqual(exported.target, L.FileFormat.Doc)
             self.assertEqual(L.open(path).text().rstrip("\r\n"), source.text().rstrip("\r\n"))

@@ -81,7 +81,7 @@ pub fn doc_to_docx(
     let written = litchi_docx::compose::write_with_options(&document, compose_options)
         .map_err(|error| Error::write(FileFormat::Docx, error))?;
     bridge::record(&written.notices, &mut recorder)?;
-    audit_compose_shape(&document, &written.package, &mut recorder)?;
+    audit_compose_shape(document, &written.package, &mut recorder)?;
     Ok(recorder.finish(written.package))
 }
 
@@ -141,58 +141,93 @@ pub fn docx_to_doc(
     options: &Options,
 ) -> Result<Converted<litchi_doc::Package>> {
     let mut recorder = Recorder::new(options);
+    let document = read_docx(source, &mut recorder)?;
+    finish_doc(document, recorder)
+}
+
+fn read_docx(
+    source: &litchi_docx::Package,
+    recorder: &mut Recorder<'_>,
+) -> Result<model::Document> {
     let (document, notices) =
         litchi_docx::compose::read_with_limits(source, &recorder.options().equation_limits)
             .map_err(|error| Error::read(FileFormat::Docx, error))?;
-    bridge::record(&notices, &mut recorder)?;
-    bridge::count(&document, &mut recorder);
-    let package = to_doc::write(&document, &mut recorder)?;
-    audit_doc_shape(&document, &package, &mut recorder)?;
+    bridge::record(&notices, recorder)?;
+    bridge::count(&document, recorder);
+    Ok(document)
+}
+
+fn finish_doc(
+    document: model::Document,
+    mut recorder: Recorder<'_>,
+) -> Result<Converted<litchi_doc::Package>> {
+    let expected = recorder
+        .options()
+        .verify_output
+        .then(|| DocContent::from_model(&document));
+    let package = to_doc::write(document, &mut recorder)?;
+    if let Some(expected) = expected {
+        audit_doc_shape(expected, &package, &mut recorder)?;
+    }
     Ok(recorder.finish(package))
 }
 
+#[cfg(test)]
+std::thread_local! { static OUTPUT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+
 fn audit_compose_shape(
-    source: &model::Document,
+    source: model::Document,
     package: &litchi_docx::Package,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
+    if !recorder.options().verify_output {
+        return Ok(());
+    }
+    let stories = [
+        Story::Main,
+        Story::Footnote,
+        Story::Endnote,
+        Story::Comment,
+        Story::Header,
+        Story::Footer,
+    ];
+    let written_text = |document: &model::Document, story| match story {
+        Story::Header | Story::Footer => {
+            compose_header_footer_content_as(document, story, Form::Written)
+        },
+        _ => compose_story_content_as(document, story, Form::Written),
+    };
+    let expected = stories.map(|story| written_text(&source, story));
+    let sections = source.sections.len();
+    let footnotes = source.footnotes.len();
+    let endnotes = source.endnotes.len();
+    let comments = source.comments.len();
+    drop(source);
+
+    #[cfg(test)]
+    OUTPUT_READS.with(|reads| reads.set(reads.get() + 1));
     let (target, notices) =
         litchi_docx::compose::read_with_limits(package, &recorder.options().equation_limits)
             .map_err(|error| Error::read(FileFormat::Docx, error))?;
     bridge::record(&notices, recorder)?;
-    for story in [Story::Main, Story::Footnote, Story::Endnote, Story::Comment] {
-        record_written_loss(
-            story,
-            &compose_story_content_as(source, story, Form::Written),
-            &compose_story_content_as(&target, story, Form::Written),
-            recorder,
-        )?;
+    for (story, text) in stories.into_iter().zip(expected) {
+        record_written_loss(story, &text, &written_text(&target, story), recorder)?;
     }
-    for story in [Story::Header, Story::Footer] {
-        record_written_loss(
-            story,
-            &compose_header_footer_content_as(source, story, Form::Written),
-            &compose_header_footer_content_as(&target, story, Form::Written),
-            recorder,
-        )?;
-    }
-    if target.sections.len() < source.sections.len() {
+    if target.sections.len() < sections {
         recorder.degraded(
             Category::Sections,
             Location::Document,
             Reason::NotRepresentable,
         )?;
     }
-    if target.footnotes.len() < source.footnotes.len()
-        || target.endnotes.len() < source.endnotes.len()
-    {
+    if target.footnotes.len() < footnotes || target.endnotes.len() < endnotes {
         recorder.degraded(
             Category::FootnotesEndnotes,
             Location::Document,
             Reason::NotRepresentable,
         )?;
     }
-    if target.comments.len() < source.comments.len() {
+    if target.comments.len() < comments {
         recorder.degraded(
             Category::Comments,
             Location::Document,
@@ -202,14 +237,40 @@ fn audit_compose_shape(
     Ok(())
 }
 
+const DOC_STORIES: [Story; 4] = [Story::Main, Story::Footnote, Story::Endnote, Story::Comment];
+
+/// The source content needed to check a finished DOC after releasing its model.
+struct DocContent {
+    stories: [String; 4],
+    headers_footers: String,
+    text_boxes: String,
+    sections: usize,
+    notes: usize,
+    comments: usize,
+}
+
+impl DocContent {
+    fn from_model(source: &model::Document) -> Self {
+        let mut headers_footers = compose_header_footer_content(source, Story::Header);
+        headers_footers.push_str(&compose_header_footer_content(source, Story::Footer));
+        Self {
+            stories: DOC_STORIES.map(|story| compose_story_content(source, story)),
+            headers_footers,
+            text_boxes: compose_main_textbox_content(source),
+            sections: source.sections.len(),
+            notes: source.footnotes.len() + source.endnotes.len(),
+            comments: source.comments.len(),
+        }
+    }
+}
+
 fn audit_doc_shape(
-    source: &model::Document,
+    source: DocContent,
     package: &litchi_doc::Package,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
     let document = package.document();
-    for story in [Story::Main, Story::Footnote, Story::Endnote, Story::Comment] {
-        let source_content = compose_story_content(source, story);
+    for (story, source_content) in DOC_STORIES.into_iter().zip(source.stories) {
         let target_story = match story {
             Story::Main => litchi_doc::body_text::Story::Main,
             Story::Footnote => litchi_doc::body_text::Story::Footnote,
@@ -224,37 +285,33 @@ fn audit_doc_shape(
             recorder,
         )?;
     }
-    let mut source_header_footer = compose_header_footer_content(source, Story::Header);
-    source_header_footer.push_str(&compose_header_footer_content(source, Story::Footer));
     record_text_loss(
         Story::Header,
-        source_header_footer,
+        source.headers_footers,
         doc_story_content(&document, litchi_doc::body_text::Story::Header),
         recorder,
     )?;
     record_text_loss(
         Story::TextBox,
-        compose_main_textbox_content(source),
+        source.text_boxes,
         doc_main_textbox_content(&document),
         recorder,
     )?;
-    if document.sections().len() < source.sections.len() {
+    if document.sections().len() < source.sections {
         recorder.degraded(
             Category::Sections,
             Location::Document,
             Reason::NotRepresentable,
         )?;
     }
-    if document.footnote_count() + document.endnote_count()
-        < source.footnotes.len() + source.endnotes.len()
-    {
+    if document.footnote_count() + document.endnote_count() < source.notes {
         recorder.degraded(
             Category::FootnotesEndnotes,
             Location::Document,
             Reason::NotRepresentable,
         )?;
     }
-    if document.comment_count() < source.comments.len() {
+    if document.comment_count() < source.comments {
         recorder.degraded(
             Category::Comments,
             Location::Document,
@@ -271,7 +328,11 @@ fn record_text_loss(
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
     // Paragraph and break marks are compared by the shape checks.
-    if source.replace('\r', "") != target.replace('\r', "") {
+    if source
+        .bytes()
+        .filter(|&b| b != b'\r')
+        .ne(target.bytes().filter(|&b| b != b'\r'))
+    {
         recorder.degraded(
             Category::Text,
             Location::Paragraph { story, index: 0 },
@@ -333,6 +394,9 @@ fn record_story_loss(
 /// line break that becomes a space is kept but a lost space is not. Other
 /// control characters are not text.
 fn text_lost(source: &str, target: &str) -> bool {
+    if source == target {
+        return false;
+    }
     let mut available: std::collections::HashMap<char, usize> = std::collections::HashMap::new();
     for token in text_tokens(target) {
         *available.entry(token).or_insert(0) += 1;
@@ -734,7 +798,10 @@ pub(crate) fn convert_bytes(
             let package =
                 litchi_docx::Package::from_bytes_with_options(input, docx_open_options(options)?)
                     .map_err(|error| Error::read(source, error))?;
-            docx_to_doc(&package, options)?.try_map(|output| {
+            let mut recorder = Recorder::new(options);
+            let document = read_docx(&package, &mut recorder)?;
+            drop(package);
+            finish_doc(document, recorder)?.try_map(|output| {
                 write_limited(
                     options,
                     |sink| output.write_to(sink),
@@ -799,6 +866,39 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[test]
+    fn output_check_detects_a_missing_paragraph_and_can_be_skipped() {
+        let mut source = model::Document::default();
+        source.body.push(model::Block::Paragraph(model::Paragraph {
+            inlines: vec![model::Inline::Text {
+                text: "omitted".into(),
+                props: Default::default(),
+            }],
+            ..Default::default()
+        }));
+        let empty_output = litchi_docx::Package::new().unwrap();
+        OUTPUT_READS.with(|n| n.set(0));
+        let options = Options::new();
+        let mut recorder = Recorder::new(&options);
+        audit_compose_shape(source.clone(), &empty_output, &mut recorder).unwrap();
+        assert_eq!(
+            recorder
+                .finish(())
+                .report
+                .findings_in(Category::Text)
+                .count(),
+            1
+        );
+        let strict = options.on_loss(crate::OnLoss::Fail);
+        assert!(matches!(
+            audit_compose_shape(source.clone(), &empty_output, &mut Recorder::new(&strict)),
+            Err(Error::LossRefused { .. })
+        ));
+        let unchecked = strict.verify_output(false);
+        audit_compose_shape(source, &empty_output, &mut Recorder::new(&unchecked)).unwrap();
+        assert_eq!(OUTPUT_READS.with(std::cell::Cell::get), 2);
     }
 
     #[test]

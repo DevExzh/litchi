@@ -49,8 +49,14 @@ bounds when it converts. `litchi::ConversionOptions::xls_external_link_limits`
 selects other bounds; the converter also applies them to an XLS source given
 as bytes.
 
-The CLI exposes the same operation with `litchi convert INPUT OUTPUT` and
-`--fail-on-loss`.
+Converters check the generated output by default. Use
+`litchi::ConversionOptions::new().verify_output(false)` to skip the output
+fidelity check. The report still includes losses found while reading the source
+and writing the target. A loss visible only in the generated output can then go
+unreported, including under `ConversionOnLoss::Fail`.
+
+The CLI accepts `--no-verify-output` and `--fail-on-loss` on
+`litchi convert INPUT OUTPUT`.
 
 ## Fidelity findings
 

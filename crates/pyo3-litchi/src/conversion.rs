@@ -477,6 +477,7 @@ impl ConversionReport {
 /// Convert Python options into the Rust converter options.
 pub(crate) fn options(
     on_loss: OnLoss,
+    verify_output: bool,
     max_input_bytes: Option<u64>,
     max_output_bytes: Option<u64>,
     max_findings: Option<usize>,
@@ -497,6 +498,7 @@ pub(crate) fn options(
     }
     litchi_convert::Options::new()
         .on_loss(on_loss.to_core())
+        .verify_output(verify_output)
         .limits(limits)
 }
 

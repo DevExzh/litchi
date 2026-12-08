@@ -185,11 +185,14 @@ impl Default for ReopenLimits {
 ///     .limits(Limits::new().max_input_bytes(64 * 1024 * 1024));
 /// assert_eq!(options.on_loss, OnLoss::Fail);
 /// ```
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Options {
     /// The loss policy.
     pub on_loss: OnLoss,
+    /// Check the generated output for fidelity losses. Enabled by default.
+    /// A disabled check omits findings discovered only by inspecting the output.
+    pub verify_output: bool,
     /// The policy for pictures the target cannot hold.
     pub images: ImagePolicy,
     /// The conversion ceilings.
@@ -210,6 +213,23 @@ pub struct Options {
     pub xls_external_link_limits: litchi_xls::ExternalLinkLimits,
 }
 
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            on_loss: OnLoss::default(),
+            verify_output: true,
+            images: ImagePolicy::default(),
+            limits: Limits::default(),
+            reopen_limits: ReopenLimits::default(),
+            image_limits: litchi_imgconv::Limits::default(),
+            equation_limits: litchi_equation::Limits::default(),
+            budget: None,
+            #[cfg(feature = "sheet")]
+            xls_external_link_limits: litchi_xls::ExternalLinkLimits::default(),
+        }
+    }
+}
+
 impl Options {
     /// The default options: degrade with findings, transcode pictures to PNG,
     /// default limits, no shared budget.
@@ -222,6 +242,14 @@ impl Options {
     #[must_use]
     pub fn on_loss(mut self, on_loss: OnLoss) -> Self {
         self.on_loss = on_loss;
+        self
+    }
+
+    /// Controls the converter's output fidelity check. The source reader and
+    /// writer still enforce their limits and report representability losses.
+    #[must_use]
+    pub fn verify_output(mut self, verify: bool) -> Self {
+        self.verify_output = verify;
         self
     }
 

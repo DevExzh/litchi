@@ -92,7 +92,17 @@ fn convert_publishes_a_reported_target() {
     assert!(json["findings_retained"].is_number());
     assert!(json["findings_omitted"].is_number());
     assert_eq!(json["path"], output.display().to_string());
-    assert!(output.is_file());
+    let verified = std::fs::read(&output).unwrap();
+    expect(
+        0,
+        [
+            "convert",
+            arg(&fixture("ooxml/docx/documentProperties.docx")),
+            arg(&output),
+            "--no-verify-output",
+        ],
+    );
+    assert_eq!(std::fs::read(&output).unwrap(), verified);
 }
 
 /// An edit of a read-only legacy file suggests the `convert` command, not

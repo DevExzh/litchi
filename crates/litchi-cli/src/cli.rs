@@ -133,6 +133,9 @@ pub(crate) struct Convert {
     /// Refuse conversions that would report a fidelity finding.
     #[arg(long)]
     pub(crate) fail_on_loss: bool,
+    /// Skip the converter's output fidelity check.
+    #[arg(long)]
+    pub(crate) no_verify_output: bool,
 }
 
 /// What `set`, `add` and `batch` do with a property the target does not

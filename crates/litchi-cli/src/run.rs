@@ -120,11 +120,13 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
 
 fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> {
     let file = crate::limits::open(&args.input)?;
-    let options = litchi_ops::conversion::Options::new().on_loss(if args.fail_on_loss {
-        litchi_ops::conversion::OnLoss::Fail
-    } else {
-        litchi_ops::conversion::OnLoss::Degrade
-    });
+    let options = litchi_ops::conversion::Options::new()
+        .verify_output(!args.no_verify_output)
+        .on_loss(if args.fail_on_loss {
+            litchi_ops::conversion::OnLoss::Fail
+        } else {
+            litchi_ops::conversion::OnLoss::Degrade
+        });
     let exported = file.export_with(&args.output, &options)?;
     let findings_retained = exported.report.findings().len();
     let findings_omitted = exported.report.omitted_findings();
