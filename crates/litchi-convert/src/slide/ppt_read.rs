@@ -1204,7 +1204,7 @@ impl Reader<'_, '_, '_> {
                 self.fill(shape, host)?
             };
             converted.line = self.line(shape, spt);
-            converted.text = self.text(shape, outline, location)?;
+            converted.text = self.text(shape, outline, host, location)?;
             // The `*` a slide-number placeholder holds is the slide-number
             // field ([MS-PPT] 2.13.27 SlideNumberMCAtom).
             if matches!(
@@ -1212,18 +1212,14 @@ impl Reader<'_, '_, '_> {
                 Some(PlaceholderKind::SlideNumber)
             ) && let Some(text) = &mut converted.text
             {
-                for run in text.paragraphs.iter_mut().flat_map(|p| p.runs.iter_mut()) {
-                    if run.text == "*" {
-                        run.field = Some(super::model::FieldKind::SlideNumber);
-                        run.text = match host {
-                            Host::Slide(index) => self
-                                .first_slide_number
-                                .saturating_add(index as u32)
-                                .to_string(),
-                            Host::Master(_) | Host::PrintMaster => "\u{2039}#\u{203A}".to_owned(),
-                        };
-                    }
-                }
+                let number = match host {
+                    Host::Slide(index) => self
+                        .first_slide_number
+                        .saturating_add(index as u32)
+                        .to_string(),
+                    Host::Master(_) | Host::PrintMaster => "‹#›".to_owned(),
+                };
+                super::headers::update_field(text, super::model::FieldKind::SlideNumber, &number);
             }
             if let Some(text) = &mut converted.text {
                 text.props = body_props(props);
@@ -1485,8 +1481,7 @@ impl Reader<'_, '_, '_> {
             .saturating_sub(self.retained_media_bytes);
         let bytes = file
             .as_ref()
-            .and_then(|file| file.file_data_within(remaining as u64).ok().flatten())
-            .map(std::borrow::Cow::into_owned);
+            .and_then(|file| file.owned_file_data_within(remaining as u64).ok().flatten());
         let result = match bytes {
             Some(bytes) if !bytes.is_empty() => {
                 let mut kind = PictureFormat::sniff(&bytes);
@@ -1709,6 +1704,7 @@ impl Reader<'_, '_, '_> {
         &mut self,
         shape: &odraw::Shape<'_>,
         outline: &[litchi_ppt::OutlineTextBody],
+        host: Host,
         location: Location,
     ) -> Result<Option<TextBody>> {
         let Some(textbox) = shape.textbox() else {
@@ -1740,31 +1736,59 @@ impl Reader<'_, '_, '_> {
             return Ok(Some(plain_body(&text)));
         }
         let interactions = text_links(self, shape);
-        let mut body = self.paragraphs(
+        let mut fields = HashMap::new();
+        match litchi_ppt::text_metachar::metachars_from_records(&records) {
+            Ok(marks) => {
+                for mark in marks {
+                    use litchi_ppt::MetacharKind as K;
+                    let kind = match mark.kind() {
+                        K::SlideNumber => super::model::FieldKind::SlideNumber,
+                        K::DateTime => super::model::FieldKind::DateTimeFormat(
+                            mark.datetime_format().map_or(1, |f| f.get() + 1),
+                        ),
+                        K::RtfDateTime => {
+                            self.recorder.degraded(
+                                Category::Fields,
+                                location,
+                                Reason::CachedValueOnly,
+                            )?;
+                            continue;
+                        },
+                        _ => continue,
+                    };
+                    if let std::collections::hash_map::Entry::Vacant(entry) =
+                        fields.entry(mark.position() as usize)
+                    {
+                        entry.insert(kind);
+                    } else {
+                        self.recorder.degraded(
+                            Category::Fields,
+                            location,
+                            Reason::UnreadableSource,
+                        )?;
+                    }
+                }
+            },
+            Err(_) => {
+                self.recorder
+                    .degraded(Category::Fields, location, Reason::UnreadableSource)?
+            },
+        }
+        let number = match host {
+            Host::Slide(index) => Some(self.first_slide_number.saturating_add(index as u32)),
+            _ => None,
+        };
+        let body = self.paragraphs(
             extractor.text(),
             extractor.runs(),
             extractor.paragraph_runs(),
             &interactions,
+            &mut fields,
+            number,
         );
-        for record in &records {
-            if record.record_type == RecordType::DateTimeMCAtom
-                && record.data.len() == 8
-                && record.data[..4] == [0; 4]
-            {
-                let format = record.data[4];
-                if format <= 12
-                    && let [p] = body.paragraphs.as_mut_slice()
-                    && let [run] = p.runs.as_mut_slice()
-                {
-                    run.field = Some(super::model::FieldKind::DateTimeFormat(format + 1));
-                    if run.text == "*" {
-                        run.text.clear();
-                    }
-                } else {
-                    self.recorder
-                        .degraded(Category::Fields, location, Reason::CachedValueOnly)?;
-                }
-            }
+        if !fields.is_empty() {
+            self.recorder
+                .degraded(Category::Fields, location, Reason::CachedValueOnly)?;
         }
         self.recorder.converted(Category::Text, 1);
         Ok(Some(body))
@@ -1776,6 +1800,8 @@ impl Reader<'_, '_, '_> {
         runs: &[litchi_ppt::text_run::TextRun],
         paragraph_runs: &[litchi_ppt::text_run::ParagraphRun],
         links: &[(usize, usize, Link)],
+        fields: &mut HashMap<usize, super::model::FieldKind>,
+        number: Option<u32>,
     ) -> TextBody {
         let characters: Vec<char> = text.chars().collect();
         let run_at = |position: usize| {
@@ -1798,6 +1824,7 @@ impl Reader<'_, '_, '_> {
                 .map(|(_, _, link)| link.clone())
         };
         let mut body = TextBody::default();
+        let mut utf16_position = 0usize;
         let mut start = 0usize;
         let mut index = 0usize;
         loop {
@@ -1816,6 +1843,27 @@ impl Reader<'_, '_, '_> {
                         .map(|f| self.run_props(f))
                         .unwrap_or_default();
                     props.link = link_at(position);
+                    let position_utf16 = utf16_position;
+                    utf16_position += character.len_utf16();
+                    if character == '*'
+                        && let Some(field) = fields.remove(&position_utf16)
+                    {
+                        if let Some((props, text)) = current.take() {
+                            paragraph.runs.push(text_run(text, props));
+                        }
+                        let text = if field == super::model::FieldKind::SlideNumber {
+                            number.map_or_else(|| "‹#›".to_owned(), |n| n.to_string())
+                        } else {
+                            String::new()
+                        };
+                        paragraph.runs.push(Run {
+                            text,
+                            props,
+                            line_break: false,
+                            field: Some(field),
+                        });
+                        continue;
+                    }
                     if character == '\u{b}' {
                         if let Some((props, text)) = current.take() {
                             paragraph.runs.push(text_run(text, props));
@@ -1843,6 +1891,7 @@ impl Reader<'_, '_, '_> {
                 if let Some((props, text)) = current.take() {
                     paragraph.runs.push(text_run(text, props));
                 }
+                utf16_position += 1; // The paragraph separator occupies one UTF-16 unit.
                 let mark = run_at(index.min(characters.len().saturating_sub(1)))
                     .map(|f| self.run_props(f));
                 paragraph.end_props = mark.map(|mut props| {
@@ -1990,7 +2039,7 @@ impl Reader<'_, '_, '_> {
                 lines.push((bounds, self.line(child, 20)));
             } else {
                 let text = self
-                    .text(child, outline, location)?
+                    .text(child, outline, host, location)?
                     .map(|mut text| {
                         text.props = body_props(child.props());
                         text

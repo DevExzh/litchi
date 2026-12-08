@@ -211,6 +211,20 @@ pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, om
                 None,
             ),
         };
+        if let Some(field) = field {
+            if update_field(body, field, &text) {
+                continue;
+            }
+            // A decorated number placeholder can also hold entirely static
+            // text. Only a numeric cache or a field marker can be replaced.
+            if kind == Kind::SlideNumber
+                && !existing_text.is_empty()
+                && existing_text != "‹#›"
+                && existing_text.trim().parse::<u32>().is_err()
+            {
+                continue;
+            }
+        }
         if field.is_none() && text == existing_text {
             continue;
         }
@@ -232,5 +246,78 @@ pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, om
             }
         }
         *body = updated;
+    }
+}
+
+/// Update the field itself, retaining surrounding runs, literal text and formatting.
+pub(super) fn update_field(body: &mut TextBody, kind: FieldKind, cache: &str) -> bool {
+    let mut found = false;
+    for run in body.paragraphs.iter_mut().flat_map(|p| &mut p.runs) {
+        if run
+            .field
+            .is_some_and(|f| (f == FieldKind::SlideNumber) == (kind == FieldKind::SlideNumber))
+        {
+            run.field = Some(kind);
+            if kind == FieldKind::SlideNumber {
+                cache.clone_into(&mut run.text);
+            }
+            found = true;
+        }
+    }
+    if found {
+        return true;
+    }
+    for paragraph in &mut body.paragraphs {
+        let Some((index, offset)) = paragraph
+            .runs
+            .iter()
+            .enumerate()
+            .find_map(|(i, r)| r.text.find('*').map(|o| (i, o)))
+        else {
+            continue;
+        };
+        let mut before = paragraph.runs[index].clone();
+        let mut field = before.clone();
+        let mut after = before.clone();
+        before.text.truncate(offset);
+        field.field = Some(kind);
+        field.text = if kind == FieldKind::SlideNumber {
+            cache.to_owned()
+        } else {
+            String::new()
+        };
+        after.text = after.text[offset + 1..].to_owned();
+        paragraph.runs.splice(
+            index..=index,
+            [before, field, after]
+                .into_iter()
+                .filter(|r| r.field.is_some() || !r.text.is_empty()),
+        );
+        return true;
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn slide_number_preserves_the_text_and_style_around_the_field() {
+        let mut body = TextBody::plain("Slide n° * of 20");
+        body.paragraphs[0].runs[0].props.bold = Some(true);
+        assert!(update_field(&mut body, FieldKind::SlideNumber, "5"));
+        assert_eq!(body.text(), "Slide n° 5 of 20");
+        assert_eq!(
+            body.paragraphs[0].runs[1].field,
+            Some(FieldKind::SlideNumber)
+        );
+        assert!(
+            body.paragraphs[0]
+                .runs
+                .iter()
+                .all(|r| r.props.bold == Some(true))
+        );
+        assert!(update_field(&mut body, FieldKind::SlideNumber, "6"));
+        assert_eq!(body.text(), "Slide n° 6 of 20");
     }
 }
