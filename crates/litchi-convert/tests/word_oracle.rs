@@ -30,6 +30,11 @@ const EXPECTED_DOC_TO_DOCX: &[(&str, &str, &str)] = &[
     ),
     (
         "word-math-navigation",
+        "images",
+        "the DOC shows each equation through a QUOTE field whose result is an EMF picture, which the converter carries; Word writes OMML instead",
+    ),
+    (
+        "word-math-navigation",
         "hyperlinks",
         "one TOC entry hyperlink lives inside the content control the snapshot skips",
     ),
@@ -52,6 +57,11 @@ const EXPECTED_DOC_TO_DOCX: &[(&str, &str, &str)] = &[
         "word-vector-diagram",
         "images",
         "the SHAPE field's fallback picture is carried; Word writes the drawing instead",
+    ),
+    (
+        "word-visual-objects",
+        "images",
+        "an embedded object's EMF result picture in the DOC is carried as a picture; Word writes the object with its own preview",
     ),
     (
         "word-visual-objects",
