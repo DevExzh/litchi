@@ -1,0 +1,186 @@
+//! Publishing a Word composition as an OpenDocument Text package.
+
+mod body;
+mod fields;
+mod lists;
+mod meta;
+mod sections;
+mod styles;
+mod tables;
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt::Write as _;
+
+use crate::error::Result;
+use crate::report::{Category, Location, Reason, Recorder, Story};
+use crate::shared::odf::names::{AutoStyles, Names};
+use crate::shared::odf::package::{self, Kind, StylesXml};
+use crate::shared::odf::xml::{escaped, push_escaped};
+use crate::word::model::*;
+use litchi_core::FileFormat;
+
+pub(in crate::word) fn write(doc: &Document, rec: &mut Recorder<'_>) -> Result<Vec<u8>> {
+    let mut w = Writer::new(doc, rec);
+    let mut shell = StylesXml::default();
+    w.prepare_media()?;
+    w.named_styles(&mut shell.styles)?;
+    w.list_styles(&mut shell.styles)?;
+    w.master_pages(&mut shell)?;
+    // Master-page styles belong to styles.xml. Body styles belong to content.xml.
+    shell.automatic_styles.push_str(&w.automatic_xml());
+    w.auto = AutoStyles::new("A");
+    let mut body = String::new();
+    w.main_story(&mut body)?;
+    w.check_references()?;
+    if !w.changes.is_empty() || doc.settings.track_revisions {
+        let tracking = doc.settings.track_revisions;
+        body.insert_str(0, &format!("<text:tracked-changes text:track-changes=\"{tracking}\">{}</text:tracked-changes>", w.changes));
+    }
+    for font in &w.fonts {
+        let font = escaped(font);
+        let _ = write!(shell.font_faces, "<style:font-face style:name=\"{font}\" svg:font-family=\"{font}\"/>");
+    }
+    let content = package::content_xml(Kind::Text, &shell.font_faces, &w.automatic_xml(), &body);
+    let metadata = meta::document_meta(doc, w.rec)?;
+    let options = w.rec.options();
+    let bytes = package::write(Kind::Text, options, |pkg| {
+        pkg.add_xml("content.xml", content.as_bytes())?;
+        pkg.add_xml("styles.xml", shell.to_xml().as_bytes())?;
+        pkg.add_xml("meta.xml", metadata.as_bytes())?;
+        for (index, image) in w.media.iter().enumerate() {
+            if let Some(image) = image {
+                pkg.add_media(&image.path(index), &image.bytes, image.mime)?;
+            }
+        }
+        Ok(())
+    })?;
+    drop(w);
+    super::audit::verify(doc, &bytes, rec)?;
+    Ok(bytes)
+}
+
+struct Media<'d> {
+    ext: &'static str,
+    mime: &'static str,
+    bytes: std::borrow::Cow<'d, [u8]>,
+}
+
+impl Media<'_> {
+    fn path(&self, index: usize) -> String {
+        format!("Pictures/Image{}.{}", index + 1, self.ext)
+    }
+}
+
+#[derive(Clone, Hash, Eq, PartialEq)]
+struct Automatic {
+    family: &'static str,
+    attrs: String,
+    properties: String,
+}
+
+struct Writer<'d, 'r, 'o> {
+    doc: &'d Document,
+    rec: &'r mut Recorder<'o>,
+    names: Names,
+    named: Vec<String>,
+    list_names: Vec<String>,
+    masters: Vec<String>,
+    auto: AutoStyles<Automatic>,
+    fonts: BTreeSet<String>,
+    media: Vec<Option<Media<'d>>>,
+    bookmarks: HashMap<u32, String>,
+    notes: HashSet<(Story, usize)>,
+    comments: HashSet<usize>,
+    changes: String,
+    change_id: usize,
+    list_id: usize,
+    table_id: usize,
+    toc_id: usize,
+    paragraph_counts: HashMap<Story, usize>,
+}
+
+impl<'d, 'r, 'o> Writer<'d, 'r, 'o> {
+    fn new(doc: &'d Document, rec: &'r mut Recorder<'o>) -> Self {
+        let mut names = Names::new();
+        let named = doc.styles.iter().map(|s| names.named(&s.id)).collect();
+        let list_names = doc.numbering.instances.iter().map(|_| names.automatic("List")).collect();
+        let masters = doc.sections.iter().map(|_| names.automatic("Master")).collect();
+        Self { doc, rec, names, named, list_names, masters, auto: AutoStyles::new("A"),
+            fonts: BTreeSet::new(), media: Vec::new(), bookmarks: HashMap::new(), notes: HashSet::new(),
+            comments: HashSet::new(), changes: String::new(), change_id: 0, list_id: 0,
+            table_id: 0, toc_id: 0, paragraph_counts: HashMap::new() }
+    }
+
+    fn optional_style(&mut self, family: &'static str, parent: Option<usize>, mut attrs: String, properties: String) -> String {
+        let parent_name = parent.and_then(|i| self.named.get(i));
+        if attrs.is_empty() && properties.is_empty() {
+            return parent_name.cloned().unwrap_or_default();
+        }
+        if let Some(parent) = parent_name {
+            attr(&mut attrs, "style:parent-style-name", parent);
+        }
+        self.auto.name(&Automatic { family, attrs, properties }, &mut self.names).to_owned()
+    }
+
+    fn automatic_xml(&self) -> String {
+        let mut xml = String::new();
+        for (style, name) in self.auto.iter() {
+            let _ = write!(xml, "<style:style style:name=\"{name}\" style:family=\"{}\"{}>{}</style:style>", style.family, style.attrs, style.properties);
+        }
+        xml
+    }
+
+    fn loss(&mut self, category: Category, loc: Location) -> Result<()> {
+        self.rec.degraded(category, loc, Reason::Approximated)
+    }
+
+    fn prepare_media(&mut self) -> Result<()> {
+        for (index, image) in self.doc.images.iter().enumerate() {
+            let location = Location::Image { index };
+            let info = match image.kind {
+                ImageKind::Png => ("png", "image/png"),
+                ImageKind::Jpeg => ("jpg", "image/jpeg"),
+                ImageKind::Gif => ("gif", "image/gif"),
+                ImageKind::Bmp => ("bmp", "image/bmp"),
+                ImageKind::Tiff => ("tif", "image/tiff"),
+                ImageKind::Emf => ("emf", "image/x-emf"),
+                ImageKind::Wmf => ("wmf", "image/x-wmf"),
+                ImageKind::Svg => ("svg", "image/svg+xml"),
+                ImageKind::Pict | ImageKind::Other => {
+                    let prepared = crate::shared::image::prepare(&image.bytes,
+                        crate::word::bridge::report_kind(image.kind), FileFormat::Odt, location, self.rec)?;
+                    self.media.push(prepared.map(|p| Media {ext: "png", mime: "image/png", bytes:p.bytes}));
+                    continue;
+                }
+            };
+            if image.bytes.is_empty() {
+                self.rec.dropped(Category::Images, location, Reason::UnreadableSource)?;
+                self.media.push(None);
+            } else {
+                self.media.push(Some(Media { ext: info.0, mime: info.1, bytes: (&image.bytes[..]).into() }));
+            }
+        }
+        Ok(())
+    }
+}
+
+// Attribute values all pass through XML 1.0 escaping.
+fn attr(out: &mut String, name: &str, value: &str) {
+    let _ = write!(out, " {name}=\"");
+    push_escaped(out, value);
+    out.push('"');
+}
+
+fn element(name: &str, attrs: &str, children: &str) -> String {
+    if children.is_empty() { format!("<{name}{attrs}/>") } else { format!("<{name}{attrs}>{children}</{name}>") }
+}
+
+fn properties(name: &str, attrs: &str, children: &str) -> String {
+    if attrs.is_empty() && children.is_empty() { String::new() } else { element(name, attrs, children) }
+}
+
+fn styled(out: &mut String, tag: &str, attr_name: &str, style: &str) {
+    out.push('<');
+    out.push_str(tag);
+    if !style.is_empty() { attr(out, attr_name, style); }
+}
