@@ -97,12 +97,18 @@ impl Section {
             }
         }
         if !exponent.is_empty() {
-            let interval = integer
-                .chars()
-                .filter(|c| matches!(c, '0' | '#' | '?'))
-                .count();
-            if interval > 1 {
-                let _ = write!(self.parts, r#" number:exponent-interval="{interval}""#);
+            if integer.contains('#') {
+                let interval = integer
+                    .chars()
+                    .filter(|c| matches!(c, '0' | '#' | '?'))
+                    .count();
+                if interval > 1 {
+                    let _ = write!(self.parts, r#" number:exponent-interval="{interval}""#);
+                }
+            } else if min_integer > 1 {
+                // Required zeros specify padding. Calc and Excel versions can
+                // place the exponent differently for a padded mantissa.
+                self.approximate = true;
             }
             let _ = write!(
                 self.parts,

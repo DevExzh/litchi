@@ -468,6 +468,54 @@ fn scaled_general_engineering_and_year_formats_preserve_the_display() {
 }
 
 #[test]
+fn scientific_formats_keep_padding_separate_from_the_engineering_interval() {
+    use super::numfmt::{Kind, data_style};
+    for (code, digits, interval, approximate) in [
+        ("##0.0E+0", 1, Some(3), false),
+        ("#00.0E+0", 2, Some(3), false),
+        ("0.0E+0", 1, None, false),
+        ("00.0E+0", 2, None, true),
+        ("00.0#E+00", 2, None, true),
+        ("000.0E+0", 3, None, true),
+    ] {
+        let mut xml = String::new();
+        assert!(
+            data_style(code, "N", &mut xml) == (Kind::Number, approximate),
+            "{code}"
+        );
+        assert!(
+            xml.contains(&format!(r#"number:min-integer-digits="{digits}""#)),
+            "{code}"
+        );
+        match interval {
+            Some(n) => assert!(
+                xml.contains(&format!(r#"number:exponent-interval="{n}""#)),
+                "{code}"
+            ),
+            None => assert!(!xml.contains("number:exponent-interval"), "{code}"),
+        }
+    }
+
+    let mut sheet = Sheet::new("Scientific");
+    sheet.cells.push(cell(0, 0, 1, Value::Number(2_000_000.)));
+    let mut book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    book.styles.number_formats.push((164, "00.0E+0".into()));
+    book.styles.cell_xfs.push(Xf {
+        number_format: 164,
+        ..Default::default()
+    });
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    assert!(matches!(
+        write(&book, &Default::default(), &mut Recorder::new(&strict)),
+        Err(Error::LossRefused { finding })
+            if finding.category == Category::NumberFormats && finding.reason == Reason::Approximated
+    ));
+}
+
+#[test]
 fn excel_only_errors_keep_their_tokens_without_an_unrecognized_formula() {
     let mut sheet = Sheet::new("Errors");
     for error in [ErrorValue::Spill, ErrorValue::Calc, ErrorValue::GettingData] {
