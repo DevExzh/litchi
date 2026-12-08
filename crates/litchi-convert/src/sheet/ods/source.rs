@@ -59,6 +59,9 @@ pub(in crate::sheet) fn opc(
         for rel in part.rels().iter() {
             let category = match rel.reltype().rsplit('/').next() {
                 Some("image") => Category::Images,
+                Some("externalLink" | "externalLinkPath" | "connections") => {
+                    Category::ExternalLinks
+                },
                 Some("chart" | "chartEx") => Category::Charts,
                 Some("pivotTable" | "pivotCacheDefinition") if source == FileFormat::Xlsb => {
                     Category::Pivots

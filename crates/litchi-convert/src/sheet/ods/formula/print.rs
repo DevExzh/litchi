@@ -160,6 +160,11 @@ fn reference_text(out: &mut String, reference: &Reference) -> Printed<()> {
     out.push('[');
     let endpoint = |out: &mut String, sheet: Option<&String>, cell: CellRef| -> Printed<()> {
         if let Some(sheet) = sheet {
+            // A binary reader can retain the external workbook qualifier
+            // inside the sheet token. Brackets cannot occur in an Excel tab name.
+            if sheet.contains(['[', ']']) {
+                return Err(Reason::ReferenceNotTranslatable);
+            }
             out.push_str(&sheet_name(sheet));
         }
         out.push('.');
@@ -196,6 +201,9 @@ fn defined_name(out: &mut String, name: &NameRef) -> Printed<()> {
     match &name.scope {
         SheetScope::Local => {},
         SheetScope::Sheet(sheet) => {
+            if sheet.contains(['[', ']']) {
+                return Err(Reason::ReferenceNotTranslatable);
+            }
             let _ = write!(out, "$'{}'.", sheet.replace('\'', "''"));
         },
         _ => return Err(Reason::ReferenceNotTranslatable),

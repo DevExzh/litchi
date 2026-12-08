@@ -181,3 +181,31 @@ fn unrepresented_office_features_are_reported() {
         }
     }
 }
+
+#[test]
+fn binary_external_references_keep_their_caches_and_local_dependents() {
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-links-objects.xlsb");
+    let converted = convert(bytes, FileFormat::Ods, &Options::new()).unwrap();
+    let reopened = litchi_ods::Package::from_bytes(&converted.output)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    let sheet = &reopened.sheets()[0];
+    for (row, expected) in [(1, 49.75), (2, 14.)] {
+        let cell = sheet.cell(row, 1).unwrap();
+        assert_eq!(cell.value, CellValue::Number(expected));
+        assert!(cell.formula.is_none());
+        assert!(converted.report.findings().iter().any(|f| f.reason
+            == litchi_convert::Reason::ReferenceNotTranslatable
+            && f.location
+                == litchi_convert::Location::Cell {
+                    sheet: 0,
+                    row: row as u32,
+                    column: 1
+                }));
+    }
+    let dependent = sheet.cell(3, 1).unwrap();
+    assert_eq!(dependent.formula.as_deref(), Some("of:=[.B2]+[.B3]"));
+    assert_eq!(dependent.value, CellValue::Number(63.75));
+}
