@@ -623,8 +623,7 @@ impl Doc {
         (self.signature() == Signature::Unsigned
             && !package.document().fib().is_encrypted()
             && package.leniency() == litchi_doc::Leniency::default()
-            && package.source_limits()
-                == package.source_limits().constrained_by(Default::default()))
+            && package.source_limits() == Default::default())
         .then_some(package)
     }
 

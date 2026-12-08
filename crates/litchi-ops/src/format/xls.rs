@@ -484,7 +484,7 @@ impl Xls {
         let limits = package.source_limits()?;
         (self.signature() == Signature::Unsigned
             && !self.is_encrypted()
-            && limits == limits.constrained_by(Default::default())
+            && limits == Default::default()
             && package.external_link_limits() == links
             && package.compatibility_profile() == Some(Default::default()))
         .then_some(package)

@@ -451,7 +451,7 @@ impl Ppt {
     pub(crate) fn conversion_package(&self) -> Option<litchi_convert::opened::Package<'_>> {
         if self.signature() != Signature::Unsigned
             || self.is_encrypted()
-            || self.0.source_limits != self.0.source_limits.constrained_by(Default::default())
+            || self.0.source_limits != Default::default()
         {
             return None;
         }
