@@ -96,17 +96,19 @@ fn read(
                 xlsx_open_options(recorder.options())?,
             )
             .map_err(|error| Error::read(source, error))?;
-            let workbook = xlsx::read::read(&package, recorder)?;
             #[cfg(feature = "ods")]
             if target == FileFormat::Ods {
-                let iso_dates = super::ods::source::iso_dates(&package, &workbook)?;
+                let mut iso_dates = std::collections::HashSet::new();
+                let workbook = xlsx::read::read_with_dates(&package, recorder, |id| {
+                    iso_dates.insert(id);
+                })?;
                 super::ods::source::opc(&package.into_plain_opc(), source, recorder)?;
                 return Ok(Model {
                     workbook,
                     iso_dates,
                 });
             }
-            Ok(Model::from(workbook))
+            xlsx::read::read(&package, recorder).map(Model::from)
         },
         FileFormat::Xlsb => {
             let package = litchi_xlsb::Package::from_bytes_with_options(

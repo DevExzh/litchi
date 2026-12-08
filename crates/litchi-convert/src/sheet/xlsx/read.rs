@@ -23,6 +23,16 @@ use crate::sheet::model::{
 
 /// Reads `package` into a workbook.
 pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Workbook> {
+    read_with_dates(package, recorder, |_| {})
+}
+
+/// Records ISO date string IDs as their values enter the shared string
+/// table. Ordinary text with the same spelling keeps its string type.
+pub(in crate::sheet) fn read_with_dates(
+    package: &Package,
+    recorder: &mut Recorder<'_>,
+    mut record_date: impl FnMut(u32),
+) -> Result<Workbook> {
     let source = package.workbook();
     let mut workbook = Workbook {
         date1904: source.date_system() == litchi_xlsx::DateSystem::Excel1904,
@@ -86,6 +96,7 @@ pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Wor
                 index,
                 &mut sheet,
                 &mut workbook.strings,
+                &mut record_date,
                 &xf_index,
                 &mut styles,
                 &mut workbook.styles,
@@ -463,7 +474,7 @@ impl StyleReader {
     }
 }
 
-fn value(value: &XValue, strings: &mut Vec<RichText>) -> Value {
+fn value(value: &XValue, strings: &mut Vec<RichText>, record_date: &mut impl FnMut(u32)) -> Value {
     match value {
         XValue::Bool(flag) => Value::Bool(*flag),
         XValue::Number(number) => number.as_f64().map_or(Value::Blank, Value::Number),
@@ -472,8 +483,10 @@ fn value(value: &XValue, strings: &mut Vec<RichText>) -> Value {
             Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0))
         },
         XValue::Date(date) => {
+            let id = u32::try_from(strings.len()).unwrap_or(0);
             strings.push(RichText::plain(date.as_str()));
-            Value::Text(u32::try_from(strings.len() - 1).unwrap_or(0))
+            record_date(id);
+            Value::Text(id)
         },
         XValue::Error(error) => error_value(error).map_or(Value::Blank, Value::Error),
         #[allow(unreachable_patterns, reason = "the value enum may grow")]
@@ -507,6 +520,7 @@ fn read_sheet(
     index: usize,
     sheet: &mut Sheet,
     strings: &mut Vec<RichText>,
+    record_date: &mut impl FnMut(u32),
     xf_index: &HashMap<litchi_xlsx::Style, u32>,
     reader: &mut StyleReader,
     styles: &mut Styles,
@@ -532,11 +546,11 @@ fn read_sheet(
                         None,
                     )
                 },
-                XCell::Value(source) => (value(source, strings), None),
+                XCell::Value(source) => (value(source, strings, record_date), None),
                 XCell::Formula(source) => {
-                    let cached = source
-                        .cached()
-                        .map_or(Value::Blank, |cache| value(cache.value(), strings));
+                    let cached = source.cached().map_or(Value::Blank, |cache| {
+                        value(cache.value(), strings, record_date)
+                    });
                     let kind = match source.kind() {
                         litchi_xlsx::formula::Kind::Array { range } => Some(FormulaKind::Array(
                             range
