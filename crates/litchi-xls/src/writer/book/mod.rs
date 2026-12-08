@@ -21,6 +21,7 @@
 
 mod model;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 use litchi_core::RGBColor;
@@ -659,6 +660,116 @@ struct XfLayout {
     cell: Vec<u16>,
     /// The records in BIFF order: (format, is style).
     order: Vec<(Xf, bool)>,
+}
+
+/// The cells a ROW record spans, found with one forward pass for rows taken
+/// in ascending order.
+///
+/// The cells of a row are the run of cells with that row starting at the
+/// first cell, in cell order, whose row is not below it. Cells are normally
+/// in row-major order; for any other order this is still the run the record
+/// describes, and the first such cell only moves forward as rows ascend.
+struct RowRuns<'c, 'b> {
+    cells: &'c [&'b Cell],
+    position: usize,
+}
+
+impl<'c, 'b> RowRuns<'c, 'b> {
+    fn new(cells: &'c [&'b Cell]) -> Self {
+        Self { cells, position: 0 }
+    }
+
+    /// The run of `row`; rows must be asked for in ascending order.
+    fn run(&mut self, row: u32) -> &'c [&'b Cell] {
+        while self
+            .cells
+            .get(self.position)
+            .is_some_and(|cell| cell.row < row)
+        {
+            self.position += 1;
+        }
+        let rest = &self.cells[self.position..];
+        let length = rest.iter().take_while(|cell| cell.row == row).count();
+        &rest[..length]
+    }
+}
+
+/// The array formula ranges of one sheet, in cell order, indexed by the rows
+/// they cover so that a cell finds the first range containing it without
+/// scanning every range.
+struct ArrayIndex {
+    /// The ranges, in the order of their anchor cells.
+    ranges: Vec<Range>,
+    /// For each row of the sheet's sorted row list, the ascending indices of
+    /// the ranges covering it; `None` when the index would outgrow the
+    /// budget, and every lookup then scans `ranges`.
+    by_row: Option<Vec<Vec<u32>>>,
+}
+
+impl ArrayIndex {
+    /// Indexes the array formula ranges of `cells` against `rows`, the
+    /// sorted, deduplicated rows that will be written.
+    fn new(cells: &[&Cell], rows: &[u32]) -> Self {
+        let ranges: Vec<Range> = cells
+            .iter()
+            .filter_map(
+                |cell| match cell.formula.as_deref().map(|formula| &formula.kind) {
+                    Some(FormulaKind::Array(range)) => Some(*range),
+                    _ => None,
+                },
+            )
+            .collect();
+        if ranges.is_empty() {
+            return Self {
+                ranges,
+                by_row: None,
+            };
+        }
+        let spans: Vec<(usize, usize)> = ranges
+            .iter()
+            .map(|range| {
+                let first = rows.partition_point(|row| *row < range.first_row);
+                let last = rows.partition_point(|row| *row <= range.last_row);
+                (first, last.max(first))
+            })
+            .collect();
+        let entries: usize = spans.iter().map(|(first, last)| last - first).sum();
+        let budget = cells.len().saturating_mul(4).saturating_add(4096);
+        let by_row = (entries <= budget && u32::try_from(ranges.len()).is_ok()).then(|| {
+            let mut by_row = vec![Vec::new(); rows.len()];
+            for (index, (first, last)) in spans.iter().enumerate() {
+                let index = u32::try_from(index).unwrap_or(u32::MAX);
+                for covered in &mut by_row[*first..*last] {
+                    covered.push(index);
+                }
+            }
+            by_row
+        });
+        Self { ranges, by_row }
+    }
+
+    /// The first range, in cell order, that contains the cell.
+    fn find(&self, rows: &[u32], row: u32, column: u32) -> Option<Range> {
+        if self.ranges.is_empty() {
+            return None;
+        }
+        let covering = self
+            .by_row
+            .as_ref()
+            .zip(rows.binary_search(&row).ok())
+            .map(|(by_row, position)| &by_row[position]);
+        match covering {
+            Some(indices) => indices
+                .iter()
+                .map(|index| self.ranges[*index as usize])
+                .find(|range| range.contains(row, column)),
+            None => self
+                .ranges
+                .iter()
+                .find(|range| range.contains(row, column))
+                .copied(),
+        }
+    }
 }
 
 struct Writer<'a> {
@@ -1547,12 +1658,13 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn string_index(&mut self, text: RichText) -> u32 {
+    fn string_index(&mut self, text: Cow<'_, RichText>) -> u32 {
         self.sst_total += 1;
-        if let Some(index) = self.sst_index.get(&text) {
+        if let Some(index) = self.sst_index.get(text.as_ref()) {
             return *index;
         }
         let index = u32::try_from(self.sst.len()).unwrap_or(u32::MAX);
+        let text = text.into_owned();
         self.sst.push(text.clone());
         self.sst_index.insert(text, index);
         index
@@ -1962,33 +2074,24 @@ impl<'a> Writer<'a> {
         sheet: &Sheet,
         cells: &[&Cell],
     ) {
-        // Array formula ranges, for the PtgExp of their member cells.
-        let arrays: Vec<Range> = cells
-            .iter()
-            .filter_map(
-                |cell| match cell.formula.as_deref().map(|formula| &formula.kind) {
-                    Some(FormulaKind::Array(range)) => Some(*range),
-                    _ => None,
-                },
-            )
-            .collect();
         let mut rows: Vec<u32> = cells.iter().map(|cell| cell.row).collect();
         rows.extend(sheet.rows.keys().copied().filter(|row| *row <= MAX_ROW));
         rows.sort_unstable();
         rows.dedup();
+        // Array formula ranges, for the PtgExp of their member cells.
+        let arrays = ArrayIndex::new(cells, &rows);
+        // The encoded formulas are only read here; borrow them for the sheet.
+        let formulas = std::mem::take(&mut self.formulas[sheet_index]);
+        let mut row_runs = RowRuns::new(cells);
         let mut cell_position = 0usize;
         for block in rows.chunks(32) {
             for row in block {
-                let row_cells: Vec<&&Cell> = cells
-                    .iter()
-                    .skip_while(|cell| cell.row < *row)
-                    .take_while(|cell| cell.row == *row)
-                    .collect();
+                let run = row_runs.run(*row);
                 let info = sheet.rows.get(row).copied().unwrap_or_default();
                 let mut payload = Vec::with_capacity(16);
                 payload.extend_from_slice(&u16_of(*row as usize).to_le_bytes());
-                let first = row_cells.first().map_or(0, |cell| cell.column);
-                let last = row_cells.last().map_or(0, |cell| cell.column + 1);
+                let first = run.first().map_or(0, |cell| cell.column);
+                let last = run.last().map_or(0, |cell| cell.column + 1);
                 payload.extend_from_slice(&u16_of(first as usize).to_le_bytes());
                 payload.extend_from_slice(&u16_of(last as usize).to_le_bytes());
                 let height = info
@@ -2020,10 +2123,13 @@ impl<'a> Writer<'a> {
                 if cell.row > last_row {
                     break;
                 }
-                self.cell_record(records, sheet_index, cell, &arrays);
+                let array = arrays.find(&rows, cell.row, cell.column);
+                let encoded = formulas.get(&(cell.row, cell.column));
+                self.cell_record(records, sheet_index, cell, encoded, array);
                 cell_position += 1;
             }
         }
+        self.formulas[sheet_index] = formulas;
         self.summary.cells += cells.len() as u64;
     }
 
@@ -2032,20 +2138,14 @@ impl<'a> Writer<'a> {
         records: &mut Records,
         sheet_index: usize,
         cell: &Cell,
-        arrays: &[Range],
+        encoded: Option<&Encoded>,
+        array: Option<Range>,
     ) {
         let xf = self.cell_xf(cell.xf);
         let mut head = Vec::with_capacity(6);
         head.extend_from_slice(&u16_of(cell.row as usize).to_le_bytes());
         head.extend_from_slice(&u16_of(cell.column as usize).to_le_bytes());
         head.extend_from_slice(&xf.to_le_bytes());
-        let array = arrays
-            .iter()
-            .find(|range| range.contains(cell.row, cell.column))
-            .copied();
-        let encoded = self.formulas[sheet_index]
-            .get(&(cell.row, cell.column))
-            .cloned();
         let array_member = cell.formula.is_none() && array.is_some();
         if encoded.is_some() || array_member {
             self.formula_record(records, sheet_index, cell, head, encoded, array);
@@ -2084,24 +2184,29 @@ impl<'a> Writer<'a> {
     }
 
     /// The text of a cell, shortened to the BIFF8 cell-text limit.
-    fn text(&mut self, text: &RichText, sheet: usize, cell: &Cell) -> RichText {
-        let mut text = text.clone();
-        let length = text.text.encode_utf16().count();
-        if length > MAX_CELL_TEXT {
-            self.findings.push(Finding::Shortened {
-                limit: Limit::CellTextLength,
-                location: Location::Cell {
-                    sheet,
-                    row: cell.row,
-                    column: cell.column,
-                },
-                value: length as u64,
-                maximum: MAX_CELL_TEXT as u64,
-            });
-            text.text = truncate_units(&text.text, MAX_CELL_TEXT);
-            text.runs.retain(|run| (run.start as usize) < MAX_CELL_TEXT);
+    fn text<'t>(&mut self, text: &'t RichText, sheet: usize, cell: &Cell) -> Cow<'t, RichText> {
+        // Fewer bytes than the limit means fewer UTF-16 units too.
+        if text.text.len() <= MAX_CELL_TEXT {
+            return Cow::Borrowed(text);
         }
-        text
+        let length = text.text.encode_utf16().count();
+        if length <= MAX_CELL_TEXT {
+            return Cow::Borrowed(text);
+        }
+        self.findings.push(Finding::Shortened {
+            limit: Limit::CellTextLength,
+            location: Location::Cell {
+                sheet,
+                row: cell.row,
+                column: cell.column,
+            },
+            value: length as u64,
+            maximum: MAX_CELL_TEXT as u64,
+        });
+        let mut text = text.clone();
+        text.text = truncate_units(&text.text, MAX_CELL_TEXT);
+        text.runs.retain(|run| (run.start as usize) < MAX_CELL_TEXT);
+        Cow::Owned(text)
     }
 
     fn formula_record(
@@ -2110,7 +2215,7 @@ impl<'a> Writer<'a> {
         sheet_index: usize,
         cell: &Cell,
         head: Vec<u8>,
-        encoded: Option<Encoded>,
+        encoded: Option<&Encoded>,
         array: Option<Range>,
     ) {
         let mut payload = head;
@@ -2123,7 +2228,7 @@ impl<'a> Writer<'a> {
                     payload.extend_from_slice(&[3, 0, 0, 0, 0, 0, 0xFF, 0xFF]);
                 } else {
                     payload.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0xFF, 0xFF]);
-                    string = Some(text.text);
+                    string = Some(text);
                 }
             },
             Value::Bool(flag) => {
@@ -2138,23 +2243,22 @@ impl<'a> Writer<'a> {
             cell.formula.as_deref().map(|formula| &formula.kind),
             Some(FormulaKind::Array(_))
         );
-        let (rgce, extra) = match array {
-            Some(range) => {
-                let mut exp = vec![0x01];
-                exp.extend_from_slice(&u16_of(range.first_row as usize).to_le_bytes());
-                exp.extend_from_slice(&u16_of(range.first_column as usize).to_le_bytes());
-                (exp, Vec::new())
+        let exp;
+        let (rgce, extra): (&[u8], &[u8]) = match (array, encoded) {
+            (Some(range), _) => {
+                let [row_low, row_high] = u16_of(range.first_row as usize).to_le_bytes();
+                let [column_low, column_high] = u16_of(range.first_column as usize).to_le_bytes();
+                exp = [0x01, row_low, row_high, column_low, column_high];
+                (&exp, &[])
             },
-            None => {
-                let tokens = encoded.clone().unwrap_or_default();
-                (tokens.rgce, tokens.extra)
-            },
+            (None, Some(tokens)) => (&tokens.rgce, &tokens.extra),
+            (None, None) => (&[], &[]),
         };
         payload.extend_from_slice(&0x0002_u16.to_le_bytes());
         payload.extend_from_slice(&[0, 0, 0, 0]);
         payload.extend_from_slice(&u16_of(rgce.len()).to_le_bytes());
-        payload.extend_from_slice(&rgce);
-        payload.extend_from_slice(&extra);
+        payload.extend_from_slice(rgce);
+        payload.extend_from_slice(extra);
         records.push(0x0006, &payload);
         if let (Some(range), true, Some(tokens)) = (array, anchor_of_array, encoded) {
             let mut payload = Vec::new();
@@ -2171,7 +2275,7 @@ impl<'a> Writer<'a> {
         }
         if let Some(text) = string {
             let mut payload = Vec::new();
-            unicode_string(&mut payload, &text);
+            unicode_string(&mut payload, &text.text);
             records.push(0x0207, &payload);
         }
         self.summary.formulas += 1;
