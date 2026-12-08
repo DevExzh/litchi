@@ -348,11 +348,9 @@ pub(crate) fn render_formula(tokens: &[u8], context: Option<&FormulaContext>) ->
     if tokens.len() > MAX_FORMULA_TOKEN_BYTES {
         return None;
     }
-    let mut decoder = FormulaDecoder::new(tokens, context, None);
-    decoder
-        .decode()
-        .ok()
-        .and_then(|formula| render_text(format_args!("={formula}")).ok())
+    FormulaDecoder::new(tokens, context, None)
+        .with_equals_sign()
+        .render()
 }
 
 /// Certifies a bounded Formula token stream as independent of workbook or
@@ -461,11 +459,9 @@ pub(crate) fn render_shared_formula(
     if tokens.len() > MAX_FORMULA_TOKEN_BYTES {
         return None;
     }
-    let mut decoder = FormulaDecoder::new(tokens, context, Some((row, column)));
-    decoder
-        .decode()
-        .ok()
-        .and_then(|formula| render_text(format_args!("={formula}")).ok())
+    FormulaDecoder::new(tokens, context, Some((row, column)))
+        .with_equals_sign()
+        .render()
 }
 
 /// Render a validation formula for one target cell. Only the N-reference
@@ -479,12 +475,9 @@ pub(crate) fn render_validation_formula(
     if tokens.len() > MAX_FORMULA_TOKEN_BYTES {
         return None;
     }
-    let mut decoder = FormulaDecoder::new(tokens, context, None);
+    let mut decoder = FormulaDecoder::new(tokens, context, None).with_equals_sign();
     decoder.ref_n_origin = Some((row, u16::from(column)));
-    decoder
-        .decode()
-        .ok()
-        .and_then(|formula| render_text(format_args!("={formula}")).ok())
+    decoder.render()
 }
 
 /// Return the shared/array formula anchor encoded by a standalone `PtgExp`.
@@ -498,11 +491,22 @@ pub(crate) fn ptg_exp_anchor(tokens: &[u8]) -> Option<(u16, u16)> {
     ))
 }
 
+/// Decodes one token stream into its A1 text.
+///
+/// The operands of the reverse-Polish stack are rendered next to one another
+/// in a single buffer, bottom first: an operator rewrites the operands it
+/// consumes in place instead of building a new string for each token.
 struct FormulaDecoder<'a> {
     data: &'a [u8],
     pos: usize,
-    stack: Vec<String>,
-    stack_bytes: usize,
+    /// The rendered operands, after a fixed prefix of `base` bytes.
+    text: String,
+    /// Bytes before the first operand; they do not count as operand text.
+    base: usize,
+    /// The start of each operand in `text`, bottom of the stack first.
+    operands: Vec<usize>,
+    /// Scratch space an operator assembles its result in.
+    scratch: String,
     name_x_operands: Vec<usize>,
     context: Option<&'a FormulaContext>,
     shared_origin: Option<(u16, u16)>,
@@ -517,6 +521,31 @@ struct FormulaDecoder<'a> {
     references_relative: Vec<FormulaReferenceSpan>,
 }
 
+/// Appends to the operand buffer while its operand text stays within the
+/// rendering limit.
+struct OperandText<'t> {
+    text: &'t mut String,
+    base: usize,
+}
+
+impl fmt::Write for OperandText<'_> {
+    fn write_str(&mut self, value: &str) -> fmt::Result {
+        reserve_operand_text(self.text, self.base, value.len()).map_err(|()| fmt::Error)?;
+        self.text.push_str(value);
+        Ok(())
+    }
+}
+
+/// Makes room for `additional` more operand bytes, refusing operand text
+/// beyond the rendering limit.
+fn reserve_operand_text(text: &mut String, base: usize, additional: usize) -> Result<(), ()> {
+    let length = (text.len() - base).checked_add(additional).ok_or(())?;
+    if length > MAX_RENDERED_FORMULA_BYTES {
+        return Err(());
+    }
+    text.try_reserve(additional).map_err(|_error| ())
+}
+
 impl<'a> FormulaDecoder<'a> {
     fn new(
         data: &'a [u8],
@@ -526,8 +555,10 @@ impl<'a> FormulaDecoder<'a> {
         Self {
             data,
             pos: 0,
-            stack: Vec::new(),
-            stack_bytes: 0,
+            text: String::new(),
+            base: 0,
+            operands: Vec::new(),
+            scratch: String::new(),
             name_x_operands: Vec::new(),
             context,
             shared_origin,
@@ -539,7 +570,15 @@ impl<'a> FormulaDecoder<'a> {
         }
     }
 
-    fn decode(&mut self) -> Result<String, ()> {
+    /// Starts the rendered text with `=`, as a cell formula is written.
+    fn with_equals_sign(mut self) -> Self {
+        self.text.push('=');
+        self.base = self.text.len();
+        self
+    }
+
+    /// Decodes the whole stream to exactly one operand.
+    fn decode(&mut self) -> Result<(), ()> {
         if self.data.is_empty() {
             return Err(());
         }
@@ -553,56 +592,94 @@ impl<'a> FormulaDecoder<'a> {
             }
         }
 
-        if self.stack.len() != 1 {
+        if self.operands.len() != 1 {
             return Err(());
         }
-        self.pop()
+        self.pop()?;
+        Ok(())
     }
 
-    fn push_text(&mut self, value: String) -> Result<(), ()> {
-        if self.stack.len() >= MAX_FORMULA_STACK_ENTRIES {
+    /// Decodes the stream and returns its text, prefix included, which must
+    /// itself stay within the rendering limit.
+    fn render(mut self) -> Option<String> {
+        self.decode().ok()?;
+        (self.text.len() <= MAX_RENDERED_FORMULA_BYTES).then_some(self.text)
+    }
+
+    fn sink(&mut self) -> OperandText<'_> {
+        OperandText {
+            text: &mut self.text,
+            base: self.base,
+        }
+    }
+
+    /// Opens a new operand at the end of the buffer and returns its start.
+    fn open_operand(&mut self) -> Result<usize, ()> {
+        if self.operands.len() >= MAX_FORMULA_STACK_ENTRIES {
             return Err(());
         }
-        let stack_bytes = self.stack_bytes.checked_add(value.len()).ok_or(())?;
-        if stack_bytes > MAX_RENDERED_FORMULA_BYTES {
-            return Err(());
-        }
-        self.stack.try_reserve(1).map_err(|_error| ())?;
-        self.stack.push(value);
-        self.stack_bytes = stack_bytes;
+        self.operands.try_reserve(1).map_err(|_error| ())?;
+        Ok(self.text.len())
+    }
+
+    fn push_text(&mut self, value: &str) -> Result<(), ()> {
+        let start = self.open_operand()?;
+        reserve_operand_text(&mut self.text, self.base, value.len())?;
+        self.text.push_str(value);
+        self.operands.push(start);
         Ok(())
     }
 
     fn push_rendered(&mut self, arguments: fmt::Arguments<'_>) -> Result<(), ()> {
-        self.push_text(render_text(arguments)?)
-    }
-
-    fn push_quoted(&mut self, value: &str) -> Result<(), ()> {
-        let mut text = BoundedText::new();
-        fmt::Write::write_char(&mut text, '"').map_err(|_error| ())?;
-        for character in value.chars() {
-            if character == '"' {
-                text.push_str("\"\"")?;
-            } else {
-                fmt::Write::write_char(&mut text, character).map_err(|_error| ())?;
-            }
-        }
-        fmt::Write::write_char(&mut text, '"').map_err(|_error| ())?;
-        self.push_text(text.finish())
-    }
-
-    fn truncate_stack(&mut self, start: usize) -> Result<(), ()> {
-        if start > self.stack.len() {
-            return Err(());
-        }
-        let removed = self.stack[start..]
-            .iter()
-            .try_fold(0usize, |total, value| {
-                total.checked_add(value.len()).ok_or(())
-            })?;
-        self.stack.truncate(start);
-        self.stack_bytes = self.stack_bytes.checked_sub(removed).ok_or(())?;
+        let start = self.open_operand()?;
+        fmt::write(&mut self.sink(), arguments).map_err(|_error| ())?;
+        self.operands.push(start);
         Ok(())
+    }
+
+    /// Pushes a cell reference, or with `last` an area, after an optional
+    /// sheet prefix.
+    fn push_reference(
+        &mut self,
+        prefix: &str,
+        first: (u16, u16),
+        last: Option<(u16, u16)>,
+    ) -> Result<(), ()> {
+        let start = self.open_operand()?;
+        let mut sink = self.sink();
+        fmt::Write::write_str(&mut sink, prefix).map_err(|_error| ())?;
+        write_cell_reference(&mut sink, first.0, first.1)?;
+        if let Some((row, column)) = last {
+            fmt::Write::write_str(&mut sink, ":").map_err(|_error| ())?;
+            write_cell_reference(&mut sink, row, column)?;
+        }
+        self.operands.push(start);
+        Ok(())
+    }
+
+    /// Pops the top operand from the stack and returns where its text
+    /// starts; the text stays in the buffer for the caller to rewrite.
+    fn pop(&mut self) -> Result<usize, ()> {
+        let index = self.operands.len().checked_sub(1).ok_or(())?;
+        self.name_x_operands.retain(|operand| *operand != index);
+        self.operands.pop().ok_or(())
+    }
+
+    /// Pushes the operand that the buffer holds from `start` to its end.
+    fn push_tail(&mut self, start: usize) -> Result<(), ()> {
+        self.open_operand()?;
+        self.operands.push(start);
+        Ok(())
+    }
+
+    /// Wraps the top operand in `before` and `after`.
+    fn wrap_top(&mut self, before: &str, after: &str) -> Result<(), ()> {
+        let start = self.pop()?;
+        let additional = before.len().checked_add(after.len()).ok_or(())?;
+        reserve_operand_text(&mut self.text, self.base, additional)?;
+        self.text.insert_str(start, before);
+        self.text.push_str(after);
+        self.push_tail(start)
     }
 
     fn decode_base(&mut self, opcode: u8) -> Result<(), ()> {
@@ -622,18 +699,12 @@ impl<'a> FormulaDecoder<'a> {
             0x0f => self.binary(" "),
             0x10 => self.binary(","),
             0x11 => self.binary(":"),
-            0x12 => self.unary_prefix("+"),
-            0x13 => self.unary_prefix("-"),
-            0x14 => self.unary_suffix("%"),
-            0x15 => {
-                let value = self.pop()?;
-                self.push_rendered(format_args!("({value})"))
-            },
-            0x16 => self.push_text(String::new()),
-            0x17 => {
-                let value = self.formula_string()?;
-                self.push_quoted(&value)
-            },
+            0x12 => self.wrap_top("+", ""),
+            0x13 => self.wrap_top("-", ""),
+            0x14 => self.wrap_top("", "%"),
+            0x15 => self.wrap_top("(", ")"),
+            0x16 => self.push_text(""),
+            0x17 => self.formula_string(),
             0x19 => self.attribute(),
             0x1c => {
                 let error = match self.byte()? {
@@ -646,7 +717,7 @@ impl<'a> FormulaDecoder<'a> {
                     0x2a => "#N/A",
                     _ => return Err(()),
                 };
-                self.push_text(error.to_owned())
+                self.push_text(error)
             },
             0x1d => {
                 let value = match self.byte()? {
@@ -654,7 +725,7 @@ impl<'a> FormulaDecoder<'a> {
                     1 => "TRUE",
                     _ => return Err(()),
                 };
-                self.push_text(value.to_owned())
+                self.push_text(value)
             },
             0x1e => {
                 let value = self.u16()?;
@@ -699,7 +770,7 @@ impl<'a> FormulaDecoder<'a> {
             },
             0x23 if self.locate_only => {
                 self.u32()?;
-                self.push_text(String::from("_"))
+                self.push_text("_")
             },
             0x23 => {
                 let index = self.u32()?;
@@ -707,7 +778,7 @@ impl<'a> FormulaDecoder<'a> {
                     .context
                     .and_then(|context| context.defined_name(index))
                     .ok_or(())?;
-                self.push_text(name.to_owned())
+                self.push_text(name)
             },
             0x24 => {
                 let row_offset = self.pos;
@@ -719,8 +790,8 @@ impl<'a> FormulaDecoder<'a> {
                     row: row_offset,
                     column: column_offset,
                 });
-                let (row, col) = resolve_shared_reference(row, col, self.shared_origin)?;
-                self.push_text(cell_reference(row, col)?)
+                let first = resolve_shared_reference(row, col, self.shared_origin)?;
+                self.push_reference("", first, None)
             },
             0x25 => {
                 let first_row_offset = self.pos;
@@ -738,13 +809,9 @@ impl<'a> FormulaDecoder<'a> {
                     first_column: first_column_offset,
                     last_column: last_column_offset,
                 });
-                let (first_row, first_col) =
-                    resolve_shared_reference(first_row, first_col, self.shared_origin)?;
-                let (last_row, last_col) =
-                    resolve_shared_reference(last_row, last_col, self.shared_origin)?;
-                let first = cell_reference(first_row, first_col)?;
-                let last = cell_reference(last_row, last_col)?;
-                self.push_rendered(format_args!("{first}:{last}"))
+                let first = resolve_shared_reference(first_row, first_col, self.shared_origin)?;
+                let last = resolve_shared_reference(last_row, last_col, self.shared_origin)?;
+                self.push_reference("", first, Some(last))
             },
             // Memory tokens carry evaluator bookkeeping and do not contribute
             // an expression operand.
@@ -763,8 +830,8 @@ impl<'a> FormulaDecoder<'a> {
                 let row = self.u16()?;
                 let col = self.u16()?;
                 let origin = self.ref_n_origin.ok_or(())?;
-                let (row, col) = resolve_shared_reference(row, col, Some(origin))?;
-                self.push_text(cell_reference(row, col)?)
+                let first = resolve_shared_reference(row, col, Some(origin))?;
+                self.push_reference("", first, None)
             },
             0x2d => {
                 if self.locate_only {
@@ -783,13 +850,9 @@ impl<'a> FormulaDecoder<'a> {
                 let first_col = self.u16()?;
                 let last_col = self.u16()?;
                 let origin = self.ref_n_origin.ok_or(())?;
-                let (first_row, first_col) =
-                    resolve_shared_reference(first_row, first_col, Some(origin))?;
-                let (last_row, last_col) =
-                    resolve_shared_reference(last_row, last_col, Some(origin))?;
-                let first = cell_reference(first_row, first_col)?;
-                let last = cell_reference(last_row, last_col)?;
-                self.push_rendered(format_args!("{first}:{last}"))
+                let first = resolve_shared_reference(first_row, first_col, Some(origin))?;
+                let last = resolve_shared_reference(last_row, last_col, Some(origin))?;
+                self.push_reference("", first, Some(last))
             },
             0x39 if self.locate_only => {
                 self.u16()?;
@@ -798,8 +861,8 @@ impl<'a> FormulaDecoder<'a> {
                     return Err(());
                 }
                 self.name_x_operands.try_reserve(1).map_err(|_error| ())?;
-                self.name_x_operands.push(self.stack.len());
-                self.push_text(String::from("_"))
+                self.name_x_operands.push(self.operands.len());
+                self.push_text("_")
             },
             0x3a..=0x3d if self.locate_only => self.locate_3d(base),
             0x39 => {
@@ -813,20 +876,16 @@ impl<'a> FormulaDecoder<'a> {
                     .and_then(|context| context.name_x(extern_sheet, name_index))
                     .ok_or(())?;
                 self.name_x_operands.try_reserve(1).map_err(|_error| ())?;
-                self.name_x_operands.push(self.stack.len());
-                self.push_text(name)
+                self.name_x_operands.push(self.operands.len());
+                self.push_text(&name)
             },
             0x3a => {
                 let extern_sheet = self.u16()?;
                 let row = self.u16()?;
                 let col = self.u16()?;
-                let (row, col) = resolve_shared_reference(row, col, self.shared_origin)?;
-                let prefix = self
-                    .context
-                    .and_then(|context| context.sheet_prefix(extern_sheet))
-                    .ok_or(())?;
-                let reference = cell_reference(row, col)?;
-                self.push_rendered(format_args!("{prefix}{reference}"))
+                let first = resolve_shared_reference(row, col, self.shared_origin)?;
+                let prefix = self.sheet_prefix(extern_sheet)?;
+                self.push_reference(&prefix, first, None)
             },
             0x3b => {
                 let extern_sheet = self.u16()?;
@@ -834,38 +893,31 @@ impl<'a> FormulaDecoder<'a> {
                 let last_row = self.u16()?;
                 let first_col = self.u16()?;
                 let last_col = self.u16()?;
-                let (first_row, first_col) =
-                    resolve_shared_reference(first_row, first_col, self.shared_origin)?;
-                let (last_row, last_col) =
-                    resolve_shared_reference(last_row, last_col, self.shared_origin)?;
-                let prefix = self
-                    .context
-                    .and_then(|context| context.sheet_prefix(extern_sheet))
-                    .ok_or(())?;
-                let first = cell_reference(first_row, first_col)?;
-                let last = cell_reference(last_row, last_col)?;
-                self.push_rendered(format_args!("{prefix}{first}:{last}"))
+                let first = resolve_shared_reference(first_row, first_col, self.shared_origin)?;
+                let last = resolve_shared_reference(last_row, last_col, self.shared_origin)?;
+                let prefix = self.sheet_prefix(extern_sheet)?;
+                self.push_reference(&prefix, first, Some(last))
             },
             0x3c => {
                 let extern_sheet = self.u16()?;
                 self.skip(4)?;
-                let prefix = self
-                    .context
-                    .and_then(|context| context.sheet_prefix(extern_sheet))
-                    .ok_or(())?;
+                let prefix = self.sheet_prefix(extern_sheet)?;
                 self.push_rendered(format_args!("{prefix}#REF!"))
             },
             0x3d => {
                 let extern_sheet = self.u16()?;
                 self.skip(8)?;
-                let prefix = self
-                    .context
-                    .and_then(|context| context.sheet_prefix(extern_sheet))
-                    .ok_or(())?;
+                let prefix = self.sheet_prefix(extern_sheet)?;
                 self.push_rendered(format_args!("{prefix}#REF!"))
             },
             _ => Err(()),
         }
+    }
+
+    fn sheet_prefix(&self, extern_sheet: u16) -> Result<String, ()> {
+        self.context
+            .and_then(|context| context.sheet_prefix(extern_sheet))
+            .ok_or(())
     }
 
     /// Records one 3-D reference token (`base` 0x3A–0x3D) without a context.
@@ -906,7 +958,7 @@ impl<'a> FormulaDecoder<'a> {
             extern_sheet,
             reference,
         });
-        self.push_text(String::from("_"))
+        self.push_text("_")
     }
 
     fn attribute(&mut self) -> Result<(), ()> {
@@ -927,82 +979,106 @@ impl<'a> FormulaDecoder<'a> {
         }
     }
 
+    /// `(left operator right)` from the top two operands.
     fn binary(&mut self, operator: &str) -> Result<(), ()> {
         let right = self.pop()?;
         let left = self.pop()?;
-        self.push_rendered(format_args!("({left}{operator}{right})"))
-    }
-
-    fn unary_prefix(&mut self, operator: &str) -> Result<(), ()> {
-        let operand = self.pop()?;
-        self.push_rendered(format_args!("{operator}{operand}"))
-    }
-
-    fn unary_suffix(&mut self, operator: &str) -> Result<(), ()> {
-        let operand = self.pop()?;
-        self.push_rendered(format_args!("{operand}{operator}"))
+        let additional = operator.len().checked_add(2).ok_or(())?;
+        reserve_operand_text(&mut self.text, self.base, additional)?;
+        self.text.insert_str(right, operator);
+        self.text.insert(left, '(');
+        self.text.push(')');
+        self.push_tail(left)
     }
 
     fn function(&mut self, name: &str, count: usize) -> Result<(), ()> {
-        if self.stack.len() < count {
+        if self.operands.len() < count {
             return Err(());
         }
-        let start = self.stack.len() - count;
+        let start = self.operands.len() - count;
         self.name_x_operands.retain(|operand| *operand < start);
-        let mut output = BoundedText::new();
-        output.push_str(name)?;
-        output.push_str("(")?;
-        for (index, argument) in self.stack[start..].iter().enumerate() {
-            if index != 0 {
-                output.push_str(",")?;
-            }
-            output.push_str(argument)?;
-        }
-        output.push_str(")")?;
-        self.truncate_stack(start)?;
-        self.push_text(output.finish())
+        self.call(start, Some(name))
     }
 
     fn external_function(&mut self, count: usize) -> Result<(), ()> {
-        if count == 0 || self.stack.len() < count {
+        if count == 0 || self.operands.len() < count {
             return Err(());
         }
-        let start = self.stack.len() - count;
+        let start = self.operands.len() - count;
         if !self.name_x_operands.contains(&start) {
             return Err(());
         }
         self.name_x_operands.retain(|operand| *operand < start);
-        let operands = self.stack.get(start..).ok_or(())?;
-        let name = operands.first().ok_or(())?;
-        let mut output = BoundedText::new();
-        output.push_str(name)?;
-        output.push_str("(")?;
-        for (index, argument) in operands.iter().skip(1).enumerate() {
-            if index != 0 {
-                output.push_str(",")?;
-            }
-            output.push_str(argument)?;
-        }
-        output.push_str(")")?;
-        self.truncate_stack(start)?;
-        self.push_text(output.finish())
+        self.call(start, None)
     }
 
-    fn formula_string(&mut self) -> Result<String, ()> {
+    /// Replaces the operands from index `start` up with a call: `name(a,b)`,
+    /// or with no `name` a call of the first of them on the rest.
+    fn call(&mut self, start: usize, name: Option<&str>) -> Result<(), ()> {
+        let from = self.operands.get(start).copied().unwrap_or(self.text.len());
+        let arguments = self.operands.len() - start - usize::from(name.is_none());
+        let additional = name
+            .map_or(0, str::len)
+            .checked_add(2)
+            .and_then(|length| length.checked_add(arguments.saturating_sub(1)))
+            .ok_or(())?;
+        reserve_operand_text(&mut self.text, self.base, additional)?;
+        let mut scratch = std::mem::take(&mut self.scratch);
+        scratch.clear();
+        scratch
+            .try_reserve(self.text.len() - from)
+            .map_err(|_error| ())?;
+        scratch.push_str(&self.text[from..]);
+        self.text.truncate(from);
+        let bounds = &self.operands[start..];
+        let piece = |index: usize| {
+            let first = bounds[index] - from;
+            let last = bounds
+                .get(index + 1)
+                .map_or(scratch.len(), |end| end - from);
+            &scratch[first..last]
+        };
+        let mut index = 0;
+        match name {
+            Some(name) => self.text.push_str(name),
+            None => {
+                self.text.push_str(piece(0));
+                index = 1;
+            },
+        }
+        self.text.push('(');
+        for argument in index..bounds.len() {
+            if argument != index {
+                self.text.push(',');
+            }
+            self.text.push_str(piece(argument));
+        }
+        self.text.push(')');
+        self.scratch = scratch;
+        self.operands.truncate(start);
+        self.push_tail(from)
+    }
+
+    /// A `PtgStr` constant, quoted with its quotes doubled.
+    fn formula_string(&mut self) -> Result<(), ()> {
         let count = self.byte()? as usize;
         let flags = self.byte()?;
         if flags & !0x01 != 0 {
             return Err(());
         }
-        let mut output = BoundedText::new();
+        let start = self.open_operand()?;
+        let bytes = if flags & 0x01 == 0 {
+            self.take(count)?
+        } else {
+            self.take(count.checked_mul(2).ok_or(())?)?
+        };
+        let mut sink = self.sink();
+        fmt::Write::write_char(&mut sink, '"').map_err(|_error| ())?;
         if flags & 0x01 == 0 {
-            let bytes = self.take(count)?;
             for &byte in bytes {
-                fmt::Write::write_char(&mut output, char::from(byte)).map_err(|_error| ())?;
+                write_quoted_char(&mut sink, char::from(byte))?;
             }
         } else {
-            let byte_count = count.checked_mul(2).ok_or(())?;
-            let bytes = self.take(byte_count)?;
             for result in char::decode_utf16(
                 bytes
                     .as_chunks::<2>()
@@ -1010,19 +1086,12 @@ impl<'a> FormulaDecoder<'a> {
                     .iter()
                     .map(|pair| u16::from_le_bytes([pair[0], pair[1]])),
             ) {
-                let character = result.map_err(|_error| ())?;
-                fmt::Write::write_char(&mut output, character).map_err(|_error| ())?;
+                write_quoted_char(&mut sink, result.map_err(|_error| ())?)?;
             }
         }
-        Ok(output.finish())
-    }
-
-    fn pop(&mut self) -> Result<String, ()> {
-        let index = self.stack.len().checked_sub(1).ok_or(())?;
-        self.name_x_operands.retain(|operand| *operand != index);
-        let value = self.stack.pop().ok_or(())?;
-        self.stack_bytes = self.stack_bytes.checked_sub(value.len()).ok_or(())?;
-        Ok(value)
+        fmt::Write::write_char(&mut sink, '"').map_err(|_error| ())?;
+        self.operands.push(start);
+        Ok(())
     }
 
     fn byte(&mut self) -> Result<u8, ()> {
@@ -1060,6 +1129,16 @@ impl<'a> FormulaDecoder<'a> {
     }
 }
 
+/// Writes one character of a quoted string constant, doubling a quote.
+fn write_quoted_char(out: &mut impl fmt::Write, character: char) -> Result<(), ()> {
+    if character == '"' {
+        out.write_str("\"\"")
+    } else {
+        out.write_char(character)
+    }
+    .map_err(|_error| ())
+}
+
 fn resolve_shared_reference(
     row: u16,
     column_flags: u16,
@@ -1085,35 +1164,33 @@ fn resolve_shared_reference(
     Ok((resolved_row, resolved_column | (column_flags & 0xc000)))
 }
 
-fn cell_reference(row: u16, column_flags: u16) -> Result<String, ()> {
+/// Writes one A1 cell reference, `$` marking its absolute parts.
+fn write_cell_reference(out: &mut impl fmt::Write, row: u16, column_flags: u16) -> Result<(), ()> {
     let column = usize::from(column_flags & 0x3fff);
     if column > 255 {
         return Err(());
     }
     let row_relative = column_flags & 0x8000 != 0;
     let column_relative = column_flags & 0x4000 != 0;
-    let column_name = column_name(column);
-    Ok(format!(
+    let mut letters = [0u8; 2];
+    let name: &[u8] = if column < 26 {
+        letters[0] = b'A' + crate::utils::truncate_usize_to_u8(column);
+        &letters[..1]
+    } else {
+        letters[0] = b'A' + crate::utils::truncate_usize_to_u8(column / 26 - 1);
+        letters[1] = b'A' + crate::utils::truncate_usize_to_u8(column % 26);
+        &letters
+    };
+    let name = std::str::from_utf8(name).map_err(|_error| ())?;
+    write!(
+        out,
         "{}{}{}{}",
         if column_relative { "" } else { "$" },
-        column_name,
+        name,
         if row_relative { "" } else { "$" },
         usize::from(row) + 1
-    ))
-}
-
-fn column_name(mut column: usize) -> String {
-    let mut result = String::new();
-    loop {
-        result.insert(
-            0,
-            char::from(b'A' + crate::utils::truncate_usize_to_u8(column % 26)),
-        );
-        if column < 26 {
-            return result;
-        }
-        column = column / 26 - 1;
-    }
+    )
+    .map_err(|_error| ())
 }
 
 include!("formula_function_metadata.rs");
