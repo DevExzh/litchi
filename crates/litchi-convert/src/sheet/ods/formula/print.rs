@@ -199,7 +199,24 @@ fn reference_text(out: &mut String, reference: &Reference) -> Printed<()> {
 }
 
 pub(in crate::sheet::ods) fn valid_name(name: &str) -> bool {
-    crate::sheet::names::is_valid(name) && !name.contains(['\\', '?'])
+    let mut chars = name.chars();
+    if !chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        || !chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+        || text::parse_range(name).is_some()
+    {
+        return false;
+    }
+    let upper = name.to_ascii_uppercase();
+    let digits = |s: &str| s.bytes().all(|c| c.is_ascii_digit());
+    // Bare R and C and their row/column addresses are reserved. A second
+    // C in a name like RCC is an identifier character, not an address.
+    if let Some(rest) = upper.strip_prefix('R') {
+        let (row, column) = rest.split_once('C').unwrap_or((rest, ""));
+        if digits(row) && digits(column) {
+            return false;
+        }
+    }
+    !upper.strip_prefix('C').is_some_and(digits) && !matches!(upper.as_str(), "TRUE" | "FALSE")
 }
 
 fn defined_name(out: &mut String, name: &NameRef) -> Printed<()> {
@@ -438,6 +455,14 @@ mod tests {
             let mut printed = String::new();
             function(&mut printed, name).unwrap();
             assert_eq!(printed, expected);
+        }
+        for name in ["_Total", "Tax.Rate", "RCC", "Réserve2"] {
+            assert!(valid_name(name), "{name}");
+        }
+        for name in [
+            "", ".rate", "2rate", r"\rate", "R1C1", "C", "R", "A1", "TRUE", "tax rate",
+        ] {
+            assert!(!valid_name(name), "{name}");
         }
         let binary = |op, l, r| Expr::Binary(op, Box::new(l), Box::new(r));
         let add = binary(BinaryOp::Add, Expr::Number(1.), Expr::Number(2.));
