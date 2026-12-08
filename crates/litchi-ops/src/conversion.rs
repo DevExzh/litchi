@@ -193,42 +193,40 @@ impl File {
             handle.refuse_word6(&format!("converting to {target:?}"))?;
         }
         let mut conversion_options = options.clone();
-        // A workbook opened under raised external-link bounds is read again
-        // under them, unless the caller chose bounds of its own.
+        // Use the source workbook's external-link bounds unless the caller supplied its own.
         #[cfg(feature = "xls")]
         if let Self::Xls(handle) = self
             && conversion_options.xls_external_link_limits == crate::ExternalLinkLimits::new()
         {
             conversion_options.xls_external_link_limits = handle.external_link_limits();
         }
-        let converted = if let Some(input) = self.original_conversion_bytes() {
-            litchi_convert::convert(input, target, &conversion_options)
-                .map_err(Error::from_conversion)?
-        } else if let Some((source, length)) =
-            self.conversion_package(target, &conversion_options)?
-        {
-            charge_input(options, length)?;
-            let converted = source
-                .convert(target, &conversion_options)
-                .map_err(Error::from_conversion);
-            // Lazy OLE streams may have changed while converting a path-backed source.
-            match self {
-                Self::Doc(handle) => handle.check_source()?,
-                Self::Ppt(handle) => handle.check_source()?,
-                _ => {},
-            }
-            let converted = converted?;
-            charge_output(options, &converted.output)?;
-            converted
-        } else {
-            let input = snapshot_bytes(self, options)?;
-            // The sink charges each input chunk before retaining it.
-            conversion_options.budget = None;
-            let converted = litchi_convert::convert(&input, target, &conversion_options)
-                .map_err(Error::from_conversion)?;
-            charge_output(options, &converted.output)?;
-            converted
-        };
+        let converted =
+            if let Some((source, length)) = self.conversion_package(target, &conversion_options)? {
+                charge_input(options, length)?;
+                let converted = source
+                    .convert(target, &conversion_options)
+                    .map_err(Error::from_conversion);
+                // Lazy OLE streams may have changed while converting a path-backed source.
+                match self {
+                    Self::Doc(handle) => handle.check_source()?,
+                    Self::Ppt(handle) => handle.check_source()?,
+                    _ => {},
+                }
+                let converted = converted?;
+                charge_output(options, &converted.output)?;
+                converted
+            } else if let Some(input) = self.original_conversion_bytes() {
+                litchi_convert::convert(input, target, &conversion_options)
+                    .map_err(Error::from_conversion)?
+            } else {
+                let input = snapshot_bytes(self, options)?;
+                // The sink charges each input chunk before retaining it.
+                conversion_options.budget = None;
+                let converted = litchi_convert::convert(&input, target, &conversion_options)
+                    .map_err(Error::from_conversion)?;
+                charge_output(options, &converted.output)?;
+                converted
+            };
         Ok(Converted {
             output: converted.output,
             report: converted.report,
@@ -260,6 +258,24 @@ impl File {
         // under that profile, even when its model is already available.
         if options.reopen_limits != ReopenLimits::default() {
             return Ok(None);
+        }
+        if let Some(bytes) = self.original_conversion_bytes() {
+            let package = match (self, target) {
+                (Self::Docx(handle), FileFormat::Doc) => {
+                    handle.conversion_package().map(Package::Docx)
+                },
+                (Self::Pptx(handle), FileFormat::Ppt) => {
+                    handle.conversion_package().map(Package::Pptx)
+                },
+                (Self::Xlsx(handle), FileFormat::Xls | FileFormat::Xlsb) => {
+                    handle.conversion_package().map(Package::Xlsx)
+                },
+                (Self::Xlsb(handle), FileFormat::Xls | FileFormat::Xlsx) => {
+                    handle.conversion_package().map(Package::Xlsb)
+                },
+                _ => None,
+            };
+            return Ok(package.map(|p| (p, bytes.len() as u64)));
         }
         match (self, target) {
             (Self::Doc(handle), FileFormat::Docx) => {
@@ -372,6 +388,29 @@ mod tests {
                 .unwrap()
                 .contains("updated")
         );
+    }
+
+    #[test]
+    fn eager_archive_conversion_uses_the_admitted_package() {
+        let open = crate::OpenOptions::new().source_mode(crate::SourceMode::Eager);
+        for (source, target) in [
+            (FileFormat::Docx, FileFormat::Doc),
+            (FileFormat::Pptx, FileFormat::Ppt),
+            (FileFormat::Xlsx, FileFormat::Xlsb),
+            (FileFormat::Xlsb, FileFormat::Xlsx),
+        ] {
+            let input = crate::create(source).unwrap().to_bytes().unwrap();
+            let options = Options::default();
+            let expected = litchi_convert::convert(&input, target, &options).unwrap();
+            let file = crate::open_bytes_with(input, &open).unwrap();
+            assert!(
+                file.conversion_package(target, &options).unwrap().is_some(),
+                "{source:?}"
+            );
+            let converted = file.convert_to_with(target, &options).unwrap();
+            assert_eq!(converted.output, expected.output);
+            assert_eq!(converted.report, expected.report);
+        }
     }
 
     #[test]

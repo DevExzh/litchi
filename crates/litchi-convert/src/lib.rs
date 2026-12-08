@@ -70,6 +70,18 @@ pub mod opened {
         /// A PowerPoint 97 or later presentation.
         #[cfg(feature = "slide")]
         Ppt(&'a litchi_ppt::Package),
+        /// An Office Open XML Word document.
+        #[cfg(feature = "word")]
+        Docx(&'a litchi_docx::Package),
+        /// An Office Open XML workbook.
+        #[cfg(feature = "sheet")]
+        Xlsx(&'a litchi_xlsx::Package),
+        /// A binary Excel workbook in an OPC package.
+        #[cfg(feature = "sheet")]
+        Xlsb(&'a litchi_xlsb::Package),
+        /// An Office Open XML presentation.
+        #[cfg(feature = "slide")]
+        Pptx(&'a litchi_pptx::Package),
         /// A PowerPoint 4 or 95 presentation.
         #[cfg(feature = "slide")]
         PowerPoint95(&'a litchi_ppt::powerpoint95::Presentation),
@@ -110,8 +122,40 @@ pub mod opened {
                 (Self::PowerPoint95(ppt), FileFormat::Pptx) => {
                     publish!(crate::slide::powerpoint95_to_pptx(ppt, options))
                 },
+                #[cfg(feature = "word")]
+                (Self::Docx(doc), FileFormat::Doc) => {
+                    publish!(crate::word::docx_to_doc(doc, options))
+                },
+                #[cfg(feature = "sheet")]
+                (Self::Xlsx(book), FileFormat::Xlsb) => {
+                    publish!(crate::sheet::xlsx_to_xlsb(book, options))
+                },
+                #[cfg(feature = "sheet")]
+                (Self::Xlsx(book), FileFormat::Xls) => {
+                    publish!(crate::sheet::xlsx_to_xls(book, options))
+                },
+                #[cfg(feature = "sheet")]
+                (Self::Xlsb(book), FileFormat::Xlsx) => {
+                    publish!(crate::sheet::xlsb_to_xlsx(book, options))
+                },
+                #[cfg(feature = "sheet")]
+                (Self::Xlsb(book), FileFormat::Xls) => {
+                    publish!(crate::sheet::xlsb_to_xls(book, options))
+                },
+                #[cfg(feature = "slide")]
+                (Self::Pptx(ppt), FileFormat::Ppt) => {
+                    publish!(crate::slide::pptx_to_ppt(ppt, options))
+                },
                 (source, to) => Err(Error::Unsupported {
                     from: match source {
+                        #[cfg(feature = "word")]
+                        Self::Docx(_) => FileFormat::Docx,
+                        #[cfg(feature = "sheet")]
+                        Self::Xlsx(_) => FileFormat::Xlsx,
+                        #[cfg(feature = "sheet")]
+                        Self::Xlsb(_) => FileFormat::Xlsb,
+                        #[cfg(feature = "slide")]
+                        Self::Pptx(_) => FileFormat::Pptx,
                         #[cfg(feature = "word")]
                         Self::Doc(_) => FileFormat::Doc,
                         #[cfg(feature = "sheet")]
