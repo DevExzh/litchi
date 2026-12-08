@@ -170,7 +170,7 @@ fn check(element: &BytesStart<'_>, parent: &Frame, scope: &Scope, limits: &Limit
 /// normalization. Other values go through the normal decoder, even on a
 /// discarded element, retaining its UTF-8 and entity errors.
 #[inline]
-fn plain_byte(b: u8) -> bool {
+pub(super) fn plain_byte(b: u8) -> bool {
     matches!(b, b' '..=b'~') && b != b'&' && b != b'<'
 }
 

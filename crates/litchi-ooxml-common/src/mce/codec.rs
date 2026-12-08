@@ -959,19 +959,39 @@ struct Frame {
     hoisted: Option<Hoisted>,
 }
 
-/// One source attribute: its qualified name borrowed from the event, its
-/// normalized value borrowed unless quick-xml had to unescape or normalize it,
-/// and whether the compatibility filter keeps it in the output.
+/// An attribute on a tag that reached the full compatibility handler.
 struct Attr<'a> {
     key: &'a str,
-    value: Cow<'a, str>,
+    value: AttributeValue<'a>,
     keep: bool,
+}
+
+enum AttributeValue<'a> {
+    /// ASCII with no references or normalization. A copied or discarded
+    /// attribute never needs to turn these bytes into text.
+    Plain(&'a [u8]),
+    /// Other values pass through the decoder immediately, so an invalid
+    /// reference or UTF-8 sequence still fails in source attribute order.
+    Normalized(Cow<'a, str>),
+}
+
+impl AttributeValue<'_> {
+    fn text(&self) -> R<&str> {
+        match self {
+            Self::Plain(bytes) => str::from_utf8(bytes).map_err(xerr),
+            Self::Normalized(value) => Ok(value),
+        }
+    }
+
+    fn unchanged(&self) -> bool {
+        matches!(self, Self::Plain(_) | Self::Normalized(Cow::Borrowed(_)))
+    }
 }
 
 impl Attr<'_> {
     const EMPTY: Self = Self {
         key: "",
-        value: Cow::Borrowed(""),
+        value: AttributeValue::Plain(b""),
         keep: true,
     };
 }
@@ -1001,9 +1021,15 @@ fn read_attributes<'a, 's>(
         let a = a.map_err(xerr)?;
         let item = Attr {
             key: str::from_utf8(a.key.into_inner()).map_err(xerr)?,
-            value: a
-                .decoded_and_normalized_value(XmlVersion::Explicit1_0, d)
-                .map_err(xerr)?,
+            value: match a.value {
+                Cow::Borrowed(bytes) if bytes.iter().copied().all(ordinary::plain_byte) => {
+                    AttributeValue::Plain(bytes)
+                },
+                _ => AttributeValue::Normalized(
+                    a.decoded_and_normalized_value(XmlVersion::Explicit1_0, d)
+                        .map_err(xerr)?,
+                ),
+            },
             keep: true,
         };
         if let Some(slot) = inline.get_mut(attributes - 1) {
@@ -1259,13 +1285,14 @@ fn start(
     for a in raw.iter() {
         if a.key == "xmlns" {
             reserve_amortized(&mut local_namespaces, 1, "MCE namespace declarations")?;
-            local_namespaces.push((String::new(), a.value.as_ref().to_owned()));
+            local_namespaces.push((String::new(), a.value.text()?.to_owned()));
         } else if let Some(p) = a.key.strip_prefix("xmlns:") {
-            if !xml_name::is_ncname(p) || a.value.is_empty() {
+            let namespace = a.value.text()?;
+            if !xml_name::is_ncname(p) || namespace.is_empty() {
                 return Err(bad("invalid namespace"));
             }
             reserve_amortized(&mut local_namespaces, 1, "MCE namespace declarations")?;
-            local_namespaces.push((p.into(), a.value.as_ref().to_owned()));
+            local_namespaces.push((p.into(), namespace.to_owned()));
         }
     }
     let declares = !local_namespaces.is_empty();
@@ -1338,8 +1365,9 @@ fn start(
         ) {
             return Err(bad("unknown MCE attribute"));
         }
+        let value = a.value.text()?;
         tokens = tokens
-            .checked_add(a.value.split_whitespace().count())
+            .checked_add(value.split_whitespace().count())
             .ok_or_else(|| {
                 limit_lower_bound(LimitKind::DirectiveTokens, lim.max_directive_tokens)
             })?;
@@ -1351,7 +1379,7 @@ fn start(
             ));
         }
         reserve_amortized(&mut directives, 1, "MCE directives")?;
-        directives.push((local, a.value.as_ref()));
+        directives.push((local, value));
     }
 
     let changes_names = declares || !directives.is_empty();
@@ -1745,7 +1773,7 @@ fn attr<'a>(r: &'a [Attr<'_>], n: &str) -> R<Option<&'a str>> {
             if v.is_some() {
                 return Err(bad("duplicate attribute"));
             }
-            v = Some(a.value.as_ref());
+            v = Some(a.value.text()?);
         }
     }
     Ok(v)
@@ -1968,7 +1996,7 @@ fn write_start(
 
     if !rewrite
         && hoisted.is_none()
-        && raw.iter().all(|a| matches!(a.value, Cow::Borrowed(_)))
+        && raw.iter().all(|a| a.value.unchanged())
         && !tag.iter().any(|byte| matches!(*byte, b'&' | b'<'))
     {
         // Nothing is dropped, nothing has to be re-declared, no value was
@@ -2008,7 +2036,7 @@ fn write_start(
         o.push(b' ')?;
         o.extend_from_slice(a.key.as_bytes())?;
         o.extend_from_slice(b"=\"")?;
-        esc(o, &a.value)?;
+        esc(o, a.value.text()?)?;
         o.push(b'\"')?;
     }
     o.push(b'>')?;
