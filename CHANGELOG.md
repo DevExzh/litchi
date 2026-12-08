@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- `litchi-convert` features `odt`, `rtf`, `ods` and `odp` recognize OpenDocument and RTF
+  sources and targets within their family (their converters are not implemented yet, so such
+  pairs fail with `Unsupported::NotImplemented`); `Unsupported::TargetVariant` refuses flat
+  and template OpenDocument targets, and `LeafError::{Odf, Rtf}` carry those crates' errors.
 - DOC exposes table list labels through `Paragraph::list_label` and nested
   cell content through `Cell::paragraphs_including_nested`. Markdown renders
   the visible numbers and bullets.
