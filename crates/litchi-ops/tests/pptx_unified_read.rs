@@ -795,6 +795,43 @@ fn authored_shape_slide_crop_and_merge_properties_reach_both_owners() {
 }
 
 #[test]
+fn malformed_optional_visual_values_leave_other_node_properties_readable() {
+    let bytes = presentation::bytes();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let part = package
+        .get_part_mut(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+        .unwrap();
+    let xml = std::str::from_utf8(part.blob()).unwrap()
+        .replacen("</a:prstGeom>", r#"</a:prstGeom><a:ln w="12.5"><a:solidFill><a:srgbClr val="336699"/></a:solidFill></a:ln>"#, 1)
+        .replace("<a:stretch>", r#"<a:srcRect l="bad" t="12500"/><a:stretch>"#)
+        .replacen("<a:tc>", r#"<a:tc gridSpan="bad" rowSpan="2" hMerge="maybe" vMerge="1">"#, 1);
+    part.set_blob(xml.into_bytes());
+    let mut out = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut out)).unwrap();
+    for file in files(out) {
+        for (path, key, expected) in [
+            ("/slide[1]/shape[3]", "lineWidth", None),
+            ("/slide[1]/shape[3]", "line", Some("#336699")),
+            ("/slide[1]/shape[3]", "geometry", Some("rect")),
+            ("/slide[1]/picture[1]", "crop", None),
+            ("/slide[1]/picture[1]", "cropLeft", None),
+            ("/slide[1]/picture[1]", "cropTop", Some("12.5")),
+            ("/slide[1]/picture[1]", "cropBottom", Some("0")),
+            ("/slide[1]/table[1]/tr[1]/tc[1]", "colspan", None),
+            ("/slide[1]/table[1]/tr[1]/tc[1]", "rowspan", Some("2")),
+            ("/slide[1]/table[1]/tr[1]/tc[1]", "hmerge", None),
+            ("/slide[1]/table[1]/tr[1]/tc[1]", "vmerge", Some("true")),
+        ] {
+            assert_eq!(
+                property(&file.get(path).unwrap(), key).as_deref(),
+                expected,
+                "{path} {key}"
+            );
+        }
+    }
+}
+
+#[test]
 fn shape_text_reopens_with_leading_empty_lines_and_a_soft_break() {
     for file in files(presentation::bytes()) {
         let path = "/slide[1]/shape[1]";

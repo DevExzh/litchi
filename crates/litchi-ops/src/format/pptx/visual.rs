@@ -30,7 +30,7 @@ pub(super) struct Visual {
     pub(super) line: Option<String>,
     pub(super) width: Option<i64>,
     pub(super) geometry: Option<String>,
-    crop: Option<[f64; 4]>,
+    crop: Option<[Option<f64>; 4]>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -95,9 +95,8 @@ impl Visual {
                 },
                 (Some(Part::ShapeProps), b"ln") if dml => {
                     result.width = attr(&tag, b"w")?
-                        .map(|v| v.parse())
-                        .transpose()
-                        .map_err(malformed)?;
+                        .and_then(|value| value.parse::<i64>().ok())
+                        .filter(|width| (0..=20_116_800).contains(width));
                     Part::Line
                 },
                 (Some(Part::ShapeProps), b"prstGeom") if dml => {
@@ -109,13 +108,13 @@ impl Visual {
                     Part::Other
                 },
                 (Some(Part::PictureFill), b"srcRect") if dml => {
-                    let mut edges = [0.0; 4];
+                    let mut edges = [Some(0.0); 4];
                     for (edge, key) in edges.iter_mut().zip([b"l", b"t", b"r", b"b"]) {
                         if let Some(value) = attr(&tag, key)? {
                             *edge = if let Some(percent) = value.strip_suffix('%') {
-                                percent.parse::<f64>().map_err(malformed)?
+                                percent.parse::<f64>().ok().filter(|v| v.is_finite())
                             } else {
-                                f64::from(value.parse::<i32>().map_err(malformed)?) / 1000.0
+                                value.parse::<i32>().ok().map(|v| f64::from(v) / 1000.0)
                             };
                         }
                     }
@@ -132,9 +131,13 @@ impl Visual {
                     let fragment = bounds
                         .and_then(|(a, b)| xml.get(a..b))
                         .ok_or_else(|| malformed("invalid DrawingML color span"))?;
-                    let color = litchi_drawingml::color::read(fragment, &Default::default())
-                        .map_err(malformed)?;
-                    let text = super::super::text::drawing_color(&color).map(|c| c.to_string());
+                    let text = match litchi_drawingml::color::read(fragment, &Default::default()) {
+                        Ok(color) => {
+                            super::super::text::drawing_color(&color).map(|color| color.to_string())
+                        },
+                        Err(litchi_drawingml::Error::Invalid(_)) => None,
+                        Err(error) => return Err(litchi_pptx::Error::from(error).into()),
+                    };
                     if owner == Part::Fill {
                         result.fill = text;
                     } else {
@@ -161,15 +164,16 @@ impl Visual {
             "line" => self.line.clone().map(|s| Value::Text(Cow::Owned(s))),
             "geometry" => self.geometry.clone().map(|s| Value::Text(Cow::Owned(s))),
             "lineWidth" => self.width.map(|v| Value::Length(Length::from_emu(v))),
-            "crop" => Some(Value::Text(Cow::Owned(
-                self.crop?
-                    .map(|v| super::super::text::decimal(v, 3))
-                    .join(","),
-            ))),
-            "cropLeft" => Value::number(self.crop?[0]),
-            "cropTop" => Value::number(self.crop?[1]),
-            "cropRight" => Value::number(self.crop?[2]),
-            "cropBottom" => Value::number(self.crop?[3]),
+            "crop" => {
+                let [left, top, right, bottom] = self.crop?;
+                let crop =
+                    [left?, top?, right?, bottom?].map(|v| super::super::text::decimal(v, 3));
+                Some(Value::Text(Cow::Owned(crop.join(","))))
+            },
+            "cropLeft" => Value::number(self.crop?[0]?),
+            "cropTop" => Value::number(self.crop?[1]?),
+            "cropRight" => Value::number(self.crop?[2]?),
+            "cropBottom" => Value::number(self.crop?[3]?),
             _ => None,
         }
     }
@@ -183,18 +187,12 @@ pub(super) fn cell_merge(xml: &[u8]) -> Result<[Option<i64>; 4]> {
     };
     let span = |key| -> Result<Option<i64>> {
         Ok(attr(&tag, key)?
-            .map(|v| v.parse::<u32>())
-            .transpose()
-            .map_err(malformed)?
+            .and_then(|v| v.parse::<u32>().ok())
             .filter(|v| *v > 1)
             .map(i64::from))
     };
     let merged = |key| -> Result<Option<i64>> {
-        match attr(&tag, key)?.as_deref() {
-            Some("1" | "true") => Ok(Some(1)),
-            None | Some("0" | "false") => Ok(None),
-            Some(_) => Err(malformed("invalid table cell merge flag")),
-        }
+        Ok(matches!(attr(&tag, key)?.as_deref(), Some("1" | "true")).then_some(1))
     };
     Ok([
         span(b"gridSpan")?,
