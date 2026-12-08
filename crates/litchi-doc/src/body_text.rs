@@ -1104,13 +1104,13 @@ impl Snapshot {
     }
 
     fn open_checked(bytes: Vec<u8>, options: OpenOptions, reader_validated: bool) -> Result<Self> {
-        Self::open_with_editor(bytes, options, reader_validated).map(|(snapshot, _)| snapshot)
+        Self::open_with_editor(bytes, options, !reader_validated).map(|(snapshot, _)| snapshot)
     }
 
     fn open_with_editor(
         bytes: Vec<u8>,
         options: OpenOptions,
-        reader_validated: bool,
+        validate_document: bool,
     ) -> Result<(Self, RevisionEditor)> {
         crate::raw::Reader::<Cursor<Vec<u8>>>::validate_source_len(
             bytes.len(),
@@ -1148,7 +1148,7 @@ impl Snapshot {
             };
         reject_malformed_signature_containers(&ole)?;
         // An unsigned candidate is not the bytes the package's parse covered.
-        if reader_validated && candidate_source.is_none() {
+        if !validate_document && candidate_source.is_none() {
             crate::raw::Reader::validate_package_ole_file(&ole, source_limits)
         } else {
             crate::raw::Reader::validate_ole_file(&mut ole, source_limits)
@@ -2020,12 +2020,10 @@ impl Edit {
         Ok(Self::with_editor(source, editor))
     }
 
-    pub(crate) fn open_authored(
-        bytes: Vec<u8>,
-        options: OpenOptions,
-        reader_validated: bool,
-    ) -> Result<Self> {
-        let (source, editor) = Snapshot::open_with_editor(bytes, options, reader_validated)?;
+    pub(crate) fn open_authored(bytes: Vec<u8>, options: OpenOptions) -> Result<Self> {
+        // The writer owns these private streams. Check their revision/edit
+        // basis here and validate the complete semantic document at publication.
+        let (source, editor) = Snapshot::open_with_editor(bytes, options, false)?;
         Ok(Self::with_editor(source, editor))
     }
 

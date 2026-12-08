@@ -30,18 +30,62 @@ pub struct Finalizer {
 }
 
 enum FinalizerState {
-    Built(Package),
+    Assembled(Assembled),
     Editing(Box<body_text::Edit>),
+}
+
+/// The writer's original physical layout, before final section and object edits.
+pub(crate) struct Assembled {
+    bytes: Vec<u8>,
+    open_options: crate::OpenOptions,
+    authored_protection: Option<crate::parts::protection::ProtectionPolicy>,
+}
+
+impl Assembled {
+    pub(crate) fn new(
+        bytes: Vec<u8>,
+        open_options: crate::OpenOptions,
+        protected: bool,
+    ) -> crate::Result<Self> {
+        let authored_protection = if protected {
+            let authorization = crate::parts::protection::ProtectionAuthorization::audited(
+                "litchi-doc writer",
+                "authored protection metadata",
+            )
+            .map_err(|error| crate::Error::InvalidFormat(error.to_string()))?;
+            Some(crate::parts::protection::ProtectionPolicy::allow_protected(
+                authorization,
+            ))
+        } else {
+            None
+        };
+        Ok(Self {
+            bytes,
+            open_options,
+            authored_protection,
+        })
+    }
+
+    pub(crate) fn open(self) -> crate::Result<Package> {
+        let package = Package::from_owned_bytes(self.bytes, self.open_options)?;
+        Ok(match self.authored_protection {
+            Some(policy) => {
+                package.with_edit_options(&EditOptions::new().protection_policy(policy))
+            },
+            None => package,
+        })
+    }
 }
 
 impl Builder {
     /// Assemble a fresh DOC whose equations and page setup will be finalized together.
     #[doc(hidden)]
     pub fn into_finalizer(mut self) -> std::result::Result<Finalizer, crate::writer::WriteError> {
-        let package = self.build()?;
+        let assembled = self.assemble()?;
         Ok(Finalizer {
-            options: package.retained_edit_options(),
-            state: FinalizerState::Built(package),
+            options: EditOptions::new()
+                .protection_policy(assembled.authored_protection.clone().unwrap_or_default()),
+            state: FinalizerState::Assembled(assembled),
             pending_sections: false,
         })
     }
@@ -50,7 +94,24 @@ impl Builder {
 impl Finalizer {
     fn edit(state: FinalizerState) -> Result<Box<body_text::Edit>> {
         match state {
-            FinalizerState::Built(package) => Ok(Box::new(package.into_authored_edit()?)),
+            FinalizerState::Assembled(assembled) => {
+                // Use the normal credential-aware open for password-encrypted writer output.
+                if assembled.open_options.credential().is_some() {
+                    let package = assembled.open()?;
+                    return Ok(Box::new(
+                        package
+                            .body_snapshot(&package.retained_edit_options())?
+                            .edit()?,
+                    ));
+                }
+                let options = body_text::OpenOptions::default()
+                    .source_limits(assembled.open_options.source_limits_value())
+                    .protection_policy(assembled.authored_protection.unwrap_or_default());
+                Ok(Box::new(body_text::Edit::open_authored(
+                    assembled.bytes,
+                    options,
+                )?))
+            },
             FinalizerState::Editing(edit) => Ok(edit),
         }
     }
@@ -90,7 +151,7 @@ impl Finalizer {
     /// Publish and validate the completed Word document.
     pub fn finish(self) -> Result<Package> {
         match self.state {
-            FinalizerState::Built(package) => Ok(package),
+            FinalizerState::Assembled(assembled) => Ok(assembled.open()?),
             FinalizerState::Editing(edit) => {
                 let validated = edit.finish_authored(self.pending_sections)?;
                 let package = Package::from_validated_ole(

@@ -977,20 +977,6 @@ impl Package {
         )
     }
 
-    pub(crate) fn into_authored_edit(self) -> Result<body_text::Edit> {
-        self.refuse_read_only()?;
-        let profile = self.retained_edit_options();
-        let options = body_text::OpenOptions::default()
-            .source_limits(self.source_limits())
-            .revision_limits(profile.revision_limits)
-            .transaction_limits(profile.transaction_limits)
-            .protection_policy(profile.protection_policy);
-        let validated = self.strict_document;
-        let bytes = self.to_bytes()?;
-        drop(self);
-        body_text::Edit::open_authored(bytes, options, validated).map_err(Error::from)
-    }
-
     fn body_source(&self, options: body_text::OpenOptions) -> Result<body_text::Snapshot> {
         let memo = || {
             self.body_source

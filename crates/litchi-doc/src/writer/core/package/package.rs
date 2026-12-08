@@ -1382,6 +1382,10 @@ impl Builder {
     /// artifact.  Byte and filesystem publication are methods on that package
     /// so every output path shares one validated owner boundary.
     pub fn build(&mut self) -> Result<crate::Package, WriteError> {
+        self.assemble()?.open().map_err(WriteError::Package)
+    }
+
+    pub(crate) fn assemble(&mut self) -> Result<crate::builder::Assembled, WriteError> {
         let mut output = Cursor::new(Vec::new());
         self.build_ole_writer()
             .and_then(|mut writer| writer.write_to(&mut output).map_err(WriteError::from))?;
@@ -1393,12 +1397,8 @@ impl Builder {
                         encryption.password.as_str().to_owned(),
                     ))
                 });
-        let package = if self.protection.is_some() {
-            crate::Package::from_owned_bytes_for_writer(output.into_inner(), options)
-        } else {
-            crate::Package::from_owned_bytes(output.into_inner(), options)
-        };
-        package.map_err(WriteError::Package)
+        crate::builder::Assembled::new(output.into_inner(), options, self.protection.is_some())
+            .map_err(WriteError::Package)
     }
 
     // Helper methods for DOC writer:
