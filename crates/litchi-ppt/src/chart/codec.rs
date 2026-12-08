@@ -121,6 +121,40 @@ pub(super) fn parse(
     }
 }
 
+pub(super) fn graph_plot(
+    presentation: &Presentation,
+    persist_id: u32,
+) -> Result<litchi_ograph::chart::Plot> {
+    let mut limits = Limits::default();
+    limits.max_package_bytes = limits
+        .max_package_bytes
+        .min(presentation.source_limits().max_entry_bytes());
+    let storage = presentation
+        .ole_storage(persist_id)?
+        .ok_or_else(|| Error::Corrupted("Graph object has no persisted storage".into()))?;
+    let bytes = decode(storage, limits)?;
+    let mut cfb = OleFile::open(Cursor::new(bytes), litchi_cfb::OleFileLimits::default())?;
+    let size = cfb.stream_len(&[WORKBOOK])?;
+    let maximum = limits.max_workbook_bytes.min(limits.max_stream_bytes);
+    if size > as_u64(maximum) {
+        return Err(limit_error(
+            litchi_ograph::LimitKind::WorkbookBytes,
+            size,
+            as_u64(maximum),
+        ));
+    }
+    let book = Book::open(cfb.open_stream(&[WORKBOOK])?, limits)?;
+    let mut charts = book.charts()?;
+    let chart = charts
+        .next()
+        .transpose()?
+        .ok_or_else(|| Error::Corrupted("Graph Workbook has no chart".into()))?;
+    if charts.next().transpose()?.is_some() {
+        return corrupted("Graph Workbook has multiple chart sheets");
+    }
+    Ok(chart.graph_plot()?)
+}
+
 fn ensure_kind(book: &Book, expected: litchi_ograph::chart::Kind) -> Result<()> {
     for chart in book.charts()? {
         if chart?.kind() != expected {

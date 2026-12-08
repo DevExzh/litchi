@@ -11,6 +11,9 @@ pub(crate) struct SourceDeck {
 
 impl From<Deck> for SourceDeck {
     fn from(deck: Deck) -> Self {
-        Self { deck, document_summary: None }
+        Self {
+            deck,
+            document_summary: None,
+        }
     }
 }

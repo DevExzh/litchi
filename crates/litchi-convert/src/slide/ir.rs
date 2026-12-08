@@ -65,7 +65,9 @@ fn read(
                     match litchi_ppt::powerpoint95::Presentation::from_bytes_with_options(
                         input, open,
                     ) {
-                        Ok(presentation) => powerpoint95::read(&presentation, recorder).map(Into::into),
+                        Ok(presentation) => {
+                            powerpoint95::read(&presentation, recorder).map(Into::into)
+                        },
                         Err(litchi_ppt::Error::InvalidFormat(_)) => Err(Error::read(source, error)),
                         Err(failure) => Err(Error::read(source, failure)),
                     }

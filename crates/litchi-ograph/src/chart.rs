@@ -21,6 +21,7 @@ use litchi_biff::{Kind as RecordKind, RecordRef, Records};
 use crate::limits::as_u64;
 use crate::{Error, Limits, Result};
 
+pub use codec::Plot;
 pub use model::{
     Ai, Binding, Cache, CellRef, Context, Count, DataKind, Family, GraphFamily, Group, GroupId,
     ItemsMut, Label, Legend, Link, Model, Order, Owner, Props, Raw, Rect, Role, RowCol, Series,

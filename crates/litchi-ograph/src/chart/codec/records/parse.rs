@@ -1902,7 +1902,7 @@ pub(crate) fn parse(input: Ref<'_>, context: Context, limits: Limits) -> Result<
     Ok(chart)
 }
 
-fn parse_family(record: RecordRef<'_>) -> Result<Family> {
+pub(super) fn parse_family(record: RecordRef<'_>) -> Result<Family> {
     let data = record.payload();
     match record.kind() {
         BOP_POP => Ok(Family::OfPie {

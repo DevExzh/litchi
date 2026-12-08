@@ -853,7 +853,7 @@ fn lossy_inputs_report_findings_and_fail_refuses_them() {
         "{refused:?}"
     );
 
-    // Media and OLE frames keep only their preview pictures.
+    // The workbook keeps its embedded package. The unsupported media has a finding.
     let ppt = fixture("powerpoint-media-objects.ppt");
     let converted = convert_ok(&ppt, FileFormat::Pptx, "media-objects");
     assert!(
@@ -863,12 +863,13 @@ fn lossy_inputs_report_findings_and_fail_refuses_them() {
             .next()
             .is_some()
     );
+    assert!(converted.report.converted(Category::EmbeddedObjects) > 0);
     assert!(
         converted
             .report
             .findings_in(Category::EmbeddedObjects)
             .next()
-            .is_some()
+            .is_none()
     );
     assert!(matches!(
         convert(

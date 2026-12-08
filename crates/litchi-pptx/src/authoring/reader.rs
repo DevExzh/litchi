@@ -1832,6 +1832,29 @@ fn body_props_of(element: &Element) -> BodyProps {
         ]
     });
     BodyProps {
+        warp: element.child("prstTxWarp").and_then(|warp| {
+            let preset = warp.attr("prst")?.parse().ok()?;
+            let mut adjustments = [None; 2];
+            for guide in warp
+                .child("avLst")
+                .into_iter()
+                .flat_map(|a| a.children_named("gd"))
+            {
+                let index = match guide.attr("name") {
+                    Some("adj" | "adj1") => 0,
+                    Some("adj2") => 1,
+                    _ => continue,
+                };
+                adjustments[index] = guide
+                    .attr("fmla")
+                    .and_then(|f| f.strip_prefix("val "))
+                    .and_then(|v| v.parse().ok());
+            }
+            Some(super::model::TextWarp {
+                preset,
+                adjustments,
+            })
+        }),
         anchor: element.attr("anchor").map(|a| match a {
             "ctr" => Anchor::Middle,
             "b" => Anchor::Bottom,

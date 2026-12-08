@@ -4,10 +4,12 @@
 //! from scratch with the target crate's writer, recording every construct
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
-pub(crate) mod ir;
+mod geometry;
 mod headers;
+pub(crate) mod ir;
 mod metadata;
 mod model;
+mod objects;
 mod powerpoint95;
 mod ppt_read;
 mod ppt_write;

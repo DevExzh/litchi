@@ -21,9 +21,9 @@ use litchi_pptx::animations::{
 use super::model::{
     Align, Arrow, ArrowHead, ArrowSize, BodyProps, Bullet, Cell, Color, ColorScheme, Comment, Crop,
     CustomShow, Dash, Deck, Direction, Fill, Geometry, Image, ImageRef, Layout, LayoutRole, Line,
-    Link, ListStyle, Master, MediaKind, Opaque, OpaquePayload, ParaProps, Paragraph, Path,
-    PathCommand, Placeholder, PlaceholderKind, Run, RunProps, SchemeSlot, Shape, ShapeKind, Slide,
-    Spacing, Speed, Table, TextBody, Theme, Transition, TransitionEffect, Xfrm,
+    Link, ListStyle, Master, MediaKind, Opaque, OpaquePayload, ParaProps, Paragraph, Placeholder,
+    PlaceholderKind, Run, RunProps, SchemeSlot, Shape, ShapeKind, Slide, Spacing, Speed, Table,
+    TextBody, Theme, Transition, TransitionEffect, Xfrm,
 };
 use super::model::{PictureFormat, Preset};
 use super::presets;
@@ -229,13 +229,18 @@ struct Reader<'p, 'r, 'o> {
     images: HashMap<u32, Option<ImageRef>>,
     deck_images: Vec<Image>,
     slide_ids: Vec<u32>,
+    objects: HashMap<u32, litchi_ppt::embedded::object::Definition>,
+    embedding_bytes: usize,
     hyperlinks: Option<litchi_ppt::Hyperlinks>,
     /// The color scheme in effect for the drawing being read.
     scheme: [RGBColor; 8],
 }
 
 /// Reads `package` into a [`Deck`].
-pub(crate) fn read(package: &litchi_ppt::Package, recorder: &mut Recorder<'_>) -> Result<super::model::SourceDeck> {
+pub(crate) fn read(
+    package: &litchi_ppt::Package,
+    recorder: &mut Recorder<'_>,
+) -> Result<super::model::SourceDeck> {
     let presentation = package.presentation().map_err(read_error)?;
     let fonts = presentation
         .fonts()
@@ -266,6 +271,8 @@ pub(crate) fn read(package: &litchi_ppt::Package, recorder: &mut Recorder<'_>) -
         images: HashMap::new(),
         deck_images: Vec::new(),
         slide_ids,
+        objects: HashMap::new(),
+        embedding_bytes: 0,
         hyperlinks,
         scheme: default_scheme(),
     };
@@ -277,7 +284,10 @@ pub(crate) fn read(package: &litchi_ppt::Package, recorder: &mut Recorder<'_>) -
         reader.recorder.unreadable_property_set(stream, false)?;
     }
     let document_summary = super::metadata::read(package, &mut deck, reader.recorder)?;
-    Ok(super::model::SourceDeck { deck, document_summary })
+    Ok(super::model::SourceDeck {
+        deck,
+        document_summary,
+    })
 }
 
 fn default_scheme() -> [RGBColor; 8] {
@@ -428,8 +438,19 @@ impl Reader<'_, '_, '_> {
         // main master it is based on.
         let inventory = presentation.masters().map_err(read_error)?;
         let document = presentation.live_document_ref().map_err(read_error)?;
-        let slide_defaults = super::headers::read(document, litchi_ppt::HeaderFooterScope::PresentationSlides, self.recorder, Location::Document)?;
-        let print_defaults = super::headers::read(document, litchi_ppt::HeaderFooterScope::NotesAndHandouts, self.recorder, Location::Document)?;
+        self.objects = super::objects::definitions(document, presentation);
+        let slide_defaults = super::headers::read(
+            document,
+            litchi_ppt::HeaderFooterScope::PresentationSlides,
+            self.recorder,
+            Location::Document,
+        )?;
+        let print_defaults = super::headers::read(
+            document,
+            litchi_ppt::HeaderFooterScope::NotesAndHandouts,
+            self.recorder,
+            Location::Document,
+        )?;
         let omit_title = atom.as_ref().is_some_and(|a| a.omit_title_place);
         let mut master_headers = Vec::new();
         let mut master_ids: Vec<u32> = Vec::new();
@@ -454,7 +475,14 @@ impl Reader<'_, '_, '_> {
                 minor_east_asian: None,
             };
             let background = self.background(record, Host::Master(index))?;
-            let defaults = super::headers::local(record, litchi_ppt::HeaderFooterParent::MainMaster, index, slide_defaults.as_ref(), self.recorder, Location::Master { index })?;
+            let defaults = super::headers::local(
+                record,
+                litchi_ppt::HeaderFooterParent::MainMaster,
+                index,
+                slide_defaults.as_ref(),
+                self.recorder,
+                Location::Master { index },
+            )?;
             deck.masters.push(Master {
                 header_footer: defaults.as_ref().map(super::headers::flags),
                 theme,
@@ -481,14 +509,20 @@ impl Reader<'_, '_, '_> {
         let mut title_masters = Vec::new();
         for title in inventory.title() {
             let based_on = title.based_on().master_id();
-            let master = master_ids.iter().position(|id| *id == based_on).unwrap_or(0);
+            let master = master_ids
+                .iter()
+                .position(|id| *id == based_on)
+                .unwrap_or(0);
             let record = title.record();
             self.scheme = scheme_from_record(record).unwrap_or_else(default_scheme);
             let shapes = self.drawing(record, Host::Master(master), &[])?;
             let background = self.background(record, Host::Master(master))?;
             let layout = deck.masters[master].layouts.len();
             deck.masters[master].layouts.push(Layout {
-                name: Some(role_name(LayoutRole::Title).to_owned()), role: LayoutRole::Title, shapes, background,
+                name: Some(role_name(LayoutRole::Title).to_owned()),
+                role: LayoutRole::Title,
+                shapes,
+                background,
                 hide_master_shapes: !slide_atom(record).follow_master_objects,
             });
             title_masters.push((title.identity().master_id(), master, layout));
@@ -496,34 +530,53 @@ impl Reader<'_, '_, '_> {
         }
 
         for (record, dest) in [
-            (inventory.notes().map(litchi_ppt::master::Notes::record), &mut deck.notes_master),
-            (inventory.handout().map(litchi_ppt::master::Handout::record), &mut deck.handout_master),
+            (
+                inventory.notes().map(litchi_ppt::master::Notes::record),
+                &mut deck.notes_master,
+            ),
+            (
+                inventory.handout().map(litchi_ppt::master::Handout::record),
+                &mut deck.handout_master,
+            ),
         ] {
             if let Some(record) = record {
                 self.scheme = scheme_from_record(record).unwrap_or_else(default_scheme);
                 let mut shapes = self.drawing(record, Host::PrintMaster, &[])?;
                 if let Some(hf) = &print_defaults {
-                    super::headers::apply(&mut shapes, &[], hf, None, deck.notes_size.unwrap_or((6_858_000, 9_144_000)), false);
+                    super::headers::apply(
+                        &mut shapes,
+                        &[],
+                        hf,
+                        None,
+                        deck.notes_size.unwrap_or((6_858_000, 9_144_000)),
+                        false,
+                    );
                 }
                 *dest = Some(super::model::PrintMaster {
-                    shapes, background: self.background(record, Host::PrintMaster)?,
-                    theme: Theme { colors: theme_colors(&self.scheme), ..deck.theme.clone() },
+                    shapes,
+                    background: self.background(record, Host::PrintMaster)?,
+                    theme: Theme {
+                        colors: theme_colors(&self.scheme),
+                        ..deck.theme.clone()
+                    },
                     header_footer: print_defaults.as_ref().map(super::headers::flags),
                 });
             }
         }
-        if deck.handout_master.is_some() { self.recorder.converted(Category::Handouts, 1); }
+        if deck.handout_master.is_some() {
+            self.recorder.converted(Category::Handouts, 1);
+        }
         let custom_shows = presentation.custom_shows().unwrap_or_default();
 
         let slides = presentation.slides().map_err(read_error)?;
         // An equation shape must reference an embedded equation definition in
         // the document object list. Most presentations have none.
-        use litchi_ppt::embedded::object::{ContainerKind, ExternalObject, ObjectSubtype};
-        let has_equations = presentation.ole_objects().ok().flatten().is_some_and(|list| {
-            list.objects.iter().any(|object| matches!(object, ExternalObject::Object(definition)
-                if matches!(definition.kind, ContainerKind::Embedded(_))
-                    && (definition.object.subtype == ObjectSubtype::Equation
-                        || definition.program_id.as_deref().is_some_and(|id| id.starts_with("Equation.")))))
+        let has_equations = self.objects.values().any(|definition| {
+            definition.object.subtype == litchi_ppt::embedded::object::ObjectSubtype::Equation
+                || definition
+                    .program_id
+                    .as_deref()
+                    .is_some_and(|id| id.starts_with("Equation."))
         });
         let equations = if has_equations {
             presentation.equations().unwrap_or_default()
@@ -535,16 +588,42 @@ impl Reader<'_, '_, '_> {
         for (index, slide) in slides.iter().enumerate() {
             let atom = slide_atom(slide.record());
             let title = title_masters.iter().find(|(id, ..)| *id == atom.master_id);
-            let master = title.map_or_else(|| master_ids.iter().position(|id| *id == atom.master_id).unwrap_or(0), |t| t.1);
-            let role = if title.is_some() { LayoutRole::Title } else { layout_role(atom.geometry) };
+            let master = title.map_or_else(
+                || {
+                    master_ids
+                        .iter()
+                        .position(|id| *id == atom.master_id)
+                        .unwrap_or(0)
+                },
+                |t| t.1,
+            );
+            let role = if title.is_some() {
+                LayoutRole::Title
+            } else {
+                layout_role(atom.geometry)
+            };
             let layout = if let Some(title) = title {
                 title.2
-            } else if let Some(layout) = deck.masters[master].layouts.iter().enumerate().position(|(i, l)| l.role == role && !title_masters.iter().any(|t| t.1 == master && t.2 == i)) {
+            } else if let Some(layout) =
+                deck.masters[master]
+                    .layouts
+                    .iter()
+                    .enumerate()
+                    .position(|(i, l)| {
+                        l.role == role && !title_masters.iter().any(|t| t.1 == master && t.2 == i)
+                    })
+            {
                 layout
             } else {
                 let shapes = layout_placeholders(&deck.masters[master].shapes, role);
                 let layouts = &mut deck.masters[master].layouts;
-                layouts.push(Layout { name: Some(role_name(role).to_owned()), role, shapes, background: None, hide_master_shapes: false });
+                layouts.push(Layout {
+                    name: Some(role_name(role).to_owned()),
+                    role,
+                    shapes,
+                    background: None,
+                    hide_master_shapes: false,
+                });
                 self.recorder.converted(Category::MastersLayouts, 1);
                 layouts.len() - 1
             };
@@ -599,8 +678,28 @@ impl Reader<'_, '_, '_> {
             } else {
                 self.background(slide.record(), Host::Slide(index))?
             };
-            if let Some(hf) = super::headers::local(slide.record(), litchi_ppt::HeaderFooterParent::Slide, index, master_headers[master].as_ref(), self.recorder, Location::Slide { slide: index })? {
-                super::headers::apply(&mut shapes, &deck.masters[master].shapes, &hf, Some(deck.first_slide_number.saturating_add(index as u32)), (deck.width, deck.height), omit_title && role == LayoutRole::Title);
+            let modern_fields = slide
+                .record()
+                .find_child(RecordType::RoundTripContentMasterId12Atom)
+                .is_some();
+            if let Some(hf) = super::headers::local(
+                slide.record(),
+                litchi_ppt::HeaderFooterParent::Slide,
+                index,
+                master_headers[master].as_ref(),
+                self.recorder,
+                Location::Slide { slide: index },
+            )? {
+                if !modern_fields {
+                    super::headers::apply(
+                        &mut shapes,
+                        &deck.masters[master].shapes,
+                        &hf,
+                        Some(deck.first_slide_number.saturating_add(index as u32)),
+                        (deck.width, deck.height),
+                        omit_title && role == LayoutRole::Title,
+                    );
+                }
             }
             let notes = slide
                 .speaker_notes()
@@ -939,6 +1038,16 @@ impl Reader<'_, '_, '_> {
             .ok()
             .flatten()
             .and_then(|placeholder| placeholder_kind(placeholder.kind))
+            .or_else(|| {
+                use litchi_ppt::HeaderFooterPlaceholder as H;
+                let metadata = shape.powerpoint12_shape_metadata().ok()??;
+                Some(match metadata.header_footer? {
+                    H::Date => PlaceholderKind::Date,
+                    H::Footer => PlaceholderKind::Footer,
+                    H::Header => PlaceholderKind::Header,
+                    H::SlideNumber => PlaceholderKind::SlideNumber,
+                })
+            })
             .map(|kind| Placeholder { kind, index: 0 });
         let click = self.click(shape);
 
@@ -996,21 +1105,7 @@ impl Reader<'_, '_, '_> {
                         // The picture was dropped; keep the frame.
                         Shape::new(shape.id(), ShapeKind::Shape { text_box: false })
                     },
-                    (odraw::FrameKind::Object, image) => {
-                        self.recorder.degraded(
-                            Category::EmbeddedObjects,
-                            location,
-                            Reason::ReplacedByPicture,
-                        )?;
-                        Shape::new(
-                            shape.id(),
-                            ShapeKind::Opaque {
-                                what: Opaque::OleObject,
-                                fallback: image,
-                                payload: None,
-                            },
-                        )
-                    },
+                    (odraw::FrameKind::Object, image) => self.object(shape, image, location)?,
                     (odraw::FrameKind::Media, image) => {
                         let payload = shape
                             .external_object_id()
@@ -1051,7 +1146,10 @@ impl Reader<'_, '_, '_> {
         converted.click = click;
 
         if !matches!(converted.kind, ShapeKind::Group { .. }) {
-            converted.geometry = self.geometry(shape, spt, location)?;
+            let warp = super::geometry::text_warp(spt);
+            if warp.is_none() {
+                converted.geometry = self.geometry(shape, spt, xfrm, location)?;
+            }
             converted.fill = if matches!(converted.kind, ShapeKind::Picture { .. }) {
                 Fill::None
             } else {
@@ -1079,6 +1177,9 @@ impl Reader<'_, '_, '_> {
             if let Some(text) = &mut converted.text {
                 text.props = body_props(props);
             }
+            if let Some(warp) = warp {
+                self.word_art(&mut converted, props, warp, spt, location)?;
+            }
         }
         if let ShapeKind::Opaque { .. } = converted.kind {
         } else {
@@ -1088,6 +1189,146 @@ impl Reader<'_, '_, '_> {
             self.recorder.converted(Category::Placeholders, 1);
         }
         Ok(Some(converted))
+    }
+
+    fn object(
+        &mut self,
+        shape: &odraw::Shape<'_>,
+        image: Option<ImageRef>,
+        location: Location,
+    ) -> Result<Shape> {
+        let definition = shape
+            .external_object_id()
+            .ok()
+            .flatten()
+            .and_then(|id| self.objects.get(&id));
+        let is_graph = definition.is_some_and(super::objects::is_graph);
+        if is_graph && let Some(definition) = definition {
+            if let Some(chart) =
+                litchi_ppt::chart::graph_plot(self.presentation, definition.object.persist_id)
+                    .ok()
+                    .as_ref()
+                    .and_then(super::objects::chart)
+            {
+                // The datasheet and plot are editable. Graph's drawing and axis styling are not all expressible by this chart writer.
+                self.recorder
+                    .degraded(Category::Charts, location, Reason::Approximated)?;
+                self.recorder.converted(Category::Charts, 1);
+                return Ok(Shape::new(shape.id(), ShapeKind::Chart(Box::new(chart))));
+            }
+        }
+        let what = if is_graph {
+            Opaque::Chart
+        } else {
+            Opaque::OleObject
+        };
+        let payload = definition.filter(|_| !is_graph).and_then(|definition| {
+            let remaining = self
+                .presentation
+                .source_limits()
+                .max_aggregate_bytes()
+                .saturating_sub(self.embedding_bytes);
+            super::objects::embedding(self.presentation, definition, remaining)
+        });
+        let category = if is_graph {
+            Category::Charts
+        } else {
+            Category::EmbeddedObjects
+        };
+        if let Some(payload) = &payload {
+            self.embedding_bytes += payload.bytes.len();
+            self.recorder.converted(category, 1);
+        } else if image.is_some() {
+            self.recorder
+                .degraded(category, location, Reason::ReplacedByPicture)?;
+        } else {
+            self.recorder
+                .dropped(category, location, Reason::UnreadableSource)?;
+        }
+        let mut converted = Shape::new(
+            shape.id(),
+            ShapeKind::Opaque {
+                what,
+                fallback: image,
+                payload,
+            },
+        );
+        if let Some(definition) = definition {
+            converted.ole_program.clone_from(&definition.program_id);
+            converted.ole_icon =
+                definition.object.draw_aspect == litchi_ppt::embedded::object::DrawAspect::Icon;
+        }
+        Ok(converted)
+    }
+
+    fn word_art(
+        &mut self,
+        shape: &mut Shape,
+        props: &Props<'_>,
+        warp: super::model::TextPreset,
+        spt: u16,
+        location: Location,
+    ) -> Result<()> {
+        let Some(text) = property_text(props, Id::GeoTextUnicode) else {
+            self.recorder
+                .degraded(Category::Shapes, location, Reason::Approximated)?;
+            return Ok(());
+        };
+        let mut body = plain_body(&text);
+        body.props = body_props(props);
+        let guides = super::geometry::warp_adjustments(spt, props);
+        body.props.warp = Some(super::model::TextWarp {
+            preset: warp,
+            adjustments: guides,
+        });
+        let color = match &shape.fill {
+            Fill::Solid {
+                color,
+                alpha: 100_000,
+            } => Some(*color),
+            Fill::Inherit | Fill::None => None,
+            _ => {
+                self.recorder.degraded(
+                    Category::CharacterFormatting,
+                    location,
+                    Reason::Approximated,
+                )?;
+                None
+            },
+        };
+        let style = RunProps {
+            color,
+            latin: property_text(props, Id::GeoTextFontFamilyName),
+            size: props
+                .get_int(Id::GeoTextDefaultPointSize)
+                .and_then(|v| u32::try_from(i64::from(v) * 100 / 65536).ok())
+                .filter(|v| *v > 0),
+            bold: props.get_bool(Id::GeoTextBoldFont),
+            italic: props.get_bool(Id::GeoTextItalicFont),
+            underline: props.get_bool(Id::GeoTextUnderlineFont),
+            strike: props.get_bool(Id::GeoTextStrikethroughFont),
+            ..RunProps::default()
+        };
+        if matches!(shape.line, Line::Solid { .. })
+            || props.get_bool(Id::GeoTextShadowFont) == Some(true)
+            || props.has(Id::GeoTextRtf)
+        {
+            self.recorder.degraded(
+                Category::CharacterFormatting,
+                location,
+                Reason::Approximated,
+            )?;
+        }
+        for p in &mut body.paragraphs {
+            for r in &mut p.runs {
+                r.props.clone_from(&style);
+            }
+        }
+        shape.fill = Fill::None;
+        shape.line = Line::None;
+        shape.text = Some(body);
+        self.recorder.converted(Category::Text, 1);
+        Ok(())
     }
 
     fn media_payload(&self, id: u32) -> Option<OpaquePayload> {
@@ -1161,8 +1402,14 @@ impl Reader<'_, '_, '_> {
         let file = self.presentation.image_at(blip).ok().flatten();
         let bytes = file
             .as_ref()
-            .and_then(|file| file.data().ok())
-            .map(<[u8]>::to_vec);
+            .and_then(|file| {
+                file.file_data_within(
+                    self.recorder.options().image_limits.max_uncompressed_bytes as u64,
+                )
+                .ok()
+                .flatten()
+            })
+            .map(std::borrow::Cow::into_owned);
         let result = match bytes {
             Some(bytes) if !bytes.is_empty() => {
                 let mut kind = PictureFormat::sniff(&bytes);
@@ -1191,118 +1438,22 @@ impl Reader<'_, '_, '_> {
         &mut self,
         shape: &odraw::Shape<'_>,
         spt: u16,
+        xfrm: Option<Xfrm>,
         location: Location,
     ) -> Result<Option<Geometry>> {
         let props = shape.props();
+        if props.has(Id::Vertices) || props.has(Id::SegmentInfo) {
+            if let Some(path) = super::geometry::freeform(props) {
+                return Ok(Some(path));
+            }
+            self.recorder
+                .degraded(Category::Shapes, location, Reason::Approximated)?;
+        }
         if spt == presets::NOT_PRIMITIVE {
-            let Ok(Some(geometry)) = shape.geometry() else {
-                return Ok(Some(Geometry::Preset {
-                    preset: Preset::Rect,
-                    adjust: Vec::new(),
-                }));
-            };
-            let width = i64::from(props.get_int(Id::GeomRight).unwrap_or(21600))
-                - i64::from(props.get_int(Id::GeomLeft).unwrap_or(0));
-            let height = i64::from(props.get_int(Id::GeomBottom).unwrap_or(21600))
-                - i64::from(props.get_int(Id::GeomTop).unwrap_or(0));
-            let (left, top) = (
-                i64::from(props.get_int(Id::GeomLeft).unwrap_or(0)),
-                i64::from(props.get_int(Id::GeomTop).unwrap_or(0)),
-            );
-            let points: Vec<(i64, i64)> = geometry
-                .vertices()
-                .map(|point| {
-                    let (x, y) = point.raw();
-                    (i64::from(x) - left, i64::from(y) - top)
-                })
-                .collect();
-            let mut paths = Vec::new();
-            let mut commands = Vec::new();
-            let mut next = 0usize;
-            let mut lossy = false;
-            let mut take = |count: usize| -> Option<Vec<(i64, i64)>> {
-                let slice = points.get(next..next + count)?.to_vec();
-                next += count;
-                Some(slice)
-            };
-            let segments: Vec<_> = geometry.segment_info().collect();
-            if segments.is_empty() {
-                // Without segment information the vertices form one polyline.
-                if let Some((first, rest)) = points.split_first() {
-                    commands.push(PathCommand::MoveTo(first.0, first.1));
-                    for point in rest {
-                        commands.push(PathCommand::LineTo(point.0, point.1));
-                    }
-                }
-            }
-            for segment in segments {
-                use litchi_ppt::odraw::prop::geometry::Instruction;
-                let count = usize::from(segment.segments().max(1));
-                match segment.instruction() {
-                    Instruction::MoveTo => {
-                        if let Some(point) = take(1) {
-                            commands.push(PathCommand::MoveTo(point[0].0, point[0].1));
-                        }
-                    },
-                    Instruction::LineTo => {
-                        for _ in 0..count {
-                            if let Some(point) = take(1) {
-                                commands.push(PathCommand::LineTo(point[0].0, point[0].1));
-                            }
-                        }
-                    },
-                    Instruction::CurveTo => {
-                        for _ in 0..count {
-                            if let Some(point) = take(3) {
-                                commands.push(PathCommand::CubicTo([point[0], point[1], point[2]]));
-                            }
-                        }
-                    },
-                    Instruction::Close => commands.push(PathCommand::Close),
-                    Instruction::End => {
-                        if !commands.is_empty() {
-                            paths.push(Path {
-                                width,
-                                height,
-                                commands: std::mem::take(&mut commands),
-                                filled: true,
-                                stroked: true,
-                            });
-                        }
-                    },
-                    Instruction::Escape(_)
-                    | Instruction::ClientEscape(_)
-                    | Instruction::Unknown(_) => {
-                        lossy = true;
-                    },
-                }
-            }
-            if !commands.is_empty() {
-                paths.push(Path {
-                    width,
-                    height,
-                    commands,
-                    filled: true,
-                    stroked: true,
-                });
-            }
-            // A path must start with a move.
-            for path in &mut paths {
-                if !matches!(path.commands.first(), Some(PathCommand::MoveTo(..))) {
-                    path.commands.insert(0, PathCommand::MoveTo(0, 0));
-                }
-            }
-            if lossy {
-                self.recorder
-                    .degraded(Category::Shapes, location, Reason::Approximated)?;
-            }
-            if paths.is_empty() {
-                return Ok(Some(Geometry::Preset {
-                    preset: Preset::Rect,
-                    adjust: Vec::new(),
-                }));
-            }
-            return Ok(Some(Geometry::Custom(paths)));
+            return Ok(Some(Geometry::Preset {
+                preset: Preset::Rect,
+                adjust: Vec::new(),
+            }));
         }
         let Some(preset) = presets::from_officeart(spt) else {
             self.recorder
@@ -1312,19 +1463,14 @@ impl Reader<'_, '_, '_> {
                 adjust: Vec::new(),
             }));
         };
-        let mut adjust = Vec::new();
-        let first = props.get_int(Id::AdjustValue);
-        if let Some(value) = first {
-            if preset == Preset::RoundRect {
-                adjust.push((
-                    "adj".to_owned(),
-                    (i64::from(value) * 100_000 / 21_600).clamp(0, 50_000),
-                ));
-            } else {
+        let adjust = match super::geometry::adjustments(spt, props, xfrm) {
+            Some(adjust) => adjust,
+            None => {
                 self.recorder
                     .degraded(Category::Shapes, location, Reason::Approximated)?;
-            }
-        }
+                Vec::new()
+            },
+        };
         Ok(Some(Geometry::Preset { preset, adjust }))
     }
 
@@ -2091,6 +2237,7 @@ fn body_props(props: &Props<'_>) -> BodyProps {
         .iter()
         .any(|id| props.get_int(*id).is_some());
     BodyProps {
+        warp: None,
         anchor: props.get_int(Id::AnchorText).map(|anchor| match anchor {
             1 | 4 | 7 => super::model::Anchor::Middle,
             2 | 5 | 8 | 9 => super::model::Anchor::Bottom,
@@ -2117,7 +2264,11 @@ fn body_props(props: &Props<'_>) -> BodyProps {
 }
 
 fn odraw_name(shape: &odraw::Shape<'_>) -> Option<String> {
-    let bytes = shape.props().get_binary(Id::from(0x0380u16))?;
+    property_text(shape.props(), Id::from(0x0380u16))
+}
+
+fn property_text(props: &Props<'_>, id: Id) -> Option<String> {
+    let bytes = props.get_binary(id)?;
     let units: Vec<u16> = bytes
         .chunks_exact(2)
         .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))

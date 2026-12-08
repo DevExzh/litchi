@@ -27,8 +27,14 @@ pub(super) fn read(package: &litchi_pptx::Package, recorder: &mut Recorder<'_>) 
 
 /// Writes `deck`, preparing its pictures for PPTX and applying its document
 /// properties.
-pub(super) fn write(source: authoring::SourceDeck, recorder: &mut Recorder<'_>) -> Result<litchi_pptx::Package> {
-    let authoring::SourceDeck { mut deck, document_summary } = source;
+pub(super) fn write(
+    source: authoring::SourceDeck,
+    recorder: &mut Recorder<'_>,
+) -> Result<litchi_pptx::Package> {
+    let authoring::SourceDeck {
+        mut deck,
+        document_summary,
+    } = source;
     for side in [deck.width, deck.height] {
         if !(MIN_SLIDE_SIDE..=MAX_SLIDE_SIDE).contains(&side) {
             recorder.degraded(
@@ -72,7 +78,8 @@ pub(super) fn write(source: authoring::SourceDeck, recorder: &mut Recorder<'_>) 
     }
     let opc = authoring::assemble(&deck).map_err(|error| Error::write(FileFormat::Pptx, error))?;
     let opc = super::metadata::write(opc, deck.metadata, document_summary.as_ref(), recorder)?;
-    litchi_pptx::Package::from_opc_package(opc).map_err(|error| Error::write(FileFormat::Pptx, error))
+    litchi_pptx::Package::from_opc_package(opc)
+        .map_err(|error| Error::write(FileFormat::Pptx, error))
 }
 
 /// A connector has no text body in PresentationML.

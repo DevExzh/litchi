@@ -1,6 +1,6 @@
 use litchi_core::RGBColor;
 
-pub use litchi_drawingml::geom::Preset;
+pub use litchi_drawingml::geom::{Preset, TextPreset};
 pub use litchi_slide::LayoutRole;
 
 /// A whole presentation.
@@ -365,9 +365,20 @@ pub enum Autofit {
     Shape,
 }
 
+/// A preset text outline and the values of its adjustment handles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextWarp {
+    /// The DrawingML geometric-text preset.
+    pub preset: TextPreset,
+    /// The first and optional second adjustment in DrawingML units.
+    pub adjustments: [Option<i64>; 2],
+}
+
 /// Text body layout.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BodyProps {
+    /// Preset text warp and its adjustment guides for geometric text.
+    pub warp: Option<TextWarp>,
     pub anchor: Option<Anchor>,
     /// Left, top, right, bottom insets in EMUs.
     pub insets: Option<[i64; 4]>,
@@ -697,6 +708,8 @@ pub enum ShapeKind {
         /// The child offset and extent.
         child: (i64, i64, i64, i64),
     },
+    /// A native DrawingML chart with its editable worksheet data.
+    Chart(Box<super::chart::Spec>),
     /// A table (`a:tbl` in a graphic frame).
     Table(Table),
     /// A construct kept only as its fallback picture, if any.
@@ -713,6 +726,10 @@ pub struct Shape {
     pub id: u32,
     pub name: Option<String>,
     pub description: Option<String>,
+    /// Registered application identifier of an embedded OLE frame.
+    pub ole_program: Option<String>,
+    /// Display the OLE object's icon instead of its document contents.
+    pub ole_icon: bool,
     pub hidden: bool,
     pub kind: ShapeKind,
     pub xfrm: Option<Xfrm>,
@@ -733,6 +750,8 @@ impl Shape {
             id,
             name: None,
             description: None,
+            ole_program: None,
+            ole_icon: false,
             hidden: false,
             kind,
             xfrm: None,
