@@ -16,11 +16,13 @@ use super::super::package::Result;
 use super::chp::CharacterProperties;
 use super::chp_bin_table::ChpBinTable;
 use super::pap::ParagraphProperties;
-use super::pap_bin_table::{PapBinTable, ParagraphRun};
+#[cfg(test)]
+use super::pap_bin_table::ParagraphRun;
+use super::pap_bin_table::{PapBinTable, StoredParagraphRun};
 use super::styles::StyleSheet;
 use super::tap::{StyleRows, TableStyleCondition, matching_table_style_conditions};
 use crate::cp_range::CpRange;
-use crate::sprm::parse_sprms;
+use crate::sprm::Grpprl;
 use crate::sprm_operations::{SPRM_C_ISTD, get_sprm_type};
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -472,8 +474,8 @@ impl<'a> ParagraphExtractor<'a> {
         para_end: u32,
     ) -> Result<ExtractedParagraph> {
         // Extract paragraph text (excluding the CR marker itself)
-        let terminator = self.extract_text_range(para_end - 1, para_end);
-        let marked = matches!(terminator.as_str(), "\r" | "\u{7}");
+        let terminator = self.text_slice(para_end - 1, para_end);
+        let marked = matches!(terminator, "\r" | "\u{7}");
         let mut para_text = self.extract_text_range(para_start, para_end);
         // Structural terminators are not paragraph content.
         if marked {
@@ -542,7 +544,11 @@ impl<'a> ParagraphExtractor<'a> {
     /// that section mark, the joined paragraph keeps the properties of this
     /// first part, whose text it starts with; a section mark alone at its
     /// start leaves the properties to the following part.
-    pub(crate) fn paragraph_run(&self, para_start: u32, para_end: u32) -> Option<&'a ParagraphRun> {
+    pub(crate) fn paragraph_run(
+        &self,
+        para_start: u32,
+        para_end: u32,
+    ) -> Option<&'a StoredParagraphRun> {
         self.pap_bin_table?.paragraph_run_for_text(
             para_start,
             para_end,
@@ -594,7 +600,7 @@ impl<'a> ParagraphExtractor<'a> {
     /// Every paragraph of a table resolves the same block, so the last block
     /// is kept: without it each paragraph would rescan the whole table.
     fn table_span(&self, table: &'a PapBinTable, current: usize, depth: u32) -> Arc<TableSpan<'a>> {
-        let runs = table.runs();
+        let runs = table.stored_runs();
         // A run shallower than `depth` bounds the block for every other run,
         // so only a run inside the block may reuse or seed the cache.
         let member = runs[current].properties.table_depth() >= depth;
@@ -672,7 +678,7 @@ impl<'a> ParagraphExtractor<'a> {
             return None;
         }
         let table = self.pap_bin_table?;
-        let runs = table.runs();
+        let runs = table.stored_runs();
         let current = runs
             .partition_point(|run| run.start_cp <= cp)
             .checked_sub(1)?;
@@ -726,7 +732,7 @@ impl<'a> ParagraphExtractor<'a> {
 
         if let Some(chp_bin_table) = self.chp_bin_table {
             // Get runs that overlap with this paragraph
-            let overlapping_runs = chp_bin_table.runs_in_range(para_start, para_end);
+            let overlapping_runs = chp_bin_table.stored_runs_in_range(para_start, para_end);
 
             for run in overlapping_runs {
                 // Calculate actual run boundaries within paragraph
@@ -752,14 +758,17 @@ impl<'a> ParagraphExtractor<'a> {
                     &run.properties,
                     &run.direct_grpprl,
                 )?;
-                runs.push(ExtractedRun {
-                    text: run_text,
-                    properties,
-                    range: CpRange {
-                        start: actual_start,
-                        end: actual_end,
+                Self::push_run(
+                    &mut runs,
+                    ExtractedRun {
+                        text: run_text,
+                        properties,
+                        range: CpRange {
+                            start: actual_start,
+                            end: actual_end,
+                        },
                     },
-                });
+                );
             }
         }
 
@@ -782,53 +791,22 @@ impl<'a> ParagraphExtractor<'a> {
                     range,
                 });
             }
-        } else {
-            // Filter out empty runs before consolidation to prevent style markers without text
-            runs.retain(|run| !run.text.is_empty());
-
-            // Consolidate consecutive runs with identical formatting
-            // This prevents markdown like **a****b****c** instead of **abc**
-            if !runs.is_empty() {
-                runs = Self::consolidate_runs(runs);
-            }
         }
 
         Ok(runs)
     }
 
-    /// Consolidate consecutive runs with identical formatting properties.
-    ///
-    /// This prevents creating separate runs for each character when they have
-    /// the same styling, which would result in markdown like `**a****b****c**`
-    /// instead of the desired `**abc**`. A merged run's CP range runs from
-    /// its first source run's start to its last one's end.
-    ///
-    /// # Note
-    ///
-    /// Empty runs are skipped to prevent style markers without text (e.g., `****`).
-    fn consolidate_runs(runs: Vec<ExtractedRun>) -> Vec<ExtractedRun> {
-        let mut consolidated: Vec<ExtractedRun> = Vec::with_capacity(runs.len());
-
-        for run in runs {
-            // Skip empty runs entirely to prevent empty style markers
-            if run.text.is_empty() {
-                continue;
-            }
-
-            // Every CHP field affects the meaning of a run. In particular,
-            // revision and object-reference metadata must remain attached to
-            // its exact text range even when the visible formatting matches.
-            match consolidated.last_mut() {
-                Some(current) if current.properties == run.properties => {
-                    // Same formatting - append to current run
-                    current.text.push_str(&run.text);
-                    current.range = current.range.cover(run.range);
-                },
-                _ => consolidated.push(run),
-            }
+    /// Adjacent character runs share a Markdown span only when every property,
+    /// including revision and object metadata, agrees.
+    fn push_run(runs: &mut Vec<ExtractedRun>, run: ExtractedRun) {
+        if let Some(previous) = runs.last_mut()
+            && previous.properties == run.properties
+        {
+            previous.text.push_str(&run.text);
+            previous.range = previous.range.cover(run.range);
+        } else {
+            runs.push(run);
         }
-
-        consolidated
     }
 }
 
@@ -954,18 +932,12 @@ pub(crate) fn cascade_character_properties_with_table(
     // repairs without recording them a second time.
     let mut repairs = crate::leniency::ToleranceReport::default();
     let mut paragraph_baseline = CharacterProperties::from_sprm(table_style_chpx)?;
-    for sprm in parse_sprms(paragraph_style_chpx)? {
+    for sprm in Grpprl::parse(paragraph_style_chpx)?.iter() {
         CharacterProperties::apply_sprm(&mut paragraph_baseline, &sprm, &mut repairs)?;
     }
     let mut current = paragraph_baseline.clone();
-    let sprms = parse_sprms(direct_grpprl)?;
-    let consumed = sprms.last().map_or(0, |sprm| sprm.offset + sprm.size);
-    if consumed != direct_grpprl.len() {
-        return Err(super::super::package::Error::Corrupted(
-            "CHPX grpprl does not contain a whole number of SPRMs".to_string(),
-        ));
-    }
-    for sprm in &sprms {
+    let sprms = Grpprl::parse(direct_grpprl)?;
+    for sprm in sprms.iter() {
         if get_sprm_type(sprm.opcode) != 2 {
             continue;
         }
@@ -981,14 +953,14 @@ pub(crate) fn cascade_character_properties_with_table(
                 .map(|(_, character)| character)
                 .unwrap_or_default();
             let mut styled = paragraph_baseline.clone();
-            for style_sprm in parse_sprms(&style_chpx)? {
+            for style_sprm in Grpprl::parse(&style_chpx)?.iter() {
                 CharacterProperties::apply_sprm(&mut styled, &style_sprm, &mut repairs)?;
             }
             styled.style_index = Some(requested);
             preserve_character_style_state(&current, &mut styled);
             current = styled;
         } else {
-            CharacterProperties::apply_sprm(&mut current, sprm, &mut repairs)?;
+            CharacterProperties::apply_sprm(&mut current, &sprm, &mut repairs)?;
         }
     }
     Ok(current)
@@ -1050,7 +1022,14 @@ mod tests {
             properties: properties.clone(),
             range: CpRange::new(start, start + text.len() as u32).unwrap(),
         };
-        let runs = ParagraphExtractor::consolidate_runs(vec![
+        let consolidate = |source: Vec<ExtractedRun>| {
+            let mut runs = Vec::new();
+            for run in source {
+                ParagraphExtractor::push_run(&mut runs, run);
+            }
+            runs
+        };
+        let runs = consolidate(vec![
             run("inserted ", &inserted, 0),
             run("deleted", &deleted, 9),
         ]);
@@ -1060,7 +1039,7 @@ mod tests {
         assert_eq!(runs[1], run("deleted", &deleted, 9));
 
         // Equal formatting merges, and the merged range covers both runs.
-        let merged = ParagraphExtractor::consolidate_runs(vec![
+        let merged = consolidate(vec![
             run("ab", &inserted, 3),
             run("", &inserted, 5),
             run("cd", &inserted, 5),

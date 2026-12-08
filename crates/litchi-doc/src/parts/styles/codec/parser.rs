@@ -192,18 +192,17 @@ fn drop_foreign_character_sprms(style: &mut StyleDefinition, tolerance: &mut Tol
     let Some(set) = style.property_sets.get_mut(index) else {
         return;
     };
-    let Ok(sprms) = crate::sprm::parse_sprms(set) else {
+    let Ok(sprms) = crate::sprm::Grpprl::parse(set) else {
         return;
     };
-    let consumed = sprms.last().map_or(0, |sprm| sprm.offset + sprm.size);
     let character =
-        |sprm: &crate::sprm::Sprm| crate::sprm_operations::get_sprm_type(sprm.opcode) == 2;
-    if consumed != set.len() || sprms.iter().all(character) {
+        |sprm: crate::sprm::SprmRef<'_>| crate::sprm_operations::get_sprm_type(sprm.opcode) == 2;
+    if sprms.iter().all(character) {
         return;
     }
     let kept = sprms
         .iter()
-        .filter(|sprm| character(sprm))
+        .filter(|sprm| character(*sprm))
         .flat_map(|sprm| set[sprm.offset..sprm.offset + sprm.size].iter().copied())
         .collect();
     *set = kept;

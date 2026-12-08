@@ -427,8 +427,16 @@ impl PieceTable {
     /// CP interval; returning every intersection avoids inventing CPs from raw FCs.
     #[must_use]
     pub fn fc_range_to_cp_ranges(&self, start_fc: u32, end_fc: u32) -> Vec<(u32, u32)> {
+        self.cp_ranges(start_fc, end_fc).into_vec()
+    }
+
+    pub(crate) fn cp_ranges(
+        &self,
+        start_fc: u32,
+        end_fc: u32,
+    ) -> smallvec::SmallVec<[(u32, u32); 1]> {
         if start_fc >= end_fc {
-            return Vec::new();
+            return smallvec::SmallVec::new();
         }
 
         let first_possible = self
@@ -438,7 +446,7 @@ impl PieceTable {
             .physical_index
             .partition_point(|entry| self.pieces[entry.piece_index].fc < end_fc);
 
-        let mut ranges = Vec::new();
+        let mut ranges = smallvec::SmallVec::new();
         for entry in &self.physical_index[first_possible..after_last_possible] {
             let piece = &self.pieces[entry.piece_index];
             let intersection_start = start_fc.max(piece.fc);

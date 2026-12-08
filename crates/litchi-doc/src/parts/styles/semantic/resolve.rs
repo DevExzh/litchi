@@ -269,13 +269,13 @@ pub(in crate::parts::styles) fn flatten_conditional_style_sprms(
         "conditional table-style property set",
     )?;
     let mut flattened = Vec::with_capacity(properties.len());
-    for sprm in &sprms {
+    for sprm in sprms.iter() {
         if sprm.opcode != conditional_opcode {
             flattened.extend_from_slice(&properties[sprm.offset..sprm.offset + sprm.size]);
         }
     }
     for condition in conditions {
-        for sprm in &sprms {
+        for sprm in sprms.iter() {
             if sprm.opcode != conditional_opcode {
                 continue;
             }

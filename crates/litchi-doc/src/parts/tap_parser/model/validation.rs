@@ -10,8 +10,10 @@ impl TapParser<'_> {
     /// restrictions, with the conditional border-style exceptions handled by
     /// operations 0x7F..=0x84 (and the diagonal style operations naturally
     /// remaining representable by the typed model).
-    pub(in crate::parts::tap_parser) fn validate_conditional_sprms(sprms: &[Sprm]) -> Result<()> {
-        for sprm in sprms {
+    pub(in crate::parts::tap_parser) fn validate_conditional_sprms(
+        sprms: Grpprl<'_>,
+    ) -> Result<()> {
+        for sprm in sprms.iter() {
             if !Self::is_tap_sprm(sprm.opcode) {
                 return Err(PackageError::Corrupted(format!(
                     "sprmTCnf grpprl contains non-table SPRM {:#06x}",

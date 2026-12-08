@@ -12,6 +12,6 @@ pub(super) use crate::parts::tap::{
     TableStyleCondition, TableVerticalAnchor, TableWidth, TextDirection, VerticalAlignment,
     VerticalMergeStatus, WidthType,
 };
-pub(super) use crate::sprm::{Sprm, parse_sprms};
+pub(super) use crate::sprm::{Grpprl, SprmRef};
 pub(super) use crate::sprm_operations::get_sprm_operation;
 pub(super) use litchi_core::binary::{read_i16_le, read_u16_le, read_u32_le};

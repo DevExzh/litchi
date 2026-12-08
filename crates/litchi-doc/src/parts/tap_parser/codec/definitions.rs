@@ -6,7 +6,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_table_definition(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         _grpprl: &[u8],
         tolerance: &mut ToleranceReport,
     ) -> Result<()> {

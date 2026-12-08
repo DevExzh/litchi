@@ -119,7 +119,7 @@ impl Document {
         if self.0.word_version.is_some() {
             let descriptors = self.0.later_list_descriptors.get_or_init(|| {
                 if self.0.pap_bin_table.as_ref().is_some_and(|pap| {
-                    pap.runs()
+                    pap.stored_runs()
                         .iter()
                         .any(|run| resolver.may_repair(&run.properties))
                 }) {
@@ -140,7 +140,7 @@ impl Document {
         let pap = self.0.pap_bin_table.as_ref()?;
         let resolver = self.numbering_resolver();
         let mut checked_styles = HashSet::new();
-        if !pap.runs().iter().any(|run| {
+        if !pap.stored_runs().iter().any(|run| {
             if resolver.may_repair(&run.properties) {
                 return true;
             }

@@ -146,7 +146,8 @@ impl Document {
             .try_into()
             .map_or(u32::MAX, |units: u32| start_cp.saturating_add(units));
         let mut special = table
-            .runs_in_range(start_cp, end_cp)
+            .stored_runs_in_range(start_cp, end_cp)
+            .iter()
             .filter(|run| run.properties.is_spec)
             .peekable();
         if special.peek().is_none() {

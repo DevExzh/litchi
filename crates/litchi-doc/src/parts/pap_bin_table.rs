@@ -10,13 +10,15 @@ use std::collections::HashSet;
 use litchi_core::binary::{read_u16_le, read_u32_le};
 
 use super::super::package::{Error as PackageError, Result};
-use super::fkp::{PapxFkp, ParagraphHeight};
+use super::bin_table::{BinRun, FormatCache, normalize};
+use super::fkp::{FkpEntryRef, PapxFkp, ParagraphHeight};
 use super::pap::ParagraphProperties;
 use super::piece_table::PieceTable;
 use super::styles::StyleSheet;
 use crate::leniency::{PapxDefect, ToleranceReport};
-use crate::sprm::{Sprm, parse_sprms};
+use crate::sprm::Grpprl;
 use crate::sprm_operations::{SPRM_P_HUGE_PAPX, SPRM_P_TABLE_PROPS};
+use std::sync::OnceLock;
 
 const FKP_PAGE_SIZE: usize = 512;
 const MAX_DATA_INDIRECTION_DEPTH: usize = 64;
@@ -43,20 +45,34 @@ pub struct ParagraphRun {
     pub properties: ParagraphProperties,
     /// Expanded direct PAPX followed by piece modifiers, retained for later
     /// table-style cascading once row and cell context is known.
+    #[allow(dead_code, reason = "the public owned run retains this field for Debug and Clone")]
     pub(crate) direct_grpprl: Vec<u8>,
     /// Paragraph style selected by the PAPX header before direct SPRMs run.
+    #[allow(dead_code, reason = "the public owned run retains this field for Debug and Clone")]
     pub(crate) initial_style_index: Option<u16>,
     /// Version-specific paragraph-height metadata from `BxPap`.
     pub paragraph_height: Option<ParagraphHeight>,
     /// Whether the PAPX could not be read, so the run carries default
     /// properties in its place (recorded as [`PapxDefect::Run`]).
+    #[allow(dead_code, reason = "the public owned run retains this field for Debug and Clone")]
     pub(crate) unread: bool,
 }
+
+#[derive(Debug)]
+pub(crate) struct ParagraphFormat {
+    pub(crate) properties: ParagraphProperties,
+    pub(crate) direct_grpprl: Vec<u8>,
+    pub(crate) initial_style_index: Option<u16>,
+    unread: bool,
+}
+
+pub(crate) type StoredParagraphRun = BinRun<ParagraphFormat, Option<ParagraphHeight>>;
 
 /// Parsed `PlcfBtePapx` and all reachable PAPX FKP runs.
 #[derive(Debug)]
 pub struct PapBinTable {
-    runs: Vec<ParagraphRun>,
+    runs: Vec<StoredParagraphRun>,
+    owned_runs: OnceLock<Vec<ParagraphRun>>,
     /// Word-compatible repairs applied while the runs were parsed.
     tolerance: ToleranceReport,
 }
@@ -112,7 +128,21 @@ impl PapBinTable {
     #[cfg(test)]
     pub(crate) fn from_runs_for_test(runs: Vec<ParagraphRun>) -> Self {
         Self {
-            runs,
+            runs: runs
+                .into_iter()
+                .map(|r| BinRun {
+                    start_cp: r.start_cp,
+                    end_cp: r.end_cp,
+                    height: r.paragraph_height,
+                    format: std::sync::Arc::new(ParagraphFormat {
+                        properties: r.properties,
+                        direct_grpprl: r.direct_grpprl,
+                        initial_style_index: r.initial_style_index,
+                        unread: r.unread,
+                    }),
+                })
+                .collect(),
+            owned_runs: OnceLock::new(),
             tolerance: ToleranceReport::default(),
         }
     }
@@ -152,6 +182,7 @@ impl PapBinTable {
         let mut style_baseline_cache = StyleBaselineCache::default();
         // One `PrcData` visit set, cleared per entry, rather than one per entry.
         let mut visited = HashSet::new();
+        let mut formats = FormatCache::new();
         let pn_array_offset = (page_count + 1) * 4;
 
         for index in 0..page_count {
@@ -167,39 +198,31 @@ impl PapBinTable {
             let page = (page_number as usize)
                 .checked_mul(FKP_PAGE_SIZE)
                 .and_then(|offset| word_document.get(offset..offset.checked_add(FKP_PAGE_SIZE)?));
-            let Some(fkp) =
-                page.and_then(|page| PapxFkp::parse(page, data_stream.unwrap_or_default()))
-            else {
+            let Some(fkp) = page.and_then(PapxFkp::parse_entries::<FkpEntryRef<'_>>) else {
                 tolerance.record(PapxDefect::Page, context);
                 continue;
             };
 
-            for entry_index in 0..fkp.count() {
-                let Some(entry) = fkp.entry(entry_index) else {
-                    tolerance.record(PapxDefect::Run, context);
-                    continue;
-                };
+            for entry in fkp {
                 // The checked-in MS-DOC grammar says these bytes form a
                 // GrpPrlAndIstd of whole Prl elements and does not name a
                 // PAPX pad. A repeated producer witness nevertheless has an
                 // odd SPRM prefix plus one zero byte. Keep the shared SPRM
                 // parser strict and remove exactly that byte only when it is
                 // otherwise proven to be a final incomplete opcode.
-                let grpprl = Self::trim_papx_word_alignment_pad(&entry.grpprl);
+                let grpprl = Self::trim_papx_word_alignment_pad(entry.grpprl);
                 if grpprl.len() != entry.grpprl.len() {
                     tolerance.record(PapxDefect::AlignmentPadding, context);
                 }
-                for (start_cp, end_cp) in piece_table.fc_range_to_cp_ranges(entry.fc, entry.end_fc)
-                {
+                for (start_cp, end_cp) in piece_table.cp_ranges(entry.fc, entry.end_fc) {
                     let piece_modifier = piece_table
                         .piece_for_cp(start_cp)
                         .map(super::piece_table::TextPiece::property_modifier)
                         .unwrap_or_default();
                     // Repairs made inside a run count only when the run is
                     // kept; a run that still fails reports the run defect.
-                    let mut run_repairs = ToleranceReport::default();
-                    let mut unread = false;
-                    let (properties, direct_grpprl, initial_style_index) =
+                    let format = formats.resolve(grpprl, piece_modifier, || {
+                        let mut repairs = ToleranceReport::default();
                         match Self::parse_properties_with_direct_cached(
                             grpprl,
                             piece_modifier,
@@ -207,48 +230,50 @@ impl PapBinTable {
                             stylesheet,
                             &mut style_baseline_cache,
                             &mut visited,
-                            &mut run_repairs,
+                            &mut repairs,
                         ) {
-                            Ok(parsed) => {
-                                tolerance.append(&run_repairs);
-                                parsed
+                            Ok((properties, direct_grpprl, initial_style_index)) => {
+                                tolerance.append(&repairs);
+                                (
+                                    ParagraphFormat {
+                                        properties,
+                                        direct_grpprl,
+                                        initial_style_index,
+                                        unread: false,
+                                    },
+                                    repairs.is_clean(),
+                                )
                             },
                             Err(_) => {
                                 tolerance.record(PapxDefect::Run, context);
-                                unread = true;
-                                (ParagraphProperties::default(), Vec::new(), None)
+                                (
+                                    ParagraphFormat {
+                                        properties: ParagraphProperties::default(),
+                                        direct_grpprl: Vec::new(),
+                                        initial_style_index: None,
+                                        unread: true,
+                                    },
+                                    false,
+                                )
                             },
-                        };
-                    runs.push(ParagraphRun {
+                        }
+                    });
+                    runs.push(BinRun {
                         start_cp,
                         end_cp,
-                        properties,
-                        direct_grpprl,
-                        initial_style_index,
-                        paragraph_height: entry.paragraph_height,
-                        unread,
+                        format,
+                        height: entry.paragraph_height,
                     });
                 }
             }
         }
 
-        runs.sort_unstable_by_key(|run| (run.start_cp, run.end_cp));
-        let mut last_end_cp = 0;
-        runs.retain_mut(|run| {
-            if run.start_cp < last_end_cp {
-                if run.end_cp <= last_end_cp {
-                    return false;
-                }
-                run.start_cp = last_end_cp;
-            }
-            if run.start_cp >= run.end_cp {
-                return false;
-            }
-            last_end_cp = run.end_cp;
-            true
-        });
-
-        Ok(Some(Self { runs, tolerance }))
+        normalize(&mut runs);
+        Ok(Some(Self {
+            runs,
+            owned_runs: OnceLock::new(),
+            tolerance,
+        }))
     }
 
     /// Remove the single producer-compatibility byte after an odd PAPX SPRM
@@ -268,7 +293,7 @@ impl PapBinTable {
         }
 
         let direct_sprms = &grpprl_and_istd[2..];
-        match parse_sprms(direct_sprms) {
+        match Grpprl::parse(direct_sprms) {
             Err(crate::sprm::Error::Opcode { at, remaining: 1 })
                 if at.saturating_add(1) == direct_sprms.len() =>
             {
@@ -330,10 +355,10 @@ impl PapBinTable {
 
         // Both arms below opened by parsing `direct_sprms`, so the entry is
         // parsed once here and every later consumer reads that one parse.
-        let parsed = parse_sprms(direct_sprms)?;
+        let parsed = Grpprl::parse(direct_sprms)?;
         let expanded = if let Some(data) = data_stream {
             visited.clear();
-            Self::expand_parsed_indirections(direct_sprms, &parsed, data, visited, 0)?
+            Self::expand_parsed_indirections(direct_sprms, parsed, data, visited, 0)?
         } else {
             if parsed.iter().any(|sprm| {
                 matches!(
@@ -354,7 +379,7 @@ impl PapBinTable {
         // and the cascade below need not parse the same bytes again.
         let unmodified = expanded.is_none() && piece_modifier.is_empty();
         let direct_grpprl = [sprms, piece_modifier].concat();
-        let pre_parsed = unmodified.then_some(parsed.as_slice());
+        let pre_parsed = unmodified.then_some(parsed);
         let mut properties = match (stylesheet, style_index) {
             (Some(styles), Some(index)) => {
                 let baseline = style_baseline_cache.baseline(index, styles)?;
@@ -392,24 +417,24 @@ impl PapBinTable {
             ));
         }
 
-        let sprms = parse_sprms(grpprl)?;
-        Self::expand_parsed_indirections(grpprl, &sprms, data_stream, visited, depth)
+        let sprms = Grpprl::parse(grpprl)?;
+        Self::expand_parsed_indirections(grpprl, sprms, data_stream, visited, depth)
     }
 
     /// [`Self::expand_data_indirections`] over an already parsed `grpprl`.
     ///
-    /// `sprms` must be `parse_sprms(grpprl)` for the very same bytes. The depth
+    /// `sprms` must be `Grpprl::parse(grpprl)` for the very same bytes. The depth
     /// limit is checked by the recursive entry point before it parses, so a
     /// chain that is too deep is still reported as such rather than as whatever
     /// its innermost `grpprl` happens to be.
     fn expand_parsed_indirections(
         grpprl: &[u8],
-        sprms: &[Sprm],
+        sprms: Grpprl<'_>,
         data_stream: &[u8],
         visited: &mut HashSet<u32>,
         depth: usize,
     ) -> Result<Option<Vec<u8>>> {
-        for sprm in sprms {
+        for sprm in sprms.iter() {
             let is_huge = sprm.opcode == SPRM_P_HUGE_PAPX;
             let is_table_props =
                 matches!(sprm.opcode, SPRM_P_TABLE_PROPS | SPRM_P_TABLE_PROPS_LEGACY);
@@ -466,6 +491,23 @@ impl PapBinTable {
     #[inline]
     #[must_use]
     pub fn runs(&self) -> &[ParagraphRun] {
+        self.owned_runs.get_or_init(|| {
+            self.runs
+                .iter()
+                .map(|r| ParagraphRun {
+                    start_cp: r.start_cp,
+                    end_cp: r.end_cp,
+                    properties: r.properties.clone(),
+                    direct_grpprl: r.direct_grpprl.clone(),
+                    initial_style_index: r.initial_style_index,
+                    unread: r.unread,
+                    paragraph_height: r.height,
+                })
+                .collect()
+        })
+    }
+
+    pub(crate) fn stored_runs(&self) -> &[StoredParagraphRun] {
         &self.runs
     }
 
@@ -480,7 +522,7 @@ impl PapBinTable {
     /// fast-saved file can hold the paragraph's text and its mark in pieces
     /// with different runs. When the mark's PAPX could not be read, the
     /// paragraph keeps the run of its first character.
-    pub(crate) fn paragraph_run(&self, start: u32, end: u32) -> Option<&ParagraphRun> {
+    pub(crate) fn paragraph_run(&self, start: u32, end: u32) -> Option<&StoredParagraphRun> {
         let mark = self.run_at(end.saturating_sub(1).max(start));
         match mark {
             Some(run) if !run.unread => Some(run),
@@ -496,7 +538,7 @@ impl PapBinTable {
         para_start: u32,
         para_end: u32,
         text: &str,
-    ) -> Option<&ParagraphRun> {
+    ) -> Option<&StoredParagraphRun> {
         let mut part_start = para_start;
         if text.contains('\u{c}') {
             let mut part_has_text = false;
@@ -521,7 +563,7 @@ impl PapBinTable {
     }
 
     /// Property run covering a logical character position.
-    pub(crate) fn run_at(&self, cp: u32) -> Option<&ParagraphRun> {
+    pub(crate) fn run_at(&self, cp: u32) -> Option<&StoredParagraphRun> {
         let index = self.runs.partition_point(|run| run.start_cp <= cp);
         let run = self.runs.get(index.checked_sub(1)?)?;
         (cp < run.end_cp).then_some(run)

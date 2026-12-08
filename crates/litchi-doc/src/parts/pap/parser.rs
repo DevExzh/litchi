@@ -9,7 +9,7 @@ use super::model::{
 use crate::leniency::ToleranceReport;
 use crate::package::{Error as PackageError, Result};
 use crate::parts::{styles::StyleSheet, tap_parser::TapParser};
-use crate::sprm::{Sprm, parse_sprms};
+use crate::sprm::{Grpprl, SprmRef};
 use crate::sprm_operations::{
     SPRM_P_BRC_BAR, SPRM_P_BRC_BETWEEN, SPRM_P_BRC_BOTTOM, SPRM_P_BRC_LEFT, SPRM_P_BRC_RIGHT,
     SPRM_P_BRC_TOP, SPRM_P_CNF, SPRM_P_DXA_LEFT_2000, SPRM_P_DXA_LEFT1_2000, SPRM_P_DXA_RIGHT_2000,
@@ -61,34 +61,28 @@ impl ParagraphProperties {
         stylesheet: Option<&StyleSheet>,
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
-        let sprms = parse_sprms(grpprl)?;
-        Self::from_sprm_parsed(grpprl, &sprms, stylesheet, tolerance)?.validate_table_marks()
+        let sprms = Grpprl::parse(grpprl)?;
+        Self::from_sprm_parsed(grpprl, sprms, stylesheet, tolerance)?.validate_table_marks()
     }
 
     /// [`Self::from_sprm_context`] over an already parsed `grpprl`.
     ///
-    /// `sprms` must be `parse_sprms(grpprl)` for the very same bytes; the whole
+    /// `sprms` must be `Grpprl::parse(grpprl)` for the very same bytes; the whole
     /// body below, including the exact-consumption check, reads only that parse.
     fn from_sprm_parsed(
         grpprl: &[u8],
-        sprms: &[Sprm],
+        sprms: Grpprl<'_>,
         stylesheet: Option<&StyleSheet>,
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
         let mut pap = Self::default();
-        let consumed = sprms.last().map_or(0, |sprm| sprm.offset + sprm.size);
-        if consumed != grpprl.len() {
-            return Err(PackageError::Corrupted(
-                "PAP grpprl does not contain a whole number of SPRMs".to_string(),
-            ));
-        }
 
-        for sprm in sprms {
+        for sprm in sprms.iter() {
             // Only process PAP SPRMs (type = 1)
             if get_sprm_type(sprm.opcode) == 1 {
-                Self::apply_sprm(&mut pap, sprm)?;
+                Self::apply_sprm(&mut pap, &sprm)?;
             } else if get_sprm_type(sprm.opcode) == 5 {
-                Self::apply_table_revision_sprm(&mut pap, sprm)?;
+                Self::apply_table_revision_sprm(&mut pap, &sprm)?;
             }
         }
 
@@ -137,14 +131,14 @@ impl ParagraphProperties {
     /// A direct `sprmPIstd` or permutation still resolves from the document
     /// baseline, exactly as [`Self::cascade_styles`] does.
     ///
-    /// `pre_parsed`, when present, must be `parse_sprms(direct_sprms)` for the
+    /// `pre_parsed`, when present, must be `Grpprl::parse(direct_sprms)` for the
     /// very same bytes. It lets a caller that has already parsed the run hand
     /// that parse over instead of repeating it; `None` parses here as before.
     pub(crate) fn cascade_styles_from_resolved_baseline(
         resolved_initial: &Self,
         direct_sprms: &[u8],
         stylesheet: &StyleSheet,
-        pre_parsed: Option<&[Sprm]>,
+        pre_parsed: Option<Grpprl<'_>>,
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
         Self::apply_direct_sprms(
@@ -195,35 +189,25 @@ impl ParagraphProperties {
         style_baseline: &Self,
         direct_sprms: &[u8],
         stylesheet: &StyleSheet,
-        pre_parsed: Option<&[Sprm]>,
+        pre_parsed: Option<Grpprl<'_>>,
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
-        let owned;
-        let sprms: &[Sprm] = match pre_parsed {
+        let sprms: Grpprl<'_> = match pre_parsed {
             Some(sprms) => sprms,
-            None => {
-                owned = parse_sprms(direct_sprms)?;
-                &owned
-            },
+            None => Grpprl::parse(direct_sprms)?,
         };
-        let consumed = sprms.last().map_or(0, |sprm| sprm.offset + sprm.size);
-        if consumed != direct_sprms.len() {
-            return Err(PackageError::Corrupted(
-                "PAPX grpprl does not contain a whole number of SPRMs".to_string(),
-            ));
-        }
-        for sprm in sprms {
+        for sprm in sprms.iter() {
             if get_sprm_type(sprm.opcode) != 1 {
                 continue;
             }
-            if let Some(requested) = Self::requested_style(sprm, current.style_index)? {
+            if let Some(requested) = Self::requested_style(&sprm, current.style_index)? {
                 let mut styled =
                     Self::paragraph_style_on_baseline(style_baseline, Some(requested), stylesheet)?;
                 styled.style_index = Some(requested);
                 Self::preserve_style_state(&current, &mut styled);
                 current = styled;
             } else {
-                Self::apply_sprm(&mut current, sprm)?;
+                Self::apply_sprm(&mut current, &sprm)?;
             }
         }
 
@@ -265,7 +249,7 @@ impl ParagraphProperties {
         Ok(self)
     }
 
-    pub(crate) fn requested_style(sprm: &Sprm, current: Option<u16>) -> Result<Option<u16>> {
+    pub(crate) fn requested_style(sprm: &SprmRef<'_>, current: Option<u16>) -> Result<Option<u16>> {
         match sprm.opcode {
             SPRM_P_ISTD => sprm.operand_word().map(Some).ok_or_else(|| {
                 PackageError::Corrupted("sprmPIstd is missing its style index".to_string())
@@ -285,7 +269,7 @@ impl ParagraphProperties {
         };
         let (effective, paragraph, _) = stylesheet.resolve_paragraph_style_sprms(requested)?;
         let mut styled = baseline.clone();
-        for sprm in parse_sprms(&paragraph)? {
+        for sprm in Grpprl::parse(&paragraph)?.iter() {
             Self::apply_sprm(&mut styled, &sprm)?;
         }
         styled.style_index = Some(requested);
@@ -316,7 +300,7 @@ impl ParagraphProperties {
         styled.numbering_revision = previous.numbering_revision.clone();
     }
 
-    fn apply_table_revision_sprm(pap: &mut ParagraphProperties, sprm: &Sprm) -> Result<()> {
+    fn apply_table_revision_sprm(pap: &mut ParagraphProperties, sprm: &SprmRef<'_>) -> Result<()> {
         match sprm.opcode {
             0xD667 => {
                 let operand = sprm.operand_bytes();
@@ -380,7 +364,7 @@ impl ParagraphProperties {
 // This is the specification-indexed SPRM dispatch table. Keeping opcode
 // handling together makes overlap and precedence reviewable.
 impl ParagraphProperties {
-    pub(super) fn apply_sprm(pap: &mut ParagraphProperties, sprm: &Sprm) -> Result<()> {
+    pub(super) fn apply_sprm(pap: &mut ParagraphProperties, sprm: &SprmRef<'_>) -> Result<()> {
         match sprm.opcode {
             // The Word 6.0/95 autonumbering the Word 6.0/95 reader carries in
             // opcodes Word 97 does not define. A value that does not decode

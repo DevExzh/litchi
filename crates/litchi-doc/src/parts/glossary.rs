@@ -620,7 +620,7 @@ fn collect_images(
     };
     let mut offsets = HashSet::new();
     let mut images = Vec::new();
-    for run in chp.runs() {
+    for run in chp.stored_runs() {
         let Some(offset) = run.properties.pic_offset else {
             continue;
         };

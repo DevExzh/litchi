@@ -6,7 +6,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_conditional_formatting(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         tolerance: &mut ToleranceReport,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();

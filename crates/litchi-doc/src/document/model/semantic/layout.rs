@@ -11,6 +11,7 @@ pub struct Paragraphs<'a> {
     chp_bin_table: Option<&'a crate::parts::chp_bin_table::ChpBinTable>,
     stylesheet: Option<&'a StyleSheet>,
     cursor: Option<ParagraphCursor<'a>>,
+    object_name: String,
 }
 
 impl<'a> Paragraphs<'a> {
@@ -31,6 +32,7 @@ impl<'a> Paragraphs<'a> {
             chp_bin_table: document.0.chp_bin_table.as_ref(),
             stylesheet: document.0.stylesheet.as_ref(),
             cursor: None,
+            object_name: String::new(),
         }
     }
 }
@@ -58,14 +60,10 @@ impl Iterator for Paragraphs<'_> {
             }
             match self.cursor.as_mut().expect("cursor initialized").next() {
                 Ok(Some(paragraph)) => {
-                    let mut paragraphs = Vec::with_capacity(1);
-                    if let Err(error) = self
-                        .document
-                        .convert_to_paragraphs(vec![paragraph], &mut paragraphs)
-                    {
-                        return Some(Err(error));
-                    }
-                    return paragraphs.pop().map(Ok);
+                    return Some(
+                        self.document
+                            .convert_paragraph(paragraph, &mut self.object_name),
+                    );
                 },
                 Ok(None) => self.cursor = None,
                 Err(error) => return Some(Err(error)),
@@ -106,9 +104,9 @@ impl Document {
                 )?;
             let (extracted, available) = para_extractor.extract_paragraph_at(remaining)?;
             if let Some(extracted) = extracted {
-                let mut paragraphs = Vec::with_capacity(1);
-                self.convert_to_paragraphs(vec![extracted], &mut paragraphs)?;
-                return Ok(paragraphs.pop());
+                return self
+                    .convert_paragraph(extracted, &mut String::new())
+                    .map(Some);
             }
             remaining = remaining.saturating_sub(available);
         }
@@ -189,47 +187,49 @@ impl Document {
         extracted_paras: Vec<ExtractedParagraph>,
         output: &mut Vec<Paragraph>,
     ) -> Result<()> {
-        // Pre-allocate run vectors based on estimated size
-        let mut object_name_buffer = String::with_capacity(32);
-
+        let mut object_name = String::new();
         for extracted in extracted_paras {
-            let ExtractedParagraph {
-                properties: para_props,
-                runs,
-                range,
-                marked,
-                ..
-            } = extracted;
-            // Pre-allocate run storage
-            let mut run_objects = Vec::with_capacity(runs.len());
-
-            // Create runs for the paragraph, checking for MTEF equations, images, and OLE2 objects
-            for run in runs {
-                let mut converted = self.convert_run(
-                    run.text,
-                    run.properties,
-                    run.range.start(),
-                    &mut object_name_buffer,
-                )?;
-                converted.set_cp_range(run.range);
-                run_objects.push(converted);
-            }
-
-            for run in &mut run_objects {
-                run.resolve_revisions(&self.0.revision_authors)?;
-            }
-
-            // Create paragraph with runs and properties
-            // Following Apache POI's design: text is stored in runs, not duplicated in paragraph
-            // Pass empty string since runs contain all the text
-            let mut para = Paragraph::new(String::new());
-            para.set_runs(run_objects);
-            para.set_properties(para_props);
-            para.set_cp_range(range, marked);
-            para.resolve_revision(&self.0.revision_authors)?;
-            output.push(para);
+            output.push(self.convert_paragraph(extracted, &mut object_name)?);
         }
         Ok(())
+    }
+
+    fn convert_paragraph(
+        &self,
+        extracted: ExtractedParagraph,
+        object_name: &mut String,
+    ) -> Result<Paragraph> {
+        let ExtractedParagraph {
+            properties: para_props,
+            runs,
+            range,
+            marked,
+            ..
+        } = extracted;
+        // Pre-allocate run storage
+        let mut run_objects = Vec::with_capacity(runs.len());
+
+        // Create runs for the paragraph, checking for MTEF equations, images, and OLE2 objects
+        for run in runs {
+            let mut converted =
+                self.convert_run(run.text, run.properties, run.range.start(), object_name)?;
+            converted.set_cp_range(run.range);
+            run_objects.push(converted);
+        }
+
+        for run in &mut run_objects {
+            run.resolve_revisions(&self.0.revision_authors)?;
+        }
+
+        // Create paragraph with runs and properties
+        // Following Apache POI's design: text is stored in runs, not duplicated in paragraph
+        // Pass empty string since runs contain all the text
+        let mut para = Paragraph::new(String::new());
+        para.set_runs(run_objects);
+        para.set_properties(para_props);
+        para.set_cp_range(range, marked);
+        para.resolve_revision(&self.0.revision_authors)?;
+        Ok(para)
     }
 
     /// Build one run, checking for MTEF equations, images, and OLE2 objects.
@@ -416,7 +416,8 @@ impl Document {
 
         let mut grouper = BlockGrouper::default();
         let mut table = Vec::new();
-        for mut paragraph in self.paragraphs()? {
+        for paragraph in self.paragraphs_iter() {
+            let mut paragraph = paragraph?;
             inspect(&mut paragraph);
             match grouper.place(paragraph.properties().table_depth()) {
                 Placement::TableContinue => table.push(paragraph),

@@ -8,7 +8,7 @@ use super::model::{
 use crate::package::{Error as PackageError, Result};
 use crate::parts::numbering::NumberFormat;
 use crate::parts::tap::TableStyleCondition;
-use crate::sprm::{Sprm, parse_sprms};
+use crate::sprm::{Grpprl, SprmRef};
 use crate::sprm_operations::{SPRM_P_CNF, get_sprm_type};
 use litchi_core::binary::{read_i16_le, read_u16_le};
 
@@ -68,7 +68,7 @@ impl LegacyAutoNumbering {
 }
 
 impl ParagraphProperties {
-    pub(super) fn parse_legacy_autonumbering(sprm: &Sprm) -> Result<LegacyAutoNumbering> {
+    pub(super) fn parse_legacy_autonumbering(sprm: &SprmRef<'_>) -> Result<LegacyAutoNumbering> {
         let data = sprm.operand_bytes();
         if !matches!(data.len(), 52 | 84) {
             return Err(PackageError::Corrupted(format!(
@@ -180,7 +180,7 @@ impl ParagraphProperties {
     }
 
     pub(super) fn parse_conditional_formatting(
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<ParagraphConditionalFormatting> {
         let operand = sprm.operand_bytes();
         if operand.len() < 2 {
@@ -195,15 +195,7 @@ impl ParagraphProperties {
             PackageError::Corrupted(format!("sprmPCnf contains invalid condition {code:#06x}"))
         })?;
         let raw_grpprl = operand[2..].to_vec();
-        let nested = parse_sprms(&raw_grpprl)?;
-        let consumed = nested
-            .last()
-            .map_or(0, |nested| nested.offset + nested.size);
-        if consumed != raw_grpprl.len() {
-            return Err(PackageError::Corrupted(
-                "sprmPCnf nested grpprl is truncated".to_string(),
-            ));
-        }
+        let nested = Grpprl::parse(&raw_grpprl)?;
         if nested.iter().any(|nested| nested.opcode == SPRM_P_CNF) {
             return Err(PackageError::Corrupted(
                 "sprmPCnf cannot be nested inside another sprmPCnf".to_string(),
@@ -227,7 +219,7 @@ impl ParagraphProperties {
 
     pub(super) fn apply_property_revision(
         pap: &mut ParagraphProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
         if operand.len() != 7 {
@@ -254,7 +246,7 @@ impl ParagraphProperties {
         Ok(())
     }
 
-    pub(super) fn permuted_style(sprm: &Sprm, current: Option<u16>) -> Result<Option<u16>> {
+    pub(super) fn permuted_style(sprm: &SprmRef<'_>, current: Option<u16>) -> Result<Option<u16>> {
         let operand = sprm.operand_bytes();
         if operand.len() < 7 {
             return Err(PackageError::Corrupted(
@@ -294,7 +286,7 @@ impl ParagraphProperties {
         })
     }
 
-    pub(super) fn strict_bool8(sprm: &Sprm, name: &str) -> Result<bool> {
+    pub(super) fn strict_bool8(sprm: &SprmRef<'_>, name: &str) -> Result<bool> {
         match sprm.operand_byte() {
             Some(0) => Ok(false),
             Some(1) => Ok(true),
@@ -304,12 +296,12 @@ impl ParagraphProperties {
         }
     }
 
-    pub(super) fn required_i16(sprm: &Sprm, name: &str) -> Result<i16> {
+    pub(super) fn required_i16(sprm: &SprmRef<'_>, name: &str) -> Result<i16> {
         sprm.operand_i16()
             .ok_or_else(|| PackageError::Corrupted(format!("{name} is missing its 16-bit operand")))
     }
 
-    pub(super) fn xas(sprm: &Sprm, name: &str) -> Result<i16> {
+    pub(super) fn xas(sprm: &SprmRef<'_>, name: &str) -> Result<i16> {
         let value = Self::required_i16(sprm, name)?;
         if !(-31_680..=31_680).contains(&value) {
             return Err(PackageError::Corrupted(format!(
@@ -319,7 +311,7 @@ impl ParagraphProperties {
         Ok(value)
     }
 
-    pub(super) fn unsigned_twips(sprm: &Sprm, name: &str) -> Result<u16> {
+    pub(super) fn unsigned_twips(sprm: &SprmRef<'_>, name: &str) -> Result<u16> {
         let value = sprm.operand_word().ok_or_else(|| {
             PackageError::Corrupted(format!("{name} is missing its 16-bit operand"))
         })?;
@@ -331,14 +323,14 @@ impl ParagraphProperties {
         Ok(value)
     }
 
-    pub(super) fn required_i32(sprm: &Sprm, name: &str) -> Result<i32> {
+    pub(super) fn required_i32(sprm: &SprmRef<'_>, name: &str) -> Result<i32> {
         let bytes: [u8; 4] = sprm.operand_bytes().try_into().map_err(|_| {
             PackageError::Corrupted(format!("{name} is missing its 32-bit operand"))
         })?;
         Ok(i32::from_le_bytes(bytes))
     }
 
-    pub(super) fn line_hundredths(sprm: &Sprm, name: &str) -> Result<i16> {
+    pub(super) fn line_hundredths(sprm: &SprmRef<'_>, name: &str) -> Result<i16> {
         let value = Self::required_i16(sprm, name)?;
         if !(-20..=31_680).contains(&value) {
             return Err(PackageError::Corrupted(format!(
@@ -348,7 +340,7 @@ impl ParagraphProperties {
         Ok(value)
     }
 
-    pub(super) fn nonnegative_distance(sprm: &Sprm, name: &str) -> Result<i16> {
+    pub(super) fn nonnegative_distance(sprm: &SprmRef<'_>, name: &str) -> Result<i16> {
         let value = Self::required_i16(sprm, name)?;
         if !(0..=31_680).contains(&value) {
             return Err(PackageError::Corrupted(format!(
@@ -358,7 +350,9 @@ impl ParagraphProperties {
         Ok(value)
     }
 
-    pub(super) fn parse_numbering_revision(sprm: &Sprm) -> Result<NumberingRevisionProperties> {
+    pub(super) fn parse_numbering_revision(
+        sprm: &SprmRef<'_>,
+    ) -> Result<NumberingRevisionProperties> {
         let operand = sprm.operand_bytes();
         if operand.len() != 128 {
             return Err(PackageError::Corrupted(
@@ -432,7 +426,7 @@ impl ParagraphProperties {
     /// - addSize bytes: tab descriptors (jc + tlc)
     pub(super) fn handle_tabs(
         pap: &mut ParagraphProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         delete_close: bool,
     ) -> Result<()> {
         let bytes = sprm.operand_bytes();
@@ -560,7 +554,7 @@ impl ParagraphProperties {
     }
 
     /// Parse a Word 6/7 `BRC10` paragraph border and normalize it to `Brc80` units.
-    pub(super) fn parse_border10(sprm: &Sprm) -> Result<Option<Border>> {
+    pub(super) fn parse_border10(sprm: &SprmRef<'_>) -> Result<Option<Border>> {
         let raw = sprm.operand_word().ok_or_else(|| {
             PackageError::Corrupted("DOC paragraph BRC10 must contain exactly 2 bytes".to_string())
         })?;
@@ -606,7 +600,7 @@ impl ParagraphProperties {
     }
 
     /// Parse a Word 97 `Brc80` paragraph border.
-    pub(super) fn parse_border80(sprm: &Sprm) -> Result<Option<Border>> {
+    pub(super) fn parse_border80(sprm: &SprmRef<'_>) -> Result<Option<Border>> {
         let data = sprm.operand_bytes();
         if data.len() != 4 {
             return Err(PackageError::Corrupted(
@@ -636,7 +630,7 @@ impl ParagraphProperties {
     }
 
     /// Parse a current 8-byte `Brc` wrapped by a `BrcOperand`.
-    pub(super) fn parse_current_border(sprm: &Sprm) -> Result<Option<Border>> {
+    pub(super) fn parse_current_border(sprm: &SprmRef<'_>) -> Result<Option<Border>> {
         let data = sprm.operand_bytes();
         if data.len() != 8 {
             return Err(PackageError::Corrupted(
@@ -730,7 +724,7 @@ impl ParagraphProperties {
     }
 
     /// Parse shading from `ShadingDescriptor` (10 bytes).
-    pub(super) fn parse_shading_descriptor(sprm: &Sprm) -> Result<Option<Shading>> {
+    pub(super) fn parse_shading_descriptor(sprm: &SprmRef<'_>) -> Result<Option<Shading>> {
         let data = sprm.operand_bytes();
         if data.len() != 10 {
             return Err(PackageError::Corrupted(

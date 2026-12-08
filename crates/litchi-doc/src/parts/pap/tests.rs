@@ -289,7 +289,7 @@ fn parses_lists_indents_spacing_and_ordered_tab_changes_strictly() {
     fast_save.push(0);
     let mut properties = properties;
     for sprm in parse_sprms(&fast_save).unwrap() {
-        ParagraphProperties::apply_sprm(&mut properties, &sprm).unwrap();
+        ParagraphProperties::apply_sprm(&mut properties, &sprm.as_borrowed()).unwrap();
     }
     assert_eq!(properties.tab_stops.len(), 1);
     assert_eq!(properties.tab_stops[0].position, 200);

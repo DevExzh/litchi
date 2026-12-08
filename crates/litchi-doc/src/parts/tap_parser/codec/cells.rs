@@ -26,7 +26,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_cell_width(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
         if operand.len() != 5 {
@@ -65,7 +65,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_cell_padding(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         _grpprl: &[u8],
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
@@ -146,7 +146,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_style_cell_padding(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
         if operand.len() != 6
@@ -182,7 +182,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_style_border(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         operation: u16,
         tolerance: &mut ToleranceReport,
     ) -> Result<()> {
@@ -214,7 +214,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_style_shading(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
         if operand.len() != 10 {
@@ -247,7 +247,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_cell_spacing(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
         if operand.len() != 6 || operand[0] != 0 || operand[1] != 1 || operand[2] != 0x0F {
@@ -283,7 +283,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_cell_border_types(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         tolerance: &mut ToleranceReport,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();

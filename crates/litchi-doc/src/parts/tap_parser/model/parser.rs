@@ -10,23 +10,16 @@ impl TapParser<'_> {
         stylesheet: Option<&StyleSheet>,
         tolerance: &mut ToleranceReport,
     ) -> Result<TableProperties> {
-        // Parse all SPRMs using arena for temporary storage
-        let sprms = parse_sprms(grpprl)?;
-        let consumed = sprms.last().map_or(0, |sprm| sprm.offset + sprm.size);
-        if consumed != grpprl.len() {
-            return Err(PackageError::Corrupted(
-                "TAP grpprl does not contain a whole number of SPRMs".to_string(),
-            ));
-        }
+        let sprms = Grpprl::parse(grpprl)?;
         if inside_conditional {
-            Self::validate_conditional_sprms(&sprms)?;
+            Self::validate_conditional_sprms(sprms)?;
         }
 
         // Find sprmTDefTable (0xD608 / operation 0x08) to initialize TAP
-        let mut tap = self.find_and_init_tap(&sprms)?;
+        let mut tap = self.find_and_init_tap(sprms)?;
 
         // Apply each TAP-type SPRM to the table properties
-        for sprm in sprms {
+        for sprm in sprms.iter() {
             if Self::is_tap_sprm(sprm.opcode) {
                 self.apply_sprm_to_tap(
                     &mut tap,
@@ -51,9 +44,9 @@ impl TapParser<'_> {
 
     pub(in crate::parts::tap_parser) fn find_and_init_tap(
         &self,
-        sprms: &[Sprm],
+        sprms: Grpprl<'_>,
     ) -> Result<TableProperties> {
-        for sprm in sprms {
+        for sprm in sprms.iter() {
             if sprm.opcode == 0xD608 {
                 // Found sprmTDefTable
                 // The shared decoder removes the long-SPRM size field, so the

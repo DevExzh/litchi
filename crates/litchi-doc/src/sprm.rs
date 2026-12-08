@@ -184,161 +184,208 @@ impl Sprm {
 /// A vector containing the exact parsed sequence, or a typed error at the
 /// first malformed record. Valid prefixes are never returned as success.
 pub fn parse_sprms(grpprl: &[u8]) -> Result<Vec<Sprm>> {
-    parse_sprms_two_byte(grpprl)
+    records(grpprl)
+        .map(|record| record.map(SprmRef::to_owned))
+        .collect()
 }
 
-/// Parse SPRMs using 2-byte opcodes (Word 97+).
-///
-/// **Performance optimizations:**
-/// - Pre-allocates vector capacity based on input size estimate
-/// - Uses `SmallVec` for operands to avoid heap allocations (most are ≤8 bytes)
-/// - Extracts size code masking constant for better code generation
-fn parse_sprms_two_byte(grpprl: &[u8]) -> Result<Vec<Sprm>> {
-    // Pre-allocate: estimate ~4 bytes per SPRM on average (2 opcode + 1-2 operand)
-    // This significantly reduces reallocation overhead for large grpprl arrays
-    let estimated_capacity = (grpprl.len() / 4).max(8);
-    let mut sprms = Vec::with_capacity(estimated_capacity);
+/// A decoded record borrowing its operand, including variable-length operands.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SprmRef<'a> {
+    pub(crate) opcode: u16,
+    operand: &'a [u8],
+    pub(crate) offset: usize,
+    pub(crate) size: usize,
+}
 
-    // Extract constant for better optimization
-    const SIZECODE_MASK: u16 = 0xe000;
-    const SIZECODE_SHIFT: u16 = 13;
+impl<'a> SprmRef<'a> {
+    pub(crate) fn to_owned(self) -> Sprm {
+        Sprm {
+            opcode: self.opcode,
+            operation: SprmOperation::from((self.opcode >> 13) as u8),
+            operand: SmallVec::from_slice(self.operand),
+            offset: self.offset,
+            size: self.size,
+        }
+    }
+    pub(crate) fn operand_byte(&self) -> Option<u8> {
+        self.operand.first().copied()
+    }
+    pub(crate) fn operand_word(&self) -> Option<u16> {
+        read_u16_le(self.operand, 0).ok()
+    }
+    pub(crate) fn operand_i16(&self) -> Option<i16> {
+        read_i16_le(self.operand, 0).ok()
+    }
+    pub(crate) fn operand_dword(&self) -> Option<u32> {
+        read_u32_le(self.operand, 0).ok()
+    }
+    pub(crate) fn operand_bytes(&self) -> &'a [u8] {
+        self.operand
+    }
+}
 
+impl Sprm {
+    pub(crate) fn as_borrowed(&self) -> SprmRef<'_> {
+        SprmRef {
+            opcode: self.opcode,
+            operand: &self.operand,
+            offset: self.offset,
+            size: self.size,
+        }
+    }
+}
+
+/// Validate the entire sequence before applying any property or recording repairs.
+#[derive(Clone, Copy)]
+pub(crate) struct Grpprl<'a>(&'a [u8]);
+
+impl<'a> Grpprl<'a> {
+    pub(crate) fn parse(bytes: &'a [u8]) -> Result<Self> {
+        records(bytes).try_for_each(|record| record.map(|_| ()))?;
+        Ok(Self(bytes))
+    }
+
+    pub(crate) fn iter(self) -> impl Iterator<Item = SprmRef<'a>> {
+        // The immutable bytes passed the same framing checks at construction.
+        records(self.0).map_while(Result::ok)
+    }
+}
+
+fn records(bytes: &[u8]) -> impl Iterator<Item = Result<SprmRef<'_>>> {
     let mut offset = 0;
-
-    while offset < grpprl.len() {
-        let sprm_start = offset; // Track start of SPRM for offset field
-
-        // Read SPRM opcode (2 bytes in Word 97+)
-        let remaining = grpprl.len() - offset;
-        if remaining < 2 {
-            return Err(Error::Opcode {
-                at: offset,
-                remaining,
-            });
+    std::iter::from_fn(move || {
+        if offset == bytes.len() {
+            return None;
         }
-        let opcode_end = offset + 2;
-        let opcode = u16::from_le_bytes([grpprl[offset], grpprl[offset + 1]]);
-        offset = opcode_end;
+        let record = parse_record(bytes, offset);
+        offset = record.as_ref().map_or(bytes.len(), |r| r.offset + r.size);
+        Some(record)
+    })
+}
 
-        // Extract size code from opcode (bits 13-15, POI's BITFIELD_SIZECODE = 0xe000)
-        let size_code = ((opcode & SIZECODE_MASK) >> SIZECODE_SHIFT) as u8;
-        let operation = SprmOperation::from(size_code);
+fn parse_record(grpprl: &[u8], sprm_start: usize) -> Result<SprmRef<'_>> {
+    let mut offset = sprm_start;
+    // Read SPRM opcode (2 bytes in Word 97+)
+    let remaining = grpprl.len() - offset;
+    if remaining < 2 {
+        return Err(Error::Opcode {
+            at: offset,
+            remaining,
+        });
+    }
+    let opcode_end = offset + 2;
+    let opcode = u16::from_le_bytes([grpprl[offset], grpprl[offset + 1]]);
+    offset = opcode_end;
 
-        // Determine operand size based on size code (matching POI's initSize method)
-        // From POI SprmOperation.initSize():
-        //   case 0: case 1: return 3;  // 2 byte opcode + 1 byte operand
-        //   case 2: case 4: case 5: return 4;  // 2 byte opcode + 2 byte operand
-        //   case 3: return 6;  // 2 byte opcode + 4 byte operand
-        //   case 6: variable length
-        //   case 7: return 5;  // 2 byte opcode + 3 byte operand
-        let operand_size = match size_code {
-            0 | 1 => 1,     // 1 byte operand
-            2 | 4 | 5 => 2, // 2 byte operand
-            3 => 4,         // 4 byte operand
-            6 => {
-                // Variable operands have a length prefix that is not part of
-                // the operand exposed to property decoders.
-                if opcode == 0xc615 {
-                    let encoded_size = *grpprl
-                        .get(offset)
-                        .ok_or(Error::Length { at: offset, opcode })?
-                        as usize;
-                    if encoded_size == 0 {
-                        return Err(Error::ZeroLength { at: offset, opcode });
-                    }
-                    let size = if encoded_size == 255 {
-                        let delete_count_offset = offset
-                            .checked_add(1)
-                            .ok_or(Error::Overflow { at: offset, opcode })?;
-                        let delete_count = *grpprl
-                            .get(delete_count_offset)
-                            .ok_or(Error::Length { at: offset, opcode })?
-                            as usize;
-                        let deleted_bytes = 4usize
-                            .checked_mul(delete_count)
-                            .ok_or(Error::Overflow { at: offset, opcode })?;
-                        let add_count_offset = offset
-                            .checked_add(2)
-                            .and_then(|value| value.checked_add(deleted_bytes))
-                            .ok_or(Error::Overflow { at: offset, opcode })?;
-                        let add_count = *grpprl
-                            .get(add_count_offset)
-                            .ok_or(Error::Length { at: offset, opcode })?
-                            as usize;
-                        let added_bytes = 3usize
-                            .checked_mul(add_count)
-                            .ok_or(Error::Overflow { at: offset, opcode })?;
-                        2usize
-                            .checked_add(deleted_bytes)
-                            .and_then(|value| value.checked_add(added_bytes))
-                            .ok_or(Error::Overflow { at: offset, opcode })?
-                    } else {
-                        encoded_size
-                    };
-                    offset = offset
-                        .checked_add(1)
-                        .ok_or(Error::Overflow { at: offset, opcode })?;
-                    size
-                } else if opcode == 0xd608 {
-                    let length_end = offset
-                        .checked_add(2)
-                        .ok_or(Error::Overflow { at: offset, opcode })?;
-                    if length_end > grpprl.len() {
-                        return Err(Error::Length { at: offset, opcode });
-                    }
-                    // For the two long encodings, cb includes one byte beyond
-                    // the actual operand (matching MS-DOC and POI's size rule).
-                    let encoded_size =
-                        u16::from_le_bytes([grpprl[offset], grpprl[offset + 1]]) as usize;
-                    if encoded_size == 0 {
-                        return Err(Error::ZeroLength { at: offset, opcode });
-                    }
-                    offset = length_end;
-                    encoded_size - 1
-                } else {
-                    let size = *grpprl
-                        .get(offset)
-                        .ok_or(Error::Length { at: offset, opcode })?
-                        as usize;
-                    offset = offset
-                        .checked_add(1)
-                        .ok_or(Error::Overflow { at: offset, opcode })?;
-                    size
+    // Extract size code from opcode (bits 13-15, POI's BITFIELD_SIZECODE = 0xe000)
+    let size_code = (opcode >> 13) as u8;
+
+    // Determine operand size based on size code (matching POI's initSize method)
+    // From POI SprmOperation.initSize():
+    //   case 0: case 1: return 3;  // 2 byte opcode + 1 byte operand
+    //   case 2: case 4: case 5: return 4;  // 2 byte opcode + 2 byte operand
+    //   case 3: return 6;  // 2 byte opcode + 4 byte operand
+    //   case 6: variable length
+    //   case 7: return 5;  // 2 byte opcode + 3 byte operand
+    let operand_size = match size_code {
+        0 | 1 => 1,     // 1 byte operand
+        2 | 4 | 5 => 2, // 2 byte operand
+        3 => 4,         // 4 byte operand
+        6 => {
+            // Variable operands have a length prefix that is not part of
+            // the operand exposed to property decoders.
+            if opcode == 0xc615 {
+                let encoded_size = *grpprl
+                    .get(offset)
+                    .ok_or(Error::Length { at: offset, opcode })?
+                    as usize;
+                if encoded_size == 0 {
+                    return Err(Error::ZeroLength { at: offset, opcode });
                 }
-            },
-            7 => 3, // 3 byte operand
-            _ => unreachable!(),
-        };
+                let size = if encoded_size == 255 {
+                    let delete_count_offset = offset
+                        .checked_add(1)
+                        .ok_or(Error::Overflow { at: offset, opcode })?;
+                    let delete_count = *grpprl
+                        .get(delete_count_offset)
+                        .ok_or(Error::Length { at: offset, opcode })?
+                        as usize;
+                    let deleted_bytes = 4usize
+                        .checked_mul(delete_count)
+                        .ok_or(Error::Overflow { at: offset, opcode })?;
+                    let add_count_offset = offset
+                        .checked_add(2)
+                        .and_then(|value| value.checked_add(deleted_bytes))
+                        .ok_or(Error::Overflow { at: offset, opcode })?;
+                    let add_count = *grpprl
+                        .get(add_count_offset)
+                        .ok_or(Error::Length { at: offset, opcode })?
+                        as usize;
+                    let added_bytes = 3usize
+                        .checked_mul(add_count)
+                        .ok_or(Error::Overflow { at: offset, opcode })?;
+                    2usize
+                        .checked_add(deleted_bytes)
+                        .and_then(|value| value.checked_add(added_bytes))
+                        .ok_or(Error::Overflow { at: offset, opcode })?
+                } else {
+                    encoded_size
+                };
+                offset = offset
+                    .checked_add(1)
+                    .ok_or(Error::Overflow { at: offset, opcode })?;
+                size
+            } else if opcode == 0xd608 {
+                let length_end = offset
+                    .checked_add(2)
+                    .ok_or(Error::Overflow { at: offset, opcode })?;
+                if length_end > grpprl.len() {
+                    return Err(Error::Length { at: offset, opcode });
+                }
+                // For the two long encodings, cb includes one byte beyond
+                // the actual operand (matching MS-DOC and POI's size rule).
+                let encoded_size =
+                    u16::from_le_bytes([grpprl[offset], grpprl[offset + 1]]) as usize;
+                if encoded_size == 0 {
+                    return Err(Error::ZeroLength { at: offset, opcode });
+                }
+                offset = length_end;
+                encoded_size - 1
+            } else {
+                let size = *grpprl
+                    .get(offset)
+                    .ok_or(Error::Length { at: offset, opcode })?
+                    as usize;
+                offset = offset
+                    .checked_add(1)
+                    .ok_or(Error::Overflow { at: offset, opcode })?;
+                size
+            }
+        },
+        7 => 3, // 3 byte operand
+        _ => unreachable!(),
+    };
 
-        // Read operand data
-        let operand_end = offset
-            .checked_add(operand_size)
-            .ok_or(Error::Overflow { at: offset, opcode })?;
-        if operand_end > grpprl.len() {
-            return Err(Error::Operand {
-                at: offset,
-                opcode,
-                expected: operand_size,
-                remaining: grpprl.len() - offset,
-            });
-        }
-
-        // Use SmallVec::from_slice for efficient inline storage (no heap allocation for ≤8 bytes)
-        let operand = SmallVec::from_slice(&grpprl[offset..operand_end]);
-        offset = operand_end;
-
-        let total_size = offset - sprm_start; // Total size including opcode
-
-        sprms.push(Sprm {
+    // Read operand data
+    let operand_end = offset
+        .checked_add(operand_size)
+        .ok_or(Error::Overflow { at: offset, opcode })?;
+    if operand_end > grpprl.len() {
+        return Err(Error::Operand {
+            at: offset,
             opcode,
-            operation,
-            operand,
-            offset: sprm_start,
-            size: total_size,
+            expected: operand_size,
+            remaining: grpprl.len() - offset,
         });
     }
 
-    Ok(sprms)
+    Ok(SprmRef {
+        opcode,
+        operand: &grpprl[offset..operand_end],
+        offset: sprm_start,
+        size: operand_end - sprm_start,
+    })
 }
 
 /// Find a specific SPRM by opcode in a list of SPRMs.
@@ -383,6 +430,22 @@ pub fn get_int_from_sprm(sprm: &Sprm) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_operands_borrow_their_group_and_framing_errors_keep_their_offset() {
+        let mut bytes = vec![0x65, 0xc6, 32];
+        bytes.extend(0..32);
+        let decoded = Grpprl::parse(&bytes).unwrap().iter().next().unwrap();
+        assert!(std::ptr::eq(decoded.operand_bytes(), &bytes[3..]));
+        bytes.push(0);
+        assert!(matches!(
+            Grpprl::parse(&bytes),
+            Err(Error::Opcode {
+                at: 35,
+                remaining: 1
+            })
+        ));
+    }
 
     #[test]
     fn test_sprm_operation_from() {

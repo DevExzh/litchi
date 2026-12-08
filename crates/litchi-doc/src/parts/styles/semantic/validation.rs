@@ -21,17 +21,15 @@ pub(in crate::parts::styles) fn strip_paragraph_style_index(
     Ok(properties)
 }
 
-pub(in crate::parts::styles) fn validate_style_sprms(
-    properties: &[u8],
+pub(in crate::parts::styles) fn validate_style_sprms<'a>(
+    properties: &'a [u8],
     expected_type: u8,
     structure: &str,
-) -> Result<Vec<crate::sprm::Sprm>> {
-    let sprms = crate::sprm::parse_sprms(properties)?;
-    let consumed = sprms.last().map_or(0, |sprm| sprm.offset + sprm.size);
-    if consumed != properties.len()
-        || sprms
-            .iter()
-            .any(|sprm| get_sprm_type(sprm.opcode) != expected_type)
+) -> Result<crate::sprm::Grpprl<'a>> {
+    let sprms = crate::sprm::Grpprl::parse(properties)?;
+    if sprms
+        .iter()
+        .any(|sprm| get_sprm_type(sprm.opcode) != expected_type)
     {
         return Err(corrupted(&format!(
             "{structure} contains malformed or wrong-type SPRMs"
@@ -117,9 +115,8 @@ pub(crate) fn validate_table_style_sprms(
     style_index: u16,
     inside_conditional: bool,
 ) -> Result<()> {
-    let sprms = crate::sprm::parse_sprms(properties)?;
-    let consumed = sprms.last().map_or(0, |sprm| sprm.offset + sprm.size);
-    if consumed != properties.len() || sprms.iter().any(|sprm| get_sprm_type(sprm.opcode) != 5) {
+    let sprms = crate::sprm::Grpprl::parse(properties)?;
+    if sprms.iter().any(|sprm| get_sprm_type(sprm.opcode) != 5) {
         return Err(corrupted("UpxTapx contains malformed or wrong-type SPRMs"));
     }
     // [MS-DOC] UpxTapx: explicit exclusions plus every property that sprmTIstd preserves.
@@ -132,7 +129,7 @@ pub(crate) fn validate_table_style_sprms(
     let has_conditional = sprms
         .iter()
         .any(|sprm| get_sprm_operation(sprm.opcode) == 0x6A);
-    for sprm in sprms {
+    for sprm in sprms.iter() {
         let operation = get_sprm_operation(sprm.opcode);
         let conditional_border = (0x7F..=0x84).contains(&operation);
         if FORBIDDEN.contains(&operation) || (conditional_border && !inside_conditional) {

@@ -88,10 +88,12 @@ impl Document {
         }
         if let Some(chp_table) = &self.0.chp_bin_table
             && (!chp_table
-                .runs_in_range(reference.reference_cp, reference_end)
+                .stored_runs_in_range(reference.reference_cp, reference_end)
+                .iter()
                 .any(|run| run.properties.is_spec)
                 || !chp_table
-                    .runs_in_range(reference.marker_cp, marker_end)
+                    .stored_runs_in_range(reference.marker_cp, marker_end)
+                    .iter()
                     .any(|run| run.properties.is_spec))
         {
             return Err(PackageError::Corrupted(

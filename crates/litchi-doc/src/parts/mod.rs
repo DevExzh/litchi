@@ -1,6 +1,7 @@
 pub mod annotation_bookmarks;
 pub mod associated_strings;
 pub mod auto_summary;
+mod bin_table;
 pub mod bookmarks;
 pub mod captions;
 /// Internal parts for parsing DOC file structures.
