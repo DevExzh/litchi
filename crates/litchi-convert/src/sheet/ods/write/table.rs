@@ -8,7 +8,7 @@ use std::io::Write;
 use super::{
     cells::{CellRun, Cells, span_attrs},
     names,
-    styles::{Styles, width_twips},
+    styles::width_twips,
 };
 use crate::shared::odf::xml::escaped;
 use crate::sheet::model::*;
@@ -56,7 +56,7 @@ pub(super) fn opening(model: &Cells<'_>, sheet: &Sheet, columns: &[ColumnSpan]) 
         if col.hidden || col.width == Some(0.) {
             out.push_str(r#" table:visibility="collapse""#);
         }
-        default_style(&mut out, model.styles, col.xf);
+        default_style(&mut out, model.styles.cell(col.xf).0);
         out.push_str("/>");
         first = col.end;
     }
@@ -71,11 +71,10 @@ pub(super) fn rows<'a>(
 ) -> impl FnMut(&mut String, &mut Recorder<'_>) -> Result<bool> + 'a {
     // Calc can apply a row's default cell style to unstyled cells in the
     // preceding row. Use column inheritance only on sheets without row defaults.
-    let column_defaults = if sheet.rows.values().any(|info| info.xf.is_some()) {
-        &[]
-    } else {
-        columns
-    };
+    let styled_rows = sheet.rows.values().filter(|info| info.xf.is_some()).count();
+    let column_defaults = if styled_rows == 0 { columns } else { &[] };
+    let row_style_width = row_style_width(sheet, styled_rows);
+    let mut reported_partial_row = false;
     let mut starts = sheet.merges.clone();
     starts.sort_unstable();
     let mut bounds = BTreeSet::from([0, 1]);
@@ -189,19 +188,28 @@ pub(super) fn rows<'a>(
         if info.hidden || height == Some(0) {
             out.push_str(r#" table:visibility="collapse""#);
         }
-        if let Some(xf) = info.xf {
-            default_style(out, model.styles, xf);
-        }
+        let defaults = CellDefaults {
+            row: info.xf.map_or("", |xf| model.styles.cell(xf).0),
+            columns: column_defaults,
+            width: row_style_width,
+        };
+        default_style(out, defaults.row);
         out.push('>');
-        row_cells(out, model, row, this_row, &active, column_defaults, rec)?;
+        if row_cells(out, model, row, this_row, &active, defaults, rec)? && !reported_partial_row {
+            rec.degraded(
+                Category::CellStyles,
+                Location::Sheet { sheet: model.sheet },
+                Reason::Approximated,
+            )?;
+            reported_partial_row = true;
+        }
         out.push_str("</table:table-row>");
         row = next;
         Ok(true)
     }
 }
 
-fn default_style(out: &mut String, styles: &Styles, xf: u32) {
-    let name = styles.cell(xf).0;
+fn default_style(out: &mut String, name: &str) {
     if !name.is_empty() {
         let _ = write!(out, r#" table:default-cell-style-name="{name}""#);
     }
@@ -248,17 +256,12 @@ pub(super) fn columns(sheet: &Sheet) -> Vec<ColumnSpan> {
             });
         }
     }
-    let extent = if sheet.default_column_width.is_some() {
+    let extent = if sheet.default_column_width.is_some()
+        || sheet.rows.values().any(|info| info.xf.is_some())
+    {
         litchi_sheet::COLUMNS
     } else {
-        sheet
-            .cells
-            .iter()
-            .map(|c| c.column)
-            .chain(sheet.merges.iter().map(|r| r.last_column))
-            .max()
-            .unwrap_or(0)
-            + 1
+        stored_columns(sheet)
     };
     if extent > pos {
         spans.push(default(extent));
@@ -266,7 +269,51 @@ pub(super) fn columns(sheet: &Sheet) -> Vec<ColumnSpan> {
     spans
 }
 
-fn empty(out: &mut String, covered: bool, repeat: u32) {
+fn stored_columns(sheet: &Sheet) -> u32 {
+    sheet
+        .cells
+        .iter()
+        .map(|c| c.column)
+        .chain(sheet.merges.iter().map(|r| r.last_column))
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1)
+}
+
+/// The ODS reader charges styled blank repeats as logical cells. Reserve
+/// stored cells, merge spans and their covered cells before extending rows.
+fn row_style_width(sheet: &Sheet, styled_rows: usize) -> u32 {
+    if styled_rows == 0 {
+        return 0;
+    }
+    let limit = litchi_ods::StreamingLimits::default().max_cells() as u64;
+    let mut remaining = limit.saturating_sub(sheet.cells.len() as u64);
+    for range in &sheet.merges {
+        let rows = u64::from(range.last_row.saturating_sub(range.first_row)) + 1;
+        let cols = u64::from(range.last_column.saturating_sub(range.first_column)) + 1;
+        remaining = remaining.saturating_sub(rows.saturating_mul(cols).saturating_mul(2));
+    }
+    let width = (remaining / styled_rows as u64).min(u64::from(litchi_sheet::COLUMNS)) as u32;
+    if width < litchi_sheet::COLUMNS && width < stored_columns(sheet) {
+        // Some rows can already exceed this share. Keep their original extents.
+        return 0;
+    }
+    width
+}
+
+struct CellDefaults<'a> {
+    row: &'a str,
+    columns: &'a [ColumnSpan],
+    width: u32,
+}
+
+fn cell_style(out: &mut String, name: &str) {
+    if !name.is_empty() {
+        let _ = write!(out, r#" t:style-name="{name}""#);
+    }
+}
+
+fn empty(out: &mut String, covered: bool, repeat: u32, style: &str) {
     if repeat == 0 {
         return;
     }
@@ -275,6 +322,7 @@ fn empty(out: &mut String, covered: bool, repeat: u32) {
     } else {
         "<table:table-cell"
     });
+    cell_style(out, style);
     repeat_attr(out, "columns", repeat);
     out.push_str("/>");
 }
@@ -285,10 +333,10 @@ fn row_cells(
     row: u32,
     mut cells: &[Cell],
     active: &BTreeMap<u32, Range>,
-    column_defaults: &[ColumnSpan],
+    defaults: CellDefaults<'_>,
     rec: &mut Recorder<'_>,
-) -> Result<()> {
-    let mut columns = column_defaults.iter().peekable();
+) -> Result<bool> {
+    let mut columns = defaults.columns.iter().peekable();
     let mut merges = active.values().peekable();
     let mut col = 0;
     loop {
@@ -299,7 +347,7 @@ fn row_cells(
         let Some(next) = next_cell.into_iter().chain(next_merge).min() else {
             break;
         };
-        empty(out, false, next - col);
+        empty(out, false, next - col, defaults.row);
         col = next;
         let inside = range.filter(|r| r.first_column <= col);
         let anchor = inside.filter(|r| r.first_row == row && r.first_column == col);
@@ -342,19 +390,23 @@ fn row_cells(
             col += run;
         } else if let Some(r) = anchor {
             out.push_str("<table:table-cell");
+            cell_style(out, defaults.row);
             span_attrs(out, *r, false);
             out.push_str("/>");
             col += 1;
         } else if let Some(r) = inside {
             let end = next_cell.unwrap_or(u32::MAX).min(r.last_column + 1);
-            empty(out, true, end - col);
+            empty(out, true, end - col, defaults.row);
             col = end;
         }
     }
-    if col == 0 {
-        empty(out, false, 1);
+    if !defaults.row.is_empty() && col < defaults.width {
+        // Calc applies a row's fill, border and font through its last written cell.
+        empty(out, false, defaults.width - col, defaults.row);
+    } else if col == 0 {
+        empty(out, false, 1, defaults.row);
     }
-    Ok(())
+    Ok(!defaults.row.is_empty() && col.max(defaults.width) < litchi_sheet::COLUMNS)
 }
 
 /// The worksheet facade admits only blank covered cells. If a source keeps

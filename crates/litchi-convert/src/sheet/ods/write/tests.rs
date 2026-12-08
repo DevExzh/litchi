@@ -700,20 +700,22 @@ fn mixed_row_and_column_defaults_keep_explicit_styles_on_stored_cells() {
         collapsed: false,
         xf: Some(2),
     });
-    sheet.rows.insert(
-        37,
-        RowInfo {
-            xf: Some(1),
-            ..Default::default()
-        },
-    );
+    for row in [37, 40] {
+        sheet.rows.insert(
+            row,
+            RowInfo {
+                xf: Some(1),
+                ..Default::default()
+            },
+        );
+    }
     sheet.cells.extend([
         cell(36, 0, 0, Value::Number(0.5)),
         cell(36, 2, 2, Value::Number(2.)),
         cell(37, 0, 1, Value::Number(0.25)),
         cell(37, 1, 1, Value::Number(0.5)),
         cell(37, 2, 2, Value::Number(2.)),
-        cell(37, 3, 0, Value::Blank),
+        cell(37, 4, 0, Value::Blank),
         cell(38, 0, 0, Value::Number(0.5)),
     ]);
     let mut book = Workbook {
@@ -749,4 +751,83 @@ fn mixed_row_and_column_defaults_keep_explicit_styles_on_stored_cells() {
             cell.column
         );
     }
+    let row_style = Some(styles.cell(1).0);
+    assert_eq!(sheet.cell(37, 3).unwrap().style_name.as_deref(), row_style);
+    for (row, used) in [(37, 5), (40, 0)] {
+        let run = sheet.cell(row, MAX_COLUMN as usize).unwrap();
+        assert_eq!(run.style_name.as_deref(), row_style);
+        assert_eq!(run.repeat(), litchi_sheet::COLUMNS as usize - used);
+    }
+}
+
+#[test]
+fn formatted_blank_runs_leave_room_for_source_cells_and_merges() {
+    let mut sheet = Sheet::new("Formatted rows");
+    for row in 0..300 {
+        sheet.rows.insert(
+            row,
+            RowInfo {
+                xf: Some(1),
+                ..Default::default()
+            },
+        );
+    }
+    sheet.cells.push(cell(301, 0, 0, Value::Number(7.)));
+    sheet.merges.push(Range::new(302, 0, 303, 3));
+    let mut book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    book.styles.cell_xfs.push(Xf {
+        number_format: 2,
+        ..Xf::default()
+    });
+
+    let options = Options::new();
+    let mut recorder = Recorder::new(&options);
+    let bytes = write(&book, &Default::default(), &mut recorder).unwrap();
+    let report = recorder.finish(()).report;
+    assert_eq!(
+        report
+            .findings()
+            .iter()
+            .filter(|f| f.category == Category::CellStyles
+                && f.reason == Reason::Approximated
+                && f.location == Location::Sheet { sheet: 0 })
+            .count(),
+        1
+    );
+    let ods = litchi_ods::Package::from_bytes(&bytes)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    let tab = &ods.sheets()[0];
+    let row = tab.row(299).unwrap();
+    assert_eq!(row.cells.len(), 1);
+    assert_eq!(row.cells[0].style_name, row.default_cell_style_name);
+    let width = row.cells[0].repeat();
+    assert!(width > 1 && width < litchi_sheet::COLUMNS as usize);
+    assert_eq!(
+        tab.cell(301, 0).unwrap().value,
+        litchi_ods::CellValue::Number(7.)
+    );
+
+    // A cell beyond the per-row share must still survive at its original coordinate.
+    book.sheets[0].cells[0].column = MAX_COLUMN;
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    assert!(
+        matches!(write(&book, &Default::default(), &mut Recorder::new(&strict)),
+        Err(Error::LossRefused { finding }) if finding.category == Category::CellStyles)
+    );
+    let bytes = write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
+    let ods = litchi_ods::Package::from_bytes(&bytes)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    let tab = &ods.sheets()[0];
+    assert_eq!(tab.row(299).unwrap().cells[0].repeat(), 1);
+    assert_eq!(
+        tab.cell(301, MAX_COLUMN as usize).unwrap().value,
+        litchi_ods::CellValue::Number(7.)
+    );
 }
