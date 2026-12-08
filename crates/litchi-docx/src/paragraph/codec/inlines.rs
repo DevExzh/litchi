@@ -53,11 +53,28 @@ impl Paragraph {
     /// Returns an error for malformed, unterminated, or resource-exhausting
     /// paragraph XML.
     pub fn inlines(&self) -> Result<Vec<Inline>> {
-        let xml = self.xml_bytes();
         let source = self.xml_data.xml_ref()?;
+        let inherited = self.xml_data.inherited_namespaces()?;
+        parse_inlines(&source, &inherited, b"p", &[b"pPr"])
+    }
+}
+
+/// Every child of the root element of `source`, whose local name is `root`,
+/// in source order, as [`Paragraph::inlines`] reads a paragraph's. The
+/// children named in `properties` are the root's own properties and are not
+/// included.
+pub(in crate::paragraph) fn parse_inlines(
+    source: &XmlRef,
+    inherited: &crate::namespace::NamespaceBindings,
+    root: &[u8],
+    properties: &[&[u8]],
+) -> Result<Vec<Inline>> {
+    {
+        let source = source.clone();
+        let xml = source.bytes();
         let _parser_admission = source.parser_admission()?;
         let mut reader = NsReader::from_reader(xml);
-        for (prefix, namespace) in self.xml_data.inherited_namespaces()?.iter() {
+        for (prefix, namespace) in inherited.iter() {
             let prefix = prefix.as_deref().map_or(
                 quick_xml::name::PrefixDeclaration::Default,
                 quick_xml::name::PrefixDeclaration::Named,
@@ -112,7 +129,7 @@ impl Paragraph {
                             "Word inline nesting exceeds the {MAX_INLINE_DEPTH} depth limit"
                         )));
                     }
-                    if paragraph_depth.is_none() && element.local_name().as_ref() == b"p" {
+                    if paragraph_depth.is_none() && element.local_name().as_ref() == root {
                         if saw_paragraph {
                             return Err(Error::InvalidFormat(
                                 "paragraph fragment contains multiple roots".into(),
@@ -124,18 +141,20 @@ impl Paragraph {
                                 .prefix()
                                 .map(|prefix| prefix.into_inner().to_vec()),
                         );
-                        if is_fragment_word_name(&namespace, element.name(), b"p", &fragment_prefix)
+                        if is_fragment_word_name(&namespace, element.name(), root, &fragment_prefix)
                         {
                             paragraph_depth = Some(depth);
                             saw_paragraph = true;
                         }
                     } else if paragraph_depth.is_some_and(|root| depth == root + 1)
-                        && !is_fragment_word_name(
-                            &namespace,
-                            element.name(),
-                            b"pPr",
-                            &fragment_prefix,
-                        )
+                        && !properties.iter().any(|name| {
+                            is_fragment_word_name(
+                                &namespace,
+                                element.name(),
+                                name,
+                                &fragment_prefix,
+                            )
+                        })
                     {
                         capture = Some((
                             classify(&namespace, element.name(), &fragment_prefix),
@@ -148,7 +167,7 @@ impl Paragraph {
                     let child_depth = depth.checked_add(1).ok_or_else(|| {
                         Error::InvalidFormat("Word inline nesting is too deep".into())
                     })?;
-                    if child_depth == 1 && element.local_name().as_ref() == b"p" {
+                    if child_depth == 1 && element.local_name().as_ref() == root {
                         if saw_paragraph {
                             return Err(Error::InvalidFormat(
                                 "paragraph fragment contains multiple roots".into(),
@@ -160,17 +179,19 @@ impl Paragraph {
                                 .prefix()
                                 .map(|prefix| prefix.into_inner().to_vec()),
                         );
-                        if is_fragment_word_name(&namespace, element.name(), b"p", &fragment_prefix)
+                        if is_fragment_word_name(&namespace, element.name(), root, &fragment_prefix)
                         {
                             saw_paragraph = true;
                         }
                     } else if paragraph_depth.is_some_and(|root| child_depth == root + 1)
-                        && !is_fragment_word_name(
-                            &namespace,
-                            element.name(),
-                            b"pPr",
-                            &fragment_prefix,
-                        )
+                        && !properties.iter().any(|name| {
+                            is_fragment_word_name(
+                                &namespace,
+                                element.name(),
+                                name,
+                                &fragment_prefix,
+                            )
+                        })
                     {
                         push_inline(
                             &mut inlines,
@@ -191,7 +212,7 @@ impl Paragraph {
                         capture = None;
                     }
                     if paragraph_depth == Some(depth)
-                        && is_fragment_word_name(&namespace, element.name(), b"p", &fragment_prefix)
+                        && is_fragment_word_name(&namespace, element.name(), root, &fragment_prefix)
                     {
                         paragraph_depth = None;
                     }

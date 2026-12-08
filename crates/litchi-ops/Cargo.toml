@@ -182,7 +182,7 @@ opc = ["dep:litchi-opc"]
 # facade. `equation` renders OMML and MTEF equations as LaTeX in that output,
 # and `yaml` writes document properties as YAML front matter; each mirrors
 # the facade feature of the same name, which turns it on.
-markdown = ["dep:base64", "dep:litchi-markdown"]
+markdown = ["dep:base64", "dep:flate2", "dep:litchi-markdown"]
 equation = [
     "dep:base64",
     "dep:litchi-equation",
@@ -209,6 +209,7 @@ test-support = []
 base64              = { workspace = true, optional = true } # Markdown, DOCX, PPTX, XLSX, XLSB, XLS, ODS and Keynote picture image data URIs; PPT equation MTEF
 caseless = { workspace = true }
 chrono              = { workspace = true, optional = true } # RTF metadata timestamps; PPTX comment dates
+flate2              = { workspace = true, optional = true } # Markdown: deflated DOC metafile pictures
 litchi-biff         = { workspace = true, optional = true } # Typed Graph framing errors
 litchi-cfb          = { workspace = true, optional = true }
 litchi-convert = { workspace = true, optional = true }

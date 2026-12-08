@@ -7,7 +7,8 @@ use litchi_opc::rel::Relationships;
 use quick_xml::events::Event;
 use quick_xml::{Reader, XmlVersion};
 
-use super::model::{Inline, InlineHyperlink, Paragraph, Run, XmlRef};
+use super::InlineKind;
+use super::model::{Inline, InlineHyperlink, OpaqueInline, Paragraph, Run, XmlRef};
 use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
 
 impl Paragraph {
@@ -63,6 +64,72 @@ impl Paragraph {
     pub fn hyperlinks(&self, rels: &Relationships) -> Result<Vec<Hyperlink>> {
         let _parser_admission = self.parser_admission()?;
         Hyperlink::extract_from_paragraph(self.xml_bytes(), rels)
+    }
+}
+
+impl OpaqueInline {
+    /// The direct children of a wrapper paragraph child, in source order:
+    /// a smart tag (`w:smartTag`), custom XML (`w:customXml`), a simple
+    /// field (`w:fldSimple`, whose children are its cached result), a
+    /// tracked insertion, deletion or move (`w:ins`, `w:del`, `w:moveTo`,
+    /// `w:moveFrom`) or a bidirectional embedding or override (`w:dir`,
+    /// `w:bdo`). They are read as [`Paragraph::inlines`] reads a
+    /// paragraph's children; the wrapper's own properties
+    /// (`w:smartTagPr`, `w:customXmlPr`, `w:fldData`) are not children.
+    ///
+    /// Returns `None` for any other kind of child.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed, unterminated, or resource-exhausting
+    /// XML.
+    pub fn children(&self) -> Result<Option<Vec<Inline>>> {
+        let root: &[u8] = match self.kind() {
+            InlineKind::SmartTag => b"smartTag",
+            InlineKind::CustomXml => b"customXml",
+            InlineKind::SimpleField => b"fldSimple",
+            InlineKind::Insertion => b"ins",
+            InlineKind::Deletion => b"del",
+            InlineKind::MoveTo => b"moveTo",
+            InlineKind::MoveFrom => b"moveFrom",
+            InlineKind::BidiEmbedding => b"dir",
+            InlineKind::BidiOverride => b"bdo",
+            _ => return Ok(None),
+        };
+        let source = self.xml_ref();
+        let lease = source.namespace_resolver()?;
+        let inherited = crate::namespace::resolver_bindings(&lease)?;
+        lease.check()?;
+        super::codec::parse_inlines(
+            source,
+            &inherited,
+            root,
+            &[b"smartTagPr", b"customXmlPr", b"fldData"],
+        )
+        .map(Some)
+    }
+
+    /// [`Self::children`] with hyperlinks resolved, as
+    /// [`Paragraph::inlines_with_relationships`] resolves a paragraph's.
+    ///
+    /// # Errors
+    ///
+    /// Returns the errors of [`Self::children`], and an error when a
+    /// hyperlink cannot be resolved safely.
+    pub fn children_with_relationships(&self, rels: &Relationships) -> Result<Option<Vec<Inline>>> {
+        let Some(children) = self.children()? else {
+            return Ok(None);
+        };
+        children
+            .into_iter()
+            .map(|candidate| match candidate {
+                Inline::Unknown(opaque) if opaque.is_word_hyperlink() => Ok(Inline::Hyperlink(
+                    Box::new(parse_hyperlink(opaque.xml_ref(), rels)?),
+                )),
+                other => Ok(other),
+            })
+            .collect::<Result<Vec<_>>>()
+            .map(Some)
     }
 }
 

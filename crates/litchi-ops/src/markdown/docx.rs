@@ -2,11 +2,12 @@
 //! over the `view::document` elements, reporting
 //! the typed [`Error`].
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
-use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use litchi_markdown::{MarkdownOptions, escape};
 
+use super::inline::{EmbeddedImage, ImageBudget, NoteKey};
 use super::writer::MarkdownWriter;
 use super::{allocation, invariant, unrepresentable};
 use crate::view::document::{DocumentElement, Paragraph};
@@ -21,32 +22,28 @@ pub(super) struct Link {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct EmbeddedImage {
-    pub(super) alt: String,
-    pub(super) title: Option<String>,
-    pub(super) data_uri: String,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum NoteKey {
-    Footnote(u32),
-    Endnote(u32),
-}
-
-impl NoteKey {
-    pub(super) fn label(self) -> String {
-        match self {
-            Self::Footnote(id) => format!("fn-{id}"),
-            Self::Endnote(id) => format!("en-{id}"),
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
 pub(super) enum RunProjection {
     Ordinary,
     Images(Vec<EmbeddedImage>),
     Note(NoteKey),
+    /// A run whose text the writer builds piece by piece: it holds a page
+    /// or column break, a symbol or a positional tab.
+    Pieces(Vec<RunPiece>),
+    /// A run of a tracked deletion, which the document no longer shows.
+    Deleted,
+}
+
+/// One piece of a [`RunProjection::Pieces`] run.
+#[derive(Clone, Debug)]
+pub(super) enum RunPiece {
+    /// Shown text, with the run's formatting.
+    Text(String),
+    /// A page or column break: the paragraph's text continues in a new
+    /// Markdown paragraph.
+    ParagraphBreak,
+    /// Where a complex field ends, while the paragraph's fields are read.
+    /// No projection the writer receives holds it.
+    FieldEnd,
 }
 
 #[derive(Clone, Debug)]
@@ -81,8 +78,17 @@ impl ParagraphProjection {
 
 pub(super) struct Bundle {
     pub(super) paragraphs: Vec<Option<ParagraphProjection>>,
-    notes: BTreeMap<NoteKey, litchi_docx::footnote::Note>,
-    used_notes: Vec<NoteKey>,
+    /// The paragraphs of each referenced note, in reference order, with
+    /// their projections.
+    notes: Vec<(NoteKey, Vec<(litchi_docx::Paragraph, ParagraphProjection)>)>,
+}
+
+/// The package a paragraph's runs resolve their images and links in.
+#[derive(Clone, Copy)]
+struct PackageContext<'p> {
+    relationships: &'p litchi_opc::rel::Relationships,
+    opc: &'p litchi_opc::OpcPackage,
+    images: &'p ImageBudget,
 }
 
 impl Bundle {
@@ -94,9 +100,14 @@ impl Bundle {
         elements: &[DocumentElement],
         document: &litchi_docx::Document,
     ) -> Result<Self> {
-        let main_part = document.opc_package().main_document_part()?;
-        let relationships = main_part.rels();
         let opc = document.opc_package();
+        let main_part = opc.main_document_part()?;
+        let images = ImageBudget::new();
+        let package = PackageContext {
+            relationships: main_part.rels(),
+            opc,
+            images: &images,
+        };
         let mut paragraphs = Vec::new();
         paragraphs
             .try_reserve_exact(elements.len())
@@ -107,7 +118,7 @@ impl Bundle {
             let projection = match element {
                 DocumentElement::Paragraph(paragraph) => match paragraph.as_ref() {
                     Paragraph::Docx(paragraph) => {
-                        let projection = project_paragraph(paragraph, relationships, opc)?;
+                        let projection = project_paragraph(paragraph, &package)?;
                         for run in &projection.runs {
                             if let RunProjection::Note(key) = run
                                 && !used_notes.contains(key)
@@ -124,55 +135,102 @@ impl Bundle {
             paragraphs.push(projection);
         }
 
-        let mut notes = BTreeMap::new();
-        for note in document.footnotes()? {
-            notes.insert(NoteKey::Footnote(note.id()), note);
-        }
-        for note in document.endnotes()? {
-            notes.insert(NoteKey::Endnote(note.id()), note);
-        }
-        for key in &used_notes {
-            if !notes.contains_key(key) {
-                return Err(missing_note(*key));
+        let mut notes = Vec::new();
+        if !used_notes.is_empty() {
+            let mut defined = BTreeMap::new();
+            for note in document.footnotes()? {
+                defined.insert(NoteKey::Footnote(note.id()), note);
+            }
+            for note in document.endnotes()? {
+                defined.insert(NoteKey::Endnote(note.id()), note);
+            }
+            let footnotes = note_part(
+                opc,
+                main_part,
+                litchi_opc::constants::relationship_type::FOOTNOTES,
+            )?;
+            let endnotes = note_part(
+                opc,
+                main_part,
+                litchi_opc::constants::relationship_type::ENDNOTES,
+            )?;
+            for key in used_notes {
+                let note = defined.remove(&key).ok_or_else(|| missing_note(key))?;
+                let part = match key {
+                    NoteKey::Footnote(_) => footnotes,
+                    NoteKey::Endnote(_) => endnotes,
+                }
+                .ok_or_else(|| missing_note(key))?;
+                let package = PackageContext {
+                    relationships: part.rels(),
+                    ..package
+                };
+                let mut projected = Vec::new();
+                for paragraph in note.paragraphs()? {
+                    let projection = project_paragraph(&paragraph, &package)?;
+                    if projection
+                        .runs
+                        .iter()
+                        .any(|run| matches!(run, RunProjection::Note(_)))
+                    {
+                        return Err(unrepresentable(
+                            "Markdown export cannot place a DOCX note reference inside a note",
+                        ));
+                    }
+                    projected.push((paragraph, projection));
+                }
+                if projected.is_empty() {
+                    return Err(unrepresentable(format!(
+                        "DOCX {} has no paragraph content for Markdown",
+                        key.label()
+                    )));
+                }
+                notes.push((key, projected));
             }
         }
 
-        Ok(Self {
-            paragraphs,
-            notes,
-            used_notes,
-        })
+        Ok(Self { paragraphs, notes })
     }
 
     pub(super) fn render_note_definitions(&self, options: &MarkdownOptions) -> Result<String> {
         let mut output = String::new();
-        for key in &self.used_notes {
-            let note = self.notes.get(key).ok_or_else(|| missing_note(*key))?;
-            let paragraphs = note.paragraphs()?;
-            if paragraphs.is_empty() {
-                return Err(unrepresentable(format!(
-                    "DOCX {} has no paragraph content for Markdown",
-                    key.label()
-                )));
-            }
+        for (key, paragraphs) in &self.notes {
             let mut bodies = Vec::new();
             bodies
                 .try_reserve_exact(paragraphs.len())
                 .map_err(|source| allocation("Markdown DOCX note paragraphs", source))?;
-            for paragraph in paragraphs {
-                validate_note_paragraph(&paragraph)?;
+            for (paragraph, projection) in paragraphs {
                 let mut writer = MarkdownWriter::new(*options);
-                writer.write_paragraph(&Paragraph::Docx(paragraph))?;
+                writer.write_paragraph_with_projection(
+                    &Paragraph::Docx(paragraph.clone()),
+                    None,
+                    None,
+                    Some(projection),
+                    #[cfg(feature = "doc")]
+                    None,
+                    #[cfg(feature = "rtf")]
+                    None,
+                )?;
                 bodies.push(writer.finish().trim_end().to_owned());
             }
-            output.push_str("[^");
-            output.push_str(&key.label());
-            output.push_str("]: ");
-            append_indented_definition(&mut output, &bodies.join("\n\n"));
-            output.push('\n');
+            super::inline::append_note_definition(&mut output, *key, &bodies.join("\n\n"));
         }
         Ok(output)
     }
+}
+
+/// The notes part the main document part relates to with `relationship`,
+/// if it has one.
+fn note_part<'p>(
+    opc: &'p litchi_opc::OpcPackage,
+    main_part: &dyn litchi_opc::Part,
+    relationship: &str,
+) -> Result<Option<&'p dyn litchi_opc::Part>> {
+    let Ok(target) = main_part.rels().part_with_reltype(relationship) else {
+        return Ok(None);
+    };
+    let name = target.target_partname()?;
+    Ok(Some(opc.get_part(&name)?))
 }
 
 /// The body references a note the package does not define.
@@ -185,20 +243,56 @@ fn missing_note(key: NoteKey) -> Error {
 
 fn project_paragraph(
     paragraph: &litchi_docx::Paragraph,
-    relationships: &litchi_opc::rel::Relationships,
-    opc: &litchi_opc::OpcPackage,
+    package: &PackageContext<'_>,
 ) -> Result<ParagraphProjection> {
-    let inlines = paragraph.inlines_with_relationships(relationships)?;
-    let mut runs = Vec::new();
-    let mut links = Vec::new();
-    let mut equations = Vec::new();
+    let inlines = paragraph.inlines_with_relationships(package.relationships)?;
+    let mut projection = ParagraphProjection {
+        runs: Vec::new(),
+        links: Vec::new(),
+        equations: Vec::new(),
+    };
+    let mut fields = FieldScan::default();
+    project_inlines(inlines, false, package, &mut fields, &mut projection)?;
+    fields.apply(&mut projection)?;
+
+    let wrapper_run_count = paragraph.runs()?.len();
+    if wrapper_run_count != projection.runs.len() {
+        return Err(invariant(
+            "the DOCX typed inline projection is not aligned with the paragraph runs",
+        ));
+    }
+    Ok(projection)
+}
+
+/// Project paragraph children in order, the children of wrappers among
+/// them. Inside a tracked deletion (`deleted`), runs are projected as
+/// deleted.
+fn project_inlines(
+    inlines: Vec<litchi_docx::Inline>,
+    deleted: bool,
+    package: &PackageContext<'_>,
+    fields: &mut FieldScan,
+    projection: &mut ParagraphProjection,
+) -> Result<()> {
+    use litchi_docx::InlineKind;
 
     for inline in inlines {
         match inline {
             litchi_docx::Inline::Run(run) => {
-                runs.push(project_run(&run, relationships, opc)?);
+                let index = projection.runs.len();
+                projection.runs.push(if deleted {
+                    RunProjection::Deleted
+                } else {
+                    project_run(&run, package, fields, index)?
+                });
             },
             litchi_docx::Inline::Hyperlink(hyperlink) => {
+                if deleted {
+                    projection
+                        .runs
+                        .extend(hyperlink.runs().iter().map(|_| RunProjection::Deleted));
+                    continue;
+                }
                 if hyperlink.has_unmodeled_content_besides_equations() {
                     return Err(unrepresentable(
                         "Markdown export cannot preserve unmodeled DOCX hyperlink children",
@@ -214,25 +308,22 @@ fn project_paragraph(
                         "Markdown export cannot place a DOCX hyperlink with no runs",
                     ));
                 }
-                let start_run = runs.len();
+                let start_run = projection.runs.len();
                 for (before, omml) in hyperlink.equations() {
-                    equations.push(Equation {
+                    projection.equations.push(Equation {
                         before: start_run + before,
                         in_link: true,
                         omml: omml.clone(),
                     });
                 }
                 for run in hyperlink.runs() {
-                    let projected = project_run(run, relationships, opc)?;
-                    if matches!(projected, RunProjection::Note(_)) {
-                        return Err(unrepresentable(
-                            "Markdown export cannot nest a DOCX note reference inside a hyperlink",
-                        ));
-                    }
-                    runs.push(projected);
+                    let index = projection.runs.len();
+                    let projected = project_run(run, package, fields, index)?;
+                    projection.runs.push(projected);
                 }
-                let end_run = runs.len();
-                links.push(Link {
+                let end_run = projection.runs.len();
+                check_link_runs(&projection.runs[start_run..end_run])?;
+                projection.links.push(Link {
                     start_run,
                     end_run,
                     destination: hyperlink_destination(
@@ -248,24 +339,63 @@ fn project_paragraph(
             },
             // Display math is written by the display-equation paragraph
             // writer, which reads the paragraph's math paragraphs itself.
-            litchi_docx::Inline::Unknown(child)
-                if child.kind() == litchi_docx::InlineKind::MathParagraph => {},
+            litchi_docx::Inline::Unknown(child) if child.kind() == InlineKind::MathParagraph => {},
             // Inline math beside the runs, as Word writes it.
-            litchi_docx::Inline::Unknown(child)
-                if child.kind() == litchi_docx::InlineKind::Math =>
-            {
+            litchi_docx::Inline::Unknown(child) if child.kind() == InlineKind::Math => {
+                if deleted {
+                    continue;
+                }
                 let omml = String::from_utf8(child.self_contained_xml()?.into_owned())
                     .map_err(|_| invariant("a DOCX equation is not UTF-8"))?;
-                equations.push(Equation {
-                    before: runs.len(),
+                projection.equations.push(Equation {
+                    before: projection.runs.len(),
                     in_link: false,
                     omml,
                 });
             },
-            litchi_docx::Inline::Unknown(_) => {
-                return Err(unrepresentable(
-                    "Markdown export cannot preserve an unmodeled DOCX paragraph child",
-                ));
+            // Proofing, permission, comment, move and custom-XML range
+            // markers, and unreadable bookmark boundaries, are empty
+            // anchors; Markdown has nothing to place for them.
+            litchi_docx::Inline::Unknown(child) if is_empty_marker(child.kind()) => {},
+            // Wrappers show their children: smart tags, custom XML, the
+            // cached result of a simple field, tracked insertions and moves
+            // and bidirectional embeddings. A tracked deletion or the
+            // source of a move is no longer shown.
+            litchi_docx::Inline::Unknown(child) => {
+                let removed =
+                    deleted || matches!(child.kind(), InlineKind::Deletion | InlineKind::MoveFrom);
+                let Some(children) = child.children_with_relationships(package.relationships)?
+                else {
+                    return Err(refused_child(child.kind()));
+                };
+                let simple_field = (child.kind() == InlineKind::SimpleField && !removed)
+                    .then(|| simple_field_instruction(&child))
+                    .transpose()?;
+                let start_run = projection.runs.len();
+                project_inlines(children, removed, package, fields, projection)?;
+                let end_run = projection.runs.len();
+                if let Some(instruction) = simple_field {
+                    let shows_result = projection.runs[start_run..end_run]
+                        .iter()
+                        .any(|run| !matches!(run, RunProjection::Deleted));
+                    if let Some((destination, title)) = field_link(&instruction)? {
+                        if shows_result {
+                            check_link_runs(&projection.runs[start_run..end_run])?;
+                            projection.links.push(Link {
+                                start_run,
+                                end_run,
+                                destination,
+                                title,
+                            });
+                        }
+                    } else if !shows_result {
+                        if unseparated_field(&instruction)?.is_some_and(|text| !text.is_empty()) {
+                            return Err(unrepresentable(
+                                "Markdown export cannot place the text of a DOCX simple field with no result",
+                            ));
+                        }
+                    }
+                }
             },
             _ => {
                 return Err(unrepresentable(
@@ -274,61 +404,488 @@ fn project_paragraph(
             },
         }
     }
+    Ok(())
+}
 
-    let wrapper_run_count = paragraph.runs()?.len();
-    if wrapper_run_count != runs.len() {
-        return Err(invariant(
-            "the DOCX typed inline projection is not aligned with the paragraph runs",
-        ));
+/// Refuse a link around a note reference or a page or column break, which
+/// Markdown cannot place inside link text.
+fn check_link_runs(runs: &[RunProjection]) -> Result<()> {
+    for run in runs {
+        match run {
+            RunProjection::Note(_) => {
+                return Err(unrepresentable(
+                    "Markdown export cannot nest a DOCX note reference inside a hyperlink",
+                ));
+            },
+            RunProjection::Pieces(pieces)
+                if pieces
+                    .iter()
+                    .any(|piece| matches!(piece, RunPiece::ParagraphBreak)) =>
+            {
+                return Err(unrepresentable(
+                    "Markdown export cannot break a DOCX hyperlink across paragraphs",
+                ));
+            },
+            _ => {},
+        }
     }
-    Ok(ParagraphProjection {
-        runs,
-        links,
-        equations,
+    Ok(())
+}
+
+/// A complex field's mark ([ECMA-376] Part 1 §17.16.18, `w:fldChar`) or a
+/// piece of its instruction (§17.16.23, `w:instrText`).
+#[derive(Clone, Debug)]
+enum FieldMark {
+    Begin,
+    Separate,
+    End,
+    Instruction(String),
+}
+
+/// The complex fields of one paragraph as its runs were projected.
+#[derive(Default)]
+struct FieldScan {
+    /// The marks in source order, each with its run and the number of the
+    /// run's shown items before it.
+    marks: Vec<(usize, usize, FieldMark)>,
+    /// The number of shown items of each run holding a mark.
+    shown: HashMap<usize, usize>,
+    /// The pieces of each run holding an end mark, the end marks among
+    /// them.
+    ends: HashMap<usize, Vec<RunPiece>>,
+}
+
+/// A complex field read so far.
+struct OpenField {
+    instruction: String,
+    /// The run holding its separator.
+    separate: Option<usize>,
+}
+
+impl FieldScan {
+    /// Apply the paragraph's complex fields to `projection`: a `HYPERLINK`
+    /// field becomes a link around its result, and a field with no result
+    /// shows its button text or symbol, or is refused when it draws its
+    /// text. A field's instruction is never shown, nor the runs inside it
+    /// (the results of fields nested in it among them), and its cached
+    /// result shows as the runs that hold it. A field that begins in another paragraph is
+    /// read no further than its result: a `HYPERLINK` field crossing a
+    /// paragraph mark is refused.
+    fn apply(self, projection: &mut ParagraphProjection) -> Result<()> {
+        let Self {
+            marks,
+            shown,
+            mut ends,
+        } = self;
+        if marks.is_empty() {
+            return Ok(());
+        }
+        let in_instruction =
+            |stack: &[OpenField]| stack.iter().any(|field| field.separate.is_none());
+        let shows = |run: usize| shown.get(&run).copied().unwrap_or(0) > 0;
+        let mut stack: Vec<OpenField> = Vec::new();
+        // The number of end marks consumed in each run, to find the next.
+        let mut ends_seen: HashMap<usize, usize> = HashMap::new();
+        let mut links = Vec::new();
+        // Runs whose content is all inside a field instruction, and the
+        // shown items of each run holding marks inside and outside one.
+        let mut hidden = Vec::new();
+        let mut inside: HashMap<usize, usize> = HashMap::new();
+        let mut outside: HashMap<usize, usize> = HashMap::new();
+        let mut placed = HashSet::new();
+        let mut count = |stack: &[OpenField], run: usize, from: usize, to: usize| {
+            if to > from {
+                let side = if in_instruction(stack) {
+                    &mut inside
+                } else {
+                    &mut outside
+                };
+                *side.entry(run).or_insert(0) += to - from;
+            }
+        };
+        let mut current: Option<(usize, usize)> = None;
+        for (run, at, mark) in marks {
+            match current {
+                Some((previous, from)) if previous == run => count(&stack, run, from, at),
+                Some((previous, from)) => {
+                    let total = shown.get(&previous).copied().unwrap_or(0);
+                    count(&stack, previous, from, total);
+                    if in_instruction(&stack) {
+                        hidden.extend(previous + 1..run);
+                    }
+                    count(&stack, run, 0, at);
+                },
+                None => count(&stack, run, 0, at),
+            }
+            current = Some((run, at));
+            match mark {
+                FieldMark::Begin => stack.push(OpenField {
+                    instruction: String::new(),
+                    separate: None,
+                }),
+                FieldMark::Instruction(text) => {
+                    if let Some(field) = stack.last_mut()
+                        && field.separate.is_none()
+                    {
+                        field.instruction.push_str(&text);
+                    }
+                },
+                FieldMark::Separate => {
+                    if let Some(field) = stack.last_mut()
+                        && field.separate.is_none()
+                    {
+                        field.separate = Some(run);
+                    }
+                },
+                FieldMark::End => {
+                    let ordinal = ends_seen.entry(run).or_insert(0);
+                    let this_end = *ordinal;
+                    *ordinal += 1;
+                    let Some(field) = stack.pop() else {
+                        continue;
+                    };
+                    // A field inside another field's instruction is not
+                    // shown.
+                    if in_instruction(&stack) {
+                        continue;
+                    }
+                    let text = if let Some(separate) = field.separate {
+                        let keyword = super::inline::field_keyword(&field.instruction);
+                        let link = field_link(&field.instruction)?;
+                        if link.is_some() && (shows(separate) || shows(run)) {
+                            return Err(unrepresentable(
+                                "Markdown export cannot place a DOCX HYPERLINK field whose result shares a run with its field marks",
+                            ));
+                        }
+                        let start_run = separate + 1;
+                        if start_run >= run && !shows(separate) && !shows(run) {
+                            // A field Word draws whose stored result is empty.
+                            if keyword == "SYMBOL"
+                                || super::inline::draws_from_instruction(&keyword)
+                            {
+                                unseparated_field(&field.instruction)?
+                            } else {
+                                None
+                            }
+                        } else {
+                            if let Some((destination, title)) = link
+                                && start_run < run
+                            {
+                                check_link_runs(&projection.runs[start_run..run])?;
+                                links.push(Link {
+                                    start_run,
+                                    end_run: run,
+                                    destination,
+                                    title,
+                                });
+                            }
+                            None
+                        }
+                    } else {
+                        unseparated_field(&field.instruction)?
+                    };
+                    if let Some(text) = text
+                        && !text.is_empty()
+                    {
+                        place_field_text(projection, &mut ends, run, this_end, &text)?;
+                        placed.insert(run);
+                    }
+                },
+            }
+        }
+        if let Some((run, from)) = current {
+            let total = shown.get(&run).copied().unwrap_or(0);
+            count(&stack, run, from, total);
+            if in_instruction(&stack) {
+                hidden.extend(run + 1..projection.runs.len());
+            }
+        }
+        if stack
+            .iter()
+            .any(|field| super::inline::field_keyword(&field.instruction) == "HYPERLINK")
+        {
+            return Err(unrepresentable(
+                "Markdown export cannot place a DOCX HYPERLINK field that crosses a paragraph mark",
+            ));
+        }
+        for &run in inside.keys() {
+            if outside.contains_key(&run) || placed.contains(&run) {
+                return Err(unrepresentable(
+                    "Markdown export cannot split a DOCX run between a field instruction and shown text",
+                ));
+            }
+            hidden.push(run);
+        }
+        for run in hidden {
+            if let Some(projected) = projection.runs.get_mut(run) {
+                *projected = RunProjection::Deleted;
+            }
+        }
+        if !links.is_empty() {
+            projection.links.extend(links);
+            projection.links.sort_by_key(|link| link.start_run);
+            if projection
+                .links
+                .windows(2)
+                .any(|pair| pair[1].start_run < pair[0].end_run)
+            {
+                return Err(unrepresentable(
+                    "Markdown export cannot nest a DOCX HYPERLINK field and a hyperlink",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Put `text` where the `ordinal`-th end mark of run `run` stands.
+fn place_field_text(
+    projection: &mut ParagraphProjection,
+    ends: &mut HashMap<usize, Vec<RunPiece>>,
+    run: usize,
+    ordinal: usize,
+    text: &str,
+) -> Result<()> {
+    let refuse = || {
+        unrepresentable("Markdown export cannot place the text of a DOCX field without a result")
+    };
+    if !matches!(
+        projection.runs.get(run),
+        Some(RunProjection::Ordinary | RunProjection::Pieces(_))
+    ) {
+        return Err(refuse());
+    }
+    let pieces = ends.get_mut(&run).ok_or_else(refuse)?;
+    let at = pieces
+        .iter()
+        .enumerate()
+        .filter(|(_, piece)| matches!(piece, RunPiece::FieldEnd))
+        .nth(ordinal)
+        .map(|(at, _)| at)
+        .ok_or_else(refuse)?;
+    pieces.insert(at, RunPiece::Text(text.to_owned()));
+    let mut shown = pieces.clone();
+    shown.retain(|piece| match piece {
+        RunPiece::FieldEnd => false,
+        RunPiece::Text(text) => !text.is_empty(),
+        RunPiece::ParagraphBreak => true,
+    });
+    projection.runs[run] = RunProjection::Pieces(shown);
+    Ok(())
+}
+/// The instruction of the simple field `child` (`w:fldSimple`, [ECMA-376]
+/// Part 1 §17.16.19): its `w:instr` attribute.
+fn simple_field_instruction(child: &litchi_docx::OpaqueInline) -> Result<String> {
+    use quick_xml::events::Event;
+
+    let xml = child.self_contained_xml()?;
+    let mut reader = quick_xml::Reader::from_reader(xml.as_ref());
+    let malformed = || invariant("a DOCX simple field is not well-formed XML");
+    loop {
+        match reader.read_event().map_err(|_| malformed())? {
+            Event::Start(start) | Event::Empty(start) => {
+                for attribute in start.attributes().flatten() {
+                    if attribute.key.local_name().as_ref() == b"instr" {
+                        return attribute
+                            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
+                            .map(Cow::into_owned)
+                            .map_err(|_| malformed());
+                    }
+                }
+                return Ok(String::new());
+            },
+            Event::Eof => return Err(malformed()),
+            _ => {},
+        }
+    }
+}
+
+/// The complex-field mark or instruction text the run child `xml` holds:
+/// a `w:fldChar` of type `begin`, `separate` or `end`, or a `w:instrText`.
+fn field_mark(xml: &[u8]) -> Option<FieldMark> {
+    use quick_xml::events::Event;
+
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    // The instruction text read so far, inside a `w:instrText`.
+    let mut text: Option<String> = None;
+    loop {
+        let event = reader.read_event().ok()?;
+        match (event, text.as_mut()) {
+            (Event::Start(start) | Event::Empty(start), None)
+                if start.local_name().as_ref() == b"fldChar" =>
+            {
+                let kind = start
+                    .attributes()
+                    .flatten()
+                    .find(|attribute| attribute.key.local_name().as_ref() == b"fldCharType")?;
+                return match kind.value.as_ref() {
+                    b"begin" => Some(FieldMark::Begin),
+                    b"separate" => Some(FieldMark::Separate),
+                    b"end" => Some(FieldMark::End),
+                    _ => None,
+                };
+            },
+            (Event::Empty(start), None) if start.local_name().as_ref() == b"instrText" => {
+                return Some(FieldMark::Instruction(String::new()));
+            },
+            (Event::Start(start), None) if start.local_name().as_ref() == b"instrText" => {
+                text = Some(String::new());
+            },
+            (Event::Start(_) | Event::Empty(_), None) => return None,
+            (Event::Text(content), Some(text)) => {
+                text.push_str(
+                    &content
+                        .xml_content(quick_xml::XmlVersion::Implicit1_0)
+                        .ok()?,
+                );
+            },
+            (Event::CData(content), Some(text)) => {
+                text.push_str(&content.decode().ok()?);
+            },
+            (Event::GeneralRef(reference), Some(text)) => {
+                if let Ok(Some(character)) = reference.resolve_char_ref() {
+                    text.push(character);
+                } else {
+                    let name = reference.decode().ok()?;
+                    text.push_str(quick_xml::escape::resolve_predefined_entity(&name)?);
+                }
+            },
+            (Event::End(_) | Event::Eof, _) => return text.map(FieldMark::Instruction),
+            _ => {},
+        }
+    }
+}
+
+/// Whether a paragraph child of `kind` is an empty range marker.
+fn is_empty_marker(kind: litchi_docx::InlineKind) -> bool {
+    use litchi_docx::InlineKind;
+
+    matches!(
+        kind,
+        InlineKind::ProofError
+            | InlineKind::PermissionStart
+            | InlineKind::PermissionEnd
+            | InlineKind::BookmarkStart
+            | InlineKind::BookmarkEnd
+            | InlineKind::CommentRangeStart
+            | InlineKind::CommentRangeEnd
+            | InlineKind::MoveFromRangeStart
+            | InlineKind::MoveFromRangeEnd
+            | InlineKind::MoveToRangeStart
+            | InlineKind::MoveToRangeEnd
+            | InlineKind::CustomXmlInsertionRangeStart
+            | InlineKind::CustomXmlInsertionRangeEnd
+            | InlineKind::CustomXmlDeletionRangeStart
+            | InlineKind::CustomXmlDeletionRangeEnd
+            | InlineKind::CustomXmlMoveFromRangeStart
+            | InlineKind::CustomXmlMoveFromRangeEnd
+            | InlineKind::CustomXmlMoveToRangeStart
+            | InlineKind::CustomXmlMoveToRangeEnd
+    )
+}
+
+/// The refusal of a paragraph child of `kind` that Markdown cannot hold.
+fn refused_child(kind: litchi_docx::InlineKind) -> Error {
+    use litchi_docx::InlineKind;
+
+    unrepresentable(match kind {
+        InlineKind::SubDocument => "Markdown export cannot preserve a DOCX subdocument anchor",
+        InlineKind::ContentControl => {
+            "Markdown export cannot preserve an inline DOCX content control"
+        },
+        InlineKind::AlternateContent => {
+            "Markdown export cannot preserve unprocessed DOCX alternate content"
+        },
+        _ => "Markdown export cannot preserve an unmodeled DOCX paragraph child",
     })
 }
 
 fn project_run(
     run: &litchi_docx::Run,
-    relationships: &litchi_opc::rel::Relationships,
-    opc: &litchi_opc::OpcPackage,
+    package: &PackageContext<'_>,
+    fields: &mut FieldScan,
+    run_index: usize,
 ) -> Result<RunProjection> {
+    let PackageContext {
+        relationships,
+        opc,
+        images: budget,
+    } = *package;
     let contents = run.contents()?;
+    let mut marks = Vec::new();
+    // How many shown items the run holds so far, to place its field marks
+    // among them.
+    let mut shown_items = 0usize;
     let mut images = Vec::new();
     let mut note = None;
     let mut has_visible_text = false;
     let mut unknown_count = 0usize;
+    // The run's text piece by piece, kept only when the run needs it.
+    let mut pieces = vec![RunPiece::Text(String::new())];
+    let mut needs_pieces = false;
+    let push_text = |pieces: &mut Vec<RunPiece>, text: &str| match pieces.last_mut() {
+        Some(RunPiece::Text(current)) => current.push_str(text),
+        _ => pieces.push(RunPiece::Text(text.to_owned())),
+    };
 
     for content in contents {
+        let shows = match &content {
+            litchi_docx::RunContent::Text(text) => !text.is_empty(),
+            litchi_docx::RunContent::FootnoteMark | litchi_docx::RunContent::EndnoteMark => false,
+            litchi_docx::RunContent::Unknown(child) => !matches!(
+                run_child(child.xml_bytes()),
+                RunChild::Silent | RunChild::Field(_)
+            ),
+            _ => true,
+        };
+        if shows {
+            shown_items += 1;
+        }
         match content {
-            litchi_docx::RunContent::Text(text) => has_visible_text |= !text.is_empty(),
-            litchi_docx::RunContent::Tab
-            | litchi_docx::RunContent::CarriageReturn
-            | litchi_docx::RunContent::NoBreakHyphen
-            | litchi_docx::RunContent::SoftHyphen => has_visible_text = true,
+            litchi_docx::RunContent::Text(text) => {
+                has_visible_text |= !text.is_empty();
+                push_text(&mut pieces, &text);
+            },
+            litchi_docx::RunContent::Tab => {
+                has_visible_text = true;
+                push_text(&mut pieces, "\t");
+            },
+            litchi_docx::RunContent::CarriageReturn => {
+                has_visible_text = true;
+                push_text(&mut pieces, "\n");
+            },
+            litchi_docx::RunContent::NoBreakHyphen => {
+                has_visible_text = true;
+                push_text(&mut pieces, "\u{2011}");
+            },
+            litchi_docx::RunContent::SoftHyphen => {
+                has_visible_text = true;
+                push_text(&mut pieces, "\u{ad}");
+            },
             litchi_docx::RunContent::Break(run_break) => {
-                if !matches!(
+                has_visible_text = true;
+                if matches!(
                     run_break.break_type,
                     litchi_docx::RunBreakType::TextWrapping
                 ) {
-                    return Err(unrepresentable(
-                        "Markdown export cannot preserve a DOCX page or column break inside a run",
-                    ));
+                    push_text(&mut pieces, "\n");
+                } else {
+                    // A page or column break ends the Markdown paragraph;
+                    // the text after it starts a new one.
+                    needs_pieces = true;
+                    pieces.push(RunPiece::ParagraphBreak);
                 }
-                has_visible_text = true;
             },
             litchi_docx::RunContent::Image(image) => {
                 let bytes = image.data(opc, relationships)?;
                 let format = image.format(opc, relationships)?;
-                let mut data_uri = String::from("data:");
-                data_uri.push_str(format.mime_type());
-                data_uri.push_str(";base64,");
-                BASE64.encode_string(&bytes, &mut data_uri);
-                images.push(EmbeddedImage {
-                    alt: image.description().to_owned(),
-                    title: (!image.name().is_empty()).then(|| image.name().to_owned()),
-                    data_uri,
-                });
+                images.push(budget.image(
+                    image.description().to_owned(),
+                    (!image.name().is_empty()).then(|| image.name().to_owned()),
+                    format.mime_type(),
+                    &bytes,
+                    |_, bytes| Some(Cow::Borrowed(bytes)),
+                ));
             },
             litchi_docx::RunContent::EmbeddedObject(object) => {
                 let preview = object.preview_image();
@@ -342,42 +899,68 @@ fn project_run(
                         })
                         .ok()
                         .map(|(bytes, format)| {
-                            let mut data_uri = String::from("data:");
-                            data_uri.push_str(format.mime_type());
-                            data_uri.push_str(";base64,");
-                            BASE64.encode_string(&bytes, &mut data_uri);
-                            EmbeddedImage {
-                                alt: preview.description().to_owned(),
-                                title: (!preview.name().is_empty())
-                                    .then(|| preview.name().to_owned()),
-                                data_uri,
-                            }
+                            budget.image(
+                                preview.description().to_owned(),
+                                (!preview.name().is_empty()).then(|| preview.name().to_owned()),
+                                format.mime_type(),
+                                &bytes,
+                                |_, bytes| Some(Cow::Borrowed(bytes)),
+                            )
                         })
                 });
                 // An object whose preview cannot be resolved degrades to an
                 // alt-text placeholder rather than failing the export.
                 images.push(resolved.unwrap_or_else(|| {
-                    EmbeddedImage {
-                        alt: preview
+                    EmbeddedImage::placeholder(
+                        preview
                             .map(|preview| preview.description().to_owned())
                             .filter(|alt| !alt.is_empty())
                             .or_else(|| object.prog_id().map(str::to_owned))
                             .unwrap_or_default(),
-                        title: None,
-                        data_uri: String::new(),
-                    }
+                    )
                 }));
             },
+            // A note's own mark: the definition's label stands for it.
+            litchi_docx::RunContent::FootnoteMark | litchi_docx::RunContent::EndnoteMark => {},
             litchi_docx::RunContent::FootnoteReference(id) => {
                 set_note(&mut note, NoteKey::Footnote(id))?;
             },
             litchi_docx::RunContent::EndnoteReference(id) => {
                 set_note(&mut note, NoteKey::Endnote(id))?;
             },
-            litchi_docx::RunContent::Unknown(_) => {
-                unknown_count = unknown_count
-                    .checked_add(1)
-                    .ok_or_else(|| invariant("the DOCX run-content counter overflowed"))?;
+            litchi_docx::RunContent::Unknown(child) if child.legacy_picture()?.is_some() => {
+                let picture = child
+                    .legacy_picture()?
+                    .ok_or_else(|| invariant("a DOCX VML picture was not read twice alike"))?;
+                if picture.has_text() {
+                    return Err(unrepresentable(
+                        "Markdown export cannot place the text of a DOCX VML text box or WordArt",
+                    ));
+                }
+                // A shape with no picture and no text (a line, a filled
+                // rectangle) shows no content Markdown can hold.
+                for image in picture.images() {
+                    images.push(resolved_image(image, package));
+                }
+            },
+            litchi_docx::RunContent::Unknown(child) => match run_child(child.xml_bytes()) {
+                RunChild::Silent => {},
+                RunChild::Field(mark) => {
+                    if matches!(mark, FieldMark::End) {
+                        pieces.push(RunPiece::FieldEnd);
+                    }
+                    marks.push((shown_items, mark));
+                },
+                RunChild::Shown(text) => {
+                    has_visible_text = true;
+                    needs_pieces = true;
+                    push_text(&mut pieces, &text);
+                },
+                RunChild::Unmodeled => {
+                    unknown_count = unknown_count
+                        .checked_add(1)
+                        .ok_or_else(|| invariant("the DOCX run-content counter overflowed"))?;
+                },
             },
             _ => {
                 return Err(unrepresentable(
@@ -394,6 +977,11 @@ fn project_run(
                 "Markdown export cannot preserve an unmodeled DOCX run child",
             ));
         }
+        if needs_pieces {
+            return Err(unrepresentable(
+                "Markdown export cannot place a DOCX equation beside breaks or symbols in one run",
+            ));
+        }
     }
     if (!images.is_empty() || note.is_some()) && has_visible_text {
         return Err(unrepresentable(
@@ -405,13 +993,116 @@ fn project_run(
             "Markdown export cannot combine a DOCX note reference and image in one run",
         ));
     }
+    if !marks.is_empty() {
+        fields.shown.insert(run_index, shown_items);
+        if pieces
+            .iter()
+            .any(|piece| matches!(piece, RunPiece::FieldEnd))
+        {
+            fields.ends.insert(run_index, pieces.clone());
+        }
+        fields
+            .marks
+            .extend(marks.into_iter().map(|(at, mark)| (run_index, at, mark)));
+    }
+    pieces.retain(|piece| !matches!(piece, RunPiece::FieldEnd));
     if !images.is_empty() {
         Ok(RunProjection::Images(images))
     } else if let Some(note) = note {
         Ok(RunProjection::Note(note))
+    } else if needs_pieces {
+        pieces.retain(|piece| !matches!(piece, RunPiece::Text(text) if text.is_empty()));
+        Ok(RunProjection::Pieces(pieces))
     } else {
         Ok(RunProjection::Ordinary)
     }
+}
+
+/// The image `image` shows, or its alternative-text placeholder when its
+/// bytes cannot be read (a linked or missing part) or the export's image
+/// budget is spent.
+fn resolved_image(
+    image: &litchi_docx::image::InlineImage,
+    package: &PackageContext<'_>,
+) -> EmbeddedImage {
+    let alt = image.description().to_owned();
+    let read = image
+        .data(package.opc, package.relationships)
+        .and_then(|bytes| {
+            image
+                .format(package.opc, package.relationships)
+                .map(|format| (bytes, format))
+        });
+    match read {
+        Ok((bytes, format)) => package.images.image(
+            alt,
+            (!image.name().is_empty()).then(|| image.name().to_owned()),
+            format.mime_type(),
+            &bytes,
+            |_, bytes| Some(Cow::Borrowed(bytes)),
+        ),
+        Err(_) => EmbeddedImage::placeholder(alt),
+    }
+}
+
+/// What a run child the typed model does not cover shows.
+enum RunChild {
+    /// Nothing: deleted text and instructions, the last rendered page
+    /// break, comment anchors and the page number block.
+    Silent,
+    /// Text: a symbol's character or a positional tab.
+    Shown(String),
+    /// A complex field's mark or instruction text.
+    Field(FieldMark),
+    /// Something Markdown cannot place.
+    Unmodeled,
+}
+
+/// Classify the run child `xml` by its WordprocessingML local name.
+fn run_child(xml: &[u8]) -> RunChild {
+    let Some(name) = element_name(xml) else {
+        return RunChild::Unmodeled;
+    };
+    let local = name.rsplit(|byte| *byte == b':').next().unwrap_or(name);
+    match local {
+        b"fldChar" | b"instrText" => field_mark(xml).map_or(RunChild::Silent, RunChild::Field),
+        b"delInstrText"
+        | b"delText"
+        | b"lastRenderedPageBreak"
+        | b"commentReference"
+        | b"annotationRef"
+        | b"pgNum" => RunChild::Silent,
+        b"ptab" => RunChild::Shown("\t".to_owned()),
+        b"sym" => symbol(xml).map_or(RunChild::Unmodeled, |character| {
+            RunChild::Shown(character.to_string())
+        }),
+        _ => RunChild::Unmodeled,
+    }
+}
+
+/// The qualified name of the element `xml` starts with.
+fn element_name(xml: &[u8]) -> Option<&[u8]> {
+    let start = xml.iter().position(|byte| *byte == b'<')? + 1;
+    let rest = xml.get(start..)?;
+    let end = rest
+        .iter()
+        .position(|byte| byte.is_ascii_whitespace() || matches!(byte, b'/' | b'>'))
+        .unwrap_or(rest.len());
+    (end > 0).then(|| &rest[..end])
+}
+
+/// The character of a `w:sym` element ([ECMA-376] 17.3.3.30): its `w:char`
+/// code in its symbol font. A code in `F000`-`F0FF` is the private-use
+/// form Word stores for a symbol-font character.
+fn symbol(xml: &[u8]) -> Option<char> {
+    let text = std::str::from_utf8(xml).ok()?;
+    let at = text.find(":char=").or_else(|| text.find(" char="))?;
+    let rest = &text[at..];
+    let quote_at = rest.find(['"', '\''])?;
+    let quote = rest[quote_at..].chars().next()?;
+    let value = &rest[quote_at + 1..];
+    let value = &value[..value.find(quote)?];
+    char::from_u32(u32::from_str_radix(value, 16).ok()?)
 }
 
 fn set_note(slot: &mut Option<NoteKey>, key: NoteKey) -> Result<()> {
@@ -484,52 +1175,63 @@ pub(super) fn requires_package_context(paragraph: &litchi_docx::Paragraph) -> Re
     Ok(false)
 }
 
-fn validate_note_paragraph(paragraph: &litchi_docx::Paragraph) -> Result<()> {
-    for inline in paragraph.inlines()? {
-        let litchi_docx::Inline::Run(run) = inline else {
-            return Err(unrepresentable(
-                "Markdown export cannot preserve a non-run DOCX note child",
-            ));
-        };
-        for content in run.contents()? {
-            match content {
-                litchi_docx::RunContent::Text(_)
-                | litchi_docx::RunContent::Tab
-                | litchi_docx::RunContent::CarriageReturn
-                | litchi_docx::RunContent::NoBreakHyphen
-                | litchi_docx::RunContent::SoftHyphen
-                | litchi_docx::RunContent::FootnoteMark
-                | litchi_docx::RunContent::EndnoteMark => {},
-                litchi_docx::RunContent::Break(run_break)
-                    if matches!(
-                        run_break.break_type,
-                        litchi_docx::RunBreakType::TextWrapping
-                    ) => {},
-                litchi_docx::RunContent::Unknown(_) => {
-                    return Err(unrepresentable(
-                        "Markdown export cannot preserve an unmodeled DOCX note run child",
-                    ));
-                },
-                _ => {
-                    return Err(unrepresentable(
-                        "Markdown export cannot preserve rich DOCX note content",
-                    ));
-                },
-            }
-        }
+/// The text a `MACROBUTTON` or `GOTOBUTTON` field without a result shows:
+/// its instruction after the field type and the macro name or target.
+/// `None` for other fields.
+fn button_text(instruction: &str) -> Option<String> {
+    if !matches!(
+        super::inline::field_keyword(instruction).as_str(),
+        "MACROBUTTON" | "GOTOBUTTON"
+    ) {
+        return None;
     }
-    Ok(())
+    let mut rest = instruction.trim_start();
+    for _ in 0..2 {
+        let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+        rest = rest[end..].trim_start();
+    }
+    Some(rest.trim_end().to_owned())
 }
 
-fn append_indented_definition(output: &mut String, body: &str) {
-    let mut first = true;
-    for line in body.split('\n') {
-        if first {
-            first = false;
-        } else {
-            output.push('\n');
-            output.push_str("    ");
-        }
-        output.push_str(line);
+/// What a field without a result shows: the button text of a
+/// `MACROBUTTON` or `GOTOBUTTON` field and the character of a `SYMBOL`
+/// field, or `None`. A field that draws its text from its instruction, or
+/// a `SYMBOL` field whose character cannot be read, is refused.
+fn unseparated_field(instruction: &str) -> Result<Option<String>> {
+    let keyword = super::inline::field_keyword(instruction);
+    if super::inline::draws_from_instruction(&keyword) {
+        return Err(unrepresentable(format!(
+            "Markdown export cannot show a DOCX {keyword} field, which draws its text from its instruction"
+        )));
     }
+    if keyword == "SYMBOL" {
+        return super::inline::symbol_field_text(instruction)
+            .map(Some)
+            .ok_or_else(|| {
+                unrepresentable("Markdown export cannot read the character of a DOCX SYMBOL field")
+            });
+    }
+    Ok(button_text(instruction))
+}
+
+/// The Markdown destination and title of a `HYPERLINK` field, or `None`
+/// for another field: its target, then `#` and its bookmark, with its
+/// screen tip as the title.
+fn field_link(instruction: &str) -> Result<Option<(String, Option<String>)>> {
+    if super::inline::field_keyword(instruction) != "HYPERLINK" {
+        return Ok(None);
+    }
+    let field = litchi_docx::Field::new(instruction.to_owned(), None, false);
+    let link = field.hyperlink_field().ok().flatten().ok_or_else(|| {
+        unrepresentable("Markdown export cannot read the target of a DOCX HYPERLINK field")
+    })?;
+    let mut destination = link.external_target().unwrap_or_default().to_owned();
+    if let Some(bookmark) = link.bookmark() {
+        destination.push('#');
+        destination.push_str(bookmark);
+    }
+    Ok(Some((
+        escape::link_destination(&destination).into_owned(),
+        link.screen_tip().map(str::to_owned),
+    )))
 }

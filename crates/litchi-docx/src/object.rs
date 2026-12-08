@@ -292,6 +292,116 @@ pub(crate) fn parse_embedded_object(xml_bytes: &[u8]) -> Result<Option<EmbeddedO
     }))
 }
 
+/// A legacy VML picture (`<w:pict>`) run child.
+///
+/// Word writes pictures, text boxes and drawn shapes of older documents as
+/// VML inside `w:pict`. This view reports the pictures (`v:imagedata`) the
+/// child shows and whether it holds text: a text box (`w:txbxContent`) or
+/// WordArt (`v:textpath`). A shape with neither shows only its outline and
+/// fill.
+#[derive(Debug, Clone)]
+pub struct LegacyPicture {
+    images: Vec<InlineImage>,
+    text: bool,
+}
+
+impl LegacyPicture {
+    /// The pictures the child shows, in source order. Each resolves through
+    /// the document relationships like a `w:drawing` image.
+    #[must_use]
+    pub fn images(&self) -> &[InlineImage] {
+        &self.images
+    }
+
+    /// Whether the child holds text: a text box or WordArt.
+    #[must_use]
+    pub const fn has_text(&self) -> bool {
+        self.text
+    }
+}
+
+/// Read a `<w:pict>` run child; `None` when `xml_bytes` is another element.
+///
+/// # Errors
+///
+/// Returns an error for malformed XML.
+pub(crate) fn parse_legacy_picture(xml_bytes: &[u8]) -> Result<Option<LegacyPicture>> {
+    let mut reader = Reader::from_reader(xml_bytes);
+    reader.config_mut().trim_text(true);
+
+    let mut root = true;
+    let mut images = Vec::new();
+    let mut text = false;
+    // The alternative text and style of the innermost shape seen so far.
+    let mut shape_alt = String::new();
+    let mut shape_style = String::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(e) | Event::Empty(e)) => {
+                let name = e.local_name();
+                if root {
+                    if name.as_ref() != b"pict" {
+                        return Ok(None);
+                    }
+                    root = false;
+                    continue;
+                }
+                match name.as_ref() {
+                    b"txbxContent" | b"textpath" => text = true,
+                    b"imagedata" => {
+                        let mut r_id = None;
+                        let mut title = String::new();
+                        for attr in first_wins(&e).flatten() {
+                            let key = attr.key.as_ref();
+                            let Ok(value) = std::str::from_utf8(&attr.value) else {
+                                continue;
+                            };
+                            if (key.ends_with(b":id") || key.ends_with(b":embed")) && r_id.is_none()
+                            {
+                                r_id = Some(value.to_owned());
+                            } else if key.ends_with(b":title") && title.is_empty() {
+                                value.clone_into(&mut title);
+                            }
+                        }
+                        if let Some(r_id) = r_id {
+                            let (width_emu, height_emu) = shape_extent_emu(&shape_style);
+                            images.push(InlineImage::new(
+                                r_id,
+                                width_emu,
+                                height_emu,
+                                shape_alt.clone(),
+                                title,
+                            ));
+                        }
+                    },
+                    b"shape" | b"rect" | b"roundrect" | b"oval" | b"image" => {
+                        shape_alt.clear();
+                        shape_style.clear();
+                        for attr in first_wins(&e).flatten() {
+                            let Ok(value) = std::str::from_utf8(&attr.value) else {
+                                continue;
+                            };
+                            match attr.key.as_ref() {
+                                b"alt" => value.clone_into(&mut shape_alt),
+                                b"style" => value.clone_into(&mut shape_style),
+                                _ => {},
+                            }
+                        }
+                    },
+                    _ => {},
+                }
+            },
+            Ok(Event::Eof) => break,
+            Err(e) => return Err(Error::Xml(e.to_string())),
+            _ => {},
+        }
+    }
+    if root {
+        return Ok(None);
+    }
+    Ok(Some(LegacyPicture { images, text }))
+}
+
 /// Read the `width`/`height` declarations of a VML `style` attribute as EMU.
 ///
 /// Missing or unreadable declarations yield a zero extent; the preview
@@ -396,6 +506,36 @@ mod tests {
     fn object_without_modeled_content_stays_opaque() {
         let xml = br#"<w:object><v:shape id="s"/></w:object>"#;
         assert!(parse_embedded_object(xml).unwrap().is_none());
+    }
+
+    #[test]
+    fn reads_legacy_pictures() {
+        let picture = parse_legacy_picture(
+            br#"<w:pict><v:shape alt="logo" style="width:72pt;height:36pt"><v:imagedata r:id="rId4" o:title="Logo"/></v:shape></w:pict>"#,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(!picture.has_text());
+        assert_eq!(picture.images().len(), 1);
+        assert_eq!(picture.images()[0].r_embed(), "rId4");
+        assert_eq!(picture.images()[0].description(), "logo");
+        assert_eq!(picture.images()[0].name(), "Logo");
+
+        let text_box = parse_legacy_picture(
+            br#"<w:pict><v:shape><v:textbox><w:txbxContent><w:p/></w:txbxContent></v:textbox></v:shape></w:pict>"#,
+        )
+        .unwrap()
+        .unwrap();
+        assert!(text_box.has_text());
+        assert!(text_box.images().is_empty());
+
+        let line = parse_legacy_picture(br#"<w:pict><v:line from="0,0" to="10,0"/></w:pict>"#)
+            .unwrap()
+            .unwrap();
+        assert!(!line.has_text());
+        assert!(line.images().is_empty());
+
+        assert!(parse_legacy_picture(br#"<w:object/>"#).unwrap().is_none());
     }
 
     #[test]

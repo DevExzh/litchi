@@ -10,8 +10,20 @@ use litchi_core::Metadata;
 use litchi_markdown::{MarkdownOptions, TableStyle, escape};
 use memchr::memchr;
 
+#[cfg(feature = "doc")]
+use super::doc::DocContext;
 #[cfg(feature = "docx")]
-use super::docx::{ParagraphProjection, RunProjection};
+use super::docx::{ParagraphProjection, RunPiece, RunProjection};
+#[cfg(feature = "doc")]
+use super::inline::EmbeddedImage;
+#[cfg(any(feature = "doc", feature = "rtf"))]
+use super::inline::NoteKey;
+#[cfg(any(feature = "doc", feature = "rtf"))]
+use super::inline::Piece;
+#[cfg(any(feature = "doc", feature = "rtf"))]
+use super::inline::escape_html_attribute;
+#[cfg(feature = "rtf")]
+use super::rtf::RtfContext;
 use super::{invariant, unrepresentable};
 use crate::Result;
 use crate::view::document::{Paragraph, Run, Table};
@@ -167,6 +179,9 @@ pub(super) struct MarkdownWriter {
     current_bold: bool,
     current_italic: bool,
     current_strikethrough: bool,
+    /// The notes referenced so far, in first-reference order.
+    #[cfg(any(feature = "doc", feature = "rtf"))]
+    notes: Vec<NoteKey>,
 }
 
 /// Pre-extracted cell information for efficient table processing.
@@ -297,17 +312,33 @@ fn analyze_table_spans(table: &Table) -> Result<Vec<Vec<CellSpan>>> {
     Ok(spans)
 }
 
-/// One piece of a table cell's content: text, or an equation's LaTeX.
+/// One piece of a table cell's content: text, an equation's LaTeX, a link
+/// boundary, a note reference or an image.
 enum CellPart {
     Text(String),
-    #[cfg(feature = "docx")]
+    #[cfg(any(feature = "doc", feature = "docx"))]
     Math(String),
+    #[cfg(any(feature = "doc", feature = "rtf"))]
+    LinkStart {
+        destination: String,
+        title: Option<String>,
+    },
+    #[cfg(any(feature = "doc", feature = "rtf"))]
+    LinkEnd,
+    #[cfg(feature = "doc")]
+    Note(NoteKey),
+    #[cfg(feature = "doc")]
+    Image(EmbeddedImage),
 }
 
 /// Extract all cell data from a table in a single optimized pass.
 ///
 /// **Performance**: Extracts cell text once before rendering, avoiding repeated XML parsing.
-fn extract_table_cell_data(table: &Table) -> Result<Vec<Vec<Vec<CellPart>>>> {
+fn extract_table_cell_data(
+    table: &Table,
+    #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
+    #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
+) -> Result<Vec<Vec<Vec<CellPart>>>> {
     let rows = table.rows()?;
     if rows.is_empty() {
         return Ok(Vec::new());
@@ -316,7 +347,18 @@ fn extract_table_cell_data(table: &Table) -> Result<Vec<Vec<Vec<CellPart>>>> {
     rows.iter()
         .map(|row| {
             let cells = row.cells()?;
-            cells.iter().map(cell_parts).collect()
+            cells
+                .iter()
+                .map(|cell| {
+                    cell_parts(
+                        cell,
+                        #[cfg(feature = "doc")]
+                        doc,
+                        #[cfg(feature = "rtf")]
+                        rtf,
+                    )
+                })
+                .collect()
         })
         .collect()
 }
@@ -327,7 +369,35 @@ fn extract_table_cell_data(table: &Table) -> Result<Vec<Vec<Vec<CellPart>>>> {
     irrefutable_let_patterns,
     reason = "DOCX is the only cell variant in a docx-only feature build"
 )]
-fn cell_parts(cell: &crate::view::document::Cell) -> Result<Vec<CellPart>> {
+fn cell_parts(
+    cell: &crate::view::document::Cell,
+    #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
+    #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
+) -> Result<Vec<CellPart>> {
+    #[cfg(feature = "rtf")]
+    if let Some(context) = rtf
+        && let crate::view::document::Cell::Rtf(cell) = cell
+    {
+        let mut parts = Vec::new();
+        for segment in context.cell_parts(cell) {
+            match segment {
+                super::rtf::CellSegment::Text(text) => parts.push(CellPart::Text(text)),
+                super::rtf::CellSegment::Link {
+                    text,
+                    destination,
+                    title,
+                } => {
+                    parts.push(CellPart::LinkStart { destination, title });
+                    parts.push(CellPart::Text(text));
+                    parts.push(CellPart::LinkEnd);
+                },
+            }
+        }
+        if parts.is_empty() {
+            parts.push(CellPart::Text(String::new()));
+        }
+        return Ok(parts);
+    }
     #[cfg(feature = "docx")]
     if let crate::view::document::Cell::Docx(cell) = cell {
         let paragraphs = cell.paragraphs()?;
@@ -370,6 +440,7 @@ fn cell_parts(cell: &crate::view::document::Cell) -> Result<Vec<CellPart>> {
         }
 
         let mut text = String::new();
+        let mut parts = Vec::new();
         for (index, paragraph) in doc_cell.paragraphs_including_nested().iter().enumerate() {
             if index > 0 {
                 text.push('\n');
@@ -386,14 +457,88 @@ fn cell_parts(cell: &crate::view::document::Cell) -> Result<Vec<CellPart>> {
                     text.push(' ');
                 }
             }
-            for run in paragraph.runs()? {
-                text.push_str(&run.displayed_text());
+            match doc {
+                Some(doc) => {
+                    let (runs, pieces) = doc.project(paragraph)?;
+                    doc_cell_parts(&runs, pieces, &mut text, &mut parts)?;
+                },
+                None => {
+                    for run in paragraph.runs()? {
+                        text.push_str(&run.displayed_text());
+                    }
+                },
             }
         }
         text.retain(|character| character != '\u{c}');
-        return Ok(vec![CellPart::Text(text)]);
+        if !text.is_empty() || parts.is_empty() {
+            parts.push(CellPart::Text(text));
+        }
+        return Ok(parts);
     }
     Ok(vec![CellPart::Text(cell.text()?)])
+}
+
+/// Append a DOC cell paragraph's projected pieces: text to `text`, which
+/// the other parts end, and the other parts to `parts`.
+#[cfg(feature = "doc")]
+fn doc_cell_parts(
+    runs: &[litchi_doc::Run],
+    pieces: Vec<(usize, Piece)>,
+    text: &mut String,
+    parts: &mut Vec<CellPart>,
+) -> Result<()> {
+    let flush = |text: &mut String, parts: &mut Vec<CellPart>| {
+        text.retain(|character| character != '\u{c}');
+        if !text.is_empty() {
+            parts.push(CellPart::Text(std::mem::take(text)));
+        }
+    };
+    // Each link's end, which the projection writes before the next link
+    // starts, carries the destination an HTML cell needs at its start.
+    let mut ends = pieces
+        .iter()
+        .filter_map(|(_, piece)| match piece {
+            Piece::LinkEnd { destination, title } => Some((destination.clone(), title.clone())),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .into_iter();
+    for (index, piece) in pieces {
+        match piece {
+            Piece::Text(piece) | Piece::Plain(piece) => text.push_str(&piece),
+            Piece::Run => {
+                let run = runs.get(index).ok_or_else(|| {
+                    invariant("the DOC Markdown projection is not aligned with the runs")
+                })?;
+                flush(text, parts);
+                if let Some(latex) = run.mtef_equation_latex() {
+                    parts.push(CellPart::Math(latex.to_owned()));
+                }
+            },
+            #[cfg(feature = "rtf")]
+            Piece::Break => text.push('\n'),
+            Piece::LinkStart => {
+                flush(text, parts);
+                let (destination, title) = ends
+                    .next()
+                    .ok_or_else(|| invariant("a DOC hyperlink in a table cell has no end"))?;
+                parts.push(CellPart::LinkStart { destination, title });
+            },
+            Piece::LinkEnd { .. } => {
+                flush(text, parts);
+                parts.push(CellPart::LinkEnd);
+            },
+            Piece::Note(key) => {
+                flush(text, parts);
+                parts.push(CellPart::Note(key));
+            },
+            Piece::Image(image) => {
+                flush(text, parts);
+                parts.push(CellPart::Image(image));
+            },
+        }
+    }
+    Ok(())
 }
 
 /// The LaTeX of an OMML equation; an equation the converter cannot read is
@@ -426,6 +571,8 @@ impl MarkdownWriter {
             current_bold: false,
             current_italic: false,
             current_strikethrough: false,
+            #[cfg(any(feature = "doc", feature = "rtf"))]
+            notes: Vec::new(),
         }
     }
 
@@ -691,6 +838,10 @@ impl MarkdownWriter {
             None,
             #[cfg(feature = "docx")]
             None,
+            #[cfg(feature = "doc")]
+            None,
+            #[cfg(feature = "rtf")]
+            None,
         )
     }
 
@@ -704,6 +855,8 @@ impl MarkdownWriter {
         resolved_list: Option<&ListItemInfo>,
         explicit_heading_level: Option<u8>,
         #[cfg(feature = "docx")] projection: Option<&ParagraphProjection>,
+        #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
+        #[cfg(feature = "rtf")] rtf: Option<(&RtfContext, usize)>,
     ) -> Result<()> {
         #[cfg(feature = "docx")]
         if projection.is_none()
@@ -715,11 +868,14 @@ impl MarkdownWriter {
             ));
         }
         #[cfg(feature = "docx")]
-        if projection.is_none() {
+        let projected = projection.is_some();
+        #[cfg(not(feature = "docx"))]
+        let projected = false;
+        #[cfg(feature = "doc")]
+        let projected = projected || doc.is_some();
+        if !projected {
             self.reject_inline_images(para)?;
         }
-        #[cfg(not(feature = "docx"))]
-        self.reject_inline_images(para)?;
         if resolved_list.is_none() {
             self.reject_unresolved_list(para)?;
         }
@@ -735,6 +891,14 @@ impl MarkdownWriter {
                 return Err(unrepresentable(
                     "Markdown export cannot combine a semantic list item with a code-block paragraph style",
                 ));
+            }
+            #[cfg(feature = "doc")]
+            if let Some(doc) = doc
+                && let Paragraph::Doc(paragraph) = para
+            {
+                let text = doc_code_text(doc, paragraph)?;
+                self.write_code_block(&text);
+                return Ok(());
             }
             self.write_code_block(&displayed_paragraph_text(para)?);
             return Ok(());
@@ -776,17 +940,53 @@ impl MarkdownWriter {
             }
         }
 
+        #[cfg(feature = "doc")]
+        if let Some(doc) = doc
+            && let Paragraph::Doc(paragraph) = para
+        {
+            let (runs, pieces) = doc.project(paragraph)?;
+            if let Some(list_info) = resolved_list {
+                self.write_list_prefix(list_info)?;
+            }
+            let runs: Vec<Run> = runs.into_iter().map(Run::Doc).collect();
+            self.write_pieces(&runs, pieces)?;
+            self.close_formatting();
+            self.buffer.push_str("\n\n");
+            return Ok(());
+        }
+
+        #[cfg(feature = "rtf")]
+        if let Some((context, index)) = rtf
+            && let Paragraph::Rtf(_) = para
+        {
+            let runs = para.runs()?;
+            let texts = runs.iter().map(Run::text).collect::<Result<Vec<_>>>()?;
+            let text = texts.concat();
+            let list_info = resolved_list
+                .cloned()
+                .or_else(|| self.detect_list_item(&text));
+            let skip = list_info
+                .as_ref()
+                .filter(|info| info.origin != ListOrigin::Semantic)
+                .map_or(0, |info| info.content_start);
+            if let Some(pieces) = context.project(index, &texts, skip)? {
+                if let Some(list_info) = &list_info {
+                    self.write_list_prefix(list_info)?;
+                }
+                self.write_pieces(&runs, pieces)?;
+                self.close_formatting();
+                self.buffer.push_str("\n\n");
+                return Ok(());
+            }
+        }
+
         #[cfg(feature = "docx")]
         if let Some(projection) = projection {
             let runs = para.runs()?;
-            let text = self.extract_text_from_runs(&runs)?;
-            let list_info = resolved_list.cloned().or_else(|| {
-                Self::permits_text_list_fallback(para)
-                    .then(|| self.detect_list_item(&text))
-                    .flatten()
-            });
-            if let Some(list_info) = list_info {
-                self.write_list_prefix(&list_info)?;
+            // A DOCX paragraph takes no list from its text, so its text is
+            // not extracted for list detection.
+            if let Some(list_info) = resolved_list {
+                self.write_list_prefix(list_info)?;
             }
             self.write_docx_projected_runs(&runs, projection)?;
             self.close_formatting();
@@ -825,13 +1025,15 @@ impl MarkdownWriter {
             } else {
                 // Has runs - process them normally
                 // Derive text from runs for list detection (cheaper than parsing XML again)
-                let text = self.extract_text_from_runs(&runs)?;
-
-                let list_info = resolved_list.cloned().or_else(|| {
-                    Self::permits_text_list_fallback(para)
-                        .then(|| self.detect_list_item(&text))
-                        .flatten()
-                });
+                // Text for list detection is extracted only where a
+                // paragraph's text may make it a list item.
+                let list_info = match resolved_list {
+                    Some(info) => Some(info.clone()),
+                    None if Self::permits_text_list_fallback(para) => {
+                        self.detect_list_item(&self.extract_text_from_runs(&runs)?)
+                    },
+                    None => None,
+                };
                 if let Some(list_info) = list_info {
                     self.write_list_item_from_runs(&runs, &list_info)?;
                 } else {
@@ -933,6 +1135,10 @@ impl MarkdownWriter {
         }
         let mut link_index = 0usize;
         let mut equations = projection.equations.iter().peekable();
+        // Where the paragraph's content starts, and whether a page or column
+        // break asks the content after it to start a new paragraph.
+        let content_start = self.buffer.len();
+        let mut paragraph_break = false;
         for (run_index, (run, projected)) in runs.iter().zip(&projection.runs).enumerate() {
             while let Some(equation) =
                 equations.next_if(|equation| equation.before == run_index && !equation.in_link)
@@ -951,36 +1157,56 @@ impl MarkdownWriter {
                 self.write_inline_equation(&equation.omml)?;
             }
 
+            if paragraph_break
+                && !matches!(projected, RunProjection::Deleted)
+                && !matches!(projected, RunProjection::Pieces(pieces)
+                    if matches!(pieces.first(), Some(RunPiece::ParagraphBreak)))
+            {
+                self.close_formatting();
+                if self.buffer.len() > content_start && !self.buffer.ends_with("\n\n") {
+                    self.buffer.push_str("\n\n");
+                }
+                paragraph_break = false;
+            }
             match projected {
                 RunProjection::Ordinary if self.options.include_styles => self.write_run(run)?,
                 RunProjection::Ordinary => self.write_literal(&run.text()?),
+                RunProjection::Deleted => {},
+                RunProjection::Pieces(pieces) => {
+                    for piece in pieces {
+                        match piece {
+                            RunPiece::Text(text) => {
+                                if paragraph_break {
+                                    self.close_formatting();
+                                    if self.buffer.len() > content_start
+                                        && !self.buffer.ends_with("\n\n")
+                                    {
+                                        self.buffer.push_str("\n\n");
+                                    }
+                                    paragraph_break = false;
+                                }
+                                if self.options.include_styles {
+                                    self.write_run_text(run, Some(text.clone()))?;
+                                } else {
+                                    self.write_literal(text);
+                                }
+                            },
+                            RunPiece::ParagraphBreak => paragraph_break = true,
+                            RunPiece::FieldEnd => {},
+                        }
+                    }
+                },
                 RunProjection::Images(images) => {
                     self.close_formatting();
                     for image in images {
-                        self.buffer.push_str("![");
-                        self.write_literal(&image.alt);
-                        if image.data_uri.is_empty() {
-                            // An embedded object whose preview could not be
-                            // resolved degrades to its alt-text placeholder.
-                            self.buffer.push(']');
-                            continue;
-                        }
-                        self.buffer.push_str("](<");
-                        self.buffer.push_str(&image.data_uri);
-                        self.buffer.push('>');
-                        if let Some(title) = &image.title {
-                            self.buffer.push_str(" \"");
-                            self.buffer.push_str(&escape::link_title(title));
-                            self.buffer.push('"');
-                        }
-                        self.buffer.push(')');
+                        // An embedded object whose preview could not be
+                        // resolved degrades to its alt-text placeholder.
+                        image.write(&mut self.buffer);
                     }
                 },
                 RunProjection::Note(key) => {
                     self.close_formatting();
-                    self.buffer.push_str("[^");
-                    self.buffer.push_str(&key.label());
-                    self.buffer.push(']');
+                    key.write_reference(&mut self.buffer);
                 },
             }
 
@@ -1013,6 +1239,78 @@ impl MarkdownWriter {
         }
         for equation in equations {
             self.write_inline_equation(&equation.omml)?;
+        }
+        Ok(())
+    }
+
+    /// Write a DOC paragraph's projected pieces. Text takes its run's
+    /// formatting; without styles, adjacent text is escaped as one string.
+    #[cfg(any(feature = "doc", feature = "rtf"))]
+    fn write_pieces(&mut self, runs: &[Run], pieces: Vec<(usize, Piece)>) -> Result<()> {
+        let run_at = |index: usize| {
+            runs.get(index).ok_or_else(|| {
+                invariant("the Markdown inline projection is not aligned with the runs")
+            })
+        };
+        let mut plain = String::new();
+        for (index, piece) in pieces {
+            match piece {
+                Piece::Text(text) if self.options.include_styles => {
+                    self.write_run_text(run_at(index)?, Some(text))?;
+                    continue;
+                },
+                Piece::Text(text) => {
+                    plain.push_str(&text);
+                    continue;
+                },
+                Piece::Plain(text) if !self.options.include_styles => {
+                    plain.push_str(&text);
+                    continue;
+                },
+                _ => {},
+            }
+            if !plain.is_empty() {
+                self.write_literal(&std::mem::take(&mut plain));
+            }
+            match piece {
+                Piece::Text(_) => {},
+                Piece::Plain(text) => {
+                    self.close_formatting();
+                    self.write_literal(&text);
+                },
+                #[cfg(feature = "doc")]
+                Piece::Run => self.write_run(run_at(index)?)?,
+                #[cfg(feature = "rtf")]
+                Piece::Break => {
+                    self.close_formatting();
+                    let kept = self.buffer.trim_end_matches([' ', '\t']).len();
+                    self.buffer.truncate(kept);
+                    if !self.buffer.is_empty() && !self.buffer.ends_with("\n\n") {
+                        self.buffer.push_str("\n\n");
+                    }
+                },
+                Piece::LinkStart => {
+                    self.close_formatting();
+                    self.buffer.push('[');
+                },
+                Piece::LinkEnd { destination, title } => {
+                    self.close_formatting();
+                    write_link_end(&mut self.buffer, &destination, title.as_deref());
+                },
+                Piece::Note(key) => {
+                    self.close_formatting();
+                    self.note_referenced(key);
+                    key.write_reference(&mut self.buffer);
+                },
+                #[cfg(feature = "doc")]
+                Piece::Image(image) => {
+                    self.close_formatting();
+                    image.write(&mut self.buffer);
+                },
+            }
+        }
+        if !plain.is_empty() {
+            self.write_literal(&plain);
         }
         Ok(())
     }
@@ -1215,12 +1513,27 @@ impl MarkdownWriter {
             self.buffer.push_str(&equation_markdown);
             return Ok(());
         }
+        self.write_run_text(run, None)
+    }
+
+    /// Write `text`, or the run's own text when `None`, with the run's
+    /// formatting.
+    #[allow(
+        irrefutable_let_patterns,
+        reason = "the element enum collapses to a single variant when only one format feature is enabled"
+    )]
+    fn write_run_text(&mut self, run: &Run, text: Option<String>) -> Result<()> {
+        let shown = |run: &Run, text: Option<String>| match text {
+            Some(text) => Ok(text),
+            None => displayed_run_text(run),
+        };
 
         // OPTIMIZATION: Get text AND properties in a single XML parse
         // This is 2x faster than calling text() then get_properties()
         #[cfg(feature = "docx")]
         let (text, bold, italic, strikethrough, vertical_pos) = if let Run::Docx(docx_run) = run {
-            let (text, props) = docx_run.get_text_and_properties()?;
+            let (own, props) = docx_run.get_text_and_properties()?;
+            let text = text.unwrap_or(own);
             if text.is_empty() {
                 return Ok(());
             }
@@ -1233,7 +1546,7 @@ impl MarkdownWriter {
             )
         } else {
             // Fallback for non-OOXML runs (e.g., OLE format)
-            let text = displayed_run_text(run)?;
+            let text = shown(run, text)?;
             if text.is_empty() {
                 return Ok(());
             }
@@ -1248,7 +1561,7 @@ impl MarkdownWriter {
 
         #[cfg(all(feature = "doc", not(feature = "docx")))]
         let (text, bold, italic, strikethrough, vertical_pos) = {
-            let text = displayed_run_text(run)?;
+            let text = shown(run, text)?;
             if text.is_empty() {
                 return Ok(());
             }
@@ -1264,7 +1577,7 @@ impl MarkdownWriter {
         // For rtf, odf features (without doc/ooxml)
         #[cfg(not(any(feature = "doc", feature = "docx")))]
         let (text, bold, italic, strikethrough) = {
-            let text = displayed_run_text(run)?;
+            let text = shown(run, text)?;
             if text.is_empty() {
                 return Ok(());
             }
@@ -1432,18 +1745,42 @@ impl MarkdownWriter {
     ///
     /// **Note**: This method requires the `doc` or `ooxml` feature to be enabled.
     pub(super) fn write_table(&mut self, table: &Table) -> Result<()> {
+        self.write_table_in(
+            table,
+            #[cfg(feature = "doc")]
+            None,
+            #[cfg(feature = "rtf")]
+            None,
+        )
+    }
+
+    /// Write a table, a DOC table with its document's fields, notes and
+    /// pictures.
+    pub(super) fn write_table_in(
+        &mut self,
+        table: &Table,
+        #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
+        #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
+    ) -> Result<()> {
         // Check if table has merged cells
         let has_merged_cells = self.table_has_merged_cells(table)?;
+        let cell_data = extract_table_cell_data(
+            table,
+            #[cfg(feature = "doc")]
+            doc,
+            #[cfg(feature = "rtf")]
+            rtf,
+        )?;
 
         match self.options.table_style {
             TableStyle::Markdown if !has_merged_cells => {
-                self.write_markdown_table(table)?;
+                self.write_markdown_table(&cell_data);
             },
             TableStyle::MinimalHtml | TableStyle::Markdown => {
-                self.write_html_table(table, false)?;
+                self.write_html_table(table, &cell_data, false)?;
             },
             TableStyle::StyledHtml => {
-                self.write_html_table(table, true)?;
+                self.write_html_table(table, &cell_data, true)?;
             },
         }
 
@@ -1491,11 +1828,9 @@ impl MarkdownWriter {
     ///
     /// **Performance**: Uses efficient single-pass escaping and minimizes allocations.
     /// Pre-extracts all cell data in a single optimized pass to avoid repeated parsing.
-    fn write_markdown_table(&mut self, table: &Table) -> Result<()> {
-        // Extract all cell data once before rendering.
-        let cell_data = extract_table_cell_data(table)?;
+    fn write_markdown_table(&mut self, cell_data: &[Vec<Vec<CellPart>>]) {
         if cell_data.is_empty() {
-            return Ok(());
+            return;
         }
 
         // Pre-allocate buffer capacity
@@ -1530,37 +1865,100 @@ impl MarkdownWriter {
             }
             self.buffer.push('\n');
         }
-
-        Ok(())
     }
 
-    /// Write a table cell's content: escaped text, and equations as inline
-    /// math whose `|` is written `\vert` so that it does not end the cell.
+    /// Write a table cell's content: escaped text, equations as inline math
+    /// whose `|` is written `\vert`, and links, note references and images
+    /// with their `|` escaped, so that nothing ends the cell.
     fn write_markdown_cell(&mut self, parts: &[CellPart]) {
+        #[cfg(any(feature = "doc", feature = "rtf"))]
+        let mut link: Option<(&str, Option<&str>)> = None;
         for part in parts {
             match part {
                 CellPart::Text(text) => self.write_markdown_escaped(text),
-                #[cfg(feature = "docx")]
+                #[cfg(any(feature = "doc", feature = "docx"))]
                 CellPart::Math(latex) => {
                     let latex = latex.replace('|', "\\vert ");
                     let equation = self.format_equation(&latex, true);
                     self.buffer.push_str(&equation);
                 },
+                #[cfg(any(feature = "doc", feature = "rtf"))]
+                CellPart::LinkStart { destination, title } => {
+                    link = Some((destination, title.as_deref()));
+                    self.buffer.push('[');
+                },
+                #[cfg(any(feature = "doc", feature = "rtf"))]
+                CellPart::LinkEnd => {
+                    let mut end = String::new();
+                    if let Some((destination, title)) = link.take() {
+                        write_link_end(&mut end, destination, title);
+                    }
+                    self.buffer.push_str(&end.replace('|', "\\|"));
+                },
+                #[cfg(feature = "doc")]
+                CellPart::Note(key) => {
+                    self.note_referenced(*key);
+                    key.write_reference(&mut self.buffer);
+                },
+                #[cfg(feature = "doc")]
+                CellPart::Image(image) => {
+                    let mut markdown = String::new();
+                    image.write(&mut markdown);
+                    self.buffer.push_str(&markdown.replace('|', "\\|"));
+                },
             }
         }
     }
 
-    /// A table cell's content as plain text, equations as inline math.
-    fn cell_text(&self, parts: &[CellPart]) -> String {
-        let mut text = String::new();
+    /// A table cell's content as HTML: escaped text, equations as inline
+    /// math, links as `a` elements and images as `img` elements.
+    fn cell_html(&mut self, parts: &[CellPart]) -> String {
+        let mut html = String::new();
         for part in parts {
             match part {
-                CellPart::Text(part) => text.push_str(part),
-                #[cfg(feature = "docx")]
-                CellPart::Math(latex) => text.push_str(&self.format_equation(latex, true)),
+                CellPart::Text(part) => Self::escape_html_to_buffer(&mut html, part),
+                #[cfg(any(feature = "doc", feature = "docx"))]
+                CellPart::Math(latex) => {
+                    Self::escape_html_to_buffer(&mut html, &self.format_equation(latex, true));
+                },
+                #[cfg(any(feature = "doc", feature = "rtf"))]
+                CellPart::LinkStart { destination, title } => {
+                    html.push_str("<a href=\"");
+                    escape_html_attribute(&mut html, destination);
+                    html.push('"');
+                    if let Some(title) = title {
+                        html.push_str(" title=\"");
+                        escape_html_attribute(&mut html, title);
+                        html.push('"');
+                    }
+                    html.push('>');
+                },
+                #[cfg(any(feature = "doc", feature = "rtf"))]
+                CellPart::LinkEnd => html.push_str("</a>"),
+                #[cfg(feature = "doc")]
+                CellPart::Note(key) => {
+                    self.note_referenced(*key);
+                    key.write_reference(&mut html);
+                },
+                #[cfg(feature = "doc")]
+                CellPart::Image(image) => image.write_html(&mut html),
             }
         }
-        text
+        html
+    }
+
+    /// Record a reference to `key`, whose definition follows the body.
+    #[cfg(any(feature = "doc", feature = "rtf"))]
+    fn note_referenced(&mut self, key: NoteKey) {
+        if !self.notes.contains(&key) {
+            self.notes.push(key);
+        }
+    }
+
+    /// The notes referenced so far, in first-reference order.
+    #[cfg(feature = "doc")]
+    pub(super) fn referenced_notes(&self) -> &[NoteKey] {
+        &self.notes
     }
 
     /// Write markdown-escaped text (escape | and convert \n to space) directly to buffer.
@@ -1605,12 +2003,20 @@ impl MarkdownWriter {
     /// **Styling**:
     /// - Styled tables (`styled = true`): Include indentation, line feeds, and CSS class
     /// - Minimal tables (`styled = false`): No indentation, no line feeds for compact output
-    fn write_html_table(&mut self, table: &Table, styled: bool) -> Result<()> {
-        // Extract all cell data once before rendering.
-        let cell_data: Vec<Vec<String>> = extract_table_cell_data(table)?
-            .iter()
-            .map(|row| row.iter().map(|parts| self.cell_text(parts)).collect())
-            .collect();
+    fn write_html_table(
+        &mut self,
+        table: &Table,
+        cell_parts: &[Vec<Vec<CellPart>>],
+        styled: bool,
+    ) -> Result<()> {
+        let mut cell_data: Vec<Vec<String>> = Vec::with_capacity(cell_parts.len());
+        for row in cell_parts {
+            let mut cells = Vec::with_capacity(row.len());
+            for parts in row {
+                cells.push(self.cell_html(parts));
+            }
+            cell_data.push(cells);
+        }
         if cell_data.is_empty() {
             return Ok(());
         }
@@ -1649,8 +2055,8 @@ impl MarkdownWriter {
 
                 cell_buffer.push('>');
 
-                // HTML escape and write text
-                Self::escape_html_to_buffer(&mut cell_buffer, text);
+                // The cell's content, already HTML.
+                cell_buffer.push_str(text);
 
                 // Write closing tag
                 cell_buffer.push_str("</");
@@ -2233,6 +2639,21 @@ mod odt_tests {
     }
 }
 
+/// Append the end of a link, `](<destination> "title")`, to `output`. The
+/// destination is already escaped.
+#[cfg(any(feature = "doc", feature = "rtf"))]
+pub(super) fn write_link_end(output: &mut String, destination: &str, title: Option<&str>) {
+    output.push_str("](<");
+    output.push_str(destination);
+    output.push('>');
+    if let Some(title) = title {
+        output.push_str(" \"");
+        output.push_str(&escape::link_title(title));
+        output.push('"');
+    }
+    output.push(')');
+}
+
 /// A run's text as the document displays it: a DOC run shows the characters
 /// its special characters stand for ([`litchi_doc::Run::displayed_text`]).
 fn displayed_run_text(run: &Run) -> Result<String> {
@@ -2245,6 +2666,31 @@ fn displayed_run_text(run: &Run) -> Result<String> {
         )]
         _ => run.text(),
     }
+}
+
+/// The text of the DOC paragraph `paragraph` styled as a code block: its
+/// projected text, without field instructions. A paragraph with a link, a
+/// note reference or a picture is refused, as a code block holds text only.
+#[cfg(feature = "doc")]
+fn doc_code_text(doc: &DocContext<'_>, paragraph: &litchi_doc::Paragraph) -> Result<String> {
+    let (runs, pieces) = doc.project(paragraph)?;
+    let mut text = String::new();
+    for (index, piece) in pieces {
+        match piece {
+            Piece::Text(piece) | Piece::Plain(piece) => text.push_str(&piece),
+            Piece::Run => {
+                if let Some(run) = runs.get(index) {
+                    text.push_str(&run.displayed_text());
+                }
+            },
+            _ => {
+                return Err(unrepresentable(
+                    "Markdown export cannot combine DOC inline semantics with a code-block paragraph style",
+                ));
+            },
+        }
+    }
+    Ok(text)
 }
 
 /// A paragraph's text as the document displays it; see [`displayed_run_text`].

@@ -24,6 +24,10 @@ const PNG: &[u8] = b"\x89PNG\r\n\x1a\n";
 const OLE_PAYLOAD: &[u8] = b"ole payload";
 
 fn docx(document_xml: &str) -> Vec<u8> {
+    docx_with_footnotes(document_xml, FOOTNOTES)
+}
+
+fn docx_with_footnotes(document_xml: &str, footnotes_xml: &str) -> Vec<u8> {
     let cursor = Cursor::new(Vec::new());
     let mut archive = ZipWriter::new(cursor);
     let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
@@ -33,7 +37,7 @@ fn docx(document_xml: &str) -> Vec<u8> {
         ("word/document.xml", document_xml.as_bytes()),
         ("word/_rels/document.xml.rels", DOCUMENT_RELS.as_bytes()),
         ("word/styles.xml", STYLES.as_bytes()),
-        ("word/footnotes.xml", FOOTNOTES.as_bytes()),
+        ("word/footnotes.xml", footnotes_xml.as_bytes()),
         ("word/endnotes.xml", ENDNOTES.as_bytes()),
         ("word/media/p.png", PNG),
         ("word/embeddings/oleObject1.bin", OLE_PAYLOAD),
@@ -230,4 +234,213 @@ fn floating_drawing_projects_as_image() {
 fn bookmark_boundaries_are_invisible_to_markdown() {
     let document_xml = r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:bookmarkStart w:id="0" w:name="_GoBack"/><w:r><w:t>kept</w:t></w:r><w:bookmarkEnd w:id="0"/></w:p></w:body></w:document>"#;
     assert_markdown(document_xml, "kept\n\n");
+}
+
+/// A one-paragraph-body document whose body is `body`, with the namespaces
+/// the inline wrappers use.
+fn body_document(body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><w:body>{body}</w:body></w:document>"#
+    )
+}
+
+#[test]
+fn proofing_permission_and_comment_markers_are_invisible_to_markdown() {
+    assert_markdown(
+        &body_document(
+            r#"<w:p><w:permStart w:id="1" w:edGrp="everyone"/><w:commentRangeStart w:id="0"/><w:proofErr w:type="spellStart"/><w:r><w:t>Speling</w:t></w:r><w:proofErr w:type="spellEnd"/><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r><w:r><w:t xml:space="preserve"> kept</w:t></w:r><w:permEnd w:id="1"/></w:p>"#,
+        ),
+        "Speling kept\n\n",
+    );
+}
+
+#[test]
+fn smart_tags_custom_xml_and_insertions_show_their_runs() {
+    assert_markdown(
+        &body_document(
+            r#"<w:p><w:smartTag w:uri="urn:schemas-microsoft-com:office:smarttags" w:element="place"><w:smartTagPr><w:attr w:name="n" w:val="v"/></w:smartTagPr><w:r><w:t>Paris</w:t></w:r></w:smartTag><w:customXml w:element="city"><w:r><w:t xml:space="preserve"> and </w:t></w:r></w:customXml><w:ins w:id="1" w:author="a"><w:r><w:t>Rome</w:t></w:r></w:ins><w:del w:id="2" w:author="a"><w:r><w:delText>Oslo</w:delText></w:r></w:del></w:p>"#,
+        ),
+        "Paris and Rome\n\n",
+    );
+}
+
+#[test]
+fn simple_and_complex_fields_show_their_cached_results() {
+    assert_markdown(
+        &body_document(
+            r#"<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>3</w:t></w:r></w:fldSimple><w:r><w:t xml:space="preserve"> of </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>9</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        ),
+        "Page 3 of 9\n\n",
+    );
+}
+
+#[test]
+fn page_and_column_breaks_separate_paragraphs() {
+    assert_markdown(
+        &body_document(
+            r#"<w:p><w:r><w:t>one</w:t><w:br w:type="page"/><w:t>two</w:t></w:r><w:r><w:br w:type="column"/></w:r><w:r><w:t>three</w:t><w:br/><w:t>four</w:t></w:r></w:p><w:p><w:r><w:br w:type="page"/></w:r></w:p><w:p><w:r><w:lastRenderedPageBreak/><w:t>five</w:t></w:r></w:p>"#,
+        ),
+        // A paragraph that holds only a page break is empty, as an empty
+        // paragraph is.
+        "one\n\ntwo\n\nthree\nfour\n\n\n\nfive\n\n",
+    );
+}
+
+#[test]
+fn symbols_and_positional_tabs_show_their_characters() {
+    assert_markdown(
+        &body_document(
+            r#"<w:p><w:r><w:t>a</w:t><w:sym w:font="Symbol" w:char="03B1"/><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/><w:t>b</w:t></w:r></w:p>"#,
+        ),
+        "a\u{3b1}\tb\n\n",
+    );
+}
+
+#[test]
+fn legacy_vml_pictures_project_as_images_and_bare_shapes_show_nothing() {
+    assert_markdown(
+        &body_document(
+            r#"<w:p><w:r><w:t xml:space="preserve">Logo </w:t></w:r><w:r><w:pict><v:shape alt="logo" style="width:10pt;height:10pt"><v:imagedata r:id="rIdImage" o:title="Logo"/></v:shape></w:pict></w:r><w:r><w:pict><v:line from="0,0" to="10,0"/></w:pict></w:r></w:p>"#,
+        ),
+        "Logo ![logo](<data:image/png;base64,iVBORw0KGgo=> \"Logo\")\n\n",
+    );
+}
+
+#[test]
+fn legacy_vml_text_boxes_are_refused() {
+    let document_xml = body_document(
+        r#"<w:p><w:r><w:pict><v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>boxed</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"#,
+    );
+    let (_temporary, routes) = routes(&docx(&document_xml));
+    for (route, file) in &routes {
+        assert_refused(file.to_markdown(), "VML text box", route);
+    }
+}
+
+/// The runs of a complex field: its begin mark, its `instruction`, a
+/// separator and `result` when there is one, and its end mark.
+fn complex_field(instruction: &str, result: Option<&str>) -> String {
+    let mut runs = format!(
+        r#"<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve">{instruction}</w:instrText></w:r>"#
+    );
+    if let Some(result) = result {
+        runs.push_str(r#"<w:r><w:fldChar w:fldCharType="separate"/></w:r>"#);
+        runs.push_str(result);
+    }
+    runs.push_str(r#"<w:r><w:fldChar w:fldCharType="end"/></w:r>"#);
+    runs
+}
+
+#[test]
+fn hyperlink_fields_become_links() {
+    let complex = complex_field(
+        r#" HYPERLINK "https://example.test/x" \o "tip" "#,
+        Some(r#"<w:r><w:t>site</w:t></w:r>"#),
+    );
+    assert_markdown(
+        &body_document(&format!(
+            r#"<w:p><w:r><w:t xml:space="preserve">See </w:t></w:r>{complex}<w:r><w:t xml:space="preserve"> or </w:t></w:r><w:fldSimple w:instr=" HYPERLINK \l &quot;part&quot; "><w:r><w:t>below</w:t></w:r></w:fldSimple></w:p>"#
+        )),
+        "See [site](<https://example.test/x> \"tip\") or [below](<#part>)\n\n",
+    );
+}
+
+#[test]
+fn hyperlink_field_crossing_a_paragraph_mark_is_refused() {
+    let document_xml = body_document(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> HYPERLINK "https://example.test/x" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>one</w:t></w:r></w:p><w:p><w:r><w:t>two</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    );
+    let (_temporary, routes) = routes(&docx(&document_xml));
+    for (route, file) in &routes {
+        assert_refused(file.to_markdown(), "crosses a paragraph mark", route);
+    }
+}
+
+#[test]
+fn button_fields_without_a_result_show_their_button_text() {
+    let macro_button = complex_field(" MACROBUTTON NoMacro Type name here ", None);
+    let go_to_button = complex_field(" GOTOBUTTON top Back to top ", None);
+    let hidden = complex_field(r#" TC "Entry" \l 1 "#, None);
+    assert_markdown(
+        &body_document(&format!(
+            r#"<w:p><w:r><w:t xml:space="preserve">Name: </w:t></w:r>{macro_button}<w:r><w:t xml:space="preserve">; </w:t></w:r>{go_to_button}{hidden}</w:p>"#
+        )),
+        "Name: Type name here; Back to top\n\n",
+    );
+}
+
+#[test]
+fn symbol_fields_without_a_result_show_their_character() {
+    let bullet = complex_field(r#" SYMBOL 183 \f "Symbol" \s 10 \h "#, None);
+    let copyright = complex_field(" SYMBOL 169 ", None);
+    // Word stores an empty result for a symbol it draws.
+    let dash = complex_field(" SYMBOL 151 ", Some(""));
+    assert_markdown(
+        &body_document(&format!(
+            r#"<w:p>{bullet}<w:r><w:t xml:space="preserve"> item </w:t></w:r>{copyright}{dash}</w:p>"#
+        )),
+        "\u{f0b7} item \u{a9}\u{2014}\n\n",
+    );
+}
+
+#[test]
+fn fields_drawn_from_their_instruction_are_refused() {
+    for (instruction, needle) in [
+        (r#" EQ \f(1,2) "#, "DOCX EQ field"),
+        (" SYMBOL 999999999 ", "DOCX SYMBOL field"),
+    ] {
+        let document_xml =
+            body_document(&format!("<w:p>{}</w:p>", complex_field(instruction, None)));
+        let (_temporary, routes) = routes(&docx(&document_xml));
+        for (route, file) in &routes {
+            assert_refused(file.to_markdown(), needle, route);
+        }
+    }
+}
+
+#[test]
+fn notes_show_wrappers_and_fields_like_the_body() {
+    let footnotes = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:proofErr w:type="spellStart"/><w:smartTag w:element="place"><w:r><w:t xml:space="preserve">tagged </w:t></w:r></w:smartTag>{}</w:p></w:footnote></w:footnotes>"#,
+        complex_field(
+            r#" HYPERLINK "https://example.test/n" "#,
+            Some(r#"<w:r><w:t>link</w:t></w:r>"#)
+        )
+    );
+    let document_xml = body_document(
+        r#"<w:p><w:r><w:t>Body</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>"#,
+    );
+    let (_temporary, routes) = routes(&docx_with_footnotes(&document_xml, &footnotes));
+    for (route, file) in &routes {
+        assert_eq!(
+            file.to_markdown().unwrap(),
+            "Body[^fn-1]\n\n[^fn-1]: tagged [link](<https://example.test/n>)\n",
+            "{route}"
+        );
+    }
+}
+
+#[test]
+fn fields_nested_in_an_instruction_are_not_shown() {
+    // `{ IF { MERGEFIELD Gender } = "M" "Sir" "Madam" }`: the merge field's
+    // result is part of the IF field's instruction.
+    let document_xml = body_document(
+        r#"<w:p><w:r><w:t xml:space="preserve">Dear </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> IF </w:instrText></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> MERGEFIELD Gender </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>«Gender»</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:instrText xml:space="preserve"> = "M" "Sir" "Madam" </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>Madam</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r><w:r><w:t>,</w:t></w:r></w:p>"#,
+    );
+    assert_markdown(&document_xml, "Dear Madam,\n\n");
+}
+
+#[test]
+fn hyperlink_field_sharing_one_run_with_its_result_is_refused() {
+    let document_xml = body_document(
+        r#"<w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText xml:space="preserve"> HYPERLINK "https://example.test/x" </w:instrText><w:fldChar w:fldCharType="separate"/><w:t>site</w:t><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+    );
+    let (_temporary, routes) = routes(&docx(&document_xml));
+    for (route, file) in &routes {
+        assert_refused(
+            file.to_markdown(),
+            "shares a run with its field marks",
+            route,
+        );
+    }
 }

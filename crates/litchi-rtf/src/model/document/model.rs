@@ -362,6 +362,9 @@ pub struct Tree<'a> {
     annotations: Vec<super::super::annotation::Annotation<'a>>,
     /// Footnotes and endnotes
     notes: Vec<super::super::section::Note<'a>>,
+    /// Whether each note's reference stands in the main body text, aligned
+    /// with `notes`.
+    note_in_body_text: Vec<bool>,
     /// Explicit document-level footnote and endnote configuration.
     note_options: crate::NoteOptions,
     /// Ordered inert footnote/endnote separator destinations.
@@ -929,6 +932,7 @@ impl<'a> Tree<'a> {
             info: Self::convert_info_to_owned(parsed.info),
             annotations: Self::convert_annotations_to_owned(parsed.annotations),
             notes: Self::convert_notes_to_owned(parsed.notes),
+            note_in_body_text: parsed.note_in_body_text,
             note_options: parsed.note_options,
             note_separators: parsed.note_separators.into_owned(),
             revisions: Self::convert_revisions_to_owned(parsed.revisions),
@@ -1039,6 +1043,18 @@ impl<'a> Tree<'a> {
                 block_start = block_end;
             }
         })
+    }
+
+    /// The byte range in [`Self::text`] of each logical body paragraph, in
+    /// the order of [`Self::paragraphs_with_content`]. A range excludes the
+    /// paragraph's terminating mark.
+    ///
+    /// Field and note positions ([`crate::field::Field::position`],
+    /// [`crate::section::Note::position`]) are offsets into the same text, so a range
+    /// tells which paragraph a body field or note reference belongs to.
+    #[must_use]
+    pub fn paragraph_text_ranges(&self) -> Vec<Range<usize>> {
+        self.paragraph_ranges().map(|(range, _)| range).collect()
     }
 
     /// Paragraph properties in logical body order, including empty paragraphs.
@@ -5872,6 +5888,7 @@ impl<'a> Tree<'a> {
         }
         let index = self.notes.len();
         self.notes.push(note);
+        self.note_in_body_text.push(true);
         self.insert_body_story_event(crate::BodyStoryEvent::Note(index))?;
         Ok(())
     }
@@ -5879,6 +5896,7 @@ impl<'a> Tree<'a> {
     /// Remove all footnotes and endnotes.
     pub fn clear_notes(&mut self) {
         self.notes.clear();
+        self.note_in_body_text.clear();
         self.body_story_events
             .retain(|event| !matches!(event, crate::BodyStoryEvent::Note(_)));
     }
@@ -5927,6 +5945,27 @@ impl<'a> Tree<'a> {
     #[must_use]
     pub fn footnotes(&self) -> Vec<&super::super::section::Note<'_>> {
         self.notes.iter().filter(|n| n.is_footnote).collect()
+    }
+
+    /// Footnotes and endnotes in source order, each with whether its
+    /// reference stands in the main body text.
+    ///
+    /// For such a note, [`Note::position`](crate::section::Note::position)
+    /// is the offset of its reference in [`Self::text`]. A note referenced
+    /// from a table cell or a field result has no place in that text, and
+    /// its position only records how much body text preceded it.
+    #[must_use]
+    pub fn notes_with_placement(&self) -> Vec<(&super::super::section::Note<'_>, bool)> {
+        self.notes
+            .iter()
+            .enumerate()
+            .map(|(index, note)| {
+                (
+                    note,
+                    self.note_in_body_text.get(index).copied().unwrap_or(false),
+                )
+            })
+            .collect()
     }
 
     /// Get all endnotes in the document.

@@ -43,6 +43,30 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
 
     // Extract all document elements (paragraphs and tables) in document order
     let (elements, mut resolved_lists) = elements_with_lists(view)?;
+    #[cfg(feature = "doc")]
+    let doc_context = match view.inner() {
+        Inner::Doc(doc) => Some(super::doc::DocContext::new(doc.reader()?)?),
+        #[allow(unreachable_patterns, reason = "document formats are feature-gated")]
+        _ => None,
+    };
+    // The RTF hyperlinks and notes, placed by body paragraph; RTF elements
+    // list the body paragraphs first, in order.
+    #[cfg(feature = "rtf")]
+    let rtf_context = match view.inner() {
+        Inner::Rtf(rtf) => {
+            Some(super::rtf::RtfContext::new(rtf.document())?).filter(|context| !context.is_empty())
+        },
+        #[allow(unreachable_patterns, reason = "document formats are feature-gated")]
+        _ => None,
+    };
+    #[cfg(feature = "rtf")]
+    let mut rtf_paragraph = 0usize;
+    // The DOC elements of each note's text, written in its definition.
+    #[cfg(feature = "doc")]
+    let mut doc_notes: std::collections::BTreeMap<
+        super::inline::NoteKey,
+        Vec<(DocumentElement, Option<ListItemInfo>)>,
+    > = std::collections::BTreeMap::new();
     #[cfg(feature = "docx")]
     let docx_bundle = docx_document(view)?
         .map(|document| super::docx::Bundle::build(&elements, &document))
@@ -83,6 +107,16 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
         .zip(heading_levels.iter())
         .enumerate()
     {
+        #[cfg(feature = "doc")]
+        if let Some(context) = &doc_context
+            && let Some(key) = doc_element_start(&element).and_then(|cp| context.note_at(cp))
+        {
+            doc_notes
+                .entry(key)
+                .or_default()
+                .push((element, resolved_list.clone()));
+            continue;
+        }
         match element {
             DocumentElement::Paragraph(para) => {
                 writer.write_paragraph_with_projection(
@@ -93,15 +127,46 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
                     docx_bundle
                         .as_ref()
                         .and_then(|bundle| bundle.paragraphs[_element_index].as_ref()),
+                    #[cfg(feature = "doc")]
+                    doc_context.as_ref(),
+                    #[cfg(feature = "rtf")]
+                    rtf_context.as_ref().map(|context| (context, rtf_paragraph)),
                 )?;
+                #[cfg(feature = "rtf")]
+                {
+                    rtf_paragraph += 1;
+                }
             },
             DocumentElement::Table(table) => {
-                writer.write_table(&table)?;
+                writer.write_table_in(
+                    &table,
+                    #[cfg(feature = "doc")]
+                    doc_context.as_ref(),
+                    #[cfg(feature = "rtf")]
+                    rtf_context.as_ref(),
+                )?;
             },
         }
     }
 
+    #[cfg(feature = "doc")]
+    let doc_definitions = match &doc_context {
+        Some(context) => {
+            doc_note_definitions(context, writer.referenced_notes(), doc_notes, options)?
+        },
+        None => String::new(),
+    };
+    #[cfg(not(feature = "rtf"))]
     let content_md = writer.finish();
+    // RTF field results after the last paragraph mark end the body.
+    #[cfg(feature = "rtf")]
+    let content_md = {
+        let mut content = writer.finish();
+        if let Some(context) = &rtf_context {
+            content.push_str(&context.trailing_markdown());
+        }
+        content
+    };
 
     // Combine metadata and content
     let mut markdown = String::with_capacity(metadata_md.len().saturating_add(content_md.len()));
@@ -111,6 +176,17 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
     if let Some(bundle) = docx_bundle {
         markdown.push_str(&bundle.render_note_definitions(options)?);
     }
+    #[cfg(feature = "rtf")]
+    if let Some(context) = &rtf_context {
+        context.check_cells_placed()?;
+        for (key, body) in context.notes() {
+            if !body.is_empty() {
+                super::inline::append_note_definition(&mut markdown, *key, body);
+            }
+        }
+    }
+    #[cfg(feature = "doc")]
+    markdown.push_str(&doc_definitions);
     check_source(view)?;
     // DOC text carries its field marks, anchors and breaks as control
     // characters, which Markdown cannot hold.
@@ -175,7 +251,7 @@ fn validate_docx_blocks(blocks: Vec<litchi_docx::Block>) -> Result<()> {
 /// Reject source semantics that the Markdown adapter cannot place without
 /// guessing. The adapter never follows targets or activates content.
 fn validate_projection(view: &DocumentView<'_>) -> Result<()> {
-    #[cfg(any(feature = "doc", feature = "rtf", feature = "odt"))]
+    #[cfg(any(feature = "rtf", feature = "odt"))]
     let unsupported = |kind: &str| {
         unrepresentable(format!(
             "Markdown export cannot preserve {kind} without its source placement context"
@@ -183,24 +259,10 @@ fn validate_projection(view: &DocumentView<'_>) -> Result<()> {
     };
 
     match view.inner() {
+        // DOC fields, hyperlinks, notes and pictures are placed by the
+        // inline projection.
         #[cfg(feature = "doc")]
-        Inner::Doc(doc) => {
-            let document = doc.reader()?;
-            if !document.hyperlinks()?.is_empty() {
-                return Err(unsupported("DOC hyperlinks"));
-            }
-            if !document.footnotes()?.is_empty() {
-                return Err(unsupported("DOC footnotes"));
-            }
-            for element in document.elements()? {
-                let litchi_doc::Element::Paragraph(paragraph) = element else {
-                    continue;
-                };
-                if paragraph.runs()?.iter().any(litchi_doc::Run::has_image) {
-                    return Err(unsupported("DOC inline images"));
-                }
-            }
-        },
+        Inner::Doc(_) => {},
         #[cfg(feature = "docx")]
         Inner::Docx(docx) => match docx.owner() {
             DocxOwner::Eager(package) => validate_docx_blocks(package.document()?.blocks()?)?,
@@ -210,13 +272,8 @@ fn validate_projection(view: &DocumentView<'_>) -> Result<()> {
         },
         #[cfg(feature = "rtf")]
         Inner::Rtf(rtf) => {
+            // Hyperlinks and notes are placed by the inline projection.
             let document = rtf.document();
-            if !document.hyperlinks().is_empty() {
-                return Err(unsupported("RTF hyperlinks"));
-            }
-            if !document.footnotes().is_empty() {
-                return Err(unsupported("RTF footnotes"));
-            }
             if !document.quote_fields().is_empty() {
                 return Err(unsupported("RTF quote fields"));
             }
@@ -550,4 +607,78 @@ pub(super) fn doc_label_error(
     unrepresentable(format!(
         "Markdown export cannot show a DOC list label: {error}"
     ))
+}
+
+/// Where a DOC element starts, for finding the note whose text holds it.
+#[cfg(feature = "doc")]
+fn doc_element_start(element: &DocumentElement) -> Option<u32> {
+    use crate::view::document::{Paragraph, Table};
+
+    #[allow(unreachable_patterns, reason = "document formats are feature-gated")]
+    let range = match element {
+        DocumentElement::Paragraph(paragraph) => match paragraph.as_ref() {
+            Paragraph::Doc(paragraph) => paragraph.cp_range(),
+            _ => None,
+        },
+        DocumentElement::Table(table) => match table.as_ref() {
+            Table::Doc(table) => table.cp_range(),
+            _ => None,
+        },
+    };
+    range.map(litchi_doc::CpRange::start)
+}
+
+/// The definitions of the DOC notes: the notes the body referenced, in
+/// first-reference order, then every other note, each with its text's
+/// elements. A note keeps its text even when no reference was written.
+#[cfg(feature = "doc")]
+fn doc_note_definitions(
+    context: &super::doc::DocContext<'_>,
+    referenced: &[super::inline::NoteKey],
+    mut notes: std::collections::BTreeMap<
+        super::inline::NoteKey,
+        Vec<(DocumentElement, Option<ListItemInfo>)>,
+    >,
+    options: &MarkdownOptions,
+) -> Result<String> {
+    let mut order = referenced.to_vec();
+    for key in context.note_keys() {
+        if !order.contains(&key) {
+            order.push(key);
+        }
+    }
+    let mut output = String::new();
+    for key in order {
+        let Some(elements) = notes.remove(&key) else {
+            continue;
+        };
+        let mut writer = MarkdownWriter::new(*options);
+        for (element, list) in elements {
+            match element {
+                DocumentElement::Paragraph(paragraph) => writer.write_paragraph_with_projection(
+                    &paragraph,
+                    list.as_ref(),
+                    None,
+                    #[cfg(feature = "docx")]
+                    None,
+                    Some(context),
+                    #[cfg(feature = "rtf")]
+                    None,
+                )?,
+                DocumentElement::Table(table) => writer.write_table_in(
+                    &table,
+                    Some(context),
+                    #[cfg(feature = "rtf")]
+                    None,
+                )?,
+            }
+        }
+        let body = writer.finish();
+        if body.trim().is_empty() {
+            continue;
+        }
+        // The note's mark is followed by a tab or space in Word's layout.
+        super::inline::append_note_definition(&mut output, key, body.trim());
+    }
+    Ok(output)
 }

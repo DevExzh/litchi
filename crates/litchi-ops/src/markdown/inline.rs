@@ -1,0 +1,481 @@
+//! Inline semantics the word-processing formats share in Markdown: embedded
+//! images, note references and note definitions.
+//!
+//! An image is written `![alt](<data URI> "title")` with its bytes as a
+//! base64 `data:` URI. An image whose bytes cannot be read or have no
+//! portable MIME type is written as its alternative-text placeholder
+//! `![alt]`. A note reference is written `[^label]` where it stands, and its
+//! definition `[^label]: text` after the document body, as `CommonMark`
+//! extensions with footnotes (GitHub Flavored Markdown, Pandoc) read them.
+
+#[cfg(any(feature = "doc", feature = "docx"))]
+use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+#[cfg(any(feature = "doc", feature = "docx"))]
+use litchi_markdown::escape;
+#[cfg(any(feature = "doc", feature = "docx"))]
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    hash::{BuildHasher as _, RandomState},
+    rc::Rc,
+};
+
+/// An image of a paragraph or table cell.
+#[cfg(any(feature = "doc", feature = "docx"))]
+#[derive(Clone, Debug)]
+pub(super) struct EmbeddedImage {
+    /// The alternative text.
+    pub(super) alt: String,
+    /// The title, when the source names the image.
+    pub(super) title: Option<String>,
+    /// The `data:` URI, or `None` for the alternative-text placeholder.
+    data_uri: Option<Rc<str>>,
+}
+
+#[cfg(any(feature = "doc", feature = "docx"))]
+impl EmbeddedImage {
+    /// The alternative-text placeholder of an image whose bytes are not
+    /// available.
+    pub(super) fn placeholder(alt: String) -> Self {
+        Self {
+            alt,
+            title: None,
+            data_uri: None,
+        }
+    }
+
+    /// Whether the image is its alternative-text placeholder.
+    #[cfg(test)]
+    pub(super) fn is_placeholder(&self) -> bool {
+        self.data_uri.is_none()
+    }
+
+    /// Append the image's Markdown to `output`.
+    pub(super) fn write(&self, output: &mut String) {
+        output.push_str("![");
+        output.push_str(&escape::text(&self.alt));
+        output.push(']');
+        let Some(data_uri) = &self.data_uri else {
+            return;
+        };
+        output.push_str("(<");
+        output.push_str(data_uri);
+        output.push('>');
+        if let Some(title) = &self.title {
+            output.push_str(" \"");
+            output.push_str(&escape::link_title(title));
+            output.push('"');
+        }
+        output.push(')');
+    }
+
+    /// Append the image as an HTML `img` element to `output`, for table
+    /// cells written as HTML.
+    #[cfg(feature = "doc")]
+    pub(super) fn write_html(&self, output: &mut String) {
+        let Some(data_uri) = &self.data_uri else {
+            output.push_str("![");
+            escape_html_attribute(output, &self.alt);
+            output.push(']');
+            return;
+        };
+        output.push_str("<img src=\"");
+        output.push_str(data_uri);
+        output.push_str("\" alt=\"");
+        escape_html_attribute(output, &self.alt);
+        output.push('"');
+        if let Some(title) = &self.title {
+            output.push_str(" title=\"");
+            escape_html_attribute(output, title);
+            output.push('"');
+        }
+        output.push('>');
+    }
+}
+
+/// The bytes one export may spend on its images: the bytes it inflates
+/// and the `data:` URIs it writes, each time it writes one. Once they are
+/// spent, an image is written as its alternative-text placeholder, so a
+/// picture referenced many times, or many large pictures, cannot make the
+/// export unbounded.
+#[cfg(any(feature = "doc", feature = "docx"))]
+pub(super) struct ImageBudget {
+    remaining: Cell<u64>,
+    /// The `data:` URIs already encoded, by the length and two keyed
+    /// hashes of their source bytes.
+    uris: RefCell<HashMap<(usize, u64, u64), Rc<str>>>,
+    hashers: (RandomState, RandomState),
+}
+
+#[cfg(any(feature = "doc", feature = "docx"))]
+impl ImageBudget {
+    /// The budget of one export: the default ceiling of a text conversion's
+    /// output.
+    pub(super) fn new() -> Self {
+        Self::with_limit(litchi_core::text_output::DEFAULT_MAX_TEXT_OUTPUT_BYTES)
+    }
+
+    /// A budget of `limit` bytes.
+    pub(super) fn with_limit(limit: u64) -> Self {
+        Self {
+            remaining: Cell::new(limit),
+            uris: RefCell::new(HashMap::new()),
+            hashers: (RandomState::new(), RandomState::new()),
+        }
+    }
+
+    /// Spend `bytes` bytes, if that many remain.
+    pub(super) fn spend(&self, bytes: usize) -> bool {
+        let bytes = u64::try_from(bytes).unwrap_or(u64::MAX);
+        match self.remaining.get().checked_sub(bytes) {
+            Some(rest) => {
+                self.remaining.set(rest);
+                true
+            },
+            None => false,
+        }
+    }
+
+    /// The image of the stored bytes `source`, of MIME type `mime`, with
+    /// `load` making the bytes to embed from them (inflating them, or
+    /// adding a file header; it spends what it inflates). Bytes stored once
+    /// and referenced again are loaded and encoded once. The image is its
+    /// placeholder when `load` gives nothing or the budget is spent.
+    pub(super) fn image<'s>(
+        &self,
+        alt: String,
+        title: Option<String>,
+        mime: &str,
+        source: &'s [u8],
+        load: impl FnOnce(&Self, &'s [u8]) -> Option<std::borrow::Cow<'s, [u8]>>,
+    ) -> EmbeddedImage {
+        if self.remaining.get() == 0 {
+            return EmbeddedImage::placeholder(alt);
+        }
+        let key = (
+            source.len(),
+            self.hashers.0.hash_one(source),
+            self.hashers.1.hash_one(source),
+        );
+        let cached = self.uris.borrow().get(&key).cloned();
+        let uri = match cached {
+            Some(uri) => uri,
+            None => {
+                let Some(bytes) = load(self, source) else {
+                    return EmbeddedImage::placeholder(alt);
+                };
+                if data_uri_len(mime, bytes.len()) > self.remaining.get() {
+                    return EmbeddedImage::placeholder(alt);
+                }
+                let uri: Rc<str> = data_uri(mime, &bytes).into();
+                self.uris.borrow_mut().insert(key, Rc::clone(&uri));
+                uri
+            },
+        };
+        if !self.spend(uri.len()) {
+            return EmbeddedImage::placeholder(alt);
+        }
+        EmbeddedImage {
+            alt,
+            title,
+            data_uri: Some(uri),
+        }
+    }
+}
+
+/// The length of the `data:` URI of `len` bytes of MIME type `mime`.
+#[cfg(any(feature = "doc", feature = "docx"))]
+fn data_uri_len(mime: &str, len: usize) -> u64 {
+    let encoded = u64::try_from(len.div_ceil(3))
+        .unwrap_or(u64::MAX)
+        .saturating_mul(4);
+    u64::try_from(mime.len())
+        .unwrap_or(u64::MAX)
+        .saturating_add(13)
+        .saturating_add(encoded)
+}
+
+/// A base64 `data:` URI of `bytes`, of MIME type `mime`.
+#[cfg(any(feature = "doc", feature = "docx"))]
+fn data_uri(mime: &str, bytes: &[u8]) -> String {
+    let mut uri = String::with_capacity(
+        mime.len()
+            .saturating_add(13)
+            .saturating_add(bytes.len().div_ceil(3).saturating_mul(4)),
+    );
+    uri.push_str("data:");
+    uri.push_str(mime);
+    uri.push_str(";base64,");
+    BASE64.encode_string(bytes, &mut uri);
+    uri
+}
+
+/// Escape `text` for a double-quoted HTML attribute value.
+#[cfg(any(feature = "doc", feature = "rtf"))]
+pub(super) fn escape_html_attribute(output: &mut String, text: &str) {
+    for character in text.chars() {
+        match character {
+            '&' => output.push_str("&amp;"),
+            '<' => output.push_str("&lt;"),
+            '>' => output.push_str("&gt;"),
+            '"' => output.push_str("&quot;"),
+            other => output.push(other),
+        }
+    }
+}
+
+/// The type of the field whose instruction is `instruction`: its first
+/// word, in upper case.
+#[cfg(any(feature = "doc", feature = "docx"))]
+pub(super) fn field_keyword(instruction: &str) -> String {
+    instruction
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_uppercase()
+}
+
+/// Whether a field of type `keyword` draws what it shows from its
+/// instruction when it has no cached result, in a way Markdown cannot
+/// show: an equation (`EQ`).
+#[cfg(any(feature = "doc", feature = "docx"))]
+pub(super) fn draws_from_instruction(keyword: &str) -> bool {
+    keyword == "EQ"
+}
+
+/// The character a `SYMBOL` field without a cached result shows, from its
+/// instruction `SYMBOL code [\f font] [\u] ...` (ECMA-376 Part 1
+/// §17.16.5.64): a character of a symbol font as the private-use form
+/// `F000` plus its code, as Word stores symbol characters, a code with
+/// `\u` or above 255 as that Unicode character, and another code as its
+/// Windows-1252 character. `None` when the instruction is not a `SYMBOL`
+/// field or cannot be read, or names a Shift-JIS character (`\j`).
+#[cfg(any(feature = "doc", feature = "docx"))]
+pub(super) fn symbol_field_text(instruction: &str) -> Option<String> {
+    let words = field_words(instruction);
+    if !words.first()?.eq_ignore_ascii_case("SYMBOL") {
+        return None;
+    }
+    let code = words.get(1)?;
+    let code = match code.strip_prefix("0x").or_else(|| code.strip_prefix("0X")) {
+        Some(hex) => u32::from_str_radix(hex, 16).ok()?,
+        None => code.parse::<u32>().ok()?,
+    };
+    let mut font = None;
+    let mut unicode = false;
+    let mut rest = words.iter().skip(2);
+    while let Some(word) = rest.next() {
+        match word.to_ascii_lowercase().as_str() {
+            "\\f" => font = rest.next(),
+            "\\u" => unicode = true,
+            "\\j" => return None,
+            _ => {},
+        }
+    }
+    let symbol_font = font.is_some_and(|font| {
+        let font = font.to_ascii_lowercase();
+        font == "symbol"
+            || font.starts_with("wingdings")
+            || font == "webdings"
+            || font == "zapf dingbats"
+            || font == "marlett"
+    });
+    let character = if symbol_font && code < 0x100 {
+        char::from_u32(0xF000 + code)
+    } else if unicode || code >= 0x100 {
+        char::from_u32(code)
+    } else {
+        windows_1252(code)
+    }?;
+    Some(character.to_string())
+}
+
+/// The words of a field instruction: runs of non-space characters, or the
+/// text between double quotes.
+#[cfg(any(feature = "doc", feature = "docx"))]
+fn field_words(instruction: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut characters = instruction.chars().peekable();
+    while let Some(&character) = characters.peek() {
+        if character.is_whitespace() || character.is_control() {
+            characters.next();
+        } else if character == '"' {
+            characters.next();
+            words.push(characters.by_ref().take_while(|&c| c != '"').collect());
+        } else {
+            let mut word = String::new();
+            while let Some(&character) = characters.peek() {
+                if character.is_whitespace() || character.is_control() || character == '"' {
+                    break;
+                }
+                word.push(character);
+                characters.next();
+            }
+            words.push(word);
+        }
+    }
+    words
+}
+
+/// The Windows-1252 character of the byte `code`.
+#[cfg(any(feature = "doc", feature = "docx"))]
+fn windows_1252(code: u32) -> Option<char> {
+    const HIGH: [u32; 32] = [
+        0x20AC, 0x81, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
+        0x2039, 0x0152, 0x8D, 0x017D, 0x8F, 0x90, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013,
+        0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D, 0x017E, 0x0178,
+    ];
+    let code = match code {
+        0x80..=0x9F => HIGH[usize::try_from(code - 0x80).ok()?],
+        _ => code,
+    };
+    char::from_u32(code)
+}
+
+/// A footnote or endnote a paragraph refers to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(super) enum NoteKey {
+    /// A footnote, by the number the format identifies it with.
+    Footnote(u32),
+    /// An endnote, by the number the format identifies it with.
+    Endnote(u32),
+}
+
+impl NoteKey {
+    /// The Markdown footnote label: `fn-N` or `en-N`.
+    pub(super) fn label(self) -> String {
+        match self {
+            Self::Footnote(id) => format!("fn-{id}"),
+            Self::Endnote(id) => format!("en-{id}"),
+        }
+    }
+
+    /// Append the note reference `[^label]` to `output`.
+    pub(super) fn write_reference(self, output: &mut String) {
+        output.push_str("[^");
+        output.push_str(&self.label());
+        output.push(']');
+    }
+}
+
+/// Append the note definition `[^label]: body` to `output`, with the body's
+/// continuation lines indented by four spaces so that they stay inside it.
+pub(super) fn append_note_definition(output: &mut String, key: NoteKey, body: &str) {
+    key.write_reference(output);
+    output.push_str(": ");
+    let mut first = true;
+    for line in body.split('\n') {
+        if first {
+            first = false;
+        } else {
+            output.push('\n');
+            output.push_str("    ");
+        }
+        output.push_str(line);
+    }
+    output.push('\n');
+}
+
+/// One piece of a projected paragraph, with the index of the run it comes
+/// from.
+#[cfg(any(feature = "doc", feature = "rtf"))]
+#[derive(Debug)]
+pub(super) enum Piece {
+    /// Shown text of the run, written with the run's formatting.
+    Text(String),
+    /// Text written without the run's formatting: a field result the
+    /// format keeps apart from the runs.
+    #[cfg_attr(
+        not(feature = "rtf"),
+        allow(dead_code, reason = "only the RTF projection writes unformatted text")
+    )]
+    Plain(String),
+    /// The whole run, through the ordinary run writer (an equation).
+    #[cfg(feature = "doc")]
+    Run,
+    /// A paragraph mark inside a field's result: what follows starts a
+    /// new paragraph.
+    #[cfg(feature = "rtf")]
+    Break,
+    /// The start of a link.
+    LinkStart,
+    /// The end of a link and its destination.
+    LinkEnd {
+        destination: String,
+        title: Option<String>,
+    },
+    /// A note reference.
+    Note(NoteKey),
+    /// A picture.
+    #[cfg(feature = "doc")]
+    Image(EmbeddedImage),
+}
+
+#[cfg(all(test, any(feature = "doc", feature = "docx")))]
+mod tests {
+    use std::borrow::Cow;
+    use std::cell::Cell;
+
+    use super::{ImageBudget, symbol_field_text};
+
+    #[test]
+    fn symbol_fields_show_their_character() {
+        let symbol = |instruction: &str| symbol_field_text(instruction);
+        assert_eq!(
+            symbol(" SYMBOL 183 \\f \"Symbol\" \\s 10 \\h").as_deref(),
+            Some("\u{f0b7}")
+        );
+        assert_eq!(symbol("SYMBOL 169 \\f Arial").as_deref(), Some("\u{a9}"));
+        assert_eq!(symbol("SYMBOL 0x93").as_deref(), Some("\u{201c}"));
+        assert_eq!(symbol("SYMBOL 8364 \\u").as_deref(), Some("\u{20ac}"));
+        assert_eq!(symbol("SYMBOL 130 \\j"), None);
+        assert_eq!(symbol("SYMBOL"), None);
+        assert_eq!(symbol("PAGE"), None);
+    }
+
+    #[test]
+    fn repeated_image_is_loaded_once_and_spent_each_time() {
+        // "data:image/png;base64," and four base64 characters: 26 bytes.
+        let budget = ImageBudget::with_limit(60);
+        let loads = Cell::new(0);
+        let source = b"abc".to_vec();
+        let mut images = Vec::new();
+        for _ in 0..3 {
+            images.push(
+                budget.image(String::new(), None, "image/png", &source, |_, bytes| {
+                    loads.set(loads.get() + 1);
+                    Some(Cow::Borrowed(bytes))
+                }),
+            );
+        }
+        assert_eq!(loads.get(), 1);
+        assert!(!images[0].is_placeholder());
+        assert!(!images[1].is_placeholder());
+        // The third copy would pass the budget: it is the placeholder.
+        assert!(images[2].is_placeholder());
+        let mut written = String::new();
+        images[1].write(&mut written);
+        assert_eq!(written, "![](<data:image/png;base64,YWJj>)");
+    }
+
+    #[test]
+    fn spent_budget_skips_loading_and_failed_load_is_placeholder() {
+        let budget = ImageBudget::with_limit(10);
+        let image = budget.image("alt".to_owned(), None, "image/png", b"xyz", |budget, _| {
+            // Inflating more than the budget leaves nothing to embed.
+            budget.spend(11).then(|| Cow::Owned(vec![0; 11]))
+        });
+        assert!(image.is_placeholder());
+        let mut written = String::new();
+        image.write(&mut written);
+        assert_eq!(written, "![alt]");
+        assert!(budget.spend(10));
+        let mut called = false;
+        let image = budget.image(String::new(), None, "image/png", b"other", |_, bytes| {
+            called = true;
+            Some(Cow::Borrowed(bytes))
+        });
+        assert!(image.is_placeholder());
+        assert!(!called);
+    }
+}
