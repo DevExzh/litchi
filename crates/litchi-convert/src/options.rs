@@ -192,6 +192,7 @@ pub struct Options {
     pub on_loss: OnLoss,
     /// Check the generated output for fidelity losses. Enabled by default.
     /// A disabled check omits findings discovered only by inspecting the output.
+    /// Native writers still apply their package and record validation.
     pub verify_output: bool,
     /// The policy for pictures the target cannot hold.
     pub images: ImagePolicy,
@@ -231,8 +232,8 @@ impl Default for Options {
 }
 
 impl Options {
-    /// The default options: degrade with findings, transcode pictures to PNG,
-    /// default limits, no shared budget.
+    /// Default options enable output verification, record fidelity losses,
+    /// transcode pictures to PNG and apply the standard resource ceilings.
     #[must_use]
     pub fn new() -> Self {
         Self::default()

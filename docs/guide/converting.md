@@ -52,7 +52,8 @@ as bytes.
 Converters check the generated output by default. Use
 `litchi::ConversionOptions::new().verify_output(false)` to skip the output
 fidelity check. The report still includes losses found while reading the source
-and writing the target. A loss visible only in the generated output can then go
+and writing the target. Native writers still validate the packages they build,
+including the worksheets in an XLSB workbook. A loss visible only in the generated output can then go
 unreported, including under `ConversionOnLoss::Fail`.
 
 The CLI accepts `--no-verify-output` and `--fail-on-loss` on
