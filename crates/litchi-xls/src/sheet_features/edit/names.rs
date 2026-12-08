@@ -5,10 +5,39 @@ use super::{Edit, Error, Globals, RefusalKind, Result, refused, stream};
 use crate::defined_names::{
     NAME_CMT_RECORD_TYPE, NAME_FN_GRP12_RECORD_TYPE, NAME_PUBLISH_RECORD_TYPE,
 };
-use crate::writer::{Area, FormulaTokenizer, Ptg, Ref};
+use crate::formula_expr::{self, EncodeContext, NameToken, Root};
+use litchi_sheet::formula::{Expr, Function, NameRef, SheetScope};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn invalid(message: &'static str) -> Error {
     refused(RefusalKind::InvalidValue, message)
+}
+
+/// Excel reserves grid addresses in both A1 and R1C1 notation. Its current
+/// grid is wider than the BIFF8 grid that the formula encoder can write.
+fn cell_name(name: &str) -> bool {
+    if litchi_core::selector::CellRef::parse(name).is_some()
+        || crate::writer::Ref::parse(name).is_ok()
+    {
+        return true;
+    }
+    let (row, column) = if let Some(rest) = name.strip_prefix(['R', 'r'])
+        && let Some(parts) = rest.split_once(['C', 'c'])
+    {
+        parts
+    } else if let Some(rest) = name.strip_prefix(['C', 'c'])
+        && let Some((col, row)) = rest.split_once(['R', 'r'])
+    {
+        (row, col)
+    } else {
+        return false;
+    };
+    let component = |s: &str, limit| {
+        s.is_empty()
+            || (s.bytes().all(|b| b.is_ascii_digit())
+                && s.parse::<u32>().is_ok_and(|i| (1..=limit).contains(&i)))
+    };
+    component(row, litchi_sheet::ROWS) && component(column, litchi_sheet::COLUMNS)
 }
 
 fn name_bytes(name: &str) -> Result<(u8, Vec<u8>)> {
@@ -16,10 +45,12 @@ fn name_bytes(name: &str) -> Result<(u8, Vec<u8>)> {
     if !chars
         .next()
         .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '\\'))
-        || !chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'))
+        || !chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '\\' | '?' | '\u{061f}'))
         || name.eq_ignore_ascii_case("r")
         || name.eq_ignore_ascii_case("c")
-        || Ref::parse(name).is_ok()
+        || name.eq_ignore_ascii_case("TRUE")
+        || name.eq_ignore_ascii_case("FALSE")
+        || cell_name(name)
     {
         return Err(invalid("invalid Excel defined name"));
     }
@@ -57,60 +88,86 @@ fn user_name(payload: &[u8]) -> Result<String> {
     Ok(crate::utils::parse_string_record_lossy(&text)?)
 }
 
+struct NameLinks(BTreeMap<String, u16>);
+
+impl EncodeContext for NameLinks {
+    fn ixti(&mut self, scope: &SheetScope) -> Option<u16> {
+        match scope {
+            SheetScope::Sheet(sheet) => self.0.get(sheet).copied(),
+            _ => None,
+        }
+    }
+    fn name(&mut self, _: &NameRef) -> Option<NameToken> {
+        None
+    }
+    fn function(&mut self, _: &Function) -> Option<NameToken> {
+        None
+    }
+}
+
 fn compile(stream: &mut Vec<u8>, scope: Option<usize>, expression: &str) -> Result<Vec<u8>> {
-    let expression = expression
-        .trim()
-        .strip_prefix('=')
-        .unwrap_or(expression.trim());
-    if let Some((sheet, area)) = expression.rsplit_once('!')
-        && !sheet.contains('"')
-    {
-        let sheet = sheet
-            .strip_prefix('\'')
-            .and_then(|s| s.strip_suffix('\''))
-            .map_or_else(|| sheet.to_owned(), |s| s.replace("''", "'"));
-        let globals = Globals::parse(stream)?;
-        let index = globals
-            .bounds
+    let text = expression.trim();
+    if text.strip_prefix('=').unwrap_or(text).chars().count() > formula_expr::MAX_FORMULA_CHARS {
+        return Err(invalid(
+            "the defined-name formula exceeds the BIFF8 text limit",
+        ));
+    }
+    let mut expr = litchi_sheet::formula::text::parse(text)
+        .map_err(|err| crate::Error::InvalidFormula(err.to_string()))?;
+    let globals = Globals::parse(stream)?;
+    let tabs: Vec<_> = globals
+        .bounds
+        .iter()
+        .map(|b| super::read::sheet_name(b.record.payload(stream)))
+        .collect();
+    let local = scope.and_then(|i| tabs.get(i)).and_then(Option::as_ref);
+    let mut needed = BTreeSet::new();
+    let mut admission = Ok(());
+    expr.walk_mut(&mut |node| match node {
+        Expr::Reference(reference) => {
+            if reference.scope == SheetScope::Local {
+                if let Some(name) = local {
+                    reference.scope = SheetScope::Sheet(name.clone());
+                } else {
+                    admission = Err(invalid(
+                        "a workbook-scoped defined name requires a sheet-qualified cell reference",
+                    ));
+                }
+            }
+            if let SheetScope::Sheet(name) = &reference.scope {
+                needed.insert(name.clone());
+            }
+        },
+        Expr::Call(Function::Named(name), _)
+            if matches!(name.as_str(), "CALL" | "REGISTER.ID" | "EXEC") =>
+        {
+            admission = Err(invalid(
+                "the defined-name formula calls an unsupported function",
+            ));
+        },
+        _ => {},
+    });
+    admission?;
+    let mut links = NameLinks(BTreeMap::new());
+    for name in needed {
+        let index = tabs
             .iter()
-            .position(|bound| {
-                super::read::sheet_name(bound.record.payload(stream))
-                    .is_some_and(|name| crate::sheet_name::equivalent(&name, &sheet))
+            .position(|t| {
+                t.as_deref()
+                    .is_some_and(|tab| crate::sheet_name::equivalent(tab, &name))
             })
             .ok_or_else(|| invalid("the defined name refers to a missing worksheet"))?;
         globals.worksheet(index)?;
-        let (first, last) = area.split_once(':').unwrap_or((area, area));
-        let area = Area::new(Ref::parse(first)?.abs(), Ref::parse(last)?.abs())?;
-        let (xti, _) = Edit::internal_xti(stream, index)?;
-        return Ok(crate::writer::formula::encode_ptg_tokens(&[Ptg::Area3d(
-            xti, area,
-        )])?);
+        links.0.insert(name, Edit::internal_xti(stream, index)?.0);
     }
-    let mut tokens = FormulaTokenizer::extended().tokenize(expression)?;
-    let mut xti = None;
-    for token in &mut tokens {
-        let area = match *token {
-            Ptg::Area(area) => area,
-            Ptg::Ref(reference) => Area::new(reference, reference)?,
-            _ => continue,
-        };
-        let sheet = scope.ok_or_else(|| {
-            invalid("a workbook-scoped defined name requires a sheet-qualified cell reference")
-        })?;
-        let index = match xti {
-            Some(index) => index,
-            None => {
-                let (index, _) = Edit::internal_xti(stream, sheet)?;
-                xti = Some(index);
-                index
-            },
-        };
-        *token = Ptg::Area3d(index, area);
+    let encoded = formula_expr::encode(&expr, Root::Name, &mut links)
+        .map_err(|e| crate::Error::InvalidFormula(e.to_string()))?;
+    if !encoded.extra.is_empty() {
+        return Err(invalid(
+            "the defined-name formula requires array constant data",
+        ));
     }
-    if tokens.is_empty() {
-        return Err(invalid("a defined-name formula is empty"));
-    }
-    Ok(crate::writer::formula::encode_ptg_tokens_by_arity(&tokens)?)
+    Ok(encoded.rgce)
 }
 
 fn companion(kind: u16) -> bool {
@@ -429,5 +486,56 @@ mod tests {
         );
         let saved = edit.commit().unwrap().into_package();
         assert_eq!(saved.reader_ref().unwrap().defined_names().len(), 2);
+    }
+    #[test]
+    fn compound_name_formulas_bind_each_reference_inside_the_expression() {
+        let mut builder = crate::Builder::new();
+        builder.add_worksheet("Data").unwrap();
+        builder.add_worksheet("O'Brien!").unwrap();
+        let package = builder.build().unwrap();
+        let mut edit = package.edit_sheet_features().unwrap();
+        edit.add_defined_name("Totals", "SUM(Data!A1:A3)", None)
+            .unwrap();
+        edit.add_defined_name(
+            "Combined",
+            r#"SUM('O''Brien!'!$B$1:$B$3)+LEN("!")+A1"#,
+            Some(0),
+        )
+        .unwrap();
+        assert!(
+            edit.add_defined_name("Bad", "SUM(Missing!A1:A3)", None)
+                .is_err()
+        );
+        let saved = edit.commit().unwrap().into_package();
+        let names = saved.reader_ref().unwrap().defined_names();
+        assert_eq!(names.len(), 2);
+        assert_eq!(names[0].formula.as_deref(), Some("=SUM('Data'!A1:A3)"));
+        let combined = names[1].formula.as_deref().unwrap();
+        assert!(combined.contains("'O''Brien!'!$B$1:$B$3"), "{combined}");
+        assert!(combined.contains(r#"LEN("!")"#), "{combined}");
+        assert!(combined.contains("'Data'!A1"), "{combined}");
+    }
+
+    #[test]
+    fn excel_address_spellings_are_refused_as_names() {
+        for name in [
+            "A1",
+            "IV65536",
+            "XFD1048576",
+            "r1c1",
+            "C4R12",
+            "RC",
+            "R1C",
+            "RC4",
+            "R",
+            "c",
+            "TRUE",
+            "False",
+        ] {
+            assert!(name_bytes(name).is_err(), "{name}");
+        }
+        for name in ["X", "XFE1048576", "Regional.Total", "R1C1Totals", "R1_C1"] {
+            assert!(name_bytes(name).is_ok(), "{name}");
+        }
     }
 }
