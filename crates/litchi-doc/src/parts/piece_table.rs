@@ -112,6 +112,8 @@ impl TextPiece {
 pub struct PieceTable {
     /// All text pieces, sorted by CP
     pieces: Vec<TextPiece>,
+    /// Whether the exclusive CP ends are ordered, as they are in a valid PlcPcd.
+    ordered_ends: bool,
     /// The same pieces ordered by physical FC, with a prefix maximum end.
     ///
     /// Fast-save documents may place logical pieces out of physical order and
@@ -261,6 +263,7 @@ impl PieceTable {
         let physical_index = Self::build_physical_index(&pieces);
 
         Some(Self {
+            ordered_ends: pieces.is_sorted_by_key(|piece| piece.cp_end),
             pieces,
             physical_index,
             tolerance,
@@ -309,10 +312,15 @@ impl PieceTable {
     /// Find the text piece containing a given CP.
     #[must_use]
     pub fn piece_for_cp(&self, cp: u32) -> Option<&TextPiece> {
-        // Binary search for efficiency
+        if self.ordered_ends {
+            let index = self.pieces.partition_point(|piece| piece.cp_end <= cp);
+            return self.pieces.get(index).filter(|piece| piece.cp_start <= cp);
+        }
+        // An inverted PLCF can leave overlapping pieces after sorting by start.
+        // Preserve the first containing piece in that case.
         self.pieces
             .iter()
-            .find(|piece| cp >= piece.cp_start && cp < piece.cp_end)
+            .find(|piece| piece.cp_start <= cp && cp < piece.cp_end)
     }
 
     fn resolve_property_modifier(prm: u16, property_groups: &[Vec<u8>]) -> Option<Vec<u8>> {
@@ -469,9 +477,41 @@ mod tests {
         pieces.sort_by_key(|piece| piece.cp_start);
         let physical_index = PieceTable::build_physical_index(&pieces);
         PieceTable {
+            ordered_ends: pieces.is_sorted_by_key(|piece| piece.cp_end),
             pieces,
             physical_index,
             tolerance: ToleranceReport::default(),
+        }
+    }
+
+    #[test]
+    fn cp_lookup_keeps_half_open_boundaries_and_first_overlapping_piece() {
+        for ranges in [
+            &[(2, 2), (2, 6), (6, 6), (6, 8), (10, 12)][..],
+            &[(2, 12), (3, 3), (4, 6), (6, 15)],
+        ] {
+            let table = table_from_pieces(
+                ranges
+                    .iter()
+                    .map(|&(cp_start, cp_end)| TextPiece {
+                        cp_start,
+                        cp_end,
+                        fc: cp_start,
+                        is_unicode: false,
+                        property_modifier: Vec::new(),
+                    })
+                    .collect(),
+            );
+            for cp in 0..=16 {
+                let first = table
+                    .pieces
+                    .iter()
+                    .find(|p| p.cp_start <= cp && cp < p.cp_end);
+                assert_eq!(
+                    table.piece_for_cp(cp).map(std::ptr::from_ref),
+                    first.map(std::ptr::from_ref)
+                );
+            }
         }
     }
 
