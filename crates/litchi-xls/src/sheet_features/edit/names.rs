@@ -1,0 +1,541 @@
+//! User-defined Lbl records. PtgName refers to their ordinal, so a new name
+//! follows every existing name and all optional records owned by the last one.
+
+use super::{Edit, Error, Globals, RefusalKind, Result, refused, stream};
+use crate::defined_names::{
+    NAME_CMT_RECORD_TYPE, NAME_FN_GRP12_RECORD_TYPE, NAME_PUBLISH_RECORD_TYPE,
+};
+use crate::formula_expr::{self, EncodeContext, NameToken, Root};
+use litchi_sheet::formula::{Expr, Function, NameRef, SheetScope};
+use std::collections::{BTreeMap, BTreeSet};
+
+fn invalid(message: &'static str) -> Error {
+    refused(RefusalKind::InvalidValue, message)
+}
+
+/// Excel reserves grid addresses in both A1 and R1C1 notation. Its current
+/// grid is wider than the BIFF8 grid that the formula encoder can write.
+fn cell_name(name: &str) -> bool {
+    if litchi_core::selector::CellRef::parse(name).is_some()
+        || crate::writer::Ref::parse(name).is_ok()
+    {
+        return true;
+    }
+    let (row, column) = if let Some(rest) = name.strip_prefix(['R', 'r'])
+        && let Some(parts) = rest.split_once(['C', 'c'])
+    {
+        parts
+    } else if let Some(rest) = name.strip_prefix(['C', 'c'])
+        && let Some((col, row)) = rest.split_once(['R', 'r'])
+    {
+        (row, col)
+    } else {
+        return false;
+    };
+    let component = |s: &str, limit| {
+        s.is_empty()
+            || (s.bytes().all(|b| b.is_ascii_digit())
+                && s.parse::<u32>().is_ok_and(|i| (1..=limit).contains(&i)))
+    };
+    component(row, litchi_sheet::ROWS) && component(column, litchi_sheet::COLUMNS)
+}
+
+fn name_bytes(name: &str) -> Result<(u8, Vec<u8>)> {
+    let mut chars = name.chars();
+    if !chars
+        .next()
+        .is_some_and(|c| c.is_alphabetic() || matches!(c, '_' | '\\'))
+        || !chars.all(|c| c.is_alphanumeric() || matches!(c, '_' | '.' | '\\' | '?' | '\u{061f}'))
+        || name.eq_ignore_ascii_case("r")
+        || name.eq_ignore_ascii_case("c")
+        || name.eq_ignore_ascii_case("TRUE")
+        || name.eq_ignore_ascii_case("FALSE")
+        || cell_name(name)
+    {
+        return Err(invalid("invalid Excel defined name"));
+    }
+    let count = u8::try_from(name.encode_utf16().count())
+        .map_err(|_| invalid("an Excel defined name exceeds 255 UTF-16 units"))?;
+    let wide = name.chars().any(|c| u32::from(c) > 255);
+    let mut bytes = vec![u8::from(wide)];
+    for unit in name.encode_utf16() {
+        if wide {
+            bytes.extend(unit.to_le_bytes());
+        } else {
+            bytes.push(unit as u8);
+        }
+    }
+    Ok((count, bytes))
+}
+
+fn name_end(payload: &[u8], count: usize, start: usize) -> Result<usize> {
+    let flags = *payload
+        .get(start)
+        .ok_or_else(|| invalid("truncated defined name"))?;
+    let end = start + 1 + count * (1 + usize::from(flags & 1));
+    if flags > 1 || end > payload.len() {
+        return Err(invalid("malformed defined name text"));
+    }
+    Ok(end)
+}
+
+fn user_name(payload: &[u8]) -> Result<String> {
+    let count = *payload
+        .get(3)
+        .ok_or_else(|| invalid("truncated Lbl header"))?;
+    let mut text = vec![count, 0];
+    text.extend_from_slice(&payload[14..name_end(payload, usize::from(count), 14)?]);
+    Ok(crate::utils::parse_string_record_lossy(&text)?)
+}
+
+struct NameLinks(BTreeMap<String, u16>);
+
+impl EncodeContext for NameLinks {
+    fn ixti(&mut self, scope: &SheetScope) -> Option<u16> {
+        match scope {
+            SheetScope::Sheet(sheet) => self.0.get(sheet).copied(),
+            _ => None,
+        }
+    }
+    fn name(&mut self, _: &NameRef) -> Option<NameToken> {
+        None
+    }
+    fn function(&mut self, _: &Function) -> Option<NameToken> {
+        None
+    }
+}
+
+fn compile(stream: &mut Vec<u8>, scope: Option<usize>, expression: &str) -> Result<Vec<u8>> {
+    let text = expression.trim();
+    if text.strip_prefix('=').unwrap_or(text).chars().count() > formula_expr::MAX_FORMULA_CHARS {
+        return Err(invalid(
+            "the defined-name formula exceeds the BIFF8 text limit",
+        ));
+    }
+    let mut expr = litchi_sheet::formula::text::parse(text)
+        .map_err(|err| crate::Error::InvalidFormula(err.to_string()))?;
+    let globals = Globals::parse(stream)?;
+    let tabs: Vec<_> = globals
+        .bounds
+        .iter()
+        .map(|b| super::read::sheet_name(b.record.payload(stream)))
+        .collect();
+    let local = scope.and_then(|i| tabs.get(i)).and_then(Option::as_ref);
+    let mut needed = BTreeSet::new();
+    let mut admission = Ok(());
+    expr.walk_mut(&mut |node| match node {
+        Expr::Reference(reference) => {
+            if reference.scope == SheetScope::Local {
+                if let Some(name) = local {
+                    reference.scope = SheetScope::Sheet(name.clone());
+                } else {
+                    admission = Err(invalid(
+                        "a workbook-scoped defined name requires a sheet-qualified cell reference",
+                    ));
+                }
+            }
+            if let SheetScope::Sheet(name) = &reference.scope {
+                needed.insert(name.clone());
+            }
+        },
+        Expr::Call(Function::Named(name), _)
+            if matches!(name.as_str(), "CALL" | "REGISTER.ID" | "EXEC") =>
+        {
+            admission = Err(invalid(
+                "the defined-name formula calls an unsupported function",
+            ));
+        },
+        _ => {},
+    });
+    admission?;
+    let mut links = NameLinks(BTreeMap::new());
+    for name in needed {
+        let index = tabs
+            .iter()
+            .position(|t| {
+                t.as_deref()
+                    .is_some_and(|tab| crate::sheet_name::equivalent(tab, &name))
+            })
+            .ok_or_else(|| invalid("the defined name refers to a missing worksheet"))?;
+        globals.worksheet(index)?;
+        links.0.insert(name, Edit::internal_xti(stream, index)?.0);
+    }
+    let encoded = formula_expr::encode(&expr, Root::Name, &mut links)
+        .map_err(|e| crate::Error::InvalidFormula(e.to_string()))?;
+    if !encoded.extra.is_empty() {
+        return Err(invalid(
+            "the defined-name formula requires array constant data",
+        ));
+    }
+    Ok(encoded.rgce)
+}
+
+fn companion(kind: u16) -> bool {
+    matches!(
+        kind,
+        stream::CONTINUE
+            | NAME_CMT_RECORD_TYPE
+            | NAME_PUBLISH_RECORD_TYPE
+            | NAME_FN_GRP12_RECORD_TYPE
+    )
+}
+
+/// The part of WORKBOOKCONTENT following the tab catalog, metadata,
+/// calculation settings and Country ([MS-XLS] 2.1.7.20.3). Lbl also
+/// occurs earlier in WORKBOOKCONTENT, before PROTECTION.
+fn name_region(globals: &Globals) -> &[stream::Raw] {
+    let start = globals
+        .records
+        .iter()
+        .rposition(|record| {
+            matches!(
+                record.kind,
+                stream::BOUND_SHEET
+                    | crate::environment::COUNTRY_RECORD_TYPE
+                    | crate::mdx_metadata::MDT_INFO_RECORD_TYPE
+                    ..=crate::mdx_metadata::MDB_RECORD_TYPE
+                        | crate::calculation::MTR_SETTINGS_RECORD_TYPE
+                        | crate::calculation::FORCE_FULL_CALCULATION_RECORD_TYPE
+            )
+        })
+        .map_or(0, |i| i + 1);
+    let records = &globals.records[start..];
+    let continued = records
+        .iter()
+        .take_while(|r| r.kind == stream::CONTINUE_FRT12)
+        .count();
+    &records[continued..]
+}
+
+/// The position of the first supporting link, when creating the link table.
+pub(super) fn first_link_position(globals: &Globals) -> Result<usize> {
+    name_region(globals)
+        .first()
+        .map(|r| r.start)
+        .ok_or_else(|| invalid("workbook globals have no EOF"))
+}
+
+/// Append after the complete supporting-link and defined-name families.
+/// NameCmt, NameFnGrp12 and NamePublish identify their preceding Lbl.
+pub(super) fn append_position(globals: &Globals) -> Result<usize> {
+    let records = name_region(globals);
+    let Some(last) = records.iter().rposition(|r| {
+        matches!(
+            r.kind,
+            stream::LBL | stream::EXTERN_SHEET | stream::SUP_BOOK
+        )
+    }) else {
+        return first_link_position(globals);
+    };
+    let owner = records[last];
+    let end = records[last + 1..]
+        .iter()
+        .take_while(|r| match owner.kind {
+            stream::LBL => companion(r.kind),
+            stream::SUP_BOOK => matches!(
+                r.kind,
+                crate::external_link::EXTERN_NAME_RECORD_TYPE
+                    | crate::external_link::XCT_RECORD_TYPE
+                    | crate::external_link::CRN_RECORD_TYPE
+                    | stream::CONTINUE
+            ),
+            _ => r.kind == stream::CONTINUE,
+        })
+        .last()
+        .unwrap_or(&owner)
+        .end;
+    Ok(end)
+}
+
+impl Edit {
+    /// Append a user-defined name. The scope is a zero-based workbook tab or
+    /// `None` for the workbook. A definition can be a sheet-qualified range or
+    /// an expression supported by the BIFF8 formula encoder.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed error for an invalid name, scope or formula, a duplicate
+    /// in the same scope, a protected workbook, or an exhausted resource bound.
+    pub fn add_defined_name(
+        &mut self,
+        name: &str,
+        formula: &str,
+        scope: Option<usize>,
+    ) -> Result<()> {
+        self.change_name(None, Some(name), Some(formula), scope)
+    }
+
+    /// Rename or redefine an existing user name at its one-based `Lbl`
+    /// record index, preserving its scope and all other name indices.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed error for a missing, built-in or macro name, an invalid
+    /// replacement, a protected workbook, or an unsupported formula continuation.
+    pub fn set_defined_name(
+        &mut self,
+        record_index: u32,
+        name: Option<&str>,
+        formula: Option<&str>,
+    ) -> Result<()> {
+        self.change_name(Some(record_index), name, formula, None)
+    }
+
+    fn change_name(
+        &mut self,
+        record_index: Option<u32>,
+        name: Option<&str>,
+        formula: Option<&str>,
+        scope: Option<usize>,
+    ) -> Result<()> {
+        self.ensure_ready()?;
+        let globals = Globals::parse(&self.stream)?;
+        if globals.first(0x0012).is_some_and(|index| {
+            globals.records[index]
+                .payload(&self.stream)
+                .starts_with(&1u16.to_le_bytes())
+        }) {
+            return Err(refused(
+                RefusalKind::Protected,
+                "the workbook structure is protected",
+            ));
+        }
+        let labels: Vec<_> = globals
+            .records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.kind == stream::LBL)
+            .collect();
+        let selected = record_index
+            .map(|index| {
+                index
+                    .checked_sub(1)
+                    .and_then(|n| labels.get(n as usize))
+                    .copied()
+                    .ok_or_else(|| {
+                        refused(RefusalKind::NotFound, "the defined-name index is absent")
+                    })
+            })
+            .transpose()?;
+        if selected.is_none() && labels.len() >= 65_535 {
+            return Err(invalid("the workbook has too many defined names"));
+        }
+        if scope.is_some_and(|index| index >= globals.bounds.len() || index >= 65_535) {
+            return Err(invalid("the defined-name scope is outside the workbook"));
+        }
+        let mut payload =
+            selected.map_or_else(|| vec![0; 15], |(_, r)| r.payload(&self.stream).to_vec());
+        if payload.len() < 15 {
+            return Err(invalid("truncated Lbl header"));
+        }
+        if payload[0] & 0x2e != 0 {
+            return Err(refused(
+                RefusalKind::UnsupportedTarget,
+                "built-in and macro names retain their original definition",
+            ));
+        }
+        if selected.is_none() {
+            payload[8..10].copy_from_slice(&(scope.map_or(0, |i| i as u16 + 1)).to_le_bytes());
+        }
+        let itab = stream::u16_at(&payload, 8);
+        let old_name = selected.map(|_| user_name(&payload)).transpose()?;
+        let name = name.filter(|name| Some(*name) != old_name.as_deref());
+        if selected.is_some() && name.is_none() && formula.is_none() {
+            return Ok(());
+        }
+        let encoded = name.map(name_bytes).transpose()?;
+        if let Some(name) = name {
+            for &(i, r) in &labels {
+                if selected.is_some_and(|(index, _)| i == index) {
+                    continue;
+                }
+                let p = r.payload(&self.stream);
+                if p.len() < 15 {
+                    return Err(invalid("truncated Lbl header"));
+                }
+                if stream::u16_at(p, 8) != itab || p[0] & 0x20 != 0 {
+                    continue;
+                }
+                if crate::defined_names::unicode_name_eq(&user_name(p)?, name) {
+                    return Err(invalid("a defined name already exists in this scope"));
+                }
+            }
+        }
+        let old_name_end = name_end(&payload, usize::from(payload[3]), 14)?;
+        let mut candidate = self.stream.clone();
+        if let Some(formula) = formula {
+            let old_end = old_name_end + usize::from(stream::u16_at(&payload, 4));
+            let auxiliaries = payload[10..14]
+                .iter()
+                .map(|&n| usize::from(n))
+                .sum::<usize>();
+            if old_end.checked_add(auxiliaries) != Some(payload.len())
+                || selected.is_some_and(|(i, _)| {
+                    globals
+                        .records
+                        .get(i + 1)
+                        .is_some_and(|r| r.kind == stream::CONTINUE)
+                })
+            {
+                return Err(refused(
+                    RefusalKind::UnsupportedOperation,
+                    "the defined-name formula has ancillary or continued data",
+                ));
+            }
+            let tokens = compile(
+                &mut candidate,
+                itab.checked_sub(1).map(usize::from),
+                formula,
+            )?;
+            let size = u16::try_from(tokens.len())
+                .map_err(|_| invalid("defined-name formula exceeds the BIFF8 limit"))?;
+            payload[4..6].copy_from_slice(&size.to_le_bytes());
+            payload.splice(old_name_end..old_end, tokens);
+        }
+        if let Some((count, text)) = &encoded {
+            payload[3] = *count;
+            payload.splice(14..old_name_end, text.iter().copied());
+        }
+        let globals = Globals::parse(&candidate)?;
+        let slots: Vec<_> = globals
+            .records
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.kind == stream::LBL)
+            .map(|(i, _)| i)
+            .collect();
+        let bytes = stream::record(stream::LBL, &payload)?;
+        if let Some(slot) = record_index {
+            let i = slots[(slot - 1) as usize];
+            if let Some((count, name)) = encoded {
+                for record in globals.records[i + 1..]
+                    .iter()
+                    .take_while(|r| companion(r.kind))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                {
+                    let (length_at, start) = match record.kind {
+                        NAME_CMT_RECORD_TYPE => (12, 16),
+                        NAME_PUBLISH_RECORD_TYPE => (14, 16),
+                        NAME_FN_GRP12_RECORD_TYPE => (16, 18),
+                        _ => continue,
+                    };
+                    let mut p = record.payload(&candidate).to_vec();
+                    if p.len() <= start {
+                        return Err(invalid("truncated defined-name companion"));
+                    }
+                    let end = name_end(&p, usize::from(stream::u16_at(&p, length_at)), start)?;
+                    p[length_at..length_at + 2].copy_from_slice(&u16::from(count).to_le_bytes());
+                    if record.kind == NAME_FN_GRP12_RECORD_TYPE {
+                        p[12..14].copy_from_slice(&u16::from(count).to_le_bytes());
+                    }
+                    p.splice(start..end, name.iter().copied());
+                    stream::splice(
+                        &mut candidate,
+                        record.start,
+                        record.end,
+                        &stream::record(record.kind, &p)?,
+                    )?;
+                }
+            }
+            let record = globals.records[i];
+            stream::splice(&mut candidate, record.start, record.end, &bytes)?;
+        } else {
+            let at = append_position(&globals)?;
+            stream::splice(&mut candidate, at, at, &bytes)?;
+        }
+        self.step()?;
+        self.stream = candidate;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn constants_and_new_supporting_links_follow_country_in_globals() {
+        let mut builder = crate::Builder::new();
+        let sheet = builder.add_worksheet("Data").unwrap();
+        builder.write_string(sheet, 0, 0, "retained").unwrap();
+        let package = builder.build().unwrap();
+        let mut edit = package.edit_sheet_features().unwrap();
+        edit.add_defined_name("Constant", "2+3", None).unwrap();
+        let globals = Globals::parse(&edit.stream).unwrap();
+        let country = globals
+            .first(crate::environment::COUNTRY_RECORD_TYPE)
+            .unwrap();
+        assert!(globals.first(stream::SUP_BOOK).is_none());
+        assert_eq!(globals.first(stream::LBL), Some(country + 1));
+        edit.add_defined_name("Anchor", "Data!$A$1", None).unwrap();
+        let globals = Globals::parse(&edit.stream).unwrap();
+        let kinds: Vec<_> = globals.records[country + 1..country + 5]
+            .iter()
+            .map(|r| r.kind)
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                stream::SUP_BOOK,
+                stream::EXTERN_SHEET,
+                stream::LBL,
+                stream::LBL
+            ]
+        );
+        let saved = edit.commit().unwrap().into_package();
+        assert_eq!(saved.reader_ref().unwrap().defined_names().len(), 2);
+    }
+    #[test]
+    fn compound_name_formulas_bind_each_reference_inside_the_expression() {
+        let mut builder = crate::Builder::new();
+        builder.add_worksheet("Data").unwrap();
+        builder.add_worksheet("O'Brien!").unwrap();
+        let package = builder.build().unwrap();
+        let mut edit = package.edit_sheet_features().unwrap();
+        edit.add_defined_name("Totals", "SUM(Data!A1:A3)", None)
+            .unwrap();
+        edit.add_defined_name(
+            "Combined",
+            r#"SUM('O''Brien!'!$B$1:$B$3)+LEN("!")+A1"#,
+            Some(0),
+        )
+        .unwrap();
+        assert!(
+            edit.add_defined_name("Bad", "SUM(Missing!A1:A3)", None)
+                .is_err()
+        );
+        let saved = edit.commit().unwrap().into_package();
+        let names = saved.reader_ref().unwrap().defined_names();
+        assert_eq!(names.len(), 2);
+        assert_eq!(names[0].formula.as_deref(), Some("=SUM('Data'!A1:A3)"));
+        let combined = names[1].formula.as_deref().unwrap();
+        assert!(combined.contains("'O''Brien!'!$B$1:$B$3"), "{combined}");
+        assert!(combined.contains(r#"LEN("!")"#), "{combined}");
+        assert!(combined.contains("'Data'!A1"), "{combined}");
+    }
+
+    #[test]
+    fn excel_address_spellings_are_refused_as_names() {
+        for name in [
+            "A1",
+            "IV65536",
+            "XFD1048576",
+            "r1c1",
+            "C4R12",
+            "RC",
+            "R1C",
+            "RC4",
+            "R",
+            "c",
+            "TRUE",
+            "False",
+        ] {
+            assert!(name_bytes(name).is_err(), "{name}");
+        }
+        for name in ["X", "XFE1048576", "Regional.Total", "R1C1Totals", "R1_C1"] {
+            assert!(name_bytes(name).is_ok(), "{name}");
+        }
+    }
+}

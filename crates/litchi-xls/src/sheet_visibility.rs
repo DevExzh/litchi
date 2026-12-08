@@ -1,10 +1,8 @@
 //! Lossless source-backed worksheet visibility edits for BIFF8 XLS packages.
 //!
-//! This owner changes only the one-byte `hsState` field of existing
-//! `BoundSheet8` worksheet entries. It does not move sheet substreams, rewrite
-//! workbook views, or reinterpret macro/chart/module tabs. Every publication
-//! reopens the complete CFB and XLS workbook and retains an exact-source,
-//! reversible artifact patch.
+//! Updates BoundSheet8 visibility and the Window1 and Window2 fields that
+//! select and display those tabs. Publication reopens the complete workbook
+//! and retains an exact-source, reversible artifact patch.
 
 #![cfg_attr(
     not(test),
@@ -17,6 +15,8 @@
         reason = "source-backed visibility edits return typed refusals"
     )
 )]
+
+mod window;
 
 /// The sheet-visibility family error: the workbook error of the source or
 /// republished package.
@@ -112,7 +112,7 @@ impl Snapshot {
             .stream_shared(&workbook_path)
             .ok_or_else(|| Error::InvalidData("selected XLS Workbook stream disappeared".into()))?;
         let sheets = parse_directory(&workbook_stream)?;
-        require_visible_worksheet(&sheets)?;
+        require_visible_tab(&sheets)?;
         let bytes = package.source_shared();
         // The complete reader's validation-only mode: every record is
         // validated as `Reader::new` validates it; no cell is decoded, and
@@ -450,27 +450,9 @@ impl Edit {
                 diagnostics: Diagnostics::default(),
             });
         }
-        require_final_visible_worksheet(&source, &self.changes)?;
         let mut workbook = source.inner.workbook_stream.to_vec();
-        for change in &self.changes {
-            let entry = source
-                .inner
-                .sheets
-                .get(change.sheet)
-                .ok_or(Error::PatchConflict {
-                    operation: "edit sheet visibility",
-                    reason: "worksheet visibility owner is stale",
-                })?;
-            let field = workbook.get_mut(entry.visibility_offset).ok_or_else(|| {
-                Error::InvalidData("BoundSheet8 visibility field is outside Workbook".into())
-            })?;
-            if *field != encode_visibility(change.before) {
-                return Err(Error::PatchConflict {
-                    operation: "edit sheet visibility",
-                    reason: "BoundSheet8 visibility precondition is stale",
-                });
-            }
-            *field = encode_visibility(change.after);
+        for field in window::fields(&source, &self.changes)? {
+            workbook[field.offset] = field.after;
         }
         let package = ObjectPackage::open_with_options(
             source.inner.bytes.to_vec(),
@@ -514,7 +496,7 @@ impl Edit {
 
     /// Plans a protected, source-backed same-length visibility publication.
     ///
-    /// The changed `BoundSheet8` fields are submitted as bounded
+    /// The changed directory and window fields are submitted as bounded
     /// [`SameLengthStreamSplice`] values. The common CFB publisher retains the
     /// source topology and all unselected streams, while the composed target is
     /// reopened through the complete XLS reader before the plan is returned.
@@ -536,48 +518,19 @@ impl Edit {
             .filter(|change| change.before != change.after)
             .collect();
 
-        if !effective.is_empty() {
-            require_final_visible_worksheet(&source_snapshot, &self.changes)?;
-        }
-
-        let mut splices = Vec::new();
-        splices
-            .try_reserve_exact(effective.len())
-            .map_err(|_error| Error::Allocation("staging source-backed visibility splices"))?;
-        for change in &effective {
-            let entry =
-                source_snapshot
-                    .inner
-                    .sheets
-                    .get(change.sheet)
-                    .ok_or(Error::PatchConflict {
-                        operation: "edit sheet visibility",
-                        reason: "source-backed worksheet visibility owner is stale",
-                    })?;
-            let field = source_snapshot
-                .inner
-                .workbook_stream
-                .get(entry.visibility_offset)
-                .ok_or_else(|| {
-                    Error::InvalidData("BoundSheet8 visibility field is outside Workbook".into())
-                })?;
-            let before = encode_visibility(change.before);
-            if *field != before {
-                return Err(Error::PatchConflict {
-                    operation: "edit sheet visibility",
-                    reason: "BoundSheet8 visibility precondition is stale",
-                });
-            }
-            let offset = u64::try_from(entry.visibility_offset).map_err(|_error| {
-                Error::InvalidData("BoundSheet8 visibility offset exceeds u64".into())
-            })?;
-            splices.push(SameLengthStreamSplice::new(
-                source_snapshot.inner.workbook_path.clone(),
-                offset,
-                Arc::from(vec![before]),
-                Arc::from(vec![encode_visibility(change.after)]),
-            ));
-        }
+        let fields = window::fields(&source_snapshot, &self.changes)?;
+        let splice_count = fields.len();
+        let splices = fields
+            .into_iter()
+            .map(|field| {
+                SameLengthStreamSplice::new(
+                    source_snapshot.inner.workbook_path.clone(),
+                    field.offset as u64,
+                    Arc::from([field.before]),
+                    Arc::from([field.after]),
+                )
+            })
+            .collect();
 
         // Preserve the snapshot's immutable Arc ownership through CFB, exactly
         // as the comments owner does. The version is the same `(address,
@@ -610,8 +563,8 @@ impl Edit {
         let diagnostics = SourceBackedDiagnostics {
             changed_worksheets: effective.len(),
             touched_streams: usize::from(!plan.is_noop()),
-            splice_count: effective.len(),
-            replacement_bytes: u64::try_from(effective.len()).map_err(|_error| {
+            splice_count,
+            replacement_bytes: u64::try_from(splice_count).map_err(|_error| {
                 Error::InvalidData("visibility splice count exceeds u64".into())
             })?,
             changed_spans: plan.changed_spans(),
@@ -961,7 +914,7 @@ impl Patch {
     }
 
     /// Parses the bounded stable `LXSV0001` artifact envelope and certifies
-    /// that its only logical change is worksheet `BoundSheet8.hsState`.
+    /// the directory changes and their associated window selections.
     ///
     /// # Errors
     ///
@@ -1299,41 +1252,16 @@ fn require_public_readback<R: Read + Seek>(
     Ok(())
 }
 
-fn require_visible_worksheet(sheets: &[SheetEntry]) -> Result<()> {
+fn require_visible_tab(sheets: &[SheetEntry]) -> Result<()> {
     if sheets.iter().any(|sheet| {
-        sheet.kind == SheetKind::WorksheetOrDialog && sheet.visibility == SheetVisibility::Visible
+        sheet.kind != SheetKind::VbaModule && sheet.visibility == SheetVisibility::Visible
     }) {
         Ok(())
     } else {
         Err(Error::refused(
             RefusalKind::UnsupportedOperation,
             "edit sheet visibility",
-            "an XLS workbook must retain at least one visible worksheet",
-        ))
-    }
-}
-
-fn require_final_visible_worksheet(source: &Snapshot, changes: &[Change]) -> Result<()> {
-    if source
-        .inner
-        .sheets
-        .iter()
-        .enumerate()
-        .any(|(index, sheet)| {
-            sheet.kind == SheetKind::WorksheetOrDialog
-                && changes
-                    .iter()
-                    .find(|change| change.sheet == index)
-                    .map_or(sheet.visibility, |change| change.after)
-                    == SheetVisibility::Visible
-        })
-    {
-        Ok(())
-    } else {
-        Err(Error::refused(
-            RefusalKind::InvalidValue,
-            "edit sheet visibility",
-            "visibility batch would hide every worksheet",
+            "an XLS workbook must retain at least one visible sheet tab",
         ))
     }
 }
@@ -1349,7 +1277,7 @@ fn certify_workbook_transition(before: &Snapshot, after: &Snapshot) -> Result<()
             "visibility patch changes the Workbook owner inventory",
         ));
     }
-    let mut allowed = Vec::new();
+    let mut changes = Vec::new();
     for (left, right) in before.inner.sheets.iter().zip(&after.inner.sheets) {
         if left.position != right.position
             || left.name != right.name
@@ -1371,10 +1299,14 @@ fn certify_workbook_transition(before: &Snapshot, after: &Snapshot) -> Result<()
                     "visibility patch targets a non-worksheet owner",
                 ));
             }
-            allowed
+            changes
                 .try_reserve(1)
                 .map_err(|_error| Error::Allocation("certifying visibility patch fields"))?;
-            allowed.push(left.visibility_offset);
+            changes.push(Change {
+                sheet: left.position,
+                before: left.visibility,
+                after: right.visibility,
+            });
         }
         if before.workbook_stream().get(left.visibility_offset)
             != Some(&encode_visibility(left.visibility))
@@ -1388,39 +1320,28 @@ fn certify_workbook_transition(before: &Snapshot, after: &Snapshot) -> Result<()
             ));
         }
     }
-    if allowed.len() > MAX_VISIBILITY_CHANGES {
+    if changes.len() > MAX_VISIBILITY_CHANGES {
         return Err(Error::refused(
             RefusalKind::InvalidValue,
             "edit sheet visibility",
             "visibility patch exceeds its worksheet-owner limit",
         ));
     }
-    allowed.sort_unstable();
-    let mut allowed_index = 0_usize;
-    for (offset, (left, right)) in before
-        .workbook_stream()
-        .iter()
-        .zip(after.workbook_stream())
-        .enumerate()
-    {
-        if left == right {
-            continue;
-        }
-        while allowed
-            .get(allowed_index)
-            .is_some_and(|field| *field < offset)
-        {
-            allowed_index += 1;
-        }
-        if allowed.get(allowed_index) != Some(&offset) {
-            return Err(Error::refused(
-                RefusalKind::UnsupportedOperation,
-                "edit sheet visibility",
-                "visibility patch changes Workbook bytes outside BoundSheet8.hsState",
-            ));
-        }
+    if window::matches(before, after, &changes)? {
+        return Ok(());
     }
-    Ok(())
+    // A durable inverse restores the previous active tab and group selection.
+    for change in &mut changes {
+        std::mem::swap(&mut change.before, &mut change.after);
+    }
+    if window::matches(after, before, &changes)? {
+        return Ok(());
+    }
+    Err(Error::refused(
+        RefusalKind::UnsupportedOperation,
+        "edit sheet visibility",
+        "visibility patch changes bytes outside its directory and window transition",
+    ))
 }
 
 fn compare_other_streams(before: &Snapshot, after: &Snapshot) -> Result<()> {
@@ -1779,6 +1700,16 @@ mod tests {
         output.into_inner()
     }
 
+    fn window2_offset(source: &Snapshot, sheet: usize) -> usize {
+        let start = source.inner.sheets[sheet].substream_offset as usize;
+        let window = Records::new(&source.workbook_stream()[start..], Default::default())
+            .unwrap()
+            .map(|r| r.unwrap())
+            .find(|r| r.kind().get() == crate::view::WINDOW2_RECORD_TYPE)
+            .unwrap();
+        start + window.offset() + 4
+    }
+
     #[test]
     fn hides_unhides_and_very_hides_exact_fixed_width_owners() {
         let source = Snapshot::from_bytes(package(3)).unwrap();
@@ -1812,9 +1743,15 @@ mod tests {
             before
                 .iter()
                 .zip(commit.snapshot().workbook_stream())
-                .filter(|(left, right)| left != right)
-                .count(),
-            2
+                .enumerate()
+                .filter_map(|(i, (a, b))| (a != b).then_some(i))
+                .collect::<Vec<_>>(),
+            [
+                source.inner.sheets[1].visibility_offset,
+                source.inner.sheets[2].visibility_offset,
+                window2_offset(&source, 1) + 1,
+                window2_offset(&source, 2) + 1
+            ]
         );
         assert_eq!(stream(source.bytes(), &["Opaque"]), b"untouched");
         assert_eq!(stream(commit.snapshot().bytes(), &["Opaque"]), b"untouched");
@@ -1849,8 +1786,8 @@ mod tests {
         let commit = edit.commit_source_backed().unwrap();
         assert_eq!(commit.diagnostics().changed_worksheets(), 1);
         assert_eq!(commit.diagnostics().touched_streams(), 1);
-        assert_eq!(commit.diagnostics().splice_count(), 1);
-        assert_eq!(commit.diagnostics().replacement_bytes(), 1);
+        assert_eq!(commit.diagnostics().splice_count(), 2);
+        assert_eq!(commit.diagnostics().replacement_bytes(), 2);
         assert!(commit.diagnostics().changed_spans() > 0);
         assert_ne!(
             commit.diagnostics().source_fingerprint(),
@@ -1889,7 +1826,10 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(
             changed_offsets,
-            vec![source.inner.sheets[1].visibility_offset]
+            vec![
+                source.inner.sheets[1].visibility_offset,
+                window2_offset(&source, 1) + 1
+            ]
         );
 
         let source = Snapshot::from_bytes(package(MAX_VISIBILITY_CHANGES + 2)).unwrap();
@@ -1907,10 +1847,13 @@ mod tests {
             bounded.diagnostics().changed_worksheets(),
             MAX_VISIBILITY_CHANGES
         );
-        assert_eq!(bounded.diagnostics().splice_count(), MAX_VISIBILITY_CHANGES);
+        assert_eq!(
+            bounded.diagnostics().splice_count(),
+            2 * MAX_VISIBILITY_CHANGES
+        );
         assert_eq!(
             bounded.diagnostics().replacement_bytes(),
-            MAX_VISIBILITY_CHANGES as u64
+            2 * MAX_VISIBILITY_CHANGES as u64
         );
         let mut output = Vec::new();
         bounded.write_to(&mut output).unwrap();
@@ -2062,6 +2005,28 @@ mod tests {
         let noop = refused.commit_record().unwrap();
         assert!(noop.patch().is_noop());
         assert_eq!(noop.snapshot().bytes(), source.bytes());
+    }
+
+    #[test]
+    fn moving_the_active_selection_is_reversible_on_both_publishers() {
+        let base = include_bytes!("../../../test-data/govdocs1/xls/631641.xls");
+        let source = Snapshot::from_bytes(base.to_vec()).unwrap();
+        let mut edit = source.edit();
+        edit.hide(2.into()).unwrap();
+        let mut overlaid = Vec::new();
+        edit.clone()
+            .commit_source_backed()
+            .unwrap()
+            .write_to(&mut overlaid)
+            .unwrap();
+        let commit = edit.commit_record().unwrap();
+        let target = Snapshot::from_bytes(overlaid).unwrap();
+        assert_eq!(
+            target.workbook_stream(),
+            commit.snapshot().workbook_stream()
+        );
+        let inverse = Patch::from_bytes(&commit.patch().inverse().to_bytes().unwrap()).unwrap();
+        assert_eq!(inverse.apply(commit.snapshot()).unwrap().bytes(), base);
     }
 
     #[test]

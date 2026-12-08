@@ -338,7 +338,7 @@
         "hidden": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "visibility": {
@@ -348,6 +348,18 @@
             "hidden",
             "veryHidden"
           ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "freeze": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protect": {
+          "type": "bool",
           "add": false,
           "set": false,
           "get": true
@@ -845,8 +857,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -858,11 +870,80 @@
           "/<sheet>/table[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "the legacy XLS Package read bridge does not project ListObject records into unified nodes yet"
+      "properties": {
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "displayName": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "ref": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "style": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "bandedRows": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "bandedCols": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "firstCol": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "lastCol": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "headerRow": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "totalRow": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "columns": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -873,8 +954,8 @@
         "definedname"
       ],
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -891,19 +972,19 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "ref": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "scope": {
           "type": "string",
-          "add": false,
+          "add": true,
           "set": false,
           "get": true
         },
@@ -988,8 +1069,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -1007,11 +1088,32 @@
           "pathSegment": "axis"
         }
       ],
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "legacy XLS chart metadata is not projected into unified nodes yet"
+      "properties": {
+        "chartType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "title": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "seriesCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -1021,8 +1123,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -1030,11 +1132,32 @@
           "/<sheet>/chart[N]/series[K]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "legacy XLS chart series are not projected into unified nodes yet"
+      "properties": {
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "values": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "categories": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -1044,8 +1167,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -1053,11 +1176,32 @@
           "/<sheet>/chart[N]/axis[@role=<role>]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "legacy XLS chart axes are not projected into unified nodes yet"
+      "properties": {
+        "role": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "min": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "max": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -1070,8 +1214,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -1079,11 +1223,38 @@
           "/<sheet>/pivottable[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "legacy XLS pivot tables are not projected into unified nodes yet"
+      "properties": {
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "ref": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cacheIndex": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fieldCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -1625,8 +1796,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -1634,11 +1805,20 @@
           "/<sheet>/mergeCell[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "legacy XLS merged ranges are not projected into unified nodes yet"
+      "properties": {
+        "ref": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -2247,41 +2427,6 @@
   "gaps": [
     {
       "subject": "element",
-      "element": "table",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the legacy XLS Package read bridge does not project ListObject records into unified nodes yet"
-    },
-    {
-      "subject": "element",
-      "element": "chart",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "legacy XLS chart metadata is not projected into unified nodes yet"
-    },
-    {
-      "subject": "element",
-      "element": "series",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "legacy XLS chart series are not projected into unified nodes yet"
-    },
-    {
-      "subject": "element",
-      "element": "axis",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "legacy XLS chart axes are not projected into unified nodes yet"
-    },
-    {
-      "subject": "element",
-      "element": "pivottable",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "legacy XLS pivot tables are not projected into unified nodes yet"
-    },
-    {
-      "subject": "element",
       "element": "slicer",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
@@ -2293,13 +2438,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "legacy XLS sparkline groups are not projected into unified nodes yet"
-    },
-    {
-      "subject": "element",
-      "element": "mergeCell",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "legacy XLS merged ranges are not projected into unified nodes yet"
     },
     {
       "subject": "element",
@@ -2424,7 +2562,7 @@
       "context": "native-dependency-closure",
       "code": "unsupported_capability",
       "followUp": "XLS dependency-complete cell removal",
-      "reason": "formula cells and unrepresented range or drawing dependencies remain refused; removing the last rich or opaque string identity requires a semantic inverse that retains its metadata"
+      "reason": "formula cells and unrepresented range or drawing dependencies remain refused"
     },
     {
       "subject": "operation",
@@ -2442,7 +2580,7 @@
       "context": "existing-formula-cells",
       "code": "unsupported_capability",
       "followUp": "XLS dependency-aware formula replacement",
-      "reason": "an existing Formula record (possibly a shared, array or table owner, or a string-cache group) is not replaced by a value, clear or new formula; authored formulas use the BIFF8 tokenizer, which refuses 3-D, external and name references, and carry an empty cached result with always-recalculate set"
+      "reason": "shared, array and data-table formula members require a group edit; new formulas use the BIFF8 cell formula tokenizer"
     },
     {
       "subject": "operation",
@@ -2451,16 +2589,7 @@
       "context": "native-dependency-closure",
       "code": "unsupported_capability",
       "followUp": "XLS dependency-complete scalar replacement",
-      "reason": "admitted scalar storage-family replacements preserve the XF and use native row-block and SST rewrites; packed MulBlank cells, unsupported formula ownership, non-adjacent ExtSST records and removal of the last rich or opaque string identity remain typed refusals until their dependency closures and semantic inverses are represented"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "sheet",
-      "context": "tab-state",
-      "code": "unsupported_capability",
-      "followUp": "XLS worksheet visibility setters",
-      "reason": "the XLS writer renames worksheets but does not change hidden or very-hidden tab state; added tabs are visible"
+      "reason": "scalar replacements require an unambiguous cell and a supported row-block layout"
     },
     {
       "subject": "operation",
@@ -2488,15 +2617,6 @@
       "code": "unsupported_capability",
       "followUp": "XLS outline and default-layout setters",
       "reason": "row height and hidden and column width and hidden are written; outline level, collapsed state, clearing a custom size and worksheet default sizes are read-only"
-    },
-    {
-      "subject": "operation",
-      "verb": "set",
-      "element": "namedrange",
-      "context": "native-editor",
-      "code": "unsupported_capability",
-      "followUp": "XLS defined-name editor",
-      "reason": "defined names are read from the workbook's Lbl records; adding, changing and removing them needs a native Lbl/ExternSheet editor the leaf does not have"
     },
     {
       "subject": "operation",

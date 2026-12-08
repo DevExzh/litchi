@@ -413,7 +413,7 @@ fn empty_cell_props_are_true_noops_for_both_owner_routes() {
 }
 
 #[test]
-fn formula_scalar_set_and_clear_are_refused_without_losing_cached_formula() {
+fn formula_scalar_set_and_clear_replace_the_formula_on_immutable_snapshots() {
     for eager in [false, true] {
         let original = open_owner(&formula_fixture(), eager);
         let before = original.to_bytes().expect("publish formula owner");
@@ -430,11 +430,15 @@ fn formula_scalar_set_and_clear_are_refused_without_losing_cached_formula() {
                 Props::new().with(litchi_ops::Key::wire("clear"), true),
             ),
         ] {
-            let error = original
+            let updated = original
                 .set(FORMULA_B1, properties)
-                .expect_err("formula scalar mutation must be refused");
-            assert_eq!(error.code(), Code::UnsupportedCapability);
-            assert_eq!(error.property_wire(), Some(key));
+                .expect("replace the independent formula");
+            assert_eq!(cell_property(&updated, FORMULA_B1, "formula"), None);
+            assert_eq!(
+                cell_text(&updated, FORMULA_B1).as_deref(),
+                Some(if key == "clear" { "" } else { "replacement" })
+            );
+            assert_eq!(cell_text(&updated, A1), cell_text(&original, A1));
             assert_eq!(
                 original.to_bytes().expect("publish refused formula owner"),
                 before

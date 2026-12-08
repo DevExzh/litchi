@@ -326,6 +326,41 @@ fn structure_edits_compose_in_transactions_with_exact_inverse() {
 }
 
 #[test]
+fn batch_appends_an_xls_defined_name() {
+    for eager in [false, true] {
+        let owner = open_owner(&fixture(), eager);
+        let mut add = BatchItem::new("add");
+        add.parent = Some("/".into());
+        add.kind = Some("namedrange".into());
+        add.props = Some(
+            litchi_ops::Props::from_props(props! {
+                litchi_ops::Key::wire("name") => "X",
+                litchi_ops::Key::wire("ref") => "Data!$A$1",
+            })
+            .unwrap(),
+        );
+        let result = owner.batch(vec![add.clone()], BatchMode::Atomic).unwrap();
+        let reopened = litchi_ops::open_bytes(result.file().to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            reopened
+                .get("/namedrange[@name=X]")
+                .unwrap()
+                .path()
+                .to_string(),
+            "/namedrange[1]"
+        );
+        add.index = Some(0);
+        assert_eq!(
+            owner
+                .batch(vec![add], BatchMode::Atomic)
+                .unwrap_err()
+                .code(),
+            Code::InvalidArgument
+        );
+    }
+}
+
+#[test]
 fn batches_carry_structure_items_with_attribution() {
     let owner = open_owner(&fixture(), true);
     let mut add = BatchItem::new("add");
@@ -490,6 +525,49 @@ fn array_formulas_and_data_tables_move_with_their_cells() {
             );
             let removed = added.file.remove(&added.path).unwrap();
             assert_eq!(removed.to_bytes().unwrap(), bytes, "{kind} eager={eager}");
+        }
+    }
+}
+
+#[test]
+fn hiding_first_visible_and_active_tabs_updates_their_windows() {
+    for (fixture, tab, active, first) in [("216485.xls", 0, 1, 1), ("631641.xls", 2, 3, 0)] {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-data/govdocs1/xls")
+                .join(fixture),
+        )
+        .unwrap();
+        for eager in [true, false] {
+            let owner = open_owner(&bytes, eager);
+            let edited = owner
+                .set(
+                    format!("/sheet[{}]", tab + 1).as_str(),
+                    props! {litchi_ops::Key::wire("hidden")=>true},
+                )
+                .unwrap();
+            let native = litchi_xls::Package::from_bytes(&edited.to_bytes().unwrap()).unwrap();
+            let reader = native.reader_ref().unwrap();
+            let window = reader.workbook_view().primary_window().unwrap();
+            assert_eq!(window.active_sheet_index(), active);
+            assert_eq!(window.first_visible_sheet_index(), first);
+            assert_eq!(window.selected_sheet_count(), 1);
+            assert!(
+                !reader
+                    .xls_worksheet(tab)
+                    .unwrap()
+                    .worksheet_view()
+                    .unwrap()
+                    .is_selected()
+            );
+            assert!(
+                reader
+                    .xls_worksheet(usize::from(active))
+                    .unwrap()
+                    .worksheet_view()
+                    .unwrap()
+                    .is_selected()
+            );
         }
     }
 }

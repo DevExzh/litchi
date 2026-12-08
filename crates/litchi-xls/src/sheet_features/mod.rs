@@ -35,7 +35,7 @@ pub use equation::{Equation, EquationKind, MAX_EQUATION_NATIVE_BYTES};
 
 pub use read::{
     AutoFilter, ColorScale, ConditionalFormat, DataBar, Drawing, DrawingKind, Features, Fill,
-    IconSet, Line, Note, Rule, RuleType, Style, Threshold, Validation,
+    IconSet, Line, Note, Rule, RuleType, SheetSettings, Style, Threshold, Validation,
 };
 
 /// A zero-based inclusive cell rectangle of the BIFF8 grid.
@@ -153,6 +153,28 @@ impl std::ops::BitOr for FeatureSet {
 }
 
 impl Package {
+    /// Read pane and protection settings at a zero-based workbook tab position.
+    ///
+    /// # Errors
+    ///
+    /// Returns a typed error when the tab has no worksheet grid or its window
+    /// or protection records cannot be read.
+    pub fn sheet_settings(&self, sheet: usize) -> crate::package::Result<SheetSettings> {
+        if self.is_encrypted() || self.legacy_version().is_some() {
+            let index = self
+                .sheet_catalog()?
+                .get(sheet)
+                .and_then(|tab| tab.parsed_worksheet_index())
+                .ok_or_else(|| crate::Error::WorksheetNotFound(sheet.to_string()))?;
+            let worksheet = self.reader_ref()?.xls_worksheet(index)?;
+            return Ok(SheetSettings {
+                frozen_panes: worksheet.frozen_panes(),
+                protected: worksheet.protection().is_protected(),
+            });
+        }
+        Ok(read::settings(&self.workbook_stream()?, sheet)?)
+    }
+
     /// The features of the worksheet at catalog position `sheet`.
     ///
     /// # Errors

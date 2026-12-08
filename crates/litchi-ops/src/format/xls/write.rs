@@ -31,6 +31,8 @@ use crate::value::Scalar;
 pub(crate) enum StepPatch {
     /// A primary content edit.
     Primary(litchi_xls::Patch),
+    /// A tab visibility edit.
+    Visibility(litchi_xls::sheet_visibility::Patch),
     /// A metadata edit.
     Metadata(litchi_xls::package::metadata::Patch),
     /// A worksheet-feature edit.
@@ -40,6 +42,7 @@ pub(crate) enum StepPatch {
 impl StepPatch {
     pub(crate) fn before(&self) -> &[u8] {
         match self {
+            Self::Visibility(patch) => patch.before(),
             Self::Primary(patch) => patch.before(),
             Self::Metadata(patch) => patch.before_bytes(),
             Self::Features(patch) => patch.before(),
@@ -48,6 +51,7 @@ impl StepPatch {
 
     pub(crate) fn after(&self) -> &[u8] {
         match self {
+            Self::Visibility(patch) => patch.after(),
             Self::Primary(patch) => patch.after(),
             Self::Metadata(patch) => patch.after_bytes(),
             Self::Features(patch) => patch.after(),
@@ -110,6 +114,7 @@ impl CellTarget {
 #[derive(Debug, Clone)]
 enum SheetAssignment {
     Name(String),
+    Visibility(litchi_xls::SheetVisibility),
 }
 
 const WRITE_ENTRY_OVERHEAD: usize = 64;
@@ -132,12 +137,18 @@ pub(crate) fn set_with_limits<'p, 'v>(
     // sheet property: a worksheet named `metadata` stays renamable there.
     let result = if crate::format::ole_metadata::is_target(&target) && !is_sheet_property(&props) {
         file.set_metadata(&props, limits)
+    } else if let Some(commit) = file.try_set_name(&target, &props, limits)? {
+        Ok(commit)
     } else if let Some(commit) = file.try_set_feature(&target, &props, limits)? {
         Ok(commit)
-    } else if is_sheet_property(&props) {
-        set_sheet_with_limits(file, target, &props, limits)
     } else if let Some(commit) = super::layout::set_layout(file, &target, &props, limits)? {
         Ok(commit)
+    } else if is_sheet_property(&props)
+        || props.iter().any(|(key, _)| {
+            key.eq_ignore_ascii_case("visibility") || key.eq_ignore_ascii_case("hidden")
+        })
+    {
+        set_sheet_with_limits(file, target, &props, limits)
     } else {
         set_cells_with_limits(file, target, &props, limits)
     };
@@ -227,7 +238,7 @@ fn set_sheet_with_limits(
     if staged > limits.max_staged_bytes() {
         return Err(staged_limit(staged, limits.max_staged_bytes()));
     }
-    if positions.len() > 1 {
+    if positions.len() > 1 && matches!(assignment, SheetAssignment::Name(_)) {
         return Err(Error::new(
             Code::InvalidArgument,
             "an XLS worksheet rename requires exactly one sheet target",
@@ -235,14 +246,54 @@ fn set_sheet_with_limits(
         .with_format(FileFormat::Xls)
         .with_property_wire("name"));
     }
-    let Some(position) = positions.into_iter().next() else {
+    if positions.is_empty() {
         return no_op(file, limits);
-    };
+    }
     if limits.max_operations() < 1 {
         return Err(operation_limit(1, limits.max_operations()));
     }
-
-    let SheetAssignment::Name(name) = assignment;
+    let name = match assignment {
+        SheetAssignment::Name(name) => name,
+        SheetAssignment::Visibility(state) => {
+            file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
+            // The native selector and publisher also check workbook structure protection,
+            // signed sources and the last visible worksheet.
+            let package =
+                file.editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+            let mut edit = package
+                .edit_sheet_visibility()
+                .map_err(native_value_error)?;
+            edit.set_visibility_batch(positions.iter().map(|&index| {
+                (
+                    litchi_xls::sheet_visibility::Selector::Position(Position::new(index)),
+                    state,
+                )
+            }))
+            .map_err(native_value_error)?;
+            let native = edit.commit().map_err(native_value_error)?;
+            let (package, patch) = native.into_parts();
+            if patch.is_noop() {
+                return no_op(file, limits);
+            }
+            if file.signature() == super::Signature::Signed {
+                return Err(super::signature::refusal(FileFormat::Xls));
+            }
+            let snapshot_bytes = patch.before().len().saturating_add(patch.after().len());
+            if snapshot_bytes > limits.max_snapshot_bytes() {
+                return Err(snapshot_limit(snapshot_bytes, limits.max_snapshot_bytes()));
+            }
+            let after = file.with_package(package)?;
+            file.check_source_for_write()?;
+            return Ok(WriteCommit {
+                before: file.clone(),
+                after,
+                patch: StepPatch::Visibility(patch),
+                operations: 1,
+                snapshot_bytes,
+            });
+        },
+    };
+    let position = positions[0];
     super::structure::validate_sheet_name(file, Some(position), &name)?;
     if file
         .worksheet_names()?
@@ -305,23 +356,6 @@ fn set_cells_with_limits(
         let native = edit.commit().map_err(native_edit_error)?;
         return finish_commit(file, native, 1, limits);
     }
-    if targets
-        .iter()
-        .any(|target| target.present && target.formula)
-    {
-        let property = match &plan.assignment {
-            CellAssignment::Clear => "clear",
-            CellAssignment::Formula(_) => "formula",
-            CellAssignment::Value(_) | CellAssignment::Format(_) | CellAssignment::Noop => "value",
-        };
-        return Err(Error::new(
-            Code::UnsupportedCapability,
-            "formula cells require formula-cache or formula-token editing",
-        )
-        .with_format(FileFormat::Xls)
-        .with_property_wire(property));
-    }
-
     file.preflight_snapshot_bytes(limits.max_snapshot_bytes(), staged)?;
     let mut edit = file
         .editable_package_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?
@@ -376,7 +410,7 @@ fn admit_sheet_property(
     props: &Props<'_>,
     limits: &SemanticLimits,
 ) -> Result<(SheetAssignment, usize)> {
-    let mut name = None;
+    let mut assignment = None;
     let mut staged_bytes = WRITE_ENTRY_OVERHEAD;
     for (key, value) in props.iter() {
         let (_, entry) = SHEET_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
@@ -387,8 +421,42 @@ fn admit_sheet_property(
         let entry = *entry;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                SheetSetter::Hidden | SheetSetter::Visibility => {
+                    if assignment.is_some() {
+                        return Err(duplicate_sheet_property());
+                    }
+                    use litchi_xls::SheetVisibility::{Hidden, VeryHidden, Visible};
+                    let state = match (setter, value) {
+                        (SheetSetter::Hidden, Some(Scalar::Bool(true))) => Hidden,
+                        (SheetSetter::Hidden, Some(Scalar::Bool(false))) => Visible,
+                        (SheetSetter::Visibility, Some(Scalar::Token(v) | Scalar::Text(v)))
+                            if v.eq_ignore_ascii_case("veryHidden") =>
+                        {
+                            VeryHidden
+                        },
+                        (SheetSetter::Visibility, Some(Scalar::Token(v) | Scalar::Text(v)))
+                            if v.eq_ignore_ascii_case("visible") =>
+                        {
+                            Visible
+                        },
+                        (SheetSetter::Visibility, Some(Scalar::Token(v) | Scalar::Text(v)))
+                            if v.eq_ignore_ascii_case("hidden") =>
+                        {
+                            Hidden
+                        },
+                        _ => {
+                            return Err(Error::new(
+                                Code::InvalidValue,
+                                "invalid worksheet tab visibility",
+                            )
+                            .with_property_wire(entry.spec.name));
+                        },
+                    };
+                    assignment = Some(SheetAssignment::Visibility(state));
+                    Ok(())
+                },
                 SheetSetter::Name => {
-                    if name.is_some() {
+                    if assignment.is_some() {
                         return Err(duplicate_sheet_property());
                     }
                     let Some(Scalar::Text(value)) = value else {
@@ -402,20 +470,20 @@ fn admit_sheet_property(
                     staged_bytes = staged_bytes
                         .checked_add(value.len())
                         .ok_or_else(|| staged_limit(usize::MAX, limits.max_staged_bytes()))?;
-                    name = Some(value.to_owned());
+                    assignment = Some(SheetAssignment::Name(value.to_owned()));
                     Ok(())
                 },
             })
             .map_err(|error| error.with_format(FileFormat::Xls))?;
     }
-    let Some(name) = name else {
+    let Some(assignment) = assignment else {
         return Err(Error::new(
             Code::InvalidArgument,
-            "an XLS worksheet write requires the `name` property",
+            "an XLS worksheet write requires a name or tab visibility",
         )
         .with_format(FileFormat::Xls));
     };
-    Ok((SheetAssignment::Name(name), staged_bytes))
+    Ok((assignment, staged_bytes))
 }
 
 fn admit_cell_property(props: &Props<'_>, limits: &SemanticLimits) -> Result<CellPlan> {
@@ -1225,7 +1293,7 @@ pub(crate) mod coalesce {
     use litchi_core::sheet::CellValue;
     use litchi_xls::Package;
     use litchi_xls::cell_values::{Reference, Selector};
-    use std::collections::HashSet;
+    use std::collections::HashMap;
     use std::mem::size_of;
 
     #[derive(Debug, Clone)]
@@ -1327,7 +1395,8 @@ pub(crate) mod coalesce {
         source: Package,
         edit: litchi_xls::package::edit::Edit,
         items: Vec<Item>,
-        seen: HashSet<CellIdentity>,
+        /// For each staged cell, whether its latest operation inserted it.
+        inserted: HashMap<CellIdentity, bool>,
         staged_bytes: usize,
         max_staged_bytes: usize,
         limits: SemanticLimits,
@@ -1403,8 +1472,7 @@ pub(crate) mod coalesce {
                 } else {
                     (target, signed.then(|| current.clone()).flatten())
                 };
-                // Formula cells are deliberately left to the ordinary setter,
-                // which reports the dependency-aware unsupported capability.
+                // The ordinary setter checks the ownership of the formula group.
                 if target.formula {
                     return Ok(None);
                 }
@@ -1554,7 +1622,7 @@ pub(crate) mod coalesce {
                 source,
                 edit,
                 items: Vec::new(),
-                seen: HashSet::new(),
+                inserted: HashMap::new(),
                 staged_bytes: 0,
                 max_staged_bytes: limits.max_staged_bytes(),
                 limits: *limits,
@@ -1578,21 +1646,35 @@ pub(crate) mod coalesce {
             target: &TargetArg<'_>,
             limits: &SemanticLimits,
         ) -> Result<Option<Plan>> {
-            self.base
-                .remove_plan_with_source(target, limits, Some(&self.edit))
+            let mut plan = self
+                .base
+                .remove_plan_with_source(target, limits, Some(&self.edit))?;
+            if let Some(plan) = &mut plan
+                && !plan.target.present
+                && self.inserted.get(&plan.key()) == Some(&true)
+            {
+                plan.target.present = true;
+                plan.action = Action::Remove;
+                plan.changed = true;
+            }
+            Ok(plan)
         }
 
         pub(crate) fn first_index(&self) -> Option<usize> {
             self.items.first().map(|item| item.index)
         }
 
+        fn repeat_needs_barrier(&self, plan: &Plan) -> bool {
+            // Removing an insertion in the same native edit also cancels
+            // its ROW and any newly allocated string.
+            self.inserted.get(&plan.key()).is_some_and(|inserted| {
+                !((self.allow_repeated && plan.original.is_present())
+                    || (*inserted && matches!(plan.action, Action::Remove)))
+            })
+        }
+
         pub(crate) fn requires_barrier(&self, plan: &Plan, limits: &SemanticLimits) -> bool {
-            // A signed cancellation may repeat an originally stored cell
-            // even after an intermediate remove made the staged target
-            // absent. Original absence stays a barrier so insertion is never
-            // mistaken for restoring a missing coordinate.
-            (self.seen.contains(&plan.key())
-                && !(self.allow_repeated && plan.original.is_present()))
+            self.repeat_needs_barrier(plan)
                 || self
                     .staged_bytes
                     .checked_add(plan.charge())
@@ -1600,8 +1682,7 @@ pub(crate) mod coalesce {
         }
 
         pub(crate) fn stage(&mut self, plan: Plan, index: usize) -> Result<bool> {
-            if (self.seen.contains(&plan.key())
-                && !(self.allow_repeated && plan.original.is_present()))
+            if self.repeat_needs_barrier(&plan)
                 || self
                     .staged_bytes
                     .checked_add(plan.charge())
@@ -1633,7 +1714,7 @@ pub(crate) mod coalesce {
             self.items
                 .try_reserve(1)
                 .map_err(|source| TransactionError::Allocation { source })?;
-            self.seen
+            self.inserted
                 .try_reserve(1)
                 .map_err(|source| TransactionError::Allocation { source })?;
             match &plan.action {
@@ -1670,7 +1751,10 @@ pub(crate) mod coalesce {
                 },
                 Action::Noop => {},
             }
-            self.seen.insert(plan.key());
+            self.inserted.insert(
+                plan.key(),
+                !plan.target.present && matches!(plan.action, Action::Set(_)),
+            );
             self.staged_bytes = self.staged_bytes.saturating_add(plan.charge());
             let changed = plan.changed;
             self.items.push(Item { plan, index });
@@ -1733,8 +1817,8 @@ pub(crate) mod coalesce {
     }
 
     fn logical_noop(items: &[Item]) -> bool {
-        let mut final_values = std::collections::HashMap::<CellIdentity, CellProofState>::new();
-        let mut originals = std::collections::HashMap::<CellIdentity, CellProofState>::new();
+        let mut final_values = HashMap::<CellIdentity, CellProofState>::new();
+        let mut originals = HashMap::<CellIdentity, CellProofState>::new();
         for item in items {
             let plan = &item.plan;
             let key = plan.key();

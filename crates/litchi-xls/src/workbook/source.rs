@@ -3967,7 +3967,7 @@ fn scan_text_sheet(
                     )?;
                 }
             },
-            0x0201 | 0x0203 | 0x0204 | 0x0205 | 0x027E | 0x00FD => {
+            0x0201 | 0x0203 | 0x0204 | 0x00d6 | 0x0205 | 0x027E | 0x00FD => {
                 let payload = scan.read_payload(&frame)?;
                 let cell = CellRecord::parse(frame.kind, payload, &owner.encoding)
                     .map_err(SourceBackedError::Parse)?;
@@ -4754,7 +4754,7 @@ fn scan_worksheet_from<S: CellSink>(
                     )?;
                 }
             },
-            0x0201 | 0x0203 | 0x0204 | 0x0205 | 0x027E | 0x00FD => {
+            0x0201 | 0x0203 | 0x0204 | 0x00d6 | 0x0205 | 0x027E | 0x00FD => {
                 let payload = scan.read_payload(&frame)?;
                 owner.check_label_text(frame.kind, payload);
                 if !wants_record(sink, payload) {
@@ -5025,7 +5025,7 @@ fn replay_indexed_slot(
     let mut record = match kind {
         0x00BD => replay_mul_rk_record(&payload, slot)?,
         0x00BE => replay_mul_blank_record(&payload, slot)?,
-        0x0006 | 0x0201 | 0x0203 | 0x0204 | 0x0205 | 0x027E | 0x00FD => {
+        0x0006 | 0x0201 | 0x0203 | 0x0204 | 0x00d6 | 0x0205 | 0x027E | 0x00FD => {
             let record = CellRecord::parse(kind, &payload, &owner.encoding)
                 .map_err(SourceBackedError::Parse)?;
             owner.check_label_text(kind, &payload);

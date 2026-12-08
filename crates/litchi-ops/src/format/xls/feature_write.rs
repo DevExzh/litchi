@@ -189,6 +189,9 @@ macro_rules! publish {
     }};
 }
 
+#[path = "name_write.rs"]
+mod name_write;
+
 // ---------------------------------------------------------------------------
 // Property admission
 
@@ -487,7 +490,13 @@ impl Xls {
             Kind::DataValidation => self.set_validation(sheet, feature, props, limits)?,
             Kind::Autofilter => self.set_autofilter(sheet, props, limits)?,
             Kind::Equation => self.set_equation(sheet, feature, props, limits)?,
-            _ => self.set_break(sheet, feature, props, limits)?,
+            Kind::RowBreak | Kind::ColBreak => self.set_break(sheet, feature, props, limits)?,
+            _ => {
+                return Err(error(
+                    Code::UnsupportedCapability,
+                    "this XLS worksheet feature is read-only",
+                ));
+            },
         }))
     }
 
@@ -506,6 +515,12 @@ impl Xls {
         let sheet = node.sheet_position();
         let index = feature.index as usize;
         let (commit, ()) = match &feature.data {
+            Data::Summary(_) => {
+                return Err(error(
+                    Code::UnsupportedCapability,
+                    "this XLS worksheet feature is read-only",
+                ));
+            },
             Data::Comment(note) => {
                 let (row, col) = note_cell(note)?;
                 publish!(self, limits, |edit| edit

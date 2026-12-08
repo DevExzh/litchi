@@ -438,9 +438,9 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
         assert!(element.operations().add, "{axis}");
         assert!(element.operations().remove, "{axis}");
     }
-    assert!(!sheet.property(crate::Key::wire("hidden")).unwrap().set());
+    assert!(sheet.property(crate::Key::wire("hidden")).unwrap().set());
     assert!(
-        !sheet
+        sheet
             .property(crate::Key::wire("visibility"))
             .unwrap()
             .set()
@@ -496,7 +496,6 @@ fn xls_adapter_advertises_writes_and_keeps_granular_gaps() {
         ("set", "cell", "non-scalar-properties"),
         ("set", "cell", "existing-formula-cells"),
         ("set", "cell", "native-dependency-closure"),
-        ("set", "sheet", "tab-state"),
         ("remove", "sheet", "native-dependency-closure"),
         ("move", "sheet", "native-dependency-closure"),
         ("add", "row", "native-dependency-closure"),
