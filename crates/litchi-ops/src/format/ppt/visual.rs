@@ -77,6 +77,14 @@ fn color(
     if shape.props().get_bool(enabled) == Some(false) {
         return Ok(Some("none".into()));
     }
+    if id == Id::FillColor
+        && shape
+            .props()
+            .get_int(Id::FillType)
+            .is_some_and(|kind| kind != 0)
+    {
+        return Ok(None);
+    }
     let Some(c) = shape.props().get_color(id) else {
         return Ok(None);
     };
@@ -137,7 +145,7 @@ pub(super) fn background(slide: &Slide<'_>) -> Result<Option<String>> {
 
 #[derive(Default)]
 pub(super) struct ParagraphStyle {
-    list: Option<String>,
+    pub(super) list: Option<String>,
     align: Option<&'static str>,
     indent: Option<i16>,
     margin: Option<i16>,
@@ -192,7 +200,13 @@ impl ParagraphStyle {
                     .paragraph
                     .effective_auto_number_scheme()
             });
-        let list = if let Some(scheme) = auto {
+        let enabled = pf
+            .bullet_flags()
+            .filter(|_| pf.masks() & 1 != 0)
+            .map(|f| f.has_bullet());
+        let list = if enabled == Some(false) {
+            Some("none".into())
+        } else if let Some(scheme) = auto {
             Some(
                 match scheme {
                     0 | 8 | 9 => "alphaLc",
@@ -203,8 +217,6 @@ impl ParagraphStyle {
                 }
                 .to_owned(),
             )
-        } else if pf.bullet_flags().is_some_and(|f| !f.has_bullet()) {
-            Some("none".into())
         } else if let Some(c) = pf.bullet_char().and_then(|c| char::from_u32(u32::from(c))) {
             Some(match c {
                 '•' | '●' | '○' => "bullet".into(),
@@ -215,7 +227,7 @@ impl ParagraphStyle {
                 c => c.to_string(),
             })
         } else {
-            pf.bullet_flags().map(|_| "bullet".into())
+            enabled.map(|_| "bullet".into())
         };
         Ok(Self {
             list,

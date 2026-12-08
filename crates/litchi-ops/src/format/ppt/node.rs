@@ -540,7 +540,7 @@ enum PropKind<'a> {
         persist_id: u32,
         hidden: Option<bool>,
         background: Option<String>,
-        transition: Option<String>,
+        transition: Option<&'static str>,
     },
     Shape {
         kind: Kind,
@@ -548,7 +548,7 @@ enum PropKind<'a> {
         /// The map from the shape's anchor coordinates to the slide's.
         space: GroupSpace,
         style: visual::ShapeStyle,
-        paragraph: visual::ParagraphStyle,
+        list: Option<String>,
     },
     /// An element's values, in its table's order.
     Element(Values<'a>),
@@ -575,7 +575,7 @@ impl<'a> Props<'a> {
                     transition: selected
                         .transition()?
                         .filter(|t| t.has_effect())
-                        .map(|t| visual::transition(t.transition_type).to_owned()),
+                        .map(|t| visual::transition(t.transition_type)),
                 }
             },
             Item::Shape(item) => {
@@ -595,10 +595,10 @@ impl<'a> Props<'a> {
                     } else {
                         Default::default()
                     },
-                    paragraph: if matches!(kind, Kind::Shape | Kind::Placeholder) {
-                        visual::ParagraphStyle::read(&slide, shape, 0)?
+                    list: if matches!(kind, Kind::Shape | Kind::Placeholder) {
+                        visual::ParagraphStyle::read(&slide, shape, 0)?.list
                     } else {
-                        Default::default()
+                        None
                     },
                 }
             },
@@ -642,9 +642,7 @@ impl<'a> Props<'a> {
                 "background" => background
                     .as_deref()
                     .map(|s| Value::Text(Cow::Owned(s.to_owned()))),
-                "transition" => transition
-                    .as_deref()
-                    .map(|s| Value::Text(Cow::Owned(s.to_owned()))),
+                "transition" => transition.map(|s| Value::Text(Cow::Borrowed(s))),
                 "slideNumber" => Some(Value::Int(i64::try_from(*number).unwrap_or(i64::MAX))),
                 "slideId" => Some(Value::Int(i64::from(*slide_id))),
                 "persistId" => Some(Value::Int(i64::from(*persist_id))),
@@ -656,13 +654,16 @@ impl<'a> Props<'a> {
                 shape,
                 space,
                 style,
-                paragraph,
+                list,
             } => {
                 let key = kind.spec().props.get(index)?.name;
-                style
-                    .value(key)
-                    .or_else(|| paragraph.value(key))
-                    .or_else(|| shape_value(*kind, shape, *space, index))
+                if key == "list" {
+                    list.clone().map(|value| Value::Text(Cow::Owned(value)))
+                } else {
+                    style
+                        .value(key)
+                        .or_else(|| shape_value(*kind, shape, *space, index))
+                }
             },
             PropKind::Text(text) => (index == 0).then(|| Value::Text(text.clone())),
             PropKind::Paragraph(style) => {

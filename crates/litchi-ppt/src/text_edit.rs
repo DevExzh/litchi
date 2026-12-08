@@ -7392,9 +7392,10 @@ mod tests {
             special_info_record(5)
         );
         let empty = change("abc", "");
-        assert_eq!(
-            super::drawing_payload(&resize(special_info_record(3), &empty)).unwrap(),
-            &[]
+        assert!(
+            super::drawing_payload(&resize(special_info_record(3), &empty))
+                .unwrap()
+                .is_empty()
         );
     }
 
