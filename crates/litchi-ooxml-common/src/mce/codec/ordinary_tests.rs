@@ -125,3 +125,123 @@ fn unbound_parts_borrow_the_entire_original_document() {
         assert!(matches!(processed, Cow::Borrowed(bytes) if std::ptr::eq(bytes, xml.as_bytes())));
     }
 }
+
+#[test]
+fn ordinary_descendants_keep_the_first_surplus_count() {
+    let cases = [
+        (
+            "<row a='1'/><row a='2' b='3'/>",
+            Limits {
+                max_attributes_per_element: 1,
+                ..Limits::default()
+            },
+            LimitKind::Attributes,
+            2,
+            1,
+        ),
+        (
+            "<row><cell><v/></cell></row>",
+            Limits {
+                max_depth: 3,
+                ..Limits::default()
+            },
+            LimitKind::Depth,
+            4,
+            3,
+        ),
+        (
+            "<row><cell xmlns:a='new'/></row>",
+            Limits {
+                max_namespace_bindings: 2,
+                ..Limits::default()
+            },
+            LimitKind::NamespaceBindings,
+            3,
+            2,
+        ),
+    ];
+    for (children, limits, expected, seen, bound) in cases {
+        let xml = format!("<r xmlns:mc='{NAMESPACE}'>{children}</r>");
+        assert!(matches!(
+            process_markup_compatibility(xml.as_bytes(), &Capabilities::new(), &limits),
+            Err(Error::LimitExceeded { kind, observed, maximum })
+                if (kind, observed, maximum) == (expected, seen, bound)
+        ));
+    }
+}
+
+#[test]
+fn verbatim_runs_preserve_reader_positions_and_exact_output_limits() {
+    let xml = format!(
+        "\u{feff}<?xml version='1.0'?>\r\n<r xmlns:mc='{NAMESPACE}'><a><b>text</b  ><![CDATA[>]]>&amp;<!--c--><b/>more</a></r>\n"
+    );
+    let caps = Capabilities::default();
+    for max_output_bytes in 0..=xml.len() + 8 {
+        let limits = Limits {
+            max_output_bytes,
+            ..Limits::default()
+        };
+        let signature = |out: R<Output<'_>>| {
+            out.map(|out| out.xml.into_owned())
+                .map_err(|e| format!("{e:?}"))
+        };
+        assert_eq!(
+            signature(process_bound_xml::<true>(
+                xml.as_bytes(),
+                &caps,
+                &limits,
+                None,
+                true
+            )),
+            signature(process_bound_xml::<false>(
+                xml.as_bytes(),
+                &caps,
+                &limits,
+                None,
+                true
+            )),
+            "output limit {max_output_bytes}"
+        );
+    }
+}
+
+#[test]
+fn tag_layouts_recheck_values_extra_attributes_and_shadowed_names() {
+    let caps = Capabilities::new();
+    let limits = Limits::default();
+    let prefix = format!(
+        r#"<r xmlns:mc="{NAMESPACE}" xmlns:t="urn:t" xmlns:x="urn:x" mc:Ignorable="x"><t:e v='first' t:a="1"/><t:e v='second' t:a="2"/>"#
+    );
+    for tail in [
+        r#"<t:e v='ok' t:a="3" x:drop="yes"/>"#,
+        r#"<t:e v='ok' t:a="3" v='again'/>"#,
+        r#"<t:e v='ok' t:a="3" xmlns:u="urn:t" u:a='alias'/>"#,
+        r#"<t:e v='ok' t:a="&missing;"/>"#,
+        "<t:e v='tab\there' t:a=\"&#13;\"/>",
+        r#"<p xmlns:t="urn:x"><t:e v='first' t:a="1"/></p><t:e v='second' t:a="2"/>"#,
+        r#"<p mc:Ignorable="t"><t:e v='first' t:a="1"/></p><t:e v='first' t:a="1"/>"#,
+    ] {
+        let xml = format!("{prefix}{tail}</r>");
+        let signature = |out: R<Output<'_>>| {
+            out.map(|o| (o.xml.into_owned(), o.report))
+                .map_err(|e| format!("{e:?}"))
+        };
+        assert_eq!(
+            signature(process_bound_xml::<true>(
+                xml.as_bytes(),
+                &caps,
+                &limits,
+                None,
+                true
+            )),
+            signature(process_bound_xml::<false>(
+                xml.as_bytes(),
+                &caps,
+                &limits,
+                None,
+                true
+            )),
+            "{tail}"
+        );
+    }
+}

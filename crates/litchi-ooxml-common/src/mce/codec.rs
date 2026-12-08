@@ -22,7 +22,7 @@ use crate::xml_name;
 mod ordinary;
 #[cfg(test)]
 mod ordinary_tests;
-use ordinary::OrdinaryNames;
+use ordinary::OrdinaryTags;
 
 type R<T> = Result<T, Error>;
 
@@ -784,6 +784,7 @@ struct BoundedOutput<'a> {
     source: &'a [u8],
     /// Consecutive source events awaiting a single copy into the output.
     pending: std::ops::Range<usize>,
+    grew: bool,
     bytes: Vec<u8>,
     length: usize,
     max: usize,
@@ -800,6 +801,7 @@ impl<'a> BoundedOutput<'a> {
         Ok(Self {
             source: &xml[origin.skipped()..],
             pending: 0..0,
+            grew: false,
             bytes,
             length: 0,
             max,
@@ -827,6 +829,30 @@ impl<'a> BoundedOutput<'a> {
         }
         self.length += len;
         Ok(true)
+    }
+
+    /// The projection spells an empty element as a start and an end. Reserve
+    /// both together when they fit, preserving the original refusal otherwise.
+    fn empty_tag(&mut self, tag: &[u8], name: &[u8]) -> R<()> {
+        if let Some(size) = tag
+            .len()
+            .checked_add(name.len())
+            .and_then(|n| n.checked_add(5))
+            && size <= self.max - self.length
+        {
+            self.reserve(size)?;
+            if self.retain {
+                self.bytes.push(b'<');
+                self.bytes.extend_from_slice(tag);
+                self.bytes.extend_from_slice(b"></");
+                self.bytes.extend_from_slice(name);
+                self.bytes.push(b'>');
+            }
+            self.length += size;
+            return Ok(());
+        }
+        write_plain_start(self, tag)?;
+        write_end(self, name)
     }
 
     #[inline]
@@ -858,17 +884,22 @@ impl<'a> BoundedOutput<'a> {
             return Err(limit(LimitKind::OutputBytes, len, self.max));
         }
         if self.retain && len > self.bytes.capacity() {
-            // Grow geometrically so a document that outgrows the input-sized
-            // hint costs a logarithmic number of reallocations instead of one
-            // per written run, and clamp the request to the configured output
-            // bound so the reservation never asks for more than the limit
-            // already admits.
-            let target = self
-                .bytes
-                .capacity()
-                .saturating_mul(2)
-                .min(self.max)
-                .max(len);
+            // A few expanded empty tags can put a large part just over the
+            // input-sized reservation. On the first spill, leave room for the
+            // remaining input and its markup, up to ordinary geometric growth.
+            // Further spills grow geometrically even if that estimate was low.
+            let geometric = self.bytes.capacity().saturating_mul(2).max(len);
+            let target = if self.grew {
+                geometric
+            } else {
+                self.grew = true;
+                let remaining = self.source.len() - self.pending.end;
+                geometric.min(
+                    len.saturating_add(remaining.saturating_mul(2))
+                        .saturating_add(4096),
+                )
+            }
+            .min(self.max);
             let grow = target - self.bytes.len();
             self.bytes
                 .try_reserve_exact(grow)
@@ -912,6 +943,7 @@ enum Mode {
 }
 struct Frame {
     depth: usize,
+    changes_names: bool,
     ctx: Ctx,
     mode: Mode,
     active: bool,
@@ -996,6 +1028,13 @@ fn read_attributes<'a, 's>(
     })
 }
 
+/// Apply the compatibility profile to an OOXML part.
+///
+/// The namespace pre-scan recognizes literal and reference-encoded namespace
+/// declarations. When it rules out MCE, the input and output byte bounds
+/// apply and the result borrows the entire input. Parts that enter the XML
+/// processor also enforce the structural limits on ordinary descendants.
+///
 /// # Errors
 ///
 /// Returns an error when input violates OOXML constraints, exceeds a configured
@@ -1050,7 +1089,7 @@ fn process_bound_xml<'a, const COPY_ORDINARY: bool>(
     let mut rep = Report::default();
     let mut root = false;
     let mut scope = Scope::new(caps);
-    let mut ordinary = OrdinaryNames::default();
+    let mut ordinary = OrdinaryTags::new();
     let mut depth = 0;
     loop {
         let event_start = usize::try_from(r.buffer_position())
@@ -1070,18 +1109,21 @@ fn process_bound_xml<'a, const COPY_ORDINARY: bool>(
                 let element_depth = depth + 1;
                 let active = if COPY_ORDINARY
                     && let Some(parent) = stack.last()
-                    && ordinary.can_copy(&e, parent, &scope, lim)
+                    && let Some(tag) = out
+                        .source
+                        .get(event_start..)
+                        .and_then(|tail| tail.get(1..)?.get(..e.len()))
+                        .filter(|&tag| std::ptr::eq(tag, e.as_ref()))
+                    && ordinary.can_copy(&e, tag, parent, &scope, lim)
                 {
-                    if empty || !out.copy_source(event_start, e.len() + 2)? {
-                        write_plain_start(&mut out, e.as_ref())?;
-                    }
                     if empty {
-                        write_end(&mut out, e.name().as_ref())?;
+                        out.empty_tag(e.as_ref(), e.name().as_ref())?;
+                    } else if !out.copy_source(event_start, e.len() + 2)? {
+                        write_plain_start(&mut out, e.as_ref())?;
                     }
                     true
                 } else {
-                    ordinary.reset();
-                    start(
+                    let active = start(
                         &e,
                         d,
                         empty,
@@ -1093,7 +1135,11 @@ fn process_bound_xml<'a, const COPY_ORDINARY: bool>(
                         &mut root,
                         &mut scope,
                         element_depth,
-                    )?
+                    )?;
+                    if !empty && stack.last().is_some_and(|frame| frame.changes_names) {
+                        ordinary.reset();
+                    }
+                    active
                 };
                 if let Some(observer) = observer.as_deref_mut() {
                     observer.observe(event_start, active);
@@ -1109,7 +1155,9 @@ fn process_bound_xml<'a, const COPY_ORDINARY: bool>(
                     if frame.declares {
                         scope.truncate(depth);
                     }
-                    ordinary.reset();
+                    if frame.changes_names {
+                        ordinary.reset();
+                    }
                     match frame.mode {
                         Mode::Alt { choices: 0, .. } => {
                             return Err(bad("AlternateContent requires Choice"));
@@ -1257,6 +1305,7 @@ fn start(
             }
             Frame {
                 depth,
+                changes_names: declares,
                 emitted_ns: inherited.after(&c, parent_active),
                 ctx: c,
                 mode: Mode::Emit,
@@ -1305,6 +1354,7 @@ fn start(
         directives.push((local, a.value.as_ref()));
     }
 
+    let changes_names = declares || !directives.is_empty();
     if !directives.is_empty() {
         apply_directives(&c.ns, &mut c.directives, &directives, scope)?;
     }
@@ -1412,6 +1462,7 @@ fn start(
             };
             Frame {
                 depth,
+                changes_names,
                 emitted_ns: inherited.after(&c, false),
                 ctx: c,
                 mode,
@@ -1486,6 +1537,7 @@ fn start(
         }
         Frame {
             depth,
+            changes_names,
             emitted_ns: inherited.after(&c, emitted),
             ctx: c,
             mode,
