@@ -57,7 +57,10 @@
 # endnote-at-section-end.rtf gains its endnote, which was dropped.
 # Reviewed behaviour change: a DOC MACROBUTTON or GOTOBUTTON field without a result
 # shows its button text, so govdocs1/doc/532241.doc shows the anchor text "AO 96-OSS-03"
-# of an HTML link converted to Word.
+# of an HTML link converted to Word. An RTF field other than a readable HYPERLINK
+# shows its cached result as plain text: tdf150267.rtf gains "Jeff Smith",
+# barcode_display_fields.rtf its two barcode results and
+# typed_hyperlinks_and_references.rtf its REF, PAGEREF and NOTEREF results.
 govdocs1/doc/381233.doc	3388:ca6d8ca33c1f3f80	=	3315:d7953d0c3d9ca739	=	3779:c98fde79e44546b3	=
 govdocs1/doc/387660.doc	11026:f37d3cae9910fffa	=	11007:7c7a56b8f3604187	=	14152:d847f2ee5aa5d96f	=
 govdocs1/doc/532241.doc	827:a5f0cf67c1f6fac7	=	816:cdcfaffd9fa274f6	=	1205:e6494cdad400f7d9	=
@@ -158,7 +161,7 @@ libreoffice-core/sw/qa/extras/rtfexport/data/tdf125719_case_2.rtf	65:d052b0b29cc
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf126309.rtf	7:e1e086e2687bf784	=	3:45f789181895fd98	=	7:e1e086e2687bf784	=
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf127806.rtf	0:cbf29ce484222325	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf136445-1-min.rtf	91:d2da21cf7211df07	=	=	=	=	=
-libreoffice-core/sw/qa/extras/rtfexport/data/tdf150267.rtf	58:d1997b03afbad08d	=	=	=	329:0eb0826c4db10bab	=
+libreoffice-core/sw/qa/extras/rtfexport/data/tdf150267.rtf	68:4b4b237c7a5e1997	=	=	=	339:ca60d618d53f4945	=
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf151370.rtf	0:cbf29ce484222325	=	=	=	=	=
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf153613_inlineAfterPgBreak.rtf	8:357dedbf84b11fa6	=	=	=	272:dfa4f5d5b5d38e0d	=
 libreoffice-core/sw/qa/extras/rtfexport/data/tdf158762.rtf	111:e809c415a18f84ef	=	90:a7941f64066cd4bc	=	615:c24d554215aa573f	=
@@ -442,7 +445,7 @@ poi/test-data/xmldsign/hello-world-signed.pptx	24:d5cd7f09acc6f04c	=	=	=	240:9b4
 poi/test-data/xmldsign/ms-office-2010-signed.docx	13:264a1e900bdaf607	=	=	=	157:c83731fc3e82cb60	=
 poi/test-data/xmldsign/ms-office-2010-signed.pptx	23:9905256af981daf8	=	=	=	265:7c333ad578cbcff7	=
 rtf/background.rtf	62:3e70dbb441f8a585	=	=	=	=	=
-rtf/barcode_display_fields.rtf	13:397bfc45204e78d0	=	=	=	=	=
+rtf/barcode_display_fields.rtf	39:da019f84885edd7a	=	=	=	=	=
 rtf/binary-garbage-nested-groups.rtf	!NotOfficeFile	=	=	=	=	=
 rtf/chtoutline.rtf	80:7ed48a22329f3192	=	64:d97921a0b2ea0c9e	=	327:2ebcdcfb26df3f8f	=
 rtf/cjklist12.rtf	460:92427f6a952a1e25	=	=	=	710:43c9f645aff960ba	=
@@ -498,5 +501,5 @@ rtf/testStyles.rtf	192:714fbccebd24a109	=	186:3936f026dcc01b63	=	236:814a41d9371
 rtf/testTurkishEncoding.rtf	19:9eca0d756cabb0ba	=	=	=	60:2f561d7387849525	=
 rtf/testUnicode.rtf	184:0c71fa1f68ea90dd	=	=	=	228:b283a50971af722e	=
 rtf/testUpr.rtf	58:2277f5e83807a3fa	=	46:55549dd8ee577ace	=	314:f82786b170766a1c	=
-rtf/typed_hyperlinks_and_references.rtf	85:35e60d9cfb4e6b56	=	=	=	=	=
+rtf/typed_hyperlinks_and_references.rtf	117:2a78362dd784cb5d	=	=	=	=	=
 rtf/watermark.rtf	2:08547e07b5084555	=	=	=	240:c0f296f21c7df812	=

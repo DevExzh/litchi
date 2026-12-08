@@ -146,7 +146,7 @@ mod rtf {
             .unwrap();
         assert!(
             markdown.starts_with(
-                "Before[Link text](<https://example.invalid/document#chapter-1> \"Read preview\")After"
+                "Before[Link text](<https://example.invalid/document#chapter-1> \"Read preview\")Reference textPage textNote textAfter"
             ),
             "{markdown:?}"
         );
@@ -159,6 +159,12 @@ mod rtf {
             markdown(source).unwrap(),
             "First[^fn-1]\n\nSecond[^en-1], see [the site](<https://example.org/a%20b> \"Tip\").\n\n[^fn-1]: Note one.\n[^en-1]: End note.\n"
         );
+    }
+
+    #[test]
+    fn other_field_results_show_as_plain_text() {
+        let source = r#"{\rtf1\ansi Page {\field{\*\fldinst PAGE}{\fldrslt 3}} of {\field{\*\fldinst HYPERLINK}{\fldrslt *nine*}}.\par}"#;
+        assert_eq!(markdown(source).unwrap(), "Page 3 of \\*nine\\*.\n\n");
     }
 
     #[test]

@@ -3,7 +3,8 @@
 //!
 //! An RTF field keeps its cached result apart from the body text and records
 //! where it stands. A `HYPERLINK` field becomes a Markdown link around its
-//! result at that place. A footnote or endnote reference becomes a note
+//! result at that place, and another field shows its result as plain text
+//! there. A footnote or endnote reference becomes a note
 //! reference, and the note's text its definition after the body.
 
 use std::collections::HashMap;
@@ -49,7 +50,11 @@ impl RtfContext {
     pub(super) fn new(document: &litchi_rtf::raw::Tree<'_>) -> Result<Self> {
         let ranges = document.paragraph_text_ranges();
         let mut inserts: HashMap<usize, Vec<(usize, Insert)>> = HashMap::new();
-        let mut place = |position: usize, insert: Insert, what: &str| -> Result<()> {
+        let place = |inserts: &mut HashMap<usize, Vec<(usize, Insert)>>,
+                     position: usize,
+                     insert: Insert,
+                     what: &str|
+         -> Result<()> {
             let (index, offset) = locate(&ranges, position).ok_or_else(|| {
                 unrepresentable(format!(
                     "Markdown export cannot place an RTF {what} outside the body paragraphs"
@@ -61,6 +66,26 @@ impl RtfContext {
 
         for field in document.fields() {
             let Some(link) = field.hyperlink() else {
+                // Another field, or a hyperlink whose instruction cannot be
+                // read, shows its cached result as plain text where it
+                // stands in a body paragraph, unless Word hides it. A
+                // result that spans lines cannot stand inside one.
+                let text = field.result.as_ref();
+                if field.owner == litchi_rtf::FieldOwner::Body
+                    && !text.is_empty()
+                    && !hides_result(&field.instruction)
+                    && !text.contains(['\n', '\r'])
+                    && let Some((index, offset)) = locate(&ranges, field.position)
+                {
+                    inserts.entry(index).or_default().push((
+                        offset,
+                        Insert::Link {
+                            text: text.to_owned(),
+                            destination: String::new(),
+                            title: None,
+                        },
+                    ));
+                }
                 continue;
             };
             match field.owner {
@@ -105,7 +130,7 @@ impl RtfContext {
                     title: link.screen_tip().map(str::to_owned),
                 }
             };
-            place(field.position, insert, "hyperlink")?;
+            place(&mut inserts, field.position, insert, "hyperlink")?;
         }
 
         let mut notes = Vec::new();
@@ -123,7 +148,12 @@ impl RtfContext {
                     "Markdown export cannot place an RTF note referenced from a table cell or field result",
                 ));
             }
-            place(note.position, Insert::Note(key), "note reference")?;
+            place(
+                &mut inserts,
+                note.position,
+                Insert::Note(key),
+                "note reference",
+            )?;
             let body = note
                 .content
                 .trim()
@@ -196,6 +226,16 @@ impl RtfContext {
     }
 }
 
+/// Whether Word hides the result of the field whose instruction is
+/// `instruction`: a `SEQ` field with the `\\h` switch.
+fn hides_result(instruction: &str) -> bool {
+    let mut words = instruction.split_whitespace();
+    words
+        .next()
+        .is_some_and(|keyword| keyword.eq_ignore_ascii_case("SEQ"))
+        && words.any(|word| word.eq_ignore_ascii_case("\\h"))
+}
+
 /// The paragraph whose text holds `position`, and the offset there. A
 /// position at a paragraph's end stands before its paragraph mark.
 fn locate(ranges: &[Range<usize>], position: usize) -> Option<(usize, usize)> {
@@ -248,6 +288,13 @@ fn push_insert(pieces: &mut Vec<(usize, Piece)>, run: usize, insert: &Insert) {
 #[cfg(test)]
 mod tests {
     use super::locate;
+
+    #[test]
+    fn hidden_sequence_results_are_recognized() {
+        assert!(super::hides_result("seq User_Box  \\* Arabic  \\h"));
+        assert!(!super::hides_result("SEQ Figure \\* ARABIC"));
+        assert!(!super::hides_result("PAGE \\h"));
+    }
 
     #[test]
     fn locates_positions_in_paragraphs() {
