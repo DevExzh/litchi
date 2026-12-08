@@ -6,7 +6,7 @@ use super::codec::{
     PLCFATNBKF, PLCFATNBKL, PLCFBKF, PLCFBKL, PLCFBTE_CHPX, PLCFBTE_PAPX, PLCFFLD_MOM, PLCFTCH,
     ParsedMetadata, STTBFRMARK, align2, align512, append_table_block, build_papx_pages, corrupted,
     delete_piece_range, encode_revision, fib_pair, infer_moves, insert_piece, kind_order,
-    merge_adjacent, metadata_from_sprms, papx_sprms, parse_authors, parse_chpx, parse_clx, parse_cp_table,
+    merge_adjacent, metadata_from_sprms, parse_authors, parse_chpx, parse_clx, parse_cp_table,
     parse_papx, property_metadata, put_fib_pair, put_u32, read_units, replace_papx_revision_sprms,
     replace_revision_sprms, restore_before_wall, retain_sprms, revision_opcodes, serialize_authors,
     serialize_clx, slice, split_transform_chpx, split_transform_papx, strict_sprms, u16_at, u32_at,

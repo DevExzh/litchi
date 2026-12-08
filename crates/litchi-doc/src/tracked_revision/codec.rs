@@ -446,13 +446,6 @@ fn papx_in_table_state(grpprl: &[u8]) -> Result<bool> {
 /// stored in whole words (`cb'` counts words), so a body whose SPRMs end on
 /// an odd byte carries one zero padding byte, which Word writes and the
 /// reader skips. Any other trailing byte stays malformed.
-pub(super) fn papx_sprms(body: &[u8]) -> Result<Vec<crate::sprm::Sprm>> {
-    Ok(papx_grpprl(body)?
-        .iter()
-        .map(crate::sprm::SprmRef::to_owned)
-        .collect())
-}
-
 pub(super) fn papx_grpprl(body: &[u8]) -> Result<Grpprl<'_>> {
     match Grpprl::parse(body) {
         Err(crate::sprm::Error::Opcode { remaining: 1, .. }) if body.last() == Some(&0) => {
@@ -1564,10 +1557,10 @@ mod papx_padding_tests {
         // word-aligned PAPX, as POI's test.doc stores it.
         let body = [0x03, 0x24, 0x01, 0x00];
         assert!(strict_sprms(&body).is_err());
-        let sprms = papx_sprms(&body).unwrap();
+        let sprms: Vec<_> = papx_grpprl(&body).unwrap().iter().collect();
         assert_eq!(sprms.len(), 1);
         assert!(!papx_in_table_state(&[0, 0, 0x03, 0x24, 0x01, 0x00]).unwrap());
         // A non-zero trailing byte is still malformed.
-        assert!(papx_sprms(&[0x03, 0x24, 0x01, 0x07]).is_err());
+        assert!(papx_grpprl(&[0x03, 0x24, 0x01, 0x07]).is_err());
     }
 }
