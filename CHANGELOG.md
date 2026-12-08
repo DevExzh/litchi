@@ -15,7 +15,7 @@ The format is based on [Keep a Changelog], and this project adheres to
   Pairs awaiting an adapter return `Unsupported::NotImplemented`. `Unsupported::TargetVariant` refuses flat
   and template OpenDocument targets, and `LeafError::{Odf, Rtf}` carry those crates' errors.
 - The `litchi-convert` feature `ods` writes XLS, XLSX and XLSB as ODS with OpenFormula statistical functions, dotted defined names, Excel comparison settings and common number formats, including scaled and engineering displays.
-  ODS keeps pre-epoch serials numeric and writes explicit cell styles on sheets with row defaults. Conversion reports unsupported Excel errors, macro sheet kinds and format approximations. Attribute-limit refusals expose `litchi_convert::LimitKind::XmlAttributes` and the effective ceiling.
+  ODS keeps pre-epoch serials numeric, writes explicit styles for row defaults and carries column formatting through the last row. Conversion reports unsupported Excel errors, macro sheet kinds and format approximations. Limit errors identify the attribute count (`litchi_convert::LimitKind::XmlAttributes`) or uncompressed member size (`litchi_convert::LimitKind::EntryBytes`) and the effective ceiling.
 - DOC exposes table list labels through `Paragraph::list_label` and nested
   cell content through `Cell::paragraphs_including_nested`. Markdown renders
   the visible numbers and bullets.
