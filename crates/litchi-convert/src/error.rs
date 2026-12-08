@@ -40,6 +40,9 @@ pub enum LimitKind {
     OutputBytes,
     /// Aggregate attributes in a generated XML member.
     XmlAttributes,
+    /// Uncompressed bytes in one package member. A target reader can impose
+    /// a lower ceiling than [`ReopenLimits::max_entry_bytes`](crate::ReopenLimits::max_entry_bytes).
+    EntryBytes,
 }
 
 /// The error of a leaf format crate, with the crate it came from.

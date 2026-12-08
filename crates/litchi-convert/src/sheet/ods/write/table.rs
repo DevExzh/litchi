@@ -3,7 +3,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
-use std::io::Write;
 
 use super::{
     cells::{CellRun, Cells, span_attrs},
@@ -12,29 +11,25 @@ use super::{
 };
 use crate::shared::odf::xml::escaped;
 use crate::sheet::model::*;
-use crate::{Category, Error, FileFormat, Location, Reason, Result, report::Recorder};
+use crate::{Category, Location, Reason, Result, report::Recorder};
 
 pub(super) fn write_table(
-    sink: &mut dyn Write,
     model: Cells<'_>,
     sheet: &Sheet,
     rec: &mut Recorder<'_>,
+    mut send: impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
     let columns = columns(sheet);
     let mut out = opening(&model, sheet, &columns);
-    let send = |sink: &mut dyn Write, s: &str| {
-        sink.write_all(s.as_bytes())
-            .map_err(|e| Error::write(FileFormat::Ods, litchi_core::Error::Io(e)))
-    };
-    send(sink, &out)?;
+    send(&out)?;
     let mut next = rows(&model, sheet, &columns);
     while next(&mut out, rec)? {
-        send(sink, &out)?;
+        send(&out)?;
     }
     out.clear();
     names::write_names(&mut out, model.book, NameScope::Sheet(model.sheet), rec)?;
     out.push_str("</table:table>");
-    send(sink, &out)
+    send(&out)
 }
 
 pub(super) fn opening(model: &Cells<'_>, sheet: &Sheet, columns: &[ColumnSpan]) -> String {

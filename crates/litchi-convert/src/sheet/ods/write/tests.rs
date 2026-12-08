@@ -948,3 +948,59 @@ fn plain_row_defaults_only_report_truncated_column_overrides() {
             && finding.reason == Reason::Approximated && finding.location == Location::Sheet { sheet: 0 }
     ));
 }
+
+#[test]
+fn ods_content_accepts_sixteen_mib_and_reports_one_byte_over() {
+    const ROWS: u32 = 1024;
+    let mut sheet = Sheet::new("Text");
+    for row in 0..ROWS {
+        sheet.cells.push(cell(row, 0, 0, Value::Text(0)));
+    }
+    sheet.cells.push(cell(ROWS, 0, 0, Value::Text(1)));
+    let mut book = Workbook {
+        sheets: vec![sheet],
+        strings: vec![RichText::plain("x"), RichText::plain("y")],
+        ..Default::default()
+    };
+    let options = Options::new();
+    let convert = |book: &Workbook| write(book, &Default::default(), &mut Recorder::new(&options));
+    let missing = MAX_CONTENT_BYTES - part(&convert(&book).unwrap(), "content.xml").len();
+    book.strings[0]
+        .text
+        .push_str(&"x".repeat(missing / ROWS as usize));
+    book.strings[1]
+        .text
+        .push_str(&"y".repeat(missing % ROWS as usize));
+    assert_eq!(
+        part(&convert(&book).unwrap(), "content.xml").len(),
+        16 * 1024 * 1024
+    );
+    book.strings[1].text.push('!');
+    assert!(matches!(
+        convert(&book),
+        Err(Error::LimitExceeded {
+            limit: crate::LimitKind::EntryBytes,
+            observed: 16_777_217,
+            maximum: 16_777_216
+        })
+    ));
+}
+
+#[test]
+fn smaller_entry_limits_apply_to_both_ods_content_writers() {
+    let mut book = Workbook {
+        strings: vec![RichText::plain("x".repeat(16_384))],
+        ..Default::default()
+    };
+    let options = Options::new().reopen_limits(crate::ReopenLimits::new().max_entry_bytes(8_192));
+    for name in ["Single", "Second"] {
+        let mut sheet = Sheet::new(name);
+        sheet.cells.push(cell(0, 0, 0, Value::Text(0)));
+        book.sheets.push(sheet);
+        assert!(matches!(
+            write(&book, &Default::default(), &mut Recorder::new(&options)),
+            Err(Error::LimitExceeded {limit: crate::LimitKind::EntryBytes, observed, maximum: 8_192})
+                if observed > 16_384
+        ));
+    }
+}

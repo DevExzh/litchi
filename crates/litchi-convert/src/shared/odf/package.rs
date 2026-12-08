@@ -170,11 +170,15 @@ impl<'sink> Package<'sink> {
     }
 
     pub(crate) fn error(&self, error: PackageWriterError) -> Error {
-        if let Some(limit) = error.xml_limit()
-            && limit.resource() == litchi_odf_common::core::GeneratedXmlLimitResource::Attributes
-        {
+        if let Some(limit) = error.xml_limit() {
+            use litchi_odf_common::core::GeneratedXmlLimitResource as Resource;
+            let kind = match limit.resource() {
+                Resource::Bytes => crate::LimitKind::EntryBytes,
+                Resource::Attributes => crate::LimitKind::XmlAttributes,
+                _ => return Error::write(self.kind.format(), error.into_core_error()),
+            };
             return Error::LimitExceeded {
-                limit: crate::LimitKind::XmlAttributes,
+                limit: kind,
                 observed: limit.actual() as u64,
                 maximum: limit.maximum() as u64,
             };
@@ -198,7 +202,7 @@ impl<'sink> Package<'sink> {
         envelope: litchi_odf_common::core::GeneratedXmlEnvelope,
         limits: litchi_odf_common::core::GeneratedXmlLimits,
         mut next: impl FnMut(&mut dyn std::io::Write) -> Result<bool>,
-    ) -> Result<()> {
+    ) -> Result<litchi_odf_common::core::GeneratedXmlReport> {
         let mut failure = None;
         let result = self.writer.add_generated_xml(
             path,
@@ -216,7 +220,7 @@ impl<'sink> Package<'sink> {
         if let Some(error) = failure {
             return Err(error);
         }
-        result.map(|_| ()).map_err(|e| self.error(e))
+        result.map_err(|e| self.error(e))
     }
 
     /// Adds the binary member `path`, such as `Pictures/1.png`, with its
