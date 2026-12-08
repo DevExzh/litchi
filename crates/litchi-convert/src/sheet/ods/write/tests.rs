@@ -549,24 +549,24 @@ fn pre_epoch_date_cells_retain_the_exact_serial_and_report_the_format_loss() {
             .unwrap()
             .workbook()
             .unwrap();
+        let (category, reason) = if date1904 {
+            (Category::NumberFormats, Reason::NotRepresentable)
+        } else {
+            (Category::Calculation, Reason::Approximated)
+        };
         for (col, value) in values[..2].iter().enumerate() {
             assert_eq!(
                 ods.sheets()[0].cell(0, col).unwrap().value,
                 litchi_ods::CellValue::Number(*value)
             );
-            assert!(
-                report
-                    .findings()
-                    .iter()
-                    .any(|f| f.category == Category::NumberFormats
-                        && f.reason == Reason::NotRepresentable
-                        && f.location
-                            == Location::Cell {
-                                sheet: 0,
-                                row: 0,
-                                column: col as u32
-                            })
-            );
+            assert!(report.findings().iter().any(|f| f.category == category
+                && f.reason == reason
+                && f.location
+                    == Location::Cell {
+                        sheet: 0,
+                        row: 0,
+                        column: col as u32
+                    }));
         }
         assert_eq!(
             ods.sheets()[0].cell(0, 2).unwrap().value,

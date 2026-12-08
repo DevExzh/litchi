@@ -106,18 +106,19 @@ impl Cells<'_> {
             Value::Number(n) => {
                 match kind {
                     Kind::Date | Kind::Time => {
-                        if let Some(iso) = iso_value(*n, kind, self.book.date1904) {
-                            if kind == Kind::Date && !self.book.date1904 && *n < 60. {
-                                // The two date systems disagree on the serial of
-                                // Gregorian dates before Excel's fictitious leap day.
-                                rec.degraded(Category::Calculation, loc, Reason::Approximated)?;
-                            }
+                        let iso = iso_value(*n, kind, self.book.date1904);
+                        if kind == Kind::Date && !self.book.date1904 && *n < 60. && n.is_finite() {
+                            // Keep the 1900-system calculation finding for
+                            // both numeric fallbacks and pre-March dates.
+                            rec.degraded(Category::Calculation, loc, Reason::Approximated)?;
+                        } else if iso.is_none() {
+                            rec.degraded(Category::NumberFormats, loc, Reason::NotRepresentable)?;
+                        }
+                        if let Some(iso) = iso {
                             let ty = if kind == Kind::Date { "date" } else { "time" };
                             let _ =
                                 write!(out, r#" o:value-type="{ty}" office:{ty}-value="{iso}""#);
                         } else {
-                            // The serial has no corresponding Excel calendar date.
-                            rec.degraded(Category::NumberFormats, loc, Reason::NotRepresentable)?;
                             numeric(out, "float", *n);
                         }
                     },
