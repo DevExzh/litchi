@@ -78,6 +78,7 @@ fn compile(stream: &mut Vec<u8>, scope: Option<usize>, expression: &str) -> Resu
                     .is_some_and(|name| crate::sheet_name::equivalent(&name, &sheet))
             })
             .ok_or_else(|| invalid("the defined name refers to a missing worksheet"))?;
+        globals.worksheet(index)?;
         let (first, last) = area.split_once(':').unwrap_or((area, area));
         let area = Area::new(Ref::parse(first)?.abs(), Ref::parse(last)?.abs())?;
         let (xti, _) = Edit::internal_xti(stream, index)?;
@@ -120,6 +121,40 @@ fn companion(kind: u16) -> bool {
             | NAME_PUBLISH_RECORD_TYPE
             | NAME_FN_GRP12_RECORD_TYPE
     )
+}
+
+/// Position after the last complete Lbl family. Its optional records name
+/// their preceding Lbl and must stay adjacent to it.
+pub(super) fn append_position(globals: &Globals) -> Result<usize> {
+    if let Some(last) = globals
+        .records
+        .iter()
+        .rposition(|record| record.kind == stream::LBL || record.kind == stream::EXTERN_SHEET)
+    {
+        return Ok(globals.records[last + 1..]
+            .iter()
+            .take_while(|record| companion(record.kind))
+            .last()
+            .unwrap_or(&globals.records[last])
+            .end);
+    }
+    globals
+        .records
+        .iter()
+        .find(|record| {
+            matches!(
+                record.kind,
+                0x008c
+                    | 0x01c1
+                    | 0x0866
+                    | stream::MSO_DRAWING_GROUP
+                    | stream::SST
+                    | stream::EXT_SST
+                    | stream::EOF
+            )
+        })
+        .map(|record| record.start)
+        .ok_or_else(|| invalid("workbook globals have no EOF"))
 }
 
 impl Edit {
@@ -317,24 +352,7 @@ impl Edit {
             let record = globals.records[i];
             stream::splice(&mut candidate, record.start, record.end, &bytes)?;
         } else {
-            let at = match slots.last() {
-                Some(&last) => {
-                    globals.records[last + 1..]
-                        .iter()
-                        .take_while(|r| companion(r.kind))
-                        .last()
-                        .unwrap_or(&globals.records[last])
-                        .end
-                },
-                None => {
-                    globals
-                        .records
-                        .iter()
-                        .find(|r| matches!(r.kind, stream::SST | stream::EXT_SST | stream::EOF))
-                        .ok_or_else(|| invalid("workbook globals have no EOF"))?
-                        .start
-                },
-            };
+            let at = append_position(&globals)?;
             stream::splice(&mut candidate, at, at, &bytes)?;
         }
         self.step()?;

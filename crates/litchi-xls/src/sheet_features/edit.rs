@@ -957,15 +957,7 @@ impl Edit {
             stream::splice(&mut self.stream, record.start, record.end, &name)?;
             return Ok(());
         }
-        let at = globals
-            .records
-            .iter()
-            .rposition(|record| matches!(record.kind, stream::LBL | stream::EXTERN_SHEET))
-            .map(|index| globals.records[index].end)
-            .ok_or(refused(
-                RefusalKind::UnsupportedOperation,
-                "the workbook globals have no ExternSheet",
-            ))?;
+        let at = names::append_position(&globals)?;
         stream::splice(&mut self.stream, at, at, &name)?;
         Ok(())
     }
@@ -1070,7 +1062,7 @@ impl Edit {
             },
             _ => Err(refused(
                 RefusalKind::UnsupportedOperation,
-                "a workbook with only external references takes no new filter name",
+                "the supporting-link records cannot represent a new internal sheet reference",
             )),
         }
     }

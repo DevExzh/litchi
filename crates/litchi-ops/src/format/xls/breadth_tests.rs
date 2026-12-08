@@ -176,7 +176,7 @@ fn names_and_tab_state_round_trip_through_the_facade() {
     );
     let renamed = added
         .set(
-            "/namedrange[1]",
+            "/namedrange[@name=Totals]",
             props! {Key::wire("name") => "Revenue", Key::wire("ref") => "2+3"},
         )
         .unwrap();

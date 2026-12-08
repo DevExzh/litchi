@@ -367,9 +367,11 @@ pub(super) fn update_shared_strings(
                     .partition_point(|seg| seg.logical_offset + seg.len <= entry.start);
                 let segment = &scan.segments[i];
                 let within = entry.start - segment.logical_offset;
+                let record_offset = u16::try_from(within + 4)
+                    .map_err(|_| Error::InvalidData("ExtSST record offset exceeds u16".into()))?;
                 encoded
                     .locations
-                    .push((segment.source_offset as usize + within, (within + 4) as u16));
+                    .push((segment.source_offset as usize + within, record_offset));
             }
         }
     }

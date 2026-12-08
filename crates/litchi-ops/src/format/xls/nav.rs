@@ -73,6 +73,21 @@ impl<'f> Nav<'f> {
 
     /// A defined name: the Nth in workbook order, or by unique name.
     fn named_range(self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
+        let select = if let Select::Identity(ids) = select {
+            let mut keys = ids.iter();
+            let Some((identity, name)) = keys.next() else {
+                return Ok(Lookup::NotApplicable);
+            };
+            if !identity.key.eq_ignore_ascii_case("name") || keys.next().is_some() {
+                return Ok(Lookup::NotApplicable);
+            }
+            Select::Name {
+                name,
+                case: identity.case,
+            }
+        } else {
+            select
+        };
         let names = super::node::defined_names(self.file)?;
         let index = match select {
             Select::Ordinal(position) => Some(position.get()),
