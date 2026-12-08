@@ -1104,6 +1104,14 @@ impl Snapshot {
     }
 
     fn open_checked(bytes: Vec<u8>, options: OpenOptions, reader_validated: bool) -> Result<Self> {
+        Self::open_with_editor(bytes, options, !reader_validated).map(|(snapshot, _)| snapshot)
+    }
+
+    fn open_with_editor(
+        bytes: Vec<u8>,
+        options: OpenOptions,
+        validate_document: bool,
+    ) -> Result<(Self, RevisionEditor)> {
         crate::raw::Reader::<Cursor<Vec<u8>>>::validate_source_len(
             bytes.len(),
             options.source_limits,
@@ -1140,23 +1148,26 @@ impl Snapshot {
             };
         reject_malformed_signature_containers(&ole)?;
         // An unsigned candidate is not the bytes the package's parse covered.
-        if reader_validated && candidate_source.is_none() {
+        if !validate_document && candidate_source.is_none() {
             crate::raw::Reader::validate_package_ole_file(&ole, source_limits)
         } else {
             crate::raw::Reader::validate_ole_file(&mut ole, source_limits)
         }
         .map_err(Error::Invalid)?;
         let signed = candidate_source.is_some() || strict_editor.dofr_source_is_signed();
-        Ok(Self {
-            source: Arc::from(bytes.into_boxed_slice()),
-            candidate_source,
-            signed,
-            fingerprint_cache: OnceLock::new(),
-            limits: options.revision_limits,
-            source_limits: options.source_limits,
-            transaction_limits: options.transaction_limits,
-            protection_policy: options.protection_policy,
-        })
+        Ok((
+            Self {
+                source: Arc::from(bytes.into_boxed_slice()),
+                candidate_source,
+                signed,
+                fingerprint_cache: OnceLock::new(),
+                limits: options.revision_limits,
+                source_limits: options.source_limits,
+                transaction_limits: options.transaction_limits,
+                protection_policy: options.protection_policy,
+            },
+            strict_editor,
+        ))
     }
 
     /// Opens an owned DOC source while reporting both semantic phases and the
@@ -1967,6 +1978,30 @@ pub(crate) struct ValidatedPackage {
     pub(crate) document: crate::Document,
 }
 
+fn validate_edited_package(
+    bytes: Vec<u8>,
+    limits: Limits,
+    policy: ProtectionPolicy,
+    source_limits: crate::package::SourceLimits,
+) -> Result<ValidatedPackage> {
+    crate::raw::Reader::<Cursor<Vec<u8>>>::validate_source_len(bytes.len(), source_limits)
+        .map_err(Error::Invalid)?;
+    let (editor, mut ole) = RevisionEditor::open_with_ole_file_with_policy_and_admission(
+        bytes,
+        limits,
+        policy,
+        |ole| crate::package::preflight_declared_streams(ole, source_limits).map(|_| ()),
+    )
+    .map_err(editor_open_error)?;
+    drop(editor);
+    let document = crate::Document::from_ole_with_options(
+        &mut ole,
+        PackageOpenOptions::default().source_limits(source_limits),
+    )
+    .map_err(Error::Invalid)?;
+    Ok(ValidatedPackage { ole, document })
+}
+
 /// Clone-first staged text edit over one immutable source snapshot.
 #[derive(Clone)]
 pub(crate) struct Edit {
@@ -1982,8 +2017,19 @@ pub(crate) struct Edit {
 impl Edit {
     fn new(source: Snapshot) -> Result<Self> {
         let editor = source.editor()?;
+        Ok(Self::with_editor(source, editor))
+    }
+
+    pub(crate) fn open_authored(bytes: Vec<u8>, options: OpenOptions) -> Result<Self> {
+        // The writer owns these private streams. Check their revision/edit
+        // basis here and validate the complete semantic document at publication.
+        let (source, editor) = Snapshot::open_with_editor(bytes, options, false)?;
+        Ok(Self::with_editor(source, editor))
+    }
+
+    fn with_editor(source: Snapshot, editor: RevisionEditor) -> Self {
         let signed = source.signed;
-        Ok(Self {
+        Self {
             source,
             editor,
             signed,
@@ -1991,7 +2037,7 @@ impl Edit {
             replacement_units: 0,
             auxiliary_changed: false,
             auxiliary_operations: 0,
-        })
+        }
     }
 
     /// Reopens a complete candidate rendered by a resource owner under this
@@ -3102,6 +3148,33 @@ impl Edit {
         Ok(Commit::new(snapshot, patch, diagnostics))
     }
 
+    pub(crate) fn continue_after_authored_equation(&mut self) -> Result<()> {
+        self.editor
+            .adopt_equation_layout()
+            .map_err(Error::Invalid)?;
+        // Each object has its own bounded insertion. The following section
+        // edits share their operation budget, as in a package transaction.
+        self.changes.clear();
+        self.replacement_units = 0;
+        Ok(())
+    }
+
+    pub(crate) fn publish_authored_sections(&mut self) -> Result<()> {
+        self.editor.commit().map_err(Error::Invalid)
+    }
+
+    pub(crate) fn finish_authored(mut self, pending_sections: bool) -> Result<ValidatedPackage> {
+        if pending_sections {
+            self.editor.commit_in_place().map_err(Error::Invalid)?;
+        }
+        let bytes = self.take_candidate()?;
+        let limits = self.source.limits;
+        let policy = self.source.protection_policy.clone();
+        let source_limits = self.source.source_limits;
+        drop(self);
+        validate_edited_package(bytes, limits, policy, source_limits)
+    }
+
     /// Publishes a package-owned commit while transferring the validated
     /// changed candidate's CFB and semantic projection to the package owner.
     ///
@@ -3119,27 +3192,12 @@ impl Edit {
             self.editor
                 .authorize_rendered(&bytes)
                 .map_err(map_protection_error)?;
-            crate::raw::Reader::<Cursor<Vec<u8>>>::validate_source_len(
-                bytes.len(),
+            let validated = validate_edited_package(
+                bytes.clone(),
+                self.source.limits,
+                self.source.protection_policy.clone(),
                 self.source.source_limits,
-            )
-            .map_err(Error::Invalid)?;
-            let source_limits = self.source.source_limits;
-            let (_strict_editor, mut ole) =
-                RevisionEditor::open_with_ole_file_with_policy_and_admission(
-                    bytes.clone(),
-                    self.source.limits,
-                    self.source.protection_policy.clone(),
-                    |ole| {
-                        crate::package::preflight_declared_streams(ole, source_limits).map(|_| ())
-                    },
-                )
-                .map_err(editor_open_error)?;
-            let document = crate::Document::from_ole_with_options(
-                &mut ole,
-                PackageOpenOptions::default().source_limits(self.source.source_limits),
-            )
-            .map_err(Error::Invalid)?;
+            )?;
             let snapshot = Snapshot {
                 source: Arc::from(bytes.into_boxed_slice()),
                 candidate_source: None,
@@ -3150,7 +3208,7 @@ impl Edit {
                 transaction_limits: self.source.transaction_limits,
                 protection_policy: self.source.protection_policy.clone(),
             };
-            (snapshot, Some(ValidatedPackage { ole, document }))
+            (snapshot, Some(validated))
         };
         let patch = Patch::new(
             self.source,

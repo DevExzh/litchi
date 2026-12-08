@@ -26,7 +26,7 @@ pub(super) fn ranges(
     stories: &[(u32, u32)],
 ) -> Vec<CpRange> {
     let Some(pap) = pap else { return Vec::new() };
-    if !pap.runs().iter().any(|r| {
+    if !pap.stored_runs().iter().any(|r| {
         r.properties
             .table_properties
             .as_ref()

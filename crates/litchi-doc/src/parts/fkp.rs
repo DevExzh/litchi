@@ -80,6 +80,26 @@ pub struct FkpEntry {
     pub paragraph_height: Option<ParagraphHeight>,
 }
 
+/// The formatting bytes belong to the FKP page during bin-table reconstruction.
+pub(crate) struct FkpEntryRef<'a> {
+    pub(crate) fc: u32,
+    pub(crate) end_fc: u32,
+    pub(crate) grpprl: &'a [u8],
+    pub(crate) slot: u8,
+    pub(crate) paragraph_height: Option<ParagraphHeight>,
+}
+
+impl From<FkpEntryRef<'_>> for FkpEntry {
+    fn from(entry: FkpEntryRef<'_>) -> Self {
+        Self {
+            fc: entry.fc,
+            end_fc: entry.end_fc,
+            grpprl: entry.grpprl.to_vec(),
+            paragraph_height: entry.paragraph_height,
+        }
+    }
+}
+
 /// CHPX FKP (Character Property Formatted Disk Page).
 ///
 /// Based on Apache POI's `CHPFormattedDiskPage`.
@@ -107,6 +127,12 @@ impl ChpxFkp {
     /// Parsed CHPX FKP or None if invalid
     #[must_use]
     pub fn parse(page_data: &[u8], _data_stream: &[u8]) -> Option<Self> {
+        Self::parse_entries(page_data).map(|entries| Self { entries })
+    }
+
+    pub(crate) fn parse_entries<'a, E: From<FkpEntryRef<'a>>>(
+        page_data: &'a [u8],
+    ) -> Option<Vec<E>> {
         if page_data.len() != FKP_PAGE_SIZE {
             return None;
         }
@@ -152,12 +178,16 @@ impl ChpxFkp {
 
             // BX = 0 means no formatting (use default)
             if bx == 0 {
-                entries.push(FkpEntry {
-                    fc: fc_start,
-                    end_fc,
-                    grpprl: Vec::new(),
-                    paragraph_height: None,
-                });
+                entries.push(
+                    FkpEntryRef {
+                        fc: fc_start,
+                        end_fc,
+                        grpprl: &[],
+                        slot: 0,
+                        paragraph_height: None,
+                    }
+                    .into(),
+                );
                 continue;
             }
 
@@ -182,17 +212,21 @@ impl ChpxFkp {
                 return None;
             }
 
-            let grpprl = page_data[grpprl_start..grpprl_end].to_vec();
+            let grpprl = &page_data[grpprl_start..grpprl_end];
 
-            entries.push(FkpEntry {
-                fc: fc_start,
-                end_fc,
-                grpprl,
-                paragraph_height: None,
-            });
+            entries.push(
+                FkpEntryRef {
+                    fc: fc_start,
+                    end_fc,
+                    grpprl,
+                    slot: page_data[bx_index],
+                    paragraph_height: None,
+                }
+                .into(),
+            );
         }
 
-        Some(Self { entries })
+        Some(entries)
     }
 
     /// Get the number of entries in this FKP.
@@ -248,6 +282,12 @@ impl PapxFkp {
     /// Parsed PAPX FKP or None if invalid
     #[must_use]
     pub fn parse(page_data: &[u8], _data_stream: &[u8]) -> Option<Self> {
+        Self::parse_entries(page_data).map(|entries| Self { entries })
+    }
+
+    pub(crate) fn parse_entries<'a, E: From<FkpEntryRef<'a>>>(
+        page_data: &'a [u8],
+    ) -> Option<Vec<E>> {
         if page_data.len() != FKP_PAGE_SIZE {
             return None;
         }
@@ -297,12 +337,16 @@ impl PapxFkp {
 
             // If bx_offset_byte is 0, use default formatting (empty grpprl)
             if bx_offset_byte == 0 {
-                entries.push(FkpEntry {
-                    fc: fc_start,
-                    end_fc,
-                    grpprl: Vec::new(),
-                    paragraph_height: Some(phe),
-                });
+                entries.push(
+                    FkpEntryRef {
+                        fc: fc_start,
+                        end_fc,
+                        grpprl: &[],
+                        slot: 0,
+                        paragraph_height: Some(phe),
+                    }
+                    .into(),
+                );
                 continue;
             }
 
@@ -319,15 +363,19 @@ impl PapxFkp {
             // - Otherwise, use first byte as size (in words, multiply by 2) and decrement by 1
             let grpprl = Self::parse_papx_grpprl(page_data, papx_offset)?;
 
-            entries.push(FkpEntry {
-                fc: fc_start,
-                end_fc,
-                grpprl,
-                paragraph_height: Some(phe),
-            });
+            entries.push(
+                FkpEntryRef {
+                    fc: fc_start,
+                    end_fc,
+                    grpprl,
+                    slot: page_data[bx_index],
+                    paragraph_height: Some(phe),
+                }
+                .into(),
+            );
         }
 
-        Some(Self { entries })
+        Some(entries)
     }
 
     /// Parse PAPX grpprl data at the given offset.
@@ -338,7 +386,7 @@ impl PapxFkp {
     ///
     /// Based on POI's `PAPFormattedDiskPage.getGrpprl()`
     #[inline]
-    fn parse_papx_grpprl(page_data: &[u8], papx_offset: usize) -> Option<Vec<u8>> {
+    fn parse_papx_grpprl(page_data: &[u8], papx_offset: usize) -> Option<&[u8]> {
         if papx_offset >= page_data.len() {
             return None;
         }
@@ -362,9 +410,7 @@ impl PapxFkp {
             return None;
         }
 
-        // Use slice borrowing to avoid allocation when possible,
-        // but we need to return Vec<u8> for the API consistency
-        Some(page_data[grpprl_start..grpprl_end].to_vec())
+        Some(&page_data[grpprl_start..grpprl_end])
     }
 
     /// Get the number of entries in this FKP.

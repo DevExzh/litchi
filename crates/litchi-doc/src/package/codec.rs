@@ -748,24 +748,6 @@ impl Package {
         Self::from_raw(raw, options)
     }
 
-    /// Ingress for a freshly authored package whose DOP protection was
-    /// selected by the writer itself. Existing source packages retain the
-    /// ordinary caller-authorization boundary.
-    pub(crate) fn from_owned_bytes_for_writer(
-        bytes: Vec<u8>,
-        options: OpenOptions,
-    ) -> Result<Self> {
-        let package = Self::from_owned_bytes(bytes, options)?;
-        let authorization = crate::parts::protection::ProtectionAuthorization::audited(
-            "litchi-doc writer",
-            "authored protection metadata",
-        )
-        .map_err(|error| Error::InvalidFormat(error.to_string()))?;
-        let policy = crate::parts::protection::ProtectionPolicy::allow_protected(authorization);
-        let edit_options = package.retained_edit_options().protection_policy(policy);
-        Ok(package.with_edit_options(&edit_options))
-    }
-
     fn from_raw(mut raw: Reader<Cursor<Vec<u8>>>, options: OpenOptions) -> Result<Self> {
         let source_limits = options.source_limits_value();
         let leniency = options.leniency_value();

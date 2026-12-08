@@ -10,11 +10,11 @@
 use super::{
     CpTable, FcRun, MAX_TEXT_UNITS, PLCFBKF, PLCFBKL, PLCFFLD_MOM, PLCFSED, PapxRun, Result,
     RevisionEditor, align2, append_table_block, containing_piece, corrupted, delete_piece_range,
-    fib_pair, insert_piece, papx_sprms, read_units, slice, u16_at, u32_at,
+    fib_pair, insert_piece, read_units, slice, u16_at, u32_at,
 };
 use crate::parts::fib::FileInformationBlock;
 use crate::parts::styles::StyleSheet;
-use crate::tracked_revision::codec::papx_table_state;
+use crate::tracked_revision::codec::{papx_grpprl, papx_table_state};
 
 /// `FibRgFcLcb97` index of the standard bookmark names, `SttbfBkmk`.
 const STTBF_BKMK: usize = 21;
@@ -58,14 +58,14 @@ impl RevisionEditor {
             return Err(corrupted("PAPX has no style index"));
         }
         let current = self.paragraph_papx_at(mark)?;
-        if papx_sprms(&current.grpprl[2..])?
+        if papx_grpprl(&current.grpprl[2..])?
             .iter()
             .any(|sprm| sprm.opcode == SPRM_P_HUGE_PAPX)
         {
             return Err(corrupted("the paragraph stores a huge PAPX"));
         }
         let body = &grpprl[2..];
-        let _ = papx_sprms(body)?;
+        let _ = papx_grpprl(body)?;
         let table_state = papx_table_state(&grpprl)?;
         let mark_fc = self.fc_at_cp(mark)?;
         let width = containing_piece(&self.pieces, mark)
@@ -442,15 +442,24 @@ impl RevisionEditor {
     /// Point section `index` at a new SEPX holding `grpprl`, appended to the
     /// `WordDocument` stream; the old SEPX bytes stay unreferenced.
     pub(crate) fn set_section_grpprl(&mut self, index: usize, grpprl: &[u8]) -> Result<()> {
-        let _ = papx_sprms(grpprl)?;
-        let length = u16::try_from(grpprl.len()).map_err(|_error| corrupted("SEPX too long"))?;
         let mut candidate = self.clone();
-        let fc = align2(candidate.word.len())?;
-        candidate.word.resize(fc, 0);
-        candidate.word.extend_from_slice(&length.to_le_bytes());
-        candidate.word.extend_from_slice(grpprl);
+        candidate.append_section_grpprl(index, grpprl)?;
+        candidate.commit()?;
+        *self = candidate;
+        Ok(())
+    }
+
+    /// Append the native SEPX and the directory of CP tables in their historical
+    /// order. Callers either discard this editor on failure or work on a clone.
+    pub(crate) fn append_section_grpprl(&mut self, index: usize, grpprl: &[u8]) -> Result<()> {
+        let _ = papx_grpprl(grpprl)?;
+        let length = u16::try_from(grpprl.len()).map_err(|_error| corrupted("SEPX too long"))?;
+        let fc = align2(self.word.len())?;
+        self.word.resize(fc, 0);
+        self.word.extend_from_slice(&length.to_le_bytes());
+        self.word.extend_from_slice(grpprl);
         let fc = u32::try_from(fc).map_err(|_error| corrupted("SEPX FC exceeds u32"))?;
-        let table = candidate
+        let table = self
             .cp_tables
             .iter_mut()
             .find(|table| table.index == PLCFSED)
@@ -460,10 +469,8 @@ impl RevisionEditor {
             .get_mut(index * 12 + 2..index * 12 + 6)
             .ok_or_else(|| corrupted("section index is out of range"))?;
         record.copy_from_slice(&fc.to_le_bytes());
-        candidate.append_clx_and_cp_tables()?;
-        candidate.patch_sizes()?;
-        candidate.commit()?;
-        *self = candidate;
+        self.append_clx_and_cp_tables()?;
+        self.patch_sizes()?;
         Ok(())
     }
 

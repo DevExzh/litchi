@@ -112,6 +112,8 @@ impl TextPiece {
 pub struct PieceTable {
     /// All text pieces, sorted by CP
     pieces: Vec<TextPiece>,
+    /// Whether sorted pieces occupy disjoint CP ranges, as in a valid PlcPcd.
+    disjoint_cps: bool,
     /// The same pieces ordered by physical FC, with a prefix maximum end.
     ///
     /// Fast-save documents may place logical pieces out of physical order and
@@ -261,6 +263,7 @@ impl PieceTable {
         let physical_index = Self::build_physical_index(&pieces);
 
         Some(Self {
+            disjoint_cps: Self::disjoint(&pieces),
             pieces,
             physical_index,
             tolerance,
@@ -306,13 +309,23 @@ impl PieceTable {
         physical_index
     }
 
+    fn disjoint(pieces: &[TextPiece]) -> bool {
+        pieces.iter().all(|p| p.cp_start <= p.cp_end)
+            && pieces.windows(2).all(|p| p[0].cp_end <= p[1].cp_start)
+    }
+
     /// Find the text piece containing a given CP.
     #[must_use]
     pub fn piece_for_cp(&self, cp: u32) -> Option<&TextPiece> {
-        // Binary search for efficiency
+        if self.disjoint_cps {
+            let index = self.pieces.partition_point(|piece| piece.cp_end <= cp);
+            return self.pieces.get(index).filter(|piece| piece.cp_start <= cp);
+        }
+        // An inverted PLCF can leave overlapping pieces after sorting by start.
+        // Preserve the first containing piece in that case.
         self.pieces
             .iter()
-            .find(|piece| cp >= piece.cp_start && cp < piece.cp_end)
+            .find(|piece| piece.cp_start <= cp && cp < piece.cp_end)
     }
 
     fn resolve_property_modifier(prm: u16, property_groups: &[Vec<u8>]) -> Option<Vec<u8>> {
@@ -419,39 +432,61 @@ impl PieceTable {
     /// CP interval; returning every intersection avoids inventing CPs from raw FCs.
     #[must_use]
     pub fn fc_range_to_cp_ranges(&self, start_fc: u32, end_fc: u32) -> Vec<(u32, u32)> {
-        if start_fc >= end_fc {
-            return Vec::new();
-        }
+        let mut result = Vec::new();
+        self.visit_cp_ranges(start_fc, end_fc, |start, end, _| result.push((start, end)));
+        result
+    }
 
-        let first_possible = self
+    /// Visit the intersections in logical order, carrying the modifier of the
+    /// owning piece. Most FKP intervals intersect just one piece.
+    #[inline]
+    pub(crate) fn visit_cp_ranges<'a>(
+        &'a self,
+        start_fc: u32,
+        end_fc: u32,
+        mut visit: impl FnMut(u32, u32, &'a [u8]),
+    ) {
+        let intersect = |piece: &TextPiece| {
+            let start = start_fc.max(piece.fc);
+            let end = end_fc.min(piece.fc_end());
+            if start >= end {
+                return None;
+            }
+            let start = piece.fc_to_cp(start)?;
+            let end = piece.fc_to_cp(end)?;
+            (start < end).then_some((start, end))
+        };
+        if let [piece] = self.pieces.as_slice() {
+            if let Some((start, end)) = intersect(piece) {
+                visit(start, end, piece.property_modifier());
+            }
+            return;
+        }
+        if start_fc >= end_fc {
+            return;
+        }
+        let first = self
             .physical_index
             .partition_point(|entry| entry.prefix_max_end_fc <= start_fc);
-        let after_last_possible = self
+        let end = self
             .physical_index
             .partition_point(|entry| self.pieces[entry.piece_index].fc < end_fc);
-
-        let mut ranges = Vec::new();
-        for entry in &self.physical_index[first_possible..after_last_possible] {
-            let piece = &self.pieces[entry.piece_index];
-            let intersection_start = start_fc.max(piece.fc);
-            let intersection_end = end_fc.min(piece.fc_end());
-            if intersection_start >= intersection_end {
-                continue;
-            }
-
-            let Some(start_cp) = piece.fc_to_cp(intersection_start) else {
-                continue;
-            };
-            let Some(end_cp) = piece.fc_to_cp(intersection_end) else {
-                continue;
-            };
-            if start_cp < end_cp {
-                ranges.push((start_cp, end_cp));
+        let mut ranges = smallvec::SmallVec::<[(u32, u32, usize); 1]>::new();
+        for entry in &self.physical_index[first..end] {
+            if let Some((from, to)) = intersect(&self.pieces[entry.piece_index]) {
+                ranges.push((from, to, entry.piece_index));
             }
         }
-
         ranges.sort_unstable();
-        ranges
+        for (start, end, index) in ranges {
+            let modifier = if self.disjoint_cps {
+                self.pieces[index].property_modifier()
+            } else {
+                self.piece_for_cp(start)
+                    .map_or(&[][..], TextPiece::property_modifier)
+            };
+            visit(start, end, modifier);
+        }
     }
 
     /// Get the total number of characters (last CP).
@@ -469,9 +504,41 @@ mod tests {
         pieces.sort_by_key(|piece| piece.cp_start);
         let physical_index = PieceTable::build_physical_index(&pieces);
         PieceTable {
+            disjoint_cps: PieceTable::disjoint(&pieces),
             pieces,
             physical_index,
             tolerance: ToleranceReport::default(),
+        }
+    }
+
+    #[test]
+    fn cp_lookup_keeps_half_open_boundaries_and_first_overlapping_piece() {
+        for ranges in [
+            &[(2, 2), (2, 6), (6, 6), (6, 8), (10, 12)][..],
+            &[(2, 12), (3, 3), (4, 6), (6, 15)],
+        ] {
+            let table = table_from_pieces(
+                ranges
+                    .iter()
+                    .map(|&(cp_start, cp_end)| TextPiece {
+                        cp_start,
+                        cp_end,
+                        fc: cp_start,
+                        is_unicode: false,
+                        property_modifier: Vec::new(),
+                    })
+                    .collect(),
+            );
+            for cp in 0..=16 {
+                let first = table
+                    .pieces
+                    .iter()
+                    .find(|p| p.cp_start <= cp && cp < p.cp_end);
+                assert_eq!(
+                    table.piece_for_cp(cp).map(std::ptr::from_ref),
+                    first.map(std::ptr::from_ref)
+                );
+            }
         }
     }
 

@@ -105,10 +105,9 @@ impl RevisionEditor {
     /// CP table as a text insertion does.
     pub(crate) fn insert_object_field(&mut self, insert: ObjectFieldInsert<'_>) -> Result<()> {
         let mut candidate = self.clone();
-        let data_offset = u32::try_from(candidate.data.len())
+        let data_offset = u32::try_from(candidate.data().len())
             .map_err(|_error| corrupted("Data stream exceeds u32"))?;
-        candidate.data.extend_from_slice(insert.picture_block);
-        candidate.data_changed = true;
+        candidate.data_mut().extend_from_slice(insert.picture_block);
 
         let special = with_sprm(insert.base, SPRM_C_F_SPEC, &[1]);
         let mut separator = with_sprm(&[], SPRM_C_PIC_LOCATION, &insert.storage_id.to_le_bytes());
@@ -196,10 +195,9 @@ impl RevisionEditor {
         let old_offset = self.picture_location_at_cp(picture_cp)?;
         let mut candidate = self.clone();
         candidate.release_picture_block(old_offset)?;
-        let offset = u32::try_from(candidate.data.len())
+        let offset = u32::try_from(candidate.data().len())
             .map_err(|_error| corrupted("Data stream exceeds u32"))?;
-        candidate.data.extend_from_slice(picture_block);
-        candidate.data_changed = true;
+        candidate.data_mut().extend_from_slice(picture_block);
         let end = picture_cp
             .checked_add(1)
             .ok_or_else(|| corrupted("picture CP overflow"))?;
@@ -273,7 +271,7 @@ impl RevisionEditor {
     fn release_picture_block(&mut self, offset: u32) -> Result<()> {
         let start = usize::try_from(offset).map_err(|_error| corrupted("Data offset overflow"))?;
         let Some(length) = self
-            .data
+            .data()
             .get(start..start.saturating_add(4))
             .and_then(|bytes| bytes.try_into().ok())
             .map(u32::from_le_bytes)
@@ -284,15 +282,14 @@ impl RevisionEditor {
         let Some(end) = start.checked_add(length) else {
             return Ok(());
         };
-        if length < 4 || end > self.data.len() || self.picture_references(offset)? > 1 {
+        if length < 4 || end > self.data().len() || self.picture_references(offset)? > 1 {
             return Ok(());
         }
-        if end == self.data.len() {
-            self.data.truncate(start);
+        if end == self.data().len() {
+            self.data_mut().truncate(start);
         } else {
-            self.data[start..end].fill(0);
+            self.data_mut()[start..end].fill(0);
         }
-        self.data_changed = true;
         Ok(())
     }
 
@@ -300,14 +297,14 @@ impl RevisionEditor {
     /// `OfficeArtFSP` `spid`), when the block holds one.
     pub(crate) fn picture_shape_id(&self, offset: u32) -> Option<u32> {
         let start = usize::try_from(offset).ok()?;
-        let header = self.data.get(start + 4..start + 6)?;
+        let header = self.data().get(start + 4..start + 6)?;
         if usize::from(u16::from_le_bytes([header[0], header[1]])) != PICF_HEADER {
             return None;
         }
         // OfficeArtSpContainer header (8 bytes), OfficeArtFSP header (8
         // bytes), then the spid.
         let at = start + PICF_HEADER;
-        let records = self.data.get(at..at + 20)?;
+        let records = self.data().get(at..at + 20)?;
         if records[2..4] != [0x04, 0xF0] || records[10..12] != [0x0A, 0xF0] {
             return None;
         }
@@ -442,7 +439,7 @@ mod tests {
     #[test]
     fn a_removed_field_no_longer_holds_its_storage_or_preview() {
         let mut editor = editor();
-        let data = editor.data.len();
+        let data = editor.data().len();
         for _ in 0..2 {
             // The same storage number and Data offset are reused each time.
             insert(&mut editor, 4, 1);
@@ -451,7 +448,7 @@ mod tests {
                 .remove_object_field(4, end, 1, Some(picture))
                 .unwrap();
             assert!(editor.object_storage_ids().is_empty());
-            assert_eq!(editor.data.len(), data);
+            assert_eq!(editor.data().len(), data);
         }
     }
 

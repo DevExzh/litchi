@@ -699,7 +699,7 @@ fn record_unresolved_revision_authors(
     tolerance: &mut ToleranceReport,
 ) {
     let mut indexes = Vec::new();
-    for run in characters.map(ChpBinTable::runs).unwrap_or_default() {
+    for run in characters.map(ChpBinTable::stored_runs).unwrap_or_default() {
         let properties = &run.properties;
         if properties.is_revision_inserted == Some(true) {
             indexes.push(properties.revision_author_index.unwrap_or(0));
@@ -716,7 +716,7 @@ fn record_unresolved_revision_authors(
             indexes.push(revision.author_index);
         }
     }
-    for run in paragraphs.map(PapBinTable::runs).unwrap_or_default() {
+    for run in paragraphs.map(PapBinTable::stored_runs).unwrap_or_default() {
         let properties = &run.properties;
         if properties.has_formatting_revision == Some(true) {
             indexes.push(properties.formatting_revision_author_index.unwrap_or(0));

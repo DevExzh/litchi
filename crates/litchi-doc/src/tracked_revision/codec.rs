@@ -5,8 +5,8 @@ use super::model::{
 };
 use crate::DateTime;
 use crate::package::{Error as PackageError, Result};
-use crate::parts::fkp::{ChpxFkp, PapxFkp, ParagraphHeight};
-use crate::sprm::parse_sprms;
+use crate::parts::fkp::{ChpxFkp, FkpEntryRef, PapxFkp, ParagraphHeight};
+use crate::sprm::{Grpprl, parse_sprms};
 use crate::sprm_operations::{
     SPRM_C_DTTM_RMARK, SPRM_C_DTTM_RMARK_DEL, SPRM_C_F_RMARK, SPRM_C_F_RMARK_DEL,
     SPRM_C_IBST_RMARK, SPRM_C_IBST_RMARK_DEL, SPRM_C_IDSL_RMARK, SPRM_C_IDSL_RMARK_DEL,
@@ -354,6 +354,11 @@ pub(super) fn retain_sprms(grp: &[u8], remove: &[u16]) -> Result<Vec<u8>> {
     Ok(output)
 }
 
+pub(super) fn strict_grpprl(grp: &[u8]) -> Result<Grpprl<'_>> {
+    Grpprl::parse(grp)
+        .map_err(|error| corrupted(format!("malformed or overlapping SPRM sequence: {error}")))
+}
+
 pub(super) fn strict_sprms(grp: &[u8]) -> Result<Vec<crate::sprm::Sprm>> {
     parse_sprms(grp)
         .map_err(|error| corrupted(format!("malformed or overlapping SPRM sequence: {error}")))
@@ -372,7 +377,7 @@ pub(super) fn revision_flags(sprms: &[crate::sprm::Sprm]) -> Result<(bool, bool)
             _ => continue,
         };
         *state = Some(crate::parts::chp::CharacterProperties::revision_flag(
-            sprm,
+            &sprm.as_borrowed(),
             name,
             *state,
             &mut tolerance,
@@ -420,24 +425,16 @@ pub(super) fn papx_table_state(grpprl: &[u8]) -> Result<PapxTableState> {
     let body = grpprl
         .get(2..)
         .ok_or_else(|| corrupted("PAPX has no style index"))?;
-    let sprms = papx_sprms(body)?;
-    let mut in_table = None;
-    let mut row_end = None;
-    for sprm in sprms.iter().rev() {
-        if sprm.opcode == SPRM_P_F_IN_TABLE && in_table.is_none() {
-            in_table = Some(sprm.operand_byte() == Some(1));
-        }
-        if sprm.opcode == crate::sprm_operations::SPRM_P_F_TTP && row_end.is_none() {
-            row_end = Some(sprm.operand_byte() == Some(1));
-        }
-        if in_table.is_some() && row_end.is_some() {
-            break;
+    let mut in_table = false;
+    let mut row_end = false;
+    for sprm in papx_grpprl(body)?.iter() {
+        match sprm.opcode {
+            SPRM_P_F_IN_TABLE => in_table = sprm.operand_byte() == Some(1),
+            crate::sprm_operations::SPRM_P_F_TTP => row_end = sprm.operand_byte() == Some(1),
+            _ => {},
         }
     }
-    Ok(PapxTableState::new(
-        in_table.unwrap_or(false),
-        row_end.unwrap_or(false),
-    ))
+    Ok(PapxTableState::new(in_table, row_end))
 }
 
 #[cfg(test)]
@@ -449,12 +446,13 @@ fn papx_in_table_state(grpprl: &[u8]) -> Result<bool> {
 /// stored in whole words (`cb'` counts words), so a body whose SPRMs end on
 /// an odd byte carries one zero padding byte, which Word writes and the
 /// reader skips. Any other trailing byte stays malformed.
-pub(super) fn papx_sprms(body: &[u8]) -> Result<Vec<crate::sprm::Sprm>> {
-    match parse_sprms(body) {
+pub(super) fn papx_grpprl(body: &[u8]) -> Result<Grpprl<'_>> {
+    match Grpprl::parse(body) {
         Err(crate::sprm::Error::Opcode { remaining: 1, .. }) if body.last() == Some(&0) => {
-            strict_sprms(body.get(..body.len() - 1).unwrap_or_default())
+            strict_grpprl(&body[..body.len() - 1])
         },
-        _ => strict_sprms(body),
+        result => result
+            .map_err(|error| corrupted(format!("malformed or overlapping SPRM sequence: {error}"))),
     }
 }
 
@@ -546,19 +544,17 @@ pub(super) fn parse_chpx(word: &[u8], table: &[u8]) -> Result<Vec<FcRun>> {
         let page = word
             .get(offset..offset + 512)
             .ok_or_else(|| corrupted("CHPX page exceeds WordDocument"))?;
-        let fkp = ChpxFkp::parse(page, word).ok_or_else(|| corrupted("malformed CHPX FKP"))?;
-        for entry_index in 0..fkp.count() {
-            let entry = fkp
-                .entry(entry_index)
-                .ok_or_else(|| corrupted("PAPX entry is missing"))?;
+        let fkp = ChpxFkp::parse_entries::<FkpEntryRef<'_>>(page)
+            .ok_or_else(|| corrupted("malformed CHPX FKP"))?;
+        for entry in fkp {
             if entry.fc < fcs[index] || entry.end_fc > fcs[index + 1] {
                 return Err(corrupted("CHPX FKP overlaps its BTE range"));
             }
-            strict_sprms(&entry.grpprl)?;
+            strict_grpprl(entry.grpprl)?;
             output.push(FcRun {
                 start: entry.fc,
                 end: entry.end_fc,
-                grpprl: entry.grpprl.clone(),
+                grpprl: entry.grpprl.to_vec(),
             });
         }
     }
@@ -579,11 +575,9 @@ pub(super) fn parse_papx(word: &[u8], table: &[u8]) -> Result<Vec<PapxRun>> {
         let page = word
             .get(offset..offset + 512)
             .ok_or_else(|| corrupted("PAPX page exceeds WordDocument"))?;
-        let fkp = PapxFkp::parse(page, word).ok_or_else(|| corrupted("malformed PAPX FKP"))?;
-        for entry_index in 0..fkp.count() {
-            let entry = fkp
-                .entry(entry_index)
-                .ok_or_else(|| corrupted("PAPX entry is missing"))?;
+        let fkp = PapxFkp::parse_entries::<FkpEntryRef<'_>>(page)
+            .ok_or_else(|| corrupted("malformed PAPX FKP"))?;
+        for entry in fkp {
             if entry.fc < fcs[index] || entry.end_fc > fcs[index + 1] {
                 return Err(corrupted("PAPX FKP overlaps its BTE range"));
             }
@@ -592,10 +586,10 @@ pub(super) fn parse_papx(word: &[u8], table: &[u8]) -> Result<Vec<PapxRun>> {
             // GrpPrlAndIstd holds only the low byte of its style index; the
             // reader takes that byte as the index. Both are written back in
             // full form only when their FKP page is rebuilt.
-            let grpprl = match entry.grpprl.as_slice() {
+            let grpprl = match entry.grpprl {
                 [] => vec![0, 0],
                 [istd] => vec![*istd, 0],
-                _ => entry.grpprl.clone(),
+                _ => entry.grpprl.to_vec(),
             };
             let table_state = papx_table_state(&grpprl)?;
             output.push(PapxRun::new(
@@ -1563,10 +1557,10 @@ mod papx_padding_tests {
         // word-aligned PAPX, as POI's test.doc stores it.
         let body = [0x03, 0x24, 0x01, 0x00];
         assert!(strict_sprms(&body).is_err());
-        let sprms = papx_sprms(&body).unwrap();
+        let sprms: Vec<_> = papx_grpprl(&body).unwrap().iter().collect();
         assert_eq!(sprms.len(), 1);
         assert!(!papx_in_table_state(&[0, 0, 0x03, 0x24, 0x01, 0x00]).unwrap());
         // A non-zero trailing byte is still malformed.
-        assert!(papx_sprms(&[0x03, 0x24, 0x01, 0x07]).is_err());
+        assert!(papx_grpprl(&[0x03, 0x24, 0x01, 0x07]).is_err());
     }
 }

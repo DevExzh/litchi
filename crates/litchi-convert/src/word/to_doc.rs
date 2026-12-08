@@ -48,30 +48,11 @@ fn write_error(error: litchi_doc::writer::WriteError) -> Error {
 
 /// Writes `model` as a DOC package.
 pub(crate) fn write(model: Document, recorder: &mut Recorder<'_>) -> Result<litchi_doc::Package> {
-    let (mut builder, pending_equations, sections) = prepare(model, recorder)?;
-    let package = builder.build().map_err(write_error)?;
-    drop(builder);
-    // Each equation changes the physical piece and ObjectPool layout used
-    // by subsequent edits. Preserve those intermediate layouts.
-    let package = apply_equations(package, &pending_equations, recorder)?;
-    if sections.is_empty() {
-        return Ok(package);
-    }
-    let mut edit = match package.edit() {
-        Ok(edit) => edit,
-        Err(error) => {
-            recorder.degraded(
-                Category::Sections,
-                Location::Document,
-                Reason::NotRepresentable,
-            )?;
-            return Err(edit_error(error));
-        },
-    };
-    drop(package);
-    apply_sections(&mut edit, &sections, recorder)?;
-    edit.commit()
-        .map(|commit| commit.into_package())
+    let (builder, pending_equations, sections) = prepare(model, recorder)?;
+    let edit = builder.into_finalizer().map_err(write_error)?;
+    let edit = apply_equations(edit, &pending_equations, recorder)?;
+    apply_sections(edit, &sections, recorder)?
+        .finish()
         .map_err(edit_error)
 }
 
@@ -141,10 +122,10 @@ fn edit_error(error: litchi_doc::package::edit::Error) -> Error {
 }
 
 fn apply_equations(
-    mut package: litchi_doc::Package,
+    mut edit: litchi_doc::builder::Finalizer,
     equations: &[PendingEquation],
     recorder: &mut Recorder<'_>,
-) -> Result<litchi_doc::Package> {
+) -> Result<litchi_doc::builder::Finalizer> {
     for equation in equations.iter().rev() {
         let target = litchi_equation::MtefTarget::MathType;
         let limits = recorder.options().equation_limits;
@@ -162,39 +143,40 @@ fn apply_equations(
         if !losses.is_empty() {
             recorder.degraded(Category::Equations, equation.location, Reason::Approximated)?;
         }
-        let mut edit = package.edit().map_err(edit_error)?;
-        drop(package);
-        edit.insert_equation(
-            Position::new(equation.paragraph),
-            equation.offset,
-            litchi_doc::EquationKind::MathType,
-            &content,
-        )
-        .map_err(edit_error)?;
-        package = edit.commit().map_err(edit_error)?.into_package();
+        edit = edit
+            .insert_equation(
+                Position::new(equation.paragraph),
+                equation.offset,
+                litchi_doc::EquationKind::MathType,
+                &content,
+            )
+            .map_err(edit_error)?;
     }
-    Ok(package)
+    Ok(edit)
 }
 
 /// Applies page setup to the finished document.
 fn apply_sections(
-    edit: &mut litchi_doc::Edit<'_>,
+    mut edit: litchi_doc::builder::Finalizer,
     sections: &[SectionProps],
     recorder: &mut Recorder<'_>,
-) -> Result<()> {
+) -> Result<litchi_doc::builder::Finalizer> {
     for (index, section) in sections.iter().enumerate() {
         let values = section_values(section);
-        if let Err(error) = edit.set_section_values(Position::new(index), &values) {
-            recorder.degraded(
-                Category::Sections,
-                Location::Section { index },
-                Reason::NotRepresentable,
-            )?;
-            return Err(Error::write(
-                FileFormat::Doc,
-                litchi_doc::Error::InvalidFormat(error.to_string()),
-            ));
-        }
+        edit = match edit.set_section_values(Position::new(index), &values) {
+            Ok(edit) => edit,
+            Err(error) => {
+                recorder.degraded(
+                    Category::Sections,
+                    Location::Section { index },
+                    Reason::NotRepresentable,
+                )?;
+                return Err(Error::write(
+                    FileFormat::Doc,
+                    litchi_doc::Error::InvalidFormat(error.to_string()),
+                ));
+            },
+        };
         if !section.columns.explicit.is_empty() {
             recorder.degraded(
                 Category::Sections,
@@ -204,7 +186,7 @@ fn apply_sections(
         }
         recorder.converted(Category::Sections, 1);
     }
-    Ok(())
+    Ok(edit)
 }
 
 fn section_values(props: &SectionProps) -> Vec<SectionValue> {

@@ -6,7 +6,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_cell_text_flow(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
         if operand.len() != 4 {
@@ -37,7 +37,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_vertical_merge(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
         if operand.len() != 2 || operand[0] as usize >= tap.cell_properties.len() {
@@ -61,7 +61,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_vertical_alignment(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
         if operand.len() != 3 {
@@ -90,7 +90,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_cell_range_bool(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         property: CellBoolProperty,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
@@ -124,7 +124,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn handle_insert_cells(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
         if operand.len() != 4 {
@@ -182,7 +182,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn handle_delete_cells(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
         if operand.len() != 2 {
@@ -210,7 +210,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn handle_column_width(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
         if operand.len() != 4 {
@@ -254,7 +254,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn handle_horizontal_merge(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         merge: bool,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();

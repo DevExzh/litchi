@@ -10,7 +10,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn apply_sprm_to_tap(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         grpprl: &[u8],
         inside_conditional: bool,
         stylesheet: Option<&StyleSheet>,

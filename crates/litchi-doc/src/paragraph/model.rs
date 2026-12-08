@@ -50,7 +50,7 @@ pub struct Paragraph {
     /// Runs within this paragraph
     runs: Vec<Run>,
     /// Paragraph formatting properties (PAP)
-    properties: crate::parts::pap::ParagraphProperties,
+    properties: Arc<crate::parts::pap::ParagraphProperties>,
     list_label: Option<std::result::Result<ListLabel, ListLabelError>>,
     list_label_resolved: bool,
     /// Resolved paragraph-formatting revision metadata.
@@ -88,7 +88,7 @@ impl Paragraph {
         Self {
             text,
             runs,
-            properties: crate::parts::pap::ParagraphProperties::default(),
+            properties: Arc::default(),
             formatting_revision: None,
             numbering_revision: None,
             list_label: None,
@@ -113,7 +113,7 @@ impl Paragraph {
         Self {
             text,
             runs,
-            properties: crate::parts::pap::ParagraphProperties::default(),
+            properties: Arc::default(),
             formatting_revision: None,
             numbering_revision: None,
             list_label: None,
@@ -125,18 +125,14 @@ impl Paragraph {
     }
 
     /// Create a new Paragraph with text and properties.
-    #[allow(
-        dead_code,
-        reason = "reserved DOC structure retained for format completeness or future round-trip support"
-    )] // TODO: remove this once we use this function
     pub(crate) fn with_properties(
         text: String,
-        properties: crate::parts::pap::ParagraphProperties,
+        properties: impl Into<Arc<crate::parts::pap::ParagraphProperties>>,
     ) -> Self {
         Self {
             text,
             runs: Vec::new(),
-            properties,
+            properties: properties.into(),
             formatting_revision: None,
             numbering_revision: None,
             list_label: None,
@@ -183,8 +179,9 @@ impl Paragraph {
     }
 
     /// Set the paragraph properties (internal use).
+    #[cfg(test)]
     pub(crate) fn set_properties(&mut self, properties: crate::parts::pap::ParagraphProperties) {
-        self.properties = properties;
+        self.properties = properties.into();
     }
 
     /// Get the paragraph properties.
@@ -408,7 +405,7 @@ pub struct Run {
     /// The text content of this run
     text: String,
     /// Character formatting properties
-    properties: CharacterProperties,
+    properties: Arc<CharacterProperties>,
     /// The LaTeX of the embedded MTEF equation this run shows.
     mtef_equation_latex: Option<Arc<str>>,
     /// Embedded image (metadata only, data loaded lazily via `Document::image_data`)
@@ -427,10 +424,10 @@ pub struct Run {
 
 impl Run {
     /// Create a new Run from text with character properties.
-    pub(crate) fn new(text: String, properties: CharacterProperties) -> Self {
+    pub(crate) fn new(text: String, properties: impl Into<Arc<CharacterProperties>>) -> Self {
         Self {
             text,
-            properties,
+            properties: properties.into(),
             mtef_equation_latex: None,
             image: None,
             insertion_revision: None,
@@ -444,12 +441,12 @@ impl Run {
     /// Create a new Run that shows an embedded MTEF equation.
     pub(crate) fn with_mtef_equation(
         text: String,
-        properties: CharacterProperties,
+        properties: impl Into<Arc<CharacterProperties>>,
         latex: Arc<str>,
     ) -> Self {
         Self {
             text,
-            properties,
+            properties: properties.into(),
             mtef_equation_latex: Some(latex),
             image: None,
             insertion_revision: None,
@@ -463,12 +460,12 @@ impl Run {
     /// Create a new Run with an embedded image.
     pub(crate) fn with_image(
         text: String,
-        properties: CharacterProperties,
+        properties: impl Into<Arc<CharacterProperties>>,
         image: crate::image::Image,
     ) -> Self {
         Self {
             text,
-            properties,
+            properties: properties.into(),
             mtef_equation_latex: None,
             image: Some(image),
             insertion_revision: None,

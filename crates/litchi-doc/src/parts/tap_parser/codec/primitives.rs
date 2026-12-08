@@ -19,7 +19,10 @@ pub(in crate::parts::tap_parser) fn binary_to_doc_result<T>(result: BinaryResult
 }
 
 impl TapParser<'_> {
-    pub(in crate::parts::tap_parser) fn parse_bool8(sprm: &Sprm, name: &str) -> Result<bool> {
+    pub(in crate::parts::tap_parser) fn parse_bool8(
+        sprm: &SprmRef<'_>,
+        name: &str,
+    ) -> Result<bool> {
         let operand = sprm.operand_bytes();
         if operand.len() != 1 || !matches!(operand[0], 0 | 1) {
             return Err(PackageError::Corrupted(format!(
@@ -29,7 +32,10 @@ impl TapParser<'_> {
         Ok(operand[0] != 0)
     }
 
-    pub(in crate::parts::tap_parser) fn parse_bool16(sprm: &Sprm, name: &str) -> Result<bool> {
+    pub(in crate::parts::tap_parser) fn parse_bool16(
+        sprm: &SprmRef<'_>,
+        name: &str,
+    ) -> Result<bool> {
         let operand = sprm.operand_bytes();
         if operand.len() != 2 {
             return Err(PackageError::Corrupted(format!(
@@ -46,7 +52,7 @@ impl TapParser<'_> {
     }
 
     pub(in crate::parts::tap_parser) fn parse_horizontal_position(
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<TableHorizontalPosition> {
         let operand = sprm.operand_bytes();
         if operand.len() != 2 {
@@ -74,7 +80,7 @@ impl TapParser<'_> {
     }
 
     pub(in crate::parts::tap_parser) fn parse_vertical_position(
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<TableVerticalPosition> {
         let operand = sprm.operand_bytes();
         if operand.len() != 2 {
@@ -103,7 +109,7 @@ impl TapParser<'_> {
     }
 
     pub(in crate::parts::tap_parser) fn parse_wrap_distance(
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         name: &str,
     ) -> Result<u16> {
         let operand = sprm.operand_bytes();
@@ -122,7 +128,7 @@ impl TapParser<'_> {
     }
 
     pub(in crate::parts::tap_parser) fn parse_fts_width(
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         usage: WidthUsage,
     ) -> Result<Option<TableWidth>> {
         let operand = sprm.operand_bytes();
@@ -170,7 +176,7 @@ impl TapParser<'_> {
     }
 
     pub(in crate::parts::tap_parser) fn parse_justification(
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         name: &str,
     ) -> Result<TableJustification> {
         let operand = sprm.operand_bytes();
@@ -189,7 +195,7 @@ impl TapParser<'_> {
         }
     }
 
-    pub(in crate::parts::tap_parser) fn parse_byte(sprm: &Sprm, name: &str) -> Result<u8> {
+    pub(in crate::parts::tap_parser) fn parse_byte(sprm: &SprmRef<'_>, name: &str) -> Result<u8> {
         let operand = sprm.operand_bytes();
         if operand.len() != 1 {
             return Err(PackageError::Corrupted(format!(
@@ -199,7 +205,10 @@ impl TapParser<'_> {
         Ok(operand[0])
     }
 
-    pub(in crate::parts::tap_parser) fn parse_band_size(sprm: &Sprm, name: &str) -> Result<u8> {
+    pub(in crate::parts::tap_parser) fn parse_band_size(
+        sprm: &SprmRef<'_>,
+        name: &str,
+    ) -> Result<u8> {
         let size = Self::parse_byte(sprm, name)?;
         if !(1..=3).contains(&size) {
             return Err(PackageError::Corrupted(format!(

@@ -286,6 +286,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- Legacy Word reads, Markdown exports and conversions share repeated formatting. DOCX-to-DOC conversion applies equations and page setup in a single document edit.
+
 - DOCX, XLSX and PPTX readers spend less time and retain less buffer capacity
   when applying markup compatibility to large XML parts.
 - XLS opens, text extraction and XLS writes (XLSX to XLS, BIFF2-5 opens) take much less time and memory on large sheets: the writer lays out rows and cells in one pass, worksheet cells are stored in arrival order, and formulas render into one buffer. Written bytes and extracted text are unchanged.

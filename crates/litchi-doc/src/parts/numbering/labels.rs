@@ -700,7 +700,7 @@ impl<'d> ListLabelResolver<'d> {
         paragraph: &Paragraph,
         missing_lfo: i16,
     ) -> Result<Option<Binding>, ListLabelError> {
-        use crate::sprm::parse_sprms;
+        use crate::sprm::Grpprl;
         use crate::sprm_operations::{SPRM_P_ILFO, SPRM_P_ILVL};
 
         let unreadable = || ListLabelError::MissingDefinition {
@@ -723,7 +723,7 @@ impl<'d> ListLabelResolver<'d> {
             // SetTextFormatCollAndListLevel applies the style's level to that
             // rule, even when the rule itself came from a parent style.
             let mut level = 0;
-            for sprm in parse_sprms(&pap).map_err(|_| unreadable())? {
+            for sprm in Grpprl::parse(&pap).map_err(|_| unreadable())?.iter() {
                 match sprm.opcode {
                     SPRM_P_ILVL => level = sprm.operand_byte().ok_or_else(unreadable)?,
                     SPRM_P_ILFO => apply(
@@ -751,13 +751,13 @@ impl<'d> ListLabelResolver<'d> {
                     )
                 })
         {
-            let sprms = parse_sprms(&run.direct_grpprl).map_err(|_| unreadable())?;
+            let sprms = Grpprl::parse(&run.direct_grpprl).map_err(|_| unreadable())?;
             let inherited = previous;
             let mut style = run.initial_style_index;
             let mut level = 0;
-            for sprm in &sprms {
+            for sprm in sprms.iter() {
                 if let Some(requested) =
-                    ParagraphProperties::requested_style(sprm, style).map_err(|_| unreadable())?
+                    ParagraphProperties::requested_style(&sprm, style).map_err(|_| unreadable())?
                 {
                     // Only direct bindings after the last effective style change
                     // can override the final paragraph style.

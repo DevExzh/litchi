@@ -6,7 +6,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_cell_shading(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         _grpprl: &[u8],
     ) -> Result<()> {
         let bytes = sprm.operand_bytes();
@@ -54,7 +54,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_full_cell_shading(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         first_cell: usize,
         raw: bool,
     ) -> Result<()> {
@@ -80,7 +80,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_full_cell_shading_range(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         odd_only: bool,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
@@ -107,7 +107,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_full_table_shading(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
         if operand.len() != 10 {

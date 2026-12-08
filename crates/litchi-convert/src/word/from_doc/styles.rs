@@ -137,10 +137,10 @@ impl Reader<'_, '_, '_> {
             let (run, paragraph) = match definition.kind {
                 DocStyleKind::Paragraph => {
                     let own_run = self.run_base(definition.index, None);
-                    let (own_para, pap) = self.para_base(definition.index);
+                    let (own_para, pap) = self.para_base(definition.index).clone();
                     let (base_run, base_para) = match definition.base_style {
                         Some(base) if self.styles.contains_key(&base) => {
-                            (self.run_base(base, None), self.para_base(base).0)
+                            (self.run_base(base, None), self.para_base(base).0.clone())
                         },
                         _ => (
                             self.run_base(u16::MAX, None),

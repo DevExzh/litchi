@@ -7,7 +7,7 @@ use super::{
     HyphenationMode, TextEffect, UnderlineStyle, VerticalPosition,
 };
 use crate::leniency::{ChpDefect, ToleranceReport};
-use crate::sprm::{Sprm, parse_sprms};
+use crate::sprm::{Grpprl, SprmRef};
 use crate::sprm_operations::{SPRM_C_CNF, get_sprm_operation, get_sprm_type};
 
 impl HyphenationMode {
@@ -118,22 +118,26 @@ impl CharacterProperties {
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
-        let mut chp = Self::default();
-        let sprms = parse_sprms(grpprl)?;
-        let consumed = sprms.last().map_or(0, |sprm| sprm.offset + sprm.size);
-        if consumed != grpprl.len() {
-            return Err(PackageError::Corrupted(
-                "CHP grpprl does not contain a whole number of SPRMs".to_string(),
-            ));
-        }
+        Self::decode_chpx(grpprl, tolerance).map(|(properties, _)| properties)
+    }
 
-        for sprm in &sprms {
+    /// Whether a direct character-style selection needs the surrounding stylesheet.
+    pub(crate) fn decode_chpx(
+        grpprl: &[u8],
+        tolerance: &mut ToleranceReport,
+    ) -> Result<(Self, bool)> {
+        let mut selects_style = false;
+        let mut chp = Self::default();
+        let sprms = Grpprl::parse(grpprl)?;
+
+        for sprm in sprms.iter() {
             if get_sprm_type(sprm.opcode) == 2 {
-                Self::apply_sprm(&mut chp, sprm, tolerance)?;
+                selects_style |= sprm.opcode == crate::sprm_operations::SPRM_C_ISTD;
+                Self::apply_sprm(&mut chp, &sprm, tolerance)?;
             }
         }
 
-        Ok(chp)
+        Ok((chp, selects_style))
     }
 
     /// Apply a single SPRM operation to character properties.
@@ -148,7 +152,7 @@ impl CharacterProperties {
     /// Operand repairs (see [`ChpDefect`]) are recorded into `tolerance`.
     pub(crate) fn apply_sprm(
         chp: &mut CharacterProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         tolerance: &mut ToleranceReport,
     ) -> Result<()> {
         // Extract operation code (bits 0-8 of opcode)
@@ -713,7 +717,7 @@ impl CharacterProperties {
     /// undefined values retain the recorded false fallback. A missing
     /// operand is framing and stays fatal.
     pub(crate) fn revision_flag(
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         name: &str,
         current: Option<bool>,
         tolerance: &mut ToleranceReport,
@@ -732,7 +736,11 @@ impl CharacterProperties {
 
     /// Read an actual Bool8, retaining the established recorded fallback for
     /// undefined bytes. Unlike revision flags, 0x80/0x81 are not valid Bool8.
-    fn strict_bool8(sprm: &Sprm, name: &str, tolerance: &mut ToleranceReport) -> Result<bool> {
+    fn strict_bool8(
+        sprm: &SprmRef<'_>,
+        name: &str,
+        tolerance: &mut ToleranceReport,
+    ) -> Result<bool> {
         match sprm.operand_byte() {
             Some(0) => Ok(false),
             Some(1) => Ok(true),
@@ -747,7 +755,7 @@ impl CharacterProperties {
     }
 
     fn parse_conditional_formatting(
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         tolerance: &mut ToleranceReport,
     ) -> Result<CharacterConditionalFormatting> {
         let operand = sprm.operand_bytes();
@@ -761,15 +769,7 @@ impl CharacterProperties {
             PackageError::Corrupted(format!("sprmCCnf contains invalid condition {code:#06x}"))
         })?;
         let raw_grpprl = operand[2..].to_vec();
-        let nested = parse_sprms(&raw_grpprl)?;
-        let consumed = nested
-            .last()
-            .map_or(0, |nested| nested.offset + nested.size);
-        if consumed != raw_grpprl.len() {
-            return Err(PackageError::Corrupted(
-                "sprmCCnf nested grpprl is truncated".to_string(),
-            ));
-        }
+        let nested = Grpprl::parse(&raw_grpprl)?;
         if nested.iter().any(|nested| nested.opcode == SPRM_C_CNF) {
             return Err(PackageError::Corrupted(
                 "sprmCCnf cannot be nested inside another sprmCCnf".to_string(),
@@ -791,7 +791,7 @@ impl CharacterProperties {
         })
     }
 
-    fn revision_author(sprm: &Sprm, name: &str) -> Result<u16> {
+    fn revision_author(sprm: &SprmRef<'_>, name: &str) -> Result<u16> {
         let value = sprm.operand_i16().ok_or_else(|| {
             PackageError::Corrupted(format!("{name} is missing its author index"))
         })?;
@@ -802,7 +802,7 @@ impl CharacterProperties {
     /// Read a revision-reason code. An undefined code reads as unset and is
     /// recorded; a missing operand is framing and stays fatal.
     fn revision_reason(
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         name: &str,
         tolerance: &mut ToleranceReport,
     ) -> Result<Option<u16>> {
@@ -818,7 +818,7 @@ impl CharacterProperties {
 
     fn apply_property_revision(
         chp: &mut CharacterProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         tolerance: &mut ToleranceReport,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
@@ -845,7 +845,7 @@ impl CharacterProperties {
         Ok(())
     }
 
-    fn parse_display_field_revision(sprm: &Sprm) -> Result<DisplayFieldRevisionProperties> {
+    fn parse_display_field_revision(sprm: &SprmRef<'_>) -> Result<DisplayFieldRevisionProperties> {
         let operand = sprm.operand_bytes();
         if operand.len() != 39 {
             return Err(PackageError::Corrupted(

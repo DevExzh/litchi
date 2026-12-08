@@ -18,12 +18,15 @@ use crate::word::model::{
 /// One row of a table being rebuilt from its paragraphs.
 struct RawRow<'p> {
     cells: Vec<Vec<&'p DocParagraph>>,
-    properties: TableProperties,
+    properties: Option<&'p TableProperties>,
 }
 
 /// Splits the paragraphs of a table at `depth` into rows of cells. Deeper
 /// paragraphs stay in the cell that contains them.
-fn split_rows(paragraphs: &[DocParagraph], depth: u32) -> Vec<RawRow<'_>> {
+fn split_rows<'p>(
+    paragraphs: impl IntoIterator<Item = &'p DocParagraph>,
+    depth: u32,
+) -> Vec<RawRow<'p>> {
     let mut rows = Vec::new();
     let mut cells = Vec::new();
     let mut cell = Vec::new();
@@ -45,7 +48,7 @@ fn split_rows(paragraphs: &[DocParagraph], depth: u32) -> Vec<RawRow<'_>> {
             }
             rows.push(RawRow {
                 cells: std::mem::take(&mut cells),
-                properties: properties.table_properties.clone().unwrap_or_default(),
+                properties: properties.table_properties.as_ref(),
             });
             continue;
         }
@@ -65,7 +68,7 @@ fn split_rows(paragraphs: &[DocParagraph], depth: u32) -> Vec<RawRow<'_>> {
     if !cells.is_empty() {
         rows.push(RawRow {
             cells,
-            properties: TableProperties::default(),
+            properties: None,
         });
     }
     rows
@@ -73,17 +76,20 @@ fn split_rows(paragraphs: &[DocParagraph], depth: u32) -> Vec<RawRow<'_>> {
 
 impl Reader<'_, '_, '_> {
     /// Rebuilds a table, nested tables included, from its paragraphs.
-    pub(super) fn table(
+    pub(super) fn table<'p>(
         &mut self,
-        paragraphs: &[DocParagraph],
+        paragraphs: impl IntoIterator<Item = &'p DocParagraph>,
         depth: u32,
         context: Context,
     ) -> Result<Table> {
         let rows = split_rows(paragraphs, depth);
+        let default_properties = TableProperties::default();
         // The grid is every distinct cell boundary of every row.
         let mut boundaries: Vec<i32> = Vec::new();
         for row in &rows {
-            boundaries.extend(row.properties.cell_boundaries.iter().map(|b| i32::from(*b)));
+            if let Some(properties) = row.properties {
+                boundaries.extend(properties.cell_boundaries.iter().map(|b| i32::from(*b)));
+            }
         }
         boundaries.sort_unstable();
         boundaries.dedup();
@@ -94,7 +100,7 @@ impl Reader<'_, '_, '_> {
             .collect();
         let mut model_rows = Vec::with_capacity(rows.len());
         for row in &rows {
-            let properties = &row.properties;
+            let properties = row.properties.unwrap_or(&default_properties);
             let mut model_cells: Vec<Cell> = Vec::with_capacity(row.cells.len());
             for (column, cell_paragraphs) in row.cells.iter().enumerate() {
                 let cell_properties = properties
@@ -152,7 +158,7 @@ impl Reader<'_, '_, '_> {
         self.recorder.converted(Category::Tables, 1);
         let props = rows
             .first()
-            .map(|row| self.table_props(&row.properties))
+            .map(|row| self.table_props(row.properties.unwrap_or(&default_properties)))
             .unwrap_or_default();
         Ok(Table {
             props,
@@ -180,21 +186,22 @@ impl Reader<'_, '_, '_> {
                 {
                     index += 1;
                 }
-                let nested: Vec<DocParagraph> = paragraphs[start..index]
-                    .iter()
-                    .map(|paragraph| (*paragraph).clone())
-                    .collect();
+                let nested = &paragraphs[start..index];
                 if depth >= 15 {
                     self.recorder.degraded(
                         Category::Tables,
                         Location::Table { index: 0 },
                         Reason::FlattenedToText,
                     )?;
-                    for paragraph in &nested {
+                    for paragraph in nested {
                         blocks.push(Block::Paragraph(self.paragraph(paragraph, context)?));
                     }
                 } else {
-                    blocks.push(Block::Table(self.table(&nested, depth + 1, context)?));
+                    blocks.push(Block::Table(self.table(
+                        nested.iter().copied(),
+                        depth + 1,
+                        context,
+                    )?));
                 }
                 continue;
             }

@@ -163,7 +163,7 @@ impl Document {
             }
             let picture_cp = base_cp.checked_add(u32::try_from(unit_index).ok()?)?;
             let picture_end = picture_cp.checked_add(1)?;
-            for run in chp_table.runs_in_range(picture_cp, picture_end) {
+            for run in chp_table.stored_runs_in_range(picture_cp, picture_end) {
                 let properties = &run.properties;
                 if !properties.is_data {
                     continue;

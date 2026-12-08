@@ -107,7 +107,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_table_borders(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         _grpprl: &[u8],
         tolerance: &mut ToleranceReport,
     ) -> Result<()> {
@@ -133,7 +133,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_full_table_borders(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         tolerance: &mut ToleranceReport,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
@@ -184,7 +184,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_cell_border_colors(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         operation: u16,
     ) -> Result<()> {
         let operand = sprm.operand_bytes();
@@ -224,7 +224,7 @@ impl TapParser<'_> {
     pub(in crate::parts::tap_parser) fn parse_cell_border_range(
         &self,
         tap: &mut TableProperties,
-        sprm: &Sprm,
+        sprm: &SprmRef<'_>,
         full: bool,
         tolerance: &mut ToleranceReport,
     ) -> Result<()> {
