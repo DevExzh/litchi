@@ -297,7 +297,7 @@
           "get": true
         },
         "geometry": {
-          "type": "int",
+          "type": "string",
           "add": false,
           "set": false,
           "get": true
@@ -1178,7 +1178,23 @@
           "get": true
         },
         "align": {
-          "type": "string",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "justLow",
+            "dist",
+            "thaiDist"
+          ],
+          "valueAliases": {
+            "ctr": "center",
+            "distributed": "dist",
+            "just": "justify",
+            "l": "left",
+            "r": "right"
+          },
           "add": false,
           "set": false,
           "get": true

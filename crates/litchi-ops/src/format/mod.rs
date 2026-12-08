@@ -45,6 +45,9 @@ pub(crate) mod ole_metadata;
 pub mod ppt;
 #[cfg(feature = "pptx")]
 pub mod pptx;
+#[cfg(any(feature = "ppt", feature = "pptx"))]
+#[path = "ppt/values.rs"]
+mod presentation_values;
 #[cfg(feature = "rtf")]
 pub mod rtf;
 #[cfg(any(

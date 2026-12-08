@@ -350,20 +350,7 @@ pub(crate) static STRIKE: Tokens = Tokens::new(
 /// Capitalization (`ST_TextCapsType`).
 pub(crate) static CAPS: Tokens = Tokens::new("cap", &["all", "small", "none"], &[]);
 
-/// Paragraph alignment, as OfficeCLI's `MapTextAlignToFriendly` prints it.
-pub(crate) static ALIGN: Tokens = Tokens::new(
-    "alignment",
-    &[
-        "left", "center", "right", "justify", "justLow", "dist", "thaiDist",
-    ],
-    &[
-        ("ctr", 1),
-        ("distributed", 5),
-        ("just", 3),
-        ("l", 0),
-        ("r", 2),
-    ],
-);
+pub(crate) use super::super::presentation_values::ALIGN;
 
 /// Reading direction.
 pub(crate) static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);

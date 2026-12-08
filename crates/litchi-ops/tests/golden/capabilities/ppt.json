@@ -427,7 +427,7 @@
           "get": true
         },
         "geometry": {
-          "type": "int",
+          "type": "string",
           "add": false,
           "set": false,
           "get": true
@@ -1265,7 +1265,16 @@
           "get": true
         },
         "align": {
-          "type": "string",
+          "type": "enum",
+          "values": [
+            "left",
+            "center",
+            "right",
+            "justify",
+            "justLow",
+            "dist",
+            "thaiDist"
+          ],
           "add": false,
           "set": false,
           "get": true

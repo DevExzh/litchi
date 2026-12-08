@@ -211,7 +211,7 @@ const SHAPE_PROPS: &[PropSpec] = &[
     PropSpec::new("fill", ValueType::Text),
     PropSpec::new("line", ValueType::Text),
     length("lineWidth", LengthSpec::EXTENT),
-    PropSpec::new("geometry", ValueType::Int),
+    PropSpec::new("geometry", ValueType::Text),
     PropSpec::new("list", ValueType::Text),
 ];
 
@@ -446,7 +446,10 @@ const COLUMN_PROPS: &[PropSpec] = &[length("width", LengthSpec::EXTENT)];
 /// write-only registry key.
 const PARAGRAPH_PROPS: &[PropSpec] = &[
     PropSpec::new("list", ValueType::Text),
-    PropSpec::new("align", ValueType::Text),
+    PropSpec::new(
+        "align",
+        ValueType::Token(&super::super::presentation_values::ALIGN),
+    ),
     length("indent", LengthSpec::POSITION),
     length("marginLeft", LengthSpec::POSITION),
     PropSpec::new("level", ValueType::Int),

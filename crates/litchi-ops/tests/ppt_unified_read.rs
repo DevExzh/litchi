@@ -620,7 +620,8 @@ fn authored_officeart_and_paragraph_properties_are_queryable() {
             paragraphs: Some(vec![
                 Paragraph::new("日本😀")
                     .with_bullet('•')
-                    .align(TextAlign::Center)
+                    .align(TextAlign::JustifyLow)
+                    .left_margin(24)
                     .first_line_indent(-12),
             ]),
             ..Default::default()
@@ -640,6 +641,7 @@ fn authored_officeart_and_paragraph_properties_are_queryable() {
         ShapeOptions::new().crop(litchi_ppt::writer::PictureCrop {
             left: 12500,
             top: 25000,
+            right: 12345,
             ..Default::default()
         }),
     )
@@ -664,15 +666,36 @@ fn authored_officeart_and_paragraph_properties_are_queryable() {
         for (path, key, value) in [
             ("/slide[1]/picture[1]", "cropLeft", "12.5"),
             ("/slide[1]/picture[1]", "cropTop", "25"),
+            ("/slide[1]/picture[1]", "crop", "12.5,25,12.344,0"),
             ("/slide[1]", "transition", "wipe"),
-            ("/slide[1]/shape[1]", "geometry", "1"),
+            ("/slide[1]/shape[1]", "geometry", "rect"),
             ("/slide[1]/shape[1]", "fill", "#112233"),
             ("/slide[1]/shape[1]", "line", "#113355"),
             ("/slide[1]/shape[1]/paragraph[1]", "list", "bullet"),
-            ("/slide[1]/shape[1]/paragraph[1]", "align", "center"),
+            ("/slide[1]/shape[1]/paragraph[1]", "align", "justLow"),
         ] {
             assert_eq!(prop(path, key).as_deref(), Some(value), "{path} {key}");
         }
-        assert!(prop("/slide[1]/shape[1]/paragraph[1]", "indent").is_some());
+        let paragraph = file.get("/slide[1]/shape[1]/paragraph[1]").unwrap();
+        let indent = paragraph
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == "indent")
+            .unwrap();
+        assert_eq!(
+            indent.into_value(),
+            litchi_ops::node::Value::Length(litchi_ops::value::Length::from_emu(-57_150))
+        );
+        let align = paragraph
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == "align")
+            .unwrap();
+        assert_eq!(
+            align.into_value(),
+            litchi_ops::node::Value::Token("justLow")
+        );
     }
 }

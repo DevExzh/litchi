@@ -7,6 +7,9 @@ use litchi_ppt::shapes::ShapeEnum;
 use litchi_ppt::{Slide, odraw};
 use std::borrow::Cow;
 
+#[path = "geometry.rs"]
+mod geometry;
+
 #[derive(Default)]
 pub(super) struct ShapeStyle {
     fill: Option<String>,
@@ -55,9 +58,11 @@ impl ShapeStyle {
             "lineWidth" => self
                 .width
                 .map(|v| Value::Length(Length::from_emu(i64::from(v)))),
-            "geometry" => self.geometry.map(|v| Value::Int(i64::from(v))),
+            "geometry" => self.geometry.map(|v| Value::Text(geometry::name(v))),
             "crop" => Some(Value::Text(Cow::Owned(
-                self.crop?.map(|v| v.to_string()).join(","),
+                self.crop?
+                    .map(|v| crate::format::presentation_values::decimal(v, 3))
+                    .join(","),
             ))),
             "cropLeft" => Value::number(self.crop?[0]),
             "cropTop" => Value::number(self.crop?[1]),
@@ -147,7 +152,7 @@ pub(super) fn background(slide: &Slide<'_>) -> Result<Option<String>> {
 pub(super) struct ParagraphStyle {
     pub(super) list: Option<String>,
     align: Option<&'static str>,
-    indent: Option<i16>,
+    indent: Option<i32>,
     margin: Option<i16>,
     level: Option<u16>,
 }
@@ -232,7 +237,10 @@ impl ParagraphStyle {
         Ok(Self {
             list,
             align,
-            indent: pf.indent(),
+            indent: pf
+                .indent()
+                .zip(pf.left_margin())
+                .map(|(first, margin)| i32::from(first) - i32::from(margin)),
             margin: pf.left_margin(),
             level: Some(level),
         })
@@ -241,8 +249,8 @@ impl ParagraphStyle {
     pub(super) fn value(&self, key: &str) -> Option<Value<'static>> {
         match key {
             "list" => self.list.clone().map(|v| Value::Text(Cow::Owned(v))),
-            "align" => self.align.map(|v| Value::Text(Cow::Borrowed(v))),
-            "indent" => self.indent.map(|v| super::length(i32::from(v))),
+            "align" => self.align.map(Value::Token),
+            "indent" => self.indent.map(super::length),
             "marginLeft" => self.margin.map(|v| super::length(i32::from(v))),
             "level" => self.level.map(|v| Value::Int(i64::from(v))),
             _ => None,
