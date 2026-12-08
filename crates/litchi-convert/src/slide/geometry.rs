@@ -7,7 +7,7 @@ use super::model::{Geometry, Path, PathCommand, Xfrm};
 
 /// Decode the actual vertex width and the MSOPATHINFO words in pSegmentInfo
 /// ([MS-ODRAW] 2.2.53–54). A failed or unresolved path is reported by the caller.
-pub(super) fn freeform(props: &Props<'_>) -> Option<Geometry> {
+pub(super) fn freeform(props: &Props<'_>, compact: bool) -> Option<(Geometry, bool)> {
     let left = i64::from(props.get_int(Id::GeomLeft).unwrap_or(0));
     let top = i64::from(props.get_int(Id::GeomTop).unwrap_or(0));
     let width = i64::from(props.get_int(Id::GeomRight).unwrap_or(21_600)) - left;
@@ -17,7 +17,7 @@ pub(super) fn freeform(props: &Props<'_>) -> Option<Geometry> {
     }
     let vertices = extract_vertices(props)?;
     let mut points = vertices.iter().map(|(x, y)| {
-        // These values refer to entries of pGuides, not literal points.
+        // Guide references require evaluation in the shape coordinate space.
         let guide = |v: i32| (0x8000_0000..=0x8000_007f).contains(&v.cast_unsigned());
         (!guide(x) && !guide(y)).then_some((i64::from(x) - left, i64::from(y) - top))
     });
@@ -42,7 +42,7 @@ pub(super) fn freeform(props: &Props<'_>) -> Option<Geometry> {
                 0 => {
                     for _ in 0..count {
                         let (x, y) = points.next()??;
-                        path.commands.push(PathCommand::LineTo(x, y));
+                        line_to(&mut path.commands, x, y, compact);
                     }
                 },
                 1 => {
@@ -85,7 +85,7 @@ pub(super) fn freeform(props: &Props<'_>) -> Option<Geometry> {
             0 | 1 => {
                 for point in points {
                     let (x, y) = point?;
-                    path.commands.push(PathCommand::LineTo(x, y));
+                    line_to(&mut path.commands, x, y, compact);
                 }
             },
             2 | 3 => {
@@ -113,7 +113,93 @@ pub(super) fn freeform(props: &Props<'_>) -> Option<Geometry> {
     {
         return None;
     }
-    Some(Geometry::Custom(paths))
+    let mut approximated = false;
+    if compact {
+        for path in &mut paths {
+            approximated |= simplify_line_segments(path);
+        }
+    }
+    Some((Geometry::Custom(paths), approximated))
+}
+
+/// Three events per line vertex, plus the shape and path wrappers. Dense
+/// drawings can exceed the OPC XML event ceiling even with quite short paths.
+pub(super) fn dense(shapes: &[litchi_ppt::odraw::Shape<'_>]) -> bool {
+    fn cost(shapes: &[litchi_ppt::odraw::Shape<'_>]) -> usize {
+        shapes
+            .iter()
+            .map(|s| {
+                let points = s
+                    .props()
+                    .get_array(Id::Vertices)
+                    .map_or(0, |a| usize::from(a.element_count()));
+                32 + points * 3 + cost(s.children())
+            })
+            .sum()
+    }
+    cost(shapes) >= xml_minifier::audit::Limits::default().max_events()
+}
+
+fn line_to(commands: &mut Vec<PathCommand>, x: i64, y: i64, compact: bool) {
+    if compact {
+        // Remove only intermediate points on the same directed straight
+        // line, retaining reversals, corners, moves and curve controls.
+        while let [
+            ..,
+            PathCommand::MoveTo(ax, ay) | PathCommand::LineTo(ax, ay),
+            PathCommand::LineTo(bx, by),
+        ] = commands.as_slice()
+        {
+            let (dx, dy) = (i128::from(bx - ax), i128::from(by - ay));
+            let (ex, ey) = (i128::from(x - bx), i128::from(y - by));
+            if dx * ey != dy * ex || dx * ex + dy * ey < 0 {
+                break;
+            }
+            commands.pop();
+        }
+    }
+    commands.push(PathCommand::LineTo(x, y));
+}
+
+/// Omit an intermediate line vertex only when its displacement is less
+/// than half a coordinate unit (or one thousandth of the shorter side).
+/// Retaining both neighbours prevents the error accumulating along the path.
+fn simplify_line_segments(path: &mut Path) -> bool {
+    let tolerance = (path.width.min(path.height) as f64 / 1000.0).max(0.5);
+    let commands = &mut path.commands;
+    let mut write = 0;
+    let mut previous_kept = true;
+    for index in 0..commands.len() {
+        let remove = previous_kept
+            && index > 0
+            && index + 1 < commands.len()
+            && match commands[index - 1..=index + 1] {
+                [
+                    PathCommand::MoveTo(ax, ay) | PathCommand::LineTo(ax, ay),
+                    PathCommand::LineTo(bx, by),
+                    PathCommand::LineTo(cx, cy),
+                ] => {
+                    let (dx, dy) = ((cx - ax) as f64, (cy - ay) as f64);
+                    let (ex, ey) = ((bx - ax) as f64, (by - ay) as f64);
+                    let length = dx * dx + dy * dy;
+                    let projection = ex * dx + ey * dy;
+                    let det = dx * ey - dy * ex;
+                    length > 0.0
+                        && (0.0..=length).contains(&projection)
+                        && det * det <= tolerance * tolerance * length
+                },
+                _ => false,
+            };
+        if !remove {
+            commands[write] = commands[index];
+            write += 1;
+        }
+        previous_kept = !remove;
+    }
+    let changed = commands.len() != write;
+    commands.truncate(write);
+    commands.shrink_to_fit();
+    changed
 }
 
 pub(super) fn adjustments(

@@ -95,6 +95,7 @@ fn freeform_keeps_the_path_origin_cubic_and_separate_unfilled_path() {
     let (pkg, report) = reopen(CHART);
     assert_eq!(report.findings_in(Category::Shapes).count(), 0);
     let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide1.xml");
+    assert!(slide.contains("showMasterSp=\"0\""));
     assert!(slide.contains("<a:custGeom>"));
     assert_eq!(slide.matches("<a:path w=\"200\" h=\"100\"").count(), 2);
     assert!(slide.contains("<a:moveTo><a:pt x=\"0\" y=\"0\"/>"));
@@ -186,4 +187,107 @@ fn print_masters_and_slide_specific_footer_text_and_fields_are_reachable() {
     let (pkg, _) = reopen(MODERN_FOOTER);
     let local = xml(pkg.opc().unwrap(), "/ppt/slides/slide1.xml");
     assert!(local.contains("<p:ph type=\"ftr\"") && local.contains("Slide footer"));
+    let footer = local
+        .split("<p:sp>")
+        .find(|shape| {
+            shape
+                .split("</p:sp>")
+                .next()
+                .is_some_and(|xml| xml.contains("Slide footer"))
+        })
+        .unwrap();
+    assert!(
+        !footer
+            .split("</p:sp>")
+            .next()
+            .unwrap()
+            .contains("hidden=\"1\"")
+    );
+}
+
+#[test]
+fn embedded_graph_with_an_ole_presentation_stream_preserves_the_plotted_data() {
+    let input = include_bytes!("../../../test-data/poi/test-data/slideshow/bug61881.ppt");
+    let (package, report) = reopen(input);
+    assert_eq!(report.converted(Category::Charts), 1);
+    let opc = package.opc().unwrap();
+    let plot = xml(opc, "/ppt/charts/chart1.xml");
+    for label in [
+        "RUCAM",
+        "RUCAM + DLST",
+        "Unrelated",
+        "Highly Probable",
+        "170",
+    ] {
+        assert!(plot.contains(&format!("<c:v>{label}</c:v>")), "{label}");
+    }
+}
+
+#[test]
+fn a_title_master_can_suppress_the_main_master_graphics_on_its_layout() {
+    let bytes = include_bytes!("../../../test-data/poi/test-data/slideshow/slide_master.ppt");
+    let result = convert(bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let pkg = litchi_pptx::Package::from_bytes(&result.output).unwrap();
+    let layout = xml(pkg.opc().unwrap(), "/ppt/slideLayouts/slideLayout2.xml");
+    assert!(layout.contains("<p:sldLayout ") && layout.contains("showMasterSp=\"0\""));
+}
+
+#[test]
+fn an_unsupported_custom_value_keeps_other_properties_and_reports_loss() {
+    use litchi_ole_common::property_set::Value;
+    let source = litchi_ppt::Package::from_bytes(CHART).unwrap();
+    let mut edit = source.edit_metadata().unwrap();
+    let props = edit.properties_mut().unwrap();
+    props
+        .set_user_defined("Opaque value", Value::Blob(vec![1, 2, 3]))
+        .unwrap();
+    props
+        .set_user_defined("Filed at", Value::Filetime(133_485_408_000_000_000))
+        .unwrap();
+    props
+        .set_user_defined("OLE Code Page", Value::Lpstr("user value".into()))
+        .unwrap();
+    let source = edit.commit().unwrap().into_package();
+    let converted = litchi_convert::slide::ppt_to_pptx(&source, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Metadata)
+            .next()
+            .is_some()
+    );
+    let pkg = litchi_pptx::Package::from_bytes(&converted.output.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        pkg.metadata().unwrap().company.as_deref(),
+        Some("Quarterly Planning")
+    );
+    let edit = pkg.edit_metadata().unwrap();
+    assert!(matches!(
+        edit.custom_props().get("Filed at"),
+        Some(litchi_ooxml_common::custom::Value::Time(_))
+    ));
+    assert_eq!(
+        edit.custom_props().get("OLE Code Page"),
+        Some(&litchi_ooxml_common::custom::Value::Text(
+            "user value".into()
+        ))
+    );
+    assert!(edit.custom_props().contains("OLE Code Page (2)"));
+}
+
+#[test]
+fn generated_slides_obey_the_selected_xml_attribute_limit() {
+    let options = Options::new().limits(litchi_convert::Limits::new().max_xml_attributes(2));
+    assert!(convert(CHART, FileFormat::Pptx, &options).is_err());
+}
+
+#[test]
+fn geometric_text_keeps_its_drawingml_text_warp_and_unicode_content() {
+    let input = include_bytes!(
+        "../../../test-data/libreoffice-core/sd/qa/unit/data/ppt/tdf143315-WordartWithoutBullet.ppt"
+    );
+    let (pkg, report) = reopen(input);
+    assert_eq!(report.findings_in(Category::Shapes).count(), 0);
+    let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide1.xml");
+    assert!(slide.contains("<a:prstTxWarp prst=\"textPlain\"") && slide.contains("בדיקה"));
 }

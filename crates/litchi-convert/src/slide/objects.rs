@@ -138,6 +138,7 @@ pub(super) fn chart(plot: &Plot) -> Option<Spec> {
         (&plot.columns, &plot.rows)
     };
     let mut used_points = Vec::new();
+    let mut total_points = 0usize;
     for &(start, end) in selected_points {
         used_points.extend(start.max(1)..end);
     }
@@ -180,6 +181,10 @@ pub(super) fn chart(plot: &Plot) -> Option<Spec> {
         } else {
             &used_points
         };
+        total_points = total_points.checked_add(points.len())?;
+        if total_points > litchi_pptx::authoring::chart::MAX_TOTAL_POINTS {
+            return None;
+        }
         for &point in points {
             let ValueRef::Number(v) = cells.get(&(values, point))? else {
                 return None;
@@ -209,4 +214,50 @@ pub(super) fn chart(plot: &Plot) -> Option<Spec> {
     }
     chart.validate().ok()?;
     Some(chart)
+}
+
+pub(super) fn preview_image(data: &[u8], dib: bool, maximum: usize) -> Option<super::model::Image> {
+    use super::model::{Image, PictureFormat};
+    if data.is_empty() || data.len() > maximum {
+        return None;
+    }
+    let kind = PictureFormat::sniff(data);
+    if kind != PictureFormat::Other {
+        return Some(Image {
+            kind,
+            bytes: data.to_vec(),
+        });
+    }
+    if dib && data.len().checked_add(14)? <= maximum {
+        let bmp = litchi_imgconv::dib::Dib::parse(data, Default::default())
+            .ok()?
+            .to_bmp()
+            .ok()?;
+        return Some(Image {
+            kind: PictureFormat::Bmp,
+            bytes: bmp.into_bytes(),
+        });
+    }
+    None
+}
+
+pub(super) fn stored_preview(bytes: &[u8], maximum: usize) -> Option<super::model::Image> {
+    use litchi_ole_common::ole_streams::{self, ClipboardFormat};
+    let limits = ole_streams::Limits::default();
+    let mut file =
+        litchi_cfb::OleFile::open(std::io::Cursor::new(bytes), Default::default()).ok()?;
+    let name = "\u{2}OlePres000";
+    if file.stream_len(&[name]).ok()? > limits.max_bytes as u64 {
+        return None;
+    }
+    let data = file.open_stream(&[name]).ok()?;
+    let presentation = ole_streams::parse_named_presentation(name, data.into(), limits).ok()?;
+    preview_image(
+        presentation.data(),
+        matches!(
+            presentation.clipboard_format(),
+            ClipboardFormat::Standard(8 | 17)
+        ),
+        maximum,
+    )
 }

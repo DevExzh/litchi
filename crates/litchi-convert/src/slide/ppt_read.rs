@@ -230,7 +230,9 @@ struct Reader<'p, 'r, 'o> {
     deck_images: Vec<Image>,
     slide_ids: Vec<u32>,
     objects: HashMap<u32, litchi_ppt::embedded::object::Definition>,
-    embedding_bytes: usize,
+    retained_media_bytes: usize,
+    compact_paths: bool,
+    first_slide_number: u32,
     hyperlinks: Option<litchi_ppt::Hyperlinks>,
     /// The color scheme in effect for the drawing being read.
     scheme: [RGBColor; 8],
@@ -272,7 +274,9 @@ pub(crate) fn read(
         deck_images: Vec::new(),
         slide_ids,
         objects: HashMap::new(),
-        embedding_bytes: 0,
+        retained_media_bytes: 0,
+        compact_paths: false,
+        first_slide_number: 1,
         hyperlinks,
         scheme: default_scheme(),
     };
@@ -283,10 +287,11 @@ pub(crate) fn read(
     if let Some(stream) = package.unreadable_property_set() {
         reader.recorder.unreadable_property_set(stream, false)?;
     }
-    let document_summary = super::metadata::read(package, &mut deck, reader.recorder)?;
+    let (document_summary, thumbnail) = super::metadata::read(package, &mut deck, reader.recorder)?;
     Ok(super::model::SourceDeck {
         deck,
         document_summary,
+        thumbnail,
     })
 }
 
@@ -425,6 +430,7 @@ impl Reader<'_, '_, '_> {
             self.recorder.converted(Category::SlideSize, 1);
         }
 
+        self.first_slide_number = first;
         let mut deck = Deck {
             width: if width > 0 { width } else { 9_144_000 },
             height: if height > 0 { height } else { 6_858_000 },
@@ -506,7 +512,8 @@ impl Reader<'_, '_, '_> {
         self.recorder.converted(Category::Themes, 1);
 
         // Each title master can provide a distinct title layout on the same main master.
-        let mut title_masters = Vec::new();
+        let mut title_masters = HashMap::new();
+        let mut layout_for_role = HashMap::new();
         for title in inventory.title() {
             let based_on = title.based_on().master_id();
             let master = master_ids
@@ -525,7 +532,15 @@ impl Reader<'_, '_, '_> {
                 background,
                 hide_master_shapes: !slide_atom(record).follow_master_objects,
             });
-            title_masters.push((title.identity().master_id(), master, layout));
+            let defaults = super::headers::local(
+                record,
+                litchi_ppt::HeaderFooterParent::Slide,
+                layout,
+                master_headers[master].as_ref(),
+                self.recorder,
+                Location::Layout { index: layout },
+            )?;
+            title_masters.insert(title.identity().master_id(), (master, layout, defaults));
             self.recorder.converted(Category::MastersLayouts, 1);
         }
 
@@ -587,7 +602,7 @@ impl Reader<'_, '_, '_> {
         let mut equations = equations.into_iter().peekable();
         for (index, slide) in slides.iter().enumerate() {
             let atom = slide_atom(slide.record());
-            let title = title_masters.iter().find(|(id, ..)| *id == atom.master_id);
+            let title = title_masters.get(&atom.master_id);
             let master = title.map_or_else(
                 || {
                     master_ids
@@ -595,24 +610,19 @@ impl Reader<'_, '_, '_> {
                         .position(|id| *id == atom.master_id)
                         .unwrap_or(0)
                 },
-                |t| t.1,
+                |t| t.0,
             );
+            let defaults = title
+                .and_then(|t| t.2.as_ref())
+                .or(master_headers[master].as_ref());
             let role = if title.is_some() {
                 LayoutRole::Title
             } else {
                 layout_role(atom.geometry)
             };
             let layout = if let Some(title) = title {
-                title.2
-            } else if let Some(layout) =
-                deck.masters[master]
-                    .layouts
-                    .iter()
-                    .enumerate()
-                    .position(|(i, l)| {
-                        l.role == role && !title_masters.iter().any(|t| t.1 == master && t.2 == i)
-                    })
-            {
+                title.1
+            } else if let Some(&layout) = layout_for_role.get(&(master, role)) {
                 layout
             } else {
                 let shapes = layout_placeholders(&deck.masters[master].shapes, role);
@@ -625,7 +635,9 @@ impl Reader<'_, '_, '_> {
                     hide_master_shapes: false,
                 });
                 self.recorder.converted(Category::MastersLayouts, 1);
-                layouts.len() - 1
+                let index = layouts.len() - 1;
+                layout_for_role.insert((master, role), index);
+                index
             };
 
             self.scheme = if atom.follow_master_scheme {
@@ -686,20 +698,19 @@ impl Reader<'_, '_, '_> {
                 slide.record(),
                 litchi_ppt::HeaderFooterParent::Slide,
                 index,
-                master_headers[master].as_ref(),
+                defaults,
                 self.recorder,
                 Location::Slide { slide: index },
-            )? {
-                if !modern_fields {
-                    super::headers::apply(
-                        &mut shapes,
-                        &deck.masters[master].shapes,
-                        &hf,
-                        Some(deck.first_slide_number.saturating_add(index as u32)),
-                        (deck.width, deck.height),
-                        omit_title && role == LayoutRole::Title,
-                    );
-                }
+            )? && !modern_fields
+            {
+                super::headers::apply(
+                    &mut shapes,
+                    &deck.masters[master].shapes,
+                    &hf,
+                    Some(deck.first_slide_number.saturating_add(index as u32)),
+                    (deck.width, deck.height),
+                    omit_title && role == LayoutRole::Title,
+                );
             }
             let notes = slide
                 .speaker_notes()
@@ -918,6 +929,7 @@ impl Reader<'_, '_, '_> {
                 return Ok(Vec::new());
             },
         };
+        self.compact_paths = super::geometry::dense(&parsed);
         let mut shapes = Vec::with_capacity(parsed.len());
         for (index, shape) in parsed.iter().enumerate() {
             if let Some(converted) = self.shape(shape, host, index, outline, 0)? {
@@ -1168,7 +1180,10 @@ impl Reader<'_, '_, '_> {
                     if run.text == "*" {
                         run.field = Some(super::model::FieldKind::SlideNumber);
                         run.text = match host {
-                            Host::Slide(index) => (index + 1).to_string(),
+                            Host::Slide(index) => self
+                                .first_slide_number
+                                .saturating_add(index as u32)
+                                .to_string(),
                             Host::Master(_) | Host::PrintMaster => "\u{2039}#\u{203A}".to_owned(),
                         };
                     }
@@ -1222,21 +1237,48 @@ impl Reader<'_, '_, '_> {
         } else {
             Opaque::OleObject
         };
-        let payload = definition.filter(|_| !is_graph).and_then(|definition| {
-            let remaining = self
+        let mut payload = definition
+            .filter(|_| !is_graph || image.is_none())
+            .and_then(|definition| {
+                let remaining = self
+                    .presentation
+                    .source_limits()
+                    .max_aggregate_bytes()
+                    .saturating_sub(self.retained_media_bytes);
+                super::objects::embedding(self.presentation, definition, remaining)
+            });
+        let mut image = image;
+        if image.is_none() {
+            let maximum = self
                 .presentation
                 .source_limits()
                 .max_aggregate_bytes()
-                .saturating_sub(self.embedding_bytes);
-            super::objects::embedding(self.presentation, definition, remaining)
-        });
+                .saturating_sub(self.retained_media_bytes)
+                .saturating_sub(payload.as_ref().map_or(0, |p| p.bytes.len()));
+            let preview = definition
+                .and_then(|d| d.metafile.as_deref())
+                .and_then(|bytes| super::objects::preview_image(bytes, false, maximum))
+                .or_else(|| {
+                    payload
+                        .as_ref()
+                        .and_then(|p| super::objects::stored_preview(&p.bytes, maximum))
+                });
+            if let Some(preview) = preview {
+                image = Some(ImageRef(self.deck_images.len()));
+                self.retained_media_bytes += preview.bytes.len();
+                self.deck_images.push(preview);
+            }
+        }
+        if is_graph {
+            payload = None;
+        }
         let category = if is_graph {
             Category::Charts
         } else {
             Category::EmbeddedObjects
         };
         if let Some(payload) = &payload {
-            self.embedding_bytes += payload.bytes.len();
+            self.retained_media_bytes += payload.bytes.len();
             self.recorder.converted(category, 1);
         } else if image.is_some() {
             self.recorder
@@ -1400,15 +1442,14 @@ impl Reader<'_, '_, '_> {
             return Ok(*known);
         }
         let file = self.presentation.image_at(blip).ok().flatten();
+        let remaining = self
+            .presentation
+            .source_limits()
+            .max_aggregate_bytes()
+            .saturating_sub(self.retained_media_bytes);
         let bytes = file
             .as_ref()
-            .and_then(|file| {
-                file.file_data_within(
-                    self.recorder.options().image_limits.max_uncompressed_bytes as u64,
-                )
-                .ok()
-                .flatten()
-            })
+            .and_then(|file| file.file_data_within(remaining as u64).ok().flatten())
             .map(std::borrow::Cow::into_owned);
         let result = match bytes {
             Some(bytes) if !bytes.is_empty() => {
@@ -1420,6 +1461,7 @@ impl Reader<'_, '_, '_> {
                         .map(|blip| blip.kind())
                         .map_or(PictureFormat::Other, image_kind);
                 }
+                self.retained_media_bytes += bytes.len();
                 let index = self.deck_images.len();
                 self.deck_images.push(Image { bytes, kind });
                 Some(ImageRef(index))
@@ -1443,7 +1485,12 @@ impl Reader<'_, '_, '_> {
     ) -> Result<Option<Geometry>> {
         let props = shape.props();
         if props.has(Id::Vertices) || props.has(Id::SegmentInfo) {
-            if let Some(path) = super::geometry::freeform(props) {
+            if let Some((path, approximate)) = super::geometry::freeform(props, self.compact_paths)
+            {
+                if approximate {
+                    self.recorder
+                        .degraded(Category::Shapes, location, Reason::Approximated)?;
+                }
                 return Ok(Some(path));
             }
             self.recorder
@@ -1657,12 +1704,32 @@ impl Reader<'_, '_, '_> {
             return Ok(Some(plain_body(&text)));
         }
         let interactions = text_links(self, shape);
-        let body = self.paragraphs(
+        let mut body = self.paragraphs(
             extractor.text(),
             extractor.runs(),
             extractor.paragraph_runs(),
             &interactions,
         );
+        for record in &records {
+            if record.record_type == RecordType::DateTimeMCAtom
+                && record.data.len() == 8
+                && record.data[..4] == [0; 4]
+            {
+                let format = record.data[4];
+                if format <= 12
+                    && let [p] = body.paragraphs.as_mut_slice()
+                    && let [run] = p.runs.as_mut_slice()
+                {
+                    run.field = Some(super::model::FieldKind::DateTimeFormat(format + 1));
+                    if run.text == "*" {
+                        run.text.clear();
+                    }
+                } else {
+                    self.recorder
+                        .degraded(Category::Fields, location, Reason::CachedValueOnly)?;
+                }
+            }
+        }
         self.recorder.converted(Category::Text, 1);
         Ok(Some(body))
     }

@@ -96,11 +96,13 @@ pub(super) fn apply(
         let matches = |s: &Shape| s.placeholder.is_some_and(|p| p.kind == kind);
         let visible = visible && !omit;
         let existing = shapes.iter().position(matches);
-        if !visible {
-            // A hidden placeholder still carries its text for editing and later re-enabling.
-            if let Some(index) = existing {
-                shapes[index].hidden = true;
-            }
+        let stored = match kind {
+            Kind::Date => source.display_user_date(),
+            Kind::Footer => source.display_footer(),
+            Kind::Header => source.display_header(),
+            _ => None,
+        };
+        if !visible && existing.is_none() && stored.is_none() {
             continue;
         }
         let template = inherited.iter().find(|s| matches(s));
@@ -135,6 +137,9 @@ pub(super) fn apply(
                 &mut shapes[last]
             },
         };
+        if !visible {
+            shape.hidden = true;
+        }
         // Recent PowerPoint versions store the slide's actual text on the
         // shape. The CString supplies it for older decks or empty placeholders.
         let body = shape.text.get_or_insert_with(TextBody::default);
@@ -145,40 +150,17 @@ pub(super) fn apply(
             Kind::Date if source.options.use_current_datetime => (
                 cached.unwrap_or_default().to_owned(),
                 Some(FieldKind::DateTimeFormat(
-                    source
-                        .options
-                        .datetime_format
-                        .get()
-                        .saturating_add(1)
-                        .min(13),
+                    (source.options.datetime_format.get() + 1).min(13),
                 )),
-            ),
-            Kind::Date => (
-                cached
-                    .filter(|_| existing.is_some())
-                    .or(source.display_user_date())
-                    .or(cached)
-                    .unwrap_or_default()
-                    .to_owned(),
-                None,
             ),
             Kind::SlideNumber => (
                 page_number.map_or_else(|| "‹#›".to_owned(), |n| n.to_string()),
                 Some(FieldKind::SlideNumber),
             ),
-            Kind::Footer => (
-                cached
-                    .filter(|_| existing.is_some())
-                    .or(source.display_footer())
-                    .or(cached)
-                    .unwrap_or_default()
-                    .to_owned(),
-                None,
-            ),
             _ => (
                 cached
                     .filter(|_| existing.is_some())
-                    .or(source.display_header())
+                    .or(stored)
                     .or(cached)
                     .unwrap_or_default()
                     .to_owned(),
@@ -200,15 +182,9 @@ pub(super) fn apply(
                 }
             }
             if let Some(field) = field {
-                if paragraph.runs.is_empty() {
-                    paragraph.runs.push(super::model::Run {
-                        text: String::new(),
-                        props: Default::default(),
-                        line_break: false,
-                        field: None,
-                    });
+                if let Some(run) = paragraph.runs.first_mut() {
+                    run.field = Some(field);
                 }
-                paragraph.runs[0].field = Some(field);
             }
         }
         *body = updated;

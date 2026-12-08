@@ -988,13 +988,8 @@ impl Presentation {
         crate::font::FontCollections::parse_with_limits(&self.live_document_record()?, limits)
     }
 
-    /// Resolve the live `DocumentContainer` record via the persist directory.
-    ///
-    /// Incrementally saved presentations can hold several `DocumentContainer`
-    /// records; only the one referenced by the current `UserEditAtom` is live.
-    /// The parsed live `DocumentContainer`: the one the current persist
-    /// directory maps. An incrementally saved presentation keeps superseded
-    /// `DocumentContainer` records in the stream.
+    /// The parsed document container referenced by the current user edit.
+    /// An incrementally saved file can contain superseded document records.
     ///
     /// # Errors
     ///

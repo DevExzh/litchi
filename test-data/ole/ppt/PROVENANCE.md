@@ -1,1 +1,1 @@
-`graph-freeform.ppt` is a presentation with a two-series Microsoft Graph bar chart, a compound freeform path and typed document properties. Source project: Litchi. Source path: `test-data/ole/ppt/graph-freeform.ppt`. License: Apache-2.0.
+`graph-freeform.ppt` contains a two-series Microsoft Graph bar chart, a compound freeform path and typed document properties. The Litchi project generated it at `test-data/ole/ppt/graph-freeform.ppt` under the Apache-2.0 license.

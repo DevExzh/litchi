@@ -77,6 +77,7 @@ impl Ref<'_> {
         let mut previous = None;
         let mut orientation_seen = false;
         let mut ai = 0usize;
+        let mut has_group = false;
         let mut label = None;
         let mut title_link = false;
         for record in self.records()? {
@@ -96,7 +97,7 @@ impl Ref<'_> {
                     if parents.pop().is_none() {
                         return invalid(record, "unmatched chart collection end");
                     }
-                    if parent == Some(SERIES) && ai != Role::ALL.len() {
+                    if parent == Some(SERIES) && (ai != Role::ALL.len() || !has_group) {
                         return invalid(record, "series data bindings are incomplete");
                     }
                     if parent == Some(TEXT) && title_link {
@@ -131,6 +132,7 @@ impl Ref<'_> {
                     series.bubble_count = count_at(data, 10, record)?;
                     plot.series.push(series);
                     ai = 0;
+                    has_group = false;
                 },
                 BRAI if parent == Some(SERIES) => {
                     let link = parse_link(record, Context::graph(), limits)?;
@@ -151,6 +153,10 @@ impl Ref<'_> {
                     }
                 },
                 SER_TO_CRT if parent == Some(SERIES) => {
+                    if has_group {
+                        return invalid(record, "series has more than one chart group");
+                    }
+                    has_group = true;
                     exact(record, 2)?;
                     let group = u8::try_from(u16_at(data, 0, record)?)
                         .ok()

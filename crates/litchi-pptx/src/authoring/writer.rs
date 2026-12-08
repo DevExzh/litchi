@@ -37,6 +37,7 @@ pub(super) struct PartDraft {
     name: String,
     content_type: &'static str,
     body: Vec<u8>,
+    field_count: u64,
     rels: Vec<(String, &'static str, String, bool)>,
 }
 
@@ -47,7 +48,32 @@ impl PartDraft {
             content_type,
             body: Vec::new(),
             rels: Vec::new(),
+            field_count: 0,
         }
+    }
+
+    /// Stable field GUID scoped by part name and XML order.
+    pub(super) fn field_id(&mut self) -> String {
+        use sha2::{Digest as _, Sha256};
+        self.field_count += 1;
+        let bytes = Sha256::new()
+            .chain_update(self.name.as_bytes())
+            .chain_update(self.field_count.to_le_bytes())
+            .finalize();
+        let mut guid = String::from("{");
+        for (index, &byte) in bytes[..16].iter().enumerate() {
+            if matches!(index, 4 | 6 | 8 | 10) {
+                guid.push('-');
+            }
+            let value = match index {
+                6 => (byte & 0x0f) | 0x80,
+                8 => (byte & 0x3f) | 0x80,
+                _ => byte,
+            };
+            let _ = write!(guid, "{value:02X}");
+        }
+        guid.push('}');
+        guid
     }
 
     /// Adds a relationship and returns its id.
@@ -77,7 +103,7 @@ impl PartDraft {
 /// Returns an error when the assembled package cannot be serialized or
 /// reopened.
 pub fn write(deck: &Deck) -> Result<crate::Package> {
-    let opc = assemble(deck)?;
+    let opc = assemble_parts(deck, Images::Borrowed(&deck.images))?;
     let mut bytes = Vec::new();
     opc.write_to(&mut bytes)
         .map_err(|error| write_error(error.to_string()))?;
@@ -90,9 +116,35 @@ pub fn write(deck: &Deck) -> Result<crate::Package> {
 /// # Errors
 ///
 /// Returns an error if a part or relationship cannot be constructed.
-pub fn assemble(deck: &Deck) -> Result<OpcPackage> {
+pub fn assemble(mut deck: Deck) -> Result<OpcPackage> {
+    let images = std::mem::take(&mut deck.images);
+    assemble_parts(&deck, Images::Owned(images))
+}
+
+enum Images<'a> {
+    Borrowed(&'a [Image]),
+    Owned(Vec<Image>),
+}
+
+impl Images<'_> {
+    fn take(&mut self, index: usize) -> Option<Image> {
+        match self {
+            Self::Borrowed(images) => images.get(index).cloned(),
+            Self::Owned(images) => {
+                let image = images.get_mut(index)?;
+                Some(Image {
+                    kind: image.kind,
+                    bytes: std::mem::take(&mut image.bytes),
+                })
+            },
+        }
+    }
+}
+
+fn assemble_parts<'a>(deck: &'a Deck, images: Images<'a>) -> Result<OpcPackage> {
     let mut writer = Writer {
         deck,
+        images,
         media: HashMap::new(),
         media_parts: Vec::new(),
         embedded_parts: Vec::new(),
@@ -150,6 +202,7 @@ pub fn assemble(deck: &Deck) -> Result<OpcPackage> {
 
 struct Writer<'d> {
     deck: &'d Deck,
+    images: Images<'d>,
     /// Model image index to media part name (`None` when dropped).
     media: HashMap<usize, Option<String>>,
     media_parts: Vec<(String, String, Vec<u8>)>,
@@ -170,10 +223,12 @@ impl Writer<'_> {
         let mut layout_parts: Vec<Vec<String>> = Vec::new();
         let mut layout_number = 1usize;
         let mut next_id = FIRST_MASTER_ID;
-        let masters: Vec<Master> = if deck.masters.is_empty() {
-            vec![Master::default()]
+        let default_master;
+        let masters = if deck.masters.is_empty() {
+            default_master = Master::default();
+            std::slice::from_ref(&default_master)
         } else {
-            deck.masters.clone()
+            &deck.masters
         };
         for (index, master) in masters.iter().enumerate() {
             let number = index + 1;
@@ -186,21 +241,24 @@ impl Writer<'_> {
                 format!("/ppt/slideMasters/slideMaster{number}.xml"),
                 ct::PML_SLIDE_MASTER,
             );
-            let mut layouts = master.layouts.clone();
-            if layouts.is_empty() {
-                layouts.push(Layout {
-                    hide_master_shapes: false,
+            let blank_layout;
+            let layouts = if master.layouts.is_empty() {
+                blank_layout = Layout {
                     name: Some("Blank".to_owned()),
                     role: LayoutRole::Blank,
                     shapes: Vec::new(),
                     background: None,
-                });
-            }
+                    hide_master_shapes: false,
+                };
+                std::slice::from_ref(&blank_layout)
+            } else {
+                &master.layouts
+            };
             let master_id = next_id;
             next_id += 1;
             let mut layout_ids = String::new();
             let mut names = Vec::new();
-            for layout in &layouts {
+            for layout in layouts {
                 let name = format!("/ppt/slideLayouts/slideLayout{layout_number}.xml");
                 layout_number += 1;
                 let mut part = PartDraft::new(name.clone(), ct::PML_SLIDE_LAYOUT);
@@ -356,7 +414,7 @@ impl Writer<'_> {
                 ),
                 false,
             );
-            let tree = self.tree(&slide.shapes, &mut part)?;
+            let mut tree = self.tree(&slide.shapes, &mut part)?;
             let background = self.background(slide.background.as_ref(), &mut part)?;
             let transition = slide.transition.map(transition_xml).unwrap_or_default();
             let timing = slide
@@ -423,13 +481,21 @@ impl Writer<'_> {
                     false,
                 );
             }
-            part.body = format!(
-                "{DECL}<p:sld {NS}{}{}><p:cSld>{background}<p:spTree>{}{tree}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{transition}{timing}</p:sld>",
+            // Reuse the shape-tree allocation, which can hold many megabytes
+            // of geometry on an imported slide.
+            let prefix = format!(
+                "{DECL}<p:sld {NS}{}{}><p:cSld>{background}<p:spTree>{}",
                 master_visibility(slide.hide_master_shapes),
                 if slide.hidden { " show=\"0\"" } else { "" },
-                group_header(),
-            )
-            .into_bytes();
+                group_header()
+            );
+            let suffix = format!(
+                "</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr>{transition}{timing}</p:sld>"
+            );
+            tree.reserve(prefix.len() + suffix.len());
+            tree.insert_str(0, &prefix);
+            tree.push_str(&suffix);
+            part.body = tree.into_bytes();
             parts.push(part);
             let id = presentation.relate(rt::SLIDE, format!("slides/slide{number}.xml"), false);
             let _ = write!(slide_ids, "<p:sldId id=\"{}\" r:id=\"{id}\"/>", 256 + index);
@@ -538,7 +604,7 @@ impl Writer<'_> {
         if let Some(known) = self.media.get(&image) {
             return known.clone();
         }
-        let Image { bytes, kind } = self.deck.images.get(image)?;
+        let Image { bytes, kind } = self.images.take(image)?;
         let name = kind
             .part()
             .filter(|_| !bytes.is_empty())
@@ -546,7 +612,7 @@ impl Writer<'_> {
                 let name = format!("/ppt/media/image{}.{extension}", self.next_media);
                 self.next_media += 1;
                 self.media_parts
-                    .push((name.clone(), content_type.to_owned(), bytes.clone()));
+                    .push((name.clone(), content_type.to_owned(), bytes));
                 name
             });
         self.media.insert(image, name.clone());
@@ -631,8 +697,8 @@ impl Writer<'_> {
             Some(link) => link_xml("a:hlinkClick", link, part),
             None => String::new(),
         };
-        let c_nv_pr = format!(
-            "<p:cNvPr id=\"{id}\" name=\"{}\"{}{}>{click}</p:cNvPr>",
+        let mut c_nv_pr = format!(
+            "<p:cNvPr id=\"{id}\" name=\"{}\"{}{}",
             escape(&name),
             shape
                 .description
@@ -641,8 +707,17 @@ impl Writer<'_> {
                 .unwrap_or_default(),
             if shape.hidden { " hidden=\"1\"" } else { "" }
         );
+        if click.is_empty() {
+            c_nv_pr.push_str("/>");
+        } else {
+            let _ = write!(c_nv_pr, ">{click}</p:cNvPr>");
+        }
         let placeholder = shape.placeholder.map(placeholder_xml).unwrap_or_default();
-        let nv_pr = format!("<p:nvPr>{placeholder}</p:nvPr>");
+        let nv_pr = if placeholder.is_empty() {
+            "<p:nvPr/>".to_owned()
+        } else {
+            format!("<p:nvPr>{placeholder}</p:nvPr>")
+        };
         match &shape.kind {
             ShapeKind::Shape { text_box } => {
                 let sp_pr = self.sp_pr(shape, part)?;
@@ -695,13 +770,9 @@ impl Writer<'_> {
             },
             ShapeKind::Group { children, child } => {
                 let xfrm = shape.xfrm.unwrap_or_default();
-                let mut inner = String::new();
-                for child_shape in children {
-                    self.shape(child_shape, part, ids, &mut inner)?;
-                }
                 let _ = write!(
                     xml,
-                    "<p:grpSp><p:nvGrpSpPr>{c_nv_pr}<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm{}><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/><a:chOff x=\"{}\" y=\"{}\"/><a:chExt cx=\"{}\" cy=\"{}\"/></a:xfrm></p:grpSpPr>{inner}</p:grpSp>",
+                    "<p:grpSp><p:nvGrpSpPr>{c_nv_pr}<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm{}><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/><a:chOff x=\"{}\" y=\"{}\"/><a:chExt cx=\"{}\" cy=\"{}\"/></a:xfrm></p:grpSpPr>",
                     xfrm_attributes(&xfrm),
                     xfrm.x,
                     xfrm.y,
@@ -712,6 +783,10 @@ impl Writer<'_> {
                     child.2.max(0),
                     child.3.max(0)
                 );
+                for child_shape in children {
+                    self.shape(child_shape, part, ids, xml)?;
+                }
+                xml.push_str("</p:grpSp>");
             },
             ShapeKind::Chart(spec) => {
                 let number = self.chart_parts.len() + 1;
@@ -759,63 +834,66 @@ impl Writer<'_> {
                 fallback,
                 payload,
             } => {
-                if shape.equation.is_some() {
-                    let mut equation_shape = shape.clone();
-                    equation_shape.kind = ShapeKind::Shape { text_box: false };
-                    equation_shape.text = Some(TextBody::default());
-                    self.shape(&equation_shape, part, ids, xml)?;
-                    return Ok(());
-                }
-                let frame = shape.xfrm.unwrap_or_default();
-                if let Some(payload) = payload {
-                    let graphic = match what {
-                        super::model::Opaque::OleObject => {
-                            let rel = self.embedded_rel(payload, part);
-                            let prog = shape
-                                .ole_program
-                                .as_deref()
-                                .map(|p| format!(" progId=\"{}\"", escape(p)))
-                                .unwrap_or_default();
-                            let icon = if shape.ole_icon {
-                                " showAsIcon=\"1\""
-                            } else {
-                                ""
-                            };
-                            let mut preview = String::new();
-                            if let Some(image) = fallback {
-                                let mut picture = Shape::new(
-                                    0,
-                                    ShapeKind::Picture {
-                                        image: *image,
-                                        crop: super::model::Crop::default(),
-                                    },
-                                );
-                                picture.xfrm = shape.xfrm;
-                                self.shape(&picture, part, ids, &mut preview)?;
-                            }
-                            Some((
-                                "http://schemas.openxmlformats.org/presentationml/2006/ole",
-                                format!(
-                                    "<p:oleObj r:id=\"{rel}\"{prog}{icon} imgW=\"{}\" imgH=\"{}\"><p:embed/>{preview}</p:oleObj>",
-                                    frame.cx.max(0),
-                                    frame.cy.max(0)
-                                ),
-                            ))
-                        },
-                        _ => None,
-                    };
-                    if let Some((uri, body)) = graphic {
-                        let _ = write!(
-                            xml,
-                            "<p:graphicFrame><p:nvGraphicFramePr>{c_nv_pr}<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr>{nv_pr}</p:nvGraphicFramePr><p:xfrm{}><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></p:xfrm><a:graphic><a:graphicData uri=\"{uri}\">{body}</a:graphicData></a:graphic></p:graphicFrame>",
-                            xfrm_attributes(&frame),
-                            frame.x,
-                            frame.y,
-                            frame.cx.max(0),
-                            frame.cy.max(0)
-                        );
+                let equation_fallback = shape.equation.is_some()
+                    && *what == super::model::Opaque::OleObject
+                    && payload.is_some();
+                if let Some(omml) = &shape.equation {
+                    if equation_fallback {
+                        xml.push_str(r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><mc:Choice xmlns:a14="http://schemas.microsoft.com/office/drawing/2010/main" Requires="a14">"#);
+                    }
+                    let sp_pr = self.sp_pr(shape, part)?;
+                    let text = append_equation(empty_body(), omml);
+                    let _ = write!(
+                        xml,
+                        "<p:sp><p:nvSpPr>{c_nv_pr}<p:cNvSpPr/>{nv_pr}</p:nvSpPr>{sp_pr}{text}</p:sp>"
+                    );
+                    if !equation_fallback {
                         return Ok(());
                     }
+                    xml.push_str("</mc:Choice><mc:Fallback>");
+                }
+                let frame = shape.xfrm.unwrap_or_default();
+                if *what == super::model::Opaque::OleObject
+                    && let Some(payload) = payload
+                {
+                    let rel = self.embedded_rel(payload, part);
+                    let prog = shape
+                        .ole_program
+                        .as_deref()
+                        .map(|p| format!(" progId=\"{}\"", escape(p)))
+                        .unwrap_or_default();
+                    let icon = if shape.ole_icon {
+                        " showAsIcon=\"1\""
+                    } else {
+                        ""
+                    };
+                    let mut preview = String::new();
+                    if let Some(image) = fallback {
+                        let mut picture = Shape::new(
+                            0,
+                            ShapeKind::Picture {
+                                image: *image,
+                                crop: super::model::Crop::default(),
+                            },
+                        );
+                        picture.xfrm = shape.xfrm;
+                        self.shape(&picture, part, ids, &mut preview)?;
+                    }
+                    let _ = write!(
+                        xml,
+                        "<p:graphicFrame><p:nvGraphicFramePr>{c_nv_pr}<p:cNvGraphicFramePr><a:graphicFrameLocks noGrp=\"1\"/></p:cNvGraphicFramePr>{nv_pr}</p:nvGraphicFramePr><p:xfrm{}><a:off x=\"{}\" y=\"{}\"/><a:ext cx=\"{}\" cy=\"{}\"/></p:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/presentationml/2006/ole\"><p:oleObj r:id=\"{rel}\"{prog}{icon} imgW=\"{cx}\" imgH=\"{cy}\"><p:embed/>{preview}</p:oleObj></a:graphicData></a:graphic></p:graphicFrame>",
+                        xfrm_attributes(&frame),
+                        frame.x,
+                        frame.y,
+                        frame.cx.max(0),
+                        frame.cy.max(0),
+                        cx = frame.cx.max(0),
+                        cy = frame.cy.max(0)
+                    );
+                    if equation_fallback {
+                        xml.push_str("</mc:Fallback></mc:AlternateContent>");
+                    }
+                    return Ok(());
                 }
                 if *what == super::model::Opaque::Media {
                     if let Some(payload) = payload
@@ -870,6 +948,9 @@ impl Writer<'_> {
             );
         }
         match &shape.geometry {
+            Some(Geometry::Preset { preset, adjust }) if adjust.is_empty() => {
+                let _ = write!(xml, "<a:prstGeom prst=\"{}\"/>", preset.token());
+            },
             Some(Geometry::Preset { preset, adjust }) => {
                 let _ = write!(xml, "<a:prstGeom prst=\"{}\"><a:avLst>", preset.token());
                 for (name, value) in adjust {
@@ -882,7 +963,7 @@ impl Writer<'_> {
                 xml.push_str("</a:avLst></a:prstGeom>");
             },
             Some(Geometry::Custom(paths)) => {
-                xml.push_str("<a:custGeom><a:avLst/><a:gdLst/><a:ahLst/><a:cxnLst/><a:rect l=\"0\" t=\"0\" r=\"r\" b=\"b\"/><a:pathLst>");
+                xml.push_str("<a:custGeom><a:rect l=\"0\" t=\"0\" r=\"r\" b=\"b\"/><a:pathLst>");
                 for path in paths {
                     let _ = write!(
                         xml,
@@ -1048,7 +1129,11 @@ fn append_equation(mut body: String, omml: &str) -> String {
     let math = format!(
         "<a14:m xmlns:a14=\"http://schemas.microsoft.com/office/drawing/2010/main\">{omml}</a14:m>"
     );
-    if let Some(position) = body.rfind("</p:txBody>") {
+    if let Some(end) = body.rfind("</a:p>") {
+        let start = body[..end].rfind("</a:p>").unwrap_or(0);
+        let position = body[start..end]
+            .find("<a:endParaRPr")
+            .map_or(end, |offset| start + offset);
         body.insert_str(position, &math);
     }
     body

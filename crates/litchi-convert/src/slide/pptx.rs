@@ -34,6 +34,7 @@ pub(super) fn write(
     let authoring::SourceDeck {
         mut deck,
         document_summary,
+        thumbnail,
     } = source;
     for side in [deck.width, deck.height] {
         if !(MIN_SLIDE_SIDE..=MAX_SLIDE_SIDE).contains(&side) {
@@ -76,8 +77,21 @@ pub(super) fn write(
     for (slide, content) in deck.slides.iter().enumerate() {
         connector_text(&content.shapes, ShapeContainer::Slide(slide), recorder)?;
     }
-    let opc = authoring::assemble(&deck).map_err(|error| Error::write(FileFormat::Pptx, error))?;
-    let opc = super::metadata::write(opc, deck.metadata, document_summary.as_ref(), recorder)?;
+    let metadata = deck.metadata.take();
+    let opc = authoring::assemble(deck).map_err(|error| Error::write(FileFormat::Pptx, error))?;
+    let audit = xml_minifier::audit::Limits::builder()
+        .attributes(recorder.options().limits.max_xml_attributes)
+        .map_err(|e| Error::LimitExceeded {
+            limit: crate::LimitKind::XmlAttributes,
+            observed: e.requested() as u64,
+            maximum: e.ceiling() as u64,
+        })?
+        .build();
+    let opc = opc.with_xml_audit_limits(audit);
+    let mut opc = super::metadata::write(opc, metadata, document_summary.as_ref(), recorder)?;
+    if let Some(thumbnail) = thumbnail {
+        thumbnail.add_to(&mut opc)?;
+    }
     litchi_pptx::Package::from_opc_package(opc)
         .map_err(|error| Error::write(FileFormat::Pptx, error))
 }

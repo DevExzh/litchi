@@ -291,7 +291,15 @@ impl Reader<'_> {
             };
             let background = self.background(&master.root, &master.name);
             let mut converted = Master {
-                header_footer: None,
+                header_footer: master
+                    .root
+                    .child("hf")
+                    .map(|hf| super::model::HeaderFooter {
+                        date: hf.attr_bool("dt").unwrap_or(true),
+                        header: hf.attr_bool("hdr").unwrap_or(true),
+                        footer: hf.attr_bool("ftr").unwrap_or(true),
+                        number: hf.attr_bool("sldNum").unwrap_or(true),
+                    }),
                 theme,
                 shapes,
                 background,
@@ -1077,6 +1085,10 @@ impl Reader<'_> {
                 payload,
             },
         );
+        if let Some(ole) = data.descendant("oleObj") {
+            shape.ole_program = ole.attr("progId").map(str::to_owned);
+            shape.ole_icon = ole.attr_bool("showAsIcon").unwrap_or(false);
+        }
         shape.xfrm = xfrm;
         shape.name = name;
         Ok(Some(shape))

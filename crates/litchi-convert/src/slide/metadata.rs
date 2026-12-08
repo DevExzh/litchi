@@ -25,7 +25,8 @@ pub(super) fn read(
     package: &litchi_ppt::Package,
     deck: &mut Deck,
     recorder: &mut Recorder<'_>,
-) -> Result<Option<Stream>> {
+) -> Result<(Option<Stream>, Option<Thumbnail>)> {
+    let expected = package.source_version().map_err(read_error)?;
     let source = package.shared_ole_file();
     let raw = source
         .readable_metadata()
@@ -37,21 +38,112 @@ pub(super) fn read(
     metadata.editing_time_minutes = minutes;
     deck.metadata = Some(metadata);
     recorder.converted(Category::Metadata, 1);
-    if package.unreadable_property_set() == Some("\u{5}DocumentSummaryInformation") {
-        return Ok(None);
+    let bad = package.unreadable_property_set();
+    let read = |binding: Binding, recorder: &mut Recorder<'_>| -> Result<Option<Stream>> {
+        if bad == Some(binding.name().as_str()) {
+            return Ok(None);
+        }
+        match source.property_set(binding) {
+            Ok(stream) => Ok(Some(stream)),
+            Err(litchi_ole_common::Error::Cfb(litchi_cfb::OleError::StreamNotFound)) => Ok(None),
+            Err(litchi_ole_common::Error::Cfb(litchi_cfb::OleError::InvalidFormat(_))) => {
+                recorder.degraded(
+                    Category::Metadata,
+                    Location::Document,
+                    Reason::UnreadableSource,
+                )?;
+                Ok(None)
+            },
+            Err(error) => Err(Error::read(FileFormat::Ppt, litchi_ppt::Error::from(error))),
+        }
+    };
+    let thumbnail = read(Binding::SummaryInformation, recorder)?
+        .and_then(|mut stream| stream.remove_section(ole::SUMMARY_INFORMATION_FMTID))
+        .and_then(|mut s| s.remove(ole::summary_information::THUMBNAIL))
+        .map(|v| Thumbnail::read(v, recorder))
+        .transpose()?
+        .flatten();
+    let document = read(Binding::DocumentSummaryInformation, recorder)?;
+    let observed = package.source_version().map_err(read_error)?;
+    if expected != observed {
+        return Err(read_error(litchi_ppt::Error::Ole(
+            litchi_cfb::OleError::SourceChanged { expected, observed },
+        )));
     }
-    match source.property_set(Binding::DocumentSummaryInformation) {
-        Ok(stream) => Ok(Some(stream)),
-        Err(litchi_ole_common::Error::Cfb(litchi_cfb::OleError::StreamNotFound)) => Ok(None),
-        Err(litchi_ole_common::Error::Cfb(litchi_cfb::OleError::InvalidFormat(_))) => {
-            recorder.degraded(
-                Category::Metadata,
-                Location::Document,
-                Reason::UnreadableSource,
-            )?;
-            Ok(None)
-        },
-        Err(error) => Err(Error::read(FileFormat::Ppt, litchi_ppt::Error::from(error))),
+    Ok((document, thumbnail))
+}
+
+fn read_error(e: litchi_ppt::Error) -> Error {
+    Error::read(FileFormat::Ppt, e)
+}
+
+/// Package thumbnail from the SummaryInformation clipboard property.
+pub(super) struct Thumbnail {
+    name: &'static str,
+    mime: &'static str,
+    bytes: Vec<u8>,
+}
+
+impl Thumbnail {
+    fn read(value: Value, recorder: &mut Recorder<'_>) -> Result<Option<Self>> {
+        let Value::Clipboard { format, mut data } = value else {
+            loss(recorder)?;
+            return Ok(None);
+        };
+        if format == 0 && data.is_empty() {
+            return Ok(None);
+        }
+        let id = data
+            .get(..4)
+            .and_then(|b| b.try_into().ok())
+            .map(u32::from_le_bytes);
+        let (name, mime, start) = match (format, id) {
+            // A serialized Win16 METAFILEPICT precedes the metafile header.
+            (-1, Some(3)) if matches!(data.get(12..16), Some([1 | 2, 0, 9, 0])) => {
+                ("thumbnail.wmf", "image/x-wmf", 12)
+            },
+            (-1, Some(14)) if data.get(44..48) == Some(b" EMF") => {
+                ("thumbnail.emf", "image/x-emf", 4)
+            },
+            (-1, Some(0x333)) if data.get(4..7) == Some(&[255, 216, 255]) => {
+                ("thumbnail.jpeg", "image/jpeg", 4)
+            },
+            (-2, Some(0x5443_4950)) => {
+                // A Macintosh clipboard PICT is a picture resource. A standalone
+                // PICT file prefixes that resource with a 512-byte file header.
+                let mut bytes = vec![0; 512];
+                bytes.extend_from_slice(&data[4..]);
+                return Ok(Some(Self {
+                    name: "thumbnail.pict",
+                    mime: "image/x-pict",
+                    bytes,
+                }));
+            },
+            _ => {
+                loss(recorder)?;
+                return Ok(None);
+            },
+        };
+        data.drain(..start);
+        Ok(Some(Self {
+            name,
+            mime,
+            bytes: data,
+        }))
+    }
+
+    pub(super) fn add_to(self, opc: &mut OpcPackage) -> Result<()> {
+        let target = format!("docProps/{}", self.name);
+        let name = PackURI::new(format!("/{target}")).map_err(write_error)?;
+        opc.try_add_part(Box::new(litchi_opc::BlobPart::new(
+            name,
+            self.mime.to_owned(),
+            self.bytes,
+        )))
+        .map_err(write_error)?;
+        opc.rels_mut()
+            .get_or_add(litchi_opc::constants::relationship_type::THUMBNAIL, &target);
+        Ok(())
     }
 }
 
@@ -105,8 +197,50 @@ pub(super) fn write(
     let Some(mut metadata) = metadata else {
         return Ok(opc);
     };
-    let mut custom = custom::Props::new();
     let mut vectors = String::new();
+    let mut custom = user_properties(&mut metadata, stream, &mut vectors, recorder)?;
+    let summary = stream.and_then(|s| s.section(ole::DOCUMENT_SUMMARY_INFORMATION_FMTID));
+    let app = extended(&mut metadata, summary, &mut custom, &mut vectors, recorder)?;
+    let mut edit = properties::Edit::new(&opc, custom::Host::PowerPoint).map_err(write_error)?;
+    edit.set_metadata(metadata.clone())
+        .set_app_props(Some(app.clone()))
+        .set_custom_props(custom.clone());
+    let mut published = match edit.commit() {
+        Ok(commit) => commit.into_package(),
+        Err(
+            properties::Error::Refused(_)
+            | properties::Error::Invalid(_)
+            | properties::Error::Limit { .. },
+        ) => salvage(&opc, metadata, app, &custom, recorder)?,
+        Err(e) => return Err(write_error(e)),
+    };
+    if !vectors.is_empty() {
+        // The extended-properties scalar codec leaves these two native
+        // vectors to the presentation producer.
+        let name = PackURI::new("/docProps/app.xml").map_err(write_error)?;
+        let part = published.get_part_mut(&name).map_err(write_error)?;
+        let xml = std::str::from_utf8(part.blob()).map_err(write_error)?;
+        if let Some(prefix) = xml.strip_suffix("</Properties>") {
+            let mut xml = if prefix.contains("xmlns:vt=") {
+                prefix.to_owned()
+            } else {
+                prefix.replacen("<Properties ", "<Properties xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\" ", 1)
+            };
+            xml.push_str(&vectors);
+            xml.push_str("</Properties>");
+            part.set_blob(xml.into_bytes());
+        }
+    }
+    Ok(published)
+}
+
+fn user_properties(
+    metadata: &mut Metadata,
+    stream: Option<&Stream>,
+    vectors: &mut String,
+    recorder: &mut Recorder<'_>,
+) -> Result<custom::Props> {
+    let mut custom = custom::Props::new();
     if let Some(section) = stream.and_then(|s| s.section(ole::USER_DEFINED_PROPERTIES_FMTID)) {
         let reserved = ole::user_defined::Properties::new(section, Default::default());
         for (name, value) in section.named_properties() {
@@ -175,7 +309,10 @@ pub(super) fn write(
         source_property(
             &mut custom,
             "OLE Code Page",
-            i64::from(codepage).into(),
+            i32::try_from(codepage).map_or_else(
+                |_| custom::Value::I64(i64::from(codepage)),
+                custom::Value::I32,
+            ),
             recorder,
         )?;
     }
@@ -187,11 +324,20 @@ pub(super) fn write(
         source_property(&mut custom, "OLE Application", source.into(), recorder)?;
     }
 
+    Ok(custom)
+}
+
+fn extended(
+    metadata: &mut Metadata,
+    summary: Option<&ole::Section>,
+    custom: &mut custom::Props,
+    vectors: &mut String,
+    recorder: &mut Recorder<'_>,
+) -> Result<properties::app::Props> {
     let mut app = properties::app::Props {
         application: metadata.application.clone(),
         ..Default::default()
     };
-    let summary = stream.and_then(|s| s.section(ole::DOCUMENT_SUMMARY_INFORMATION_FMTID));
     if let Some(section) = summary {
         let int = |id| match section.property(id) {
             Some(Value::I4(n)) => Some(*n),
@@ -209,6 +355,11 @@ pub(super) fn write(
         app.notes = int(ds::NOTE_COUNT);
         app.hidden_slides = int(ds::HIDDEN_COUNT);
         app.multimedia_clips = int(ds::MULTIMEDIA_CLIP_COUNT);
+        if let Some(raw) = int(ds::VERSION)
+            && let Ok(v) = ds::Version::from_raw(raw)
+        {
+            app.app_version = Some(format!("{}.{:04}", v.major(), v.minor()));
+        }
         app.presentation_format = string(ds::PRESENTATION_FORMAT);
         app.paragraphs = int(ds::PARAGRAPH_COUNT);
         app.lines = int(ds::LINE_COUNT);
@@ -222,10 +373,10 @@ pub(super) fn write(
         metadata.language = string(ds::LANGUAGE);
         metadata.version = string(ds::DOCUMENT_VERSION);
         if let Some(n) = int(ds::BYTE_COUNT) {
-            source_property(&mut custom, "OLE Byte Count", n.into(), recorder)?;
+            source_property(custom, "OLE Byte Count", n.into(), recorder)?;
         }
         if let Some(s) = string(ds::CONTENT_TYPE) {
-            source_property(&mut custom, "OLE Content Type", s.into(), recorder)?;
+            source_property(custom, "OLE Content Type", s.into(), recorder)?;
         }
         if let Some(Value::HeadingPairs(pairs)) = section.property(ds::HEADING_PAIRS) {
             let _ = write!(
@@ -255,47 +406,86 @@ pub(super) fn write(
             vectors.push_str("</vt:vector></TitlesOfParts>");
         }
     }
-    let make_edit = || properties::Edit::new(&opc, custom::Host::PowerPoint);
-    let mut edit = make_edit().map_err(write_error)?;
-    edit.set_metadata(metadata.clone())
-        .set_app_props(Some(app))
-        .set_custom_props(custom.clone());
-    let mut published = match edit.commit() {
-        Ok(commit) => commit.into_package(),
-        Err(_) => {
-            // Isolate an invalid family. A malformed author string, for
-            // example, must not also discard the custom properties.
-            loss(recorder)?;
-            let mut edit = make_edit().map_err(write_error)?;
-            edit.set_metadata(metadata);
-            let mut result = edit.commit().map_or(opc, properties::Commit::into_package);
-            let mut edit =
-                properties::Edit::new(&result, custom::Host::PowerPoint).map_err(write_error)?;
-            edit.set_custom_props(custom);
-            if let Ok(commit) = edit.commit() {
-                result = commit.into_package();
+    Ok(app)
+}
+
+/// A property can exceed the target's numeric or XML limits. Isolate such
+/// values without sacrificing other properties in the same family.
+fn salvage(
+    opc: &OpcPackage,
+    metadata: Metadata,
+    app: properties::app::Props,
+    custom: &custom::Props,
+    recorder: &mut Recorder<'_>,
+) -> Result<OpcPackage> {
+    let mut edit = properties::Edit::new(opc, custom::Host::PowerPoint).map_err(write_error)?;
+    let mut accepted = Metadata::default();
+    macro_rules! admit {
+        ($($field:ident),+ $(,)?) => { $(
+            if metadata.$field != accepted.$field {
+                let mut plan = edit.base().plan();
+                plan.set_metadata(Metadata { $field: metadata.$field.clone(), ..Default::default() });
+                if plan.finish().is_ok() { accepted.$field = metadata.$field; } else { loss(recorder)?; }
             }
-            result
-        },
-    };
-    if !vectors.is_empty() {
-        // The extended-properties scalar codec leaves these two native
-        // vectors to the presentation producer.
-        let name = PackURI::new("/docProps/app.xml").map_err(write_error)?;
-        let part = published.get_part_mut(&name).map_err(write_error)?;
-        let xml = std::str::from_utf8(part.blob()).map_err(write_error)?;
-        if let Some(prefix) = xml.strip_suffix("</Properties>") {
-            let mut xml = if prefix.contains("xmlns:vt=") {
-                prefix.to_owned()
-            } else {
-                prefix.replacen("<Properties ", "<Properties xmlns:vt=\"http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes\" ", 1)
-            };
-            xml.push_str(&vectors);
-            xml.push_str("</Properties>");
-            part.set_blob(xml.into_bytes());
+        )+ };
+    }
+    admit!(
+        title,
+        subject,
+        author,
+        keywords,
+        description,
+        identifier,
+        language,
+        template,
+        last_modified_by,
+        revision,
+        created,
+        modified,
+        page_count,
+        word_count,
+        character_count,
+        character_count_with_spaces,
+        editing_time_minutes,
+        application,
+        category,
+        company,
+        manager,
+        content_status,
+        version,
+        last_printed,
+        hyperlink_base,
+        security
+    );
+    let mut app = app;
+    for field in [&mut app.presentation_format, &mut app.hyperlink_base] {
+        if field
+            .as_ref()
+            .is_some_and(|s| properties::app::Props::new().template(s).xml().is_err())
+        {
+            *field = None;
+            loss(recorder)?;
         }
     }
-    Ok(published)
+    let mut valid_custom = custom::Props::new();
+    for (name, value) in custom.iter() {
+        let mut single = custom::Props::new();
+        if single.insert(name, value.clone()).is_ok()
+            && single.validate_for(custom::Host::PowerPoint).is_ok()
+        {
+            if valid_custom.insert(name, value.clone()).is_err() {
+                loss(recorder)?;
+            }
+        } else {
+            loss(recorder)?;
+        }
+    }
+    edit.set_metadata(accepted)
+        .set_app_props(Some(app))
+        .set_custom_props(valid_custom);
+    edit.commit()
+        .map(properties::Commit::into_package)
+        .map_err(write_error)
 }
 
 fn write_error(error: impl std::fmt::Display) -> Error {
