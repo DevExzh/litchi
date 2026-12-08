@@ -4151,11 +4151,17 @@ fn check_replacement(
         &body::TextChange::units(after_kind, encoded),
     );
     let mut report = crate::leniency::ToleranceReport::default();
+    let mut moved_field = false;
     for pin in pins {
         // A same-length replacement moves no range; only fields are checked.
         if (resized || matches!(pin, body::PositionedRange::Field { .. }))
             && let Some((defect, record)) = pin.check(&change)?
         {
+            if matches!(pin, body::PositionedRange::Field { .. })
+                && std::mem::replace(&mut moved_field, true)
+            {
+                return Err(Error::Refused(Refusal::DependencyClosure));
+            }
             report.record(defect, u32::from(record));
         }
     }
@@ -4801,7 +4807,10 @@ fn rewrite_text_records<'a>(
                 body::text_atom_record(after_kind, after)?
             };
             data.extend_from_slice(&rewritten);
-        } else if count > 0 && old_text_units != new_text_units {
+        } else if count > 0
+            && (old_text_units != new_text_units
+                || (change.moves_marker() && body::field_record_name(record_type).is_some()))
+        {
             if record_type == RecordType::InteractiveInfo as u16
                 && let Some(Ok(anchor)) = records.peek()
                 && change.deletes_interaction(child, anchor)?
@@ -7400,6 +7409,36 @@ mod tests {
     }
 
     #[test]
+    fn a_unique_surviving_field_marker_can_move_within_replaced_text() {
+        use super::{TextKind, body::text_atom_record};
+        let field = crate::RecordType::SlideNumberMCAtom;
+        let text = b"a*bc";
+        let records = [
+            text_header(),
+            text_atom_record(TextKind::Bytes, text).unwrap(),
+            field_record(field, 1),
+        ];
+        for (value, offset) in [(b"xy*z".as_slice(), 2), (b"long*label".as_slice(), 4)] {
+            let output = super::rewrite_text_records(
+                records.iter().map(|r| Ok(r.as_slice())),
+                TextKind::Bytes,
+                text,
+                TextKind::Bytes,
+                value,
+            )
+            .unwrap();
+            assert!(output.ends_with(&field_record(field, offset)));
+        }
+        for value in ["no marker", "two*markers*"] {
+            assert!(
+                super::body::Annotations::default()
+                    .resize(&records[2], &change("a*bc", value))
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn replacement_check_records_clipped_ranges_and_keeps_field_positions() {
         use super::body::PositionedRange;
         let link = PositionedRange::Span {
@@ -7409,6 +7448,7 @@ mod tests {
             record: "TextInteractiveInfoAtom",
         };
         let field = PositionedRange::Field {
+            kind: crate::RecordType::DateTimeMCAtom as u16,
             position: 1,
             record: "DateTimeMCAtom",
         };

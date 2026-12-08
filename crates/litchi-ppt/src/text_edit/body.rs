@@ -34,6 +34,9 @@ pub(super) struct TextChange {
     new_end: usize,
     /// Length of the old text.
     old_len: usize,
+    /// A single metacharacter marker in each replaced span, when the two
+    /// can be paired without choosing between candidates.
+    marker: Option<(usize, usize)>,
     /// The new text.
     new_units: Vec<u16>,
 }
@@ -54,7 +57,16 @@ impl TextChange {
             .take(limit)
             .take_while(|(left, right)| left == right)
             .count();
+        let marker = |units: &[u16]| {
+            let mut positions = units[prefix..units.len() - suffix]
+                .iter()
+                .enumerate()
+                .filter(|(_, unit)| **unit == u16::from(b'*'));
+            let (position, _) = positions.next()?;
+            positions.next().is_none().then_some(prefix + position)
+        };
         Self {
+            marker: marker(old).zip(marker(new)),
             start: prefix,
             old_end: old.len() - suffix,
             new_end: new.len() - suffix,
@@ -161,15 +173,20 @@ impl TextChange {
         Ok(true)
     }
 
-    /// The new position of the one-character field at old `position`, or
-    /// `None` when the replaced span holds it.
+    /// Whether the one surviving metacharacter changes position within the edit.
+    pub(super) fn moves_marker(&self) -> bool {
+        self.marker.is_some_and(|(old, new)| old != new)
+    }
+
+    /// The moved position of a field with an identifiable surviving character.
     fn field(&self, position: usize) -> Option<usize> {
         if position < self.start {
             Some(position)
         } else if position >= self.old_end {
             (position - self.old_end).checked_add(self.new_end)
         } else {
-            None
+            self.marker
+                .and_then(|(old, new)| (old == position).then_some(new))
         }
     }
 
@@ -597,7 +614,11 @@ pub(super) fn positioned_ranges<'a>(
         if let Some(record) = field_record_name(kind) {
             let position = read(0)
                 .ok_or_else(|| PackageError::Corrupted("metacharacter atom is truncated".into()))?;
-            ranges.push(PositionedRange::Field { position, record });
+            ranges.push(PositionedRange::Field {
+                position,
+                record,
+                kind,
+            });
         } else if kind == RecordType::MasterTextPropAtom as u16
             || kind == RecordType::TextSpecInfoAtom as u16
         {
@@ -648,6 +669,7 @@ pub(super) enum PositionedRange {
     CoverageRepair { kind: u16 },
     /// A metacharacter field at one position.
     Field {
+        kind: u16,
         position: usize,
         record: &'static str,
     },
@@ -667,7 +689,19 @@ impl PositionedRange {
         change: &TextChange,
     ) -> Result<Option<(crate::leniency::Defect, u16)>> {
         let (kept, record) = match self {
-            Self::Field { position, record } => (change.field(position).is_some(), record),
+            Self::Field {
+                position,
+                record,
+                kind,
+            } => {
+                if change
+                    .marker
+                    .is_some_and(|(old, new)| old == position && old != new)
+                {
+                    return Ok(Some((crate::Defect::EditedTextRange, kind)));
+                }
+                (change.field(position).is_some(), record)
+            },
             Self::Span {
                 begin,
                 end,
