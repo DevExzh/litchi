@@ -580,7 +580,7 @@ fn pre_epoch_date_cells_retain_the_exact_serial_and_report_the_format_loss() {
 }
 
 #[test]
-fn inherited_cell_styles_reduce_attribute_usage_and_report_the_caller_limit() {
+fn column_defaults_reduce_attribute_usage_and_report_the_caller_limit() {
     let mut sheet = Sheet::new("Grid");
     sheet.columns.push(ColumnInfo {
         first: 2,
@@ -591,13 +591,6 @@ fn inherited_cell_styles_reduce_attribute_usage_and_report_the_caller_limit() {
         collapsed: false,
         xf: Some(1),
     });
-    sheet.rows.insert(
-        1,
-        RowInfo {
-            xf: Some(1),
-            ..Default::default()
-        },
-    );
     for (row, styles) in [(0, [0, 1, 1, 0]), (1, [1, 0, 1, 1])] {
         for (col, xf) in styles.into_iter().enumerate() {
             sheet
@@ -627,8 +620,8 @@ fn inherited_cell_styles_reduce_attribute_usage_and_report_the_caller_limit() {
         (0, 1, true),
         (0, 2, false),
         (0, 3, true),
-        (1, 0, false),
-        (1, 1, true),
+        (1, 0, true),
+        (1, 1, false),
         (1, 2, false),
     ] {
         assert_eq!(
@@ -645,4 +638,67 @@ fn inherited_cell_styles_reduce_attribute_usage_and_report_the_caller_limit() {
         matches!(err,Error::LimitExceeded{limit:crate::LimitKind::XmlAttributes,observed,maximum} if maximum==budget as u64 && observed>maximum),
         "{err:?}"
     );
+}
+
+#[test]
+fn mixed_row_and_column_defaults_keep_explicit_styles_on_stored_cells() {
+    let mut sheet = Sheet::new("Formats");
+    sheet.columns.push(ColumnInfo {
+        first: 2,
+        last: 2,
+        width: None,
+        hidden: false,
+        outline: 0,
+        collapsed: false,
+        xf: Some(2),
+    });
+    sheet.rows.insert(
+        37,
+        RowInfo {
+            xf: Some(1),
+            ..Default::default()
+        },
+    );
+    sheet.cells.extend([
+        cell(36, 0, 0, Value::Number(0.5)),
+        cell(36, 2, 2, Value::Number(2.)),
+        cell(37, 0, 1, Value::Number(0.25)),
+        cell(37, 1, 1, Value::Number(0.5)),
+        cell(37, 2, 2, Value::Number(2.)),
+        cell(37, 3, 0, Value::Blank),
+        cell(38, 0, 0, Value::Number(0.5)),
+    ]);
+    let mut book = Workbook {
+        sheets: vec![sheet],
+        ..Default::default()
+    };
+    book.styles.number_formats.push((164, "0.0%".into()));
+    book.styles
+        .cell_xfs
+        .extend([164, 2].map(|number_format| Xf {
+            number_format,
+            ..Default::default()
+        }));
+    let options = Options::new();
+    let styles = styles::Styles::new(&book, &mut Recorder::new(&options)).unwrap();
+    let bytes = write(&book, &Default::default(), &mut Recorder::new(&options)).unwrap();
+    let ods = litchi_ods::Package::from_bytes(&bytes)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    let sheet = &ods.sheets()[0];
+    assert_eq!(
+        sheet.row(37).unwrap().default_cell_style_name.as_deref(),
+        Some(styles.cell(1).0)
+    );
+    for cell in &book.sheets[0].cells {
+        let actual = sheet.cell(cell.row as usize, cell.column as usize).unwrap();
+        assert_eq!(
+            actual.style_name.as_deref(),
+            Some(styles.cell(cell.xf).0),
+            "row {}, column {}",
+            cell.row,
+            cell.column
+        );
+    }
 }

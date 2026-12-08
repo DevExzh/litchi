@@ -25,7 +25,7 @@ pub(super) struct CellRun {
     pub covered: bool,
     pub span: Option<Range>,
     pub repeat: u32,
-    pub inherited: Option<u32>,
+    pub column_default: Option<u32>,
 }
 
 impl Cells<'_> {
@@ -51,7 +51,7 @@ impl Cells<'_> {
             covered,
             span,
             repeat,
-            inherited,
+            column_default,
         } = layout;
         let loc = Location::Cell {
             sheet: self.sheet,
@@ -65,7 +65,7 @@ impl Cells<'_> {
         };
         let _ = write!(out, "<{tag}");
         let (style, kind) = self.styles.cell(cell.xf);
-        if !style.is_empty() && inherited.is_none_or(|xf| self.styles.cell(xf).0 != style) {
+        if !style.is_empty() && column_default.is_none_or(|xf| self.styles.cell(xf).0 != style) {
             let _ = write!(out, r#" t:style-name="{style}""#);
         }
         if repeat > 1 {

@@ -69,6 +69,13 @@ pub(super) fn rows<'a>(
     sheet: &'a Sheet,
     columns: &'a [ColumnSpan],
 ) -> impl FnMut(&mut String, &mut Recorder<'_>) -> Result<bool> + 'a {
+    // Calc can apply a row's default cell style to unstyled cells in the
+    // preceding row. Use column inheritance only on sheets without row defaults.
+    let column_defaults = if sheet.rows.values().any(|info| info.xf.is_some()) {
+        &[]
+    } else {
+        columns
+    };
     let mut starts = sheet.merges.clone();
     starts.sort_unstable();
     let mut bounds = BTreeSet::from([0, 1]);
@@ -186,7 +193,7 @@ pub(super) fn rows<'a>(
             default_style(out, model.styles, xf);
         }
         out.push('>');
-        row_cells(out, model, row, this_row, &active, columns, rec)?;
+        row_cells(out, model, row, this_row, &active, column_defaults, rec)?;
         out.push_str("</table:table-row>");
         row = next;
         Ok(true)
@@ -278,14 +285,10 @@ fn row_cells(
     row: u32,
     mut cells: &[Cell],
     active: &BTreeMap<u32, Range>,
-    columns: &[ColumnSpan],
+    column_defaults: &[ColumnSpan],
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
-    let row_xf = model.book.sheets[model.sheet]
-        .rows
-        .get(&row)
-        .and_then(|info| info.xf);
-    let mut columns = columns.iter().peekable();
+    let mut columns = column_defaults.iter().peekable();
     let mut merges = active.values().peekable();
     let mut col = 0;
     loop {
@@ -326,15 +329,13 @@ fn row_cells(
                 }
             }
             while columns.next_if(|c| c.end <= col).is_some() {}
-            // A direct style is needed for a repeated cell crossing two
-            // column defaults, unless the row itself supplies the default.
-            let inherited =
-                row_xf.or_else(|| columns.peek().filter(|c| col + run <= c.end).map(|c| c.xf));
+            // The same column default must cover the entire repeated cell.
+            let column_default = columns.peek().filter(|c| col + run <= c.end).map(|c| c.xf);
             let layout = CellRun {
                 covered,
                 span: anchor.copied(),
                 repeat: run,
-                inherited,
+                column_default,
             };
             model.write(out, cell, layout, rec)?;
             cells = &cells[run as usize..];
