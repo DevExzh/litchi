@@ -13,8 +13,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Conversion output fidelity checks are enabled by default. Use Rust's `ConversionOptions::new().verify_output(false)`, CLI `--no-verify-output` or Python `verify_output=False` to skip them.
   For DOC to DOCX, disabling verification also skips the read-back that can reject unreadable output. PPT shapes are checked before equation edits in both modes.
 - `litchi-convert` features `odt`, `rtf`, `ods` and `odp` recognize OpenDocument and RTF
-  sources and targets within their family (their converters are not implemented yet, so such
-  pairs fail with `Unsupported::NotImplemented`); `Unsupported::TargetVariant` refuses flat
+  sources and targets within their family. With `odt`, DOC and DOCX files convert to OpenDocument Text.
+  Pairs awaiting an adapter return `Unsupported::NotImplemented`. `Unsupported::TargetVariant` refuses flat
   and template OpenDocument targets, and `LeafError::{Odf, Rtf}` carry those crates' errors.
 - `litchi_odraw` `Meta::file_data`, `File::file_data` and
   `File::file_data_within` restore a metafile BLIP as a standalone file:
