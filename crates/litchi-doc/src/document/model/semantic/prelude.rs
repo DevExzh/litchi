@@ -40,7 +40,7 @@ pub(super) use crate::parts::numbering::{
 };
 pub(super) use crate::parts::ole_controls::RgxOcxInfo;
 pub(super) use crate::parts::paragraph_extractor::{
-    ExtractedParagraph, ParagraphCursor, ParagraphExtractor,
+    ParagraphCursor, ParagraphExtractor, SharedParagraph,
 };
 pub(super) use crate::parts::paragraph_groups::PgpArray;
 pub(super) use crate::parts::print_environment::{

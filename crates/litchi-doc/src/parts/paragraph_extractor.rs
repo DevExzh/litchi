@@ -14,7 +14,7 @@
 
 use super::super::package::Result;
 use super::chp::CharacterProperties;
-use super::chp_bin_table::ChpBinTable;
+use super::chp_bin_table::{CharacterFormat, ChpBinTable};
 use super::pap::ParagraphProperties;
 #[cfg(test)]
 use super::pap_bin_table::ParagraphRun;
@@ -61,6 +61,22 @@ pub struct ExtractedRun {
     pub range: CpRange,
 }
 
+/// Paragraph projection used inside a document. Formatting remains shared
+/// until a caller explicitly requests the owned extraction records.
+pub(crate) struct SharedParagraph {
+    pub(crate) properties: Arc<ParagraphProperties>,
+    pub(crate) runs: Vec<SharedRun>,
+    pub(crate) range: Option<CpRange>,
+    pub(crate) marked: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct SharedRun {
+    pub(crate) text: String,
+    pub(crate) properties: Arc<CharacterProperties>,
+    pub(crate) range: CpRange,
+}
+
 #[derive(Debug)]
 struct TableTextContext {
     style_index: u16,
@@ -79,7 +95,7 @@ pub struct ParagraphExtractor<'a> {
     /// The extracted text (shared via Arc to avoid cloning, thread-safe)
     text: Arc<String>,
     /// Text piece character positions
-    text_ranges: Arc<[usize]>, // UTF-16 CP boundary -> UTF-8 byte offset
+    text_ranges: Arc<Vec<usize>>, // UTF-16 CP boundary -> UTF-8 byte offset
     /// Character position range to extract (for subdocuments)
     cp_range: Option<(u32, u32)>,
     /// Stylesheet used to apply paragraph-style character properties.
@@ -89,6 +105,7 @@ pub struct ParagraphExtractor<'a> {
     cell_marks: OnceLock<Vec<u32>>,
     /// The table block resolved for the previous table paragraph.
     table_span: Mutex<Option<Arc<TableSpan<'a>>>>,
+    paragraph_style: Mutex<Option<(u16, Arc<[u8]>)>>,
 }
 
 /// Forward paragraph decoder over one Word story range.
@@ -135,7 +152,7 @@ impl<'a> ParagraphExtractor<'a> {
         chp_bin_table: Option<&'a ChpBinTable>,
     ) -> Result<Self> {
         // Build text ranges for mapping CPs to text offsets
-        let text_ranges = Arc::from(Self::build_text_ranges(&text).into_boxed_slice());
+        let text_ranges = Arc::new(Self::build_text_ranges(&text));
 
         Ok(Self {
             pap_bin_table,
@@ -146,6 +163,7 @@ impl<'a> ParagraphExtractor<'a> {
             stylesheet: None,
             cell_marks: OnceLock::new(),
             table_span: Mutex::new(None),
+            paragraph_style: Mutex::new(None),
         })
     }
 
@@ -173,7 +191,7 @@ impl<'a> ParagraphExtractor<'a> {
     /// Create a range extractor while reusing the decoded text's CP boundary map.
     pub(crate) fn new_with_range_and_stylesheet_and_shared_ranges(
         text: Arc<String>,
-        text_ranges: Arc<[usize]>,
+        text_ranges: Arc<Vec<usize>>,
         pap_bin_table: Option<&'a PapBinTable>,
         chp_bin_table: Option<&'a ChpBinTable>,
         cp_range: (u32, u32),
@@ -193,7 +211,7 @@ impl<'a> ParagraphExtractor<'a> {
     /// cannot fail.
     pub(crate) fn new_with_story_range(
         text: Arc<String>,
-        text_ranges: Arc<[usize]>,
+        text_ranges: Arc<Vec<usize>>,
         pap_bin_table: Option<&'a PapBinTable>,
         chp_bin_table: Option<&'a ChpBinTable>,
         cp_range: (u32, u32),
@@ -208,6 +226,7 @@ impl<'a> ParagraphExtractor<'a> {
             stylesheet,
             cell_marks: OnceLock::new(),
             table_span: Mutex::new(None),
+            paragraph_style: Mutex::new(None),
         }
     }
 
@@ -351,6 +370,39 @@ impl<'a> ParagraphExtractor<'a> {
     /// Paragraphs in Word documents are delimited by CR (\r = 0x000D) characters.
     /// The PAP PLCF stores formatting properties, but doesn't define paragraph boundaries.
     pub fn extract_paragraphs(&self) -> Result<Vec<ExtractedParagraph>> {
+        self.shared_paragraphs().map(|paragraphs| {
+            paragraphs
+                .into_iter()
+                .map(|p| self.owned_paragraph(p))
+                .collect()
+        })
+    }
+
+    fn owned_paragraph(&self, paragraph: SharedParagraph) -> ExtractedParagraph {
+        let text = match paragraph.range {
+            Some(range) => {
+                self.extract_text_range(range.start(), range.end() - u32::from(paragraph.marked))
+            },
+            None => self.text.as_ref().clone(),
+        };
+        ExtractedParagraph {
+            text,
+            properties: Arc::unwrap_or_clone(paragraph.properties),
+            runs: paragraph
+                .runs
+                .into_iter()
+                .map(|r| ExtractedRun {
+                    text: r.text,
+                    properties: Arc::unwrap_or_clone(r.properties),
+                    range: r.range,
+                })
+                .collect(),
+            range: paragraph.range,
+            marked: paragraph.marked,
+        }
+    }
+
+    pub(crate) fn shared_paragraphs(&self) -> Result<Vec<SharedParagraph>> {
         let spans = self.paragraph_spans();
         let mut paragraphs = Vec::with_capacity(spans.len());
         for (start, end) in spans {
@@ -366,12 +418,11 @@ impl<'a> ParagraphExtractor<'a> {
 
     /// The fallback paragraph of a range that holds no paragraph span; see
     /// [`Self::has_fallback_paragraph`].
-    pub(crate) fn extract_fallback(&self) -> Result<ExtractedParagraph> {
+    pub(crate) fn extract_fallback(&self) -> Result<SharedParagraph> {
         let (doc_start_cp, doc_end_cp) = self.bounds();
         let runs = self.extract_runs(doc_start_cp, doc_end_cp, None, &[])?;
-        Ok(ExtractedParagraph {
-            text: self.text.as_ref().clone(),
-            properties: ParagraphProperties::default(),
+        Ok(SharedParagraph {
+            properties: Arc::default(),
             runs,
             range: None,
             marked: false,
@@ -386,7 +437,7 @@ impl<'a> ParagraphExtractor<'a> {
     pub(crate) fn extract_paragraph_at(
         &self,
         position: usize,
-    ) -> Result<(Option<ExtractedParagraph>, usize)> {
+    ) -> Result<(Option<SharedParagraph>, usize)> {
         let (range, paragraph_count) = self.find_paragraph_range(position);
         if let Some((start, end)) = range {
             return Ok((Some(self.extract_span(start, end)?), 0));
@@ -468,20 +519,10 @@ impl<'a> ParagraphExtractor<'a> {
 
     /// Extract the paragraph spanning `para_start..para_end`, preserving the
     /// same PAP/CHP/style cascade as enumeration.
-    pub(crate) fn extract_span(
-        &self,
-        para_start: u32,
-        para_end: u32,
-    ) -> Result<ExtractedParagraph> {
+    pub(crate) fn extract_span(&self, para_start: u32, para_end: u32) -> Result<SharedParagraph> {
         // Extract paragraph text (excluding the CR marker itself)
         let terminator = self.text_slice(para_end - 1, para_end);
         let marked = matches!(terminator, "\r" | "\u{7}");
-        let mut para_text = self.extract_text_range(para_start, para_end);
-        // Structural terminators are not paragraph content.
-        if marked {
-            para_text.pop();
-        }
-
         let paragraph_run = self.paragraph_run(para_start, para_end);
         let mut para_props = paragraph_run
             .map(|run| run.properties.clone())
@@ -513,9 +554,11 @@ impl<'a> ParagraphExtractor<'a> {
             // paragraph into, out of or across tables, so the structure stays
             // the one every structural reader groups by.
             keep_table_structure(&para_props, &mut styled);
-            para_props = styled;
+            para_props = Arc::new(styled);
         }
-        para_props.is_table_cell_end = terminator == "\u{7}";
+        if para_props.is_table_cell_end != (terminator == "\u{7}") {
+            Arc::make_mut(&mut para_props).is_table_cell_end = terminator == "\u{7}";
+        }
 
         // Extract character runs within this paragraph (excluding the CR)
         let para_text_end = if marked { para_end - 1 } else { para_end };
@@ -526,8 +569,7 @@ impl<'a> ParagraphExtractor<'a> {
             &table_chpx,
         )?;
 
-        Ok(ExtractedParagraph {
-            text: para_text,
+        Ok(SharedParagraph {
             properties: para_props,
             runs,
             range: CpRange::new(para_start, para_end),
@@ -713,6 +755,24 @@ impl<'a> ParagraphExtractor<'a> {
         })
     }
 
+    fn style_chpx(&self, index: Option<u16>) -> Result<Arc<[u8]>> {
+        let Some((sheet, index)) = self.stylesheet.zip(index) else {
+            return Ok(Arc::default());
+        };
+        let mut last = self
+            .paragraph_style
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((cached, bytes)) = &*last
+            && *cached == index
+        {
+            return Ok(Arc::clone(bytes));
+        }
+        let bytes: Arc<[u8]> = sheet.resolve_paragraph_style_sprms(index)?.2.into();
+        *last = Some((index, Arc::clone(&bytes)));
+        Ok(bytes)
+    }
+
     /// Extract character runs (formatted text segments) within a paragraph.
     fn extract_runs(
         &self,
@@ -720,15 +780,9 @@ impl<'a> ParagraphExtractor<'a> {
         para_end: u32,
         paragraph_style_index: Option<u16>,
         table_style_chpx: &[u8],
-    ) -> Result<Vec<ExtractedRun>> {
+    ) -> Result<Vec<SharedRun>> {
         let mut runs = Vec::new();
-        let paragraph_style_chpx = self
-            .stylesheet
-            .zip(paragraph_style_index)
-            .map(|(styles, index)| styles.resolve_paragraph_style_sprms(index))
-            .transpose()?
-            .map(|(_, _, character)| character)
-            .unwrap_or_default();
+        let paragraph_style_chpx = self.style_chpx(paragraph_style_index)?;
 
         if let Some(chp_bin_table) = self.chp_bin_table {
             // Get runs that overlap with this paragraph
@@ -751,16 +805,11 @@ impl<'a> ParagraphExtractor<'a> {
                     continue;
                 }
 
-                let properties = cascade_character_properties_with_table(
-                    self.stylesheet,
-                    table_style_chpx,
-                    &paragraph_style_chpx,
-                    &run.properties,
-                    &run.direct_grpprl,
-                )?;
+                let properties =
+                    run.cascaded(self.stylesheet, table_style_chpx, &paragraph_style_chpx)?;
                 Self::push_run(
                     &mut runs,
-                    ExtractedRun {
+                    SharedRun {
                         text: run_text,
                         properties,
                         range: CpRange {
@@ -785,9 +834,9 @@ impl<'a> ParagraphExtractor<'a> {
                     &CharacterProperties::default(),
                     &[],
                 )?;
-                runs.push(ExtractedRun {
+                runs.push(SharedRun {
                     text: para_text,
-                    properties,
+                    properties: Arc::new(properties),
                     range,
                 });
             }
@@ -798,7 +847,7 @@ impl<'a> ParagraphExtractor<'a> {
 
     /// Adjacent character runs share a Markdown span only when every property,
     /// including revision and object metadata, agrees.
-    fn push_run(runs: &mut Vec<ExtractedRun>, run: ExtractedRun) {
+    fn push_run(runs: &mut Vec<SharedRun>, run: SharedRun) {
         if let Some(previous) = runs.last_mut()
             && previous.properties == run.properties
         {
@@ -807,6 +856,43 @@ impl<'a> ParagraphExtractor<'a> {
         } else {
             runs.push(run);
         }
+    }
+}
+
+impl CharacterFormat {
+    fn cascaded(
+        &self,
+        stylesheet: Option<&StyleSheet>,
+        table: &[u8],
+        paragraph: &Arc<[u8]>,
+    ) -> Result<Arc<CharacterProperties>> {
+        // With no direct style switch the bytes of the two style layers
+        // completely determine the result. Cache one ordinary paragraph
+        // style per direct format. Table conditions use their own cascade.
+        let cacheable = table.is_empty() && self.direct_only;
+        if cacheable {
+            if paragraph.is_empty() {
+                return Ok(Arc::clone(&self.properties));
+            }
+            if let Some((bytes, resolved)) = self.styled.get()
+                && (Arc::ptr_eq(bytes, paragraph) || bytes.as_ref() == paragraph.as_ref())
+            {
+                return Ok(Arc::clone(resolved));
+            }
+        }
+        let resolved = Arc::new(cascade_character_properties_with_table(
+            stylesheet,
+            table,
+            paragraph,
+            &self.properties,
+            &self.direct_grpprl,
+        )?);
+        if cacheable && self.styled.get().is_none() {
+            let _ = self
+                .styled
+                .set((Arc::clone(paragraph), Arc::clone(&resolved)));
+        }
+        Ok(resolved)
     }
 }
 
@@ -847,7 +933,7 @@ impl<'a> ParagraphCursor<'a> {
     }
 
     /// Decode the next paragraph in this story range.
-    pub(crate) fn next(&mut self) -> Result<Option<ExtractedParagraph>> {
+    pub(crate) fn next(&mut self) -> Result<Option<SharedParagraph>> {
         if self.finished {
             return Ok(None);
         }
@@ -1005,6 +1091,25 @@ mod tests {
     use crate::sprm_operations::{SPRM_C_F_BOLD, SPRM_C_F_ITALIC};
 
     #[test]
+    fn repeated_direct_chpx_shares_only_matching_paragraph_style_results() {
+        let format = CharacterFormat {
+            direct_only: true,
+            ..Default::default()
+        };
+        let bold: Arc<[u8]> = [0x35, 0x08, 1].into();
+        let italic: Arc<[u8]> = [0x36, 0x08, 1].into();
+        let first = format.cascaded(None, &[], &bold).unwrap();
+        let again = format.cascaded(None, &[], &bold).unwrap();
+        assert!(Arc::ptr_eq(&first, &again));
+        assert_eq!(first.is_bold, Some(true));
+        let other = format.cascaded(None, &[], &italic).unwrap();
+        assert_eq!(other.is_italic, Some(true));
+        assert_eq!(other.is_bold, None);
+        let table = format.cascaded(None, &italic, &bold).unwrap();
+        assert_eq!((table.is_bold, table.is_italic), (Some(true), Some(true)));
+    }
+
+    #[test]
     fn consolidation_preserves_non_visual_character_metadata_boundaries() {
         let inserted = CharacterProperties {
             is_revision_inserted: Some(true),
@@ -1017,12 +1122,12 @@ mod tests {
             ..CharacterProperties::default()
         };
 
-        let run = |text: &str, properties: &CharacterProperties, start: u32| ExtractedRun {
+        let run = |text: &str, properties: &CharacterProperties, start: u32| SharedRun {
             text: text.to_string(),
-            properties: properties.clone(),
+            properties: Arc::new(properties.clone()),
             range: CpRange::new(start, start + text.len() as u32).unwrap(),
         };
-        let consolidate = |source: Vec<ExtractedRun>| {
+        let consolidate = |source: Vec<SharedRun>| {
             let mut runs = Vec::new();
             for run in source {
                 ParagraphExtractor::push_run(&mut runs, run);
@@ -1065,7 +1170,7 @@ mod tests {
     #[test]
     fn ordinal_extraction_matches_enumeration_without_materializing_neighbors() {
         let text = Arc::new("first\rsecond 😀\rthird".to_string());
-        let ranges = Arc::from(ParagraphExtractor::build_text_ranges(&text).into_boxed_slice());
+        let ranges = Arc::new(ParagraphExtractor::build_text_ranges(&text));
         let extractor = ParagraphExtractor::new_with_range_and_stylesheet_and_shared_ranges(
             Arc::clone(&text),
             ranges,
@@ -1079,7 +1184,8 @@ mod tests {
 
         for (position, expected) in all.iter().enumerate() {
             let (actual, available) = extractor.extract_paragraph_at(position).unwrap();
-            let actual = actual.expect("enumerated paragraph must be selectable");
+            let actual =
+                extractor.owned_paragraph(actual.expect("enumerated paragraph must be selectable"));
             assert_eq!(available, 0);
             assert_eq!(actual.text, expected.text);
             assert_eq!(
@@ -1098,7 +1204,7 @@ mod tests {
     #[test]
     fn shared_ranges_preserve_structural_and_rich_text_results() {
         let text = Arc::new("bold\rCell\u{7}".to_string());
-        let ranges = Arc::from(ParagraphExtractor::build_text_ranges(&text).into_boxed_slice());
+        let ranges = Arc::new(ParagraphExtractor::build_text_ranges(&text));
         let extractor = ParagraphExtractor::new_with_range_and_stylesheet_and_shared_ranges(
             Arc::clone(&text),
             ranges,
@@ -1121,7 +1227,7 @@ mod tests {
     #[test]
     fn ordinal_extraction_preserves_unmarked_text_fallback() {
         let text = Arc::new("unmarked text".to_string());
-        let ranges = Arc::from(ParagraphExtractor::build_text_ranges(&text).into_boxed_slice());
+        let ranges = Arc::new(ParagraphExtractor::build_text_ranges(&text));
         let extractor = ParagraphExtractor::new_with_range_and_stylesheet_and_shared_ranges(
             text,
             ranges,
@@ -1134,7 +1240,7 @@ mod tests {
 
         let (first, available) = extractor.extract_paragraph_at(0).unwrap();
         assert_eq!(available, 0);
-        let first = first.unwrap();
+        let first = extractor.owned_paragraph(first.unwrap());
         assert_eq!(first.text, "unmarked text");
         // Trailing text without a mark is a paragraph that ends at the text.
         assert_eq!(first.range, CpRange::new(0, 13));

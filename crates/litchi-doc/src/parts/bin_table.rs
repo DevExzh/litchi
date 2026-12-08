@@ -28,12 +28,21 @@ impl<'a, F> FormatCache<'a, F> {
 
     pub(super) fn resolve(
         &mut self,
+        page_slot: &mut Option<Arc<F>>,
         grpprl: &'a [u8],
         modifier: &'a [u8],
         parse: impl FnOnce() -> (F, bool),
     ) -> Arc<F> {
+        if modifier.is_empty()
+            && let Some(stored) = page_slot
+        {
+            return Arc::clone(stored);
+        }
         let key = (grpprl, modifier);
         if let Some(found) = self.0.get(&key) {
+            if modifier.is_empty() {
+                *page_slot = Some(Arc::clone(found));
+            }
             return Arc::clone(found);
         }
         let (format, clean) = parse();
@@ -44,6 +53,9 @@ impl<'a, F> FormatCache<'a, F> {
                 self.0.clear();
             }
             self.0.insert(key, Arc::clone(&format));
+            if modifier.is_empty() {
+                *page_slot = Some(Arc::clone(&format));
+            }
         }
         format
     }

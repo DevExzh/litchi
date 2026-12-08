@@ -118,16 +118,26 @@ impl CharacterProperties {
         grpprl: &[u8],
         tolerance: &mut ToleranceReport,
     ) -> Result<Self> {
+        Self::decode_chpx(grpprl, tolerance).map(|(properties, _)| properties)
+    }
+
+    /// Whether a direct character-style selection needs the surrounding stylesheet.
+    pub(crate) fn decode_chpx(
+        grpprl: &[u8],
+        tolerance: &mut ToleranceReport,
+    ) -> Result<(Self, bool)> {
+        let mut selects_style = false;
         let mut chp = Self::default();
         let sprms = Grpprl::parse(grpprl)?;
 
         for sprm in sprms.iter() {
             if get_sprm_type(sprm.opcode) == 2 {
+                selects_style |= sprm.opcode == crate::sprm_operations::SPRM_C_ISTD;
                 Self::apply_sprm(&mut chp, &sprm, tolerance)?;
             }
         }
 
-        Ok(chp)
+        Ok((chp, selects_style))
     }
 
     /// Apply a single SPRM operation to character properties.

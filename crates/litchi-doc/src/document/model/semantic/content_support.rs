@@ -30,7 +30,7 @@ impl Document {
             self.0.stylesheet.as_ref(),
         )?;
 
-        let extracted = para_extractor.extract_paragraphs()?;
+        let extracted = para_extractor.shared_paragraphs()?;
         let mut paragraphs = Vec::with_capacity(extracted.len());
         self.convert_to_paragraphs(extracted, &mut paragraphs)?;
         Ok(paragraphs)

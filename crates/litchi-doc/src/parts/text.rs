@@ -31,7 +31,7 @@ pub struct TextExtractor {
     /// The extracted text
     text: Arc<String>,
     /// UTF-16 CP boundary to UTF-8 byte-offset mapping.
-    cp_to_byte: Arc<[usize]>,
+    cp_to_byte: Arc<Vec<usize>>,
 }
 
 impl TextExtractor {
@@ -53,7 +53,7 @@ impl TextExtractor {
 
         Ok(Self {
             text: Arc::new(text),
-            cp_to_byte: Arc::from(cp_to_byte.into_boxed_slice()),
+            cp_to_byte: Arc::new(cp_to_byte),
         })
     }
 
@@ -75,7 +75,7 @@ impl TextExtractor {
     }
 
     /// Share the UTF-16 CP boundary map with semantic readers without rebuilding it.
-    pub(crate) fn cp_to_byte_shared(&self) -> Arc<[usize]> {
+    pub(crate) fn cp_to_byte_shared(&self) -> Arc<Vec<usize>> {
         Arc::clone(&self.cp_to_byte)
     }
 
@@ -719,7 +719,7 @@ mod tests {
         let utf16 = "A😀B".encode_utf16().collect::<Vec<_>>();
         let extractor = TextExtractor {
             text: Arc::new(String::from_utf16(&utf16).unwrap()),
-            cp_to_byte: Arc::from(TextExtractor::build_cp_to_byte_map("A😀B").into_boxed_slice()),
+            cp_to_byte: Arc::new(TextExtractor::build_cp_to_byte_map("A😀B")),
         };
 
         assert_eq!(extractor.text(), "A😀B");
@@ -735,7 +735,7 @@ mod tests {
     fn shared_text_and_cp_map_retain_one_decoded_source() {
         let extractor = TextExtractor {
             text: Arc::new("A😀B".to_string()),
-            cp_to_byte: Arc::from(TextExtractor::build_cp_to_byte_map("A😀B").into_boxed_slice()),
+            cp_to_byte: Arc::new(TextExtractor::build_cp_to_byte_map("A😀B")),
         };
 
         let text = extractor.text_shared();

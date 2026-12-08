@@ -15,7 +15,7 @@ use super::piece_table::PieceTable;
 /// - [MS-DOC] 2.8.5 `PlcfBteChpx`
 use crate::leniency::{ChpDefect, ToleranceReport};
 use litchi_core::binary::read_u32_le;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// A character run with properties.
 ///
@@ -29,13 +29,20 @@ pub struct CharacterRun {
     /// Character properties
     pub properties: CharacterProperties,
     /// Direct CHPX followed by piece modifiers, retained for style cascading.
-    #[allow(dead_code, reason = "the public owned run retains this field for Debug and Clone")]
+    #[allow(
+        dead_code,
+        reason = "the public owned run retains this field for Debug and Clone"
+    )]
     pub(crate) direct_grpprl: Vec<u8>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct CharacterFormat {
-    pub(crate) properties: CharacterProperties,
+    pub(crate) properties: Arc<CharacterProperties>,
+    /// A successfully decoded group without a character-style switch.
+    pub(crate) direct_only: bool,
+    /// One paragraph-style cascade shared by runs with the same direct CHPX.
+    pub(crate) styled: OnceLock<(Arc<[u8]>, Arc<CharacterProperties>)>,
     pub(crate) direct_grpprl: Vec<u8>,
 }
 type StoredRun = BinRun<CharacterFormat>;
@@ -131,22 +138,33 @@ impl ChpBinTable {
 
             // Parse CHPX FKP
             if let Some(fkp) = ChpxFkp::parse_entries::<FkpEntryRef<'_>>(fkp_page) {
+                let mut page_formats = [const { None }; 256];
                 for entry in fkp {
-                    for (start_cp, end_cp) in piece_table.cp_ranges(entry.fc, entry.end_fc) {
-                        let piece_modifier = piece_table
-                            .piece_for_cp(start_cp)
-                            .map(super::piece_table::TextPiece::property_modifier)
-                            .unwrap_or_default();
-                        let format = formats.resolve(entry.grpprl, piece_modifier, || {
-                            Self::parse_chpx(entry.grpprl, piece_modifier, i, &mut tolerance)
-                        });
-                        all_runs.push(BinRun {
-                            start_cp,
-                            end_cp,
-                            format,
-                            height: (),
-                        });
-                    }
+                    piece_table.visit_cp_ranges(
+                        entry.fc,
+                        entry.end_fc,
+                        |start_cp, end_cp, piece_modifier| {
+                            let format = formats.resolve(
+                                &mut page_formats[usize::from(entry.slot)],
+                                entry.grpprl,
+                                piece_modifier,
+                                || {
+                                    Self::parse_chpx(
+                                        entry.grpprl,
+                                        piece_modifier,
+                                        i,
+                                        &mut tolerance,
+                                    )
+                                },
+                            );
+                            all_runs.push(BinRun {
+                                start_cp,
+                                end_cp,
+                                format,
+                                height: (),
+                            });
+                        },
+                    );
                 }
             }
         }
@@ -175,7 +193,13 @@ impl ChpBinTable {
         tolerance: &mut ToleranceReport,
     ) -> (CharacterFormat, bool) {
         if grpprl.is_empty() && piece_modifier.is_empty() {
-            return (CharacterFormat::default(), true);
+            return (
+                CharacterFormat {
+                    direct_only: true,
+                    ..Default::default()
+                },
+                true,
+            );
         }
 
         let direct = [grpprl, piece_modifier].concat();
@@ -183,23 +207,25 @@ impl ChpBinTable {
         // Use the complete SPRM parser from CharacterProperties
         // This ensures all flags (is_spec, is_obj, is_data, etc.) are set correctly
         let mut run_repairs = ToleranceReport::default();
-        let (properties, clean) =
-            match CharacterProperties::from_sprm_recording(&direct, &mut run_repairs) {
-                Ok(properties) => {
+        let (properties, clean, direct_only) =
+            match CharacterProperties::decode_chpx(&direct, &mut run_repairs) {
+                Ok((properties, selects_style)) => {
                     tolerance.append(&run_repairs);
-                    (properties, run_repairs.is_clean())
+                    (properties, run_repairs.is_clean(), !selects_style)
                 },
                 Err(_) => {
                     tolerance.record(
                         ChpDefect::Run,
                         u16::try_from(page_index).unwrap_or(u16::MAX),
                     );
-                    (CharacterProperties::default(), false)
+                    (CharacterProperties::default(), false, false)
                 },
             };
         (
             CharacterFormat {
-                properties,
+                properties: Arc::new(properties),
+                direct_only,
+                styled: OnceLock::new(),
                 direct_grpprl: direct,
             },
             clean,
@@ -222,7 +248,7 @@ impl ChpBinTable {
                 .map(|r| CharacterRun {
                     start_cp: r.start_cp,
                     end_cp: r.end_cp,
-                    properties: r.properties.clone(),
+                    properties: r.properties.as_ref().clone(),
                     direct_grpprl: r.direct_grpprl.clone(),
                 })
                 .collect()

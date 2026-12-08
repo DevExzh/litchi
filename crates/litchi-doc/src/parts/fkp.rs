@@ -85,6 +85,7 @@ pub(crate) struct FkpEntryRef<'a> {
     pub(crate) fc: u32,
     pub(crate) end_fc: u32,
     pub(crate) grpprl: &'a [u8],
+    pub(crate) slot: u8,
     pub(crate) paragraph_height: Option<ParagraphHeight>,
 }
 
@@ -182,6 +183,7 @@ impl ChpxFkp {
                         fc: fc_start,
                         end_fc,
                         grpprl: &[],
+                        slot: 0,
                         paragraph_height: None,
                     }
                     .into(),
@@ -217,6 +219,7 @@ impl ChpxFkp {
                     fc: fc_start,
                     end_fc,
                     grpprl,
+                    slot: page_data[bx_index],
                     paragraph_height: None,
                 }
                 .into(),
@@ -339,6 +342,7 @@ impl PapxFkp {
                         fc: fc_start,
                         end_fc,
                         grpprl: &[],
+                        slot: 0,
                         paragraph_height: Some(phe),
                     }
                     .into(),
@@ -364,6 +368,7 @@ impl PapxFkp {
                     fc: fc_start,
                     end_fc,
                     grpprl,
+                    slot: page_data[bx_index],
                     paragraph_height: Some(phe),
                 }
                 .into(),

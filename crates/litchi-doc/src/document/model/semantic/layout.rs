@@ -6,7 +6,7 @@ pub struct Paragraphs<'a> {
     ranges: Vec<(u32, u32)>,
     next_range: usize,
     text: Arc<String>,
-    text_ranges: Arc<[usize]>,
+    text_ranges: Arc<Vec<usize>>,
     pap_bin_table: Option<&'a crate::parts::pap_bin_table::PapBinTable>,
     chp_bin_table: Option<&'a crate::parts::chp_bin_table::ChpBinTable>,
     stylesheet: Option<&'a StyleSheet>,
@@ -167,7 +167,7 @@ impl Document {
                     self.0.stylesheet.as_ref(),
                 )?;
 
-            let extracted_paras = para_extractor.extract_paragraphs()?;
+            let extracted_paras = para_extractor.shared_paragraphs()?;
 
             // Convert to Paragraph objects and add to result
             self.convert_to_paragraphs(extracted_paras, &mut all_paragraphs)?;
@@ -184,7 +184,7 @@ impl Document {
     /// paragraph data into high-level Paragraph objects with equation and image support.
     pub(super) fn convert_to_paragraphs(
         &self,
-        extracted_paras: Vec<ExtractedParagraph>,
+        extracted_paras: Vec<SharedParagraph>,
         output: &mut Vec<Paragraph>,
     ) -> Result<()> {
         let mut object_name = String::new();
@@ -196,10 +196,10 @@ impl Document {
 
     fn convert_paragraph(
         &self,
-        extracted: ExtractedParagraph,
+        extracted: SharedParagraph,
         object_name: &mut String,
     ) -> Result<Paragraph> {
-        let ExtractedParagraph {
+        let SharedParagraph {
             properties: para_props,
             runs,
             range,
@@ -224,9 +224,8 @@ impl Document {
         // Create paragraph with runs and properties
         // Following Apache POI's design: text is stored in runs, not duplicated in paragraph
         // Pass empty string since runs contain all the text
-        let mut para = Paragraph::new(String::new());
+        let mut para = Paragraph::with_properties(String::new(), para_props);
         para.set_runs(run_objects);
-        para.set_properties(para_props);
         para.set_cp_range(range, marked);
         para.resolve_revision(&self.0.revision_authors)?;
         Ok(para)
@@ -236,7 +235,7 @@ impl Document {
     fn convert_run(
         &self,
         text: String,
-        props: crate::parts::chp::CharacterProperties,
+        props: Arc<crate::parts::chp::CharacterProperties>,
         cp: u32,
         object_name_buffer: &mut String,
     ) -> Result<Run> {

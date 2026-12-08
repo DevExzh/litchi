@@ -18,7 +18,7 @@ use super::styles::StyleSheet;
 use crate::leniency::{PapxDefect, ToleranceReport};
 use crate::sprm::Grpprl;
 use crate::sprm_operations::{SPRM_P_HUGE_PAPX, SPRM_P_TABLE_PROPS};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 const FKP_PAGE_SIZE: usize = 512;
 const MAX_DATA_INDIRECTION_DEPTH: usize = 64;
@@ -45,22 +45,31 @@ pub struct ParagraphRun {
     pub properties: ParagraphProperties,
     /// Expanded direct PAPX followed by piece modifiers, retained for later
     /// table-style cascading once row and cell context is known.
-    #[allow(dead_code, reason = "the public owned run retains this field for Debug and Clone")]
+    #[allow(
+        dead_code,
+        reason = "the public owned run retains this field for Debug and Clone"
+    )]
     pub(crate) direct_grpprl: Vec<u8>,
     /// Paragraph style selected by the PAPX header before direct SPRMs run.
-    #[allow(dead_code, reason = "the public owned run retains this field for Debug and Clone")]
+    #[allow(
+        dead_code,
+        reason = "the public owned run retains this field for Debug and Clone"
+    )]
     pub(crate) initial_style_index: Option<u16>,
     /// Version-specific paragraph-height metadata from `BxPap`.
     pub paragraph_height: Option<ParagraphHeight>,
     /// Whether the PAPX could not be read, so the run carries default
     /// properties in its place (recorded as [`PapxDefect::Run`]).
-    #[allow(dead_code, reason = "the public owned run retains this field for Debug and Clone")]
+    #[allow(
+        dead_code,
+        reason = "the public owned run retains this field for Debug and Clone"
+    )]
     pub(crate) unread: bool,
 }
 
 #[derive(Debug)]
 pub(crate) struct ParagraphFormat {
-    pub(crate) properties: ParagraphProperties,
+    pub(crate) properties: Arc<ParagraphProperties>,
     pub(crate) direct_grpprl: Vec<u8>,
     pub(crate) initial_style_index: Option<u16>,
     unread: bool,
@@ -135,7 +144,7 @@ impl PapBinTable {
                     end_cp: r.end_cp,
                     height: r.paragraph_height,
                     format: std::sync::Arc::new(ParagraphFormat {
-                        properties: r.properties,
+                        properties: Arc::new(r.properties),
                         direct_grpprl: r.direct_grpprl,
                         initial_style_index: r.initial_style_index,
                         unread: r.unread,
@@ -203,6 +212,7 @@ impl PapBinTable {
                 continue;
             };
 
+            let mut page_formats = [const { None }; 256];
             for entry in fkp {
                 // The checked-in MS-DOC grammar says these bytes form a
                 // GrpPrlAndIstd of whole Prl elements and does not name a
@@ -214,57 +224,62 @@ impl PapBinTable {
                 if grpprl.len() != entry.grpprl.len() {
                     tolerance.record(PapxDefect::AlignmentPadding, context);
                 }
-                for (start_cp, end_cp) in piece_table.cp_ranges(entry.fc, entry.end_fc) {
-                    let piece_modifier = piece_table
-                        .piece_for_cp(start_cp)
-                        .map(super::piece_table::TextPiece::property_modifier)
-                        .unwrap_or_default();
-                    // Repairs made inside a run count only when the run is
-                    // kept; a run that still fails reports the run defect.
-                    let format = formats.resolve(grpprl, piece_modifier, || {
-                        let mut repairs = ToleranceReport::default();
-                        match Self::parse_properties_with_direct_cached(
+                piece_table.visit_cp_ranges(
+                    entry.fc,
+                    entry.end_fc,
+                    |start_cp, end_cp, piece_modifier| {
+                        // Repairs made inside a run count only when the run is
+                        // kept; a run that still fails reports the run defect.
+                        let format = formats.resolve(
+                            &mut page_formats[usize::from(entry.slot)],
                             grpprl,
                             piece_modifier,
-                            data_stream,
-                            stylesheet,
-                            &mut style_baseline_cache,
-                            &mut visited,
-                            &mut repairs,
-                        ) {
-                            Ok((properties, direct_grpprl, initial_style_index)) => {
-                                tolerance.append(&repairs);
-                                (
-                                    ParagraphFormat {
-                                        properties,
-                                        direct_grpprl,
-                                        initial_style_index,
-                                        unread: false,
+                            || {
+                                let mut repairs = ToleranceReport::default();
+                                match Self::parse_properties_with_direct_cached(
+                                    grpprl,
+                                    piece_modifier,
+                                    data_stream,
+                                    stylesheet,
+                                    &mut style_baseline_cache,
+                                    &mut visited,
+                                    &mut repairs,
+                                ) {
+                                    Ok((properties, direct_grpprl, initial_style_index)) => {
+                                        tolerance.append(&repairs);
+                                        (
+                                            ParagraphFormat {
+                                                properties: Arc::new(properties),
+                                                direct_grpprl,
+                                                initial_style_index,
+                                                unread: false,
+                                            },
+                                            repairs.is_clean(),
+                                        )
                                     },
-                                    repairs.is_clean(),
-                                )
-                            },
-                            Err(_) => {
-                                tolerance.record(PapxDefect::Run, context);
-                                (
-                                    ParagraphFormat {
-                                        properties: ParagraphProperties::default(),
-                                        direct_grpprl: Vec::new(),
-                                        initial_style_index: None,
-                                        unread: true,
+                                    Err(_) => {
+                                        tolerance.record(PapxDefect::Run, context);
+                                        (
+                                            ParagraphFormat {
+                                                properties: Arc::default(),
+                                                direct_grpprl: Vec::new(),
+                                                initial_style_index: None,
+                                                unread: true,
+                                            },
+                                            false,
+                                        )
                                     },
-                                    false,
-                                )
+                                }
                             },
-                        }
-                    });
-                    runs.push(BinRun {
-                        start_cp,
-                        end_cp,
-                        format,
-                        height: entry.paragraph_height,
-                    });
-                }
+                        );
+                        runs.push(BinRun {
+                            start_cp,
+                            end_cp,
+                            format,
+                            height: entry.paragraph_height,
+                        });
+                    },
+                );
             }
         }
 
@@ -497,7 +512,7 @@ impl PapBinTable {
                 .map(|r| ParagraphRun {
                     start_cp: r.start_cp,
                     end_cp: r.end_cp,
-                    properties: r.properties.clone(),
+                    properties: r.properties.as_ref().clone(),
                     direct_grpprl: r.direct_grpprl.clone(),
                     initial_style_index: r.initial_style_index,
                     unread: r.unread,
@@ -514,7 +529,7 @@ impl PapBinTable {
     /// Properties covering a logical character position.
     #[must_use]
     pub fn properties_at(&self, cp: u32) -> Option<&ParagraphProperties> {
-        self.run_at(cp).map(|run| &run.properties)
+        self.run_at(cp).map(|run| run.properties.as_ref())
     }
 
     /// The run whose properties the paragraph `start..end` takes: that of
