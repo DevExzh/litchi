@@ -105,7 +105,7 @@ impl Cells<'_> {
                             let _ =
                                 write!(out, r#" o:value-type="{ty}" office:{ty}-value="{iso}""#);
                         } else {
-                            // Excel's fictitious 1900-02-29 has no XML Schema date.
+                            // The serial has no corresponding Excel calendar date.
                             rec.degraded(Category::NumberFormats, loc, Reason::NotRepresentable)?;
                             numeric(out, "float", *n);
                         }
@@ -245,6 +245,11 @@ pub(super) fn span_attrs(out: &mut String, r: Range, matrix: bool) {
 
 pub(super) fn iso_value(n: f64, kind: Kind, date1904: bool) -> Option<String> {
     if !n.is_finite() || n.abs() > 3_000_000. {
+        return None;
+    }
+    // Excel's first date is serial 1 in the 1900 system and 0 in the
+    // 1904 system. Earlier serials retain their numeric meaning.
+    if kind == Kind::Date && n < if date1904 { 0. } else { 1. } {
         return None;
     }
     let value = if kind == Kind::Time { n.abs() } else { n };

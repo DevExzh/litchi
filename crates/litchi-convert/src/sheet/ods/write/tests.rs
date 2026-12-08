@@ -522,3 +522,59 @@ fn excel_only_errors_keep_their_tokens_without_an_unrecognized_formula() {
         }
     }
 }
+
+#[test]
+fn pre_epoch_date_cells_retain_the_exact_serial_and_report_the_format_loss() {
+    use super::numfmt::Kind;
+    for (date1904, minimum, first_date) in [(false, 1., "1900-01-01"), (true, 0., "1904-01-01")] {
+        let mut sheet = Sheet::new("Dates");
+        let values = [minimum - 1., minimum - 0.25, minimum];
+        for (col, n) in values.iter().enumerate() {
+            sheet.cells.push(cell(0, col as u32, 1, Value::Number(*n)));
+        }
+        let mut book = Workbook {
+            date1904,
+            sheets: vec![sheet],
+            ..Default::default()
+        };
+        book.styles.cell_xfs.push(Xf {
+            number_format: 14,
+            ..Xf::default()
+        });
+        let options = Options::new();
+        let mut rec = Recorder::new(&options);
+        let bytes = write(&book, &Default::default(), &mut rec).unwrap();
+        let report = rec.finish(()).report;
+        let ods = litchi_ods::Package::from_bytes(&bytes)
+            .unwrap()
+            .workbook()
+            .unwrap();
+        for (col, value) in values[..2].iter().enumerate() {
+            assert_eq!(
+                ods.sheets()[0].cell(0, col).unwrap().value,
+                litchi_ods::CellValue::Number(*value)
+            );
+            assert!(
+                report
+                    .findings()
+                    .iter()
+                    .any(|f| f.category == Category::NumberFormats
+                        && f.reason == Reason::NotRepresentable
+                        && f.location
+                            == Location::Cell {
+                                sheet: 0,
+                                row: 0,
+                                column: col as u32
+                            })
+            );
+        }
+        assert_eq!(
+            ods.sheets()[0].cell(0, 2).unwrap().value,
+            litchi_ods::CellValue::Date(first_date.into())
+        );
+        assert_eq!(
+            cells::iso_value(0.5, Kind::Time, date1904).as_deref(),
+            Some("PT12H0M0S")
+        );
+    }
+}
