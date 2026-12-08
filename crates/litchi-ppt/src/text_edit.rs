@@ -128,6 +128,8 @@ pub enum Refusal {
     AmbiguousAnchor,
     /// The selected shape has no host `ClientTextbox` payload.
     NoTextbox,
+    /// The selected OfficeArt straight line or straight connector cannot accept a text edit.
+    StraightLineText,
     /// More than one host textbox payload would need a choice.
     AmbiguousTextbox,
     /// The textbox has no editable text atom.
@@ -183,6 +185,10 @@ impl fmt::Display for Refusal {
             Self::AmbiguousAnchor => {
                 write!(formatter, "PPT shape has multiple client anchors")
             },
+            Self::StraightLineText => write!(
+                formatter,
+                "PPT straight lines and straight connectors cannot accept shape text edits"
+            ),
             Self::NoTextbox => write!(formatter, "PPT shape has no ClientTextbox payload"),
             Self::AmbiguousTextbox => {
                 write!(formatter, "PPT shape has multiple ClientTextbox payloads")
@@ -227,6 +233,7 @@ impl Refusal {
             | Self::NoAnchor
             | Self::AmbiguousAnchor
             | Self::NoTextbox
+            | Self::StraightLineText
             | Self::AmbiguousTextbox
             | Self::NoTextAtom
             | Self::MultipleTextAtoms
@@ -1685,6 +1692,7 @@ fn visit_source_officeart(
         let mut textboxes = Vec::new();
         for child in children_with_offsets(record, record_offset)? {
             let (offset, child) = child?;
+            check_text_shape(child)?;
             if record_type(child)? == OFFICEART_CLIENT_TEXTBOX {
                 validate_source_officeart_container(child)?;
                 textboxes.push((offset, child));
@@ -2760,7 +2768,7 @@ pub(crate) fn replace_shape_texts_batch(
             admits_new_textbox: matches!(
                 shape,
                 ShapeEnum::TextBox(_) | ShapeEnum::AutoShape(_) | ShapeEnum::Placeholder(_)
-            ) || matches!(shape, ShapeEnum::Line(line) if line.shape_type() == crate::shapes::ShapeType::Line),
+            ),
         });
         requested_shapes
             .entry(slide_persist_id)
@@ -3956,10 +3964,23 @@ fn inspect_indexed_shape_text(
     }
 }
 
+/// MS-ODRAW 2.4.6 identifies straight lines and straight connectors by the
+/// instance of the OfficeArtFSP, including shapes with an authored textbox.
+fn check_text_shape(child: &[u8]) -> Result<()> {
+    use crate::writer::shapes::shape_type::{LINE, STRAIGHT_CONNECTOR};
+    if record_type(child)? == OFFICEART_SP
+        && matches!(record_instance(child)?, LINE | STRAIGHT_CONNECTOR)
+    {
+        return Err(Error::Refused(Refusal::StraightLineText));
+    }
+    Ok(())
+}
+
 fn inspect_shape_container_text(container: &[u8]) -> Result<TextAtom> {
     let mut textbox = None;
     for child_result in children(container)? {
         let child = child_result?;
+        check_text_shape(child)?;
         if record_type(child)? == OFFICEART_CLIENT_TEXTBOX && textbox.replace(child).is_some() {
             return Err(Error::Refused(Refusal::AmbiguousTextbox));
         }
@@ -4046,13 +4067,13 @@ fn find_ppt_record(record: &[u8], target: u16, depth: usize) -> PackageResult<Op
 fn inspect_drawing(drawing: &[u8], shape_id: u32) -> Result<TextAtom> {
     let mut matches = 0usize;
     let mut text = None;
-    visit_officeart(
+    visit_shape_container(
         drawing_payload(drawing)?,
         shape_id,
         0,
         &mut matches,
-        &mut |textbox| {
-            let atom = inspect_textbox(textbox)?;
+        &mut |container| {
+            let atom = inspect_shape_container_text(container)?;
             text = Some(atom);
             Ok(())
         },

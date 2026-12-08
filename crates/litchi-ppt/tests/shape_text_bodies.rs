@@ -157,25 +157,6 @@ fn a_rectangle_without_a_text_body_gains_a_client_textbox() {
 }
 
 #[test]
-fn a_line_label_keeps_its_endpoints_and_shape_type() {
-    let mut writer = Builder::new();
-    let slide = writer.add_slide().unwrap();
-    writer.add_line(slide, 10, 10, 200, 100).unwrap();
-    let bytes = encode(writer);
-    let source = Package::from_bytes(&bytes).unwrap();
-    let endpoints = |package: &Package| {
-        let p = package.presentation().unwrap();
-        p.slides().unwrap()[0].shapes().unwrap()[0]
-            .as_line()
-            .unwrap()
-            .endpoints()
-    };
-    let edited = replace(&bytes, 0, "Line label");
-    assert_eq!(endpoints(&source), endpoints(&edited));
-    assert_eq!(runs(&edited, 0).text(), "Line label");
-}
-
-#[test]
 fn empty_placeholders_gain_their_native_text_header_and_complete_style() {
     use litchi_ppt::writer::{ShapeOptions, ShapeProperties};
     use litchi_ppt::{PlaceholderKind, TextType};
