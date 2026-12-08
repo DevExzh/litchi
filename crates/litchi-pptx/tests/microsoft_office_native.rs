@@ -673,7 +673,7 @@ fn native_equation_shape_refusal_does_not_depend_on_prefixes_or_selected_branch(
 
 /// `a14:m` text inside a comment or CDATA is not an equation.
 #[test]
-fn native_math_markup_in_comments_does_not_refuse_a_text_edit() {
+fn native_math_markup_in_comments_is_distinct_from_an_equation() {
     let package = with_part("powerpoint-fonts-math-handout.pptx", SLIDE_2, |xml| {
         let start = xml.find("<a14:m>").unwrap();
         let end = xml.find("</a14:m>").unwrap() + "</a14:m>".len();
@@ -684,7 +684,17 @@ fn native_math_markup_in_comments_does_not_refuse_a_text_edit() {
         )
     });
     let mut edit = package.edit().unwrap();
-    assert!(edit.set_shape_text(1_usize, 1_usize, "EDITED").unwrap());
+    let error = edit.set_shape_text(1_usize, 1_usize, "EDITED").unwrap_err();
+    let refusal = error.refusal().unwrap();
+    assert_eq!(
+        refusal.kind(),
+        litchi_core::edit::RefusalKind::UnsupportedContent
+    );
+    assert_eq!(
+        refusal.reason(),
+        "the shape belongs to one branch of mc:AlternateContent"
+    );
+    assert!(edit.set_shape_text(1_usize, 0_usize, "EDITED").unwrap());
 }
 
 fn notes_text(package: &Package) -> Option<String> {

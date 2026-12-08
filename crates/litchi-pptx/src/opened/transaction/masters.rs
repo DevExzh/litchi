@@ -68,8 +68,8 @@ impl Edit {
     /// # Errors
     ///
     /// Returns an error for a missing master or shape, a shape without a
-    /// text body, or text XML cannot carry, and a refusal for a shape that
-    /// holds an Office Math equation.
+    /// text body, or text XML cannot carry, and a refusal for a shape inside alternate
+    /// content or containing an Office Math equation.
     pub fn set_master_shape_text<'k>(
         &mut self,
         master: Position,
@@ -94,7 +94,7 @@ impl Edit {
     ///
     /// Returns an error for a missing master, layout or shape, a shape
     /// without a text body, or text XML cannot carry, and a refusal for a
-    /// shape that holds an Office Math equation.
+    /// shape inside alternate content or containing an Office Math equation.
     pub fn set_layout_shape_text<'k>(
         &mut self,
         master: Position,
@@ -185,7 +185,7 @@ impl Edit {
             return Err(invalid("the selected shape has no text body"));
         }
         let span = crate::tag::shape::selected_raw_span_for_shape(owner.blob(), &scene, selected)?;
-        super::refuse_equation_shape(
+        super::check_shape_text_owner(
             owner.blob(),
             &scene,
             &span,

@@ -770,9 +770,8 @@ impl Edit {
     ///
     /// Returns an error for missing or ambiguous selectors, shapes without a
     /// text body, malformed raw XML, invalid characters, or exceeded bounds,
-    /// and a refusal for a shape that holds an Office Math equation, in a
-    /// markup-compatibility block around the shape or in its text (only the
-    /// block's fallback is reachable).
+    /// and a refusal for a shape inside alternate content or with an Office
+    /// Math equation in its text body.
     pub fn set_shape_text<'s, 'k>(
         &mut self,
         slide: impl Into<crate::slide::Selector<'s>>,
@@ -797,7 +796,7 @@ impl Edit {
         }
         let span =
             crate::tag::shape::selected_raw_span_for_shape(owner.blob(), &scene, selected_shape)?;
-        refuse_equation_shape(
+        check_shape_text_owner(
             owner.blob(),
             &scene,
             &span,
@@ -2966,10 +2965,7 @@ impl Edit {
 pub(crate) const EQUATION_SHAPE_REASON: &str =
     "the shape holds an Office Math equation, which text edits cannot change";
 
-/// Refuse a text write to a shape that overlaps an `mc:AlternateContent`
-/// whose Choice holds an Office Math equation, whether the block encloses the
-/// shape or sits in its text body: the scene selects the fallback, so the
-/// write would leave the equation unchanged and the branches disagreeing.
+/// Refuse a write that would change just the fallback image of an equation.
 pub(crate) fn refuse_equation_shape(
     xml: &[u8],
     scene: &crate::shape::Scene<'_>,
@@ -2982,6 +2978,26 @@ pub(crate) fn refuse_equation_shape(
             litchi_core::edit::RefusalKind::UnsupportedContent,
             operation,
             reason,
+        ));
+    }
+    Ok(())
+}
+
+/// A shape selected from just one compatibility branch has no unique text
+/// owner. Equation blocks can also occur inside an otherwise editable shape.
+pub(crate) fn check_shape_text_owner(
+    xml: &[u8],
+    scene: &crate::shape::Scene<'_>,
+    span: &std::ops::Range<usize>,
+    operation: &'static str,
+    reason: &'static str,
+) -> Result<()> {
+    refuse_equation_shape(xml, scene, span, operation, reason)?;
+    if scene.is_rewritten() && super::xml::inside_alternate_content(xml, span.start)? {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            operation,
+            "the shape belongs to one branch of mc:AlternateContent",
         ));
     }
     Ok(())

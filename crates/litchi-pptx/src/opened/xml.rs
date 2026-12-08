@@ -1760,15 +1760,18 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
             "set_shape_text",
             "the selected shape has no text body",
         ))?;
+        let changed = !shape_text_unchanged(shape, replacement.text())?;
         let span = if scene.is_rewritten() {
             let span = crate::tag::shape::selected_raw_span_for_shape(xml, &scene, shape)?;
-            super::transaction::refuse_equation_shape(
-                xml,
-                &scene,
-                &span,
-                "set_shape_texts",
-                super::transaction::EQUATION_SHAPE_REASON,
-            )?;
+            if changed {
+                super::transaction::check_shape_text_owner(
+                    xml,
+                    &scene,
+                    &span,
+                    "set_shape_texts",
+                    super::transaction::EQUATION_SHAPE_REASON,
+                )?;
+            }
             span
         } else {
             shape.common().span()?.range(xml.len())?
@@ -1777,7 +1780,7 @@ pub(super) fn stage_shape_texts_admitted_with_limits(
             index,
             shape: span,
             text: replacement.text(),
-            changed: !shape_text_unchanged(shape, replacement.text())?,
+            changed,
         });
     }
     edits.sort_unstable_by_key(|edit| (edit.shape.start, edit.shape.end));
@@ -3258,6 +3261,37 @@ fn is_drawing(namespace: &ResolveResult<'_>) -> bool {
         ResolveResult::Bound(Namespace(value))
             if *value == DRAWINGML_NAMESPACE || *value == STRICT_DRAWINGML_NAMESPACE
     )
+}
+
+/// Whether the selected raw shape starts inside an alternate-content element.
+pub(super) fn inside_alternate_content(xml: &[u8], shape_start: usize) -> Result<bool> {
+    let mut reader = NsReader::from_reader(xml);
+    let origin = ReaderOrigin::of(xml);
+    while position(&reader, origin)? < shape_start {
+        let (namespace, event) = reader
+            .read_resolved_event()
+            .map_err(|e| Error::Xml(e.to_string()))?;
+        match event {
+            Event::Start(tag)
+                if matches!(
+                    namespace,
+                    ResolveResult::Bound(Namespace(
+                        b"http://schemas.openxmlformats.org/markup-compatibility/2006"
+                    ))
+                ) && tag.local_name().as_ref() == b"AlternateContent" =>
+            {
+                reader
+                    .read_to_end(tag.name())
+                    .map_err(|e| Error::Xml(e.to_string()))?;
+                if position(&reader, origin)? > shape_start {
+                    return Ok(true);
+                }
+            },
+            Event::Eof => break,
+            _ => {},
+        }
+    }
+    Ok(false)
 }
 
 pub(super) fn is_presentation_namespace(namespace: &ResolveResult<'_>) -> bool {
