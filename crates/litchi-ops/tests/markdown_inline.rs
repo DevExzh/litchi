@@ -1,0 +1,141 @@
+//! Inline content in document Markdown: hyperlinks, footnotes, endnotes,
+//! pictures and fields of binary Word and RTF documents.
+#![cfg(feature = "markdown")]
+
+use std::path::PathBuf;
+
+use litchi_markdown::ToMarkdown;
+use litchi_ops::{Code, open, open_bytes};
+
+fn fixture(path: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data")
+        .join(path)
+}
+
+#[cfg(feature = "doc")]
+mod doc {
+    use super::*;
+
+    #[test]
+    fn hyperlinks_become_markdown_links() {
+        let markdown = open(fixture("ole/doc/hyperlink.doc"))
+            .unwrap()
+            .to_markdown()
+            .unwrap();
+        assert_eq!(
+            markdown,
+            "Before text; [<u>Hyperlink text</u>](<http://testuri.org/>); after text\n\n"
+        );
+    }
+
+    #[test]
+    fn footnotes_and_endnotes_become_note_definitions() {
+        let markdown = open(fixture("ole/doc/inline-endnote-and-footnote.doc"))
+            .unwrap()
+            .to_markdown()
+            .unwrap();
+        assert!(
+            markdown.contains("Table[^fn-1] of contents:[^en-1]\n\n"),
+            "{markdown:?}"
+        );
+        assert!(
+            markdown.ends_with("[^fn-1]: This is a footnote\n[^en-1]: This is an endnote\n"),
+            "{markdown:?}"
+        );
+        // The note texts are written once, in their definitions.
+        assert_eq!(markdown.matches("This is a footnote").count(), 1);
+    }
+
+    #[test]
+    fn notes_holding_tables_keep_them_in_their_definitions() {
+        let markdown = open(fixture("ole/doc/tdf71749_with_footnote.doc"))
+            .unwrap()
+            .to_markdown()
+            .unwrap();
+        assert!(markdown.contains("Target 2[^fn-2]"), "{markdown:?}");
+        assert!(
+            markdown
+                .contains("[^fn-2]: Production  details\n    \n    | numcom | L1 | L2 | Total |"),
+            "{markdown:?}"
+        );
+    }
+
+    #[test]
+    fn pictures_become_data_uri_images() {
+        let markdown = open(fixture("ole/doc/PngPicture.doc"))
+            .unwrap()
+            .to_markdown()
+            .unwrap();
+        assert!(
+            markdown.contains("\n\n![](<data:image/png;base64,iVBORw0KGgo"),
+            "{markdown:?}"
+        );
+    }
+
+    #[test]
+    fn field_instructions_are_hidden_and_results_shown() {
+        let markdown = open(fixture("ole/doc/cfb-truncated-final-sector.doc"))
+            .unwrap()
+            .to_markdown()
+            .unwrap();
+        assert!(
+            markdown.starts_with("12/5/2023 2:08:00 PM\n\n"),
+            "{markdown:?}"
+        );
+        assert!(!markdown.contains("SAVEDATE"), "{markdown:?}");
+    }
+}
+
+#[cfg(feature = "rtf")]
+mod rtf {
+    use super::*;
+
+    fn markdown(source: &str) -> litchi_ops::Result<String> {
+        open_bytes(source.as_bytes().to_vec())?.to_markdown()
+    }
+
+    #[test]
+    fn hyperlinks_become_markdown_links_where_their_fields_stand() {
+        let markdown = open(fixture("rtf/hyperlink.rtf"))
+            .unwrap()
+            .to_markdown()
+            .unwrap();
+        assert_eq!(
+            markdown,
+            "Hello[world](<http://en.wikipedia.org/wiki/World>)\\!\n\n"
+        );
+        let markdown = open(fixture("rtf/typed_hyperlinks_and_references.rtf"))
+            .unwrap()
+            .to_markdown()
+            .unwrap();
+        assert!(
+            markdown.starts_with(
+                "Before[Link text](<https://example.invalid/document#chapter-1> \"Read preview\")After"
+            ),
+            "{markdown:?}"
+        );
+    }
+
+    #[test]
+    fn footnotes_and_endnotes_become_note_definitions() {
+        let source = r#"{\rtf1\ansi First{\footnote\pard\plain {\super\chftn} Note one.}\par Second{\footnote\ftnalt\pard\plain End note.}, see {\field{\*\fldinst HYPERLINK "https://example.org/a b" \\o "Tip"}{\fldrslt the site}}.\par}"#;
+        assert_eq!(
+            markdown(source).unwrap(),
+            "First[^fn-1]\n\nSecond[^en-1], see [the site](<https://example.org/a%20b> \"Tip\").\n\n[^fn-1]: Note one.\n[^en-1]: End note.\n"
+        );
+    }
+
+    #[test]
+    fn notes_and_hyperlinks_in_table_cells_are_refused() {
+        let note = r#"{\rtf1\ansi Before\par\trowd\cellx2000\intbl A{\footnote X}\cell\row\pard After\par}"#;
+        let error = markdown(note).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
+        assert!(error.message().contains("table cell"), "{error:?}");
+
+        let link = r#"{\rtf1\ansi Before\par\trowd\cellx2000\intbl A{\field{\*\fldinst HYPERLINK "https://example.org/"}{\fldrslt site}}\cell\row\pard After\par}"#;
+        let error = markdown(link).unwrap_err();
+        assert_eq!(error.code(), Code::UnsupportedElement, "{error:?}");
+        assert!(error.message().contains("RTF hyperlink"), "{error:?}");
+    }
+}

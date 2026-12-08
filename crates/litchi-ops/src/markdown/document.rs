@@ -49,6 +49,18 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
         #[allow(unreachable_patterns, reason = "document formats are feature-gated")]
         _ => None,
     };
+    // The RTF hyperlinks and notes, placed by body paragraph; RTF elements
+    // list the body paragraphs first, in order.
+    #[cfg(feature = "rtf")]
+    let rtf_context = match view.inner() {
+        Inner::Rtf(rtf) => {
+            Some(super::rtf::RtfContext::new(rtf.document())?).filter(|context| !context.is_empty())
+        },
+        #[allow(unreachable_patterns, reason = "document formats are feature-gated")]
+        _ => None,
+    };
+    #[cfg(feature = "rtf")]
+    let mut rtf_paragraph = 0usize;
     // The DOC elements of each note's text, written in its definition.
     #[cfg(feature = "doc")]
     let mut doc_notes: std::collections::BTreeMap<
@@ -117,7 +129,13 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
                         .and_then(|bundle| bundle.paragraphs[_element_index].as_ref()),
                     #[cfg(feature = "doc")]
                     doc_context.as_ref(),
+                    #[cfg(feature = "rtf")]
+                    rtf_context.as_ref().map(|context| (context, rtf_paragraph)),
                 )?;
+                #[cfg(feature = "rtf")]
+                {
+                    rtf_paragraph += 1;
+                }
             },
             DocumentElement::Table(table) => {
                 writer.write_table_in(
@@ -145,6 +163,14 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
     #[cfg(feature = "docx")]
     if let Some(bundle) = docx_bundle {
         markdown.push_str(&bundle.render_note_definitions(options)?);
+    }
+    #[cfg(feature = "rtf")]
+    if let Some(context) = &rtf_context {
+        for (key, body) in context.notes() {
+            if !body.is_empty() {
+                super::inline::append_note_definition(&mut markdown, *key, body);
+            }
+        }
     }
     #[cfg(feature = "doc")]
     markdown.push_str(&doc_definitions);
@@ -233,13 +259,8 @@ fn validate_projection(view: &DocumentView<'_>) -> Result<()> {
         },
         #[cfg(feature = "rtf")]
         Inner::Rtf(rtf) => {
+            // Hyperlinks and notes are placed by the inline projection.
             let document = rtf.document();
-            if !document.hyperlinks().is_empty() {
-                return Err(unsupported("RTF hyperlinks"));
-            }
-            if !document.footnotes().is_empty() {
-                return Err(unsupported("RTF footnotes"));
-            }
             if !document.quote_fields().is_empty() {
                 return Err(unsupported("RTF quote fields"));
             }
@@ -628,6 +649,8 @@ fn doc_note_definitions(
                     #[cfg(feature = "docx")]
                     None,
                     Some(context),
+                    #[cfg(feature = "rtf")]
+                    None,
                 )?,
                 DocumentElement::Table(table) => writer.write_table_in(&table, Some(context))?,
             }

@@ -468,6 +468,21 @@ fn project_run(
             litchi_docx::RunContent::EndnoteReference(id) => {
                 set_note(&mut note, NoteKey::Endnote(id))?;
             },
+            litchi_docx::RunContent::Unknown(child) if child.legacy_picture()?.is_some() => {
+                let picture = child
+                    .legacy_picture()?
+                    .ok_or_else(|| invariant("a DOCX VML picture was not read twice alike"))?;
+                if picture.has_text() {
+                    return Err(unrepresentable(
+                        "Markdown export cannot place the text of a DOCX VML text box or WordArt",
+                    ));
+                }
+                // A shape with no picture and no text (a line, a filled
+                // rectangle) shows no content Markdown can hold.
+                for image in picture.images() {
+                    images.push(resolved_image(image, relationships, opc));
+                }
+            },
             litchi_docx::RunContent::Unknown(child) => match run_child(child.xml_bytes()) {
                 RunChild::Silent => {},
                 RunChild::Shown(text) => {
@@ -522,6 +537,33 @@ fn project_run(
     } else {
         Ok(RunProjection::Ordinary)
     }
+}
+
+/// The image `image` shows, or its alternative-text placeholder when its
+/// bytes cannot be read (a linked or missing part).
+fn resolved_image(
+    image: &litchi_docx::image::InlineImage,
+    relationships: &litchi_opc::rel::Relationships,
+    opc: &litchi_opc::OpcPackage,
+) -> EmbeddedImage {
+    image
+        .data(opc, relationships)
+        .and_then(|bytes| {
+            image
+                .format(opc, relationships)
+                .map(|format| (bytes, format))
+        })
+        .map_or_else(
+            |_| EmbeddedImage::placeholder(image.description().to_owned()),
+            |(bytes, format)| {
+                EmbeddedImage::new(
+                    image.description().to_owned(),
+                    (!image.name().is_empty()).then(|| image.name().to_owned()),
+                    format.mime_type(),
+                    &bytes,
+                )
+            },
+        )
 }
 
 /// What a run child the typed model does not cover shows.

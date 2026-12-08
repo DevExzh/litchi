@@ -630,6 +630,15 @@ impl<'a> Parser<'a> {
     /// Parse footnote or endnote content.
     pub(super) fn parse_note(&mut self, is_footnote: bool) -> crate::Result<()> {
         let mut is_footnote = is_footnote;
+        // The note group's own state carries the enclosing table flag; the
+        // state below it is the destination the reference stands in.
+        let in_body_text = self.current_state().is_ok_and(|state| !state.in_table)
+            && self
+                .states
+                .len()
+                .checked_sub(2)
+                .and_then(|index| self.states.get(index))
+                .is_some_and(|state| state.destination == super::Destination::DocumentBody);
         if self.notes.len() >= super::super::super::section::MAX_NOTES {
             return Err(crate::Error::MalformedDocument(
                 "RTF note count exceeds the safety limit".to_string(),
@@ -798,6 +807,7 @@ impl<'a> Parser<'a> {
         let index = self.notes.len();
         self.record_note_source(index, close_token);
         self.notes.push(note);
+        self.note_in_body_text.push(in_body_text);
         self.body_story_events
             .push(ParsedBodyStoryEvent::Resolved(crate::BodyStoryEvent::Note(
                 index,

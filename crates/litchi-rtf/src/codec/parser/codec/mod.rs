@@ -1955,6 +1955,9 @@ pub(crate) struct Parser<'a> {
     pending_annotation: PendingAnnotation,
     /// Footnotes and endnotes
     notes: Vec<super::super::section::Note<'a>>,
+    /// Whether each note's reference stands in the main body text, aligned
+    /// with `notes`.
+    note_in_body_text: Vec<bool>,
     note_options: crate::NoteOptions,
     /// Whether a body event other than a `\u` character has been seen
     /// anywhere in the document. Set once, never cleared.
@@ -2751,6 +2754,9 @@ pub(crate) struct ParsedDocument<'a> {
     pub annotations: Vec<super::super::annotation::Annotation<'a>>,
     /// Footnotes and endnotes
     pub notes: Vec<super::super::section::Note<'a>>,
+    /// Whether each note's reference stands in the main body text, aligned
+    /// with `notes`.
+    pub note_in_body_text: Vec<bool>,
     /// Explicit document-level footnote and endnote configuration.
     pub note_options: crate::NoteOptions,
     pub note_separators: crate::NoteSeparatorTable<'a>,

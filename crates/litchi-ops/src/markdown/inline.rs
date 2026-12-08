@@ -8,10 +8,13 @@
 //! definition `[^label]: text` after the document body, as `CommonMark`
 //! extensions with footnotes (GitHub Flavored Markdown, Pandoc) read them.
 
+#[cfg(any(feature = "doc", feature = "docx"))]
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+#[cfg(any(feature = "doc", feature = "docx"))]
 use litchi_markdown::escape;
 
 /// An image of a paragraph or table cell.
+#[cfg(any(feature = "doc", feature = "docx"))]
 #[derive(Clone, Debug)]
 pub(super) struct EmbeddedImage {
     /// The alternative text.
@@ -22,6 +25,7 @@ pub(super) struct EmbeddedImage {
     pub(super) data_uri: String,
 }
 
+#[cfg(any(feature = "doc", feature = "docx"))]
 impl EmbeddedImage {
     /// An image whose bytes are `bytes`, of MIME type `mime`.
     pub(super) fn new(alt: String, title: Option<String>, mime: &str, bytes: &[u8]) -> Self {
@@ -63,6 +67,7 @@ impl EmbeddedImage {
 
     /// Append the image as an HTML `img` element to `output`, for table
     /// cells written as HTML.
+    #[cfg(feature = "doc")]
     pub(super) fn write_html(&self, output: &mut String) {
         if self.data_uri.is_empty() {
             output.push_str("![");
@@ -85,6 +90,7 @@ impl EmbeddedImage {
 }
 
 /// A base64 `data:` URI of `bytes`, of MIME type `mime`.
+#[cfg(any(feature = "doc", feature = "docx"))]
 pub(super) fn data_uri(mime: &str, bytes: &[u8]) -> String {
     let mut uri = String::with_capacity(
         mime.len()
@@ -99,6 +105,7 @@ pub(super) fn data_uri(mime: &str, bytes: &[u8]) -> String {
 }
 
 /// Escape `text` for a double-quoted HTML attribute value.
+#[cfg(feature = "doc")]
 pub(super) fn escape_html_attribute(output: &mut String, text: &str) {
     for character in text.chars() {
         match character {
@@ -153,4 +160,35 @@ pub(super) fn append_note_definition(output: &mut String, key: NoteKey, body: &s
         output.push_str(line);
     }
     output.push('\n');
+}
+
+/// One piece of a projected paragraph, with the index of the run it comes
+/// from.
+#[cfg(any(feature = "doc", feature = "rtf"))]
+#[derive(Debug)]
+pub(super) enum Piece {
+    /// Shown text of the run, written with the run's formatting.
+    Text(String),
+    /// Text written without the run's formatting: a field result the
+    /// format keeps apart from the runs.
+    #[cfg_attr(
+        not(feature = "rtf"),
+        allow(dead_code, reason = "only the RTF projection writes unformatted text")
+    )]
+    Plain(String),
+    /// The whole run, through the ordinary run writer (an equation).
+    #[cfg(feature = "doc")]
+    Run,
+    /// The start of a link.
+    LinkStart,
+    /// The end of a link and its destination.
+    LinkEnd {
+        destination: String,
+        title: Option<String>,
+    },
+    /// A note reference.
+    Note(NoteKey),
+    /// A picture.
+    #[cfg(feature = "doc")]
+    Image(EmbeddedImage),
 }

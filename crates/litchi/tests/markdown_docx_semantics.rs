@@ -231,3 +231,84 @@ fn bookmark_boundaries_are_invisible_to_markdown() {
     let document_xml = r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:bookmarkStart w:id="0" w:name="_GoBack"/><w:r><w:t>kept</w:t></w:r><w:bookmarkEnd w:id="0"/></w:p></w:body></w:document>"#;
     assert_markdown(document_xml, "kept\n\n");
 }
+
+/// A one-paragraph-body document whose body is `body`, with the namespaces
+/// the inline wrappers use.
+fn body_document(body: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office"><w:body>{body}</w:body></w:document>"#
+    )
+}
+
+#[test]
+fn proofing_permission_and_comment_markers_are_invisible_to_markdown() {
+    assert_markdown(
+        &body_document(
+            r#"<w:p><w:permStart w:id="1" w:edGrp="everyone"/><w:commentRangeStart w:id="0"/><w:proofErr w:type="spellStart"/><w:r><w:t>Speling</w:t></w:r><w:proofErr w:type="spellEnd"/><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r><w:r><w:t xml:space="preserve"> kept</w:t></w:r><w:permEnd w:id="1"/></w:p>"#,
+        ),
+        "Speling kept\n\n",
+    );
+}
+
+#[test]
+fn smart_tags_custom_xml_and_insertions_show_their_runs() {
+    assert_markdown(
+        &body_document(
+            r#"<w:p><w:smartTag w:uri="urn:schemas-microsoft-com:office:smarttags" w:element="place"><w:smartTagPr><w:attr w:name="n" w:val="v"/></w:smartTagPr><w:r><w:t>Paris</w:t></w:r></w:smartTag><w:customXml w:element="city"><w:r><w:t xml:space="preserve"> and </w:t></w:r></w:customXml><w:ins w:id="1" w:author="a"><w:r><w:t>Rome</w:t></w:r></w:ins><w:del w:id="2" w:author="a"><w:r><w:delText>Oslo</w:delText></w:r></w:del></w:p>"#,
+        ),
+        "Paris and Rome\n\n",
+    );
+}
+
+#[test]
+fn simple_and_complex_fields_show_their_cached_results() {
+    assert_markdown(
+        &body_document(
+            r#"<w:p><w:r><w:t xml:space="preserve">Page </w:t></w:r><w:fldSimple w:instr=" PAGE "><w:r><w:t>3</w:t></w:r></w:fldSimple><w:r><w:t xml:space="preserve"> of </w:t></w:r><w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> NUMPAGES </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>9</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>"#,
+        ),
+        "Page 3 of 9\n\n",
+    );
+}
+
+#[test]
+fn page_and_column_breaks_separate_paragraphs() {
+    assert_markdown(
+        &body_document(
+            r#"<w:p><w:r><w:t>one</w:t><w:br w:type="page"/><w:t>two</w:t></w:r><w:r><w:br w:type="column"/></w:r><w:r><w:t>three</w:t><w:br/><w:t>four</w:t></w:r></w:p><w:p><w:r><w:br w:type="page"/></w:r></w:p><w:p><w:r><w:lastRenderedPageBreak/><w:t>five</w:t></w:r></w:p>"#,
+        ),
+        // A paragraph that holds only a page break is empty, as an empty
+        // paragraph is.
+        "one\n\ntwo\n\nthree\nfour\n\n\n\nfive\n\n",
+    );
+}
+
+#[test]
+fn symbols_and_positional_tabs_show_their_characters() {
+    assert_markdown(
+        &body_document(
+            r#"<w:p><w:r><w:t>a</w:t><w:sym w:font="Symbol" w:char="03B1"/><w:ptab w:relativeTo="margin" w:alignment="right" w:leader="none"/><w:t>b</w:t></w:r></w:p>"#,
+        ),
+        "a\u{3b1}\tb\n\n",
+    );
+}
+
+#[test]
+fn legacy_vml_pictures_project_as_images_and_bare_shapes_show_nothing() {
+    assert_markdown(
+        &body_document(
+            r#"<w:p><w:r><w:t xml:space="preserve">Logo </w:t></w:r><w:r><w:pict><v:shape alt="logo" style="width:10pt;height:10pt"><v:imagedata r:id="rIdImage" o:title="Logo"/></v:shape></w:pict></w:r><w:r><w:pict><v:line from="0,0" to="10,0"/></w:pict></w:r></w:p>"#,
+        ),
+        "Logo ![logo](<data:image/png;base64,iVBORw0KGgo=> \"Logo\")\n\n",
+    );
+}
+
+#[test]
+fn legacy_vml_text_boxes_are_refused() {
+    let document_xml = body_document(
+        r#"<w:p><w:r><w:pict><v:shape><v:textbox><w:txbxContent><w:p><w:r><w:t>boxed</w:t></w:r></w:p></w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>"#,
+    );
+    let (_temporary, routes) = routes(&docx(&document_xml));
+    for (route, file) in &routes {
+        assert_refused(file.to_markdown(), "VML text box", route);
+    }
+}

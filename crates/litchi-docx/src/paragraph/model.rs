@@ -655,6 +655,14 @@ impl OpaqueRunContent {
     pub fn self_contained_xml(&self) -> Result<Cow<'_, [u8]>> {
         self.source.self_contained_bytes()
     }
+    /// The legacy VML picture this child is, when it is a `w:pict`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the child's XML is malformed.
+    pub fn legacy_picture(&self) -> Result<Option<crate::object::LegacyPicture>> {
+        crate::object::parse_legacy_picture(self.xml_bytes())
+    }
 }
 
 impl Paragraph {

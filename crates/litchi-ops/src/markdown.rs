@@ -16,12 +16,14 @@ mod doc;
 mod document;
 #[cfg(feature = "docx")]
 mod docx;
-#[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
+#[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
 mod inline;
 #[cfg(any(feature = "pages", feature = "keynote"))]
 mod iwork;
 #[cfg(any(feature = "ppt", feature = "pptx", feature = "odp"))]
 mod presentation;
+#[cfg(feature = "rtf")]
+mod rtf;
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
 mod writer;
 

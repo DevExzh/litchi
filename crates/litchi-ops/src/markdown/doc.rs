@@ -16,7 +16,7 @@ use std::io::Read as _;
 use litchi_doc::body_text::Story;
 use litchi_doc::writer::PictureKind as Kind;
 
-use super::inline::{EmbeddedImage, NoteKey};
+use super::inline::{EmbeddedImage, NoteKey, Piece};
 use super::unrepresentable;
 use crate::Result;
 
@@ -43,27 +43,6 @@ struct Link {
     title: Option<String>,
     /// The position of the field's end mark.
     end: u32,
-}
-
-/// One piece of a projected paragraph, with the index of the run it comes
-/// from.
-#[derive(Debug)]
-pub(super) enum Piece {
-    /// Shown text of the run, written with the run's formatting.
-    Text(String),
-    /// The whole run, through the ordinary run writer (an equation).
-    Run,
-    /// The start of a link.
-    LinkStart,
-    /// The end of a link and its destination.
-    LinkEnd {
-        destination: String,
-        title: Option<String>,
-    },
-    /// A note reference.
-    Note(NoteKey),
-    /// A picture.
-    Image(EmbeddedImage),
 }
 
 /// A field the projection is inside.
@@ -242,6 +221,31 @@ impl<'d> DocContext<'d> {
                         .ok()
                         .and_then(|width| cp.checked_add(width))
                 });
+                // A field whose end mark is missing from the text still ends
+                // where the field table says: close its link there.
+                if link_open
+                    && character != '\u{15}'
+                    && let Some(cp) = here
+                    && stack
+                        .iter()
+                        .any(|frame| frame.opened && frame.link.is_some_and(|link| cp >= link.end))
+                {
+                    flush(&mut text, &mut pieces);
+                    while let Some(frame) = stack.pop() {
+                        if frame.opened
+                            && let Some(link) = frame.link
+                        {
+                            link_open = false;
+                            pieces.push((index, link_end(link)));
+                            pieces.extend(
+                                deferred_notes
+                                    .drain(..)
+                                    .map(|key| (index, Piece::Note(key))),
+                            );
+                            break;
+                        }
+                    }
+                }
                 match character {
                     '\u{13}' => {
                         flush(&mut text, &mut pieces);

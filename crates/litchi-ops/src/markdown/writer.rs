@@ -11,10 +11,17 @@ use litchi_markdown::{MarkdownOptions, TableStyle, escape};
 use memchr::memchr;
 
 #[cfg(feature = "doc")]
-use super::doc::{DocContext, Piece};
+use super::doc::DocContext;
 #[cfg(feature = "docx")]
 use super::docx::{ParagraphProjection, RunPiece, RunProjection};
-use super::inline::{EmbeddedImage, NoteKey, escape_html_attribute};
+#[cfg(any(feature = "doc", feature = "rtf"))]
+use super::inline::NoteKey;
+#[cfg(any(feature = "doc", feature = "rtf"))]
+use super::inline::Piece;
+#[cfg(feature = "doc")]
+use super::inline::{EmbeddedImage, escape_html_attribute};
+#[cfg(feature = "rtf")]
+use super::rtf::RtfContext;
 use super::{invariant, unrepresentable};
 use crate::Result;
 use crate::view::document::{Paragraph, Run, Table};
@@ -171,6 +178,7 @@ pub(super) struct MarkdownWriter {
     current_italic: bool,
     current_strikethrough: bool,
     /// The notes referenced so far, in first-reference order.
+    #[cfg(any(feature = "doc", feature = "rtf"))]
     notes: Vec<NoteKey>,
 }
 
@@ -467,7 +475,7 @@ fn doc_cell_parts(
         .into_iter();
     for (index, piece) in pieces {
         match piece {
-            Piece::Text(piece) => text.push_str(&piece),
+            Piece::Text(piece) | Piece::Plain(piece) => text.push_str(&piece),
             Piece::Run => {
                 let run = runs.get(index).ok_or_else(|| {
                     invariant("the DOC Markdown projection is not aligned with the runs")
@@ -531,6 +539,7 @@ impl MarkdownWriter {
             current_bold: false,
             current_italic: false,
             current_strikethrough: false,
+            #[cfg(any(feature = "doc", feature = "rtf"))]
             notes: Vec::new(),
         }
     }
@@ -799,6 +808,8 @@ impl MarkdownWriter {
             None,
             #[cfg(feature = "doc")]
             None,
+            #[cfg(feature = "rtf")]
+            None,
         )
     }
 
@@ -813,6 +824,7 @@ impl MarkdownWriter {
         explicit_heading_level: Option<u8>,
         #[cfg(feature = "docx")] projection: Option<&ParagraphProjection>,
         #[cfg(feature = "doc")] doc: Option<&DocContext<'_>>,
+        #[cfg(feature = "rtf")] rtf: Option<(&RtfContext, usize)>,
     ) -> Result<()> {
         #[cfg(feature = "docx")]
         if projection.is_none()
@@ -897,10 +909,35 @@ impl MarkdownWriter {
                 self.write_list_prefix(list_info)?;
             }
             let runs: Vec<Run> = runs.into_iter().map(Run::Doc).collect();
-            self.write_doc_pieces(&runs, pieces)?;
+            self.write_pieces(&runs, pieces)?;
             self.close_formatting();
             self.buffer.push_str("\n\n");
             return Ok(());
+        }
+
+        #[cfg(feature = "rtf")]
+        if let Some((context, index)) = rtf
+            && let Paragraph::Rtf(_) = para
+        {
+            let runs = para.runs()?;
+            let texts = runs.iter().map(Run::text).collect::<Result<Vec<_>>>()?;
+            let text = texts.concat();
+            let list_info = resolved_list
+                .cloned()
+                .or_else(|| self.detect_list_item(&text));
+            let skip = list_info
+                .as_ref()
+                .filter(|info| info.origin != ListOrigin::Semantic)
+                .map_or(0, |info| info.content_start);
+            if let Some(pieces) = context.project(index, &texts, skip)? {
+                if let Some(list_info) = &list_info {
+                    self.write_list_prefix(list_info)?;
+                }
+                self.write_pieces(&runs, pieces)?;
+                self.close_formatting();
+                self.buffer.push_str("\n\n");
+                return Ok(());
+            }
         }
 
         #[cfg(feature = "docx")]
@@ -1169,27 +1206,41 @@ impl MarkdownWriter {
 
     /// Write a DOC paragraph's projected pieces. Text takes its run's
     /// formatting; without styles, adjacent text is escaped as one string.
-    #[cfg(feature = "doc")]
-    fn write_doc_pieces(&mut self, runs: &[Run], pieces: Vec<(usize, Piece)>) -> Result<()> {
+    #[cfg(any(feature = "doc", feature = "rtf"))]
+    fn write_pieces(&mut self, runs: &[Run], pieces: Vec<(usize, Piece)>) -> Result<()> {
+        let run_at = |index: usize| {
+            runs.get(index).ok_or_else(|| {
+                invariant("the Markdown inline projection is not aligned with the runs")
+            })
+        };
         let mut plain = String::new();
         for (index, piece) in pieces {
-            let run = runs.get(index).ok_or_else(|| {
-                invariant("the DOC Markdown projection is not aligned with the runs")
-            })?;
-            if let Piece::Text(text) = piece {
-                if self.options.include_styles {
-                    self.write_run_text(run, Some(text))?;
-                } else {
+            match piece {
+                Piece::Text(text) if self.options.include_styles => {
+                    self.write_run_text(run_at(index)?, Some(text))?;
+                    continue;
+                },
+                Piece::Text(text) => {
                     plain.push_str(&text);
-                }
-                continue;
+                    continue;
+                },
+                Piece::Plain(text) if !self.options.include_styles => {
+                    plain.push_str(&text);
+                    continue;
+                },
+                _ => {},
             }
             if !plain.is_empty() {
                 self.write_literal(&std::mem::take(&mut plain));
             }
             match piece {
                 Piece::Text(_) => {},
-                Piece::Run => self.write_run(run)?,
+                Piece::Plain(text) => {
+                    self.close_formatting();
+                    self.write_literal(&text);
+                },
+                #[cfg(feature = "doc")]
+                Piece::Run => self.write_run(run_at(index)?)?,
                 Piece::LinkStart => {
                     self.close_formatting();
                     self.buffer.push('[');
@@ -1203,6 +1254,7 @@ impl MarkdownWriter {
                     self.note_referenced(key);
                     key.write_reference(&mut self.buffer);
                 },
+                #[cfg(feature = "doc")]
                 Piece::Image(image) => {
                     self.close_formatting();
                     image.write(&mut self.buffer);
@@ -1843,7 +1895,7 @@ impl MarkdownWriter {
     }
 
     /// Record a reference to `key`, whose definition follows the body.
-    #[cfg(any(feature = "doc", feature = "docx"))]
+    #[cfg(any(feature = "doc", feature = "rtf"))]
     fn note_referenced(&mut self, key: NoteKey) {
         if !self.notes.contains(&key) {
             self.notes.push(key);
@@ -1851,6 +1903,7 @@ impl MarkdownWriter {
     }
 
     /// The notes referenced so far, in first-reference order.
+    #[cfg(feature = "doc")]
     pub(super) fn referenced_notes(&self) -> &[NoteKey] {
         &self.notes
     }
