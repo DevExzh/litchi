@@ -209,3 +209,26 @@ fn binary_external_references_keep_their_caches_and_local_dependents() {
     assert_eq!(dependent.formula.as_deref(), Some("of:=[.B2]+[.B3]"));
     assert_eq!(dependent.value, CellValue::Number(63.75));
 }
+
+#[test]
+fn excel_macro_sheet_loses_its_kind_at_its_own_tab_position() {
+    let bytes = include_bytes!("../../../test-data/microsoft-office/excel/excel-legacy-sheets.xls");
+    let converted = convert(bytes, FileFormat::Ods, &Options::new()).unwrap();
+    let kinds: Vec<_> = converted
+        .report
+        .findings()
+        .iter()
+        .filter(|f| f.category == litchi_convert::Category::SheetKinds)
+        .collect();
+    assert_eq!(kinds.len(), 1);
+    assert_eq!(
+        kinds[0].location,
+        litchi_convert::Location::Sheet { sheet: 0 }
+    );
+    assert_eq!(kinds[0].severity, litchi_convert::Severity::Dropped);
+    let workbook = litchi_ods::Package::from_bytes(&converted.output)
+        .unwrap()
+        .workbook()
+        .unwrap();
+    assert_eq!(workbook.sheets()[0].name, "Macro_016");
+}

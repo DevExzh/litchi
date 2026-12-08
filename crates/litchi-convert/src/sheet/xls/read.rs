@@ -84,9 +84,19 @@ pub(crate) fn read(
             litchi_xls::SheetKind::ChartSheet => SheetKind::Chart,
             litchi_xls::SheetKind::VbaModule => SheetKind::Macro,
         };
-        if let Some(index) = tab.parsed_worksheet_index()
-            && let Ok(worksheet) = reader.xls_worksheet(index)
+        let worksheet = tab
+            .parsed_worksheet_index()
+            .and_then(|index| reader.xls_worksheet(index).ok());
+        // ODS carries worksheet data but has no Excel macro or chart sheet kind.
+        if sheet.kind != SheetKind::Worksheet && (target == FileFormat::Ods || worksheet.is_none())
         {
+            recorder.dropped(
+                Category::SheetKinds,
+                Location::Sheet { sheet: tab_index },
+                Reason::NotYetSupported,
+            )?;
+        }
+        if let Some(worksheet) = worksheet {
             read_sheet(
                 target,
                 reader,
@@ -97,12 +107,6 @@ pub(crate) fn read(
                 &mut sheet,
                 &mut workbook.strings,
                 recorder,
-            )?;
-        } else if sheet.kind != SheetKind::Worksheet {
-            recorder.dropped(
-                Category::SheetKinds,
-                Location::Sheet { sheet: tab_index },
-                Reason::NotYetSupported,
             )?;
         }
         workbook.sheets.push(sheet);
