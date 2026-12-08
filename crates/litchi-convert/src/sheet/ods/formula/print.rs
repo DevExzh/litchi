@@ -221,8 +221,15 @@ fn defined_name(out: &mut String, name: &NameRef) -> Printed<()> {
 }
 
 fn function(out: &mut String, name: &str) -> Printed<()> {
-    let name = name.strip_prefix("_xlfn.").unwrap_or(name);
-    let name = name.strip_prefix("_xlws.").unwrap_or(name);
+    let uppercase;
+    let name = if name.bytes().any(|c| c.is_ascii_lowercase()) {
+        uppercase = name.to_ascii_uppercase();
+        uppercase.as_str()
+    } else {
+        name
+    };
+    let name = name.strip_prefix("_XLFN.").unwrap_or(name);
+    let name = name.strip_prefix("_XLWS.").unwrap_or(name);
     let mapped = match name {
         "FORMULATEXT" => "FORMULA",
         "SKEW.P" => "SKEWP",
@@ -235,10 +242,83 @@ fn function(out: &mut String, name: &str) -> Printed<()> {
             out.push_str("LEGACY.");
             name
         },
-        "CEILING" | "FLOOR" | "CEILING.MATH" | "FLOOR.MATH" | "CEILING.PRECISE"
-        | "FLOOR.PRECISE" | "ISO.CEILING" | "STDEV.P" | "STDEV.S" | "VAR.P" | "VAR.S"
-        | "COVARIANCE.P" | "COVARIANCE.S" | "NETWORKDAYS.INTL" | "WORKDAY.INTL" | "AGGREGATE"
-        | "IFS" | "SWITCH" | "TEXTJOIN" | "CONCAT" | "XLOOKUP" | "XMATCH" | "BAHTTEXT" => {
+        "AGGREGATE"
+        | "BAHTTEXT"
+        | "BETA.DIST"
+        | "BETA.INV"
+        | "BINOM.DIST"
+        | "BINOM.INV"
+        | "CEILING"
+        | "CEILING.MATH"
+        | "CEILING.PRECISE"
+        | "CHISQ.DIST"
+        | "CHISQ.DIST.RT"
+        | "CHISQ.INV"
+        | "CHISQ.INV.RT"
+        | "CHISQ.TEST"
+        | "CONCAT"
+        | "CONFIDENCE.NORM"
+        | "CONFIDENCE.T"
+        | "COVARIANCE.P"
+        | "COVARIANCE.S"
+        | "ERF.PRECISE"
+        | "ERFC.PRECISE"
+        | "EXPON.DIST"
+        | "F.DIST.RT"
+        | "F.INV.RT"
+        | "F.TEST"
+        | "FLOOR"
+        | "FLOOR.MATH"
+        | "FLOOR.PRECISE"
+        | "FORECAST.ETS"
+        | "FORECAST.ETS.CONFINT"
+        | "FORECAST.ETS.SEASONALITY"
+        | "FORECAST.ETS.STAT"
+        | "FORECAST.LINEAR"
+        | "GAMMA.DIST"
+        | "GAMMA.INV"
+        | "GAMMALN.PRECISE"
+        | "HYPGEOM.DIST"
+        | "IFS"
+        | "ISO.CEILING"
+        | "LOGNORM.DIST"
+        | "LOGNORM.INV"
+        | "MAXIFS"
+        | "MINIFS"
+        | "MODE.MULT"
+        | "MODE.SNGL"
+        | "NEGBINOM.DIST"
+        | "NETWORKDAYS.INTL"
+        | "NORM.DIST"
+        | "NORM.INV"
+        | "NORM.S.DIST"
+        | "NORM.S.INV"
+        | "PERCENTILE.EXC"
+        | "PERCENTILE.INC"
+        | "PERCENTRANK.EXC"
+        | "PERCENTRANK.INC"
+        | "POISSON.DIST"
+        | "QUARTILE.EXC"
+        | "QUARTILE.INC"
+        | "RANK.AVG"
+        | "RANK.EQ"
+        | "STDEV.P"
+        | "STDEV.S"
+        | "SWITCH"
+        | "T.DIST"
+        | "T.DIST.2T"
+        | "T.DIST.RT"
+        | "T.INV"
+        | "T.INV.2T"
+        | "T.TEST"
+        | "TEXTJOIN"
+        | "VAR.P"
+        | "VAR.S"
+        | "WEIBULL.DIST"
+        | "WORKDAY.INTL"
+        | "XLOOKUP"
+        | "XMATCH"
+        | "Z.TEST" => {
             out.push_str("COM.MICROSOFT.");
             name
         },
@@ -308,6 +388,22 @@ mod tests {
             ("IF(A1,,B1)", "IF([.A1];;[.B1])"),
             ("NOW()", "NOW()"),
             ("Named_Total", "Named_Total"),
+            (
+                "_xlfn.NORM.DIST(0,0,1,TRUE)",
+                "COM.MICROSOFT.NORM.DIST(0;0;1;TRUE())",
+            ),
+            (
+                "_xlfn.PERCENTILE.INC(A1:A2,0.5)",
+                "COM.MICROSOFT.PERCENTILE.INC([.A1:.A2];0.5)",
+            ),
+            (
+                "_xlfn.RANK.EQ(3,A1:A2)",
+                "COM.MICROSOFT.RANK.EQ(3;[.A1:.A2])",
+            ),
+            (
+                "_xlfn.MODE.SNGL(A1:A3)",
+                "COM.MICROSOFT.MODE.SNGL([.A1:.A3])",
+            ),
             ("Tax.Rate*2", "Tax.Rate*2"),
             ("_Total", "_Total"),
             ("MAX(A1,MIN(B1,4))", "MAX([.A1];MIN([.B1];4))"),
@@ -330,6 +426,18 @@ mod tests {
         for (source, expected) in cases {
             let parsed = text::parse(source).unwrap_or_else(|e| panic!("{source}: {e:?}"));
             assert_eq!(formula(&parsed), Ok(format!("of:={expected}")), "{source}");
+        }
+        // BIFF readers can supply names without the text parser's normalization.
+        for (name, expected) in [
+            ("sUm", "SUM"),
+            ("_XlFn._xLwS.nOrM.s.DiSt", "COM.MICROSOFT.NORM.S.DIST"),
+            ("_XLFN.f.InV", "FINV"),
+            ("_XLFN.logNoRm.InV", "COM.MICROSOFT.LOGNORM.INV"),
+            ("_xlfn.FORECAST.LINEAR", "COM.MICROSOFT.FORECAST.LINEAR"),
+        ] {
+            let mut printed = String::new();
+            function(&mut printed, name).unwrap();
+            assert_eq!(printed, expected);
         }
         let binary = |op, l, r| Expr::Binary(op, Box::new(l), Box::new(r));
         let add = binary(BinaryOp::Add, Expr::Number(1.), Expr::Number(2.));
