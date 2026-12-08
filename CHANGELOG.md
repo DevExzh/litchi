@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- Document Markdown places inline content it used to refuse: DOC hyperlinks, footnotes, endnotes and pictures, RTF hyperlinks, footnotes and endnotes, and DOCX VML pictures, proofing and comment markers, smart tags, custom XML, tracked changes, field results and page or column breaks. DOC field instructions no longer appear in the text. `OpaqueRunContent::legacy_picture` (`litchi_docx`) and `Tree::{paragraph_text_ranges, notes_with_placement}` (`litchi_rtf`) expose the placement data.
 - DOC exposes table list labels through `Paragraph::list_label` and nested
   cell content through `Cell::paragraphs_including_nested`. Markdown renders
   the visible numbers and bullets.
