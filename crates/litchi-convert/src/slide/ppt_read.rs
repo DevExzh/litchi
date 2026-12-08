@@ -285,7 +285,7 @@ pub(crate) fn read(
     // An unreadable property-set stream costs only the properties it
     // supplies: the other stream's are carried.
     if let Some(stream) = package.unreadable_property_set() {
-        reader.recorder.unreadable_property_set(stream, false)?;
+        reader.recorder.unreadable_property_set(stream, true)?;
     }
     let (document_summary, thumbnail) = super::metadata::read(package, &mut deck, reader.recorder)?;
     Ok(super::model::SourceDeck {
@@ -458,13 +458,26 @@ impl Reader<'_, '_, '_> {
             Location::Document,
         )?;
         let omit_title = atom.as_ref().is_some_and(|a| a.omit_title_place);
+        let modern_master = |record: &Record| {
+            record
+                .find_child(RecordType::RoundTripOriginalMainMasterId12Atom)
+                .is_some()
+                || record
+                    .find_child(RecordType::RoundTripContentMasterInfo12Atom)
+                    .is_some()
+        };
+        let modern_print = inventory
+            .main()
+            .iter()
+            .any(|main| modern_master(main.record()));
+        let source_limits = presentation.source_limits();
         let mut master_headers = Vec::new();
         let mut master_ids: Vec<u32> = Vec::new();
         for (index, main) in inventory.main().iter().enumerate() {
             let record = main.record();
             let scheme = scheme_from_record(record).unwrap_or_else(default_scheme);
             self.scheme = scheme;
-            let shapes = self.drawing(record, Host::Master(index), &[])?;
+            let mut shapes = self.drawing(record, Host::Master(index), &[])?;
             let (title_style, body_style, other_style) = self.master_styles(record);
             let theme = Theme {
                 name: None,
@@ -489,8 +502,20 @@ impl Reader<'_, '_, '_> {
                 self.recorder,
                 Location::Master { index },
             )?;
+            if !modern_master(record)
+                && let Some(hf) = &defaults
+            {
+                super::headers::apply(&mut shapes, hf, super::headers::Page::SlideMaster, false);
+            }
             deck.masters.push(Master {
-                header_footer: defaults.as_ref().map(super::headers::flags),
+                header_footer: super::headers::master_flags(
+                    record,
+                    modern_master(record),
+                    defaults.as_ref(),
+                    &source_limits,
+                    Location::Master { index },
+                    self.recorder,
+                )?,
                 theme,
                 shapes,
                 background,
@@ -557,13 +582,11 @@ impl Reader<'_, '_, '_> {
             if let Some(record) = record {
                 self.scheme = scheme_from_record(record).unwrap_or_else(default_scheme);
                 let mut shapes = self.drawing(record, Host::PrintMaster, &[])?;
-                if let Some(hf) = &print_defaults {
+                if !modern_print && let Some(hf) = &print_defaults {
                     super::headers::apply(
                         &mut shapes,
-                        &[],
                         hf,
-                        None,
-                        deck.notes_size.unwrap_or((6_858_000, 9_144_000)),
+                        super::headers::Page::PrintMaster,
                         false,
                     );
                 }
@@ -574,7 +597,14 @@ impl Reader<'_, '_, '_> {
                         colors: theme_colors(&self.scheme),
                         ..deck.theme.clone()
                     },
-                    header_footer: print_defaults.as_ref().map(super::headers::flags),
+                    header_footer: super::headers::master_flags(
+                        record,
+                        modern_print,
+                        print_defaults.as_ref(),
+                        &source_limits,
+                        Location::Document,
+                        self.recorder,
+                    )?,
                 });
             }
         }
@@ -705,10 +735,16 @@ impl Reader<'_, '_, '_> {
             {
                 super::headers::apply(
                     &mut shapes,
-                    &deck.masters[master].shapes,
                     &hf,
-                    Some(deck.first_slide_number.saturating_add(index as u32)),
-                    (deck.width, deck.height),
+                    super::headers::Page::Slide {
+                        number: deck.first_slide_number.saturating_add(index as u32),
+                        local: slide
+                            .record()
+                            .find_child(RecordType::HeadersFooters)
+                            .is_some(),
+                        master: &deck.masters[master].shapes,
+                        layout: &deck.masters[master].layouts[layout].shapes,
+                    },
                     omit_title && role == LayoutRole::Title,
                 );
             }

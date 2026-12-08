@@ -185,7 +185,10 @@ fn print_masters_and_slide_specific_footer_text_and_fields_are_reachable() {
     assert!(!local.contains("Global Slide Footer"));
     assert!(global.contains("type=\"slidenum\"") && local.contains("type=\"slidenum\""));
     let (pkg, _) = reopen(MODERN_FOOTER);
-    let local = xml(pkg.opc().unwrap(), "/ppt/slides/slide1.xml");
+    let opc = pkg.opc().unwrap();
+    let print = xml(opc, "/ppt/handoutMasters/handoutMaster1.xml");
+    assert!(print.contains(r#"<p:hf dt="0" hdr="1" ftr="1" sldNum="1"/>"#));
+    let local = xml(opc, "/ppt/slides/slide1.xml");
     assert!(local.contains("<p:ph type=\"ftr\"") && local.contains("Slide footer"));
     let footer = local
         .split("<p:sp>")
@@ -290,4 +293,51 @@ fn geometric_text_keeps_its_drawingml_text_warp_and_unicode_content() {
     assert_eq!(report.findings_in(Category::Shapes).count(), 0);
     let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide1.xml");
     assert!(slide.contains("<a:prstTxWarp prst=\"textPlain\"") && slide.contains("בדיקה"));
+}
+
+#[test]
+fn an_unreadable_graph_uses_its_frame_preview_and_a_chart_finding() {
+    use litchi_ppt::embedded::{
+        object::{ExternalObject, ObjectSubtype},
+        storage::{Kind, Storage},
+    };
+    let source = litchi_ppt::Package::from_bytes(include_bytes!(
+        "../../../test-data/poi/test-data/slideshow/bug61881.ppt"
+    ))
+    .unwrap();
+    let id = source
+        .presentation()
+        .unwrap()
+        .ole_objects()
+        .unwrap()
+        .unwrap()
+        .objects
+        .into_iter()
+        .find_map(|object| match object {
+            ExternalObject::Object(d)
+                if d.object.subtype == ObjectSubtype::Graph
+                    || d.program_id
+                        .as_deref()
+                        .is_some_and(|p| p.starts_with("MSGraph")) =>
+            {
+                Some(d.object.persist_id)
+            },
+            _ => None,
+        })
+        .unwrap();
+    let mut edit = source.edit_objects().unwrap();
+    edit.replace_storage(
+        id,
+        Storage::uncompressed(Kind::OleObject, vec![1, 2, 3]).unwrap(),
+    )
+    .unwrap();
+    let input = edit.commit().unwrap().into_package();
+    let converted = litchi_convert::slide::ppt_to_pptx(&input, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Charts)
+            .any(|f| f.reason == litchi_convert::Reason::ReplacedByPicture)
+    );
+    assert_eq!(converted.report.converted(Category::Charts), 0);
 }

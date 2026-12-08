@@ -6,7 +6,7 @@ use litchi_ppt::{
 };
 
 use super::model::{
-    FieldKind, HeaderFooter, Placeholder, PlaceholderKind as Kind, Shape, ShapeKind, TextBody, Xfrm,
+    FieldKind, HeaderFooter, Placeholder, PlaceholderKind as Kind, Shape, ShapeKind, TextBody,
 };
 use crate::error::Result;
 use crate::report::{Category, Location, Reason, Recorder};
@@ -78,20 +78,64 @@ pub(super) fn flags(source: &Source) -> HeaderFooter {
     }
 }
 
-pub(super) fn apply(
-    shapes: &mut Vec<Shape>,
-    inherited: &[Shape],
-    source: &Source,
-    page_number: Option<u32>,
-    size: (i64, i64),
-    omit: bool,
-) {
+/// Older decks use the HeadersFootersAtom for both visibility and display
+/// text. PowerPoint 2007 saves the master defaults separately and retains
+/// each displayed placeholder in the drawing itself.
+pub(super) fn master_flags(
+    record: &Record,
+    modern: bool,
+    legacy: Option<&Source>,
+    limits: &litchi_ppt::SourceLimits,
+    location: Location,
+    recorder: &mut Recorder<'_>,
+) -> Result<Option<HeaderFooter>> {
+    if !modern {
+        return Ok(legacy.map(flags));
+    }
+    match litchi_ppt::SlideExtension::parse(record, limits) {
+        Ok(extension) => Ok(extension.header_footer_defaults.map(|f| HeaderFooter {
+            date: f.include_date,
+            header: f.include_header,
+            footer: f.include_footer,
+            number: f.include_slide_number,
+        })),
+        Err(_) => {
+            recorder.degraded(Category::HeadersFooters, location, Reason::UnreadableSource)?;
+            Ok(None)
+        },
+    }
+}
+
+pub(super) enum Page<'a> {
+    Slide {
+        number: u32,
+        local: bool,
+        layout: &'a [Shape],
+        master: &'a [Shape],
+    },
+    SlideMaster,
+    PrintMaster,
+}
+
+pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, omit: bool) {
+    let (page_number, inherited, master): (_, &[Shape], &[Shape]) = match page {
+        Page::Slide {
+            number,
+            layout,
+            master,
+            ..
+        } => (Some(number), layout, master),
+        _ => (None, &[], &[]),
+    };
     let flags = flags(source);
     for (kind, visible) in [
         (Kind::Date, flags.date),
         (Kind::Footer, flags.footer),
         (Kind::SlideNumber, flags.number),
-        (Kind::Header, flags.header && page_number.is_none()),
+        (
+            Kind::Header,
+            flags.header && matches!(page, Page::PrintMaster),
+        ),
     ] {
         let matches = |s: &Shape| s.placeholder.is_some_and(|p| p.kind == kind);
         let visible = visible && !omit;
@@ -102,42 +146,42 @@ pub(super) fn apply(
             Kind::Header => source.display_header(),
             _ => None,
         };
-        if !visible && existing.is_none() && stored.is_none() {
+        if !visible
+            && existing.is_none()
+            && (stored.is_none() || matches!(page, Page::Slide { local: false, .. }))
+        {
             continue;
         }
-        let template = inherited.iter().find(|s| matches(s));
+        let template = inherited
+            .iter()
+            .chain(master)
+            .find(|s| matches(s) && !(s.id == 0 && s.hidden && s.xfrm.is_none()));
         let shape = match existing {
             Some(index) => &mut shapes[index],
             None => {
-                let mut shape = template.cloned().unwrap_or_else(|| {
+                let mut shape = if let Some(template) = template {
+                    template.clone()
+                } else {
+                    // The display bit alone cannot draw a field: PowerPoint
+                    // places it at the matching placeholder. Preserve dormant
+                    // local text without introducing a visible shape.
+                    if stored.is_none_or(str::is_empty)
+                        || matches!(page, Page::Slide { local: false, .. })
+                    {
+                        continue;
+                    }
                     let mut shape = Shape::new(0, ShapeKind::Shape { text_box: true });
                     shape.placeholder = Some(Placeholder { kind, index: 0 });
-                    let column = match kind {
-                        Kind::Footer => 1,
-                        Kind::SlideNumber => 2,
-                        _ => 0,
-                    };
-                    shape.xfrm = Some(Xfrm {
-                        x: size.0 * column / 3,
-                        y: if kind == Kind::Header {
-                            0
-                        } else {
-                            size.1 * 93 / 100
-                        },
-                        cx: size.0 / 3,
-                        cy: size.1 * 7 / 100,
-                        ..Xfrm::default()
-                    });
+                    shape.hidden = true;
                     shape
-                });
+                };
                 shape.id = 0;
-                shape.hidden = false;
                 shapes.push(shape);
                 let last = shapes.len() - 1;
                 &mut shapes[last]
             },
         };
-        if !visible {
+        if !visible && !matches!(page, Page::SlideMaster) {
             shape.hidden = true;
         }
         // Recent PowerPoint versions store the slide's actual text on the
@@ -159,7 +203,7 @@ pub(super) fn apply(
             ),
             _ => (
                 cached
-                    .filter(|_| existing.is_some())
+                    .filter(|_| existing.is_some() && !matches!(page, Page::SlideMaster))
                     .or(stored)
                     .or(cached)
                     .unwrap_or_default()

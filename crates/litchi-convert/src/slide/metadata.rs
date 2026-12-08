@@ -378,6 +378,52 @@ fn extended(
         if let Some(s) = string(ds::CONTENT_TYPE) {
             source_property(custom, "OLE Content Type", s.into(), recorder)?;
         }
+        for identifier in section.property_ids() {
+            match identifier {
+                ds::DIGITAL_SIGNATURE => recorder.dropped(
+                    Category::DigitalSignatures,
+                    Location::Document,
+                    Reason::NotRepresentable,
+                )?,
+                ds::CODEPAGE
+                | ds::CATEGORY
+                | ds::PRESENTATION_FORMAT
+                | ds::BYTE_COUNT
+                | ds::LINE_COUNT
+                | ds::PARAGRAPH_COUNT
+                | ds::SLIDE_COUNT
+                | ds::NOTE_COUNT
+                | ds::HIDDEN_COUNT
+                | ds::MULTIMEDIA_CLIP_COUNT
+                | ds::SCALE
+                | ds::HEADING_PAIRS
+                | ds::DOCUMENT_PARTS
+                | ds::MANAGER
+                | ds::COMPANY
+                | ds::LINKS_DIRTY
+                | ds::CHARACTER_COUNT_WITH_SPACES
+                | ds::SHARED_DOCUMENT
+                | ds::LINK_BASE
+                | ds::HYPERLINKS_CHANGED
+                | ds::VERSION
+                | ds::CONTENT_TYPE
+                | ds::CONTENT_STATUS
+                | ds::LANGUAGE
+                | ds::DOCUMENT_VERSION => {},
+                _ => {
+                    if let Some(value) = section.property(identifier).and_then(scalar) {
+                        source_property(
+                            custom,
+                            &format!("OLE Document Summary 0x{identifier:08X}"),
+                            value,
+                            recorder,
+                        )?;
+                    } else {
+                        loss(recorder)?;
+                    }
+                },
+            }
+        }
         if let Some(Value::HeadingPairs(pairs)) = section.property(ds::HEADING_PAIRS) {
             let _ = write!(
                 vectors,
