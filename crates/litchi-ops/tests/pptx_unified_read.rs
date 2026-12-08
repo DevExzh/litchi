@@ -716,6 +716,28 @@ fn a_compatibility_graphic_frame_does_not_refuse_the_slide() {
 }
 
 #[test]
+fn powerpoint_compatibility_transition_is_visible_on_the_first_slide() {
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.pptx");
+    for file in files(bytes.to_vec()) {
+        assert_eq!(
+            property(&file.get("/slide[1]").unwrap(), "transition").as_deref(),
+            Some("fade")
+        );
+        let edited = file
+            .set(
+                "/slide[1]",
+                litchi_ops::props! { litchi_ops::Key::wire("transition") => "push-right" },
+            )
+            .unwrap();
+        assert_eq!(
+            property(&edited.get("/slide[1]").unwrap(), "transition").as_deref(),
+            Some("push")
+        );
+    }
+}
+
+#[test]
 fn authored_shape_slide_crop_and_merge_properties_reach_both_owners() {
     let bytes = presentation::bytes();
     let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();

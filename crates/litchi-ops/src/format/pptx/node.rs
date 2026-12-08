@@ -141,7 +141,7 @@ pub(super) struct SlideItem {
     /// and decodes nothing.
     pub(super) listed: bool,
     scene: OnceLock<SharedScene>,
-    facts: OnceLock<SlideFacts>,
+    facts: OnceLock<Arc<SlideFacts>>,
 }
 
 impl SlideItem {
@@ -172,7 +172,7 @@ impl SlideItem {
         let facts = file
             .slide_facts(self.position as usize)?
             .ok_or_else(|| missing_slide(self.position))?;
-        Ok(self.facts.get_or_init(|| facts))
+        Ok(self.facts.get_or_init(|| Arc::new(facts)))
     }
 }
 
@@ -2225,9 +2225,11 @@ impl<'a> Props<'a> {
                 }
             },
             PropKind::Slide(facts, visual) => match SlideKey::at(index)? {
-                SlideKey::Background | SlideKey::Transition => {
-                    visual.value(SLIDE_PROPS[index].name)
-                },
+                SlideKey::Background => visual.value("background"),
+                SlideKey::Transition => facts
+                    .transition
+                    .as_deref()
+                    .map(|name| Value::Text(Cow::Borrowed(name))),
                 SlideKey::Layout => facts
                     .layout
                     .as_deref()

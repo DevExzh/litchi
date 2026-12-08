@@ -30,7 +30,6 @@ pub(super) struct Visual {
     pub(super) line: Option<String>,
     pub(super) width: Option<i64>,
     pub(super) geometry: Option<String>,
-    pub(super) transition: Option<String>,
     crop: Option<[f64; 4]>,
 }
 
@@ -45,7 +44,6 @@ enum Part {
     Fill,
     LineFill,
     PictureFill,
-    Transition,
     Other,
 }
 
@@ -85,7 +83,6 @@ impl Visual {
                 (Some(Part::Root), b"cSld") if pml => Part::SlideData,
                 (Some(Part::SlideData), b"bg") if pml => Part::Background,
                 (Some(Part::Background), b"bgPr") if pml => Part::BackgroundProps,
-                (Some(Part::Root), b"transition") if pml => Part::Transition,
                 (Some(Part::ShapeProps | Part::BackgroundProps), b"solidFill") if dml => Part::Fill,
                 (Some(Part::Line), b"solidFill") if dml => Part::LineFill,
                 (Some(Part::ShapeProps | Part::BackgroundProps), b"noFill") if dml => {
@@ -145,11 +142,6 @@ impl Visual {
                     }
                     continue;
                 },
-                (Some(Part::Transition), name) if pml && !matches!(name, b"sndAc" | b"extLst") => {
-                    result.transition =
-                        Some(std::str::from_utf8(name).map_err(malformed)?.to_owned());
-                    Part::Other
-                },
                 _ => Part::Other,
             };
             if open {
@@ -169,7 +161,6 @@ impl Visual {
             "line" => self.line.clone().map(|s| Value::Text(Cow::Owned(s))),
             "geometry" => self.geometry.clone().map(|s| Value::Text(Cow::Owned(s))),
             "lineWidth" => self.width.map(|v| Value::Length(Length::from_emu(v))),
-            "transition" => self.transition.clone().map(|s| Value::Text(Cow::Owned(s))),
             "crop" => Some(Value::Text(Cow::Owned(
                 self.crop?
                     .map(|v| super::super::text::decimal(v, 3))
