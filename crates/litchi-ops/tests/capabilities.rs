@@ -154,13 +154,13 @@ fn xls_capabilities_expose_write_surface() {
     assert!(sheet.property(litchi_ops::Key::wire("name")).unwrap().set());
     assert!(sheet.property(litchi_ops::Key::wire("name")).unwrap().add());
     assert!(
-        !sheet
+        sheet
             .property(litchi_ops::Key::wire("hidden"))
             .unwrap()
             .set()
     );
     assert!(
-        !sheet
+        sheet
             .property(litchi_ops::Key::wire("visibility"))
             .unwrap()
             .set()
@@ -170,7 +170,6 @@ fn xls_capabilities_expose_write_surface() {
         ("set", "cell", "non-scalar-properties"),
         ("set", "cell", "existing-formula-cells"),
         ("set", "cell", "native-dependency-closure"),
-        ("set", "sheet", "tab-state"),
         ("remove", "sheet", "native-dependency-closure"),
         ("move", "sheet", "native-dependency-closure"),
         ("add", "row", "native-dependency-closure"),

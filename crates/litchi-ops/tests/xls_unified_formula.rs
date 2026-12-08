@@ -244,15 +244,16 @@ fn invalid_and_unsupported_formula_writes_are_typed_and_atomic() {
         )
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidArgument);
-    // An existing formula record is not replaced.
-    let error = owner
+    let updated = owner
         .set(
             "/Data/A3",
             props! { litchi_ops::Key::wire("formula") => "A1*3" },
         )
-        .unwrap_err();
-    assert_eq!(error.code(), Code::UnsupportedCapability);
-    assert_eq!(error.property_wire(), Some("formula"));
+        .unwrap();
+    assert_eq!(
+        property(&updated, "/Data/A3", "formula").as_deref(),
+        Some("(A1*3)")
+    );
     assert_eq!(owner.to_bytes().unwrap(), bytes);
 }
 
