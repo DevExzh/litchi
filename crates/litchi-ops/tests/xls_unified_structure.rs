@@ -528,3 +528,46 @@ fn array_formulas_and_data_tables_move_with_their_cells() {
         }
     }
 }
+
+#[test]
+fn hiding_first_visible_and_active_tabs_updates_their_windows() {
+    for (fixture, tab, active, first) in [("216485.xls", 0, 1, 1), ("631641.xls", 2, 3, 0)] {
+        let bytes = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-data/govdocs1/xls")
+                .join(fixture),
+        )
+        .unwrap();
+        for eager in [true, false] {
+            let owner = open_owner(&bytes, eager);
+            let edited = owner
+                .set(
+                    format!("/sheet[{}]", tab + 1).as_str(),
+                    props! {litchi_ops::Key::wire("hidden")=>true},
+                )
+                .unwrap();
+            let native = litchi_xls::Package::from_bytes(&edited.to_bytes().unwrap()).unwrap();
+            let reader = native.reader_ref().unwrap();
+            let window = reader.workbook_view().primary_window().unwrap();
+            assert_eq!(window.active_sheet_index(), active);
+            assert_eq!(window.first_visible_sheet_index(), first);
+            assert_eq!(window.selected_sheet_count(), 1);
+            assert!(
+                !reader
+                    .xls_worksheet(tab)
+                    .unwrap()
+                    .worksheet_view()
+                    .unwrap()
+                    .is_selected()
+            );
+            assert!(
+                reader
+                    .xls_worksheet(usize::from(active))
+                    .unwrap()
+                    .worksheet_view()
+                    .unwrap()
+                    .is_selected()
+            );
+        }
+    }
+}
