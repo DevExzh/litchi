@@ -200,10 +200,10 @@ fn tokens(text: &str) -> Vec<Range<usize>> {
 /// at its own position. Each region is narrowed to the characters that
 /// actually differ.
 ///
-/// Text needing more than [`MAX_EDITS`] word edits is treated as rewritten:
-/// one region between the common prefix and suffix. More than
-/// [`MAX_REGIONS`] separate changes also become one region, which then
-/// retains unchanged text (the flag is `true`).
+/// Text needing more than [`MAX_EDITS`] word edits, or more than
+/// [`MAX_REGIONS`] separate changes, becomes one region between the common
+/// prefix and suffix. That region may hold unchanged words, which it would
+/// give the formatting of its first character, so the flag is `true`.
 fn changed_regions(old: &str, new: &str) -> (Vec<(Range<usize>, Range<usize>)>, bool) {
     let (prefix, suffix) = common_edges(old, new);
     let whole = (prefix..old.len() - suffix, prefix..new.len() - suffix);
@@ -211,7 +211,7 @@ fn changed_regions(old: &str, new: &str) -> (Vec<(Range<usize>, Range<usize>)>, 
     let (a, b) = (tokens(a_text), tokens(b_text));
     let Some(script) = shortest_edit(&a, &b, |i, j| a_text[a[i].clone()] == b_text[b[j].clone()])
     else {
-        return (vec![whole], false);
+        return (vec![whole], true);
     };
     let mut regions = Vec::new();
     for (tokens_a, tokens_b) in script {
@@ -360,6 +360,17 @@ mod tests {
     fn many_scattered_changes_become_one_region() {
         let old: String = (0..200).map(|i| format!("w{i} ")).collect();
         let new: String = (0..200).map(|i| format!("v{i} ")).collect();
+        let (regions, retains_text) = changed_regions(&old, &new);
+        assert_eq!(regions.len(), 1);
+        assert!(retains_text);
+        assert_eq!(apply(&old, &new).0, new);
+    }
+
+    #[test]
+    fn text_past_the_edit_bound_becomes_one_retaining_region() {
+        let old: String = (0..400).map(|i| format!("w{i} ")).collect();
+        let new: String = (0..400).map(|i| format!("v{i} ")).collect();
+        assert!(tokens(&old).len() > MAX_EDITS);
         let (regions, retains_text) = changed_regions(&old, &new);
         assert_eq!(regions.len(), 1);
         assert!(retains_text);
