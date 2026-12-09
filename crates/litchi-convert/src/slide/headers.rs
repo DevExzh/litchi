@@ -111,21 +111,15 @@ pub(super) enum Page<'a> {
         number: u32,
         local: bool,
         layout: &'a [Shape],
-        master: &'a [Shape],
     },
     SlideMaster,
     PrintMaster,
 }
 
 pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, omit: bool) {
-    let (page_number, inherited, master): (_, &[Shape], &[Shape]) = match page {
-        Page::Slide {
-            number,
-            layout,
-            master,
-            ..
-        } => (Some(number), layout, master),
-        _ => (None, &[], &[]),
+    let (page_number, inherited): (_, &[Shape]) = match page {
+        Page::Slide { number, layout, .. } => (Some(number), layout),
+        _ => (None, &[]),
     };
     let flags = flags(source);
     for (kind, visible) in [
@@ -152,9 +146,10 @@ pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, om
         {
             continue;
         }
+        // A title master provides its own placeholder drawing. Missing fields
+        // on that layout have no position on slides that use it.
         let template = inherited
             .iter()
-            .chain(master)
             .find(|s| matches(s) && !(s.id == 0 && s.hidden && s.xfrm.is_none()));
         let shape = match existing {
             Some(index) => &mut shapes[index],

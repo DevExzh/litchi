@@ -742,7 +742,6 @@ impl Reader<'_, '_, '_> {
                             .record()
                             .find_child(RecordType::HeadersFooters)
                             .is_some(),
-                        master: &deck.masters[master].shapes,
                         layout: &deck.masters[master].layouts[layout].shapes,
                     },
                     omit_title && role == LayoutRole::Title,
