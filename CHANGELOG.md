@@ -298,6 +298,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOC comment anchors resolve to the containing or preceding body paragraph. DOC-to-DOCX conversion keeps comment marks in the main story and reports relocated references.
+- DOC, DOCX, RTF and ODT Markdown exports omit review comments and retain the selected text.
 - DOC reads end a section-marked paragraph before a table on its own and recover table marks from malformed PAPX runs. Some files therefore get different `/body/p[N]` addresses, paragraph counts and table boundaries.
 - PPT to PPTX conversion preserves source application and user-defined properties, print masters, literal and marked footer text, embedded OLE documents and previews, supported Microsoft Graph charts and freeform paths. PPTX slide notes can be read when the notes master contains a picture.
 - `litchi_ppt::Presentation::live_document_ref` and `litchi_ppt::text_metachar::metachars_from_records` expose live presentation records and text field positions. `litchi_ppt::chart::graph_plot` and `litchi_ograph::chart::Ref::graph_plot` return `litchi_ograph::chart::Plot`. `litchi_odraw::image::File::owned_file_data_within` decodes an image within a byte limit, and `litchi_pptx::authoring::assemble` builds an OPC package. **Breaking for PPTX authoring struct literals and exhaustive matches.** Use struct defaults for new optional settings, set `Layout::hide_master_shapes`, construct shapes with `Shape::new`, and handle `ShapeKind::Chart` and `FieldKind::DateTimeFormat`.

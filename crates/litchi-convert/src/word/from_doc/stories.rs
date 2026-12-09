@@ -357,7 +357,17 @@ impl Reader<'_, '_, '_> {
             inlines.push(Inline::FieldEnd(RunProps::default()));
         }
         if let Some(range) = paragraph.cp_range() {
-            self.flush_marks(range.end().saturating_sub(1), range.end(), &mut inlines);
+            self.flush_marks(
+                range.end().saturating_sub(1),
+                range.end(),
+                context,
+                &mut inlines,
+            );
+            if context == Context::Main
+                && let Some(tail) = self.comment_tails.remove(&Some(range.end()))
+            {
+                inlines.extend(tail);
+            }
         }
         self.recorder.converted(Category::ParagraphFormatting, 1);
         Ok(Paragraph {
@@ -368,11 +378,16 @@ impl Reader<'_, '_, '_> {
     }
 
     /// Emits every pending mark in `[from, to)`.
-    fn flush_marks(&mut self, from: u32, to: u32, inlines: &mut Vec<Inline>) {
+    fn flush_marks(&mut self, from: u32, to: u32, context: Context, inlines: &mut Vec<Inline>) {
         let positions: Vec<u32> = self.marks.range(from..to).map(|(cp, _)| *cp).collect();
         for cp in positions {
             if let Some(marks) = self.marks.remove(&cp) {
                 for mark in marks {
+                    if context != Context::Main
+                        && matches!(mark, Mark::CommentStart { .. } | Mark::CommentEnd { .. })
+                    {
+                        continue;
+                    }
                     inlines.push(match mark {
                         Mark::BookmarkStart { id, name } => Inline::BookmarkStart { id, name },
                         Mark::BookmarkEnd { id } => Inline::BookmarkEnd { id },
@@ -421,7 +436,7 @@ impl Reader<'_, '_, '_> {
                 && self.marks.range(here..=here).next().is_some()
             {
                 flush(&mut pending, inlines, fields.in_code());
-                self.flush_marks(here, here + 1, inlines);
+                self.flush_marks(here, here + 1, context, inlines);
             }
             let code = u32::from(character);
             // A note with a custom mark has the mark's own text at its

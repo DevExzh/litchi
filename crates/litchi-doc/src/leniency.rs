@@ -638,6 +638,10 @@ pub enum CommentDefect {
     /// its annotation mark, a writer constraint; LibreOffice reads the
     /// comment of such a story.
     LeadingField,
+    /// A reference or bookmark position extends past the main story
+    /// ([MS-DOC] 2.8.7 and 2.8.10). The stored positions and comment text
+    /// are retained so the anchor can resolve to the preceding body paragraph.
+    PositionOutsideMainStory,
 }
 
 impl CommentDefect {
@@ -651,6 +655,9 @@ impl CommentDefect {
             },
             Self::BookmarkTag => {
                 "read the comment as a point comment; the tag below -1 names no bookmark"
+            },
+            Self::PositionOutsideMainStory => {
+                "kept the comment and its position outside the main story"
             },
             Self::LeadingField => {
                 "read the comment story from its annotation mark, after leading fields without a result"
@@ -814,10 +821,11 @@ impl PapxDefect {
 /// per-SPRM section repairs a read applies under every [`Leniency`] variant,
 /// including [`Leniency::Strict`]. MS-DOC's section enumerations are
 /// defined-value lists with no reader-side rejection rule, and Word reads
-/// past undefined bytes with defaults. SEPX framing — a truncated SEPX, a
-/// negative grpprl size, an operand of the wrong size, or a SPRM sequence
-/// that does not fill the SEPX — stays a hard error, as do numeric range
-/// checks. The recorded [`ToleratedDefect::context`] is the SPRM opcode.
+/// past undefined bytes with defaults. Invalid SEPX framing or a numeric range
+/// error prevents the Word 97 section table from being decoded. Under every
+/// leniency setting the document reader drops that table and records
+/// [`AuxiliaryTableDefect::Sections`]. For the per-SPRM repairs below,
+/// [`ToleratedDefect::context`] is the SPRM opcode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SectionDefect {

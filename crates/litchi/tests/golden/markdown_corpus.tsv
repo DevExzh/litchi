@@ -66,7 +66,7 @@
 # rtf/field-status-dirty-private.rtf, field-status-edited.rtf and field-status-locked.rtf
 # their STATUS result after the last paragraph mark, and fdo82071.rtf (both copies) and
 # tdf134614_toc_indent.rtf their TOC entries, each a link to its heading.
-govdocs1/doc/381233.doc	3388:ca6d8ca33c1f3f80	=	3315:d7953d0c3d9ca739	=	3779:c98fde79e44546b3	=
+govdocs1/doc/381233.doc	3384:5cf76921cfd5e3c8	=	3311:8c947c3f357673b9	=	3775:fb2b7b822d175953	=
 govdocs1/doc/387660.doc	11026:f37d3cae9910fffa	=	11007:7c7a56b8f3604187	=	14152:d847f2ee5aa5d96f	=
 govdocs1/doc/532241.doc	827:a5f0cf67c1f6fac7	=	816:cdcfaffd9fa274f6	=	1205:e6494cdad400f7d9	=
 govdocs1/doc/894533.doc	2610:995326f0a792bb8f	=	2590:3655d66e8a52458f	=	3289:c0d6ce7b19c94035	=
@@ -91,7 +91,7 @@ libreoffice-core/sw/qa/core/data/rtf/pass/forcepoint-1.rtf	!ParseError	=	=	=	=	=
 libreoffice-core/sw/qa/core/data/rtf/pass/forcepoint-3.rtf	!ParseError	=	=	=	=	=
 libreoffice-core/sw/qa/core/data/rtf/pass/tdf116851.rtf	6:74eff9f05f0dbc35	=	=	=	187:109b85c4e8cb32be	=
 libreoffice-core/sw/qa/core/data/ww8/fail/redline-1.doc	!NotOfficeFile	=	=	=	=	=
-libreoffice-core/sw/qa/core/doc/data/bookmark-delete-redline.doc	15697:7b6010eae1a45006	=	15675:e11deef7a3f8c3b6	=	16124:cdcf395496ccbf8a	=
+libreoffice-core/sw/qa/core/doc/data/bookmark-delete-redline.doc	11432:87594d570bbf92ef	=	11410:4191b6b9c03ebbff	=	11859:86b2eef1a0d963f3	=
 libreoffice-core/sw/qa/core/header_footer/data/first-header-footer.odt	12:3a3f17aca65e10c5	=	=	=	219:ae9e5afad8c7cefc	=
 libreoffice-core/sw/qa/core/objectpositioning/data/do-not-capture-draw-objs-on-page-draw-wrap-none.docx	!Unsupported	=	=	=	=	=
 libreoffice-core/sw/qa/core/text/data/A011-charheight.rtf	8:9c5f3ca046d7a8e5	=	=	=	=	=
@@ -265,7 +265,7 @@ office-interop/litchi-changed/shapes-litchi.pptx	454:c9a0295ae9cd744f	=	=	=	700:
 ole/doc/3endnotes.doc	8807:5c8dfed79a708346	=	8776:c74ece2c5289be63	=	9151:2203e5445409bc12	=
 ole/doc/DiffFirstPageHeadFoot.doc	482:5c58375a7a357497	=	478:6201058405b96d73	=	802:4ca3abdc89eac764	=
 ole/doc/FancyFoot.doc	320:3e17e78e1485e2da	=	316:5edf914303625356	=	640:361f123527c2e30b	=
-ole/doc/FloatingPictures.doc	437304:e9ff2859462032d7	=	437194:4499441a1734bf2d	=	437805:d584474a32237a2b	=
+ole/doc/FloatingPictures.doc	437282:b11e896072de4fd7	=	437172:3c1062a62272d425	=	437783:771a945a9b167ebb	=
 ole/doc/HeaderFooterProblematic.doc	16068:fd3e67be13b71c43	=	=	=	20467:f5a727d66969f52a	=
 ole/doc/HeaderFooterUnicode.doc	583:f06fe766b313c978	=	577:5a96e0e8bf307676	=	903:24e975d456fce0b4	=
 ole/doc/Lists.doc	707:34dff69a983558e7	=	703:139e6a137cebe9a3	=	988:1a6ab843900ba164	=
@@ -281,16 +281,16 @@ ole/doc/cjklist30.doc	!Unsupported	=	=	=	=	=
 ole/doc/cjklist31.doc	!Unsupported	=	=	=	=	=
 ole/doc/cjklist34.doc	!Unsupported	=	=	=	=	=
 ole/doc/cjklist35.doc	!Unsupported	=	=	=	=	=
-ole/doc/commented-table.doc	64:8a06312af43655eb	=	=	=	403:4cfc95283d62b4f4	=
+ole/doc/commented-table.doc	55:0df9f4e6d9f13ae5	=	=	=	394:c5c89496cceb6dbc	=
 ole/doc/documentProperties.doc	23:e35daa384155e74b	=	=	=	295:6219873f17089182	=
 ole/doc/duplicate-style-names.doc	314:3fc5ef2eaad71af0	=	308:fdff528011702d88	=	385:6771d631f448ea28	=
 ole/doc/empty.doc	2:08547e07b5084555	=	=	=	337:df7b4ce6ec11775e	=
 ole/doc/endingnote.doc	52:9a753b288f3c52ee	=	=	=	149:b61552a078474a52	=
 ole/doc/equation.doc	8509:6a924733a92ab68e	=	=	=	8548:e0a78576e1ff2a79	=
 ole/doc/first-header-footer.doc	365:380d8dbc040ecbb0	=	=	=	660:4ac58b46b50d35ee	=
-ole/doc/footnote.doc	83:5cfbc7cc8f9338a0	=	=	=	179:95e9f5da42422509	=
+ole/doc/footnote.doc	68:7d5b7bf849f22c5d	=	=	=	164:5b020bc2afc3d56a	=
 ole/doc/hyperlink.doc	73:ecefff02c70bb484	=	66:960ecdf112e63013	=	112:c8aa034f5e78a4fb	=
-ole/doc/image-comment-at-char.doc	1068:8874744b8fb0cd5e	=	=	=	1325:1935a5337bd0a057	=
+ole/doc/image-comment-at-char.doc	1061:981c4461eedb66eb	=	=	=	1318:1a7e5278edeffb40	=
 ole/doc/inline-endnote-and-footnote.doc	121:bbd258d75ec3b709	=	=	=	443:1c48c5ce5327506c	=
 ole/doc/lists-margins.doc	197:b9ec5daa4421f06f	=	=	=	294:0ab75a595d4e820d	=
 ole/doc/picture.doc	3148019:518e575409ccffcd	=	=	=	3148116:df69a31f2fd6bb78	=

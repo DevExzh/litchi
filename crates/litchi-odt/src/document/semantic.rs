@@ -1028,12 +1028,19 @@ impl Document {
 
     /// Discover referenced, inline, missing, and inert linked images.
     pub fn images(&self) -> Result<Vec<crate::Image>> {
-        let package = self.state.package.package()?;
-        crate::media::scan_package(
+        self.images_in_parts(
             self.state.content.xml_content(),
             self.state.styles.as_ref().map(Styles::xml_content),
-            &package,
         )
+    }
+
+    pub(super) fn images_in_parts(
+        &self,
+        content: &str,
+        styles: Option<&str>,
+    ) -> Result<Vec<crate::Image>> {
+        let package = self.state.package.package()?;
+        crate::media::scan_package(content, styles, &package)
     }
 
     /// Inspect classic forms without executing bindings, events, or external resources.

@@ -1022,3 +1022,162 @@ fn a_doc_list_start_value_out_of_range_is_reported_for_docx() {
         converted.report.findings()
     );
 }
+
+#[test]
+fn comment_attachments_stay_in_the_main_story() {
+    use litchi_convert::{Location, Reason, Story};
+    use litchi_core::Position;
+    use litchi_doc::writer::{CommentEntry, FootnoteEntry};
+    use litchi_docx::compose::{Block, Inline, Paragraph};
+
+    fn paragraph_named<'a>(blocks: &'a [Block], name: &str) -> Option<&'a Paragraph> {
+        blocks.iter().find_map(|block| match block {
+            Block::Paragraph(p) => {
+                let text: String = p
+                    .inlines
+                    .iter()
+                    .filter_map(|inline| match inline {
+                        Inline::Text { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect();
+                (text == name).then_some(p)
+            },
+            Block::Table(t) => t
+                .rows
+                .iter()
+                .flat_map(|row| &row.cells)
+                .find_map(|cell| paragraph_named(&cell.blocks, name)),
+        })
+    }
+
+    for ranged in [false, true] {
+        let mut writer = litchi_doc::Builder::new();
+        writer.add_paragraph("First").unwrap();
+        let table = writer.add_table_in_flow(1, 1).unwrap();
+        writer.set_table_cell_text(table, 0, 0, "Cell").unwrap();
+        writer.add_paragraph("Last").unwrap();
+        writer.set_odd_header("Header");
+        writer.add_footnote(FootnoteEntry::new(0, "Footnote", 1));
+        let comment = CommentEntry::new(3, "Keep review", "Alice", "A");
+        writer.add_comment(if ranged {
+            comment.with_range(0, 1)
+        } else {
+            comment
+        });
+        let mut buffer = std::io::Cursor::new(Vec::new());
+        writer.build().unwrap().write_to(&mut buffer).unwrap();
+        let bytes = buffer.into_inner();
+        let source = litchi_doc::Package::from_bytes(&bytes).unwrap().document();
+        let fib = source.fib();
+        let main_end = fib.get_main_doc_range().1;
+        let header = source
+            .header_footer_slot(
+                Position::new(0),
+                litchi_doc::parts::headers::HeaderFooterType::OddPageHeader,
+            )
+            .unwrap()
+            .cp_range()
+            .unwrap()
+            .start();
+        let footnote = fib.get_footnote_range().unwrap().0;
+        let cell = source
+            .body_blocks()
+            .unwrap()
+            .get_kind(litchi_doc::StoryBlockKind::Table, Position::new(0))
+            .unwrap()
+            .cp_range()
+            .start();
+
+        // Edits to the reference, range-start and range-end PLCs, respectively.
+        let cases = if ranged {
+            vec![
+                (vec![(42, footnote), (43, header)], "Last", false, true),
+                (vec![(42, cell), (43, header)], "Cell", false, true),
+                (vec![(4, header)], "First", true, true),
+                (vec![(43, main_end)], "Last", true, false),
+            ]
+        } else {
+            vec![
+                (vec![(4, footnote)], "Last", false, true),
+                (vec![(4, header)], "Last", false, true),
+                (vec![(4, u32::MAX)], "Last", false, true),
+            ]
+        };
+        for (changes, target, keep_range, relocated) in cases {
+            let mut edit = litchi_ole_common::object::Package::open(bytes.clone())
+                .unwrap()
+                .edit()
+                .unwrap();
+            let path = [if fib.which_table_stream() {
+                "1Table"
+            } else {
+                "0Table"
+            }
+            .to_owned()];
+            let mut table = edit.stream(&path).unwrap().to_vec();
+            for (index, cp) in changes {
+                let offset = fib.get_table_pointer(index).unwrap().0 as usize;
+                table[offset..offset + 4].copy_from_slice(&cp.to_le_bytes());
+            }
+            edit.put_stream(&path, table).unwrap();
+            let mut input = Vec::new();
+            edit.commit()
+                .unwrap()
+                .into_package()
+                .write_to(&mut input)
+                .unwrap();
+
+            let converted = convert(&input, FileFormat::Docx, &Options::new()).unwrap();
+            let findings: Vec<_> = converted.report.findings_in(Category::Comments).collect();
+            assert_eq!(findings.len(), usize::from(relocated));
+            if relocated {
+                assert_eq!(
+                    findings[0].location,
+                    Location::Note {
+                        story: Story::Comment,
+                        index: 0
+                    }
+                );
+                assert_eq!(findings[0].reason, Reason::Approximated);
+            }
+            let package = litchi_docx::Package::from_bytes(&converted.output).unwrap();
+            let xml = |path| {
+                String::from_utf8(package.part_xml(path).unwrap().unwrap().to_vec()).unwrap()
+            };
+            let main = xml("/word/document.xml");
+            assert_eq!(main.matches("w:commentReference").count(), 1);
+            for marker in ["w:commentRangeStart", "w:commentRangeEnd"] {
+                assert_eq!(main.matches(marker).count(), usize::from(keep_range));
+            }
+            for (part, text) in [
+                ("/word/header1.xml", "Header"),
+                ("/word/footnotes.xml", "Footnote"),
+                ("/word/comments.xml", "Keep review"),
+            ] {
+                let story = xml(part);
+                assert!(story.contains(text), "{part}");
+                for marker in [
+                    "w:commentRangeStart",
+                    "w:commentRangeEnd",
+                    "w:commentReference",
+                ] {
+                    assert!(!story.contains(marker), "{marker} in {part}");
+                }
+            }
+            let (doc, _) = litchi_docx::compose::read(&package).unwrap();
+            let last = paragraph_named(&doc.body, target).unwrap().inlines.last();
+            if relocated {
+                assert!(
+                    matches!(last, Some(Inline::CommentReference { index: 0, .. })),
+                    "{target}"
+                );
+            } else {
+                assert!(
+                    matches!(last, Some(Inline::CommentEnd { index: 0 })),
+                    "{target}"
+                );
+            }
+        }
+    }
+}
