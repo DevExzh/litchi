@@ -1054,6 +1054,7 @@ name = "litchi-odraw"
 version = "0.1.0"
 dependencies = [
  "bitflags",
+ "flate2",
  "litchi-core",
  "zerocopy",
  "zerocopy-derive",
