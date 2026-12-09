@@ -127,6 +127,8 @@ pub fn decode(
     decoder.run()
 }
 
+pub(crate) mod legacy;
+
 /// Decode the scalar grammar of a PivotParsedFormula ([MS-XLS] 2.5.198.24).
 /// PtgSxName addresses the following SxName records, not workbook NAMEs.
 pub(crate) fn decode_pivot(tokens: &[u8], names: &[Option<&str>]) -> Result<Expr, DecodeError> {

@@ -39,6 +39,7 @@ mod error;
 /// The shared Excel 4.0 and Excel 5.0/95 reader.
 mod legacy;
 pub mod sheet_name;
+pub mod upgrade;
 
 /// BIFF8 password-to-open encryption support
 mod encryption;

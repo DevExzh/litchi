@@ -102,7 +102,12 @@ impl CellList {
     /// The cells ordered by row, then column. Where a position repeats, the
     /// later record wins, as in Excel, and the earlier one is recorded as
     /// [`Class::DuplicateCell`].
-    pub(super) fn finish(mut self, reading: &mut Reading) -> Result<Vec<Cell>> {
+    pub(super) fn finish(
+        mut self,
+        reading: &mut Reading,
+        stream: &[u8],
+        base: usize,
+    ) -> Result<Vec<Cell>> {
         if !self.ordered {
             // Records are read in stream order, so a later record has a
             // larger offset; it sorts first and survives the dedup.
@@ -121,7 +126,16 @@ impl CellList {
         cells
             .try_reserve_exact(self.cells.len())
             .map_err(|_error| Error::Allocation("reading legacy cells"))?;
-        cells.extend(self.cells.into_iter().map(|(cell, _)| cell));
+        for (cell, offset) in self.cells {
+            if let Some(audit) = &mut reading.audit
+                && matches!(read_u16(stream, offset - base), Some(0x0006 | 0x0406))
+            {
+                audit
+                    .formulas
+                    .add(&mut reading.budget, cells.len(), offset, reading.page)?;
+            }
+            cells.push(cell);
+        }
         Ok(cells)
     }
 }

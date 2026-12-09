@@ -399,6 +399,11 @@ impl StyleTables {
     /// the stream's own XF index: every stream XF becomes a cell format at
     /// that index, and every style XF also a named-style format.
     pub(super) fn finish(self, reading: &mut Reading) -> Result<Styles> {
+        if let Some(audit) = &mut reading.audit {
+            audit.report.fonts = self.fonts.len();
+            audit.report.cell_formats = self.xfs.len();
+            audit.report.number_formats = self.formats.len();
+        }
         let mut styles = Styles::default();
         if !self.fonts.is_empty() {
             styles.fonts = self.fonts;

@@ -235,7 +235,7 @@ pub enum Error {
     Eof(&'static str),
     /// An Excel 4.0 or Excel 5.0/95 file is read-only: its edits, metadata
     /// changes and re-serializing exports are refused; an unedited save
-    /// publishes its original bytes. Convert it to XLSX to edit it.
+    /// publishes its original bytes. Use [`crate::Package::upgrade_to_biff8`] to edit a copy.
     ReadOnly {
         /// The BIFF version of the file: [`crate::records::BiffVersion::Biff4`]
         /// or [`crate::records::BiffVersion::Biff5`].
@@ -596,7 +596,7 @@ impl fmt::Display for Error {
             },
             Error::ReadOnly { version, operation } => write!(
                 f,
-                "{} is read-only and cannot be changed ({operation}); convert it to XLSX to edit it",
+                "{} is read-only ({operation}). Use upgrade_to_biff8 to edit a new XLS copy, or convert to XLSX",
                 crate::legacy::described(*version)
             ),
         }

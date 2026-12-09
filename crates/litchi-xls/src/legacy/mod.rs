@@ -12,7 +12,8 @@
 //! source's aggregate byte limit before it is allocated.
 
 mod cells;
-mod sheet;
+pub(crate) mod formulas;
+pub(crate) mod sheet;
 mod styles;
 #[cfg(test)]
 mod tests;
@@ -123,53 +124,17 @@ pub(crate) struct LegacyOrigin {
     pub(crate) pivot_table_count: usize,
 }
 
-/// One class of content a pre-BIFF8 read repaired or did not carry, shared
-/// by both grammars and recorded as the family's public defect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Class {
-    FormulaText,
-    MissingStringResult,
-    NonFiniteNumber,
-    SubnormalOrNegativeZero,
-    DefinedNames,
-    EmbeddedChart,
-    DrawingObjects,
-    RichTextRuns,
-    TextDecoding,
-    CodePage,
-    CellSelection,
-    ActiveCell,
-    ViewFlags,
-    PageSetupFields,
-    PaperSize,
-    FontFamily,
-    FontName,
-    FontReference,
-    NumberFormatReference,
-    XfReference,
-    OtherRecord,
-    DuplicateCell,
-    MalformedRecord,
-    TrailingData,
-    Biff8Limit,
-    UsedAttributeFlags,
-    FormatIdentifier,
-    SheetContent,
-    SheetPosition,
-    UnlistedSubstream,
-    SheetName,
-    NoVisibleSheet,
-    HiddenTab,
-    VbaProject,
-}
+pub(crate) use crate::upgrade::Change as Class;
 
 impl Class {
     /// The Excel 5.0/95 defect, or `None` for the classes only an Excel 4.0
     /// worksheet produces.
-    fn biff5(self) -> Option<crate::biff5::Defect> {
+    pub(crate) fn biff5(self) -> Option<crate::biff5::Defect> {
         use crate::biff5::Defect;
         Some(match self {
-            Self::FormulaText => Defect::FormulaText,
+            Self::FormulaText | Self::FormulaName | Self::FormulaExternal | Self::SharedFormula => {
+                Defect::FormulaText
+            },
             Self::MissingStringResult => Defect::MissingStringResult,
             Self::NonFiniteNumber => Defect::NonFiniteNumber,
             Self::SubnormalOrNegativeZero => Defect::SubnormalOrNegativeZero,
@@ -208,10 +173,12 @@ impl Class {
 
     /// The Excel 4.0 defect, or `None` for the classes only a workbook
     /// (sheet catalog, Visual Basic project) produces.
-    fn biff4(self) -> Option<crate::biff4::Defect> {
+    pub(crate) fn biff4(self) -> Option<crate::biff4::Defect> {
         use crate::biff4::Defect;
         Some(match self {
-            Self::FormulaText => Defect::FormulaText,
+            Self::FormulaText | Self::FormulaName | Self::FormulaExternal | Self::SharedFormula => {
+                Defect::FormulaText
+            },
             Self::MissingStringResult => Defect::MissingStringResult,
             Self::NonFiniteNumber => Defect::NonFiniteNumber,
             Self::SubnormalOrNegativeZero => Defect::SubnormalOrNegativeZero,
@@ -306,6 +273,7 @@ pub(crate) struct Reading {
     pub(crate) version: BiffVersion,
     page: litchi_codepage::Mbcs,
     pub(crate) budget: Budget,
+    pub(crate) audit: Option<crate::upgrade::Audit>,
     report: ToleranceReport,
     /// Classes recorded once per substream: the first offset and a count,
     /// keyed by class and, for [`Class::OtherRecord`], the record type.
@@ -319,14 +287,34 @@ impl Reading {
             version,
             page: litchi_codepage::Mbcs::WINDOWS_1252,
             budget,
+            audit: None,
             report: ToleranceReport::default(),
             tally: std::collections::BTreeMap::new(),
             pivot_table_count: 0,
         }
     }
 
+    pub(crate) fn for_upgrade(version: BiffVersion, budget: Budget) -> Self {
+        Self {
+            audit: Some(crate::upgrade::Audit::default()),
+            ..Self::new(version, budget)
+        }
+    }
+
     /// Record one occurrence of `class` at `offset` with `observed`.
     pub(crate) fn record(&mut self, class: Class, offset: usize, observed: u32) {
+        let count = if class == Class::UsedAttributeFlags {
+            observed
+        } else {
+            1
+        };
+        self.record_count(class, offset, observed, count);
+    }
+
+    fn record_count(&mut self, class: Class, offset: usize, observed: u32, count: u32) {
+        if let Some(audit) = &mut self.audit {
+            audit.record(&mut self.budget, class, offset, observed, count);
+        }
         let ordinal = u32::try_from(offset).unwrap_or(u32::MAX);
         if self.version == BiffVersion::Biff4 {
             if let Some(defect) = class.biff4() {
@@ -367,7 +355,7 @@ impl Reading {
             } else {
                 count
             };
-            self.record(class, offset, observed);
+            self.record_count(class, offset, observed, count);
         }
     }
 
