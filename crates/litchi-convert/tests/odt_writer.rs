@@ -1102,6 +1102,12 @@ impl Stories {
                 Kind::Frame => {
                     let xml = node.xml();
                     if let Some(at) = xml.find("<svg:desc>") {
+                        // The description belongs to the frame, where ODF
+                        // consumers read it, not to the image inside it.
+                        if let Some(image) = xml.find("<draw:image") {
+                            let image = &xml[image..at];
+                            assert!(image.contains("/>") || image.contains("</draw:image>"));
+                        }
                         let desc = &xml[at + 10..];
                         let desc = &desc[..desc.find("</svg:desc>").unwrap()];
                         stories.descriptions.push(unescape(desc));
