@@ -182,6 +182,7 @@ fn print_masters_and_slide_specific_footer_text_and_fields_are_reachable() {
     }
     let global = xml(opc, "/ppt/slides/slide1.xml");
     let local = xml(opc, "/ppt/slides/slide2.xml");
+    assert!(global.contains("<a:t>08/03/08</a:t>"));
     assert!(global.contains("Global Slide Footer") && global.contains("type=\"datetime1\""));
     assert!(local.contains("per-slide footer") && local.contains("custom date format"));
     assert!(!local.contains("Global Slide Footer"));

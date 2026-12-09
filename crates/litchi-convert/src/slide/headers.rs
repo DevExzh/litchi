@@ -130,10 +130,15 @@ pub(super) enum Marker {
 pub(super) struct Context<'a> {
     pub source: Option<&'a Source>,
     pub number: Option<u32>,
+    pub saved: Option<litchi_core::metadata::Timestamp>,
 }
 
 pub(super) fn resolve(body: &mut TextBody, sites: &[FieldSite], context: Context<'_>) {
-    let Context { source, number } = context;
+    let Context {
+        source,
+        number,
+        saved,
+    } = context;
     for site in sites {
         let Some(run) = body
             .paragraphs
@@ -177,8 +182,8 @@ pub(super) fn resolve(body: &mut TextBody, sites: &[FieldSite], context: Context
                     Some(FieldKind::DateTimeFormat(format)),
                     source
                         .and_then(Source::display_user_date)
-                        .unwrap_or_default()
-                        .to_owned(),
+                        .filter(|s| !s.is_empty())
+                        .map_or_else(|| date_cache(format, saved), str::to_owned),
                 )
             },
         };
@@ -187,9 +192,35 @@ pub(super) fn resolve(body: &mut TextBody, sites: &[FieldSite], context: Context
     }
 }
 
+/// A binary automatic field usually stores only a marker. Cache the date
+/// at the last saved revision so the package is deterministic. With no
+/// source timestamp, a space keeps the field active in Office readers.
+fn date_cache(format: u8, saved: Option<litchi_core::metadata::Timestamp>) -> String {
+    let Some(stamp) = saved else {
+        return " ".to_owned();
+    };
+    let pattern = match format {
+        2 => "%A, %B %-d, %Y",
+        3 => "%-d %B %Y",
+        4 => "%B %-d, %Y",
+        5 => "%-d-%b-%y",
+        6 => "%B %Y",
+        7 => "%b-%y",
+        8 => "%m/%d/%y %H:%M",
+        9 => "%m/%d/%y %-I:%M %p",
+        10 => "%H:%M",
+        11 => "%H:%M:%S",
+        12 => "%-I:%M %p",
+        13 => "%-I:%M:%S %p",
+        _ => "%m/%d/%y",
+    };
+    stamp.naive().format(pattern).to_string()
+}
+
 pub(super) enum Page<'a> {
     Slide {
         number: u32,
+        saved: Option<litchi_core::metadata::Timestamp>,
         local: bool,
         layout: &'a [Shape],
         fields: &'a Fields,
@@ -227,6 +258,7 @@ pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, om
         // on that layout have no position on slides that use it.
         if let Page::Slide {
             number,
+            saved,
             layout,
             fields,
             ..
@@ -243,6 +275,7 @@ pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, om
                     Context {
                         source: Some(source),
                         number: Some(number),
+                        saved,
                     },
                 );
             }

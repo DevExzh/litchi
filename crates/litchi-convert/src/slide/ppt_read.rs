@@ -233,6 +233,7 @@ struct Reader<'p, 'r, 'o> {
     retained_media_bytes: usize,
     compact_paths: bool,
     drawing_fields: super::headers::Fields,
+    saved: Option<litchi_core::metadata::Timestamp>,
     hyperlinks: Option<litchi_ppt::Hyperlinks>,
     /// The color scheme in effect for the drawing being read.
     scheme: [RGBColor; 8],
@@ -266,6 +267,12 @@ pub(crate) fn read(
         .map(litchi_ppt::SlideDirectoryEntry::slide_id)
         .collect();
     let hyperlinks = presentation.hyperlinks().ok();
+    // An unreadable property-set stream costs only the properties it
+    // supplies: the other stream's are carried.
+    if let Some(stream) = package.unreadable_property_set() {
+        recorder.unreadable_property_set(stream, true)?;
+    }
+    let (metadata, document_summary, thumbnail) = super::metadata::read(package, recorder)?;
     let mut reader = Reader {
         presentation: &presentation,
         recorder,
@@ -277,17 +284,13 @@ pub(crate) fn read(
         retained_media_bytes: 0,
         compact_paths: false,
         drawing_fields: Default::default(),
+        saved: metadata.modified.or(metadata.created),
         hyperlinks,
         scheme: default_scheme(),
     };
     let mut deck = reader.deck()?;
     deck.images = std::mem::take(&mut reader.deck_images);
-    // An unreadable property-set stream costs only the properties it
-    // supplies: the other stream's are carried.
-    if let Some(stream) = package.unreadable_property_set() {
-        reader.recorder.unreadable_property_set(stream, true)?;
-    }
-    let (document_summary, thumbnail) = super::metadata::read(package, &mut deck, reader.recorder)?;
+    deck.metadata = Some(metadata);
     Ok(super::model::SourceDeck {
         deck,
         document_summary,
@@ -489,6 +492,7 @@ impl Reader<'_, '_, '_> {
                 Host::Master(index),
                 &[],
                 super::headers::Context {
+                    saved: self.saved,
                     source: defaults.as_ref(),
                     number: None,
                 },
@@ -568,6 +572,7 @@ impl Reader<'_, '_, '_> {
                 Host::Master(master),
                 &[],
                 super::headers::Context {
+                    saved: self.saved,
                     source: defaults.as_ref(),
                     number: None,
                 },
@@ -604,6 +609,7 @@ impl Reader<'_, '_, '_> {
                     Host::PrintMaster,
                     &[],
                     super::headers::Context {
+                        saved: self.saved,
                         source: print_defaults.as_ref(),
                         number: None,
                     },
@@ -722,6 +728,7 @@ impl Reader<'_, '_, '_> {
                 Host::Slide(index),
                 slide.outline_text_bodies(),
                 super::headers::Context {
+                    saved: self.saved,
                     source: hf.as_ref(),
                     number: Some(number),
                 },
@@ -770,6 +777,7 @@ impl Reader<'_, '_, '_> {
                     &hf,
                     super::headers::Page::Slide {
                         number,
+                        saved: self.saved,
                         fields: title.map_or(&master_headers[master].1, |t| &t.3),
                         local: slide
                             .record()
@@ -1766,7 +1774,7 @@ impl Reader<'_, '_, '_> {
                         K::Header => super::headers::Marker::Header,
                         K::GenericDate => super::headers::Marker::GenericDate,
                         K::DateTime => super::headers::Marker::Date(
-                            mark.datetime_format().map_or(1, |f| f.get() + 1),
+                            mark.datetime_format().map_or(1, |f| (f.get() + 1).min(13)),
                         ),
                         K::RtfDateTime => {
                             self.recorder.degraded(

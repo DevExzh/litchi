@@ -9,7 +9,6 @@ use litchi_ole_common::property_set::{
 use litchi_ooxml_common::{custom, properties};
 use litchi_opc::{OpcPackage, PackURI};
 
-use super::model::Deck;
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder};
 
@@ -23,9 +22,8 @@ fn loss(recorder: &mut Recorder<'_>) -> Result<()> {
 
 pub(super) fn read(
     package: &litchi_ppt::Package,
-    deck: &mut Deck,
     recorder: &mut Recorder<'_>,
-) -> Result<(Option<Stream>, Option<Thumbnail>)> {
+) -> Result<(Metadata, Option<Stream>, Option<Thumbnail>)> {
     let expected = package.source_version().map_err(read_error)?;
     let source = package.shared_ole_file();
     let raw = source
@@ -36,7 +34,6 @@ pub(super) fn read(
         .and_then(|d| u32::try_from(d.num_minutes()).ok());
     let mut metadata = Metadata::from(raw);
     metadata.editing_time_minutes = minutes;
-    deck.metadata = Some(metadata);
     recorder.converted(Category::Metadata, 1);
     let bad = package.unreadable_property_set();
     let read = |binding: Binding, recorder: &mut Recorder<'_>| -> Result<Option<Stream>> {
@@ -70,7 +67,7 @@ pub(super) fn read(
             litchi_cfb::OleError::SourceChanged { expected, observed },
         )));
     }
-    Ok((document, thumbnail))
+    Ok((metadata, document, thumbnail))
 }
 
 fn read_error(e: litchi_ppt::Error) -> Error {
@@ -528,7 +525,8 @@ mod tests {
 
     #[test]
     fn property_publication_failure_preserves_the_deck() {
-        let mut opc = litchi_pptx::authoring::assemble(Deck::default()).unwrap();
+        let mut opc =
+            litchi_pptx::authoring::assemble(litchi_pptx::authoring::Deck::default()).unwrap();
         // A non-property part already owns the canonical custom property name.
         let name = PackURI::new("/docProps/custom.xml").unwrap();
         opc.try_add_part(Box::new(litchi_opc::BlobPart::new(
