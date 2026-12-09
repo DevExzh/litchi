@@ -779,7 +779,7 @@ impl<R: Read + Seek> Reader<R> {
                 // Cell records
                 0x0201 | // Blank
                 0x0203 | // Number
-                0x0204 | // Label
+                0x0204 | 0x00d6 | // Label, RString
                 0x0205 | // BoolErr
                 0x027E | // RK
                 0x00FD | // LabelSst

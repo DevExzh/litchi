@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Conversion output fidelity checks are enabled by default. Use Rust's `ConversionOptions::new().verify_output(false)`, CLI `--no-verify-output` or Python `verify_output=False` to skip them.
   For DOC to DOCX, disabling verification also skips the read-back that can reject unreadable output. PPT shapes are checked before equation edits in both modes.
 - PPT and PPTX presentation nodes expose list styles, paragraph indentation, shape fills and outlines, table cell spans, picture crops, slide transitions and direct backgrounds.
+- BIFF8 XLS cell edits replace packed cells, inline strings and independent formulas while retaining shared-string formatting and phonetic data.
+- XLS supports defined-name and sheet-visibility writes, chart, series, axis, table, pivot and merged-range queries, and worksheet freeze and protection properties.
+
 - `litchi-convert` features `odt`, `rtf`, `ods` and `odp` recognize OpenDocument and RTF
   sources and targets within their family.
   Pairs awaiting an adapter return `Unsupported::NotImplemented`. `Unsupported::TargetVariant` refuses flat
@@ -539,6 +542,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - PPTX shape text edits preserve paragraph formatting and soft breaks. Edits to a shape inside alternate content return a typed refusal. Slide reads include compatibility-wrapped transitions, and malformed optional drawing attributes leave other properties readable.
 - PPT shape text edits support empty placeholders, remove text actions whose ranges collapse or lie strictly inside the replaced text, and report removal of the PowerPoint 95 copy from dual-format files. Straight lines and straight connectors refuse text edits.
+- BIFF8 XLS batches and the CLI can add defined names with sheet-qualified formulas. Hiding an active or first-visible tab moves the workbook view to a visible tab.
+- XLS readers report a shared-string table that declares fewer references than entries. Cell edits retain existing string entries and their formatting.
 - DOC to DOCX keeps compressed WMF, EMF and PICT pictures, decoding each
   BLIP once within `Limits::max_output_bytes`, the text of comments and
   custom-mark notes, line breaks in text boxes, and headers inherited from

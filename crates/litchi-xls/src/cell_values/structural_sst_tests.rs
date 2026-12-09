@@ -172,7 +172,7 @@ fn custom_rich_source() -> (Vec<u8>, Vec<u8>) {
 }
 
 #[test]
-fn replacing_the_last_sst_reference_prunes_the_old_unique_entry() {
+fn replacing_the_last_reference_retains_the_source_sst_entry() {
     let source = Snapshot::from_bytes(
         package(&["old"]),
         litchi_ole_common::object::Limits::default(),
@@ -187,9 +187,18 @@ fn replacing_the_last_sst_reference_prunes_the_old_unique_entry() {
     .unwrap();
     let commit = edit.commit().unwrap();
     let target = commit.package();
-    assert_eq!(sst_counts(target.workbook_stream()), (1, 1));
-    assert_eq!(sst_table(target).strings, ["new"]);
-    assert_eq!(label_indexes(target.workbook_stream()), [0]);
+    assert_eq!(sst_counts(target.workbook_stream()), (2, 2));
+    let report = crate::Package::from_bytes(target.bytes())
+        .unwrap()
+        .workbook()
+        .tolerance_report()
+        .unwrap();
+    assert_eq!(
+        report.count(crate::leniency::WorkbookDefect::SharedStringReferenceCount),
+        0
+    );
+    assert_eq!(sst_table(target).strings, ["old", "new"]);
+    assert_eq!(label_indexes(target.workbook_stream()), [1]);
     assert_eq!(
         target
             .worksheet(Selector::Name("Sheet1"))
@@ -204,7 +213,7 @@ fn replacing_the_last_sst_reference_prunes_the_old_unique_entry() {
 }
 
 #[test]
-fn clearing_the_last_sst_reference_writes_zero_counts() {
+fn clearing_the_last_reference_keeps_the_unreferenced_entry() {
     let source = Snapshot::from_bytes(
         package(&["old"]),
         litchi_ole_common::object::Limits::default(),
@@ -215,8 +224,8 @@ fn clearing_the_last_sst_reference_writes_zero_counts() {
         .unwrap();
     let commit = edit.commit().unwrap();
     let target = commit.package();
-    assert_eq!(sst_counts(target.workbook_stream()), (0, 0));
-    assert!(sst_table(target).strings.is_empty());
+    assert_eq!(sst_counts(target.workbook_stream()), (1, 1));
+    assert_eq!(sst_table(target).strings, ["old"]);
     assert!(label_indexes(target.workbook_stream()).is_empty());
     assert!(
         target
@@ -232,7 +241,7 @@ fn clearing_the_last_sst_reference_writes_zero_counts() {
 #[test]
 fn shared_references_keep_the_old_unique_entry_and_remap_labels() {
     let source = Snapshot::from_bytes(
-        package(&["old", "old"]),
+        package(&["old", "old", "old"]),
         litchi_ole_common::object::Limits::default(),
     )
     .unwrap();
@@ -244,13 +253,13 @@ fn shared_references_keep_the_old_unique_entry_and_remap_labels() {
     )
     .unwrap();
     let target = edit.commit().unwrap().package().clone();
-    assert_eq!(sst_counts(target.workbook_stream()), (2, 2));
+    assert_eq!(sst_counts(target.workbook_stream()), (3, 2));
     assert_eq!(sst_table(&target).strings, ["old", "new"]);
-    assert_eq!(label_indexes(target.workbook_stream()), [1, 0]);
+    assert_eq!(label_indexes(target.workbook_stream()), [1, 0, 0]);
 }
 
 #[test]
-fn rich_phonetic_properties_and_opaque_ext_rst_survive_compaction() {
+fn rich_phonetic_properties_and_opaque_ext_rst_survive_appends() {
     let (bytes, raw_extension) = custom_rich_source();
     let source = Snapshot::from_bytes(bytes, litchi_ole_common::object::Limits::default()).unwrap();
     assert_eq!(
@@ -266,7 +275,7 @@ fn rich_phonetic_properties_and_opaque_ext_rst_survive_compaction() {
     .unwrap();
     let target = edit.commit().unwrap().package().clone();
     let table = sst_table(&target);
-    assert_eq!(table.strings, ["rich", "new"]);
+    assert_eq!(table.strings, ["rich", "old", "new"]);
     assert_eq!(table.properties[0], sst_table(&source).properties[0]);
     assert_eq!(
         source_sst_extensions(&target).unwrap()[0],
@@ -275,7 +284,7 @@ fn rich_phonetic_properties_and_opaque_ext_rst_survive_compaction() {
 }
 
 #[test]
-fn pruning_the_last_rich_reference_is_refused_until_semantic_inverse_can_restore_it() {
+fn replacing_the_last_rich_reference_preserves_every_source_entry_byte() {
     let (bytes, _raw_extension) = custom_rich_source();
     let source = Snapshot::from_bytes(bytes, litchi_ole_common::object::Limits::default()).unwrap();
     let plain_removal = effective_sst_entries(
@@ -293,8 +302,21 @@ fn pruning_the_last_rich_reference_is_refused_until_semantic_inverse_can_restore
         Value::Text("new".into()),
     )
     .unwrap();
-    let error = edit.commit().unwrap_err();
-    assert!(error.to_string().contains("semantic inverse metadata"));
+    let commit = edit.commit().unwrap();
+    let before = sst_records(source.workbook_stream());
+    let after = sst_records(commit.package().workbook_stream());
+    assert_eq!(before[0].payload()[8..], after[0].payload()[8..]);
+    assert_eq!(label_indexes(commit.package().workbook_stream()), [2, 1]);
+    let restored = commit
+        .patch()
+        .semantic()
+        .inverse()
+        .apply(commit.package())
+        .unwrap();
+    assert_eq!(
+        restored.package().workbook_stream(),
+        source.workbook_stream()
+    );
 }
 
 #[test]
@@ -420,16 +442,16 @@ fn wide_continuation_after_a_changed_preceding_cell_remains_lossless() {
     )
     .unwrap();
     let target = edit.commit().unwrap().package().clone();
-    assert_eq!(sst_counts(target.workbook_stream()), (2, 2));
+    assert_eq!(sst_counts(target.workbook_stream()), (3, 3));
     assert_eq!(
         sst_table(&target).strings,
-        vec![long_wide.clone(), "new".to_string()]
+        vec!["a".to_string(), long_wide.clone(), "new".to_string()]
     );
     assert!(sst_records(target.workbook_stream()).len() > 1);
 }
 
 #[test]
-fn exact_and_semantic_inverse_restore_a_pruned_sst_tail() {
+fn exact_and_semantic_inverse_restore_the_original_sst() {
     let source = Snapshot::from_bytes(
         package(&["old"]),
         litchi_ole_common::object::Limits::default(),
@@ -519,7 +541,7 @@ fn ext_sst(workbook: &[u8], unique: u32) -> crate::shared_string_index::SharedSt
 }
 
 #[test]
-fn new_text_across_an_ext_sst_bucket_size_boundary_commits_through_compaction() {
+fn new_text_across_an_ext_sst_bucket_size_boundary_preserves_existing_frames() {
     // 1,023 strings use 8-string buckets; the 1,024th needs 9.  Commit
     // rebuilds the SST and its ExtSST, so staging no longer refuses the
     // insertion with the tail-append geometry check.
@@ -545,6 +567,22 @@ fn new_text_across_an_ext_sst_bucket_size_boundary_commits_through_compaction() 
     let index = ext_sst(target.workbook_stream(), 1_024);
     assert_eq!(index.strings_per_bucket(), 9);
     assert_eq!(index.buckets().len(), 114);
+    let frames = sst_records(target.workbook_stream());
+    let original = sst_records(source.workbook_stream());
+    assert_eq!(frames[0].payload()[8..], original[0].payload()[8..]);
+    for (before, after) in original.iter().zip(&frames).skip(1) {
+        assert_eq!(before.payload(), after.payload());
+    }
+    for (i, bucket) in index.buckets().iter().enumerate() {
+        let at = bucket.stream_position() as usize;
+        let record_start = at - usize::from(bucket.record_offset());
+        assert!(frames.iter().any(|frame| frame.offset() == record_start));
+        let bytes = &target.workbook_stream()[at..];
+        assert_eq!(
+            crate::utils::parse_string_record_lossy(bytes).unwrap(),
+            expected[i * 9]
+        );
+    }
     assert_eq!(
         target
             .worksheet(Selector::Name("Sheet1"))
@@ -632,4 +670,41 @@ fn a_refused_text_insertion_leaves_no_shared_string_resource() {
     );
     assert_eq!(edit.resource_changes.len(), resources);
     assert!(!edit.has_shared_string("fresh"));
+}
+
+#[test]
+fn semantic_undo_selects_the_original_rich_entry_among_equal_texts() {
+    let rich = SharedStringProperties {
+        formatting_runs: vec![SharedStringFormatRun {
+            character_index: 0,
+            font_index: 0,
+        }],
+        phonetic: None,
+    };
+    let entries = [None, Some(Box::new(rich))].map(|properties| SstEntry {
+        text: "same".into(),
+        properties,
+        source_index: None,
+        raw: None,
+    });
+    let encoded = encode_sst_records(&entries, 2).unwrap();
+    let bytes = replace_sst_family(&package(&["first", "second"]), &encoded.records.concat());
+    let source = Snapshot::from_bytes(bytes, Default::default()).unwrap();
+    for value in [Value::Text("new".into()), Value::Boolean(true)] {
+        let mut edit = source.edit();
+        edit.set_value("Sheet1".into(), Reference::new(1, 0).unwrap(), value)
+            .unwrap();
+        let changed = edit.commit().unwrap();
+        let inverse = changed
+            .patch()
+            .semantic()
+            .inverse()
+            .apply(changed.package())
+            .unwrap();
+        assert_eq!(label_indexes(inverse.package().workbook_stream()), [0, 1]);
+        assert_eq!(
+            sst_table(inverse.package()).properties,
+            sst_table(&source).properties
+        );
+    }
 }

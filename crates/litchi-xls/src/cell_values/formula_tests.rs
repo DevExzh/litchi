@@ -106,12 +106,13 @@ fn formulas_are_authored_into_absent_and_scalar_cells() {
 }
 
 #[test]
-fn existing_formula_cells_and_bad_expressions_are_refused_atomically() {
+fn replacing_a_formula_retains_atomicity_and_reversible_tokens() {
     let source = Snapshot::from_bytes(fixture(), Limits::default()).unwrap();
     let mut edit = source.edit();
     edit.set_formula(Selector::Position(Position::new(0)), reference(0, 0), "B1")
         .unwrap();
-    for (row, column, expression) in [(3, 0, "A1+2"), (2, 2, ""), (2, 2, "Other!A1")] {
+    edit.set_formula(0.into(), reference(3, 0), "A1+2").unwrap();
+    for (row, column, expression) in [(2, 2, ""), (2, 2, "Other!A1")] {
         let before = edit.clone();
         assert!(
             edit.set_formula(
@@ -142,9 +143,16 @@ fn existing_formula_cells_and_bad_expressions_are_refused_atomically() {
             .is_err(),
         "an axis shift would move the authored Formula"
     );
-    let target = edit.commit().unwrap().into_parts().0;
+    let commit = edit.commit().unwrap();
+    let target = commit.package();
+    assert_eq!(formula_at(target, 3, 0).0.as_deref(), Some("=(A1+2)"));
+    let restored = commit.patch().semantic().inverse().apply(target).unwrap();
     assert_eq!(
-        formula_at(&target, 0, 0),
+        formula_at(restored.package(), 3, 0),
+        formula_at(&source, 3, 0)
+    );
+    assert_eq!(
+        formula_at(target, 0, 0),
         (Some("=B1".into()), Some(Storage::Formula))
     );
 }

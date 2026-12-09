@@ -107,7 +107,11 @@ fn fixed_numeric_family_package(storage: Storage) -> (Vec<u8>, Reference) {
             )
         },
         Storage::Number => panic!("the native package already contains Number records"),
-        Storage::BoolErr | Storage::Blank | Storage::LabelSst | Storage::Formula => {
+        Storage::BoolErr
+        | Storage::Blank
+        | Storage::InlineText
+        | Storage::LabelSst
+        | Storage::Formula => {
             panic!("test fixture requests a nonnumeric storage family")
         },
     };
@@ -2060,7 +2064,7 @@ fn new_sst_and_xf_resources_round_trip_with_cells() {
 }
 
 #[test]
-fn semantic_inverse_reinterns_a_pruned_removed_text_cell() {
+fn semantic_inverse_reuses_the_removed_cells_retained_text() {
     let source = Snapshot::from_bytes(package(), Limits::default()).unwrap();
     let reference = Reference::new(6, 1).unwrap();
     let mut transaction = source.edit();
@@ -2077,7 +2081,7 @@ fn semantic_inverse_reinterns_a_pruned_removed_text_cell() {
             .is_none()
     );
     assert!(
-        !commit
+        commit
             .package()
             .inner
             .shared_strings
@@ -2317,6 +2321,21 @@ fn structural_scalar_replacement_splits_packed_numeric_cells() {
     assert!(matches!(remaining.value(), Value::Number(_)));
     let restored = commit.patch().inverse().apply(commit.package()).unwrap();
     assert_eq!(restored.bytes(), source.bytes());
+    let semantic = commit
+        .patch()
+        .semantic()
+        .inverse()
+        .apply(commit.package())
+        .unwrap();
+    let original = source.worksheet("Sheet1".into()).unwrap().unwrap();
+    let result = semantic
+        .package()
+        .worksheet("Sheet1".into())
+        .unwrap()
+        .unwrap();
+    for cell in [reference, neighbor] {
+        assert_eq!(result.cell(cell).unwrap(), original.cell(cell).unwrap());
+    }
 }
 
 #[test]
@@ -3495,22 +3514,27 @@ fn a_placeholder_formula_reads_its_string_in_the_editing_snapshot() {
         &Value::FormulaCache(FormulaCache::String("a".to_owned()))
     );
 
-    // Replacing the formula cell is refused by this editor...
     let mut edit = source.edit();
-    let refusal = edit
-        .set_value(
-            "Sheet1".into(),
-            Reference::new(8, 0).unwrap(),
-            Value::Text("replaced".to_owned()),
-        )
-        .expect_err("formula cells are not replaced in place");
-    assert!(
-        refusal
-            .to_string()
-            .contains("Formula storage accepts only cached formula results"),
-        "{refusal}"
+    let reference = Reference::new(8, 0).unwrap();
+    edit.set_value("Sheet1".into(), reference, Value::Text("replaced".into()))
+        .unwrap();
+    let replaced = edit.commit().unwrap();
+    let inverse = replaced
+        .patch()
+        .semantic()
+        .inverse()
+        .apply(replaced.package())
+        .unwrap();
+    assert_eq!(
+        inverse
+            .package()
+            .worksheet("Sheet1".into())
+            .unwrap()
+            .unwrap()
+            .cell(reference)
+            .unwrap(),
+        Some(cell)
     );
-    // ...while editing another cell keeps the String and reopens with it.
     let mut edit = source.edit();
     edit.set_number(0usize.into(), Reference::new(3, 2).unwrap(), 9.25)
         .unwrap();
@@ -3608,4 +3632,43 @@ fn an_uppercase_workbook_stream_is_edited() {
         Snapshot::from_bytes(commit.package().bytes().to_vec(), Limits::default()).unwrap();
     let worksheet = reopened.worksheet("Sheet1".into()).unwrap().unwrap();
     assert_eq!(worksheet.number(reference).unwrap().unwrap().value(), 9.25);
+}
+
+#[test]
+fn replacing_a_long_continued_formula_cache_preserves_its_semantic_inverse() {
+    let mut records = placeholder_formula_with_string();
+    let formula = matrix_worksheet_index(&records, FORMULA);
+    let text = "x".repeat(32_767);
+    let mut parts = vec![(STRING, vec![0xff, 0x7f, 0])];
+    for &byte in text.as_bytes() {
+        if parts.last().unwrap().1.len() == 8_224 {
+            parts.push((CONTINUE, vec![0]));
+        }
+        parts.last_mut().unwrap().1.push(byte);
+    }
+    records.splice(formula + 1..formula + 2, parts);
+    let source = Snapshot::from_bytes(matrix_repackage(&records, true), Limits::default()).unwrap();
+    let mut edit = source.edit();
+    let reference = Reference::new(8, 0).unwrap();
+    edit.set_value("Sheet1".into(), reference, Value::Number(2.0))
+        .unwrap();
+    let changed = edit.commit().unwrap();
+    let restored = changed
+        .patch()
+        .semantic()
+        .inverse()
+        .apply(changed.package())
+        .unwrap();
+    let entry = restored
+        .package()
+        .worksheet("Sheet1".into())
+        .unwrap()
+        .unwrap()
+        .cell(reference)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        entry.value(),
+        &Value::FormulaCache(FormulaCache::String(text))
+    );
 }
