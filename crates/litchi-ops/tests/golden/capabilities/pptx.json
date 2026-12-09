@@ -431,17 +431,17 @@
           "set": false,
           "get": true
         },
-        "notes": {
-          "type": "string",
-          "add": false,
-          "set": true,
-          "get": false
-        },
         "transition": {
           "type": "string",
           "add": false,
           "set": true,
           "get": true
+        },
+        "notes": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
         },
         "title": {
           "type": "string",
@@ -780,12 +780,6 @@
           "set": true,
           "get": true
         },
-        "text": {
-          "type": "string",
-          "add": true,
-          "set": true,
-          "get": false
-        },
         "list": {
           "type": "string",
           "add": false,
@@ -815,6 +809,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -1131,12 +1131,6 @@
           "set": true,
           "get": true
         },
-        "text": {
-          "type": "string",
-          "add": true,
-          "set": true,
-          "get": false
-        },
         "list": {
           "type": "string",
           "add": false,
@@ -1166,6 +1160,12 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
