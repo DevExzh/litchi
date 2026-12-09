@@ -214,6 +214,8 @@ fn date_cache(format: u8, saved: Option<litchi_core::metadata::Timestamp>) -> St
         13 => "%-I:%M:%S %p",
         _ => "%m/%d/%y",
     };
+    // PowerPoint shows local time, but the saved FILETIME is UTC and the file
+    // records no zone, so the cache keeps the UTC reading.
     stamp.naive().format(pattern).to_string()
 }
 
