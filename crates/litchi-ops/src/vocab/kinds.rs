@@ -60,7 +60,7 @@ element_kinds! {
     Footnote => "footnote",
     /// The `footnotes` element (docx, pages).
     Footnotes => "footnotes",
-    /// The `formfield` element (docx).
+    /// The `formfield` element (doc, docx).
     FormField => "formfield",
     /// The `frame` element (odi, odm, odt, oth).
     Frame => "frame",
@@ -118,7 +118,7 @@ element_kinds! {
     Page => "page",
     /// The `paragraph` element (doc, docx, keynote, odm, odp, odt, oth, pages, ppt, pptx, rtf).
     Paragraph => "paragraph",
-    /// The `picture` element (docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx).
+    /// The `picture` element (doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx).
     Picture => "picture",
     /// The `pivottable` element (ods, xls, xlsb, xlsx).
     PivotTable => "pivottable",
@@ -132,7 +132,7 @@ element_kinds! {
     Range => "range",
     /// The `reply` element (ppt, pptx).
     Reply => "reply",
-    /// The `revision` element (docx).
+    /// The `revision` element (doc, docx).
     Revision => "revision",
     /// The `row` element (doc, docx, numbers, odm, ods, odt, oth, pages, rtf, xls, xlsb, xlsx).
     Row => "row",

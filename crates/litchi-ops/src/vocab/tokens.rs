@@ -2,6 +2,15 @@
 // Do not edit by hand; regenerate with `LITCHI_BLESS=1`.
 
 token_enum! {
+    /// The values of `action`.
+    Action {
+        /// `accept`
+        Accept => "accept",
+        /// `reject`
+        Reject => "reject",
+    }
+}
+token_enum! {
     /// The values of `align`.
     Align {
         /// `left`
@@ -1051,6 +1060,10 @@ pub mod range {
 
 pub mod reply {
     pub use super::Status;
+}
+
+pub mod revision {
+    pub use super::Action;
 }
 
 pub mod row {
