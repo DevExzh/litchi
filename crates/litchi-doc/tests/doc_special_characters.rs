@@ -43,6 +43,17 @@ fn fixture(name: &str) -> Package {
 }
 
 #[test]
+fn stored_run_breaks_have_plain_text_separators_when_displayed() {
+    let bytes = symbol_document(&[("A\x0bB\x0cC\x0eD", false)]);
+    let package = Package::from_bytes(&bytes).unwrap();
+    let paragraphs = package.document().paragraphs().unwrap();
+    let runs = paragraphs[0].runs().unwrap();
+    let run = &runs[0];
+    assert_eq!(run.text().unwrap(), "A\x0bB\x0cC\x0eD");
+    assert_eq!(run.displayed_text(), "A\nB\rC\rD");
+}
+
+#[test]
 fn a_symbol_run_displays_its_symbol_character() {
     // Word 6.0: "Man Months = A*(KDSI)B*" then a Symbol capital pi (0xF050).
     let package = fixture("621978.doc");

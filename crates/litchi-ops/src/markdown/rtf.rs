@@ -117,7 +117,9 @@ impl RtfContext {
             if hides_result(&field.instruction) {
                 continue;
             }
-            let segments = displayed(document, field_index, 0, style)?;
+            let preserve_manual = style == LineBreakStyle::Hard
+                || matches!(field.owner, litchi_rtf::FieldOwner::TableCell(_));
+            let segments = displayed(document, field_index, 0, preserve_manual)?;
             if segments.is_empty() {
                 // A field with no cached result shows nothing.
                 continue;
@@ -412,7 +414,7 @@ fn displayed(
     document: &litchi_rtf::raw::Tree<'_>,
     index: usize,
     depth: usize,
-    style: LineBreakStyle,
+    preserve_manual: bool,
 ) -> Result<Vec<Segment>> {
     let fields = document.fields();
     if depth >= MAX_FIELD_DEPTH {
@@ -424,7 +426,7 @@ fn displayed(
         .get(index)
         .ok_or_else(|| super::invariant("an RTF nested field refers to a missing field"))?;
     let result = field.result.as_ref();
-    let manual = if style == LineBreakStyle::Hard {
+    let manual = if preserve_manual {
         document.field_line_breaks(index)
     } else {
         &[]
@@ -448,7 +450,7 @@ fn displayed(
             .get(nested)
             .is_some_and(|inner| !hides_result(&inner.instruction))
         {
-            segments.extend(displayed(document, nested, depth + 1, style)?);
+            segments.extend(displayed(document, nested, depth + 1, preserve_manual)?);
         }
     }
     push_lines(&mut segments, &result[at..], at, manual);

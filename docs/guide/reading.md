@@ -318,14 +318,18 @@ line break in a word-processing paragraph. A Markdown reader may display it
 as a space. `LineBreakStyle::Hard` emits a backslash immediately followed by
 a line feed. Both styles separate paragraphs with a blank line and use
 `<br>` for line breaks inside table cells, including multiline spreadsheet
-values. Fenced code blocks keep literal newlines.
+values. Separate DOC and RTF cell paragraphs use a space in a pipe table
+and `<br>` in an HTML table. Fenced code blocks keep literal newlines.
 
 In binary Word text extraction, a manual line break becomes LF. A page,
 section or column break becomes CR, the paragraph separator used by DOC.
 In Markdown those page and column boundaries start new paragraphs. Within
 a table cell all three break characters start a new line.
 
-The default PowerPoint XML export separates text runs with a line feed.
+In an RTF cached field result, the default keeps the existing paragraph
+separation between result lines. Hard-break export distinguishes `\line`
+from `\par`. The default PowerPoint XML export places a line feed between
+text runs and emits no additional characters for `a:br`.
 Hard-break export marks explicit DrawingML line breaks, including repeated
 breaks between the same two runs.
 

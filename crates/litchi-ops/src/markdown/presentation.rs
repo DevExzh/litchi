@@ -37,16 +37,21 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
     // significantly faster for PPT files.
     let slide_texts = match view.inner() {
         #[cfg(feature = "odp")]
-        Inner::Odp(odp)
-            if options.line_break_style == LineBreakStyle::Hard =>
-        {
+        Inner::Odp(odp) if options.line_break_style == LineBreakStyle::Hard => {
             odp.check_source()?;
+            let scene = odp.scene()?;
             let slides = odp
-                .scene()?
-                .pages()
-                .iter()
+                .slides()?
+                .into_iter()
                 .enumerate()
-                .map(|(i, page)| (i + 1, odp_text(page)))
+                .map(|(i, slide)| {
+                    let text = scene
+                        .pages()
+                        .get(i)
+                        .and_then(odp_text)
+                        .unwrap_or_else(|| slide.all_text());
+                    (i + 1, text)
+                })
                 .collect();
             odp.check_source()?;
             slides
@@ -108,15 +113,26 @@ pub(super) fn slide_text(slide: &Slide, options: &MarkdownOptions) -> Result<Str
             #[cfg(feature = "odp")]
             Slide::Odp(data) => {
                 // A detached slide exposes its title, body and individual shape texts.
-                let mut data = data.clone();
-                data.title = data.title.map(|text| text.replace('\n', "\x0b"));
-                data.text = data.text.replace('\n', "\x0b");
-                let mut shapes: Vec<_> = data.shapes.iter_mut().collect();
-                while let Some(shape) = shapes.pop() {
-                    shape.text = shape.text.replace('\n', "\x0b");
-                    shapes.extend(shape.children.iter_mut());
+                let mut text = String::new();
+                let mut append = |value: &str| {
+                    let value = value.trim();
+                    if !value.is_empty() {
+                        if !text.is_empty() {
+                            text.push('\n');
+                        }
+                        text.extend(value.chars().map(|c| if c == '\n' { '\x0b' } else { c }));
+                    }
+                };
+                if let Some(title) = &data.title {
+                    append(title);
                 }
-                return Ok(data.all_text());
+                append(&data.text);
+                let mut shapes: Vec<_> = data.shapes.iter().rev().collect();
+                while let Some(shape) = shapes.pop() {
+                    append(&shape.text);
+                    shapes.extend(shape.children.iter().rev());
+                }
+                return Ok(text);
             },
             _ => (),
         }
@@ -145,7 +161,7 @@ fn marked_slide_text(text: &str, breaks: &[std::ops::Range<usize>]) -> String {
 
 /// Keep paragraph and shape boundaries separate from in-paragraph ODF line breaks.
 #[cfg(feature = "odp")]
-fn odp_text(page: &litchi_odp::scene::Page) -> String {
+fn odp_text(page: &litchi_odp::scene::Page) -> Option<String> {
     let mut paragraphs = Vec::new();
     let mut objects: Vec<_> = page.objects().iter().rev().collect();
     let mut title = Vec::new();
@@ -161,7 +177,7 @@ fn odp_text(page: &litchi_odp::scene::Page) -> String {
                 story
                     .paragraphs()
                     .iter()
-                    .map(|p| p.text().replace('\n', "\x0b")),
+                    .map(litchi_odp::scene::Paragraph::text),
             );
         }
         if let Some(table) = object.table() {
@@ -171,14 +187,20 @@ fn odp_text(page: &litchi_odp::scene::Page) -> String {
                         cell.story()
                             .paragraphs()
                             .iter()
-                            .map(|p| p.text().replace('\n', "\x0b")),
+                            .map(litchi_odp::scene::Paragraph::text),
                     );
                 }
             }
         }
     }
     title.append(&mut paragraphs);
-    title.join("\n")
+    title.iter().any(|p| p.contains('\n')).then(|| {
+        title
+            .into_iter()
+            .map(|p| p.replace('\n', "\x0b"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    })
 }
 
 /// Escape literal slide text. PowerPoint uses a vertical tab for a manual break.

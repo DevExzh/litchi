@@ -370,24 +370,30 @@ impl SlideDescriptor {
 
 /// The text and name of one slide, as the facade's `Slide::Pptx` carries them.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Slide(pptx::parts::SlideText);
+pub struct Slide {
+    content: pptx::parts::SlideText,
+}
 
 impl Slide {
+    fn from_text(content: pptx::parts::SlideText) -> Self {
+        Self { content }
+    }
+
     /// The slide's text, in reading order.
     #[must_use]
     pub fn text(&self) -> &str {
-        &self.0.text
+        &self.content.text
     }
 
     /// The slide's name (`p:cSld@name`), empty when the slide has none.
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.0.name
+        &self.content.name
     }
 
     /// The slide's text and name, moved out without a copy.
     pub(crate) fn into_parts(self) -> pptx::parts::SlideText {
-        self.0
+        self.content
     }
 }
 
@@ -855,7 +861,7 @@ impl Pptx {
                     self.check_owner()?;
                     presentation
                         .slides()
-                        .map(|slide| Ok(Slide(slide.text_with_line_breaks()?)))
+                        .map(|slide| Ok(Slide::from_text(slide.text_with_line_breaks()?)))
                         .collect()
                 },
                 PptxOwner::Eager(package) => {
@@ -867,7 +873,7 @@ impl Pptx {
                                     "validated eager slide catalog lost its selected part".into(),
                                 ))
                             })?;
-                            Ok(Slide(slide.part().text_with_line_breaks()?))
+                            Ok(Slide::from_text(slide.part().text_with_line_breaks()?))
                         })
                         .collect()
                 },
@@ -890,7 +896,7 @@ impl Pptx {
                     if position >= presentation.slide_count()? {
                         return Ok(None);
                     }
-                    Ok(Some(Slide(
+                    Ok(Some(Slide::from_text(
                         presentation.slide(position)?.text_with_line_breaks()?,
                     )))
                 });
@@ -901,13 +907,15 @@ impl Pptx {
                     let Some(slide) = presentation.slide(position) else {
                         return Ok(None);
                     };
-                    Ok(Some(Slide(slide.text_with_line_breaks()?)))
+                    Ok(Some(Slide::from_text(slide.text_with_line_breaks()?)))
                 },
                 PptxOwner::Eager(package) => {
                     let Some(slide) = eager_slide(self, package, position)? else {
                         return Ok(None);
                     };
-                    Ok(Some(Slide(slide.part().text_with_line_breaks()?)))
+                    Ok(Some(Slide::from_text(
+                        slide.part().text_with_line_breaks()?,
+                    )))
                 },
             }
         })

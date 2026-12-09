@@ -113,13 +113,22 @@ mod doc_lists {
     fn doc_cell_breaks_use_html_in_both_styles() {
         let mut builder = litchi_doc::Builder::new();
         let table = builder.add_table(1, 1).unwrap();
-        builder.set_table_cell_text(table, 0, 0, "A\x0bB\x0cC\x0eD").unwrap();
+        builder
+            .set_table_cell_text(table, 0, 0, "A\x0bB\x0cC\x0eD")
+            .unwrap();
         let mut bytes = std::io::Cursor::new(Vec::new());
         builder.build().unwrap().write_to(&mut bytes).unwrap();
         let file = crate::open_bytes(bytes.into_inner()).unwrap();
-        for style in [litchi_markdown::LineBreakStyle::Soft, litchi_markdown::LineBreakStyle::Hard] {
+        for style in [
+            litchi_markdown::LineBreakStyle::Soft,
+            litchi_markdown::LineBreakStyle::Hard,
+        ] {
             let options = MarkdownOptions::new().with_line_break_style(style);
-            assert!(file.to_markdown_with_options(&options).unwrap().contains("| A<br>B<br>C<br>D |"));
+            assert!(
+                file.to_markdown_with_options(&options)
+                    .unwrap()
+                    .contains("| A<br>B<br>C<br>D |")
+            );
         }
     }
 
@@ -710,6 +719,26 @@ fn rtf_manual_breaks_in_field_results_and_notes_keep_their_positions() {
     let markdown = file.to_markdown_with_options(&hard).unwrap();
     assert!(markdown.contains("AB\\\nC\n\nDE"), "{markdown:?}");
     assert!(markdown.contains("X\\\n    Y\n    Z"), "{markdown:?}");
+}
+
+#[cfg(feature = "odp")]
+#[test]
+fn odp_hard_breaks_distinguish_lines_from_separate_paragraphs() {
+    let xml = concat!(
+        r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+        r#"xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" "#,
+        r#"xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" "#,
+        r#"office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.presentation">"#,
+        r#"<office:body><office:presentation><draw:page draw:name="Slide"><draw:frame><draw:text-box>"#,
+        "<text:p>Title</text:p><text:p>A<text:line-break/>B</text:p><text:p>C</text:p>",
+        "</draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document>",
+    );
+    let file = crate::open_bytes(xml.as_bytes().to_vec()).unwrap();
+    let hard = MarkdownOptions::new().with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+    assert_eq!(
+        file.to_markdown_with_options(&hard).unwrap(),
+        "# Slide 1 Title\n\nA\\\nB\nC\n\n"
+    );
 }
 
 #[cfg(feature = "odt")]

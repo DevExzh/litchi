@@ -467,10 +467,11 @@ fn cell_parts(
                 },
                 None => {
                     for run in paragraph.runs()? {
-                        text.extend(run.displayed_text().chars().map(|c| match c {
-                            '\x0b' | '\x0c' | '\x0e' => '\n',
-                            other => other,
-                        }));
+                        text.extend(
+                            run.displayed_text()
+                                .chars()
+                                .map(|c| if c == '\r' { '\n' } else { c }),
+                        );
                     }
                 },
             }
@@ -906,12 +907,11 @@ impl MarkdownWriter {
             }
             let text = displayed_paragraph_text(para)?;
             #[cfg(feature = "doc")]
-            let text =
-                if matches!(para, Paragraph::Doc(_)) && text.contains(['\x0b', '\x0c', '\x0e']) {
-                    text.replace(['\x0b', '\x0c', '\x0e'], "\n")
-                } else {
-                    text
-                };
+            let text = if matches!(para, Paragraph::Doc(_)) && text.contains('\r') {
+                text.replace('\r', "\n")
+            } else {
+                text
+            };
             self.write_code_block(&text);
             return Ok(());
         }
@@ -1063,11 +1063,11 @@ impl MarkdownWriter {
                 if let Some(list_info) = resolved_list {
                     self.write_list_prefix(list_info)?;
                 }
-                for (index, part) in text.split(['\x0c', '\x0e']).enumerate() {
+                for (index, part) in text.split('\r').enumerate() {
                     if index > 0 {
                         self.buffer.push_str("\n\n");
                     }
-                    self.write_literal(&part.replace('\x0b', "\n"));
+                    self.write_literal(part);
                 }
                 self.buffer.push_str("\n\n");
                 return Ok(());
@@ -1541,13 +1541,13 @@ impl MarkdownWriter {
         #[cfg(feature = "doc")]
         if let Run::Doc(native) = run {
             let shown = native.displayed_text();
-            if shown.contains(['\x0b', '\x0c', '\x0e']) {
-                for (index, part) in shown.split(['\x0c', '\x0e']).enumerate() {
+            if shown.contains('\r') {
+                for (index, part) in shown.split('\r').enumerate() {
                     if index > 0 {
                         self.close_formatting();
                         self.buffer.push_str("\n\n");
                     }
-                    self.write_run_text(run, Some(part.replace('\x0b', "\n")))?;
+                    self.write_run_text(run, Some(part.to_owned()))?;
                 }
                 return Ok(());
             }
@@ -2685,7 +2685,7 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
             if runs.iter().any(|run| run.properties().is_spec) {
                 Ok(runs.iter().map(litchi_doc::Run::displayed_text).collect())
             } else {
-                Ok(doc.text()?.to_owned())
+                Ok(litchi_doc::parts::text::plain_text_breaks(doc.text()?).into_owned())
             }
         },
         #[allow(

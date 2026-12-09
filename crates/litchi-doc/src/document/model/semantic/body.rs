@@ -176,8 +176,9 @@ impl Document {
             output.push_str(&crate::parts::text::plain_text_breaks(
                 &text[segment_start..from],
             ));
-            output.push_str(&crate::parts::text::plain_text_breaks(
-                &crate::paragraph::displayed(&text[from..to], &run.properties),
+            output.push_str(&crate::paragraph::displayed(
+                &text[from..to],
+                &run.properties,
             ));
             segment_start = to;
         }

@@ -398,14 +398,15 @@ fn bookmarks_fields_and_tables_of_contents_are_read() {
         prop(&file, "/field[2]", "evaluated").as_deref(),
         Some("true")
     );
-    assert_eq!(text(&file, "/field[2]"), "1. TERM\t1");
+    // The cached hyperlink result starts with a stored manual line break.
+    assert_eq!(text(&file, "/field[2]"), "\n1. TERM\t1");
     assert_eq!(count(&file, "toc"), 1);
     assert_eq!(
         prop(&file, "/toc[1]", "pageNumbers").as_deref(),
         Some("true")
     );
     // The TOC's text is its result without the nested instructions.
-    assert!(text(&file, "/toc[1]").starts_with("1. TERM\t1"));
+    assert!(text(&file, "/toc[1]").starts_with("\n1. TERM\t1"));
     assert!(!text(&file, "/toc[1]").contains("HYPERLINK"));
 }
 

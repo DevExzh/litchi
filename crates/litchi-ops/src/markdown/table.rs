@@ -47,7 +47,12 @@ pub(super) fn html_cell_start(
 pub(super) fn html_text(out: &mut impl Write, text: &str) -> fmt::Result {
     let mut from = 0;
     for (at, c) in text.match_indices(['&', '<', '>', '\n']) {
-        out.write_str(&text[from..at])?;
+        let literal = &text[from..at];
+        out.write_str(if c == "\n" {
+            literal.strip_suffix('\r').unwrap_or(literal)
+        } else {
+            literal
+        })?;
         out.write_str(match c {
             "&" => "&amp;",
             "<" => "&lt;",

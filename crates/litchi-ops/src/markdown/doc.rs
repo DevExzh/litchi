@@ -378,10 +378,10 @@ impl<'d> DocContext<'d> {
                             );
                         }
                     },
-                    '\x0b' if !hidden => text.push('\n'),
-                    // A link label cannot contain a Markdown paragraph boundary.
-                    '\x0c' | '\x0e' if link_open && !hidden => text.push('\n'),
-                    '\x0c' | '\x0e' if !hidden => {
+                    '\x0b' => text.push('\n'),
+                    // Link labels and button text taken from a field instruction are inline.
+                    '\x0c' | '\x0e' if link_open || hidden => text.push('\n'),
+                    '\x0c' | '\x0e' => {
                         flush(&mut text, &mut stack, &mut output, index);
                         output.push((index, Held::Piece(Piece::Break)));
                     },

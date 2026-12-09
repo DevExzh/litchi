@@ -18,15 +18,15 @@ pub fn plain_text_breaks(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.contains(['\x0b', '\x0c', '\x0e']) {
         return std::borrow::Cow::Borrowed(text);
     }
-    std::borrow::Cow::Owned(
-        text.chars()
-            .map(|c| match c {
-                '\x0b' => '\n',
-                '\x0c' | '\x0e' => '\r',
-                other => other,
-            })
-            .collect(),
-    )
+    std::borrow::Cow::Owned(text.chars().map(plain_text_char).collect())
+}
+
+pub(crate) fn plain_text_char(c: char) -> char {
+    match c {
+        '\x0b' => '\n',
+        '\x0c' | '\x0e' => '\r',
+        other => other,
+    }
 }
 
 /// Size of a `PieceDescriptor` in bytes (8 bytes as per Apache POI)
@@ -81,7 +81,7 @@ impl TextExtractor {
         Ok(plain_text_breaks(&self.text).into_owned())
     }
 
-    /// Get a reference to the full extracted text.
+    /// Borrow the stored text, including its native Word break characters.
     #[inline]
     #[must_use]
     pub fn text(&self) -> &str {

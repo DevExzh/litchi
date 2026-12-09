@@ -136,7 +136,7 @@ fn expected(name: &str) -> Expected {
             .expect("slide text with breaks");
         assert_eq!(parts.text, text);
         assert_eq!(parts.name, slide.name().expect("eager slide name"));
-        slides.push(Slide(parts));
+        slides.push(Slide::from_text(parts));
         if !text.is_empty() {
             texts.push(text);
         }

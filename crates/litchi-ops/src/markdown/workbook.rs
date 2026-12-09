@@ -453,6 +453,10 @@ mod tests {
                     );
                 }
                 let markdown = file.to_markdown()?;
+                assert!(markdown.contains(r"A\|B<br>C \& \<D\>"));
+                let hard = MarkdownOptions::new()
+                    .with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+                assert_eq!(file.to_markdown_with_options(&hard)?, markdown);
                 assert!(markdown.starts_with(
                     "# Summary\n\n| Date | Rate | Revenue | Cached | Notes | Error |"
                 ));
@@ -483,6 +487,9 @@ mod tests {
             book.out.text,
             "| a\\|b<br>c | last |\n|----------|----------|\n\n"
         );
+        let mut html = String::new();
+        super::super::table::html_text(&mut html, "a|b\r\nc").unwrap();
+        assert_eq!(html, "a|b<br>c");
         let mut grid = book.grid();
         grid.cell(0, 0, "a")?;
         let error = grid.cell(1_048_575, 16_383, "b").unwrap_err();
