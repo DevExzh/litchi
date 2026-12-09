@@ -59,6 +59,16 @@ fn main() -> litchi::Result<()> {
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
+In DOC and DOCX, `/comments/comment[N]` exposes a read-only `anchoredTo`
+path. A ranged comment points to the paragraph containing the range start.
+A point comment points to the paragraph containing its reference. In DOC, a
+position between body paragraphs or in a later story resolves to the nearest
+preceding body paragraph, including a paragraph in a table cell.
+
+By default, a DOC with a malformed section table or section property record
+opens with default section layout and records `AuxiliaryTableDefect::Sections`.
+Select `litchi_doc::Leniency::Strict` to return the section parse error.
+
 ## Equations
 
 With the `equation` feature, `litchi::equation` converts MathType, Equation

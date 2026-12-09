@@ -482,7 +482,9 @@ pub(super) fn anchor_path(doc: &Doc, cp: u32) -> Option<String> {
         match block.kind() {
             StoryBlockKind::Paragraph => return Some(format!("/body/p[{}]", ordinal + 1)),
             StoryBlockKind::Table => {
-                let table = blocks.table(Position::new(ordinal)).ok()??;
+                let Some(table) = blocks.table(Position::new(ordinal)).ok()? else {
+                    continue;
+                };
                 for (r, row) in table.rows().ok()?.into_iter().enumerate().rev() {
                     for (c, cell) in row.cells().ok()?.into_iter().enumerate().rev() {
                         if cell.cp_range().is_some_and(|range| range.start() <= cp)
