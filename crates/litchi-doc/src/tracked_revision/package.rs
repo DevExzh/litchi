@@ -1606,6 +1606,26 @@ impl RevisionEditor {
                 .first()
                 .is_some_and(|u| matches!(u, 1 | 8 | 0x13..=0x15)))
         };
+        // Typing continues the formatting of the character before the
+        // insertion point, as Word does, when that is ordinary text of the
+        // same paragraph.
+        if start > 0 {
+            let previous = start - 1;
+            let unit = read_units(&self.word, &self.pieces, previous, start)?[0];
+            if (unit >= 0x20 || unit == 0x09)
+                && strict_sprms(&self.character_grpprl_at(previous)?)?
+                    .iter()
+                    .all(|sprm| {
+                        !sprm.marks_special_character()
+                            && !matches!(
+                                sprm.opcode,
+                                SPRM_C_F_RMARK | SPRM_C_F_RMARK_DEL | SPRM_C_F_OBJ | SPRM_C_F_OLE2
+                            )
+                    })
+            {
+                return Ok(previous);
+            }
+        }
         if !special(start, next)? {
             return Ok(start);
         }

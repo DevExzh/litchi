@@ -760,6 +760,7 @@ fn separate_changes_in_a_mixed_paragraph_keep_the_runs_between_them() {
     }
     assert_eq!(formatted[1], "italic");
     assert_eq!(formatted[2], "underline");
-    assert!(formatted[0].starts_with("bold"), "{formatted:?}");
-    assert!(formatted[3].starts_with("strikethrough"), "{formatted:?}");
+    // Text typed after the last character of a run continues that run.
+    assert_eq!(formatted[0], "boldX");
+    assert_eq!(formatted[3], "strikethroughY");
 }

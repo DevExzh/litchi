@@ -8,6 +8,8 @@ pub(super) fn is_advisory(index: usize) -> bool {
 
 /// Preserve checker states outside the splice. A checker can re-evaluate
 /// newly typed text; none of the old spelling or grammar errors describes it.
+/// The range ending where new text starts is marked for checking too:
+/// the new text continues its last word and formatting.
 pub(super) fn splice_checking_ranges(
     table: &mut CpTable,
     start: u32,
@@ -35,11 +37,25 @@ pub(super) fn splice_checking_ranges(
         positions.push(cp);
         records.extend_from_slice(record);
     };
+    // splfNoLAD expressly disables language detection.
+    let dirty = |record: &[u8]| {
+        if table.index == 98 && record == [8, 0] {
+            [8, 0]
+        } else {
+            [3, 0]
+        }
+    };
     let mut inserted = false;
     for (bounds, record) in table.cps.windows(2).zip(table.records.chunks_exact(2)) {
         let (left, right) = (bounds[0], bounds[1]);
         if right <= start {
-            push(left, record);
+            // New text typed at the end of a range extends its last word.
+            if right == start && added != 0 && left < right {
+                push(left, &dirty(record));
+                report.record_wide(Defect::EditedAdvisoryRange, table.index as u32);
+            } else {
+                push(left, record);
+            }
         } else if left >= end && !(start == end && left == start) {
             push(shift(left)?, record);
         } else {
@@ -47,13 +63,7 @@ pub(super) fn splice_checking_ranges(
                 push(left, record);
             }
             if !inserted && added != 0 {
-                // splfNoLAD expressly disables language detection.
-                let state = if table.index == 98 && record == [8, 0] {
-                    8
-                } else {
-                    3
-                };
-                push(start, &[state, 0]);
+                push(start, &dirty(record));
                 inserted = true;
             }
             if right > end {
@@ -214,6 +224,26 @@ mod tests {
         let mut report = ToleranceReport::default();
         splice_bookmarks(&mut tables, start, end, added, &mut report).unwrap();
         (tables[0].cps[0], tables[1].cps[0])
+    }
+
+    fn checked(start: u32, end: u32, added: u32) -> (Vec<u32>, Vec<u8>) {
+        let mut table = CpTable {
+            index: 55,
+            cps: vec![0, 4, 10],
+            records: vec![7, 0, 7, 0],
+        };
+        let mut report = ToleranceReport::default();
+        splice_checking_ranges(&mut table, start, end, added, &mut report).unwrap();
+        let states = table.records.chunks_exact(2).map(|r| r[0]).collect();
+        (table.cps, states)
+    }
+
+    #[test]
+    fn text_typed_after_a_checked_word_marks_the_word_for_checking() {
+        assert_eq!(checked(4, 4, 2), (vec![0, 4, 6, 12], vec![3, 3, 7]));
+        assert_eq!(checked(5, 6, 3), (vec![0, 4, 5, 8, 12], vec![7, 7, 3, 7]));
+        // Deleting text adds nothing to check.
+        assert_eq!(checked(4, 6, 0), (vec![0, 4, 8], vec![7, 7]));
     }
 
     #[test]
