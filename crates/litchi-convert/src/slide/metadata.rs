@@ -187,18 +187,29 @@ pub(super) fn write(
     let custom = user_properties(&mut metadata, stream, &mut vectors, recorder)?;
     let summary = stream.and_then(|s| s.section(ole::DOCUMENT_SUMMARY_INFORMATION_FMTID));
     let app = extended(&mut metadata, summary, &mut vectors, recorder)?;
-    let mut edit = properties::Edit::new(&opc, custom::Host::PowerPoint).map_err(write_error)?;
-    edit.set_metadata(metadata.clone())
-        .set_app_props(Some(app.clone()))
-        .set_custom_props(custom.clone());
-    let mut published = match edit.commit() {
-        Ok(commit) => commit.into_package(),
-        Err(
-            properties::Error::Refused(_)
-            | properties::Error::Invalid(_)
-            | properties::Error::Limit { .. },
-        ) => salvage(&opc, metadata, app, &custom, recorder)?,
-        Err(e) => return Err(write_error(e)),
+    let published = if let Ok(mut edit) = properties::Edit::new(&opc, custom::Host::PowerPoint) {
+        edit.set_metadata(metadata.clone())
+            .set_app_props(Some(app.clone()))
+            .set_custom_props(custom.clone());
+        match edit.commit() {
+            Ok(commit) => Some(commit.into_package()),
+            Err(
+                properties::Error::Refused(_)
+                | properties::Error::Invalid(_)
+                | properties::Error::Limit { .. },
+            ) => salvage(&opc, metadata, app, &custom, recorder)?,
+            Err(_) => None,
+        }
+    } else {
+        None
+    };
+    let Some(mut published) = published else {
+        recorder.dropped(
+            Category::Metadata,
+            Location::Document,
+            Reason::NotRepresentable,
+        )?;
+        return Ok(opc);
     };
     if !vectors.is_empty() {
         // The extended-properties scalar codec leaves these two native
@@ -422,8 +433,10 @@ fn salvage(
     app: properties::app::Props,
     custom: &custom::Props,
     recorder: &mut Recorder<'_>,
-) -> Result<OpcPackage> {
-    let mut edit = properties::Edit::new(opc, custom::Host::PowerPoint).map_err(write_error)?;
+) -> Result<Option<OpcPackage>> {
+    let Ok(mut edit) = properties::Edit::new(opc, custom::Host::PowerPoint) else {
+        return Ok(None);
+    };
     let mut accepted = Metadata::default();
     macro_rules! admit {
         ($($field:ident),+ $(,)?) => { $(
@@ -488,9 +501,7 @@ fn salvage(
     edit.set_metadata(accepted)
         .set_app_props(Some(app))
         .set_custom_props(valid_custom);
-    edit.commit()
-        .map(properties::Commit::into_package)
-        .map_err(write_error)
+    Ok(edit.commit().ok().map(properties::Commit::into_package))
 }
 
 fn write_error(error: impl std::fmt::Display) -> Error {
@@ -508,5 +519,42 @@ fn escaped(value: &str, recorder: &mut Recorder<'_>) -> Result<String> {
         Ok(litchi_core::xml::escape_xml(&value.replace(invalid, "�")))
     } else {
         Ok(litchi_core::xml::escape_xml(value))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn property_publication_failure_preserves_the_deck() {
+        let mut opc = litchi_pptx::authoring::assemble(Deck::default()).unwrap();
+        // A non-property part already owns the canonical custom property name.
+        let name = PackURI::new("/docProps/custom.xml").unwrap();
+        opc.try_add_part(Box::new(litchi_opc::BlobPart::new(
+            name,
+            "application/octet-stream".to_owned(),
+            vec![7],
+        )))
+        .unwrap();
+        let ppt = litchi_ppt::Package::from_bytes(include_bytes!(
+            "../../../../test-data/ole/ppt/graph-freeform.ppt"
+        ))
+        .unwrap();
+        let stream = ppt
+            .shared_ole_file()
+            .property_set(Binding::DocumentSummaryInformation)
+            .unwrap();
+        let options = crate::Options::new();
+        let mut recorder = Recorder::new(&options);
+        let deck = write(opc, Some(Metadata::default()), Some(&stream), &mut recorder).unwrap();
+        assert!(deck.main_document_part().is_ok());
+        assert!(
+            recorder
+                .finish(())
+                .report
+                .findings_in(Category::Metadata)
+                .any(|f| f.severity == crate::Severity::Dropped)
+        );
     }
 }
