@@ -1297,14 +1297,8 @@ impl CellItem {
             _ => None,
         };
         let merge = self.merge(state)?;
-        let code = match (format, state) {
-            (Some(format), _) => crate::view::sheet::display::xlsx(Some(format)),
-            (None, CellState::Stored(_)) => file.base_display_code()?,
-            _ => "General",
-        };
         Ok(CellProps {
-            code,
-            date_1904: litchi_core::sheet::WorkbookTrait::is_1904_date_system(file),
+            file,
             state,
             format,
             merge,
@@ -1595,8 +1589,9 @@ pub(crate) enum Props<'a> {
 
 /// What a cell's keys read.
 pub(crate) struct CellProps<'a> {
-    code: &'a str,
-    date_1904: bool,
+    /// The workbook, whose base format and date system only `display`
+    /// reads, so other keys of an unstyled cell never parse the styles part.
+    file: &'a Xlsx,
     state: CellState<'a>,
     format: Option<&'a CellFormat>,
     merge: Option<(Rect, bool)>,
@@ -1821,15 +1816,22 @@ fn table_value(table: &xlsx::Table, key: TableKey) -> Option<Value<'_>> {
 impl<'a> CellProps<'a> {
     fn get(&self, key: CellKey) -> Option<Value<'a>> {
         if key == CellKey::Display {
-            let output = match self.state {
-                CellState::Stored(cell) => litchi_sheet::number_format::display(
-                    &super::sheet::cached_value(cell, self.code, self.date_1904),
-                    self.code,
-                    self.date_1904,
-                )
-                .to_string(),
-                _ => return None,
+            let CellState::Stored(cell) = self.state else {
+                return None;
             };
+            // An unstyled cell uses the workbook's base format. A styles part
+            // that cannot supply it leaves the cell without a display entry.
+            let code = match self.format {
+                Some(format) => crate::view::sheet::display::xlsx(Some(format)),
+                None => self.file.base_display_code().ok()?,
+            };
+            let date_1904 = litchi_core::sheet::WorkbookTrait::is_1904_date_system(self.file);
+            let output = litchi_sheet::number_format::display(
+                &super::sheet::cached_value(cell, code, date_1904),
+                code,
+                date_1904,
+            )
+            .to_string();
             return Some(Value::Text(Cow::Owned(output)));
         }
         match key {
