@@ -319,6 +319,12 @@ with open("presentation.pptx", "rb") as f:
   conversion methods accept `verify_output=False` to skip the output fidelity
   check. For DOC to DOCX, it also skips the read-back that can reject unreadable
   generated DOCX content.
+- Pass `upgrade_biff8=True` to `File.convert_to(FileFormat.Xls, ...)` or
+  `File.export("editable.xls", ...)` to upgrade an Excel 4.0 worksheet or Excel
+  5.0/95 workbook. The export requires a new path. Inspect `report.findings`
+  for losses and `report.converted` for translated constructs. A
+  `LocationKind.BiffRecords` location gives the first source byte offset, an
+  occurrence count, and the record type when known.
 - **`OnLoss`**: `OnLoss.Degrade` records representability findings and
   continues; `OnLoss.Fail` refuses the first degraded or dropped construct.
 - **`Converted`**: `output` (`bytes`), `target` (`FileFormat`) and `report`

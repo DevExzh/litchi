@@ -11,6 +11,7 @@ mod names;
 mod numfmt;
 #[cfg(feature = "ods")]
 mod ods;
+pub(crate) mod upgrade;
 mod xls;
 mod xlsb;
 mod xlsx;
@@ -219,6 +220,11 @@ pub(crate) fn convert_bytes(
     options: &Options,
 ) -> Result<Converted<Vec<u8>>> {
     match (source, target) {
+        (FileFormat::Xls, FileFormat::Xls) if options.upgrade_biff8 => {
+            let upgraded = litchi_xls::upgrade::to_biff8(input, xls_open_options(options)?)
+                .map_err(|error| Error::read(source, error))?;
+            upgrade::finish(upgraded, options)
+        },
         (FileFormat::Xls, FileFormat::Xlsx) => {
             let package = read_xls(input, options)?;
             xls_to_xlsx(&package, options)?.try_map(|output| {

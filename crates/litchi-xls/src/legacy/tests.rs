@@ -1191,3 +1191,304 @@ fn legacy_pivot_count_survives_lowering_to_the_compatibility_workbook() {
     );
     assert_eq!(open(&bytes).legacy_pivot_table_count(), 2);
 }
+
+fn numeric_formula(
+    version: BiffVersion,
+    row: u16,
+    column: u16,
+    cached: f64,
+    tokens: &[u8],
+) -> Vec<u8> {
+    let mut data = cell(row, column, 15);
+    data.extend(cached.to_le_bytes());
+    let (kind, length_at) = if version == BiffVersion::Biff4 {
+        (0x0406, 16)
+    } else {
+        (0x0006, 20)
+    };
+    data.resize(length_at, 0);
+    data.extend(u16::try_from(tokens.len()).unwrap().to_le_bytes());
+    data.extend(tokens);
+    record(kind, &data)
+}
+
+#[test]
+fn explicit_upgrade_translates_cell_references_and_preserves_the_source() {
+    use crate::cell_values::{Reference, Value};
+    for version in [BiffVersion::Biff4, BiffVersion::Biff5] {
+        let mut body = number(0, 0, 15, 3.0);
+        body.extend(numeric_formula(
+            version,
+            1,
+            0,
+            5.0,
+            &[0x44, 0, 0xc0, 0, 0x1e, 2, 0, 0x03],
+        ));
+        body.extend(label(2, 0, b"Caf\xe9"));
+        let input = if version == BiffVersion::Biff4 {
+            biff4_stream(&body)
+        } else {
+            compound_file(
+                biff5_stream(&[], &[(0, b"Data", biff5_worksheet(0x10, &body))]),
+                false,
+            )
+        };
+        let source = open(&input);
+        let result = source.upgrade_to_biff8().unwrap();
+        assert_eq!(result.report.formulas, 1);
+        assert_eq!(result.report.text_cells, 1);
+        assert_eq!(result.report.fonts, 5);
+        assert_eq!(result.report.cell_formats, 17);
+        let output = open(&result.package.to_bytes().unwrap());
+        assert_eq!(output.legacy_version(), None);
+        let sheet = output.reader_ref().unwrap().xls_worksheet(0).unwrap();
+        assert_eq!(sheet.get_cell(1, 0).unwrap().formula(), Some("=(A1+2)"));
+        assert_eq!(
+            value(&output, 0, 2, 0),
+            Some(CellValue::String("Café".into()))
+        );
+        let mut edit = output.edit().unwrap();
+        edit.set_value(0usize, Reference::new(0, 0).unwrap(), Value::Number(4.0))
+            .unwrap();
+        let edited = edit.commit().unwrap().into_package();
+        assert_eq!(
+            value(&open(&edited.to_bytes().unwrap()), 0, 0, 0),
+            Some(CellValue::Float(4.0))
+        );
+        assert!(source.edit().is_err());
+        assert_eq!(source.to_bytes().unwrap(), input);
+    }
+}
+
+#[test]
+fn explicit_upgrade_counts_omissions_after_the_read_diagnostic_cap() {
+    use crate::upgrade::Change;
+    let mut body = number(0, 0, 15, 3.0);
+    let total = u16::try_from(crate::ToleranceReport::RECORD_LIMIT + 10).unwrap();
+    for kind in 0x7000..0x7000 + total {
+        body.extend(record(kind, &[]));
+    }
+    // Unsupported defined-name index and external 3-D operand preserve only cached results.
+    let mut name = vec![0x43, 1, 0];
+    name.resize(15, 0);
+    let mut external = vec![0x5a, 1, 0];
+    external.resize(18, 0);
+    body.extend(numeric_formula(BiffVersion::Biff5, 1, 0, 12.0, &name));
+    body.extend(numeric_formula(BiffVersion::Biff5, 2, 0, 17.0, &external));
+    // A macro-sheet function in an ordinary worksheet also keeps only its cached result.
+    body.extend(numeric_formula(
+        BiffVersion::Biff5,
+        3,
+        0,
+        42.0,
+        &[0x1e, 1, 0, 0x42, 1, 185, 0],
+    ));
+    body.extend(record(0x005d, &[0; 24]));
+    let mut ole_picture = vec![0; 60];
+    ole_picture[4] = 8;
+    ole_picture[50] = 6;
+    body.extend(record(0x005d, &ole_picture));
+    body.extend(biff5_worksheet(0x20, &[]));
+    let globals = [
+        record(0x0018, &[]),
+        record(0x0017, &[0]),
+        record(0x0012, &[1, 0]),
+        record(0x0013, &[0x34, 0x12]),
+    ]
+    .concat();
+    let bytes = compound_file(
+        biff5_stream(
+            &globals,
+            &[
+                (0, b"Data", biff5_worksheet(0x10, &body)),
+                (1, b"Macro", biff5_worksheet(0x40, &[])),
+                (2, b"Chart", biff5_worksheet(0x20, &[])),
+            ],
+        ),
+        true,
+    );
+    let result = crate::upgrade::to_biff8(&bytes, OpenOptions::new()).unwrap();
+    for (change, min) in [
+        (Change::DefinedNames, 1),
+        (Change::FormulaName, 1),
+        (Change::FormulaExternal, 1),
+        (Change::MacroFormula, 1),
+        (Change::MacroSheet, 1),
+        (Change::EmbeddedChart, 1),
+        (Change::DrawingObjects, 1),
+        (Change::OleObject, 1),
+        (Change::ChartSheet, 1),
+    ] {
+        assert!(
+            result
+                .report
+                .records
+                .iter()
+                .any(|entry| entry.change == change && entry.count >= min),
+            "{change:?}"
+        );
+    }
+    assert!(
+        result
+            .report
+            .records
+            .iter()
+            .any(|r| r.record_type == Some(0x7000 + total - 1))
+    );
+    assert!(
+        result
+            .report
+            .records
+            .iter()
+            .any(|r| r.record_type == Some(0x17))
+    );
+    assert_eq!(
+        result.package.workbook().worksheet_names().unwrap(),
+        ["Data", "Macro", "Chart"]
+    );
+    assert_eq!(result.report.omitted_entries, ["_VBA_PROJECT_CUR"]);
+    assert_eq!(result.report.protected_objects, 1);
+    assert_eq!(
+        result
+            .package
+            .reader_ref()
+            .unwrap()
+            .protection()
+            .password()
+            .raw(),
+        0x1234
+    );
+    assert_eq!(
+        value(&result.package, 0, 1, 0),
+        Some(CellValue::Float(12.0))
+    );
+    assert_eq!(
+        value(&result.package, 0, 2, 0),
+        Some(CellValue::Float(17.0))
+    );
+}
+
+#[test]
+fn explicit_upgrade_rejects_encryption_limits_and_other_versions() {
+    for (input, version) in [
+        (biff4_stream(&record(0x002f, &[0; 4])), BiffVersion::Biff4),
+        (
+            compound_file(biff5_stream(&record(0x002f, &[0; 4]), &[]), false),
+            BiffVersion::Biff5,
+        ),
+    ] {
+        assert!(
+            matches!(crate::upgrade::to_biff8(&input, OpenOptions::new()), Err(crate::package::Error::Reader(
+            ReaderError::UnsupportedEncryption(EncryptionKind::LegacyXor(v)))) if v == version)
+        );
+    }
+    let bytes = biff4_stream(&label(0, 0, b"data"));
+    let limits = SourceLimits::builder()
+        .max_input_bytes(bytes.len() - 1)
+        .unwrap()
+        .build()
+        .unwrap();
+    assert!(matches!(
+        crate::upgrade::to_biff8(&bytes, OpenOptions::new().source_limits(limits)),
+        Err(crate::package::Error::Reader(ReaderError::Limit {
+            kind: LimitKind::InputBytes,
+            ..
+        }))
+    ));
+    for kind in [0x0009, 0x0209] {
+        let mut input = bytes.clone();
+        input[..2].copy_from_slice(&u16::to_le_bytes(kind));
+        assert!(matches!(
+            crate::upgrade::to_biff8(&input, OpenOptions::new()),
+            Err(crate::package::Error::Reader(
+                ReaderError::UnsupportedBiffVersion(_)
+            ))
+        ));
+    }
+    assert!(Package::new().unwrap().upgrade_to_biff8().is_err());
+}
+
+#[test]
+fn ordinary_formulas_with_refn_or_arean_keep_their_caches() {
+    let mut body = numeric_formula(BiffVersion::Biff4, 0, 0, 17.0, &[0x4c, 0, 0xc0, 1]);
+    body.extend(numeric_formula(
+        BiffVersion::Biff4,
+        1,
+        0,
+        23.0,
+        &[0x4d, 0, 0xc0, 1, 0xc0, 1, 1],
+    ));
+    let result = crate::upgrade::to_biff8(&biff4_stream(&body), OpenOptions::new()).unwrap();
+    assert_eq!(result.report.formulas, 0);
+    assert!(
+        result.report.records.iter().any(|record| record.change
+            == crate::upgrade::Change::FormulaText
+            && record.count == 2)
+    );
+    let sheet = result
+        .package
+        .reader_ref()
+        .unwrap()
+        .xls_worksheet(0)
+        .unwrap();
+    for (row, cached) in [(0, 17.0), (1, 23.0)] {
+        let cell = sheet.get_cell(row, 0).unwrap();
+        assert!(cell.formula().is_none());
+        assert_eq!(cell.value(), &CellValue::Float(cached));
+    }
+}
+
+#[test]
+fn upgraded_internal_and_shared_references_use_the_target_sheet_and_cell() {
+    let version = BiffVersion::Biff5;
+    // Internal address of the third catalog entry, with a macro sheet before it.
+    let mut ref3d = vec![0x5a, 0xff, 0xff];
+    ref3d.extend([0; 8]);
+    ref3d.extend([2, 0, 2, 0, 0, 0, 0]);
+    let mut formulas = numeric_formula(version, 0, 0, 7.0, &ref3d);
+    let mut macro_ref = ref3d.clone();
+    macro_ref[11..15].copy_from_slice(&[1, 0, 1, 0]);
+    formulas.extend(numeric_formula(version, 0, 1, 19.0, &macro_ref));
+    let anchor = [1, 1, 0, 1, 0];
+    formulas.extend(numeric_formula(version, 1, 1, 7.0, &anchor));
+    // B2:B3 shares a reference to the cell one column to the left.
+    formulas.extend(record(
+        0x04bc,
+        &[1, 0, 2, 0, 1, 1, 0, 2, 4, 0, 0x4c, 0, 0xc0, 0xff],
+    ));
+    formulas.extend(numeric_formula(version, 2, 1, 8.0, &anchor));
+    let source = compound_file(
+        biff5_stream(
+            &[],
+            &[
+                (0, b"First", biff5_worksheet(0x10, &formulas)),
+                (1, b"Macro", biff5_worksheet(0x40, &[])),
+                (0, b"Last", biff5_worksheet(0x10, &number(0, 0, 15, 7.0))),
+            ],
+        ),
+        false,
+    );
+    let upgraded = crate::upgrade::to_biff8(&source, OpenOptions::new()).unwrap();
+    assert_eq!(upgraded.report.formulas, 3);
+    let sheet = upgraded
+        .package
+        .reader_ref()
+        .unwrap()
+        .xls_worksheet(0)
+        .unwrap();
+    assert!(
+        sheet
+            .get_cell(0, 0)
+            .unwrap()
+            .formula()
+            .unwrap()
+            .contains("Last")
+    );
+    assert!(sheet.get_cell(0, 1).unwrap().formula().is_none());
+    assert_eq!(
+        sheet.get_cell(0, 1).unwrap().value(),
+        &CellValue::Float(19.0)
+    );
+    assert_eq!(sheet.get_cell(1, 1).unwrap().formula(), Some("=A2"));
+    assert_eq!(sheet.get_cell(2, 1).unwrap().formula(), Some("=A3"));
+}

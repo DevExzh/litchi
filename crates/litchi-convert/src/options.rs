@@ -192,6 +192,9 @@ impl Default for ReopenLimits {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Options {
+    /// Explicitly convert an Excel 4.0/5.0/95 source to an editable BIFF8 XLS.
+    /// Path exports require a new destination when this option is set.
+    pub upgrade_biff8: bool,
     /// The loss policy.
     pub on_loss: OnLoss,
     /// Check the generated output for fidelity losses. Enabled by default.
@@ -223,6 +226,7 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            upgrade_biff8: false,
             on_loss: OnLoss::default(),
             verify_output: true,
             images: ImagePolicy::default(),
@@ -243,6 +247,13 @@ impl Options {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Selects the explicit BIFF4/5 to BIFF8 XLS upgrade.
+    #[must_use]
+    pub fn upgrade_biff8(mut self, upgrade: bool) -> Self {
+        self.upgrade_biff8 = upgrade;
+        self
     }
 
     /// Sets [`Self::on_loss`].

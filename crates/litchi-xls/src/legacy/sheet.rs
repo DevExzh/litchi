@@ -45,6 +45,18 @@ impl Globals {
             0x0022 => self.date1904 = read_u16(data, 0) == Some(1),
             0x0019 => self.windows_protected = read_u16(data, 0).is_some_and(|flag| flag != 0),
             0x003D => {
+                if reading.audit.is_some() {
+                    // The BIFF8 writer emits its standard window geometry, options and tab width.
+                    let defaults = [0x0168, 0x001e, 0x4000, 0x2000, 0x0038];
+                    if defaults
+                        .iter()
+                        .enumerate()
+                        .any(|(i, &v)| read_u16(data, i * 2).is_some_and(|x| x != v))
+                        || read_u16(data, 16).is_some_and(|v| v != 600)
+                    {
+                        reading.record(Class::WindowSettings, offset, 1);
+                    }
+                }
                 // WINDOW1: the tab fields follow the window geometry; Excel
                 // 4.0 has none.
                 if let (Some(active), Some(first)) = (read_u16(data, 10), read_u16(data, 12)) {
@@ -89,8 +101,33 @@ fn is_drawing(kind: u16) -> bool {
     )
 }
 
+fn drawing_record(reading: &mut Reading, kind: u16, data: &[u8], offset: usize) -> Result<()> {
+    let change = match kind {
+        0x007f if reading.audit.is_some() => Class::Picture,
+        0x005d if reading.audit.is_some() => {
+            // The BIFF4/5 OBJ common header ends in the anchor and macro byte count.
+            if read_u16(data, 26).is_some_and(|n| n != 0) {
+                reading.note(Class::ObjectMacro, offset)?;
+            }
+            match read_u16(data, 4) {
+                Some(7 | 11..=20) => Class::Control,
+                Some(8)
+                    if reading.version == BiffVersion::Biff5
+                        && read_u16(data, 50).is_some_and(|n| n >= 6) =>
+                {
+                    Class::OleObject
+                },
+                Some(8) => Class::Picture,
+                _ => Class::DrawingObjects,
+            }
+        },
+        _ => Class::DrawingObjects,
+    };
+    reading.note(change, offset)
+}
+
 /// Read an Excel 5.0/95 `Book` stream into a workbook description.
-pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book> {
+pub(crate) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book> {
     let mut records = records(stream)?;
     let bof = next_record(&mut records, "Book stream BOF")?;
     let dt = read_u16(bof.payload(), 2).unwrap_or(0);
@@ -133,7 +170,11 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
             0x0018 => reading.note(Class::DefinedNames, offset)?,
             _ if globals.record(reading, kind, data, offset) => {},
             _ if tables.record(reading, kind, data, offset)? => {},
-            _ if is_structural(kind) => {},
+            _ if is_structural(kind) => {
+                if reading.audit.is_some() && matches!(kind, 0x0080 | 0x00BF | 0x00C0) {
+                    reading.note_record(kind, offset)?;
+                }
+            },
             _ => reading.note_record(kind, offset)?,
         }
     };
@@ -147,6 +188,10 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
         .map_err(|_error| Error::Allocation("reading the sheet catalog"))?;
     let mut substreams = Substreams::new(reading, &catalog, globals_end, stream)?;
     for entry in catalog {
+        let pending = reading
+            .audit
+            .as_mut()
+            .map(|audit| audit.formulas.start_sheet(book.sheets.len()));
         let sheet = match entry.sheet_type {
             0 => match substreams.claim(entry.position) {
                 Ok(end) => worksheet_at(reading, &stream[..end], &entry, tables.xf_count())?,
@@ -154,6 +199,22 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
                     reading.record(Class::SheetPosition, entry.offset, reason);
                     None
                 },
+            },
+            kind @ (1 | 2 | 6) if reading.audit.is_some() => {
+                let change = if kind == 2 {
+                    Class::ChartSheet
+                } else {
+                    Class::MacroSheet
+                };
+                reading.record(change, entry.offset, u32::from(kind));
+                if let Some(audit) = &mut reading.audit {
+                    audit
+                        .formulas
+                        .placeholder(&mut reading.budget, book.sheets.len())?;
+                }
+                let mut sheet = Sheet::new(entry.name.clone());
+                sheet.visibility = entry.visibility;
+                Some(sheet)
             },
             other => {
                 reading.record(Class::SheetContent, entry.offset, u32::from(other));
@@ -165,6 +226,8 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
             sheet.name = names.admit(reading, &sheet.name, entry.offset)?;
             reserve_one(&mut reading.budget, &mut book.sheets, "reading worksheets")?;
             book.sheets.push(sheet);
+        } else if let (Some(audit), Some(pending)) = (&mut reading.audit, pending) {
+            audit.formulas.discard_sheet(pending);
         }
     }
     unlisted_substreams(reading, stream, globals_end, &substreams);
@@ -202,6 +265,7 @@ pub(super) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
     };
     book.active_sheet = tab(globals.active_tab);
     book.first_visible_sheet = tab(globals.first_tab);
+    super::formulas::translate(reading, &mut book, stream, &lowered_index)?;
     finish_book(reading, book, tables, &globals)
 }
 
@@ -536,7 +600,7 @@ fn boundsheet(reading: &mut Reading, data: &[u8], offset: usize) -> Result<Optio
 /// Read a stream that holds one worksheet with its formatting inline: an
 /// Excel 4.0 worksheet file, or an Excel 5.0/95 single-sheet `Book`
 /// stream.
-pub(super) fn read_single_worksheet(reading: &mut Reading, stream: &[u8]) -> Result<Book> {
+pub(crate) fn read_single_worksheet(reading: &mut Reading, stream: &[u8]) -> Result<Book> {
     let mut tables = StyleTables::default();
     let mut globals = Globals::default();
     let mut sheet = Sheet::new("Sheet1");
@@ -553,6 +617,7 @@ pub(super) fn read_single_worksheet(reading: &mut Reading, stream: &[u8]) -> Res
     record_trailing(reading, stream, read.end);
     let mut book = Book::default();
     book.sheets.push(sheet);
+    super::formulas::translate(reading, &mut book, stream, &[Some(0)])?;
     finish_book(reading, book, tables, &globals)
 }
 
@@ -758,7 +823,9 @@ fn read_worksheet(
             },
             0x00BD | 0x00BE => packed_cells(reading, &mut cells, kind, data, offset)?,
             0x0006 | 0x0406 => {
-                reading.note(Class::FormulaText, base)?;
+                if reading.audit.is_none() {
+                    reading.note(Class::FormulaText, base)?;
+                }
                 match (cells::position(data), cells::formula_result(data)) {
                     (Some((row, column, xf)), Some(Some(value))) => {
                         cells.add(reading, row, column, xf, value, offset)?;
@@ -772,7 +839,16 @@ fn read_worksheet(
             // A STRING without a formula before it, and the array, shared
             // and table formulas whose cells keep their cached results.
             0x0207 => reading.malformed(kind, offset),
-            0x0221 | 0x04BC | 0x0236 => reading.note(Class::FormulaText, base)?,
+            // An upgrade expands SHRFMLA when it translates the member cells.
+            0x04BC if reading.audit.is_some() => {},
+            0x0221 | 0x04BC | 0x0236 => reading.note(
+                Class::FormulaText,
+                if reading.audit.is_some() {
+                    offset
+                } else {
+                    base
+                },
+            )?,
             0x0208 => match row_info(data) {
                 Some((row, mut info)) => {
                     info.xf = info.xf.map(|xf| {
@@ -922,7 +998,7 @@ fn read_worksheet(
             0x00A1 => setup(reading, sheet, &mut page, data, offset),
             0x001A | 0x001B => breaks(reading, sheet, kind, data, offset)?,
             0x0018 | 0x0218 => reading.note(Class::DefinedNames, offset)?,
-            _ if is_drawing(kind) => reading.note(Class::DrawingObjects, offset)?,
+            _ if is_drawing(kind) => drawing_record(reading, kind, data, offset)?,
             _ if globals.record(reading, kind, data, offset) => {},
             _ if match tables.as_deref_mut() {
                 Some(tables) => {
@@ -932,7 +1008,11 @@ fn read_worksheet(
                 },
                 None => false,
             } => {},
-            _ if is_structural(kind) => {},
+            _ if is_structural(kind) => {
+                if reading.audit.is_some() && matches!(kind, 0x0080 | 0x00BF | 0x00C0) {
+                    reading.note_record(kind, offset)?;
+                }
+            },
             crate::pivot_table::SXVIEW_TYPE => {
                 reading.pivot_table_count += 1;
                 reading.note_record(kind, offset)?;
@@ -956,7 +1036,7 @@ fn read_worksheet(
         sheet.default_column_width = Some(width);
     }
     finish_page(reading, sheet, page, base)?;
-    sheet.cells = cells.finish(reading)?;
+    sheet.cells = cells.finish(reading, stream, base)?;
     reading.end_substream();
     Ok(WorksheetRead { end, dialog })
 }

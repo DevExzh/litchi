@@ -10,7 +10,8 @@
 //! and protection settings. [`crate::Package::legacy_version`] returns
 //! [`crate::records::BiffVersion::Biff4`] for it.
 //!
-//! The file is read-only: every edit, metadata change and re-serializing
+//! [`crate::Package::upgrade_to_biff8`] creates an editable copy and reports losses.
+//! The source is read-only: every edit, metadata change and ordinary re-serializing
 //! export returns [`crate::Error::ReadOnly`], and an unedited save publishes
 //! the original bytes. A file protected with XOR obfuscation (`FILEPASS`)
 //! is refused with [`crate::Error::UnsupportedEncryption`]. Excel 4.0

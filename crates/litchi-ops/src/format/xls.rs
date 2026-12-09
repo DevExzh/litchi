@@ -188,7 +188,7 @@ impl Xls {
         };
         Err(Error::new(
             crate::Code::UnsupportedCapability,
-            format!("{files} are read-only: {action} is not supported"),
+            format!("{files} are read-only. Before {action}, upgrade the workbook to a new BIFF8 XLS file"),
         )
         .with_format(FileFormat::Xls)
         .with_conversion_remedy(FileFormat::Xlsx))

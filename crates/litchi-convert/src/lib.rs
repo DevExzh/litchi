@@ -89,6 +89,25 @@ pub mod opened {
     }
 
     impl Package<'_> {
+        fn format(&self) -> FileFormat {
+            match self {
+                #[cfg(feature = "word")]
+                Self::Docx(_) => FileFormat::Docx,
+                #[cfg(feature = "sheet")]
+                Self::Xlsx(_) => FileFormat::Xlsx,
+                #[cfg(feature = "sheet")]
+                Self::Xlsb(_) => FileFormat::Xlsb,
+                #[cfg(feature = "slide")]
+                Self::Pptx(_) => FileFormat::Pptx,
+                #[cfg(feature = "word")]
+                Self::Doc(_) => FileFormat::Doc,
+                #[cfg(feature = "sheet")]
+                Self::Xls(_) => FileFormat::Xls,
+                #[cfg(feature = "slide")]
+                Self::Ppt(_) | Self::PowerPoint95(_) => FileFormat::Ppt,
+            }
+        }
+
         /// Converts the admitted source and bounds publication of the output.
         pub fn convert(self, target: FileFormat, options: &Options) -> Result<Converted<Vec<u8>>> {
             macro_rules! publish {
@@ -101,6 +120,20 @@ pub mod opened {
                         )
                     })
                 };
+            }
+            if options.upgrade_biff8 {
+                #[cfg(feature = "sheet")]
+                if let (Self::Xls(book), FileFormat::Xls) = (&self, target) {
+                    let upgraded = book
+                        .upgrade_to_biff8()
+                        .map_err(|error| Error::read(target, error))?;
+                    return crate::sheet::upgrade::finish(upgraded, options);
+                }
+                return Err(Error::Unsupported {
+                    from: self.format(),
+                    to: target,
+                    reason: Unsupported::Biff8UpgradeRequiresXls,
+                });
             }
             match (self, target) {
                 #[cfg(feature = "word")]
@@ -148,22 +181,7 @@ pub mod opened {
                     publish!(crate::slide::pptx_to_ppt(ppt, options))
                 },
                 (source, to) => Err(Error::Unsupported {
-                    from: match source {
-                        #[cfg(feature = "word")]
-                        Self::Docx(_) => FileFormat::Docx,
-                        #[cfg(feature = "sheet")]
-                        Self::Xlsx(_) => FileFormat::Xlsx,
-                        #[cfg(feature = "sheet")]
-                        Self::Xlsb(_) => FileFormat::Xlsb,
-                        #[cfg(feature = "slide")]
-                        Self::Pptx(_) => FileFormat::Pptx,
-                        #[cfg(feature = "word")]
-                        Self::Doc(_) => FileFormat::Doc,
-                        #[cfg(feature = "sheet")]
-                        Self::Xls(_) => FileFormat::Xls,
-                        #[cfg(feature = "slide")]
-                        Self::Ppt(_) | Self::PowerPoint95(_) => FileFormat::Ppt,
-                    },
+                    from: source.format(),
                     to,
                     reason: Unsupported::NotAPair,
                 }),

@@ -1565,9 +1565,9 @@ fn read_only(file: &File) -> Option<Refusal> {
                 CONVERT_TO_XLSX,
                 match version {
                     litchi_xls::records::BiffVersion::Biff4 => {
-                        "Excel 4.0 worksheets are read-only; they export to XLSX or XLSB only"
+                        "Excel 4.0 worksheets are read-only. Use the explicit BIFF8 upgrade to edit a new XLS copy"
                     },
-                    _ => "Excel 5.0/95 workbooks are read-only; they export to XLSX or XLSB only",
+                    _ => "Excel 5.0/95 workbooks are read-only. Use the explicit BIFF8 upgrade to edit a new XLS copy",
                 },
             )
         }),

@@ -59,6 +59,8 @@ fn assert_read_only(error: &litchi_ops::Error, version: &str) {
     let message = error.message();
     assert!(message.contains(version), "{message}");
     assert!(message.contains("read-only"), "{message}");
+    assert!(message.contains("BIFF8"), "{message}");
+    assert!(!message.contains("--upgrade-biff8"), "{message}");
     assert!(
         error.suggestion().is_some_and(|text| text.contains("XLSX")),
         "the refusal names the conversion: {error}"
@@ -314,4 +316,57 @@ fn legacy_conversion_keeps_the_normal_view() {
         sheets += 1;
     }
     assert!(sheets > 0);
+}
+
+#[cfg(feature = "conversion")]
+#[test]
+fn biff8_upgrade_is_explicit_and_creates_a_separate_editable_file() {
+    use litchi_ops::conversion::{Limits, OnLoss, Options};
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("input.xls");
+    let output = dir.path().join("output.xls");
+    let original = worksheet_with_note();
+    std::fs::write(&input, &original).unwrap();
+    let file = open(&input).unwrap();
+    let options = Options::new().upgrade_biff8(true);
+    assert!(file.export_with(&input, &options).is_err());
+    assert_eq!(std::fs::read(&input).unwrap(), original);
+    assert!(
+        file.export_with(&output, &options.clone().on_loss(OnLoss::Fail))
+            .is_err()
+    );
+    assert!(!output.exists());
+    assert!(file.convert_to_with(FileFormat::Xlsx, &options).is_err());
+    assert!(
+        file.convert_to_with(
+            FileFormat::Xls,
+            &options.clone().limits(Limits::new().max_output_bytes(8))
+        )
+        .is_err()
+    );
+    let exported = file.export_with(&output, &options).unwrap();
+    assert!(
+        exported
+            .report
+            .findings()
+            .iter()
+            .any(|f| matches!(f.reason, litchi_convert::Reason::CommentAuthorNormalized))
+    );
+    let copy = open(&output).unwrap();
+    assert_eq!(note_prop(&copy, "text").as_deref(), Some("Checked.\n"));
+    let edited = copy
+        .set(
+            "/sheet[1]/B3",
+            props! { litchi_ops::Key::wire("value") => "9" },
+        )
+        .unwrap();
+    assert!(
+        open_bytes(edited.to_bytes().unwrap())
+            .unwrap()
+            .text()
+            .unwrap()
+            .contains('9')
+    );
+    assert!(copy.convert_to_with(FileFormat::Xls, &options).is_err());
+    assert_eq!(std::fs::read(&input).unwrap(), original);
 }

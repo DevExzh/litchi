@@ -23,6 +23,24 @@ class ConversionExportTests(unittest.TestCase):
         self.assertEqual(converted.target, L.FileFormat.Doc)
         self.assertEqual(L.open_bytes(converted.output).text().rstrip("\r\n"), source.text().rstrip("\r\n"))
 
+    def test_explicit_biff8_upgrade_returns_typed_findings(self) -> None:
+        source = L.open(fixture("govdocs1/xls/600796.xls"))
+        with self.assertRaises(L.LitchiError):
+            source.convert_to(L.FileFormat.Xls)
+        converted = source.convert_to(L.FileFormat.Xls, upgrade_biff8=True)
+        records = [f.location for f in converted.report.findings
+                   if f.location.kind is L.LocationKind.BiffRecords]
+        self.assertTrue(records)
+        self.assertGreater(records[0].count, 0)
+        self.assertIsInstance(records[0].offset, int)
+        self.assertIn("SPTR S-BAND ANTENNA", L.open_bytes(converted.output).text())
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "upgrade.xls")
+            source.export(path, upgrade_biff8=True)
+            with self.assertRaises(L.LitchiError):
+                source.export(path, upgrade_biff8=True)
+            self.assertEqual(L.open(path).text(), L.open_bytes(converted.output).text())
+
     def test_export_uses_destination_extension_and_reopens(self) -> None:
         source = L.create(L.FileFormat.Docx).add(
             "/body", L.ElementKind.Paragraph, {"text": "exported"}

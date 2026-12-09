@@ -184,6 +184,8 @@ class ShapeContainerKind(enum.Enum):
 class LocationKind(enum.Enum):
     """The kind of a conversion finding's source location."""
 
+    BiffRecords = "biff_records"
+
     Document = "document"
     Paragraph = "paragraph"
     Table = "table"
@@ -259,6 +261,8 @@ class TargetLimit(enum.Enum):
 
 class ReasonKind(enum.Enum):
     """The reason a conversion finding was emitted."""
+
+    OmittedCompoundEntry = "omitted_compound_entry"
 
     NotRepresentable = "not_representable"
     NotYetSupported = "not_yet_supported"
