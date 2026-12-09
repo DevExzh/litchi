@@ -35,8 +35,11 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
 
     // Use the fast path that extracts text without shape parsing, which is
     // significantly faster for PPT files.
+    let ordinary = || view.extract_text_for_markdown(|slide| slide_text(slide, options));
+    #[cfg(not(feature = "odp"))]
+    let slide_texts = ordinary()?;
+    #[cfg(feature = "odp")]
     let slide_texts = match view.inner() {
-        #[cfg(feature = "odp")]
         Inner::Odp(odp) if options.line_break_style == LineBreakStyle::Hard => {
             odp.check_source()?;
             let scene = odp.scene()?;
@@ -56,7 +59,7 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
             odp.check_source()?;
             slides
         },
-        _ => view.extract_text_for_markdown(|slide| slide_text(slide, options))?,
+        _ => ordinary()?,
     };
 
     // Ordinary conversion is serial, so options never select a global worker
@@ -100,44 +103,45 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
 
 /// Text for a slide, with explicit breaks distinguished from run and shape separators.
 pub(super) fn slide_text(slide: &Slide, options: &MarkdownOptions) -> Result<String> {
-    if options.line_break_style == LineBreakStyle::Hard {
-        match slide {
-            #[cfg(feature = "pptx")]
-            Slide::Pptx(data) if !data.line_breaks.is_empty() => {
-                return Ok(marked_slide_text(&data.text, &data.line_breaks));
-            },
-            #[cfg(feature = "ppt")]
-            Slide::Ppt(data) if !data.line_breaks.is_empty() => {
-                return Ok(marked_slide_text(&data.text, &data.line_breaks));
-            },
-            #[cfg(feature = "odp")]
-            Slide::Odp(data) => {
-                // A detached slide exposes its title, body and individual shape texts.
-                let mut text = String::new();
-                let mut append = |value: &str| {
-                    let value = value.trim();
-                    if !value.is_empty() {
-                        if !text.is_empty() {
-                            text.push('\n');
-                        }
-                        text.extend(value.chars().map(|c| if c == '\n' { '\x0b' } else { c }));
-                    }
-                };
-                if let Some(title) = &data.title {
-                    append(title);
-                }
-                append(&data.text);
-                let mut shapes: Vec<_> = data.shapes.iter().rev().collect();
-                while let Some(shape) = shapes.pop() {
-                    append(&shape.text);
-                    shapes.extend(shape.children.iter().rev());
-                }
-                return Ok(text);
-            },
-            _ => (),
-        }
+    let hard = options.line_break_style == LineBreakStyle::Hard;
+    match slide {
+        #[cfg(feature = "pptx")]
+        Slide::Pptx(data) if hard && !data.line_breaks.is_empty() => {
+            Ok(marked_slide_text(&data.text, &data.line_breaks))
+        },
+        #[cfg(feature = "ppt")]
+        Slide::Ppt(data) if hard && !data.line_breaks.is_empty() => {
+            Ok(marked_slide_text(&data.text, &data.line_breaks))
+        },
+        #[cfg(feature = "odp")]
+        Slide::Odp(data) if hard => Ok(detached_odp_text(data)),
+        _ => slide.text(),
     }
-    slide.text()
+}
+
+/// A detached ODP slide exposes its title, body and individual shape texts.
+#[cfg(feature = "odp")]
+fn detached_odp_text(data: &litchi_odp::Slide) -> String {
+    let mut text = String::new();
+    let mut append = |value: &str| {
+        let value = value.trim();
+        if !value.is_empty() {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.extend(value.chars().map(|c| if c == '\n' { '\x0b' } else { c }));
+        }
+    };
+    if let Some(title) = &data.title {
+        append(title);
+    }
+    append(&data.text);
+    let mut shapes: Vec<_> = data.shapes.iter().rev().collect();
+    while let Some(shape) = shapes.pop() {
+        append(&shape.text);
+        shapes.extend(shape.children.iter().rev());
+    }
+    text
 }
 
 #[cfg(any(feature = "ppt", feature = "pptx"))]

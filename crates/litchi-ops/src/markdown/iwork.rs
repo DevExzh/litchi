@@ -115,7 +115,7 @@ fn iwork_text<'a>(text: &'a str, options: &MarkdownOptions) -> Cow<'a, str> {
     {
         return Cow::Owned(
             text.split(['\x0b', '\u{2028}'])
-                .map(|part| escape::text(part))
+                .map(escape::text)
                 .collect::<Vec<_>>()
                 .join("\\\n"),
         );

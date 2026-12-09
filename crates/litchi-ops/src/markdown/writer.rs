@@ -2699,19 +2699,7 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
 /// `markdown` without C0 control characters other than tab and line feed.
 /// A remaining field mark, note reference or object anchor has no text.
 #[cfg(feature = "doc")]
-pub(super) fn without_controls(markdown: String) -> String {
-    if !markdown
-        .chars()
-        .any(|character| character.is_ascii_control() && !matches!(character, '\t' | '\n'))
-    {
-        return markdown;
-    }
+pub(super) fn without_controls(mut markdown: String) -> String {
+    markdown.retain(|c| !c.is_ascii_control() || matches!(c, '\t' | '\n'));
     markdown
-        .chars()
-        .filter_map(|character| match character {
-            '\t' | '\n' => Some(character),
-            _ if character.is_ascii_control() => None,
-            _ => Some(character),
-        })
-        .collect()
 }

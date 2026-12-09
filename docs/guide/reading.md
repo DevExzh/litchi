@@ -331,7 +331,11 @@ separation between result lines. Hard-break export distinguishes `\line`
 from `\par`. The default PowerPoint XML export places a line feed between
 text runs and emits no additional characters for `a:br`.
 Hard-break export marks explicit DrawingML line breaks, including repeated
-breaks between the same two runs.
+breaks between the same two runs. A multiline slide title appears below the
+numbered slide heading so its hard breaks can render. For ODP, a whole-file
+export reads each stored paragraph. A detached ODP slide supplies flattened
+title, body and shape text, so hard mode treats embedded line feeds within
+each of those strings as line breaks.
 
 Inline content converts in place. DOC and DOCX hyperlinks become Markdown
 links, footnotes and endnotes become `[^fn-N]` and `[^en-N]` references with
