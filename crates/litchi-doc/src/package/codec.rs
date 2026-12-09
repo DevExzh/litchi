@@ -167,7 +167,6 @@ impl<R: Read + Seek> Reader<R> {
         Ok(Self {
             ole,
             source_limits,
-            leniency: options.leniency_value(),
             data_spaces_limits,
         })
     }
@@ -189,9 +188,7 @@ impl<R: Read + Seek> Reader<R> {
     pub fn document(&mut self) -> Result<Document> {
         Document::from_ole_with_options(
             &mut self.ole,
-            OpenOptions::default()
-                .source_limits(self.source_limits)
-                .leniency(self.leniency),
+            OpenOptions::default().source_limits(self.source_limits),
         )
     }
 
@@ -490,7 +487,7 @@ pub fn open_package(
             document,
             source_limits,
             leniency,
-            leniency == Leniency::default(),
+            leniency == Leniency::Strict,
         )
         .map(OpenOutcome::Opened),
         Err(Error::PasswordRequired) => Ok(OpenOutcome::PasswordRequired(Box::new(ole))),
@@ -760,7 +757,7 @@ impl Package {
             document,
             source_limits,
             leniency,
-            leniency == Leniency::default(),
+            leniency == Leniency::Strict,
         )
     }
 

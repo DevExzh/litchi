@@ -134,7 +134,6 @@ impl Document {
         };
         let word6 = lowered.as_ref().map(|lowered| lowered.version);
         let write_version = write_lowered.as_ref().map(|lowered| lowered.version);
-        let mut legacy_section_error = None;
         let mut word6_tolerance = None;
         let mut word6_styles = None;
         let mut word6_omissions = Vec::new();
@@ -145,7 +144,6 @@ impl Document {
                 let fib = FileInformationBlock::parse_shared(Arc::clone(&word_document), 0)?;
                 word6_tolerance = Some(lowered.tolerance);
                 word6_styles = Some(lowered.style_indexes);
-                legacy_section_error = lowered.section_error;
                 word6_omissions = lowered.omissions;
                 (fib, lowered.table, lowered.data)
             },
@@ -362,29 +360,14 @@ impl Document {
         });
         let attached_glossary =
             AttachedGlossary::parse(&fib, &word_document, &table_stream, data_stream.as_deref());
-        let section_table = match legacy_section_error {
-            Some(error) => Err(error),
-            None => SectionsTable::parse_recording(
-                &fib,
-                &table_stream,
-                &word_document,
-                &revision_authors,
-            ),
-        };
-        let sections = match section_table {
-            Ok((sections, repairs)) => {
-                tolerance.append(&repairs);
-                sections
-            },
-            Err(PackageError::Corrupted(_))
-                if options.leniency_value() != crate::Leniency::Strict =>
-            {
-                let defect = AuxiliaryTableDefect::Sections;
-                tolerance.record(defect, defect.fib_index());
-                SectionsTable::default()
-            },
-            Err(error) => return Err(error),
-        };
+        // Section ranges feed only layout queries (`sections()`,
+        // `section_at_cp()`), never structural offsets, so a malformed
+        // PlcfSed degrades to the same empty table an absent one produces.
+        let sections = auxiliary_recorded(
+            SectionsTable::parse_recording(&fib, &table_stream, &word_document, &revision_authors),
+            AuxiliaryTableDefect::Sections,
+            &mut tolerance,
+        );
         let shape_anchors = Self::parse_shape_anchors(&fib, &table_stream);
         let header_shape_anchors = Self::parse_header_shape_anchors(&fib, &table_stream);
         let drawing_images = crate::image::DrawingSource::new(

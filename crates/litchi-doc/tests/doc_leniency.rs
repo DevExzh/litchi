@@ -821,13 +821,12 @@ fn papx_alignment_padding_is_trimmed_by_default_and_recorded() {
 }
 
 #[test]
-fn damaged_section_tables_are_discarded_as_a_unit_unless_opened_strictly() {
+fn malformed_word97_section_tables_are_discarded_under_both_policies() {
     let clean = writer_document(|writer| {
         writer.add_section_break_at_cp(37).unwrap();
         writer.add_paragraph("Second section").unwrap();
     });
-    let strict = || OpenOptions::default().leniency(Leniency::Strict);
-    let original = litchi_doc::Package::from_bytes_with_options(&clean, strict()).unwrap();
+    let original = litchi_doc::Package::from_bytes(&clean).unwrap();
     let body = original.document().text().unwrap().to_owned();
     assert_eq!(original.document().sections().len(), 2);
 
@@ -846,147 +845,80 @@ fn damaged_section_tables_are_discarded_as_a_unit_unless_opened_strictly() {
         }),
         |word, table| set_second_sepx(word, table, i32::try_from(word.len() - 2).unwrap()),
     );
-    for (bytes, message) in [
-        (
-            truncated,
-            "PlcfSed does not contain complete CP and SED arrays",
-        ),
-        (bad_offset, "SEPX size extends beyond WordDocument"),
-        (bad_length, "SEPX contains a negative grpprl size"),
-    ] {
-        let package = litchi_doc::Package::from_bytes(&bytes).unwrap();
-        assert_eq!(package.to_bytes().unwrap(), bytes);
-        let document = package.document();
-        assert_eq!(document.text().unwrap(), body);
-        assert!(document.sections().is_empty());
-        assert!(document.section_at_cp(0).is_none());
-        let report = document.tolerance_report();
-        assert_eq!(report.total(), 1);
-        assert_eq!(
-            report.defects()[0].defect,
-            Defect::AuxiliaryTable(AuxiliaryTableDefect::Sections)
-        );
-        assert_eq!(report.defects()[0].context, 6);
-
-        let error = litchi_doc::Package::from_bytes_with_options(&bytes, strict()).unwrap_err();
-        assert!(matches!(error, litchi_doc::Error::Corrupted(reason) if reason == message));
-        let mut raw = Reader::from_reader_with_options(Cursor::new(bytes), strict()).unwrap();
-        assert!(
-            matches!(raw.document(), Err(litchi_doc::Error::Corrupted(reason)) if reason == message)
-        );
+    for bytes in [truncated, bad_offset, bad_length] {
+        for policy in [Leniency::Strict, Leniency::TolerateStylesheetDefects] {
+            let options = OpenOptions::default().leniency(policy);
+            let package = litchi_doc::Package::from_bytes_with_options(&bytes, options).unwrap();
+            assert_eq!(package.to_bytes().unwrap(), bytes);
+            let document = package.document();
+            assert_eq!(document.text().unwrap(), body);
+            assert!(document.sections().is_empty());
+            let report = document.tolerance_report();
+            assert_eq!(report.total(), 1);
+            assert_eq!(
+                report.defects()[0].defect,
+                Defect::AuxiliaryTable(AuxiliaryTableDefect::Sections)
+            );
+            assert_eq!(report.defects()[0].context, 6);
+        }
     }
 }
 
-fn assert_legacy_section_policy(bytes: &[u8]) {
-    let package = litchi_doc::Package::from_bytes(bytes).unwrap();
-    assert_eq!(package.to_bytes().unwrap(), bytes);
+#[test]
+fn word2_keeps_sections_when_the_last_sepx_is_out_of_bounds() {
+    let mut bytes = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-data/govdocs1/doc/530491.doc"),
+    )
+    .unwrap();
+    let original = litchi_doc::Package::from_bytes(&bytes).unwrap().document();
+    assert_eq!(original.sections().len(), 2);
+
+    // The two WinWord 2 SEDs follow three CPs. fcSepx starts at byte 2 of each SED.
+    let pair = 0x58 + 6 * 6;
+    let plc = u32::from_le_bytes(bytes[pair..pair + 4].try_into().unwrap()) as usize;
+    let fc = plc + 3 * 4 + 6 + 2;
+    let eof = u32::try_from(bytes.len()).unwrap();
+    bytes[fc..fc + 4].copy_from_slice(&eof.to_le_bytes());
+    let package = litchi_doc::Package::from_bytes(&bytes).unwrap();
     let document = package.document();
-    assert!(document.sections().is_empty());
-    assert!(!document.text().unwrap().is_empty());
+    assert_eq!(document.sections().len(), 2);
+    assert_eq!(document.sections()[0], original.sections()[0]);
+    assert_eq!(document.text().unwrap(), original.text().unwrap());
+    let report = document.tolerance_report();
+    assert_eq!(report.total(), 1);
     assert_eq!(
+        report.defects()[0].defect,
+        Defect::Word6(litchi_doc::word6::Defect::Table)
+    );
+    assert_eq!(report.defects()[0].context, eof);
+}
+
+#[test]
+fn word6_keeps_section_properties_before_a_truncated_sprm() {
+    let bytes = std::fs::read(fixture("word6-no-table-stream.doc")).unwrap();
+    let damaged = edit_word_stream(&bytes, |word| {
+        let pair = 0x58 + 6 * 8;
+        let plc = u32::from_le_bytes(word[pair..pair + 4].try_into().unwrap()) as usize;
+        let offset = u32::try_from(word.len()).unwrap();
+        word[plc + 10..plc + 14].copy_from_slice(&offset.to_le_bytes());
+        // A complete even-page break followed by an opcode missing its operand.
+        word.extend_from_slice(&[3, 0, 142, 3, 161]);
+    });
+    let document = litchi_doc::Package::from_bytes(&damaged)
+        .unwrap()
+        .document();
+    assert_eq!(document.sections().len(), 1);
+    assert_eq!(
+        document.sections()[0].break_kind,
+        litchi_doc::section::BreakKind::EvenPage
+    );
+    assert!(
         document
             .tolerance_report()
             .defects()
             .iter()
-            .filter(
-                |d| d.defect == Defect::AuxiliaryTable(AuxiliaryTableDefect::Sections)
-                    && d.context == 6
-            )
-            .count(),
-        1
+            .any(|d| d.defect == Defect::Word6(litchi_doc::word6::Defect::TruncatedSprm))
     );
-    assert!(matches!(
-        litchi_doc::Package::from_bytes_with_options(
-            bytes,
-            OpenOptions::default().leniency(Leniency::Strict)
-        ),
-        Err(litchi_doc::Error::Corrupted(_))
-    ));
-}
-
-#[test]
-fn word6_reports_section_errors_encountered_before_translation() {
-    let data = std::fs::read(fixture("word6-no-table-stream.doc")).unwrap();
-    let pair = 0x58 + 6 * 8;
-    let truncated = edit_word_stream(&data, |word| {
-        word[pair + 4..pair + 8].copy_from_slice(&1u32.to_le_bytes());
-    });
-    assert_legacy_section_policy(&truncated);
-    let outside = edit_word_stream(&data, |word| {
-        let end = u32::try_from(word.len()).unwrap();
-        word[pair..pair + 4].copy_from_slice(&end.to_le_bytes());
-    });
-    assert_legacy_section_policy(&outside);
-
-    // Point the single SED at the end of WordDocument, after its two CPs.
-    // Exercise a missing length, a short property group and a short operand.
-    for sepx in [&[][..], &[3, 0], &[1, 0, 161]] {
-        let damaged = edit_word_stream(&data, |word| {
-            let plc = u32::from_le_bytes(word[pair..pair + 4].try_into().unwrap()) as usize;
-            let end = u32::try_from(word.len()).unwrap();
-            word[plc + 10..plc + 14].copy_from_slice(&end.to_le_bytes());
-            word.extend_from_slice(sepx);
-        });
-        assert_legacy_section_policy(&damaged);
-    }
-}
-
-#[test]
-fn flat_word_section_errors_survive_both_translation_steps() {
-    // Word for Windows 2.0 and Word for Macintosh store six-byte fc/lcb
-    // pairs and six-byte SEDs in their native byte order.
-    for (name, pair, mac) in [
-        ("530491.doc", 0x58 + 6 * 6, false),
-        ("033248.doc", 0x40 + 4 * 6, true),
-    ] {
-        let bytes = std::fs::read(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../../test-data/govdocs1/doc")
-                .join(name),
-        )
-        .unwrap();
-        let strict = OpenOptions::default().leniency(Leniency::Strict);
-        let count = litchi_doc::Package::from_bytes_with_options(&bytes, strict)
-            .unwrap()
-            .document()
-            .sections()
-            .len();
-        assert!(count > 1);
-        let fc = bytes[pair..pair + 4].try_into().unwrap();
-        let plc = if mac {
-            u32::from_be_bytes(fc)
-        } else {
-            u32::from_le_bytes(fc)
-        } as usize;
-        let mut truncated = bytes.clone();
-        truncated[pair + 4..pair + 6].copy_from_slice(&if mac {
-            1u16.to_be_bytes()
-        } else {
-            1u16.to_le_bytes()
-        });
-        assert_legacy_section_policy(&truncated);
-
-        let end = u32::try_from(bytes.len()).unwrap();
-        let eof = if mac {
-            end.to_be_bytes()
-        } else {
-            end.to_le_bytes()
-        };
-        let mut outside = bytes.clone();
-        outside[pair..pair + 4].copy_from_slice(&eof);
-        assert_legacy_section_policy(&outside);
-
-        // A bad final SEPX discards the preceding valid sections too.
-        let offset = plc + (count + 1) * 4 + (count - 1) * 6 + 2;
-        let mut invalid = bytes;
-        invalid[offset..offset + 4].copy_from_slice(&eof);
-        assert_legacy_section_policy(&invalid);
-        invalid.push(3);
-        assert_legacy_section_policy(&invalid);
-        invalid.truncate(end as usize);
-        invalid.extend_from_slice(&[1, 139]);
-        assert_legacy_section_policy(&invalid);
-    }
 }
 
 /// MS-DOC 2.9.17 marks the Brc80 reserved bit "MUST be ignored", and an Ico

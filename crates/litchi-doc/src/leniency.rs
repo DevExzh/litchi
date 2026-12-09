@@ -7,7 +7,7 @@
 //! remain hard errors under every variant.
 //!
 //! **Word-compatible repairs** are applied under every [`Leniency`] variant,
-//! including [`Leniency::Strict`]. They cover bytes MS-DOC leaves
+//! including the default [`Leniency::Strict`]. They cover bytes MS-DOC leaves
 //! undefined but real producers emit anyway — bytes Word and LibreOffice read
 //! past without complaint, so rejecting them would cost the caller the entire
 //! document over metadata that cannot change what a conforming file means.
@@ -17,10 +17,6 @@
 //! Stshif reserved bits MS-DOC 2.9.274 tells readers to ignore, and degrading
 //! a malformed optional FIB-pointed metadata table to its absent value
 //! instead of failing the whole document open.
-//!
-//! The default [`Leniency::Permissive`] also drops a malformed section table
-//! and records [`AuxiliaryTableDefect::Sections`]. An explicitly strict open
-//! returns the section parse error.
 //!
 //! The style-name repairs ([`Defect::Stylesheet`]) belong to the same class.
 //! MS-DOC 2.9.258 states that a style's name and each of its aliases "MUST
@@ -50,18 +46,26 @@
 /// [`ToleranceReport::unrecorded`].
 const MAX_RECORDED_DEFECTS: usize = 1024;
 
-/// How a DOC open handles malformed section layout. All policies apply and
-/// record the Word-compatible per-property repairs listed by [`Defect`].
+/// How the reader treats non-structural document defects.
+///
+/// Structural defects — malformed FIB or piece-table framing, a broken stream
+/// grammar, or unsupported/absent decryption material — are hard errors under
+/// every variant. The Word-compatible repairs listed by every [`Defect`]
+/// class are applied and recorded under every variant, including
+/// [`Leniency::Strict`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Leniency {
-    /// Return the parse error for a malformed section table or referenced SEPX.
-    Strict,
-    /// Apply the same repairs as [`Self::Permissive`], including style-name repairs.
-    TolerateStylesheetDefects,
-    /// Discard a malformed section table and record [`AuxiliaryTableDefect::Sections`].
-    /// The document uses default section properties.
+    /// The default: apply and record every Word-compatible repair, including
+    /// the [`StylesheetDefect`] classes.
     #[default]
-    Permissive,
+    Strict,
+    /// Repair and record the defects listed by [`StylesheetDefect`].
+    ///
+    /// Those defects are repaired under [`Leniency::Strict`] too, so this
+    /// variant reads a document exactly as the default does. It is kept so
+    /// existing callers that select it continue to compile and behave the
+    /// same.
+    TolerateStylesheetDefects,
 }
 
 impl Leniency {
@@ -305,9 +309,9 @@ pub enum AuxiliaryTableDefect {
     /// four-byte count ([MS-DOC] 2.9.200). Keep the list definitions and
     /// expose an empty override table.
     ListOverrides,
-    /// The section table (`PlcfSed`, [MS-DOC] 2.8.26) or a referenced
-    /// SEPX failed to parse. A permissive read reports an empty table and
-    /// uses default section layout. [`Leniency::Strict`] returns the error.
+    /// The section table (`PlcfSed`, FIB index 6) failed to parse. The
+    /// document reports no section layout; text and property extraction are
+    /// unaffected because section ranges feed only layout queries.
     Sections,
     /// A revision-marked style named an author index outside `SttbfRMark`.
     /// The style keeps its numeric author index and its author name is left
@@ -817,10 +821,11 @@ impl PapxDefect {
 /// per-SPRM section repairs a read applies under every [`Leniency`] variant,
 /// including [`Leniency::Strict`]. MS-DOC's section enumerations are
 /// defined-value lists with no reader-side rejection rule, and Word reads
-/// past undefined bytes with defaults. SEPX framing — a truncated SEPX, a
-/// negative grpprl size, an operand of the wrong size, or a SPRM sequence
-/// that does not fill the SEPX — invalidates the section table, as do numeric
-/// range errors. See [`AuxiliaryTableDefect::Sections`]. The recorded [`ToleratedDefect::context`] is the SPRM opcode.
+/// past undefined bytes with defaults. Invalid SEPX framing or a numeric range
+/// error prevents the Word 97 section table from being decoded. Under every
+/// leniency setting the document reader drops that table and records
+/// [`AuxiliaryTableDefect::Sections`]. For the per-SPRM repairs below,
+/// [`ToleratedDefect::context`] is the SPRM opcode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SectionDefect {
@@ -1476,8 +1481,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn permissive_is_the_default() {
-        assert_eq!(Leniency::default(), Leniency::Permissive);
+    fn strict_is_the_default() {
+        assert_eq!(Leniency::default(), Leniency::Strict);
         assert!(!Leniency::default().tolerates_stylesheet_defects());
     }
 

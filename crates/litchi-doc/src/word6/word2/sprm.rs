@@ -132,7 +132,7 @@ pub(super) fn translate(
     location: u32,
     report: &mut Report,
     out: &mut Vec<u8>,
-) -> bool {
+) {
     let mut offset = 0;
     while let Some(&op) = grpprl.get(offset) {
         let (frame, target) = opcode(op).unwrap_or_else(|| {
@@ -158,7 +158,7 @@ pub(super) fn translate(
             .filter(|&end| end <= grpprl.len())
         else {
             report.record(Defect::TruncatedSprm, location);
-            return false;
+            return;
         };
         let operand = &grpprl[body + prefix..end];
         match target {
@@ -198,7 +198,6 @@ pub(super) fn translate(
         }
         offset = end;
     }
-    true
 }
 
 /// The bytes of a Word 2.0 `CHP`; a stored character property group is a

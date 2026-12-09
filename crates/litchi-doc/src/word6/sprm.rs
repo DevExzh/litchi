@@ -340,13 +340,6 @@ pub(super) struct Owned {
     length_prefix: Vec<u8>,
 }
 
-impl Owned {
-    /// Bytes occupied by the original opcode, length prefix and operand.
-    pub(super) fn encoded_len(&self) -> usize {
-        1 + self.length_prefix.len() + self.operand.len()
-    }
-}
-
 /// The most columns a section has ([MS-DOC] 2.6.4 `sprmSCcolumns`).
 const MAX_COLUMNS: usize = 44;
 

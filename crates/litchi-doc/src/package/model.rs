@@ -254,7 +254,12 @@ pub struct OpenOptions {
     source_limits: SourceLimits,
     /// Resource profile retained for inert MS-OFFCRYPTO `DataSpaces` reads.
     data_spaces_limits: litchi_crypto::spaces::Limits,
-    /// Policy for malformed section layout.
+    /// How opt-in stylesheet-defect repairs are treated.
+    ///
+    /// Defaults to [`crate::Leniency::Strict`], under which those defects
+    /// remain hard errors. The Word-compatible repairs listed by
+    /// [`crate::SprmDefect`] are applied under every variant and recorded in
+    /// [`crate::Document::tolerance_report`]; this field does not gate them.
     leniency: crate::leniency::Leniency,
 }
 
@@ -306,14 +311,14 @@ impl OpenOptions {
         self
     }
 
-    /// Select how to read malformed section tables.
+    /// Set the stylesheet-defect policy.
     #[must_use]
     pub const fn leniency(mut self, leniency: crate::leniency::Leniency) -> Self {
         self.leniency = leniency;
         self
     }
 
-    /// Return the selected document read policy.
+    /// Return the stylesheet-defect policy selected for this open operation.
     #[must_use]
     pub const fn leniency_value(&self) -> crate::leniency::Leniency {
         self.leniency
@@ -790,8 +795,6 @@ pub struct Reader<R: Read + Seek = File> {
     pub(super) ole: OleFile<R>,
     /// Source limits inherited by [`Package::document`](super::Package::document).
     pub(super) source_limits: SourceLimits,
-    /// Policy inherited by document reads.
-    pub(super) leniency: crate::Leniency,
     /// DataSpaces limits retained by the raw reader's crypto projections.
     pub(super) data_spaces_limits: litchi_crypto::spaces::Limits,
 }

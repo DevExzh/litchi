@@ -60,7 +60,7 @@ impl Dialect {
         matches!(self, Self::Mac(_))
     }
 
-    /// Translate a property group into Word 6 SPRMs. A truncated operand returns false.
+    /// Translate a property group into Word 6 SPRMs.
     pub(super) fn translate(
         &self,
         grpprl: &[u8],
@@ -68,7 +68,7 @@ impl Dialect {
         location: u32,
         report: &mut Report,
         out: &mut Vec<u8>,
-    ) -> bool {
+    ) {
         match self {
             Self::Word2 => sprm::translate(grpprl, styles, location, report, out),
             Self::Mac(_) => mac::translate(grpprl, styles, location, report, out),
@@ -334,10 +334,11 @@ fn translate(
         &mut image,
         &mut budget,
     );
-    let sections = fib.section_table(file).and_then(|plc| match plc {
-        Some(plc) => tables::sections(
+    if let Some(plc) = fib.table(file, pointer::PLCFSED) {
+        let sections = tables::sections(
             plc,
             file,
+            location(&fib, pointer::PLCFSED),
             &tables::SectionContext {
                 styles: &styles.indexes,
                 dialect,
@@ -346,17 +347,15 @@ fn translate(
             &mut image,
             &mut report,
             &mut budget,
-        ),
-        None => Ok(Vec::new()),
-    });
-    replace(
-        &mut fib,
-        pointer::PLCFSED,
-        sections.as_deref().unwrap_or_default(),
-        &mut image,
-        &mut budget,
-    );
-    let section_error = sections.err();
+        );
+        replace(
+            &mut fib,
+            pointer::PLCFSED,
+            &sections,
+            &mut image,
+            &mut budget,
+        );
+    }
     budget.check()?;
     // A piece table is read only for a fast-saved document, as LibreOffice
     // does for versions before Word 97.
@@ -428,7 +427,6 @@ fn translate(
     budget.check()?;
 
     let mut lowered = lower::lower_translated(&image.bytes, fib, budget, runs)?;
-    lowered.section_error = section_error.or(lowered.section_error);
     // What the lowering found in a translated table is reported at the
     // table's place in the file.
     lowered

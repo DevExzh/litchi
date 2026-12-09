@@ -263,19 +263,6 @@ impl Fib {
         self.pairs.get(index).copied()
     }
 
-    /// The section PLC if present. A nonempty pointer outside the stream is
-    /// a layout error for the document's section read policy.
-    pub(super) fn section_table<'a>(&self, source: &'a [u8]) -> Result<Option<&'a [u8]>> {
-        let index = super::lower::pointer::PLCFSED;
-        let data = self.table(source, index);
-        if data.is_none() && self.pointer(index).is_some_and(|(_, length)| length != 0) {
-            return Err(Error::Corrupted(
-                "PlcfSed extends beyond the legacy Word stream".into(),
-            ));
-        }
-        Ok(data)
-    }
-
     /// The bytes of the table at pointer `index`, or `None` when it is empty
     /// or outside the stream.
     pub(super) fn table<'d>(&self, word_document: &'d [u8], index: usize) -> Option<&'d [u8]> {
