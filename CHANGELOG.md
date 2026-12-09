@@ -11,7 +11,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Added
 
 - Binary Word exposes pictures, tracked revisions, legacy form fields, comment anchors and additional formatting through the unified API. Embedded bitmaps can be replaced and tracked insertions and deletions accepted or rejected; embedded-object previews read their `progId` and refuse replacement.
-- DOC paragraph edits retain picture and field anchors, keep the runs of unchanged words, continue the preceding run’s formatting for typed text and report adjusted proofing and smart-tag ranges with the edit (`Patch::advisory_adjustments`).
+- DOC paragraph edits retain picture and field anchors, keep the runs of unchanged words, write every change to a paragraph in one update, continue the preceding run’s formatting for typed text and report adjusted proofing and smart-tag ranges with the edit (`Patch::advisory_adjustments`).
 - Conversion output fidelity checks are enabled by default. Use Rust's `ConversionOptions::new().verify_output(false)`, CLI `--no-verify-output` or Python `verify_output=False` to skip them.
   For DOC to DOCX, disabling verification also skips the read-back that can reject unreadable output. PPT shapes are checked before equation edits in both modes.
 - PPT and PPTX presentation nodes expose list styles, paragraph indentation, shape fills and outlines, table cell spans, picture crops, slide transitions and direct backgrounds.

@@ -2437,10 +2437,10 @@ impl Edit {
                     retains_text: false,
                 }]
             };
-            // Splice from the end so the source CPs continue to identify
-            // their original segments. Publish all segments atomically.
-            let mut candidate = (changes.len() > 1).then(|| self.editor.clone());
-            let editor = candidate.as_mut().unwrap_or(&mut self.editor);
+            // Every change is checked at its source CPs, then all of them are
+            // spliced from the end in one publication, so the formatting and
+            // position tables are written once however many words changed.
+            let editor = &self.editor;
             for change in changes.iter().rev() {
                 let start = change.cps.start;
                 let end = change.cps.end;
@@ -2483,13 +2483,15 @@ impl Edit {
                         .has_uniform_character_format(format_cp, formatting_end)
                         .map_err(Error::Invalid)?;
                 }
-                editor
-                    .replace_plain_text(start, end, change.text)
-                    .map_err(Error::Invalid)?;
             }
-            if let Some(candidate) = candidate {
-                self.editor = candidate;
-            }
+            let splices = changes
+                .iter()
+                .rev()
+                .map(|change| (change.cps.start, change.cps.end, change.text))
+                .collect::<Vec<_>>();
+            self.editor
+                .replace_plain_texts(&splices)
+                .map_err(Error::Invalid)?;
         } else {
             let expected = span.text.encode_utf16().count();
             if actual != expected {

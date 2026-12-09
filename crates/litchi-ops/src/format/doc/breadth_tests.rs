@@ -843,3 +843,48 @@ fn text_typed_into_a_clean_proofing_range_is_checked_again() {
         "{states:?}"
     );
 }
+
+#[test]
+fn separate_changes_in_one_paragraph_are_written_once() {
+    let source = fixture("ole/doc/trigonometric_ratios.doc");
+    let file = open_bytes(source.clone()).unwrap();
+    let doc = litchi_doc::Package::from_bytes(&source).unwrap().document();
+    let paragraph = doc.body_paragraph(Position::new(500)).unwrap().unwrap();
+    let text = paragraph.text().unwrap().trim_end_matches('\r').to_owned();
+    let words = text.split(' ').collect::<Vec<_>>();
+    let edited = |changes: usize| {
+        let step = words.len() / (changes + 1);
+        let changed = words
+            .iter()
+            .enumerate()
+            .map(|(index, word)| {
+                if index > 0 && index % step == 0 && index / step <= changes {
+                    format!("{word}Q")
+                } else {
+                    (*word).to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        let bytes = file
+            .set("/body/p[501]", props! {Key::wire("text")=>changed.as_str()})
+            .unwrap()
+            .to_bytes()
+            .unwrap();
+        let reopened = litchi_doc::Package::from_bytes(&bytes).unwrap().document();
+        let paragraph = reopened
+            .body_paragraph(Position::new(500))
+            .unwrap()
+            .unwrap();
+        assert_eq!(paragraph.text().unwrap().trim_end_matches('\r'), changed);
+        bytes.len()
+    };
+    let one = edited(1);
+    let eight = edited(8);
+    // Each publication rewrites the character formatting pages and appends
+    // the piece and position tables; eight changes must not repeat that.
+    assert!(
+        eight <= one + 8 * 1024,
+        "one change: {one} bytes, eight changes: {eight} bytes"
+    );
+}
