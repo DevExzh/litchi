@@ -1,6 +1,6 @@
 use litchi_core::RGBColor;
 
-pub use litchi_drawingml::geom::Preset;
+pub use litchi_drawingml::geom::{Preset, TextPreset};
 pub use litchi_slide::LayoutRole;
 
 /// A whole presentation.
@@ -18,6 +18,10 @@ pub struct Deck {
     pub theme: Theme,
     /// Slide masters with their layouts.
     pub masters: Vec<Master>,
+    /// The master used when printing handouts.
+    pub handout_master: Option<PrintMaster>,
+    /// The master used when printing speaker notes.
+    pub notes_master: Option<PrintMaster>,
     /// Slides in presentation order.
     pub slides: Vec<Slide>,
     /// Pictures referenced by [`ImageRef`].
@@ -361,9 +365,20 @@ pub enum Autofit {
     Shape,
 }
 
+/// A preset text outline and the values of its adjustment handles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TextWarp {
+    /// The DrawingML geometric-text preset.
+    pub preset: TextPreset,
+    /// The first and optional second adjustment in DrawingML units.
+    pub adjustments: [Option<i64>; 2],
+}
+
 /// Text body layout.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct BodyProps {
+    /// Preset text warp and its adjustment guides for geometric text.
+    pub warp: Option<TextWarp>,
     pub anchor: Option<Anchor>,
     /// Left, top, right, bottom insets in EMUs.
     pub insets: Option<[i64; 4]>,
@@ -473,6 +488,8 @@ pub struct Run {
 pub enum FieldKind {
     SlideNumber,
     DateTime,
+    /// A numbered DrawingML date/time format (1 through 13).
+    DateTimeFormat(u8),
 }
 
 /// Paragraph formatting; `None` inherits.
@@ -691,6 +708,8 @@ pub enum ShapeKind {
         /// The child offset and extent.
         child: (i64, i64, i64, i64),
     },
+    /// A classic DrawingML chart with its editable worksheet data on Sheet1.
+    Chart(Box<super::chart::Spec>),
     /// A table (`a:tbl` in a graphic frame).
     Table(Table),
     /// A construct kept only as its fallback picture, if any.
@@ -707,6 +726,10 @@ pub struct Shape {
     pub id: u32,
     pub name: Option<String>,
     pub description: Option<String>,
+    /// Registered application identifier of an embedded OLE frame.
+    pub ole_program: Option<String>,
+    /// Display the OLE object's icon instead of its document contents.
+    pub ole_icon: bool,
     pub hidden: bool,
     pub kind: ShapeKind,
     pub xfrm: Option<Xfrm>,
@@ -727,6 +750,8 @@ impl Shape {
             id,
             name: None,
             description: None,
+            ole_program: None,
+            ole_icon: false,
             hidden: false,
             kind,
             xfrm: None,
@@ -750,6 +775,8 @@ pub struct ListStyle {
 /// A slide layout.
 #[derive(Debug, Clone)]
 pub struct Layout {
+    /// Suppress the slide master's shapes on this layout.
+    pub hide_master_shapes: bool,
     pub name: Option<String>,
     pub role: LayoutRole,
     pub shapes: Vec<Shape>,
@@ -759,6 +786,8 @@ pub struct Layout {
 /// A slide master with its layouts.
 #[derive(Debug, Clone, Default)]
 pub struct Master {
+    /// Header and footer defaults, when explicitly set.
+    pub header_footer: Option<HeaderFooter>,
     pub theme: Theme,
     pub shapes: Vec<Shape>,
     pub background: Option<Fill>,
@@ -766,6 +795,32 @@ pub struct Master {
     pub body_style: ListStyle,
     pub other_style: ListStyle,
     pub layouts: Vec<Layout>,
+}
+
+/// Visibility of the four presentation header/footer placeholders.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HeaderFooter {
+    /// Display the date/time.
+    pub date: bool,
+    /// Display the header.
+    pub header: bool,
+    /// Display the footer.
+    pub footer: bool,
+    /// Display the page or slide number.
+    pub number: bool,
+}
+
+/// Shapes, background and theme shared by notes pages or printed handouts.
+#[derive(Debug, Clone, Default)]
+pub struct PrintMaster {
+    /// The print master's color scheme and fonts.
+    pub theme: Theme,
+    /// Shapes and placeholder positions on the master.
+    pub shapes: Vec<Shape>,
+    /// Background fill.
+    pub background: Option<Fill>,
+    /// Explicit header and footer visibility.
+    pub header_footer: Option<HeaderFooter>,
 }
 
 /// Slide transition effects both formats share.
@@ -847,6 +902,8 @@ pub struct Comment {
 /// One slide.
 #[derive(Debug, Clone, Default)]
 pub struct Slide {
+    /// Suppress master and layout graphics on this slide.
+    pub hide_master_shapes: bool,
     pub hidden: bool,
     /// The master and layout this slide follows, by index.
     pub master: usize,

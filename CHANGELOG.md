@@ -292,6 +292,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- PPT to PPTX conversion preserves source application and user-defined properties, print masters, literal and marked footer text, embedded OLE documents and previews, supported Microsoft Graph charts and freeform paths. PPTX slide notes can be read when the notes master contains a picture.
+- `litchi_ppt::Presentation::live_document_ref` and `litchi_ppt::text_metachar::metachars_from_records` expose live presentation records and text field positions. `litchi_ppt::chart::graph_plot` and `litchi_ograph::chart::Ref::graph_plot` return `litchi_ograph::chart::Plot`. `litchi_odraw::image::File::owned_file_data_within` decodes an image within a byte limit, and `litchi_pptx::authoring::assemble` builds an OPC package. **Breaking for PPTX authoring struct literals and exhaustive matches.** Use struct defaults for new optional settings, set `Layout::hide_master_shapes`, construct shapes with `Shape::new`, and handle `ShapeKind::Chart` and `FieldKind::DateTimeFormat`.
 - Legacy Word reads, Markdown exports and conversions share repeated formatting. DOCX-to-DOC conversion applies equations and page setup in a single document edit.
 
 - `litchi_convert::Error::UnknownSource` now says “the source is not a recognized document of a format this build converts”.

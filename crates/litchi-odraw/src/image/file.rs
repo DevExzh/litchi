@@ -194,6 +194,18 @@ impl<'data> File<'data> {
             .then_some(data))
     }
 
+    /// Reads an independently owned standalone image within the remaining byte budget.
+    /// A decoded metafile transfers its allocation to the caller.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same decoding and source errors as [`Self::file_data_within`].
+    pub fn owned_file_data_within(&self, max_bytes: u64) -> Result<Option<Vec<u8>>> {
+        Ok(self
+            .file_data_within(max_bytes)?
+            .map(std::borrow::Cow::into_owned))
+    }
+
     /// Consumes this view into an independently owned `OfficeArt` record.
     ///
     /// # Errors

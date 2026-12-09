@@ -305,10 +305,28 @@ fn validate_xml(
     limits: Limits,
 ) -> Result<Conformance> {
     let conformance = root_conformance_with_limits(part.blob(), maximum, root, limits)?;
-    // `root_conformance` checks the root and namespace. The resource scan
-    // additionally refuses authored relationship references, matching the
-    // complete notes graph's inert-resource policy.
-    validate_resource_xml_with_limits(part.blob(), maximum, conformance, root, label, limits)?;
+    if root == "notesMaster" {
+        // Master images are passive drawing resources. The caller checks
+        // their internal targets when it validates the master's relationships.
+        let image_type = match conformance {
+            Conformance::Transitional => litchi_opc::constants::relationship_type::IMAGE,
+            Conformance::Strict => litchi_opc::constants::relationship_type::STRICT_IMAGE,
+        };
+        let scan = scan_xml_with_limits(part.blob(), maximum, conformance, root, limits)?;
+        for id in scan.relationship_attributes {
+            if !part
+                .rels()
+                .get(&id)
+                .is_some_and(|rel| !rel.is_external() && rel.reltype() == image_type)
+            {
+                return Err(invalid(
+                    "notes master references an unsupported relationship",
+                ));
+            }
+        }
+    } else {
+        validate_resource_xml_with_limits(part.blob(), maximum, conformance, root, label, limits)?;
+    }
     Ok(conformance)
 }
 

@@ -184,13 +184,15 @@ fn run(run: &Run, part: &mut PartDraft) -> dml::Run {
         (RunKind::Break, "\n".to_owned())
     } else {
         let kind = match run.field {
-            Some(FieldKind::SlideNumber) => RunKind::Field(Field::new(
-                "{B6F15528-21DE-4FAA-801E-634DDDAF4B2B}",
-                Some("slidenum".to_owned()),
-            )),
-            Some(FieldKind::DateTime) => RunKind::Field(Field::new(
-                "{2F2B7C7A-2B4E-4D0D-9D1E-3F9E0F5C7A11}",
-                Some("datetime1".to_owned()),
+            Some(FieldKind::SlideNumber) => {
+                RunKind::Field(Field::new(part.field_id(), Some("slidenum".to_owned())))
+            },
+            Some(FieldKind::DateTime) => {
+                RunKind::Field(Field::new(part.field_id(), Some("datetime1".to_owned())))
+            },
+            Some(FieldKind::DateTimeFormat(format)) => RunKind::Field(Field::new(
+                part.field_id(),
+                Some(format!("datetime{format}")),
             )),
             None => RunKind::Text,
         };
