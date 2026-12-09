@@ -288,6 +288,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- PPT to PPTX conversion preserves document properties, handout and notes masters, per-slide fields, embedded OLE files and previews, supported Microsoft Graph charts and freeform geometry.
+- **Breaking for PPTX authoring struct literals and exhaustive matches.** Use struct defaults for new optional settings, set `Layout::hide_master_shapes` explicitly, construct shapes with `Shape::new`, and handle `ShapeKind::Chart` and `FieldKind::DateTimeFormat`.
 - Legacy Word reads, Markdown exports and conversions share repeated formatting. DOCX-to-DOC conversion applies equations and page setup in a single document edit.
 
 - `litchi_convert::Error::UnknownSource` now says “the source is not a recognized document of a format this build converts”.
