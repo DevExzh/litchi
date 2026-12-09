@@ -137,7 +137,46 @@ fn replace_block(
     Ok(Some(true))
 }
 
+/// `flt` values of fields whose result shows an object's cached preview
+/// ([MS-DOC] 2.9.90): `LINK` and `EMBED`.
+const OBJECT_FIELD_TYPES: [u8; 2] = [0x38, 0x3A];
+
 impl RevisionEditor {
+    /// Whether the main-story picture character at `cp` is the cached preview
+    /// of an embedded or linked object: its run is marked as an object, or it
+    /// lies in the result of an enclosing `EMBED` or `LINK` field. Replacing
+    /// the preview would leave the object itself unchanged.
+    pub(crate) fn is_object_preview(&self, cp: u32) -> Result<bool> {
+        if cp >= self.main_ccp {
+            return Ok(false);
+        }
+        if self.picture_character_is_object(cp)? {
+            return Ok(true);
+        }
+        // (flt, separator seen) of each field open before `cp`.
+        let mut open: Vec<(u8, bool)> = Vec::new();
+        for (at, [kind, flt]) in self.main_field_markers() {
+            if at >= cp {
+                break;
+            }
+            match kind & 0x1F {
+                0x13 => open.push((flt, false)),
+                0x14 => {
+                    if let Some(top) = open.last_mut() {
+                        top.1 = true;
+                    }
+                },
+                0x15 => {
+                    open.pop();
+                },
+                _ => {},
+            }
+        }
+        Ok(open
+            .iter()
+            .any(|&(flt, result)| result && OBJECT_FIELD_TYPES.contains(&flt)))
+    }
+
     pub(crate) fn replace_bitmap(
         &mut self,
         cp: u32,
@@ -151,7 +190,7 @@ impl RevisionEditor {
             return Ok(None);
         }
         let marker = self.decode_text_range(cp, end)?;
-        if self.picture_character_is_object(cp)? {
+        if self.is_object_preview(cp)? {
             return Ok(None);
         }
         let mut candidate = self.clone();

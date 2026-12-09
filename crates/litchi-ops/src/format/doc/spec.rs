@@ -1063,6 +1063,7 @@ pub(crate) const PICTURE_PROPS: &[PropSpec] = &[
     read("floating", ValueType::Bool),
     read("position", ValueType::Int),
     prop("src", ValueType::Text, SET_ONLY),
+    read("progId", ValueType::Text),
 ];
 pub(crate) const FORM_PROPS: &[PropSpec] = &[
     read("type", ValueType::Text),

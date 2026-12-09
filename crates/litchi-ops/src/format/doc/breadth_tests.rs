@@ -693,3 +693,42 @@ fn an_unreadable_picture_is_listed_without_a_payload() {
         }
     }
 }
+
+#[test]
+fn an_embedded_object_preview_reads_its_program_and_refuses_a_new_source() {
+    let source = fixture("microsoft-office/word/word-visual-objects.doc");
+    let file = open_bytes(source.clone()).unwrap();
+    let path = "/body/p[9]/picture[1]";
+    assert_eq!(
+        prop(&file, path, "progId").as_deref(),
+        Some("Excel.Chart.8")
+    );
+    assert_eq!(prop(&file, "/body/p[3]/picture[1]", "progId"), None);
+    let doc = litchi_doc::Package::from_bytes(&source).unwrap().document();
+    let cp: u32 = prop(&file, path, "position").unwrap().parse().unwrap();
+    let image = doc
+        .paragraphs()
+        .unwrap()
+        .iter()
+        .flat_map(|p| p.runs().unwrap())
+        .find(|run| run.cp_range().is_some_and(|r| r.start() == cp))
+        .and_then(|run| run.image().copied())
+        .unwrap();
+    // The preview's own bytes: a payload the bitmap slot accepts.
+    let same = doc.image_data(&image).unwrap().data().unwrap().to_vec();
+    let src = format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&same)
+    );
+    let refused = file
+        .set(path, props! {Key::wire("src")=>src.as_str()})
+        .unwrap_err();
+    assert_eq!(refused.code(), crate::Code::UnsupportedCapability);
+    let package = litchi_doc::Package::from_bytes(&source).unwrap();
+    let mut edit = package.edit().unwrap();
+    let refusal = edit.replace_picture_payload(cp, None, &same).unwrap_err();
+    assert!(
+        format!("{refusal:?}").contains("InlinePictureOrObjectPreview"),
+        "{refusal:?}"
+    );
+}

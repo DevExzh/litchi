@@ -3110,6 +3110,11 @@ impl Edit {
         bytes: &[u8],
     ) -> Result<()> {
         self.ensure_operation_capacity()?;
+        if shape.is_none() && self.editor.is_object_preview(cp).map_err(Error::Invalid)? {
+            return Err(Error::Refused(Refusal::DrawingDependency {
+                dependency: DrawingDependency::InlinePictureOrObjectPreview,
+            }));
+        }
         let changed = self
             .editor
             .replace_bitmap(cp, shape, bytes)

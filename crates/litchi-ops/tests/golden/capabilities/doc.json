@@ -2609,6 +2609,12 @@
           "add": false,
           "set": true,
           "get": false
+        },
+        "progId": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {

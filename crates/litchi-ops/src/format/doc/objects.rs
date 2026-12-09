@@ -18,6 +18,31 @@ pub(crate) struct Picture {
     extension: Option<&'static str>,
     alt: Option<String>,
     extent: Option<(i32, i32)>,
+    /// The object's program identifier when the picture is the cached
+    /// preview in an `EMBED` or `LINK` field result.
+    prog_id: Option<String>,
+}
+
+/// The program identifier of the `EMBED` or `LINK` field whose result holds
+/// `cp`, from its instruction (` EMBED Excel.Chart.8 `).
+fn object_prog_id(objects: &[litchi_doc::FieldText], cp: u32) -> Option<String> {
+    objects
+        .iter()
+        .filter(|field| {
+            field
+                .field
+                .result_range()
+                .is_some_and(|(start, end)| start <= cp && cp < end)
+        })
+        .max_by_key(|field| field.field.start_cp)
+        .map(|field| {
+            field
+                .instruction
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or_default()
+                .to_owned()
+        })
 }
 
 pub(super) fn pictures<'f>(
@@ -26,6 +51,7 @@ pub(super) fn pictures<'f>(
 ) -> Result<Vec<Node<'f>>> {
     let doc = parent.doc.reader()?;
     let mut nodes = Vec::new();
+    let mut objects: Option<Vec<litchi_doc::FieldText>> = None;
     for run in paragraph.runs()? {
         let Some(range) = run.cp_range() else {
             continue;
@@ -73,8 +99,25 @@ pub(super) fn pictures<'f>(
                             )
                         }),
                 };
+                let objects = match &mut objects {
+                    Some(objects) => objects,
+                    None => objects.insert(
+                        super::marks::fields(parent.doc)?
+                            .into_iter()
+                            .filter(|field| {
+                                matches!(
+                                    field.field.field_type,
+                                    litchi_doc::FieldType::EmbeddedObject
+                                        | litchi_doc::FieldType::Link
+                                )
+                            })
+                            .collect(),
+                    ),
+                };
+                let prog_id = object_prog_id(objects, cp);
                 let picture = Picture {
                     cp,
+                    prog_id,
                     image,
                     extension,
                     alt,
@@ -99,6 +142,10 @@ pub(super) fn picture_value(pic: &Picture, index: usize) -> Option<Value<'_>> {
         3 => pic.extension.map(|v| Value::Text(Cow::Borrowed(v))),
         4 => Some(Value::Bool(pic.image.drawing_shape_id().is_some())),
         5 => Some(Value::Int(i64::from(pic.cp))),
+        7 => pic
+            .prog_id
+            .as_deref()
+            .map(|s| Value::Text(Cow::Borrowed(s))),
         _ => None,
     }
 }
