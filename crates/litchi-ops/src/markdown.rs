@@ -1,14 +1,10 @@
-//! Markdown output: `ToMarkdown` for [`File`], its family views and the
-//! `view::document` elements. The crate documentation's
-//! "Markdown" section describes what converts and how each refusal is
-//! typed.
+//! Markdown export for [`File`], its family views and document elements.
 //!
-//! The adapter moved here from the `litchi` facade, where it served the
-//! facade's format-family types (since deleted). `ToMarkdown` and `File`
-//! are both foreign to the facade, so the implementation must live next to
-//! `File`. The rendering is unchanged: the facade's Markdown corpus
-//! goldens, recorded from the deleted types, pin it. What changed is the
-//! error, which is the typed [`Error`] of this crate.
+//! [`ToMarkdown::to_markdown`] uses the default options. With
+//! [`ToMarkdown::to_markdown_with_options`], callers can select
+//! [`LineBreakStyle::Hard`] for manual line breaks inside paragraphs.
+//! The [crate documentation](crate#markdown) describes the supported
+//! projections and their errors.
 
 #[cfg(feature = "doc")]
 mod doc;
