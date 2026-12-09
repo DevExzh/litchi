@@ -20,6 +20,7 @@ The format is based on [Keep a Changelog], and this project adheres to
   sources and targets within their family. With `odt`, DOC and DOCX files convert to OpenDocument Text.
   Pairs awaiting an adapter return `Unsupported::NotImplemented`. `Unsupported::TargetVariant` refuses flat
   and template OpenDocument targets, and `LeafError::{Odf, Rtf}` carry those crates' errors.
+- `litchi_docx::compose::SectionProps::document_grid` (`DocumentGrid`) keeps the document grid type of DOC and DOCX sections, and DOC list levels keep their level placeholders in the composition model.
 - `litchi_odraw` `Meta::file_data`, `File::file_data` and
   `File::file_data_within` restore a metafile BLIP as a standalone file:
   inflated, with a placeable header for WMF and a file header for PICT.
