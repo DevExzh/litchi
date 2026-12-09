@@ -272,6 +272,49 @@ fn built_workbooks_round_trip() {
     }
 }
 
+/// A cell's formatted `display` is derived from its value and number format,
+/// so a workbook dump never writes it back (on XLSX that write would set a
+/// hyperlink's display text instead).
+#[test]
+fn workbook_dumps_leave_out_the_formatted_display() {
+    use litchi_ops::props;
+    for format in [
+        FileFormat::Xlsx,
+        FileFormat::Xlsb,
+        FileFormat::Ods,
+        FileFormat::Xls,
+    ] {
+        let file = litchi_ops::create(format)
+            .unwrap()
+            .set(
+                "/sheet[1]/A1",
+                props! { litchi_ops::Key::wire("value") => 1.5 },
+            )
+            .unwrap();
+        let file = if format == FileFormat::Xlsx {
+            file.set(
+                "/sheet[1]/A1",
+                props! { litchi_ops::Key::wire("numberformat") => "0.00" },
+            )
+            .unwrap()
+        } else {
+            file
+        };
+        let dump = file.dump().unwrap();
+        assert!(
+            dump.items().iter().all(|item| item
+                .props
+                .as_ref()
+                .is_none_or(|props| props.get(litchi_ops::Key::wire("display")).is_none())),
+            "{format:?}: the dump writes a derived display"
+        );
+        match round_trip(&file) {
+            Outcome::Exact { .. } => {},
+            other => panic!("{format:?}: {other:?}"),
+        }
+    }
+}
+
 /// Formats without a dump plan refuse with a typed error naming the format.
 #[test]
 fn unplanned_formats_refuse() {

@@ -954,19 +954,25 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
     let path = format!("/sheet[{sheet}]/{}", last_step(cell));
     let mut kind = None;
     let mut formula = None;
+    let mut linked = false;
     for prop in cell.view().format()? {
         match prop.key() {
             "type" => kind = Some(prop.to_string()),
             "formula" => formula = Some(prop.to_string()),
+            "link" => linked = !prop.to_string().is_empty(),
             _ => {},
         }
     }
-    let mut props = out.props(
-        cell,
-        ElementKind::Cell,
-        Command::Set,
-        &["value", "formula", "type", "clear"],
-    )?;
+    // A cell reads `display` as its value formatted by its number format,
+    // which the value and format items already rebuild. Writing it sets a
+    // hyperlink's display text, so it is kept only on a cell that carries
+    // a link.
+    let exclude: &[&str] = if linked {
+        &["value", "formula", "type", "clear"]
+    } else {
+        &["value", "formula", "type", "clear", "display"]
+    };
+    let mut props = out.props(cell, ElementKind::Cell, Command::Set, exclude)?;
     if props
         .get(crate::Key::wire("numberformat"))
         .and_then(PropValue::as_text)
