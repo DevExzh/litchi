@@ -269,7 +269,7 @@ pub(super) fn transition(kind: litchi_ppt::transition::TransitionType) -> &'stat
         T::Cut => "cut",
         T::Dissolve => "dissolve",
         T::Fade => "fade",
-        T::RandomBars => "randomBars",
+        T::RandomBars => "randomBar",
         T::Split => "split",
         T::Strips => "strips",
         T::Uncover => "pull",

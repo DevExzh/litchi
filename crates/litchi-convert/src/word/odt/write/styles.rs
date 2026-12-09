@@ -8,6 +8,10 @@ pub(super) fn color(c: RGBColor) -> String {
     format!("#{:02X}{:02X}{:02X}", c.r, c.g, c.b)
 }
 
+/// Word's implied run size in half-points when no document default sets one;
+/// an ODF consumer would otherwise fall back to its own 12pt.
+const WORD_DEFAULT_SIZE: u16 = 20;
+
 fn toggle(attrs: &mut String, key: &str, value: Option<bool>, on: &str, off: &str) {
     if let Some(value) = value {
         attr(attrs, key, if value { on } else { off });
@@ -278,7 +282,11 @@ impl Writer<'_, '_, '_> {
             }
         }
         if let Some(v) = p.position.filter(|v| *v != 0) {
-            let size = p.size.or(self.doc.defaults.run.size).unwrap_or(22).max(1);
+            let size = p
+                .size
+                .or(self.doc.defaults.run.size)
+                .unwrap_or(WORD_DEFAULT_SIZE)
+                .max(1);
             attr(
                 &mut a,
                 "style:text-position",
@@ -549,7 +557,10 @@ impl Writer<'_, '_, '_> {
             );
         }
         let default_para = self.para_properties(&self.doc.defaults.paragraph, attrs, loc)?;
-        let default_run = self.run_properties(&self.doc.defaults.run, loc)?;
+        let mut run = self.doc.defaults.run.clone();
+        run.size = run.size.or(Some(WORD_DEFAULT_SIZE));
+        run.size_cs = run.size_cs.or(Some(WORD_DEFAULT_SIZE));
+        let default_run = self.run_properties(&run, loc)?;
         let _ = write!(
             out,
             "<style:default-style style:family=\"paragraph\">{default_para}{default_run}</style:default-style>"
