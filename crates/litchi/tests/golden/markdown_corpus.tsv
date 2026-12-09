@@ -66,6 +66,7 @@
 # rtf/field-status-dirty-private.rtf, field-status-edited.rtf and field-status-locked.rtf
 # their STATUS result after the last paragraph mark, and fdo82071.rtf (both copies) and
 # tdf134614_toc_indent.rtf their TOC entries, each a link to its heading.
+govdocs1/doc/161786.doc	6871:714b72c9cdbd6e09	=	6847:f957711d8dda6089	=	7315:0203ca21d25f7b19	=
 govdocs1/doc/381233.doc	3388:ca6d8ca33c1f3f80	=	3315:d7953d0c3d9ca739	=	3779:c98fde79e44546b3	=
 govdocs1/doc/387660.doc	11026:f37d3cae9910fffa	=	11007:7c7a56b8f3604187	=	14152:d847f2ee5aa5d96f	=
 govdocs1/doc/532241.doc	825:bedeaf15b4a4453b	=	814:4d402a608d948dca	=	1203:ca3999afcecba72d	=
@@ -298,7 +299,7 @@ ole/doc/pictures_escher.doc	141683:780206941116c5a6	=	141669:411bb705858d0cac	=	
 ole/doc/table-merged-cells.doc	315:f3e2ce88e93753b5	=	=	=	1293:140d7887b822b3aa	=
 ole/doc/tdf71749_with_footnote.doc	709:990eb709109740c3	=	=	=	1169:2abd7b144e26da5b	=
 ole/doc/testPictures.doc	385552:184b4f473be44677	=	=	=	385888:d77e9cd3df281525	=
-ole/doc/watermark.doc	1516:e212899e86f9adb5	=	1449:17275ce03c9050f4	=	1637:16827365dfa5dcdb	=
+ole/doc/watermark.doc	1514:d5f5cded37977da5	=	1447:e2aaf6e393339040	=	1635:947aa6bbba040aeb	=
 ole/doc/word6-no-table-stream.doc	45:4967a4ca96141a2c	=	=	=	327:431ce6965a773b4f	=
 ole/ppt/SampleShow.ppt	268:6e0c01377b7d2437	=	=	=	635:0d1e2b682bada2d5	=
 ole/ppt/empty.ppt	0:cbf29ce484222325	=	=	=	211:3585cd9c3f3a3930	=

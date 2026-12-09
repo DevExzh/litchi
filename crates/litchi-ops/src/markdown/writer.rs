@@ -189,7 +189,7 @@ pub(super) struct MarkdownWriter {
     /// Whether the current physical block is an ATX heading.
     in_heading: bool,
     has_inline_content: bool,
-    /// Manual breaks and intervening horizontal whitespace awaiting the next inline.
+    /// Breaks and intervening horizontal whitespace awaiting the next inline.
     pending_breaks: String,
     /// Current formatting state to avoid duplicate markers
     current_bold: bool,
@@ -766,6 +766,18 @@ impl MarkdownWriter {
         self.buffer.push_str("\n\n");
     }
 
+    #[cfg(feature = "doc")]
+    fn end_doc_paragraph(&mut self, paragraph: &litchi_doc::Paragraph, start: usize) -> Result<()> {
+        if self.in_heading
+            && !self.has_inline_content
+            && paragraph.text()?.contains(['\x0b', '\x0c', '\x0e'])
+        {
+            self.buffer.truncate(start);
+        }
+        self.end_block();
+        Ok(())
+    }
+
     fn flush_breaks(&mut self) {
         self.buffer.push_str(&self.pending_breaks);
         self.pending_breaks.clear();
@@ -811,6 +823,21 @@ impl MarkdownWriter {
                     (false, litchi_markdown::LineBreakStyle::Soft) => "\n",
                     (false, litchi_markdown::LineBreakStyle::Hard) => "\\\n",
                 });
+        }
+    }
+
+    /// A paragraph separator needs visible content on both sides. The list
+    /// or heading prefix already in the buffer belongs to the first content.
+    #[cfg(any(feature = "doc", feature = "rtf"))]
+    fn paragraph_break(&mut self) {
+        if self.has_inline_content {
+            self.close_formatting();
+            let kept = self.buffer.trim_end_matches([' ', '\t']).len();
+            self.buffer.truncate(kept);
+            self.pending_breaks.clear();
+            self.pending_breaks.push_str("\n\n");
+            self.has_inline_content = false;
+            self.in_heading = false;
         }
     }
 
@@ -992,6 +1019,8 @@ impl MarkdownWriter {
         if resolved_list.is_none() {
             self.reject_unresolved_list(para)?;
         }
+        #[cfg(feature = "doc")]
+        let paragraph_start = self.buffer.len();
         let block = self.paragraph_block(para)?;
         if block == ParagraphBlock::Code {
             #[cfg(feature = "docx")]
@@ -1072,8 +1101,7 @@ impl MarkdownWriter {
             let runs: Vec<Run> = runs.into_iter().map(Run::Doc).collect();
             self.write_pieces(&runs, pieces)?;
             self.close_formatting();
-            self.end_block();
-            return Ok(());
+            return self.end_doc_paragraph(paragraph, paragraph_start);
         }
 
         #[cfg(feature = "rtf")]
@@ -1168,18 +1196,17 @@ impl MarkdownWriter {
             // Plain text mode - just get text directly (single XML parse)
             let text = displayed_paragraph_text(para)?;
             #[cfg(feature = "doc")]
-            if let Paragraph::Doc(_) = para {
+            if let Paragraph::Doc(paragraph) = para {
                 if let Some(list_info) = resolved_list {
                     self.write_list_prefix(list_info)?;
                 }
                 for (index, part) in text.split('\r').enumerate() {
                     if index > 0 {
-                        self.end_block();
+                        self.paragraph_break();
                     }
                     self.write_literal(part);
                 }
-                self.end_block();
-                return Ok(());
+                return self.end_doc_paragraph(paragraph, paragraph_start);
             }
 
             let list_info = resolved_list.cloned().or_else(|| {
@@ -1203,6 +1230,10 @@ impl MarkdownWriter {
         self.close_formatting();
 
         // Add paragraph break
+        #[cfg(feature = "doc")]
+        if let Paragraph::Doc(paragraph) = para {
+            return self.end_doc_paragraph(paragraph, paragraph_start);
+        }
         self.end_block();
         Ok(())
     }
@@ -1419,14 +1450,7 @@ impl MarkdownWriter {
                 },
                 #[cfg(feature = "doc")]
                 Piece::Run => self.write_run(run_at(index)?)?,
-                Piece::Break => {
-                    self.close_formatting();
-                    let kept = self.buffer.trim_end_matches([' ', '\t']).len();
-                    self.buffer.truncate(kept);
-                    if !self.buffer.is_empty() && !self.buffer.ends_with("\n\n") {
-                        self.end_block();
-                    }
-                },
+                Piece::Break => self.paragraph_break(),
                 Piece::LinkStart => {
                     self.close_formatting();
                     self.flush_breaks();
@@ -1675,8 +1699,7 @@ impl MarkdownWriter {
             if shown.contains('\r') {
                 for (index, part) in shown.split('\r').enumerate() {
                     if index > 0 {
-                        self.close_formatting();
-                        self.end_block();
+                        self.paragraph_break();
                     }
                     self.write_run_text(run, Some(part.to_owned()))?;
                 }

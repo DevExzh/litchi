@@ -95,6 +95,68 @@ mod doc_lists {
     }
 
     #[test]
+    fn page_and_column_marks_split_only_between_visible_doc_contents() {
+        let mut builder = litchi_doc::Builder::new();
+        for text in ["\x0c\x0eTitle\x0e", "\x0eNext\x0cBody\x0c", "\x0e"] {
+            builder
+                .add_formatted_paragraph(
+                    text,
+                    litchi_doc::ParagraphFormatting {
+                        outline_level: Some(2),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        let mut output = std::io::Cursor::new(Vec::new());
+        builder.build().unwrap().write_to(&mut output).unwrap();
+        let file = crate::open_bytes(output.into_inner()).unwrap();
+        let real = crate::open(test_data("govdocs1/doc/161786.doc")).unwrap();
+        for style in [
+            litchi_markdown::LineBreakStyle::Soft,
+            litchi_markdown::LineBreakStyle::Hard,
+        ] {
+            for styles in [false, true] {
+                let options = MarkdownOptions::new()
+                    .with_styles(styles)
+                    .with_line_break_style(style);
+                assert_eq!(
+                    file.to_markdown_with_options(&options).unwrap(),
+                    "### Title\n\n### Next\n\nBody\n\n\n\n"
+                );
+                let detached = file.document().unwrap().paragraphs().unwrap();
+                assert_eq!(detached[2].to_markdown_with_options(&options).unwrap(), "");
+                assert_eq!(
+                    detached[0].to_markdown_with_options(&options).unwrap(),
+                    "### Title"
+                );
+                assert_eq!(
+                    detached[0].runs().unwrap()[0]
+                        .to_markdown_with_options(&options)
+                        .unwrap(),
+                    "Title"
+                );
+                let md = real.to_markdown_with_options(&options).unwrap();
+                let expected = if styles {
+                    "### **ABSTRACT Johns Hopkins**"
+                } else {
+                    "### ABSTRACT Johns Hopkins"
+                };
+                assert!(md.lines().any(|line| line == expected), "{expected}");
+            }
+        }
+        assert_eq!(
+            list_markdown(
+                vec![definition(7, &[(1, NumberFormat::Decimal, "%1.")])],
+                &[(7, &[])],
+                &[("\x0cFirst\x0e", 1, 0), ("\x0eSecond\x0c", 1, 0)],
+            )
+            .unwrap(),
+            "1. First\n\n2. Second\n\n"
+        );
+    }
+
+    #[test]
     fn doc_breaks_keep_their_kind_across_text_markdown_and_conversion() {
         let bytes = doc_with_overrides(&[("A\x0bB\x0cC\x0eD", None)]);
         let file = crate::open_bytes(bytes).unwrap();
