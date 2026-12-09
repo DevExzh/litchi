@@ -547,6 +547,11 @@ The format is based on [Keep a Changelog], and this project adheres to
   PPTX shapes and placeholders read `lineWidth` as a length while charts keep
   a number, so use `keys::shape::LINE_WIDTH`, `keys::placeholder::LINE_WIDTH`
   or `keys::chart::LINE_WIDTH`.
+- **Breaking:** the top-level `litchi_ops::keys::POSITION` constant. DOC
+  pictures read `position` as an integer while paragraphs, runs and chart
+  legends keep a length or text, so use `keys::paragraph::POSITION`,
+  `keys::run::POSITION`, `keys::legend::POSITION` or
+  `keys::picture::POSITION`.
 
 ### Fixed
 
