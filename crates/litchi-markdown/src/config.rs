@@ -54,6 +54,9 @@ pub struct MarkdownOptions {
 }
 
 /// The Markdown spelling of a manual line break inside a paragraph.
+///
+/// In an ATX heading, `Soft` writes a space and `Hard` writes `<br>`.
+/// Table cells use `<br>` with either style.
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq)]
 pub enum LineBreakStyle {
     /// A single line feed. CommonMark readers may display it as a space.
@@ -381,6 +384,23 @@ pub enum StrikethroughStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_break_style_works_in_struct_updates_and_builders() {
+        let soft = MarkdownOptions {
+            line_break_style: LineBreakStyle::Soft,
+            ..Default::default()
+        };
+        assert_eq!(
+            soft.line_break_style,
+            MarkdownOptions::new().line_break_style
+        );
+        assert_eq!(
+            soft.with_line_break_style(LineBreakStyle::Hard)
+                .line_break_style,
+            LineBreakStyle::Hard
+        );
+    }
 
     #[test]
     fn test_markdown_options_builder() {

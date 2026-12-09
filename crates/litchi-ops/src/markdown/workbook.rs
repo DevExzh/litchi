@@ -477,6 +477,27 @@ mod tests {
     }
 
     #[test]
+    fn lf_and_crlf_each_make_one_html_break_in_all_table_styles() -> Result<()> {
+        for style in [
+            TableStyle::Markdown,
+            TableStyle::MinimalHtml,
+            TableStyle::StyledHtml,
+        ] {
+            let options = MarkdownOptions::default().with_table_style(style);
+            let mut book = Book {
+                options: &options,
+                out: Limited::new(1024),
+            };
+            let mut grid = book.grid();
+            grid.cell(0, 0, "A\nB\r\nC")?;
+            book.table(grid)?;
+            assert!(book.out.text.contains("A<br>B<br>C"));
+            assert!(!book.out.text.contains('\r'));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn sparse_bounds_and_escaped_headers() -> Result<()> {
         let options = MarkdownOptions::new();
         let mut book = Book {

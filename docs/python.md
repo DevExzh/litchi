@@ -18,9 +18,10 @@ Until a release is published on PyPI, build the package from source; see
 
 ## Markdown export
 
-`File.to_markdown()` returns Markdown as a string. Pass `hard_breaks=True`
-to render a manual line break with a backslash followed by a line feed.
-The default emits a line feed. Cell line breaks use `<br>` in both modes.
+`File.to_markdown()` returns Markdown as a string. Inside a paragraph, the
+default writes a line feed for a manual break. Pass `hard_breaks=True` to
+write a backslash followed by a line feed. Inside a heading, the default writes
+a space and `hard_breaks=True` writes `<br>`. Cell breaks use `<br>` in both modes.
 
 ```python
 import litchi_py

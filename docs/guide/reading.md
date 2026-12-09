@@ -307,8 +307,13 @@ use litchi::markdown::{LineBreakStyle, MarkdownOptions, ToMarkdown};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
-    let options = MarkdownOptions::new().with_line_break_style(LineBreakStyle::Hard);
+    let options = MarkdownOptions {
+        line_break_style: LineBreakStyle::Soft,
+        ..Default::default()
+    };
     println!("{}", file.to_markdown_with_options(&options)?);
+    let hard = options.with_line_break_style(LineBreakStyle::Hard);
+    println!("{}", file.to_markdown_with_options(&hard)?);
     Ok(())
 }
 ```
@@ -319,8 +324,8 @@ as a space. `LineBreakStyle::Hard` emits a backslash immediately followed by
 a line feed. Both styles separate paragraphs with a blank line and use
 `<br>` for line breaks inside table cells, including multiline spreadsheet
 values. Separate DOC and RTF cell paragraphs use a space in a pipe table
-and `<br>` in an HTML table. Fenced code blocks keep literal newlines. ATX headings keep
-one source line. Inside a heading, Soft uses a space and Hard uses `<br>`.
+and `<br>` in an HTML table. Fenced code blocks keep literal newlines. ATX
+headings keep one source line. Inside a heading, Soft uses a space and Hard uses `<br>`.
 Only breaks between a block’s contents produce line-break markup.
 
 In binary Word text extraction, a manual line break becomes LF. A page,
@@ -329,14 +334,14 @@ runs, nodes and document views use LF for all three break characters.
 In Markdown those page and column boundaries start new paragraphs. Within
 a table cell all three break characters start a new line.
 
-In an RTF cached field result, the default keeps the existing paragraph
-separation between result lines. Hard-break export distinguishes `\line`
-from `\par`. The default PowerPoint XML export places a line feed between
-text runs and emits no additional characters for `a:br`.
-Hard-break export marks explicit DrawingML line breaks, including repeated
-breaks between the same two runs. Binary PowerPoint manual breaks become LF in body text
-and a space in slide headings. Hard mode writes a backslash followed by LF in the
-body and `<br>` in headings. For ODP, a whole-file
+In an RTF hyperlink label, `\line` follows the selected style. Other cached
+field results retain their paragraph separation in Soft. Hard distinguishes
+`\line` from `\par`. In PowerPoint XML slide bodies, Soft places a line feed
+between text runs and emits no extra characters for `a:br`. In slide headings,
+the same break becomes a space. Hard marks explicit DrawingML breaks,
+including repeated breaks between the same two runs. Binary PowerPoint manual
+breaks become LF in body text and a space in slide headings. Hard writes a
+backslash followed by LF in the body and `<br>` in headings. For ODP, a whole-file
 export reads each stored paragraph. A detached ODP slide supplies flattened
 title, body and shape text, so hard mode treats embedded line feeds within
 each of those strings as line breaks.
