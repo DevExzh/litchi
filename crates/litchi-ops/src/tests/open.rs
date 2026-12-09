@@ -1635,7 +1635,6 @@ mod damaged_containers {
                 let expected_parts: &[&str] = match (format, name == SUMMARY) {
                     (FileFormat::Doc, true) => &["app.xml", "core.xml", "custom.xml"],
                     (FileFormat::Ppt, true) => &["app.xml", "custom.xml"],
-                    (FileFormat::Ppt, false) => &["app.xml", "core.xml", "custom.xml"],
                     _ => &["app.xml", "core.xml"],
                 };
                 assert_eq!(
@@ -1645,14 +1644,16 @@ mod damaged_containers {
                 );
                 let core = parts.get("core.xml").map_or("", String::as_str);
                 let app = parts.get("app.xml").map_or("", String::as_str);
-                // Every converted package names litchi as its producer.
+                let application = if format == FileFormat::Ppt && name == DOCUMENT_SUMMARY {
+                    source
+                        .application
+                        .as_deref()
+                        .unwrap_or(litchi_core::producer::NAME)
+                } else {
+                    litchi_core::producer::NAME
+                };
                 assert!(
-                    has(
-                        &parts,
-                        "app.xml",
-                        "Application",
-                        litchi_core::producer::NAME
-                    ),
+                    has(&parts, "app.xml", "Application", application),
                     "{fixture} {name}: {app}"
                 );
                 if name == SUMMARY {
@@ -1716,13 +1717,7 @@ mod damaged_containers {
                         );
                     }
                     assert!(!core.contains("<cp:category"), "{fixture} {name}: {core}");
-                    if format == FileFormat::Ppt {
-                        let custom = &parts["custom.xml"];
-                        assert!(custom.contains("OLE Code Page"), "{fixture} {name}");
-                        assert!(!custom.contains("OLE Byte Count"), "{fixture} {name}");
-                    } else {
-                        assert!(!parts.contains_key("custom.xml"), "{fixture} {name}");
-                    }
+                    assert!(!parts.contains_key("custom.xml"), "{fixture} {name}");
                 }
 
                 let error = file

@@ -60,7 +60,7 @@ fn core_extended_and_typed_custom_properties_survive_together() {
         props.get("Department"),
         Some(&Value::Text("R&D".to_owned()))
     );
-    assert!(props.contains("OLE Code Page"));
+    assert_eq!(props.iter().count(), 4);
 }
 
 #[test]
@@ -244,6 +244,9 @@ fn an_unsupported_custom_value_keeps_other_properties_and_reports_loss() {
     let mut edit = source.edit_metadata().unwrap();
     let props = edit.properties_mut().unwrap();
     props
+        .edit_summary_information(|e| e.set_app_name("Source presentation editor"))
+        .unwrap();
+    props
         .set_user_defined("Opaque value", Value::Blob(vec![1, 2, 3]))
         .unwrap();
     props
@@ -266,6 +269,10 @@ fn an_unsupported_custom_value_keeps_other_properties_and_reports_loss() {
         pkg.metadata().unwrap().company.as_deref(),
         Some("Quarterly Planning")
     );
+    assert_eq!(
+        pkg.app_props().unwrap().unwrap().application.as_deref(),
+        Some("Source presentation editor")
+    );
     let edit = pkg.edit_metadata().unwrap();
     assert!(matches!(
         edit.custom_props().get("Filed at"),
@@ -277,7 +284,7 @@ fn an_unsupported_custom_value_keeps_other_properties_and_reports_loss() {
             "user value".into()
         ))
     );
-    assert!(edit.custom_props().contains("OLE Code Page (2)"));
+    assert!(!edit.custom_props().contains("OLE Code Page (2)"));
 }
 
 #[test]

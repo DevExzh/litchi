@@ -169,25 +169,6 @@ fn scalar(value: &Value) -> Option<custom::Value> {
     })
 }
 
-fn source_property(
-    props: &mut custom::Props,
-    name: &str,
-    value: custom::Value,
-    recorder: &mut Recorder<'_>,
-) -> Result<()> {
-    // A user-defined property can already have this name.
-    let mut key = name.to_owned();
-    let mut suffix = 1;
-    while props.names().any(|s| s.eq_ignore_ascii_case(&key)) {
-        suffix += 1;
-        key = format!("{name} ({suffix})");
-    }
-    if props.insert(key, value).is_err() {
-        loss(recorder)?;
-    }
-    Ok(())
-}
-
 pub(super) fn write(
     opc: OpcPackage,
     metadata: Option<Metadata>,
@@ -198,9 +179,14 @@ pub(super) fn write(
         return Ok(opc);
     };
     let mut vectors = String::new();
-    let mut custom = user_properties(&mut metadata, stream, &mut vectors, recorder)?;
+    // OLE's code page describes the input strings, which are already decoded.
+    metadata.codepage = None;
+    metadata
+        .application
+        .get_or_insert_with(|| litchi_core::producer::NAME.to_owned());
+    let custom = user_properties(&mut metadata, stream, &mut vectors, recorder)?;
     let summary = stream.and_then(|s| s.section(ole::DOCUMENT_SUMMARY_INFORMATION_FMTID));
-    let app = extended(&mut metadata, summary, &mut custom, &mut vectors, recorder)?;
+    let app = extended(&mut metadata, summary, &mut vectors, recorder)?;
     let mut edit = properties::Edit::new(&opc, custom::Host::PowerPoint).map_err(write_error)?;
     edit.set_metadata(metadata.clone())
         .set_app_props(Some(app.clone()))
@@ -305,32 +291,12 @@ fn user_properties(
             }
         }
     }
-    if let Some(codepage) = metadata.codepage.take() {
-        source_property(
-            &mut custom,
-            "OLE Code Page",
-            i32::try_from(codepage).map_or_else(
-                |_| custom::Value::I64(i64::from(codepage)),
-                custom::Value::I32,
-            ),
-            recorder,
-        )?;
-    }
-    if let Some(source) = metadata
-        .application
-        .replace(litchi_core::producer::NAME.to_owned())
-        && source != litchi_core::producer::NAME
-    {
-        source_property(&mut custom, "OLE Application", source.into(), recorder)?;
-    }
-
     Ok(custom)
 }
 
 fn extended(
     metadata: &mut Metadata,
     summary: Option<&ole::Section>,
-    custom: &mut custom::Props,
     vectors: &mut String,
     recorder: &mut Recorder<'_>,
 ) -> Result<properties::app::Props> {
@@ -372,11 +338,8 @@ fn extended(
         metadata.content_status = string(ds::CONTENT_STATUS);
         metadata.language = string(ds::LANGUAGE);
         metadata.version = string(ds::DOCUMENT_VERSION);
-        if let Some(n) = int(ds::BYTE_COUNT) {
-            source_property(custom, "OLE Byte Count", n.into(), recorder)?;
-        }
-        if let Some(s) = string(ds::CONTENT_TYPE) {
-            source_property(custom, "OLE Content Type", s.into(), recorder)?;
+        if string(ds::CONTENT_TYPE).is_some_and(|s| !s.is_empty()) {
+            loss(recorder)?;
         }
         for identifier in section.property_ids() {
             match identifier {
@@ -410,17 +373,13 @@ fn extended(
                 | ds::CONTENT_STATUS
                 | ds::LANGUAGE
                 | ds::DOCUMENT_VERSION => {},
-                _ => {
-                    if let Some(value) = section.property(identifier).and_then(scalar) {
-                        source_property(
-                            custom,
-                            &format!("OLE Document Summary 0x{identifier:08X}"),
-                            value,
-                            recorder,
-                        )?;
-                    } else {
-                        loss(recorder)?;
-                    }
+                // MS-OLEPS dictionary, locale and case-sensitivity metadata
+                // describe the property set, not document properties.
+                0 | 0x8000_0000 | 0x8000_0003 => {},
+                _ => match section.property(identifier) {
+                    None | Some(Value::Empty) => {},
+                    Some(Value::Lpstr(s) | Value::Lpwstr(s) | Value::Bstr(s)) if s.is_empty() => {},
+                    Some(_) => loss(recorder)?,
                 },
             }
         }
