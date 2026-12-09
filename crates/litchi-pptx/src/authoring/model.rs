@@ -708,7 +708,7 @@ pub enum ShapeKind {
         /// The child offset and extent.
         child: (i64, i64, i64, i64),
     },
-    /// A native DrawingML chart with its editable worksheet data.
+    /// A classic DrawingML chart with its editable worksheet data on Sheet1.
     Chart(Box<super::chart::Spec>),
     /// A table (`a:tbl` in a graphic frame).
     Table(Table),

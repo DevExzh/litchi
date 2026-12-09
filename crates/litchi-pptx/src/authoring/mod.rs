@@ -26,6 +26,7 @@
 //! # Ok::<(), litchi_pptx::Error>(())
 //! ```
 
+mod chart_part;
 mod model;
 mod reader;
 mod text;

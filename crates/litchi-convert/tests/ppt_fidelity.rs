@@ -87,6 +87,8 @@ fn graph_chart_keeps_its_series_categories_caches_and_editable_data() {
     for value in ["Actual", "Budget", "North", "South", "West", "5.5", "7.25"] {
         assert!(chart.contains(&format!("<c:v>{value}</c:v>")), "{value}");
     }
+    assert!(chart.contains("<c:tx><c:strRef><c:f>Sheet1!$B$1</c:f><c:strCache>"));
+    assert!(chart.contains("<c:tx><c:strRef><c:f>Sheet1!$C$1</c:f><c:strCache>"));
     assert!(chart.contains("<c:externalData"));
 }
 
@@ -292,6 +294,7 @@ fn geometric_text_keeps_its_drawingml_text_warp_and_unicode_content() {
     let (pkg, report) = reopen(input);
     assert_eq!(report.findings_in(Category::Shapes).count(), 0);
     let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide1.xml");
+    assert!(slide.contains(r#"<p:cNvSpPr txBox="1"/>"#));
     assert!(slide.contains("<a:prstTxWarp prst=\"textPlain\"") && slide.contains("בדיקה"));
 }
 

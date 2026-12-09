@@ -1398,6 +1398,7 @@ impl Reader<'_, '_, '_> {
                 r.props.clone_from(&style);
             }
         }
+        shape.kind = ShapeKind::Shape { text_box: true };
         shape.fill = Fill::None;
         shape.line = Line::None;
         shape.text = Some(body);

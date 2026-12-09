@@ -789,6 +789,20 @@ impl Writer<'_> {
                 xml.push_str("</p:grpSp>");
             },
             ShapeKind::Chart(spec) => {
+                use super::chart::Binding;
+                if spec.variant().kind.is_extended() {
+                    return Err(write_error(
+                        "a classic chart frame requires a classic DrawingML chart family",
+                    ));
+                }
+                let bound;
+                let spec = if matches!(spec.binding(), Binding::Sheet {sheet,row:0,column:0} if sheet == "Sheet1")
+                {
+                    spec.as_ref()
+                } else {
+                    bound = spec.as_ref().clone().with_binding(Binding::sheet("Sheet1"));
+                    &bound
+                };
                 let number = self.chart_parts.len() + 1;
                 let name = format!("chart{number}.xml");
                 let mut chart = PartDraft::new(format!("/ppt/charts/{name}"), ct::DML_CHART);
@@ -801,9 +815,7 @@ impl Writer<'_> {
                 ));
                 let data =
                     chart.relate(rt::PACKAGE, format!("../embeddings/{workbook_name}"), false);
-                chart.body = spec
-                    .to_xml(Some(&data))
-                    .map_err(|e| write_error(e.to_string()))?;
+                chart.body = super::chart_part::xml(spec, &data)?;
                 self.chart_parts.push(chart);
                 let rel = part.relate(rt::CHART, format!("../charts/{name}"), false);
                 let frame = shape.xfrm.unwrap_or_default();
