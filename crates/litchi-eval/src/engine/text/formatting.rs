@@ -476,6 +476,15 @@ mod tests {
     }
 
     #[test]
+    fn test_eval_text_shows_serial_zero_as_day_zero() {
+        assert_eq!(
+            text(0.0, "m/d/yyyy"),
+            CellValue::String("1/0/1900".to_string())
+        );
+        assert_eq!(text(0.12345, "m"), CellValue::String("1".to_string()));
+    }
+
+    #[test]
     fn test_eval_text_string() {
         let engine = TestEngine::new();
         let ctx = engine.ctx();

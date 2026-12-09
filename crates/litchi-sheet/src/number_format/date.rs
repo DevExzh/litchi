@@ -1,5 +1,10 @@
 // Calendar conversion adapted from calamine (MIT License).
 fn calendar(serial: u64, date_1904: bool) -> (u64, usize, u64) {
+    // Excel shows serial 0 of the 1900 system, and so any time without a
+    // date, as the day before 1 January 1900: `1/0/1900`.
+    if !date_1904 && serial == 0 {
+        return (1900, 1, 0);
+    }
     let mut months = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     let mut days = serial;
 
