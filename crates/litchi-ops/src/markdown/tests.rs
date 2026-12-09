@@ -933,6 +933,37 @@ fn a_manual_note_break_before_a_link_is_internal_to_the_note() {
 
 #[cfg(feature = "rtf")]
 #[test]
+fn rtf_literal_cr_lf_and_crlf_use_one_manual_break_each() {
+    let file = crate::open(test_data("rtf/hex-crlf-text.rtf")).unwrap();
+    let split = crate::open_bytes(br"{\rtf1 {\b A\'0d}{\i \'0aB}\par}".to_vec()).unwrap();
+    let note = crate::open_bytes(br"{\rtf1 A\'0d{\footnote X}\'0aB\par}".to_vec()).unwrap();
+    for (style, br) in [
+        (litchi_markdown::LineBreakStyle::Soft, "\n"),
+        (litchi_markdown::LineBreakStyle::Hard, "\\\n"),
+    ] {
+        for styles in [false, true] {
+            let options = MarkdownOptions::new()
+                .with_styles(styles)
+                .with_line_break_style(style);
+            assert_eq!(
+                file.to_markdown_with_options(&options).unwrap(),
+                format!("foo{br}bar{br}baz{br}quux\n\n")
+            );
+            assert_eq!(
+                note.to_markdown_with_options(&options).unwrap(),
+                format!("A{br}[^fn-1]{br}B\n\n[^fn-1]: X\n")
+            );
+            let (left, right) = if styles { ("**A**", "*B*") } else { ("A", "B") };
+            assert_eq!(
+                split.to_markdown_with_options(&options).unwrap(),
+                format!("{left}{br}{right}\n\n")
+            );
+        }
+    }
+}
+
+#[cfg(feature = "rtf")]
+#[test]
 fn rtf_drops_a_manual_break_immediately_before_a_paragraph_mark() {
     let file = crate::open_bytes(br"{\rtf1 End\line\par Next\par}".to_vec()).unwrap();
     for style in [

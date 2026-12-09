@@ -189,6 +189,8 @@ pub(super) struct MarkdownWriter {
     /// Whether the current physical block is an ATX heading.
     in_heading: bool,
     has_inline_content: bool,
+    // A CRLF pair may straddle two formatted text runs.
+    previous_text_ended_in_cr: bool,
     /// Breaks and intervening horizontal whitespace awaiting the next inline.
     pending_breaks: String,
     /// Current formatting state to avoid duplicate markers
@@ -587,6 +589,7 @@ impl MarkdownWriter {
             options,
             in_heading: false,
             has_inline_content: false,
+            previous_text_ended_in_cr: false,
             pending_breaks: String::new(),
             current_bold: false,
             current_italic: false,
@@ -675,6 +678,8 @@ impl MarkdownWriter {
     }
 
     fn write_code_block(&mut self, text: &str) {
+        let text = self.normalize_line_endings(text);
+        let text = text.as_ref();
         let mut longest_tilde_run = 0usize;
         let mut current_tilde_run = 0usize;
         for byte in text.bytes() {
@@ -760,6 +765,7 @@ impl MarkdownWriter {
     }
 
     fn end_block(&mut self) {
+        self.previous_text_ended_in_cr = false;
         self.pending_breaks.clear();
         self.has_inline_content = false;
         self.in_heading = false;
@@ -786,6 +792,12 @@ impl MarkdownWriter {
     fn begin_inline(&mut self) {
         self.flush_breaks();
         self.has_inline_content = true;
+    }
+
+    fn begin_inline_object(&mut self) {
+        // A note, image or equation separates CR from a following LF.
+        self.previous_text_ended_in_cr = false;
+        self.begin_inline();
     }
 
     fn begin_text(&mut self, text: &str) -> bool {
@@ -830,6 +842,7 @@ impl MarkdownWriter {
     /// or heading prefix already in the buffer belongs to the first content.
     #[cfg(any(feature = "doc", feature = "rtf"))]
     fn paragraph_break(&mut self) {
+        self.previous_text_ended_in_cr = false;
         if self.has_inline_content {
             self.close_formatting();
             let kept = self.buffer.trim_end_matches([' ', '\t']).len();
@@ -841,7 +854,29 @@ impl MarkdownWriter {
         }
     }
 
+    fn normalize_line_endings<'a>(&mut self, text: &'a str) -> std::borrow::Cow<'a, str> {
+        if text.is_empty() {
+            return text.into();
+        }
+        let next = if self.previous_text_ended_in_cr {
+            text.strip_prefix('\n').unwrap_or(text)
+        } else {
+            text
+        };
+        self.previous_text_ended_in_cr = text.ends_with('\r');
+        if next.contains('\r') {
+            next.replace("\r\n", "\n").replace('\r', "\n").into()
+        } else {
+            next.into()
+        }
+    }
+
     pub(super) fn write_literal(&mut self, text: &str) {
+        let text = self.normalize_line_endings(text);
+        self.write_normalized_literal(&text);
+    }
+
+    fn write_normalized_literal(&mut self, text: &str) {
         if self.in_heading && self.options.line_break_style == litchi_markdown::LineBreakStyle::Soft
         {
             // Defer terminal breaks even in an inline style. A following run
@@ -888,7 +923,7 @@ impl MarkdownWriter {
         for (index, character) in text.char_indices() {
             match character {
                 '&' | '<' | '>' => {
-                    self.write_literal(&text[start..index]);
+                    self.write_normalized_literal(&text[start..index]);
                     self.buffer.push_str(match character {
                         '&' => "&amp;",
                         '<' => "&lt;",
@@ -900,7 +935,7 @@ impl MarkdownWriter {
                 _ => {},
             }
         }
-        self.write_literal(&text[start..]);
+        self.write_normalized_literal(&text[start..]);
     }
 
     fn write_list_prefix(&mut self, list_info: &ListItemInfo) -> Result<()> {
@@ -1369,13 +1404,13 @@ impl MarkdownWriter {
                     for image in images {
                         // An embedded object whose preview could not be
                         // resolved degrades to its alt-text placeholder.
-                        self.begin_inline();
+                        self.begin_inline_object();
                         image.write(&mut self.buffer);
                     }
                 },
                 RunProjection::Note(key) => {
                     self.close_formatting();
-                    self.begin_inline();
+                    self.begin_inline_object();
                     key.write_reference(&mut self.buffer);
                 },
             }
@@ -1463,13 +1498,13 @@ impl MarkdownWriter {
                 Piece::Note(key) => {
                     self.close_formatting();
                     self.note_referenced(key);
-                    self.begin_inline();
+                    self.begin_inline_object();
                     key.write_reference(&mut self.buffer);
                 },
                 #[cfg(feature = "doc")]
                 Piece::Image(image) => {
                     self.close_formatting();
-                    self.begin_inline();
+                    self.begin_inline_object();
                     image.write(&mut self.buffer);
                 },
             }
@@ -1486,7 +1521,7 @@ impl MarkdownWriter {
         let latex = equation_latex(omml)?;
         self.close_formatting();
         let equation = self.format_equation(&latex, true);
-        self.begin_inline();
+        self.begin_inline_object();
         self.buffer.push_str(&equation);
         Ok(())
     }
@@ -1689,7 +1724,7 @@ impl MarkdownWriter {
         // First check if this run contains an equation
         if let Some(equation_markdown) = self.extract_equation_from_run(run)? {
             self.close_formatting();
-            self.begin_inline();
+            self.begin_inline_object();
             self.buffer.push_str(&equation_markdown);
             return Ok(());
         }
@@ -1783,6 +1818,7 @@ impl MarkdownWriter {
             )
         };
 
+        let text = self.normalize_line_endings(&text);
         let formatting = RunFormatting {
             bold,
             italic,
@@ -1820,7 +1856,7 @@ impl MarkdownWriter {
         if self.in_heading && self.options.line_break_style == litchi_markdown::LineBreakStyle::Soft
         {
             if text.trim().is_empty() && text.contains(MANUAL_LINE_BREAKS) {
-                self.write_literal(text);
+                self.write_normalized_literal(text);
                 return;
             }
             let changes_style = (
@@ -1903,7 +1939,7 @@ impl MarkdownWriter {
                             self.buffer.push_str("</sub>");
                         },
                         VerticalPosition::Normal => {
-                            self.write_literal(text);
+                            self.write_normalized_literal(text);
                         },
                     },
                     litchi_markdown::ScriptStyle::Unicode => {
@@ -1937,7 +1973,7 @@ impl MarkdownWriter {
                                 }
                             },
                             VerticalPosition::Normal => {
-                                self.write_literal(text);
+                                self.write_normalized_literal(text);
                             },
                         }
                     },
@@ -1984,17 +2020,17 @@ impl MarkdownWriter {
             match (bold, italic) {
                 (true, true) => {
                     self.buffer.push_str("***");
-                    self.write_literal(text);
+                    self.write_normalized_literal(text);
                     self.buffer.push_str("***");
                 },
                 (true, false) => {
                     self.buffer.push_str("**");
-                    self.write_literal(text);
+                    self.write_normalized_literal(text);
                     self.buffer.push_str("**");
                 },
                 (false, true) => {
                     self.buffer.push('*');
-                    self.write_literal(text);
+                    self.write_normalized_literal(text);
                     self.buffer.push('*');
                 },
                 (false, false) => {
@@ -2005,7 +2041,7 @@ impl MarkdownWriter {
         } else {
             // Markdown-style formatting: can span across runs
             self.apply_formatting(bold, italic, strikethrough);
-            self.write_literal(text);
+            self.write_normalized_literal(text);
         }
     }
 
