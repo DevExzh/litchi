@@ -732,3 +732,34 @@ fn an_embedded_object_preview_reads_its_program_and_refuses_a_new_source() {
         "{refusal:?}"
     );
 }
+
+#[test]
+fn separate_changes_in_a_mixed_paragraph_keep_the_runs_between_them() {
+    let file = open_bytes(fixture("microsoft-office/word/word-text-structure.doc")).unwrap();
+    let text = "Formatting sample: boldX italic underline strikethroughY.";
+    let changed = file
+        .set("/body/p[4]", props! {Key::wire("text")=>text})
+        .unwrap();
+    let doc = litchi_doc::Package::from_bytes(&changed.to_bytes().unwrap())
+        .unwrap()
+        .document();
+    let paragraph = doc.body_paragraph(Position::new(3)).unwrap().unwrap();
+    assert_eq!(paragraph.text().unwrap().trim_end_matches('\r'), text);
+    let mut formatted = [const { String::new() }; 4];
+    for run in paragraph.runs().unwrap() {
+        for (slot, on) in formatted.iter_mut().zip([
+            run.bold() == Some(true),
+            run.italic() == Some(true),
+            run.underline() == Some(true),
+            run.strikethrough() == Some(true),
+        ]) {
+            if on {
+                slot.push_str(run.text().unwrap());
+            }
+        }
+    }
+    assert_eq!(formatted[1], "italic");
+    assert_eq!(formatted[2], "underline");
+    assert!(formatted[0].starts_with("bold"), "{formatted:?}");
+    assert!(formatted[3].starts_with("strikethrough"), "{formatted:?}");
+}

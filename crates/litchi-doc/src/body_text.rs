@@ -2412,14 +2412,16 @@ impl Edit {
                     .has_uniform_character_format(span.start_cp, span.end_cp)
                     .map_err(Error::Invalid)?;
             let changes = if anchored || mixed {
-                // A paragraph assignment can change only the middle of a
-                // formatted run sequence. Keep unchanged prefix and suffix
-                // characters in their original pieces and formatting runs.
+                // A paragraph assignment can change parts of a formatted run
+                // sequence. Keep unchanged words in their original pieces
+                // and formatting runs; each change takes the formatting at
+                // its own position.
                 segments::splices(span.start_cp, &span.text, replacement)?
             } else {
                 vec![segments::Splice {
                     cps: span.start_cp..span.end_cp,
                     text: replacement,
+                    retains_text: false,
                 }]
             };
             // Splice from the end so the source CPs continue to identify
@@ -2448,6 +2450,15 @@ impl Edit {
                     .map_err(Error::Invalid)?
                 {
                     return Err(Error::Refused(Refusal::StructuralContent));
+                }
+                // One region over many separate changes would give its kept
+                // words the formatting of its first character.
+                if change.retains_text
+                    && !editor
+                        .has_uniform_character_format(start, end)
+                        .map_err(Error::Invalid)?
+                {
+                    return Err(Error::Refused(Refusal::FormattingDependency));
                 }
                 if change.text.encode_utf16().count() != (end - start) as usize
                     && let Some(&fib_index) = editor.unmodeled_length_dependencies().first()
