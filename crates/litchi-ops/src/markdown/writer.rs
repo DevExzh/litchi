@@ -165,6 +165,16 @@ impl CellSpan {
     }
 }
 
+#[derive(Clone, Copy)]
+struct RunFormatting {
+    bold: bool,
+    italic: bool,
+    strikethrough: bool,
+    underline: bool,
+    #[cfg(any(feature = "doc", feature = "docx"))]
+    vertical_pos: Option<litchi_core::VerticalPosition>,
+}
+
 /// Low-level writer for efficient Markdown generation.
 ///
 /// This struct provides optimized methods for writing Markdown elements
@@ -1642,8 +1652,44 @@ impl MarkdownWriter {
             )
         };
 
-        let underline = Self::run_has_direct_underline(run)?;
+        let formatting = RunFormatting {
+            bold,
+            italic,
+            strikethrough,
+            underline: Self::run_has_direct_underline(run)?,
+            #[cfg(any(feature = "doc", feature = "docx"))]
+            vertical_pos,
+        };
+        if self.in_heading || !text.contains('\n') {
+            self.write_styled_text(&text, formatting);
+        } else {
+            for part in text.split_inclusive('\n') {
+                if let Some(line) = part.strip_suffix('\n') {
+                    let line = line.strip_suffix('\r').unwrap_or(line);
+                    let visible = line.trim_end_matches([' ', '\t']);
+                    if !visible.is_empty() {
+                        self.write_styled_text(visible, formatting);
+                    }
+                    self.close_formatting();
+                    self.buffer.push_str(&line[visible.len()..]);
+                    self.write_literal("\n");
+                } else {
+                    self.write_styled_text(part, formatting);
+                }
+            }
+        }
+        Ok(())
+    }
 
+    fn write_styled_text(&mut self, text: &str, formatting: RunFormatting) {
+        let RunFormatting {
+            bold,
+            italic,
+            strikethrough,
+            underline,
+            #[cfg(any(feature = "doc", feature = "docx"))]
+            vertical_pos,
+        } = formatting;
         // Handle vertical position (superscript/subscript)
         // Note: vertical_position() is available when doc or ooxml features are enabled
         #[cfg(any(feature = "doc", feature = "docx"))]
@@ -1677,16 +1723,16 @@ impl MarkdownWriter {
                     litchi_markdown::ScriptStyle::Html => match pos {
                         VerticalPosition::Superscript => {
                             self.buffer.push_str("<sup>");
-                            self.write_html_literal(&text);
+                            self.write_html_literal(text);
                             self.buffer.push_str("</sup>");
                         },
                         VerticalPosition::Subscript => {
                             self.buffer.push_str("<sub>");
-                            self.write_html_literal(&text);
+                            self.write_html_literal(text);
                             self.buffer.push_str("</sub>");
                         },
                         VerticalPosition::Normal => {
-                            self.write_literal(&text);
+                            self.write_literal(text);
                         },
                     },
                     litchi_markdown::ScriptStyle::Unicode => {
@@ -1694,33 +1740,33 @@ impl MarkdownWriter {
                         // Fall back to HTML tags for characters without Unicode equivalents
                         match pos {
                             VerticalPosition::Superscript => {
-                                if litchi_markdown::unicode::can_convert_to_superscript(&text) {
+                                if litchi_markdown::unicode::can_convert_to_superscript(text) {
                                     // All characters can be converted to superscript
                                     let converted =
-                                        litchi_markdown::unicode::convert_to_superscript(&text);
+                                        litchi_markdown::unicode::convert_to_superscript(text);
                                     self.buffer.push_str(&converted);
                                 } else {
                                     // Fall back to HTML for partial support
                                     self.buffer.push_str("<sup>");
-                                    self.write_html_literal(&text);
+                                    self.write_html_literal(text);
                                     self.buffer.push_str("</sup>");
                                 }
                             },
                             VerticalPosition::Subscript => {
-                                if litchi_markdown::unicode::can_convert_to_subscript(&text) {
+                                if litchi_markdown::unicode::can_convert_to_subscript(text) {
                                     // All characters can be converted to subscript
                                     let converted =
-                                        litchi_markdown::unicode::convert_to_subscript(&text);
+                                        litchi_markdown::unicode::convert_to_subscript(text);
                                     self.buffer.push_str(&converted);
                                 } else {
                                     // Fall back to HTML for partial support
                                     self.buffer.push_str("<sub>");
-                                    self.write_html_literal(&text);
+                                    self.write_html_literal(text);
                                     self.buffer.push_str("</sub>");
                                 }
                             },
                             VerticalPosition::Normal => {
-                                self.write_literal(&text);
+                                self.write_literal(text);
                             },
                         }
                     },
@@ -1728,7 +1774,7 @@ impl MarkdownWriter {
                 if underline {
                     self.buffer.push_str("</u>");
                 }
-                return Ok(());
+                return;
             }
         }
 
@@ -1748,8 +1794,8 @@ impl MarkdownWriter {
         }
 
         if underline {
-            self.write_underlined(&text, bold, italic, strikethrough);
-            return Ok(());
+            self.write_underlined(text, bold, italic, strikethrough);
+            return;
         }
 
         // Apply formatting changes (only add/remove markers when formatting changes)
@@ -1767,31 +1813,29 @@ impl MarkdownWriter {
             match (bold, italic) {
                 (true, true) => {
                     self.buffer.push_str("***");
-                    self.write_literal(&text);
+                    self.write_literal(text);
                     self.buffer.push_str("***");
                 },
                 (true, false) => {
                     self.buffer.push_str("**");
-                    self.write_literal(&text);
+                    self.write_literal(text);
                     self.buffer.push_str("**");
                 },
                 (false, true) => {
                     self.buffer.push('*');
-                    self.write_literal(&text);
+                    self.write_literal(text);
                     self.buffer.push('*');
                 },
                 (false, false) => {
-                    self.write_html_literal(&text);
+                    self.write_html_literal(text);
                 },
             }
             self.buffer.push_str("</del>");
         } else {
             // Markdown-style formatting: can span across runs
             self.apply_formatting(bold, italic, strikethrough);
-            self.write_literal(&text);
+            self.write_literal(text);
         }
-
-        Ok(())
     }
 
     /// Write a table to the buffer.
@@ -2197,7 +2241,8 @@ impl MarkdownWriter {
     }
 
     /// Get the final markdown output.
-    pub(super) fn finish(self) -> String {
+    pub(super) fn finish(mut self) -> String {
+        self.close_formatting();
         self.buffer
     }
 

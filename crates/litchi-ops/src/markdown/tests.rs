@@ -457,6 +457,29 @@ mod docx {
     }
 
     #[test]
+    fn emphasis_closes_before_a_break_and_resumes_only_for_styled_text() {
+        let xml = concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Bold</w:t><w:br/></w:r><w:r><w:t>plain</w:t></w:r></w:p>",
+            "<w:p><w:r><w:rPr><w:i/></w:rPr><w:t>One</w:t><w:br/><w:t>Two</w:t></w:r></w:p>",
+            "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Bold</w:t></w:r><w:r><w:br/></w:r><w:r><w:rPr><w:b/></w:rPr><w:t>More</w:t></w:r></w:p></w:body></w:document>"
+        );
+        let file = crate::open_bytes(styled_docx(xml)).unwrap();
+        for (style, br) in [
+            (litchi_markdown::LineBreakStyle::Soft, "\n"),
+            (litchi_markdown::LineBreakStyle::Hard, "\\\n"),
+        ] {
+            let md = file
+                .to_markdown_with_options(&MarkdownOptions::new().with_line_break_style(style))
+                .unwrap();
+            assert_eq!(
+                md,
+                format!("**Bold**{br}plain\n\n*One*{br}*Two*\n\n**Bold**{br}**More**\n\n")
+            );
+        }
+    }
+
+    #[test]
     fn docx_heading_manual_break_uses_atx_inline_syntax() {
         let bytes = styled_docx(
             r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Title</w:t><w:br/><w:t>Subtitle</w:t></w:r></w:p></w:body></w:document>"#,
