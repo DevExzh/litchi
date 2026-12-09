@@ -545,14 +545,14 @@ pub(super) fn translate(
     location: u32,
     report: &mut Report,
     out: &mut Vec<u8>,
-) {
+) -> bool {
     let mut offset = 0;
     while let Some(&op) = grpprl.get(offset) {
         // The framing of an undefined opcode is not known, so the group's
         // remaining SPRMs cannot be found.
         let Some((frame, target)) = opcode(op) else {
             report.record_word2_once(Word2Defect::UnknownSprm, op);
-            return;
+            return true;
         };
         let body = offset + 1;
         let (prefix, len) = match frame {
@@ -568,7 +568,7 @@ pub(super) fn translate(
             .filter(|&end| end <= grpprl.len())
         else {
             report.record(Defect::TruncatedSprm, location);
-            return;
+            return false;
         };
         let operand = &grpprl[body + prefix..end];
         match target {
@@ -595,6 +595,7 @@ pub(super) fn translate(
         }
         offset = end;
     }
+    true
 }
 
 /// `sprmPChgTabsPapx`: the deleted positions, the added positions and one

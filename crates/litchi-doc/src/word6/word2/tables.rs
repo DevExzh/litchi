@@ -426,26 +426,26 @@ pub(super) struct SectionContext<'c> {
 
 /// Translate the Word 2.0 `PlcfSed`, whose `SED` is six bytes and whose
 /// `SEPX` has a one-byte length, into the Word 6 form, appending each
-/// translated `SEPX` once to `image`. An inconsistent table is recorded as
-/// [`Defect::Table`] and reads as absent.
+/// translated `SEPX` once to `image`. Incomplete layout is reported to
+/// the document reader, which applies the selected section policy.
 pub(super) fn sections(
     plc: &[u8],
     file: &[u8],
-    location: u32,
     context: &SectionContext<'_>,
     image: &mut Image,
     report: &mut Report,
     budget: &mut Budget,
-) -> Vec<u8> {
+) -> Result<Vec<u8>> {
     const WORD2_SED: usize = 6;
-    if plc.len() < 4 + WORD2_SED || (plc.len() - 4) % (4 + WORD2_SED) != 0 {
-        report.record(Defect::Table, location);
-        return Vec::new();
+    if plc.len() < 8 + WORD2_SED || !(plc.len() - 4).is_multiple_of(4 + WORD2_SED) {
+        return Err(Error::Corrupted(
+            "PlcfSed does not contain complete CP and SED arrays".into(),
+        ));
     }
     let count = (plc.len() - 4) / (4 + WORD2_SED);
     let dialect = context.dialect;
     if !budget.charge((count + 1) * 4 + count * (12 + 32) + context.page.len()) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     let mut out = Vec::with_capacity((count + 1) * 4 + count * 12);
     for index in 0..=count {
@@ -466,30 +466,31 @@ pub(super) fn sections(
             let group = if fc == u32::MAX {
                 Some(&[][..])
             } else {
-                file.get(at)
-                    .and_then(|&len| file.get(at + 1..at + 1 + usize::from(len)))
+                file.get(at..).and_then(|bytes| {
+                    let (&len, data) = bytes.split_first()?;
+                    data.get(..usize::from(len))
+                })
             };
-            let lowered = match group {
-                Some(group) => {
-                    if !budget.charge(group.len() * 2 + 4 + context.page.len()) {
-                        break;
-                    }
-                    let mut sprms = context.page.to_vec();
-                    dialect.translate(group, context.styles, fc, report, &mut sprms);
-                    let mut sepx = u16::try_from(sprms.len())
-                        .unwrap_or(0)
-                        .to_le_bytes()
-                        .to_vec();
-                    sepx.extend_from_slice(&sprms);
-                    match image.append(&sepx, fc, budget) {
-                        Some(at) => at,
-                        None => break,
-                    }
-                },
-                None => {
-                    report.record(Defect::Table, fc);
-                    u32::MAX
-                },
+            let group = group.ok_or_else(|| {
+                Error::Corrupted("SEPX extends beyond the legacy Word stream".into())
+            })?;
+            if !budget.charge(group.len() * 2 + 4 + context.page.len()) {
+                break;
+            }
+            let mut sprms = context.page.to_vec();
+            if !dialect.translate(group, context.styles, fc, report, &mut sprms) {
+                return Err(Error::Corrupted(
+                    "SEPX ends inside a legacy Word SPRM".into(),
+                ));
+            }
+            let mut sepx = u16::try_from(sprms.len())
+                .unwrap_or(0)
+                .to_le_bytes()
+                .to_vec();
+            sepx.extend_from_slice(&sprms);
+            let lowered = match image.append(&sepx, fc, budget) {
+                Some(at) => at,
+                None => break,
             };
             translated.insert(fc, lowered);
             lowered
@@ -499,7 +500,7 @@ pub(super) fn sections(
         out.extend_from_slice(&0u16.to_le_bytes());
         out.extend_from_slice(&u32::MAX.to_le_bytes());
     }
-    out
+    Ok(out)
 }
 
 /// Translate the Word 2.0 `PlcfBkf`, whose `BKF` is the two-byte index of
@@ -925,12 +926,12 @@ mod tests {
             sections(
                 &plc,
                 &[],
-                0,
                 &WORD2_SECTIONS,
                 &mut image,
                 &mut report,
                 &mut tiny
             )
+            .unwrap()
             .is_empty()
         );
         assert_refused(&mut tiny);
@@ -1087,12 +1088,12 @@ mod tests {
         let lowered = sections(
             &plc,
             &file,
-            0,
             &WORD2_SECTIONS,
             &mut image,
             &mut report,
             &mut budget,
-        );
+        )
+        .unwrap();
         assert_eq!(image.appended.len(), 1);
         assert_eq!(image.origin(image.appended[0].0), 40);
         assert_eq!(lowered.len(), 12 + 2 * 12);

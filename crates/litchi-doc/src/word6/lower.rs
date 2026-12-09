@@ -216,6 +216,8 @@ pub(crate) struct Lowered {
     pub(crate) data: Option<Vec<u8>>,
     pub(crate) omissions: Vec<Omission>,
     pub(crate) tolerance: ToleranceReport,
+    /// Layout framing rejected before the Word 97 section reader sees the table.
+    pub(crate) section_error: Option<Error>,
 }
 
 /// Lower the Word 6.0/95 `WordDocument` stream `source`.
@@ -749,7 +751,7 @@ impl<'s> Lowering<'s> {
         self.budget.check()?;
         let header_flags = self.lower_sections(&mut word_document);
         self.budget.check()?;
-        self.lower_headers(&header_flags);
+        self.lower_headers(header_flags.as_deref().unwrap_or_default());
         let stylesheet = {
             let charset = self.ansi_charset();
             let (mut mapping, report, decoder) = self.mapping();
@@ -788,6 +790,7 @@ impl<'s> Lowering<'s> {
             data: self.data,
             omissions: self.report.omissions,
             tolerance: self.report.tolerance,
+            section_error: header_flags.err(),
         })
     }
 
@@ -1209,21 +1212,21 @@ impl<'s> Lowering<'s> {
 
     /// Lower the section table and each section's properties, returning
     /// every section's header flags (`grpfIhdt`).
-    fn lower_sections(&mut self, word_document: &mut Vec<u8>) -> Vec<u8> {
-        let location = self.location(pointer::PLCFSED);
-        let Some(plc) = self.word6_table(pointer::PLCFSED) else {
-            return Vec::new();
+    fn lower_sections(&mut self, word_document: &mut Vec<u8>) -> Result<Vec<u8>> {
+        let Some(plc) = self.fib.section_table(self.source)? else {
+            return Ok(Vec::new());
         };
-        if plc.len() < 16 || (plc.len() - 4) % 16 != 0 {
-            self.report.record(Defect::Table, location);
-            return Vec::new();
+        if plc.len() < 20 || !(plc.len() - 4).is_multiple_of(16) {
+            return Err(Error::Corrupted(
+                "PlcfSed does not contain complete CP and SED arrays".into(),
+            ));
         }
         let count = (plc.len() - 4) / 16;
         if !self
             .budget
             .charge(plc.len() + count.saturating_mul(1 + SECTION_GROUP_ENTRY))
         {
-            return Vec::new();
+            return Ok(Vec::new());
         }
         let mut lowered = plc.to_vec();
         let mut flags = Vec::with_capacity(count);
@@ -1239,51 +1242,59 @@ impl<'s> Lowering<'s> {
                 new_fc = known_fc;
                 header_flags = known_flags;
             } else if fc_sepx != u32::MAX {
-                let at = fc_sepx as usize;
-                let size = self
-                    .source
-                    .get(at..at + 2)
-                    .map(|bytes| usize::from(u16::from_le_bytes([bytes[0], bytes[1]])));
-                match size.and_then(|size| self.source.get(at + 2..at + 2 + size)) {
-                    Some(grpprl) => {
-                        // Groups at different offsets may share bytes, so
-                        // each one is charged before it is collected.
-                        if !self
-                            .budget
-                            .charge(grpprl.len().saturating_mul(SECTION_GROUP_FACTOR))
-                        {
-                            break;
-                        }
-                        let (mut mapping, report, _) = self.mapping();
-                        let mut sprms = sprm::collect(grpprl, fc_sepx, report);
-                        if sprm::repair_columns(&mut sprms) {
-                            report.record(Defect::SectionColumns, fc_sepx);
-                        }
-                        header_flags = sprms
-                            .iter()
-                            .rev()
-                            .find(|sprm| sprm.opcode == 153)
-                            .and_then(|sprm| sprm.operand.first().copied())
-                            .unwrap_or(0);
-                        let sepx = sprm::lower(&sprms, &mut mapping, fc_sepx, report);
-                        let at = offset_u32(word_document.len());
-                        let size = u16::try_from(sepx.len()).unwrap_or(0).to_le_bytes();
-                        if !self.budget.reserve(word_document, 2 + sepx.len()) {
-                            break;
-                        }
-                        new_fc = at;
-                        word_document.extend_from_slice(&size);
-                        word_document.extend_from_slice(&sepx);
-                    },
-                    None => self.report.record(Defect::Table, fc_sepx),
+                let group = self.source.get(fc_sepx as usize..).unwrap_or_default();
+                let (size, data) = group.split_first_chunk::<2>().ok_or_else(|| {
+                    Error::Corrupted("SEPX size extends beyond WordDocument".into())
+                })?;
+                let grpprl = data
+                    .get(..usize::from(u16::from_le_bytes(*size)))
+                    .ok_or_else(|| Error::Corrupted("SEPX extends beyond WordDocument".into()))?;
+                // Groups at different offsets may share bytes, so
+                // each one is charged before it is collected.
+                if !self
+                    .budget
+                    .charge(grpprl.len().saturating_mul(SECTION_GROUP_FACTOR))
+                {
+                    break;
                 }
+                let (mut mapping, report, _) = self.mapping();
+                let mut sprms = sprm::collect(grpprl, fc_sepx, report);
+                if sprms.iter().map(sprm::Owned::encoded_len).sum::<usize>() != grpprl.len() {
+                    return Err(Error::Corrupted(
+                        "SEPX ends inside a legacy Word SPRM".into(),
+                    ));
+                }
+                if sprm::repair_columns(&mut sprms) {
+                    report.record(Defect::SectionColumns, fc_sepx);
+                }
+                header_flags = sprms
+                    .iter()
+                    .rev()
+                    .find(|sprm| sprm.opcode == 153)
+                    .and_then(|sprm| sprm.operand.first().copied())
+                    .unwrap_or(0);
+                let sepx = sprm::lower(&sprms, &mut mapping, fc_sepx, report);
+                let at = offset_u32(word_document.len());
+                let size = i16::try_from(sepx.len())
+                    .map_err(|_| {
+                        Error::Corrupted(
+                            "translated SEPX exceeds the Word 97 section property length".into(),
+                        )
+                    })?
+                    .to_le_bytes();
+                if !self.budget.reserve(word_document, 2 + sepx.len()) {
+                    break;
+                }
+                new_fc = at;
+                word_document.extend_from_slice(&size);
+                word_document.extend_from_slice(&sepx);
                 lowered_groups.insert(fc_sepx, (new_fc, header_flags));
             }
             lowered[sed + 2..sed + 6].copy_from_slice(&new_fc.to_le_bytes());
             flags.push(header_flags);
         }
         self.put(pointer::PLCFSED, &lowered);
-        flags
+        Ok(flags)
     }
 
     /// Expand the Word 6 header table, which lists only the stories the
