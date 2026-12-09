@@ -7,8 +7,10 @@ use litchi_core::sheet::CellValue;
 mod date;
 mod numeric;
 
-/// The en-US code of a built-in number-format identifier. A workbook's
-/// explicit format record takes precedence over this default.
+/// The en-US code of a built-in number-format identifier, as Excel en-US
+/// displays it (identifier 14 is `m/d/yyyy`, not the `mm-dd-yy` listed in
+/// ECMA-376 Part 1 §18.8.30). A workbook's explicit format record takes
+/// precedence over this default.
 #[must_use]
 pub fn builtin(id: u32) -> Option<&'static str> {
     Some(match id {
@@ -26,7 +28,7 @@ pub fn builtin(id: u32) -> Option<&'static str> {
         11 => "0.00E+00",
         12 | 69 => "# ?/?",
         13 | 70 => "# ??/??",
-        14 | 27..=31 | 36 | 50..=58 | 71 | 72 => "mm-dd-yy",
+        14 | 27..=31 | 36 | 50..=58 | 71 | 72 => "m/d/yyyy",
         15 | 73 => "d-mmm-yy",
         16 | 74 => "d-mmm",
         17 | 75 => "mmm-yy",
@@ -34,7 +36,7 @@ pub fn builtin(id: u32) -> Option<&'static str> {
         19 => "h:mm:ss AM/PM",
         20 | 76 => "h:mm",
         21 | 32..=35 | 77 => "h:mm:ss",
-        22 | 78 => "m/d/yy h:mm",
+        22 | 78 => "m/d/yyyy h:mm",
         37 => "#,##0 ;(#,##0)",
         38 => "#,##0 ;[Red](#,##0)",
         39 => "#,##0.00;(#,##0.00)",
@@ -45,7 +47,7 @@ pub fn builtin(id: u32) -> Option<&'static str> {
         44 => r#"_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)"#,
         45 | 79 => "mm:ss",
         46 | 80 => "[h]:mm:ss",
-        47 | 81 => "mmss.0",
+        47 | 81 => "mm:ss.0",
         48 => "##0.0E+0",
         49 => "@",
         _ => return None,
@@ -364,6 +366,30 @@ mod tests {
                 display(&CellValue::Float(n), code, false).to_string(),
                 expected,
                 "{n} {code}"
+            );
+        }
+        for (id, n, expected) in [
+            (14, 44561.75, "12/31/2021"),
+            (15, 44561.75, "31-Dec-21"),
+            (16, 44561.75, "31-Dec"),
+            (17, 44561.75, "Dec-21"),
+            (18, 44561.75, "6:00 PM"),
+            (19, 44561.75, "6:00:00 PM"),
+            (20, 44561.75, "18:00"),
+            (21, 44561.75, "18:00:00"),
+            (22, 44561.75, "12/31/2021 18:00"),
+            (37, -1234.0, "(1,234)"),
+            (39, 1234.5, "1,234.50"),
+            (45, 0.0625, "30:00"),
+            (46, 1.0625, "25:30:00"),
+            (47, 0.00104166666, "01:30.0"),
+            (48, 12345.0, "12.3E+3"),
+        ] {
+            let code = builtin(id).expect("a built-in format");
+            assert_eq!(
+                display(&CellValue::Float(n), code, false).to_string(),
+                expected,
+                "{id} {code}"
             );
         }
         assert_eq!(
