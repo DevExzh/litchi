@@ -423,14 +423,16 @@ struct DepthEvents {
     nonempty_ends: usize,
 }
 
-fn validate_depths(tags: &[DocumentSmartTag]) -> Result<()> {
+pub(crate) fn bookmark_depths(
+    ranges: impl Iterator<Item = (u32, u32)>,
+) -> Result<BTreeMap<u32, (u16, u16)>> {
     let mut events = BTreeMap::<u32, DepthEvents>::new();
-    for tag in tags {
-        if tag.start == tag.end {
-            events.entry(tag.start).or_default().empty_ranges += 1;
+    for (start, end) in ranges {
+        if start == end {
+            events.entry(start).or_default().empty_ranges += 1;
         } else {
-            events.entry(tag.start).or_default().nonempty_starts += 1;
-            events.entry(tag.end).or_default().nonempty_ends += 1;
+            events.entry(start).or_default().nonempty_starts += 1;
+            events.entry(end).or_default().nonempty_ends += 1;
         }
     }
 
@@ -457,6 +459,11 @@ fn validate_depths(tags: &[DocumentSmartTag]) -> Result<()> {
         ));
     }
 
+    Ok(expected)
+}
+
+fn validate_depths(tags: &[DocumentSmartTag]) -> Result<()> {
+    let expected = bookmark_depths(tags.iter().map(|tag| (tag.start, tag.end)))?;
     for tag in tags {
         let expected_start = expected
             .get(&tag.start)

@@ -54,7 +54,13 @@ impl Iterator for Paragraphs<'_> {
                     self.stylesheet,
                 );
                 match extractor {
-                    Ok(extractor) => self.cursor = Some(extractor.into_cursor()),
+                    Ok(extractor) => {
+                        self.cursor = Some(
+                            extractor
+                                .with_table_section_ends(self.document.table_section_ends())
+                                .into_cursor(),
+                        )
+                    },
                     Err(error) => return Some(Err(error)),
                 }
             }
@@ -101,7 +107,8 @@ impl Document {
                     self.0.chp_bin_table.as_ref(),
                     (start_cp, end_cp),
                     self.0.stylesheet.as_ref(),
-                )?;
+                )?
+                .with_table_section_ends(self.table_section_ends());
             let (extracted, available) = para_extractor.extract_paragraph_at(remaining)?;
             if let Some(extracted) = extracted {
                 return self
@@ -165,7 +172,8 @@ impl Document {
                     self.0.chp_bin_table.as_ref(),
                     (start_cp, end_cp),
                     self.0.stylesheet.as_ref(),
-                )?;
+                )?
+                .with_table_section_ends(self.table_section_ends());
 
             let extracted_paras = para_extractor.shared_paragraphs()?;
 
@@ -418,7 +426,10 @@ impl Document {
         for paragraph in self.paragraphs_iter() {
             let mut paragraph = paragraph?;
             inspect(&mut paragraph);
-            match grouper.place(paragraph.properties().table_depth()) {
+            match grouper.place(
+                paragraph.properties().table_depth(),
+                self.is_standalone_section_mark(&paragraph),
+            ) {
                 Placement::TableContinue => table.push(paragraph),
                 Placement::TableStart => {
                     flush_table(&mut table, &mut emit);
@@ -428,7 +439,7 @@ impl Document {
                     flush_table(&mut table, &mut emit);
                     emit(Grouped::Paragraph(paragraph));
                 },
-                Placement::Orphan => flush_table(&mut table, &mut emit),
+                Placement::Orphan | Placement::TableSeparator => flush_table(&mut table, &mut emit),
             }
         }
         flush_table(&mut table, &mut emit);

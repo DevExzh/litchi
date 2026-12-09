@@ -234,12 +234,13 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     return Ok(Lookup::NotApplicable);
                 };
                 Ok(found(index.and_then(|index| {
-                    cells.into_iter().nth(index).map(|cell| {
-                        parent.child(Kind::Cell, Item::Cell(Arc::new(cell)), Position::new(index))
-                    })
+                    cells
+                        .into_iter()
+                        .nth(index)
+                        .map(|cell| parent.cell(row, cell, index))
                 })))
             },
-            (_, Item::Cell(cell), Kind::Paragraph) => {
+            (_, Item::Cell(cell, _), Kind::Paragraph) => {
                 let paragraphs = cell.paragraphs()?;
                 self.story_paragraph(parent, paragraphs, select)
             },
@@ -414,6 +415,76 @@ impl<'f> Navigate<'f> for Nav<'f> {
                     })
                 })))
             },
+            (Kind::Document, _, Kind::FormField) => {
+                let fields = doc.reader()?.legacy_form_fields()?;
+                let named = |name: &str| {
+                    fields
+                        .iter()
+                        .position(|f| f.form_data().is_some_and(|d| d.name() == name))
+                };
+                let index = match select {
+                    Select::Name { name, .. } => named(name),
+                    _ => match identity(select, "name") {
+                        Some(Some(name)) => named(name),
+                        _ => {
+                            let Some(i) = pick(select, fields.len()) else {
+                                return Ok(Lookup::NotApplicable);
+                            };
+                            i
+                        },
+                    },
+                };
+                Ok(found(index.and_then(|i| {
+                    fields.into_iter().nth(i).map(|f| {
+                        Node::top(
+                            doc,
+                            Kind::FormField,
+                            Item::FormField(Arc::new(f)),
+                            Position::new(i),
+                        )
+                    })
+                })))
+            },
+            (Kind::Document, _, Kind::Revision) => {
+                let revisions = doc.reader()?.tracked_revisions()?;
+                let index = match select {
+                    Select::Identity(keys) => revisions.iter().position(|r| {
+                        keys.iter().all(|(id, v)| match id.key {
+                            "id" => r
+                                .move_pair_id
+                                .is_some_and(|id| v.parse::<u32>().ok() == Some(id)),
+                            "type" => super::objects::revision_kind(r).eq_ignore_ascii_case(v),
+                            _ => false,
+                        })
+                    }),
+                    _ => {
+                        let Some(i) = pick(select, revisions.len()) else {
+                            return Ok(Lookup::NotApplicable);
+                        };
+                        i
+                    },
+                };
+                Ok(found(index.and_then(|i| {
+                    revisions.into_iter().nth(i).map(|r| {
+                        Node::top(
+                            doc,
+                            Kind::Revision,
+                            Item::Revision(Arc::new(r)),
+                            Position::new(i),
+                        )
+                    })
+                })))
+            },
+            (Kind::Paragraph, _, Kind::Picture) => {
+                let Some(p) = parent.native_paragraph()? else {
+                    return Ok(Lookup::Missing);
+                };
+                let nodes = super::objects::pictures(parent, p)?;
+                let Some(index) = pick(select, nodes.len()) else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(found(index.and_then(|i| nodes.into_iter().nth(i))))
+            },
             (Kind::Document, _, Kind::Section) => {
                 let sections = doc.reader()?.sections();
                 let Some(index) = pick(select, sections.len()) else {
@@ -510,7 +581,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
             ),
             (Item::Table(table), _) => out.kind("tr", table.row_count()?),
             (Item::Row(row), _) => out.kind("tc", row.cell_count()?),
-            (Item::Cell(cell), _) => out.kind("p", cell.paragraphs()?.len()),
+            (Item::Cell(cell, _), _) => out.kind("p", cell.paragraphs()?.len()),
             (Item::Story { story, .. }, _) => out.kind("p", story.paragraphs().len()),
             (Item::BodyParagraph { .. } | Item::Paragraph(_), _) => out.kind(
                 "r",
@@ -674,6 +745,26 @@ pub(super) fn root_marks<'f>(
                     Position::new(index),
                 ));
             }
+        }
+    }
+    if wants(Kind::FormField) {
+        for (i, form) in reader.legacy_form_fields()?.into_iter().enumerate() {
+            nodes.push(Node::top(
+                doc,
+                Kind::FormField,
+                Item::FormField(Arc::new(form)),
+                Position::new(i),
+            ));
+        }
+    }
+    if wants(Kind::Revision) {
+        for (i, rev) in reader.tracked_revisions()?.into_iter().enumerate() {
+            nodes.push(Node::top(
+                doc,
+                Kind::Revision,
+                Item::Revision(Arc::new(rev)),
+                Position::new(i),
+            ));
         }
     }
     if wants(Kind::Section) {

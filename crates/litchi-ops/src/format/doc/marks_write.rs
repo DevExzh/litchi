@@ -281,9 +281,19 @@ fn paragraph_child_path(paragraph: usize, kind: &str, index: usize) -> Path<'sta
 /// or section.
 fn names_mark(path: &crate::path::PathArg<'_>) -> bool {
     path.path().last().is_some_and(|step| {
-        ["hyperlink", "link", "bookmark", "tab", "section"]
-            .iter()
-            .any(|name| step.name().eq_ignore_ascii_case(name))
+        [
+            "hyperlink",
+            "link",
+            "bookmark",
+            "tab",
+            "section",
+            "revision",
+            "picture",
+            "img",
+            "image",
+        ]
+        .iter()
+        .any(|name| step.name().eq_ignore_ascii_case(name))
     })
 }
 
@@ -313,7 +323,12 @@ impl Doc {
         let kind = node.element_kind();
         if !matches!(
             kind,
-            Kind::Hyperlink | Kind::Bookmark | Kind::Tab | Kind::Section
+            Kind::Hyperlink
+                | Kind::Bookmark
+                | Kind::Tab
+                | Kind::Section
+                | Kind::Revision
+                | Kind::Picture
         ) {
             return Ok(None);
         }
@@ -328,6 +343,41 @@ impl Doc {
         let mut edit = self.native_edit(limits)?;
         let mut operations = 0usize;
         match (kind, node.item()) {
+            (Kind::Revision, Item::Revision(revision)) => {
+                let (key, value) = props
+                    .iter()
+                    .next()
+                    .ok_or_else(|| unsupported("a revision needs an action"))?;
+                if props.len() != 1 || key.as_str() != "action" {
+                    return Err(unsupported(
+                        "set the DOC revision action to accept or reject",
+                    ));
+                }
+                let action = token(
+                    value,
+                    ValueType::Token(&super::spec::REVISION_ACTION),
+                    "action",
+                )?;
+                let disposition = if action == "accept" {
+                    litchi_doc::body_text::RevisionDisposition::Accept
+                } else {
+                    litchi_doc::body_text::RevisionDisposition::Reject
+                };
+                edit.dispose_revision_range(revision, disposition)?;
+                operations += 1;
+            },
+            (Kind::Picture, Item::Picture(pic)) => {
+                let (key, value) = props
+                    .iter()
+                    .next()
+                    .ok_or_else(|| unsupported("a picture needs a source"))?;
+                if props.len() != 1 || key.as_str() != "src" {
+                    return Err(unsupported("set the DOC picture src to replace its bitmap"));
+                }
+                let data = super::objects::source(text(value, "src")?, limits.max_staged_bytes())?;
+                edit.replace_picture_payload(pic.cp, pic.image.drawing_shape_id(), &data)?;
+                operations += 1;
+            },
             (Kind::Hyperlink, Item::Hyperlink(link)) => {
                 let start = link.field.field.start_cp;
                 for (key, value) in props.iter() {

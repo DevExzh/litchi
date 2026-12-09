@@ -182,7 +182,7 @@ fn reads_reach_runs_tables_headers_notes_and_comments() {
     );
     assert_eq!(
         file.get("/body/p[2]/picture[1]").unwrap_err().code(),
-        Code::UnsupportedCapability
+        Code::PathNotFound
     );
 }
 

@@ -12,6 +12,7 @@ use serde::Serialize;
 #[serde(untagged)]
 pub(crate) enum Json {
     Text(TextJson),
+    Forms { forms: Vec<Form> },
     Annotated(AnnotatedJson),
     Outline(OutlineJson),
     Stats(StatsJson),
@@ -62,8 +63,47 @@ pub(crate) struct StatsJson {
     consecutive_spaces: usize,
 }
 
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct Form {
+    path: String,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    name: Option<String>,
+    value: Option<String>,
+    checked: Option<bool>,
+}
+
+fn forms(doc: &Doc) -> Result<Vec<Form>> {
+    Ok(doc
+        .reader()?
+        .legacy_form_fields()?
+        .iter()
+        .enumerate()
+        .map(|(i, field)| {
+            use litchi_doc::parts::form_fields::CheckBoxState;
+            Form {
+                path: format!("/formfield[{}]", i + 1),
+                kind: super::objects::form_kind(field),
+                name: field.form_data().map(|data| data.name().to_owned()),
+                value: field.cached_result().map(str::to_owned),
+                checked: field
+                    .form_data()
+                    .and_then(|d| d.checkbox_state())
+                    .and_then(|state| match state {
+                        CheckBoxState::Undefined => None,
+                        CheckBoxState::Checked => Some(true),
+                        CheckBoxState::Unchecked => Some(false),
+                    }),
+            }
+        })
+        .collect())
+}
+
 /// Build the typed JSON view without an intermediate textual JSON round trip.
 pub(crate) fn view_json(doc: &Doc, mode: Mode) -> Result<Json> {
+    if mode == Mode::Forms {
+        return Ok(Json::Forms { forms: forms(doc)? });
+    }
     let paragraphs = doc.body_paragraph_displayed_texts()?;
     match mode {
         Mode::Text => Ok(Json::Text(TextJson {
@@ -126,6 +166,24 @@ pub(crate) fn view_json(doc: &Doc, mode: Mode) -> Result<Json> {
 
 /// Render the four document modes supported by the tier-2 DOC adapter.
 pub(crate) fn view_to<W: fmt::Write>(doc: &Doc, mode: Mode, out: &mut W) -> Result<()> {
+    if mode == Mode::Forms {
+        for field in forms(doc)? {
+            writeln!(
+                out,
+                "[{}] {} {} {}",
+                field.path,
+                field.kind,
+                field.name.as_deref().unwrap_or(""),
+                field
+                    .checked
+                    .map(|v| v.to_string())
+                    .or(field.value)
+                    .unwrap_or_default()
+            )
+            .map_err(sink)?;
+        }
+        return Ok(());
+    }
     let paragraphs = doc.body_paragraph_displayed_texts()?;
     match mode {
         Mode::Text => {
