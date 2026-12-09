@@ -198,231 +198,67 @@ pub(super) enum Page<'a> {
     PrintMaster,
 }
 
-pub(super) fn apply(
-    shapes: &mut Vec<Shape>,
-    fields: &Fields,
-    source: &Source,
-    page: Page<'_>,
-    omit: bool,
-) {
-    let (page_number, inherited): (_, &[Shape]) = match page {
-        Page::Slide { number, layout, .. } => (Some(number), layout),
-        _ => (None, &[]),
-    };
+pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, omit: bool) {
     let flags = flags(source);
-    for (kind, visible) in [
-        (Kind::Date, flags.date),
-        (Kind::Footer, flags.footer),
-        (Kind::SlideNumber, flags.number),
+    for (kind, visible, stored) in [
+        (Kind::Date, flags.date, source.display_user_date()),
+        (Kind::Footer, flags.footer, source.display_footer()),
+        (Kind::SlideNumber, flags.number, None),
         (
             Kind::Header,
             flags.header && matches!(page, Page::PrintMaster),
+            source.display_header(),
         ),
     ] {
-        let matches = |s: &Shape| s.placeholder.is_some_and(|p| p.kind == kind);
+        let is_placeholder = |shape: &Shape| shape.placeholder.is_some_and(|p| p.kind == kind);
         let visible = visible && !omit;
-        let existing = shapes.iter().position(matches);
-        let stored = match kind {
-            Kind::Date => source.display_user_date(),
-            Kind::Footer => source.display_footer(),
-            Kind::Header => source.display_header(),
-            _ => None,
-        };
-        if !visible
-            && existing.is_none()
-            && (stored.is_none() || matches!(page, Page::Slide { local: false, .. }))
-        {
+        if shapes.iter().any(is_placeholder) {
+            if !visible && !matches!(page, Page::SlideMaster) {
+                for shape in shapes.iter_mut().filter(|s| is_placeholder(s)) {
+                    shape.hidden = true;
+                }
+            }
+            continue;
+        }
+        if !visible && (stored.is_none() || matches!(page, Page::Slide { local: false, .. })) {
             continue;
         }
         // A title master provides its own placeholder drawing. Missing fields
         // on that layout have no position on slides that use it.
-        let template = inherited
-            .iter()
-            .find(|s| matches(s) && !(s.id == 0 && s.hidden && s.xfrm.is_none()));
-        let marked = existing.map_or_else(
-            || matches!(page, Page::Slide { fields, .. } if template.is_some_and(|s| fields.contains_key(&s.id))),
-            |i| fields.contains_key(&shapes[i].id),
-        );
-        let shape = match existing {
-            Some(index) => &mut shapes[index],
-            None => {
-                let mut shape = if let Some(template) = template {
-                    let mut shape = template.clone();
-                    if let Page::Slide { fields, number, .. } = page {
-                        if let (Some(body), Some(sites)) =
-                            (&mut shape.text, fields.get(&template.id))
-                        {
-                            resolve(
-                                body,
-                                sites,
-                                Context {
-                                    source: Some(source),
-                                    number: Some(number),
-                                },
-                            );
-                        }
-                    }
-                    shape
-                } else {
-                    // The display bit alone cannot draw a field: PowerPoint
-                    // places it at the matching placeholder. Preserve dormant
-                    // local text without introducing a visible shape.
-                    if stored.is_none_or(str::is_empty)
-                        || matches!(page, Page::Slide { local: false, .. })
-                    {
-                        continue;
-                    }
-                    let mut shape = Shape::new(0, ShapeKind::Shape { text_box: true });
-                    shape.placeholder = Some(Placeholder { kind, index: 0 });
-                    shape.hidden = true;
-                    shape
-                };
-                shape.id = 0;
-                shapes.push(shape);
-                let last = shapes.len() - 1;
-                &mut shapes[last]
-            },
-        };
-        if !visible && !matches!(page, Page::SlideMaster) {
-            shape.hidden = true;
-        }
-        if marked {
-            continue;
-        }
-        // Recent PowerPoint versions store the slide's actual text on the
-        // shape. The CString supplies it for older decks or empty placeholders.
-        let body = shape.text.get_or_insert_with(TextBody::default);
-        let existing_text = body.text();
-        let cached =
-            (!existing_text.is_empty() && existing_text != "*").then_some(existing_text.as_str());
-        let (text, field) = match kind {
-            Kind::Date if source.options.use_current_datetime => (
-                cached.unwrap_or_default().to_owned(),
-                Some(FieldKind::DateTimeFormat(
-                    (source.options.datetime_format.get() + 1).min(13),
-                )),
-            ),
-            Kind::SlideNumber => (
-                page_number.map_or_else(|| "‹#›".to_owned(), |n| n.to_string()),
-                Some(FieldKind::SlideNumber),
-            ),
-            _ => (
-                cached
-                    .filter(|_| existing.is_some() && !matches!(page, Page::SlideMaster))
-                    .or(stored)
-                    .or(cached)
-                    .unwrap_or_default()
-                    .to_owned(),
-                None,
-            ),
-        };
-        if let Some(field) = field {
-            if update_field(body, field, &text) {
-                continue;
-            }
-            // A decorated number placeholder can also hold entirely static
-            // text. Only a numeric cache or a field marker can be replaced.
-            if kind == Kind::SlideNumber
-                && !existing_text.is_empty()
-                && existing_text != "‹#›"
-                && existing_text.trim().parse::<u32>().is_err()
-            {
-                continue;
-            }
-        }
-        if field.is_none() && text == existing_text {
-            continue;
-        }
-        let mut updated = TextBody::plain(&text);
-        updated.props = body.props;
-        for paragraph in &mut updated.paragraphs {
-            if let Some(old) = body.paragraphs.first() {
-                paragraph.props = old.props.clone();
-                if let Some(run) = paragraph.runs.first_mut()
-                    && let Some(old) = old.runs.first()
-                {
-                    run.props = old.props.clone();
-                }
-            }
-            if let Some(field) = field {
-                if let Some(run) = paragraph.runs.first_mut() {
-                    run.field = Some(field);
-                }
-            }
-        }
-        *body = updated;
-    }
-}
-
-/// Update the field itself, retaining surrounding runs, literal text and formatting.
-pub(super) fn update_field(body: &mut TextBody, kind: FieldKind, cache: &str) -> bool {
-    let mut found = false;
-    for run in body.paragraphs.iter_mut().flat_map(|p| &mut p.runs) {
-        if run
-            .field
-            .is_some_and(|f| (f == FieldKind::SlideNumber) == (kind == FieldKind::SlideNumber))
-        {
-            run.field = Some(kind);
-            if kind == FieldKind::SlideNumber {
-                cache.clone_into(&mut run.text);
-            }
-            found = true;
-        }
-    }
-    if found {
-        return true;
-    }
-    for paragraph in &mut body.paragraphs {
-        let Some((index, offset)) = paragraph
-            .runs
-            .iter()
-            .enumerate()
-            .find_map(|(i, r)| r.text.find('*').map(|o| (i, o)))
-        else {
-            continue;
-        };
-        let mut before = paragraph.runs[index].clone();
-        let mut field = before.clone();
-        let mut after = before.clone();
-        before.text.truncate(offset);
-        field.field = Some(kind);
-        field.text = if kind == FieldKind::SlideNumber {
-            cache.to_owned()
-        } else {
-            String::new()
-        };
-        after.text = after.text[offset + 1..].to_owned();
-        paragraph.runs.splice(
-            index..=index,
-            [before, field, after]
-                .into_iter()
-                .filter(|r| r.field.is_some() || !r.text.is_empty()),
-        );
-        return true;
-    }
-    false
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn slide_number_preserves_the_text_and_style_around_the_field() {
-        let mut body = TextBody::plain("Slide n° * of 20");
-        body.paragraphs[0].runs[0].props.bold = Some(true);
-        assert!(update_field(&mut body, FieldKind::SlideNumber, "5"));
-        assert_eq!(body.text(), "Slide n° 5 of 20");
-        assert_eq!(
-            body.paragraphs[0].runs[1].field,
-            Some(FieldKind::SlideNumber)
-        );
-        assert!(
-            body.paragraphs[0]
-                .runs
+        if let Page::Slide {
+            number,
+            layout,
+            fields,
+            ..
+        } = page
+            && let Some(template) = layout
                 .iter()
-                .all(|r| r.props.bold == Some(true))
-        );
-        assert!(update_field(&mut body, FieldKind::SlideNumber, "6"));
-        assert_eq!(body.text(), "Slide n° 6 of 20");
+                .find(|s| is_placeholder(s) && !(s.id == 0 && s.hidden && s.xfrm.is_none()))
+        {
+            let mut shape = template.clone();
+            if let (Some(body), Some(sites)) = (&mut shape.text, fields.get(&shape.id)) {
+                resolve(
+                    body,
+                    sites,
+                    Context {
+                        source: Some(source),
+                        number: Some(number),
+                    },
+                );
+            }
+            shape.id = 0;
+            shape.hidden |= !visible;
+            shapes.push(shape);
+        } else if let Some(text) = stored.filter(|s| !s.is_empty())
+            && !matches!(page, Page::Slide { local: false, .. })
+        {
+            // Preserve an explicitly stored but unplaced setting as a hidden
+            // placeholder. There is no source geometry at which to display it.
+            let mut shape = Shape::new(0, ShapeKind::Shape { text_box: true });
+            shape.placeholder = Some(Placeholder { kind, index: 0 });
+            shape.hidden = true;
+            shape.text = Some(TextBody::plain(text));
+            shapes.push(shape);
+        }
     }
 }

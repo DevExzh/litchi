@@ -211,6 +211,32 @@ fn print_masters_and_slide_specific_footer_text_and_fields_are_reachable() {
 }
 
 #[test]
+fn literal_footer_survives_global_and_local_footer_settings() {
+    let (pkg, _) = reopen(include_bytes!(
+        "../../../test-data/ole/ppt/literal-footer.ppt"
+    ));
+    let deck = litchi_pptx::authoring::read(&pkg).unwrap();
+    let master = &deck.masters[0];
+    for shapes in std::iter::once(&master.shapes)
+        .chain(master.layouts.iter().map(|layout| &layout.shapes))
+        .chain(deck.slides.iter().map(|slide| &slide.shapes))
+    {
+        let footer = shapes
+            .iter()
+            .find(|shape| {
+                shape
+                    .placeholder
+                    .is_some_and(|p| p.kind == litchi_pptx::authoring::PlaceholderKind::Footer)
+            })
+            .unwrap();
+        assert_eq!(
+            footer.text.as_ref().unwrap().text(),
+            "Conference * program\nMarch 11, 2008"
+        );
+    }
+}
+
+#[test]
 fn marked_master_text_resolves_at_its_position_for_each_slide() {
     let (pkg, _) = reopen(include_bytes!(
         "../../../test-data/ole/ppt/marked-footer.ppt"

@@ -512,13 +512,7 @@ impl Reader<'_, '_, '_> {
             if !modern_master(record)
                 && let Some(hf) = &defaults
             {
-                super::headers::apply(
-                    &mut shapes,
-                    &fields,
-                    hf,
-                    super::headers::Page::SlideMaster,
-                    false,
-                );
+                super::headers::apply(&mut shapes, hf, super::headers::Page::SlideMaster, false);
             }
             deck.masters.push(Master {
                 header_footer: super::headers::master_flags(
@@ -605,7 +599,7 @@ impl Reader<'_, '_, '_> {
         ] {
             if let Some(record) = record {
                 self.scheme = scheme_from_record(record).unwrap_or_else(default_scheme);
-                let (mut shapes, fields) = self.drawing(
+                let (mut shapes, _) = self.drawing(
                     record,
                     Host::PrintMaster,
                     &[],
@@ -617,7 +611,6 @@ impl Reader<'_, '_, '_> {
                 if !modern_print && let Some(hf) = &print_defaults {
                     super::headers::apply(
                         &mut shapes,
-                        &fields,
                         hf,
                         super::headers::Page::PrintMaster,
                         false,
@@ -724,7 +717,7 @@ impl Reader<'_, '_, '_> {
                 Location::Slide { slide: index },
             )?;
             let number = deck.first_slide_number.saturating_add(index as u32);
-            let (mut shapes, fields) = self.drawing(
+            let (mut shapes, _) = self.drawing(
                 slide.record(),
                 Host::Slide(index),
                 slide.outline_text_bodies(),
@@ -774,7 +767,6 @@ impl Reader<'_, '_, '_> {
             {
                 super::headers::apply(
                     &mut shapes,
-                    &fields,
                     &hf,
                     super::headers::Page::Slide {
                         number,
