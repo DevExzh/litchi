@@ -485,6 +485,11 @@ mod tests {
     }
 
     #[test]
+    fn test_eval_text_pads_question_marks_with_spaces() {
+        assert_eq!(text(5.0, "??0"), CellValue::String("  5".to_string()));
+    }
+
+    #[test]
     fn test_eval_text_string() {
         let engine = TestEngine::new();
         let ctx = engine.ctx();

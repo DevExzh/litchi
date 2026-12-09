@@ -196,7 +196,7 @@ fn integer(out: &mut impl Write, mask: &[Token<'_>], digits: &str, grouping: boo
             } else {
                 let c = match t {
                     Token::Symbol('0') => '0',
-                    Token::Symbol('?') => '\u{2007}',
+                    Token::Symbol('?') => ' ',
                     _ => '\0',
                 };
                 if c != '\0' {
@@ -309,11 +309,11 @@ fn fraction(
         literals(out, &whole[gap..], n)?;
         if p == 0 && !numerator.contains(&Token::Symbol('0')) {
             for _ in numerator.iter().filter(|t| **t == Token::Symbol('?')) {
-                out.write_char('\u{2007}')?;
+                out.write_char(' ')?;
             }
             out.write_char(' ')?;
             for _ in denominator.iter().filter(|t| **t == Token::Symbol('?')) {
-                out.write_char('\u{2007}')?;
+                out.write_char(' ')?;
             }
             return Ok(());
         }
@@ -329,7 +329,7 @@ fn fraction(
             .filter(|t| **t == Token::Symbol('?'))
             .count()
         {
-            out.write_char('\u{2007}')?;
+            out.write_char(' ')?;
         }
         out.write_char('0')?;
     } else {
@@ -346,7 +346,7 @@ fn fraction(
         out.write_str(&digits)?;
         for token in denominator.iter().skip(digits.len()) {
             if *token == Token::Symbol('?') {
-                out.write_char('\u{2007}')?;
+                out.write_char(' ')?;
             }
         }
         Ok(())
