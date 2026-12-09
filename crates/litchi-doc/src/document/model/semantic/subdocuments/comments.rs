@@ -49,7 +49,7 @@ impl Document {
     ///
     /// # Errors
     ///
-    /// Returns [`PackageError::Corrupted`] when this comment's reference or
+    /// Returns [`PackageError::Corrupted`] when this comment's in-body reference or
     /// story does not begin with the U+0005 annotation mark carrying
     /// `sprmCFSpec`, or its story does not end with a paragraph mark, and the
     /// errors [`Self::paragraphs`] returns for its paragraphs.
@@ -63,43 +63,31 @@ impl Document {
     }
 
     fn build_comment(&self, reference: &CommentReference) -> Result<Comment> {
-        let reference_end = reference
-            .reference_cp
-            .checked_add(1)
-            .ok_or_else(|| PackageError::Corrupted("comment reference CP overflows".to_string()))?;
-        let marker_end = reference
-            .marker_cp
-            .checked_add(1)
-            .ok_or_else(|| PackageError::Corrupted("comment marker CP overflows".to_string()))?;
-        if self
-            .0
-            .text_extractor
-            .text_at_range(reference.reference_cp, reference_end)
-            != "\u{5}"
-            || self
-                .0
-                .text_extractor
-                .text_at_range(reference.marker_cp, marker_end)
-                != "\u{5}"
-        {
-            return Err(PackageError::Corrupted(
-                "comment reference or story does not begin with U+0005".to_string(),
-            ));
-        }
-        if let Some(chp_table) = &self.0.chp_bin_table
-            && (!chp_table
-                .stored_runs_in_range(reference.reference_cp, reference_end)
-                .iter()
-                .any(|run| run.properties.is_spec)
-                || !chp_table
-                    .stored_runs_in_range(reference.marker_cp, marker_end)
+        let check_mark = |cp: u32| -> Result<()> {
+            let end = cp.checked_add(1).ok_or_else(|| {
+                PackageError::Corrupted("comment annotation mark CP overflows".to_string())
+            })?;
+            if self.0.text_extractor.text_at_range(cp, end) != "\u{5}" {
+                return Err(PackageError::Corrupted(
+                    "comment reference or story does not begin with U+0005".to_string(),
+                ));
+            }
+            if let Some(chp_table) = &self.0.chp_bin_table
+                && !chp_table
+                    .stored_runs_in_range(cp, end)
                     .iter()
-                    .any(|run| run.properties.is_spec))
-        {
-            return Err(PackageError::Corrupted(
-                "comment reference or story marker is missing sprmCFSpec".to_string(),
-            ));
+                    .any(|run| run.properties.is_spec)
+            {
+                return Err(PackageError::Corrupted(
+                    "comment reference or story marker is missing sprmCFSpec".to_string(),
+                ));
+            }
+            Ok(())
+        };
+        if reference.reference_cp < self.fib().get_main_doc_range().1 {
+            check_mark(reference.reference_cp)?;
         }
+        check_mark(reference.marker_cp)?;
 
         let body_start = reference.marker_cp.checked_add(1).ok_or_else(|| {
             PackageError::Corrupted("comment body start CP overflows".to_string())

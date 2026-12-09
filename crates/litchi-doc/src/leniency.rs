@@ -634,6 +634,10 @@ pub enum CommentDefect {
     /// its annotation mark, a writer constraint; LibreOffice reads the
     /// comment of such a story.
     LeadingField,
+    /// A reference or bookmark position extends past the main story
+    /// ([MS-DOC] 2.8.7 and 2.8.10). The stored positions and comment text
+    /// are retained so the anchor can resolve to the preceding body paragraph.
+    PositionOutsideMainStory,
 }
 
 impl CommentDefect {
@@ -647,6 +651,9 @@ impl CommentDefect {
             },
             Self::BookmarkTag => {
                 "read the comment as a point comment; the tag below -1 names no bookmark"
+            },
+            Self::PositionOutsideMainStory => {
+                "kept the comment and its position outside the main story"
             },
             Self::LeadingField => {
                 "read the comment story from its annotation mark, after leading fields without a result"
