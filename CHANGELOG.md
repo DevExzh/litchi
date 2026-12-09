@@ -539,6 +539,10 @@ The format is based on [Keep a Changelog], and this project adheres to
   `web-functions` for `eval_engine_web_functions`, and `all` for `full`.
   `ooxml` and `odf` now select the formats they name, and `ole` enables only
   the shared OLE structures; use `legacy` for DOC, PPT and XLS.
+- **Breaking:** the top-level `litchi_ops::keys::LINE_WIDTH` constant. PPT and
+  PPTX shapes and placeholders read `lineWidth` as a length while charts keep
+  a number, so use `keys::shape::LINE_WIDTH`, `keys::placeholder::LINE_WIDTH`
+  or `keys::chart::LINE_WIDTH`.
 
 ### Fixed
 
