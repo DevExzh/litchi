@@ -426,6 +426,9 @@ impl OpenCell {
         }
         if local == b"p" {
             if parent == Some(Kind::Cell) {
+                if self.paragraph_count > 0 {
+                    self.append_characters("\n")?;
+                }
                 self.paragraph_count = self.paragraph_count.checked_add(1).ok_or_else(|| {
                     Error::InvalidFormat("ODS cell paragraph count overflows usize".to_string())
                 })?;
@@ -1989,6 +1992,26 @@ mod attribute_error_order_tests {
             error.to_string(),
             "Invalid format: unbound ODS attribute prefix 'undeclared'"
         );
+    }
+
+    #[test]
+    fn cell_paragraph_breaks_preserve_empty_paragraphs_and_link_offsets() {
+        let xml = document(concat!(
+            r#"<table:table-cell office:value-type="string"><text:p><text:span>début</text:span></text:p>"#,
+            r#"<office:annotation><text:p>note</text:p></office:annotation><text:p/>"#,
+            r##"<text:p><text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:type="simple" xlink:href="#S.B1">東京</text:a></text:p>"##,
+            r#"<text:p/></table:table-cell>"#,
+        ));
+        let sheets = parse(&xml).expect("multiline cell parses");
+        let cell = &sheets[0].rows[0].cells[0];
+        let expected = "début\n\n東京\n";
+        assert_eq!(cell.text, expected);
+        assert_eq!(cell.value, super::CellValue::Text(expected.to_owned()));
+        let [link] = cell.hyperlinks.as_slice() else {
+            panic!("expected one hyperlink");
+        };
+        assert_eq!(link.range(), "début\n\n".len().."début\n\n東京".len());
+        assert_eq!(&cell.text[link.range()], link.text());
     }
 
     #[test]
