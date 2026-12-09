@@ -1118,7 +1118,6 @@ fn validate_rewritable_row(
     let span = spans
         .get(span_index)
         .ok_or_else(|| invalid("flat ODS row span is invalid"))?;
-    let mut paragraph_owner = None;
     for child in spans
         .iter()
         .skip(span_index.saturating_add(1))
@@ -1161,10 +1160,9 @@ fn validate_rewritable_row(
         {
             continue;
         }
-        if parent.parent != Some(span_index)
-            || !is_element(child, codec::TEXT_NAMESPACE, "p")
-            || paragraph_owner == Some(parent_index)
-        {
+        // A cell may hold several paragraphs: its text joins them with LF
+        // and the row writer starts a paragraph at each LF.
+        if parent.parent != Some(span_index) || !is_element(child, codec::TEXT_NAMESPACE, "p") {
             if is_element(child, TABLE_NAMESPACE, "cell-range-source")
                 && parent.parent == Some(span_index)
                 && (is_element(parent, TABLE_NAMESPACE, "table-cell")
@@ -1180,10 +1178,9 @@ fn validate_rewritable_row(
                 )));
             }
             return Err(invalid(
-                "flat ODS edit requires at most one direct text paragraph per cell",
+                "flat ODS edit would discard cell content other than direct text paragraphs",
             ));
         }
-        paragraph_owner = Some(parent_index);
     }
     let row = xml
         .get(span.start..span.end)
