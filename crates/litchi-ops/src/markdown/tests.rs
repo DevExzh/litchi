@@ -174,7 +174,15 @@ mod doc_lists {
             .unwrap();
         let mut bytes = std::io::Cursor::new(Vec::new());
         builder.build().unwrap().write_to(&mut bytes).unwrap();
+        let package = litchi_doc::Package::from_bytes(bytes.get_ref()).unwrap();
+        let table = &package.document().tables().unwrap()[0];
+        assert_eq!(
+            table.rows().unwrap()[0].cells().unwrap()[0].text().unwrap(),
+            "A\nB\nC\nD"
+        );
         let file = crate::open_bytes(bytes.into_inner()).unwrap();
+        let node = file.get("/body/tbl[1]/tr[1]/tc[1]").unwrap();
+        assert_eq!(node.view().text().unwrap().as_deref(), Some("A\nB\nC\nD"));
         for style in [
             litchi_markdown::LineBreakStyle::Soft,
             litchi_markdown::LineBreakStyle::Hard,
