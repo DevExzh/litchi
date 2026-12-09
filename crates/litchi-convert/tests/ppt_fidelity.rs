@@ -211,6 +211,51 @@ fn print_masters_and_slide_specific_footer_text_and_fields_are_reachable() {
     );
 }
 
+/// `FOOTERS` with the footer flag of the second slide's own
+/// HeadersFootersAtom cleared, so that slide stores a footer it does not show.
+fn footer_switched_off_on_the_second_slide() -> Vec<u8> {
+    let mut bytes = FOOTERS.to_vec();
+    let text: Vec<u8> = "per-slide footer"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let text_at = bytes.windows(text.len()).position(|w| w == text).unwrap();
+    // The atom header: version/instance 0, type 0x0FDA, length 4.
+    let header = [0, 0, 0xDA, 0x0F, 4, 0, 0, 0];
+    let atom = bytes[..text_at]
+        .windows(header.len())
+        .rposition(|w| w == header)
+        .unwrap();
+    let flags = atom + header.len() + 2;
+    assert_ne!(bytes[flags] & 0x20, 0, "fHasFooter");
+    bytes[flags] &= !0x20;
+    bytes
+}
+
+#[test]
+fn a_footer_switched_off_on_a_slide_leaves_no_placeholder_there() {
+    let (pkg, _) = reopen(&footer_switched_off_on_the_second_slide());
+    let opc = pkg.opc().unwrap();
+    let off = xml(opc, "/ppt/slides/slide2.xml");
+    assert!(!off.contains("<p:ph type=\"ftr\""), "{off}");
+    assert!(!off.contains("per-slide footer"));
+    assert!(off.contains("type=\"slidenum\""));
+    let on = xml(opc, "/ppt/slides/slide1.xml");
+    let (reference, _) = reopen(FOOTERS);
+    assert_eq!(on, xml(reference.opc().unwrap(), "/ppt/slides/slide1.xml"));
+    for part in [
+        "/ppt/slideMasters/slideMaster1.xml",
+        "/ppt/slideLayouts/slideLayout1.xml",
+    ] {
+        assert!(xml(opc, part).contains("<p:ph type=\"ftr\""), "{part}");
+        assert_eq!(
+            xml(opc, part),
+            xml(reference.opc().unwrap(), part),
+            "{part}"
+        );
+    }
+}
+
 #[test]
 fn literal_footer_survives_global_and_local_footer_settings() {
     let (pkg, _) = reopen(include_bytes!(
