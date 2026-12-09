@@ -185,6 +185,8 @@ fn sample() -> Document {
             landscape: true,
             page_width: 15_840,
             page_height: 12_240,
+            line_pitch: Some(312),
+            document_grid: DocumentGrid::LinesAndCharacters,
             ..SectionProps::default()
         },
         headers: HeaderFooterSet {

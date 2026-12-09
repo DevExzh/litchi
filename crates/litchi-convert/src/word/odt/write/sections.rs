@@ -125,13 +125,26 @@ impl Writer<'_, '_, '_> {
                     self.loss(Category::Sections, loc)?;
                 }
             }
-            if let Some(v) = p.line_pitch {
-                attr(
-                    &mut a,
-                    "style:layout-grid-base-height",
-                    &twips_to_cm(v.into()),
-                );
-                attr(&mut a, "style:layout-grid-mode", "line");
+            // Word keeps the line pitch of a section without a grid; only a
+            // line grid snaps lines to it. ODF has no character-only grid,
+            // and the character pitch is not in the model.
+            match (p.document_grid, p.line_pitch) {
+                (DocumentGrid::None, _) => {},
+                (DocumentGrid::Lines | DocumentGrid::LinesAndCharacters, Some(v)) => {
+                    attr(
+                        &mut a,
+                        "style:layout-grid-base-height",
+                        &twips_to_cm(v.into()),
+                    );
+                    attr(&mut a, "style:layout-grid-mode", "line");
+                    if p.document_grid == DocumentGrid::LinesAndCharacters {
+                        self.loss(Category::Sections, loc)?;
+                    }
+                },
+                (DocumentGrid::Lines | DocumentGrid::LinesAndCharacters, None)
+                | (DocumentGrid::SnapToCharacters, _) => {
+                    self.loss(Category::Sections, loc)?;
+                },
             }
             let mut children = element("style:page-layout-properties", &a, "");
             for (tag, active, margin, distance) in [
@@ -285,6 +298,7 @@ impl Writer<'_, '_, '_> {
                         && prev.right_to_left == p.right_to_left
                         && prev.page_number_format == p.page_number_format
                         && prev.line_pitch == p.line_pitch
+                        && prev.document_grid == p.document_grid
                         && section.headers.is_empty()
                         && section.footers.is_empty()
                     {

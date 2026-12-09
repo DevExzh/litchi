@@ -8,7 +8,7 @@ use super::xml::{STORY_NAMESPACES, Xml};
 use super::{Rels, Writer};
 use crate::Result;
 use crate::compose::model::{
-    Block, BuiltinStyle, HeaderFooterSet, LevelAlignment, LevelSuffix, LevelText,
+    Block, BuiltinStyle, DocumentGrid, HeaderFooterSet, LevelAlignment, LevelSuffix, LevelText,
     LineNumberRestart, ListKind, Paragraph, Protection, Section, SectionStart,
     SectionVerticalAlign, StyleKind,
 };
@@ -636,8 +636,22 @@ impl Writer<'_, '_> {
         if props.right_to_left {
             xml.empty("w:bidi", &[]);
         }
-        if let Some(pitch) = props.line_pitch {
-            xml.empty("w:docGrid", &[("w:linePitch", &pitch.to_string())]);
+        let grid_type = match props.document_grid {
+            DocumentGrid::None => None,
+            DocumentGrid::Lines => Some("lines"),
+            DocumentGrid::LinesAndCharacters => Some("linesAndChars"),
+            DocumentGrid::SnapToCharacters => Some("snapToChars"),
+        };
+        let pitch = props.line_pitch.map(|pitch| pitch.to_string());
+        let mut grid = Vec::new();
+        if let Some(grid_type) = grid_type {
+            grid.push(("w:type", grid_type));
+        }
+        if let Some(pitch) = &pitch {
+            grid.push(("w:linePitch", pitch.as_str()));
+        }
+        if !grid.is_empty() {
+            xml.empty("w:docGrid", &grid);
         }
         xml.close("w:sectPr");
         Ok(xml.into_string())

@@ -779,3 +779,59 @@ fn no_word_fixture_writes_a_percent_placeholder_into_a_list_label() {
     }
     assert!(seen > 0);
 }
+
+#[test]
+fn only_a_line_grid_snaps_lines_to_the_pitch() {
+    use compose::{DocumentGrid, Section, SectionProps};
+    for (grid, snaps, approximated) in [
+        (DocumentGrid::None, false, false),
+        (DocumentGrid::Lines, true, false),
+        (DocumentGrid::LinesAndCharacters, true, true),
+        (DocumentGrid::SnapToCharacters, false, true),
+    ] {
+        let doc = Document {
+            body: vec![paragraph("grid")],
+            sections: vec![Section {
+                end: 1,
+                props: SectionProps {
+                    line_pitch: Some(360),
+                    document_grid: grid,
+                    ..Default::default()
+                },
+                headers: Default::default(),
+                footers: Default::default(),
+            }],
+            ..Default::default()
+        };
+        let out = convert(&docx(&doc), FileFormat::Odt, &Options::new()).unwrap();
+        let package = litchi_odf_common::core::OwnedPackage::from_bytes(out.output).unwrap();
+        let styles = String::from_utf8(package.get_file("styles.xml").unwrap()).unwrap();
+        assert_eq!(
+            styles.contains("style:layout-grid-mode=\"line\""),
+            snaps,
+            "{grid:?}"
+        );
+        assert_eq!(
+            styles.contains("style:layout-grid-base-height=\"0.635cm\""),
+            snaps,
+            "{grid:?}"
+        );
+        assert_eq!(
+            out.report.findings_in(Category::Sections).count() > 0,
+            approximated,
+            "{grid:?}"
+        );
+    }
+    // Word's default `<w:docGrid w:linePitch="360"/>` has no grid.
+    for stem in [
+        "word-text-structure",
+        "word-layout-extensions",
+        "word-tables-layout",
+    ] {
+        let path = common::corpus_root().join(format!("word/{stem}.docx"));
+        let out = convert(&common::read(&path), FileFormat::Odt, &Options::new()).unwrap();
+        let package = litchi_odf_common::core::OwnedPackage::from_bytes(out.output).unwrap();
+        let styles = String::from_utf8(package.get_file("styles.xml").unwrap()).unwrap();
+        assert!(!styles.contains("style:layout-grid-mode"), "{stem}");
+    }
+}
