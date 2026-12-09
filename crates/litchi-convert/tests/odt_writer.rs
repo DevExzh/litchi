@@ -22,69 +22,6 @@ fn docx(doc: &Document) -> Vec<u8> {
     compose::write(doc).unwrap().package.to_bytes().unwrap()
 }
 
-// Word and ODT plain-text accessors have different story coverage. Pin the
-// observed exceptions separately from the structural and visible-story checks.
-fn text_floor(stem: &str, doc: bool) -> (f64, &'static str) {
-    match (stem, doc) {
-        ("word-document-protection", true) => {
-            (0.909, "ODT includes the comment author and timestamp")
-        },
-        ("word-document-protection", false) => (0.811, "DOCX main text excludes comments"),
-        ("word-layout-extensions", false) => (0.816, "DOCX main text excludes footnotes"),
-        ("word-legacy-form", true) => (
-            0.943,
-            "DOC includes instructions for the three legacy form fields",
-        ),
-        ("word-mailmerge-fields", true) => (
-            0.800,
-            "DOC includes merge-field instructions alongside their caches",
-        ),
-        ("word-math-navigation", true) => (
-            0.853,
-            "DOC includes TOC, hyperlink and page-reference instructions",
-        ),
-        ("word-review-controls", true) => (
-            0.826,
-            "DOC includes revision and reference text, ODT includes annotation metadata",
-        ),
-        ("word-review-controls", false) => (
-            0.744,
-            "DOCX main text excludes both annotations and their metadata",
-        ),
-        ("word-tables-layout", true) => (
-            0.947,
-            "DOC includes the default header and footer and the PAGE instruction",
-        ),
-        ("word-text-structure", true) => (
-            0.906,
-            "DOC includes the hyperlink target, ODT includes annotation metadata",
-        ),
-        ("word-text-structure", false) => {
-            (0.840, "DOCX main text excludes the note and annotation")
-        },
-        ("word-tracked-moves", _) => (
-            0.860,
-            "Word includes the moved-from paragraph, ODT stores it in a deletion",
-        ),
-        ("word-vector-diagram", true) => (
-            0.741,
-            "DOC includes SHAPE field code, ODT includes picture descriptions",
-        ),
-        ("word-vector-diagram", false) => {
-            (0.711, "DOCX main text excludes the picture descriptions")
-        },
-        ("word-visual-objects", true) => (
-            0.650,
-            "DOC includes embedded-object instructions, ODT includes picture descriptions",
-        ),
-        ("word-visual-objects", false) => (
-            0.676,
-            "DOCX main text excludes image descriptions and joins text across frames",
-        ),
-        _ => (0.95, "ordinary main-story text"),
-    }
-}
-
 #[test]
 fn all_office_word_sources_keep_their_structural_features() {
     use std::ffi::OsStr;
@@ -122,27 +59,6 @@ fn all_office_word_sources_keep_their_structural_features() {
             .unwrap()
             .document()
             .unwrap();
-        let binary = ext == Some("doc");
-        let original = if binary {
-            litchi_doc::Package::from_bytes(&input)
-                .unwrap()
-                .document()
-                .text()
-                .unwrap()
-        } else {
-            litchi_docx::Package::from_bytes(&input)
-                .unwrap()
-                .document()
-                .unwrap()
-                .text_with_paragraph_separator("\n")
-                .unwrap()
-        };
-        let score = common::dice(&original, &doc.text().unwrap());
-        let (floor, reason) = text_floor(stem, binary);
-        assert!(
-            score >= floor,
-            "{stem} {ext:?}: {score:.5} < {floor}: {reason}"
-        );
         let body = doc.body().unwrap();
         let count = |k| body.nodes().filter(|n| n.kind() == k).count();
         let levels: Vec<_> = body
@@ -684,6 +600,20 @@ fn odt_body_list_labels(odt: &[u8]) -> Vec<String> {
         let style_name = start_attribute(top.xml(), "text:style-name").unwrap();
         let style = styles.iter().find(|s| s.name == style_name).unwrap();
         let depth = lists.len();
+        let bullet = match style.level(u16::try_from(depth).unwrap()).map(|l| &l.kind) {
+            // A symbol-font character in the private use area shows the
+            // font's character at the low byte.
+            Some(LevelKind::Bullet(b)) => {
+                let c = u32::from(b.bullet_char);
+                let c = if (0xF000..=0xF0FF).contains(&c) {
+                    c - 0xF000
+                } else {
+                    c
+                };
+                Some(char::from_u32(c).unwrap().to_string())
+            },
+            _ => None,
+        };
         let number_of = |level: usize| match style.level(u16::try_from(level).unwrap()) {
             Some(level) => match &level.kind {
                 LevelKind::Number(number) => Some(number.clone()),
@@ -717,7 +647,7 @@ fn odt_body_list_labels(odt: &[u8]) -> Vec<String> {
                 text.push_str(number.suffix.as_deref().unwrap_or_default());
                 text
             },
-            None => String::from("bullet"),
+            None => bullet.unwrap_or_default(),
         };
         for deeper in &mut counters[depth + 1..] {
             *deeper = None;
@@ -1016,4 +946,259 @@ fn endnotes_follow_the_text_and_only_a_continuous_break_balances_columns() {
         "<config:config-item config:name=\"ContinuousEndnotes\" config:type=\"boolean\">true</config:config-item>"
     ));
     assert!(settings.contains("xmlns:ooo=\"http://openoffice.org/2004/office\""));
+}
+
+/// The text of XML character data with the five predefined entities.
+fn unescape(xml: &str) -> String {
+    xml.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+/// The visible text of each story of a Word document, read from its
+/// composition model: field results without instructions, deleted runs
+/// left out, and notes, comments, text boxes and picture descriptions in
+/// stories of their own rather than in the text around their anchors.
+#[derive(Default)]
+struct Stories {
+    body: String,
+    footnotes: String,
+    endnotes: String,
+    comments: String,
+    headers_footers: Vec<String>,
+    text_boxes: String,
+    descriptions: Vec<String>,
+}
+
+impl Stories {
+    fn of_word(doc: &Document) -> Self {
+        let mut stories = Self::default();
+        let mut body = String::new();
+        stories.blocks(&doc.body, &mut body);
+        stories.body = body;
+        for (notes, kind) in [(&doc.footnotes, 0), (&doc.endnotes, 1)] {
+            let mut text = String::new();
+            for note in notes {
+                stories.blocks(&note.blocks, &mut text);
+            }
+            if kind == 0 {
+                stories.footnotes = text;
+            } else {
+                stories.endnotes = text;
+            }
+        }
+        let mut comments = String::new();
+        for comment in &doc.comments {
+            stories.blocks(&comment.blocks, &mut comments);
+        }
+        stories.comments = comments;
+        for section in &doc.sections {
+            for set in [&section.headers, &section.footers] {
+                for blocks in [&set.default, &set.first, &set.even].into_iter().flatten() {
+                    let mut text = String::new();
+                    stories.blocks(blocks, &mut text);
+                    stories.headers_footers.push(text);
+                }
+            }
+        }
+        stories
+    }
+
+    fn blocks(&mut self, blocks: &[Block], out: &mut String) {
+        for block in blocks {
+            match block {
+                Block::Paragraph(p) => {
+                    // Field instructions sit between a begin and a separator.
+                    let mut instruction = Vec::new();
+                    for inline in &p.inlines {
+                        let shown = !instruction.iter().any(|v| *v);
+                        let deleted = |props: &RunProps| {
+                            props
+                                .revision
+                                .as_ref()
+                                .is_some_and(|r| r.kind == compose::RevisionKind::Deleted)
+                        };
+                        match inline {
+                            Inline::FieldBegin(_) => instruction.push(true),
+                            Inline::FieldSeparator(_) => {
+                                if let Some(v) = instruction.last_mut() {
+                                    *v = false;
+                                }
+                            },
+                            Inline::FieldEnd(_) => {
+                                instruction.pop();
+                            },
+                            Inline::Text { text, props } if shown && !deleted(props) => {
+                                out.push_str(text);
+                            },
+                            Inline::Tab(props) if shown && !deleted(props) => out.push('\t'),
+                            Inline::Break { props, .. } if shown && !deleted(props) => {
+                                out.push('\n');
+                            },
+                            Inline::Symbol {
+                                character, props, ..
+                            } if shown && !deleted(props) => {
+                                out.extend(char::from_u32((*character).into()));
+                            },
+                            Inline::TextBox { text, .. } if shown => {
+                                self.text_boxes.push_str(text);
+                                self.text_boxes.push('\n');
+                            },
+                            Inline::Picture(picture) if shown => {
+                                self.descriptions
+                                    .extend(picture.description.iter().cloned());
+                            },
+                            _ => {},
+                        }
+                    }
+                    out.push('\n');
+                },
+                Block::Table(table) => {
+                    for row in &table.rows {
+                        for cell in &row.cells {
+                            self.blocks(&cell.blocks, out);
+                        }
+                    }
+                },
+            }
+        }
+    }
+
+    fn of_odt(bytes: &[u8]) -> Self {
+        let doc = litchi_odt::Package::from_bytes(bytes)
+            .unwrap()
+            .document()
+            .unwrap();
+        let body = doc.body().unwrap();
+        let mut stories = Self {
+            // Notes, annotations, frames and deletions are left out.
+            body: body.root().text().unwrap().into_owned(),
+            ..Self::default()
+        };
+        let join = |notes: Vec<litchi_odt::note::Note>| {
+            notes.iter().map(|n| n.body().to_owned() + "\n").collect()
+        };
+        stories.footnotes = join(doc.footnotes().unwrap());
+        stories.endnotes = join(doc.endnotes().unwrap());
+        stories.comments = doc
+            .comments()
+            .unwrap()
+            .into_iter()
+            .map(|c| c.content + "\n")
+            .collect();
+        for master in doc.master_pages().unwrap() {
+            for region in master.regions {
+                stories.headers_footers.push(region.text);
+            }
+        }
+        for node in body.nodes() {
+            match node.kind() {
+                Kind::TextBox => {
+                    stories.text_boxes.push_str(&node.text().unwrap());
+                    stories.text_boxes.push('\n');
+                },
+                Kind::Frame => {
+                    let xml = node.xml();
+                    if let Some(at) = xml.find("<svg:desc>") {
+                        let desc = &xml[at + 10..];
+                        let desc = &desc[..desc.find("</svg:desc>").unwrap()];
+                        stories.descriptions.push(unescape(desc));
+                    }
+                },
+                _ => {},
+            }
+        }
+        stories
+    }
+
+    /// Each story with its text; header and footer regions as the set of
+    /// distinct texts, since ODT repeats them on every master page.
+    fn named(&self) -> [(&'static str, String); 6] {
+        let distinct = |texts: &[String]| {
+            let mut texts: Vec<_> = texts
+                .iter()
+                .map(|t| t.trim().to_owned())
+                .filter(|t| !t.is_empty())
+                .collect();
+            texts.sort();
+            texts.dedup();
+            texts.join("\n")
+        };
+        [
+            // A DOC text box read back through DOCX lies in the body.
+            (
+                "body and text boxes",
+                format!("{}\n{}", self.body, self.text_boxes),
+            ),
+            ("footnotes", self.footnotes.clone()),
+            ("endnotes", self.endnotes.clone()),
+            ("comments", self.comments.clone()),
+            ("headers and footers", distinct(&self.headers_footers)),
+            ("picture descriptions", distinct(&self.descriptions)),
+        ]
+    }
+}
+
+#[test]
+fn every_story_keeps_its_visible_text() {
+    let dir = common::corpus_root().join("word");
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        let ext = path.extension().and_then(std::ffi::OsStr::to_str);
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        if !matches!(ext, Some("doc" | "docx")) || stem.contains("encrypted") {
+            continue;
+        }
+        let input = common::read(&path);
+        let docx_bytes = if ext == Some("doc") {
+            convert(&input, FileFormat::Docx, &Options::new())
+                .unwrap()
+                .output
+        } else {
+            input.clone()
+        };
+        let (model, _) =
+            compose::read(&litchi_docx::Package::from_bytes(&docx_bytes).unwrap()).unwrap();
+        let odt = convert(&input, FileFormat::Odt, &Options::new()).unwrap();
+        let source = Stories::of_word(&model);
+        let target = Stories::of_odt(&odt.output);
+        for ((name, expected), (_, actual)) in source.named().into_iter().zip(target.named()) {
+            // The extractions are aligned story by story, so every visible
+            // character must survive and none may be added; only white
+            // space and paragraph boundaries may differ (a DOC text box read
+            // back through DOCX joins the paragraph before it).
+            let characters = |text: &str| {
+                let mut chars: Vec<char> = text.chars().filter(|c| !c.is_whitespace()).collect();
+                chars.sort_unstable();
+                chars
+            };
+            assert!(
+                characters(&expected) == characters(&actual),
+                "{stem}.{ext:?} {name}: word Dice {:.4}\nexpected {expected:?}\nactual {actual:?}",
+                common::dice(&expected, &actual)
+            );
+        }
+        if ext == Some("doc") {
+            let labels: Vec<String> = litchi_doc::Package::from_bytes(&input)
+                .unwrap()
+                .document()
+                .elements_with_list_labels()
+                .unwrap()
+                .into_iter()
+                .filter_map(|e| e.label)
+                .map(|label| label.map_or_else(|_| String::from("?"), |l| l.text().to_owned()))
+                .collect();
+            assert_eq!(
+                odt_body_list_labels(&odt.output),
+                labels,
+                "{stem}.doc labels"
+            );
+        }
+    }
 }
