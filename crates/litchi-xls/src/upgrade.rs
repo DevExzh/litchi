@@ -20,7 +20,7 @@ pub enum Change {
     FormulaExternal,
     /// A macro-sheet function or assignment retains only its stored result.
     MacroFormula,
-    /// A shared formula definition was replaced by individual formulas or cached values.
+    /// At least one member of a shared formula group retained only its cached value.
     SharedFormula,
     /// A missing formula string result was replaced with empty text.
     MissingStringResult,
@@ -232,7 +232,7 @@ impl Audit {
                     "a macro-sheet operation was omitted and its stored result retained"
                 },
                 Change::SharedFormula => {
-                    "the shared formula group was replaced by individual formulas or stored results"
+                    "a member of the shared formula group retained only its stored result"
                 },
                 Change::Picture => "a picture or its image data was omitted",
                 Change::OleObject => "a worksheet OLE object or link was omitted",

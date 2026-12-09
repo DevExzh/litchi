@@ -839,7 +839,8 @@ fn read_worksheet(
             // A STRING without a formula before it, and the array, shared
             // and table formulas whose cells keep their cached results.
             0x0207 => reading.malformed(kind, offset),
-            0x04BC if reading.audit.is_some() => reading.note(Class::SharedFormula, offset)?,
+            // An upgrade expands SHRFMLA when it translates the member cells.
+            0x04BC if reading.audit.is_some() => {},
             0x0221 | 0x04BC | 0x0236 => reading.note(
                 Class::FormulaText,
                 if reading.audit.is_some() {

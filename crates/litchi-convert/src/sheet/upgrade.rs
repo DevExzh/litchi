@@ -82,10 +82,10 @@ fn record_loss(record: &Record, recorder: &mut Recorder<'_>) -> Result<()> {
         description: record.description,
     };
     let (category, reason) = match record.change {
-        Change::FormulaText | Change::FormulaName | Change::FormulaExternal => {
-            (C::Formulas, R::CachedValueOnly)
-        },
-        Change::SharedFormula => (C::Formulas, R::Approximated),
+        Change::FormulaText
+        | Change::FormulaName
+        | Change::FormulaExternal
+        | Change::SharedFormula => (C::Formulas, R::CachedValueOnly),
         Change::MacroFormula => {
             recorder.dropped(C::Macros, location, R::NotYetSupported)?;
             (C::Formulas, R::CachedValueOnly)
@@ -200,6 +200,86 @@ fn record_category(kind: Option<u16>) -> Category {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two FORMULA cells in column B share the definition following B1.
+    fn shared_workbook(tokens: &[u8]) -> Vec<u8> {
+        fn append(stream: &mut Vec<u8>, kind: u16, payload: &[u8]) {
+            stream.extend(kind.to_le_bytes());
+            stream.extend(u16::try_from(payload.len()).unwrap().to_le_bytes());
+            stream.extend(payload);
+        }
+        let mut stream = Vec::new();
+        append(&mut stream, 0x0809, &[0, 5, 5, 0, 0, 0, 0, 0]);
+        let sheet_offset = stream.len() + 4;
+        append(&mut stream, 0x0085, &[0, 0, 0, 0, 0, 0, 1, b'S']);
+        append(&mut stream, 0x000A, &[]);
+        let start = u32::try_from(stream.len()).unwrap();
+        stream[sheet_offset..sheet_offset + 4].copy_from_slice(&start.to_le_bytes());
+        append(&mut stream, 0x0809, &[0, 5, 0x10, 0, 0, 0, 0, 0]);
+        for row in 0u16..2 {
+            let mut formula = row.to_le_bytes().to_vec();
+            formula.extend([1, 0, 0, 0]);
+            formula.extend(42_f64.to_le_bytes());
+            formula.extend([8, 0, 0, 0, 0, 0, 5, 0, 1, 0, 0, 1, 0]);
+            append(&mut stream, 0x0006, &formula);
+            if row == 0 {
+                let mut definition = vec![0, 0, 1, 0, 1, 1, 0, 2];
+                definition.extend(u16::try_from(tokens.len()).unwrap().to_le_bytes());
+                definition.extend(tokens);
+                append(&mut stream, 0x04BC, &definition);
+            }
+        }
+        append(&mut stream, 0x000A, &[]);
+        let mut ole = litchi_cfb::writer::OleWriter::new();
+        ole.create_stream_owned(&["Book"], stream).unwrap();
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        ole.write_to(&mut bytes).unwrap();
+        bytes.into_inner()
+    }
+
+    #[test]
+    fn expanded_shared_formulas_pass_fail_on_loss_when_all_members_translate() {
+        let options = Options::new()
+            .upgrade_biff8(true)
+            .on_loss(crate::OnLoss::Fail);
+        let input = shared_workbook(&[0x1e, 42, 0]);
+        let converted = crate::convert(&input, FileFormat::Xls, &options).unwrap();
+        assert!(converted.report.is_lossless());
+        assert_eq!(converted.report.converted(Category::Formulas), 2);
+        let book = litchi_xls::Package::from_bytes(&converted.output).unwrap();
+        let sheet = book.reader_ref().unwrap().xls_worksheet(0).unwrap();
+        for row in 0..2 {
+            assert_eq!(sheet.get_cell(row, 1).unwrap().formula(), Some("=42"));
+        }
+
+        let input = shared_workbook(&[0x23, 1, 0]); // A legacy defined-name operand.
+        assert!(matches!(
+            crate::convert(&input, FileFormat::Xls, &options),
+            Err(Error::LossRefused { .. })
+        ));
+        let converted = crate::convert(
+            &input,
+            FileFormat::Xls,
+            &options.on_loss(crate::OnLoss::Degrade),
+        )
+        .unwrap();
+        let failures: Vec<_> = converted.report.findings_in(Category::Formulas).collect();
+        assert_eq!(failures.len(), 2);
+        assert!(failures.iter().all(|f| f.reason == Reason::CachedValueOnly));
+        assert!(failures.iter().any(|f| matches!(
+            f.location,
+            Location::BiffRecords {
+                record_type: Some(0x04BC),
+                count: 1,
+                ..
+            }
+        )));
+        assert!(
+            failures
+                .iter()
+                .any(|f| matches!(f.location, Location::BiffRecords { count: 2, .. }))
+        );
+    }
 
     #[test]
     fn legacy_record_findings_identify_the_affected_feature() {

@@ -15,6 +15,12 @@ struct Pending {
     page: Mbcs,
 }
 
+struct SharedDefinition<'a> {
+    tokens: Option<&'a [u8]>,
+    /// The SHRFMLA offset until the first member that can only keep its cache.
+    unreported_offset: Option<usize>,
+}
+
 #[derive(Default)]
 pub(crate) struct Formulas {
     placeholders: Vec<usize>,
@@ -101,12 +107,18 @@ pub(super) fn translate(
                 continue;
             };
             let cell = &book.sheets[f.sheet].cells[f.cell];
+            let offset = f.offset + 4 + data.len();
             if tokens(data, length_at).and_then(anchor) == Some((cell.row, cell.column))
-                && let Some((0x04bc, definition)) = record(stream, f.offset + 4 + data.len())
-                && let Some(body) = tokens(definition, 8)
+                && let Some((0x04bc, definition)) = record(stream, offset)
             {
                 reading.budget.charge(64)?;
-                shared.insert((f.sheet, cell.row, cell.column), body);
+                shared.insert(
+                    (f.sheet, cell.row, cell.column),
+                    SharedDefinition {
+                        tokens: tokens(definition, 8),
+                        unreported_offset: Some(offset),
+                    },
+                );
             }
         }
     }
@@ -115,18 +127,11 @@ pub(super) fn translate(
         let pos = (cell.row, cell.column);
         let raw = record(stream, f.offset).and_then(|(_, data)| tokens(data, length_at));
         let group = raw.and_then(anchor);
+        let definition = group.and_then(|(row, col)| shared.get_mut(&(f.sheet, row, col)));
         let body = match group {
-            Some((row, col)) => shared.get(&(f.sheet, row, col)).copied(),
+            Some(_) => definition.as_deref().and_then(|d| d.tokens),
             None => raw,
         };
-        let Some(body) = body.filter(|t| t.len() <= crate::formula_expr::MAX_TOKEN_BYTES) else {
-            reading.note(Class::FormulaText, f.offset)?;
-            continue;
-        };
-        // Charge the expression tree and its writer copy before either is allocated.
-        reading
-            .budget
-            .charge(body.len().saturating_mul(2 * size_of::<Expr>() + 16))?;
         let scope = |first: u16, last: u16| {
             if !biff5 {
                 return None;
@@ -149,14 +154,30 @@ pub(super) fn translate(
                 SheetScope::Span(first_name, book.sheets.get(b)?.name.clone())
             })
         };
-        match crate::formula_expr::legacy::decode(body, f.page, pos, group.is_some(), scope) {
+        let decoded =
+            if let Some(body) = body.filter(|t| t.len() <= crate::formula_expr::MAX_TOKEN_BYTES) {
+                // Charge the expression tree and its writer copy before either is allocated.
+                reading
+                    .budget
+                    .charge(body.len().saturating_mul(2 * size_of::<Expr>() + 16))?;
+                crate::formula_expr::legacy::decode(body, f.page, pos, group.is_some(), scope)
+                    .map_err(|change| change.0)
+            } else {
+                Err(Class::FormulaText)
+            };
+        match decoded {
             Ok(expr) => {
                 book.sheets[f.sheet].cells[f.cell].formula = Some(Box::new(Formula {
                     expr,
                     kind: FormulaKind::Normal,
                 }))
             },
-            Err(change) => reading.note(change.0, f.offset)?,
+            Err(change) => {
+                reading.note(change, f.offset)?;
+                if let Some(offset) = definition.and_then(|d| d.unreported_offset.take()) {
+                    reading.note(Class::SharedFormula, offset)?;
+                }
+            },
         }
     }
     reading.end_substream();
