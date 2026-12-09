@@ -761,6 +761,7 @@ fn dynamic_keys_are_explicitly_accounted_for() {
         "highlight",
         "hyperlink",
         "indent",
+        "lineWidth",
         "merge",
         "outline",
         "padding.bottom",
