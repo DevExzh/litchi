@@ -183,6 +183,10 @@ const SPECS: &[Spec] = &[
             "poi/test-data/document/Bug53453Section.doc",
             "ole/doc/FloatingPictures.doc",
             "unified-ops/acceptance-fixtures/marks.doc",
+            // An inline picture and text revisions the editor changes in
+            // place (generated), and legacy form fields (Microsoft Word).
+            "unified-ops/acceptance-fixtures/edits.doc",
+            "microsoft-office/word/word-legacy-form.doc",
         ],
     },
     Spec {
@@ -447,6 +451,9 @@ struct Recipe {
     start: bool,
 }
 
+/// A one-pixel green PNG, the size of the generated DOC fixture's picture
+/// bitmap.
+const GREEN_PIXEL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
 const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
 
 /// Inert media payloads: the leaf stores them undecoded.
@@ -1675,6 +1682,14 @@ fn try_set(
         // The chart-grid fixtures intentionally start at 12pt. Use a known
         // distinct point size so the new chart CRUD cell proves mutation,
         // reopen and transaction paths rather than only a no-op admission.
+        // A picture source is image data, not free text. DOC replaces a
+        // bitmap in place, so a one-pixel image fits the generated
+        // fixture's one-pixel picture.
+        let values = if changed && property.name() == "src" {
+            vec![PNG.to_owned(), GREEN_PIXEL.to_owned()]
+        } else {
+            values
+        };
         let values = if changed && element.name() == "chart" && property.name() == "font.size" {
             let target = if now.as_deref() == Some("17pt") {
                 "19pt"

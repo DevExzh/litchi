@@ -283,6 +283,54 @@ fn doc_marks() -> Vec<u8> {
     bytes.into_inner()
 }
 
+/// A one-pixel red PNG.
+const RED_PIXEL: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+    0xde, 0x00, 0x00, 0x00, 0x0f, 0x49, 0x44, 0x41, 0x54, 0x78, 0x01, 0x01, 0x04, 0x00, 0xfb, 0xff,
+    0x00, 0xff, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0x8d, 0x1d, 0xe5, 0x82, 0x00, 0x00, 0x00, 0x00,
+    0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+/// A legacy document with the parts the DOC editor changes in place: an
+/// inline picture whose bitmap it can replace, and an inserted and a deleted
+/// run it can accept or reject (a producer file's pictures are floating or
+/// object previews, and its revisions refuse both actions).
+fn doc_edits() -> Vec<u8> {
+    use litchi_doc::writer::{CharacterFormatting, ParagraphFormatting, Picture, TextRevision};
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("before").unwrap();
+    builder
+        .insert_picture(Picture::new(RED_PIXEL.to_vec()).unwrap())
+        .unwrap();
+    builder
+        .add_paragraph_runs(
+            vec![
+                ("kept ".into(), CharacterFormatting::default()),
+                (
+                    "inserted".into(),
+                    CharacterFormatting {
+                        insertion_revision: Some(TextRevision::new("Editor")),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    " deleted".into(),
+                    CharacterFormatting {
+                        deletion_revision: Some(TextRevision::new("Reviewer")),
+                        ..Default::default()
+                    },
+                ),
+            ],
+            ParagraphFormatting::default(),
+        )
+        .unwrap();
+    builder.add_paragraph("after").unwrap();
+    let mut bytes = Cursor::new(Vec::new());
+    builder.build().unwrap().write_to(&mut bytes).unwrap();
+    bytes.into_inner()
+}
+
 /// The namespaces of the ODT parts fixture, beyond [`XMLNS`].
 const ODT_XMLNS: &str = concat!(
     r#"xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" "#,
@@ -811,6 +859,7 @@ fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
         ("video.ppt", ppt_video()),
         ("shapes.key", keynote_shapes()),
         ("marks.doc", doc_marks()),
+        ("edits.doc", doc_edits()),
         ("elements.ppt", ppt_elements()),
         ("table.xlsb", xlsb_table()),
         ("comments.odp", odp_comments()),
