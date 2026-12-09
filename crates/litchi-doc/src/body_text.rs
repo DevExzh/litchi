@@ -2405,7 +2405,16 @@ impl Edit {
         }
         let mut exact_only = false;
         if story == Story::Main {
-            let changes = if anchored {
+            let mixed = span.start_cp < span.end_cp
+                && !anchored
+                && !self
+                    .editor
+                    .has_uniform_character_format(span.start_cp, span.end_cp)
+                    .map_err(Error::Invalid)?;
+            let changes = if anchored || mixed {
+                // A paragraph assignment can change only the middle of a
+                // formatted run sequence. Keep unchanged prefix and suffix
+                // characters in their original pieces and formatting runs.
                 segments::splices(span.start_cp, &span.text, replacement)?
             } else {
                 vec![segments::Splice {
@@ -2445,9 +2454,11 @@ impl Edit {
                 {
                     return Err(Error::Refused(Refusal::PositionDependency { fib_index }));
                 }
-                exact_only |= !editor
-                    .has_uniform_character_format(format_cp, formatting_end)
-                    .map_err(Error::Invalid)?;
+                if anchored || mixed {
+                    exact_only |= !editor
+                        .has_uniform_character_format(format_cp, formatting_end)
+                        .map_err(Error::Invalid)?;
+                }
                 editor
                     .replace_plain_text(start, end, change.text)
                     .map_err(Error::Invalid)?;

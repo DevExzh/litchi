@@ -486,3 +486,69 @@ fn proofing_rechecks_the_new_text_and_preserves_surrounding_status() {
             .any(|r| r.start_cp() == 3 && r.status() == clean)
     );
 }
+
+#[test]
+fn editing_within_a_mixed_paragraph_preserves_the_prefix_and_suffix_runs() {
+    let mut writer = Builder::new();
+    writer
+        .add_paragraph_runs(
+            vec![
+                (
+                    "first ".to_owned(),
+                    CharacterFormatting {
+                        bold: Some(true),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "middle".to_owned(),
+                    CharacterFormatting {
+                        italic: Some(true),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    " last".to_owned(),
+                    CharacterFormatting {
+                        underline: Some(true),
+                        ..Default::default()
+                    },
+                ),
+            ],
+            ParagraphFormatting::default(),
+        )
+        .unwrap();
+    let file = open_bytes(bytes(writer)).unwrap();
+    for replacement in ["first mended last", "first substituted last"] {
+        let changed = file
+            .set("/body/p[1]", props! {Key::wire("text")=>replacement})
+            .unwrap();
+        let doc = litchi_doc::Package::from_bytes(&changed.to_bytes().unwrap())
+            .unwrap()
+            .document();
+        let paragraph = doc.body_paragraph(Position::new(0)).unwrap().unwrap();
+        assert_eq!(paragraph.text().unwrap(), replacement);
+        let mut bold = String::new();
+        let mut italic = String::new();
+        let mut underlined = String::new();
+        for run in paragraph.runs().unwrap() {
+            if run.bold() == Some(true) {
+                bold.push_str(run.text().unwrap());
+            }
+            if run.italic() == Some(true) {
+                italic.push_str(run.text().unwrap());
+            }
+            if run.underline() == Some(true) {
+                underlined.push_str(run.text().unwrap());
+            }
+        }
+        assert_eq!(bold, "first ");
+        assert_eq!(
+            italic,
+            replacement
+                .trim_start_matches("first ")
+                .trim_end_matches(" last")
+        );
+        assert_eq!(underlined, " last");
+    }
+}

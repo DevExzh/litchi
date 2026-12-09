@@ -3851,7 +3851,17 @@ impl RevisionEditor {
                 )?;
                 continue;
             }
-            for cp in &mut table.cps {
+            for (index, cp) in table.cps.iter_mut().enumerate() {
+                // These PLCs describe intervals from the beginning of the
+                // story. Inserting text at CP zero keeps their origin.
+                if index == 0
+                    && *cp == 0
+                    && start == 0
+                    && removed == 0
+                    && matches!(table.index, PLCFSED | 55 | 90 | 98 | 132 | PLCFTCH)
+                {
+                    continue;
+                }
                 *cp = if removed == 0 {
                     if *cp >= start {
                         cp.checked_add(added)
