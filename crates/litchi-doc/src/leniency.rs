@@ -1091,7 +1091,7 @@ impl ListLabelDefect {
     }
 }
 
-/// A recognized read repair or advisory range adjusted during an edit.
+/// One class of defect repaired while a document was read.
 ///
 /// This enumeration is closed by design: it is the exhaustive contract of what
 /// a read may change about a document. Every class is repaired under every
@@ -1099,10 +1099,6 @@ impl ListLabelDefect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Defect {
-    /// A text splice invalidated a proofing or smart-tag range
-    /// ([MS-DOC] 2.8). The context is the FIB table index. Proofing is
-    /// marked dirty over inserted text and smart-tag boundaries are clamped.
-    EditedAdvisoryRange,
     /// A style-name defect repaired the way Word and LibreOffice read past it.
     Stylesheet(StylesheetDefect),
     /// A table SPRM defect repaired the way Word repairs it.
@@ -1169,7 +1165,6 @@ impl Defect {
     #[must_use]
     pub const fn repair(self) -> &'static str {
         match self {
-            Self::EditedAdvisoryRange => "adjusted an advisory range intersecting edited text",
             Self::Stylesheet(defect) => defect.repair(),
             Self::Sprm(defect) => defect.repair(),
             Self::Stshif(defect) => defect.repair(),
@@ -1361,7 +1356,7 @@ pub struct ToleratedDefect {
     pub context: u32,
 }
 
-/// Repairs recorded during a read or edit, in discovery order.
+/// Everything a read repaired, in the order the defects were found.
 ///
 /// An empty report means the document conformed and no substitution was made.
 /// After a [`Leniency::Strict`] read the report lists every Word-compatible

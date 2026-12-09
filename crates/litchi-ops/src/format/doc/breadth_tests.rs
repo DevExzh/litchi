@@ -446,7 +446,7 @@ fn field_results_keep_the_instruction_and_ambiguous_object_splices_are_atomic() 
 #[test]
 fn proofing_rechecks_the_new_text_and_preserves_surrounding_status() {
     use litchi_doc::{
-        Defect, ProofingEntry, ProofingFeature, ProofingState, ProofingStateTable, ProofingStatus,
+        ProofingEntry, ProofingFeature, ProofingState, ProofingStateTable, ProofingStatus,
         ProofingTables,
     };
     let status = |state, error| {
@@ -468,14 +468,34 @@ fn proofing_rechecks_the_new_text_and_preserves_surrounding_status() {
     let mut edit = source.edit().unwrap();
     edit.replace_paragraph(Position::new(0), "new").unwrap();
     let commit = edit.commit().unwrap();
-    let finding = |report: &litchi_doc::ToleranceReport| {
-        report
-            .defects()
+    // The adjustment is reported with the edit, not as a read repair.
+    assert!(
+        commit
+            .patch()
+            .advisory_adjustments()
             .iter()
-            .any(|d| d.defect == Defect::EditedAdvisoryRange && d.context == 55)
-    };
-    assert!(finding(commit.patch().tolerance_report()));
-    assert!(finding(commit.package().document().tolerance_report()));
+            .any(|a| a.fib_index == 55)
+    );
+    assert!(commit.package().document().tolerance_report().is_clean());
+    // Replaying the edit reproduces the adjusted tables.
+    let limits = litchi_core::PatchLimits::new(
+        litchi_core::BlobLimits::new(8, 1 << 20, 1 << 22),
+        1 << 22,
+        16,
+        8,
+        16 * 1024,
+        1 << 22,
+    );
+    let durable = commit.patch().to_durable(limits).unwrap();
+    assert_eq!(
+        source
+            .apply_durable(&durable)
+            .unwrap()
+            .package()
+            .to_bytes()
+            .unwrap(),
+        commit.package().to_bytes().unwrap()
+    );
     let reopened = litchi_doc::Package::from_bytes(&commit.package().to_bytes().unwrap())
         .unwrap()
         .document();

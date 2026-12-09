@@ -980,7 +980,7 @@ pub(crate) struct RevisionEditor {
     papx: Vec<PapxRun>,
     authors: Vec<String>,
     cp_tables: Vec<CpTable>,
-    pub(crate) edit_tolerance: crate::ToleranceReport,
+    pub(crate) advisory_adjustments: Vec<crate::body_text::AdvisoryAdjustment>,
     unmodeled_cp_tables: Vec<usize>,
     /// The source's `PlcfTch` is invalid and is left out of `cp_tables`.
     stale_table_char_cache: bool,
@@ -1200,7 +1200,7 @@ impl RevisionEditor {
             papx,
             authors,
             cp_tables,
-            edit_tolerance: crate::ToleranceReport::default(),
+            advisory_adjustments: Vec::new(),
             unmodeled_cp_tables,
             stale_table_char_cache,
             main_ccp,
@@ -3850,7 +3850,7 @@ impl RevisionEditor {
             start,
             end,
             added,
-            &mut self.edit_tolerance,
+            &mut self.advisory_adjustments,
         )?;
         for table in &mut self.cp_tables {
             if matches!(table.index, 115 | 117) {
@@ -3867,7 +3867,7 @@ impl RevisionEditor {
                     start,
                     end,
                     added,
-                    &mut self.edit_tolerance,
+                    &mut self.advisory_adjustments,
                 )?;
                 continue;
             }

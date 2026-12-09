@@ -525,9 +525,8 @@ fn clamped_smart_tag_ends_reopen_with_their_property_bags_and_depths() {
     assert!(
         commit
             .patch()
-            .edit_tolerance
-            .defects()
+            .advisory_adjustments
             .iter()
-            .any(|d| d.defect == litchi_doc::Defect::EditedAdvisoryRange && d.context == 117)
+            .any(|a| a.fib_index == 117)
     );
 }

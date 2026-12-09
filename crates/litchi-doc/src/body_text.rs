@@ -468,6 +468,19 @@ pub enum DrawingDependency {
     UnsupportedControl,
 }
 
+/// An advisory range adjusted by a text edit ([MS-DOC] 2.8). Proofing
+/// ranges over new text are marked for checking again and smart tags are
+/// clamped to their surviving text. It describes the edit, not a defect of
+/// the source: the saved result reads without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct AdvisoryAdjustment {
+    /// The FIB index of the adjusted table, such as 55 (spelling), 90
+    /// (grammar), 98 (language detection), or 115 and 117 (smart-tag starts
+    /// and ends).
+    pub fib_index: u32,
+}
+
 impl DrawingDependency {
     const fn transfer_name(self) -> &'static str {
         match self {
@@ -2054,7 +2067,7 @@ impl Edit {
             |ole| crate::package::preflight_declared_streams(ole, source_limits).map(|_| ()),
         )
         .map_err(editor_open_error)?;
-        editor.edit_tolerance = self.editor.edit_tolerance.clone();
+        editor.advisory_adjustments = self.editor.advisory_adjustments.clone();
         editor
             .set_retained_render_limit(self.source.transaction_limits.max_retained_render_bytes());
         Ok(editor)
@@ -3309,7 +3322,7 @@ impl Edit {
             snapshot.clone(),
             self.changes,
             self.auxiliary_changed,
-            self.editor.edit_tolerance,
+            self.editor.advisory_adjustments,
         );
         let diagnostics = Diagnostics::new(!patch.is_noop());
         Ok(Commit::new(snapshot, patch, diagnostics))
@@ -3359,16 +3372,12 @@ impl Edit {
             self.editor
                 .authorize_rendered(&bytes)
                 .map_err(map_protection_error)?;
-            let mut validated = validate_edited_package(
+            let validated = validate_edited_package(
                 bytes.clone(),
                 self.source.limits,
                 self.source.protection_policy.clone(),
                 self.source.source_limits,
             )?;
-            validated
-                .document
-                .record_edit_tolerance(&self.editor.edit_tolerance)
-                .map_err(Error::Invalid)?;
             let snapshot = Snapshot {
                 source: Arc::from(bytes.into_boxed_slice()),
                 candidate_source: None,
@@ -3386,7 +3395,7 @@ impl Edit {
             snapshot.clone(),
             self.changes,
             self.auxiliary_changed,
-            self.editor.edit_tolerance,
+            self.editor.advisory_adjustments,
         );
         Ok(PackageCommit {
             snapshot,
@@ -3462,7 +3471,7 @@ impl Edit {
                 snapshot.clone(),
                 self.changes,
                 self.auxiliary_changed,
-                self.editor.edit_tolerance,
+                self.editor.advisory_adjustments,
             ))
         })?;
         let diagnostics = Diagnostics::new(!patch.is_noop());
@@ -3559,7 +3568,7 @@ pub(crate) struct Patch {
     after: Snapshot,
     changes: Vec<Change>,
     auxiliary_changed: bool,
-    pub(crate) edit_tolerance: crate::ToleranceReport,
+    pub(crate) advisory_adjustments: Vec<AdvisoryAdjustment>,
 }
 
 impl std::fmt::Debug for Patch {
@@ -3580,14 +3589,14 @@ impl Patch {
         after: Snapshot,
         changes: Vec<Change>,
         auxiliary_changed: bool,
-        edit_tolerance: crate::ToleranceReport,
+        advisory_adjustments: Vec<AdvisoryAdjustment>,
     ) -> Self {
         Self {
             before,
             after,
             changes,
             auxiliary_changed,
-            edit_tolerance,
+            advisory_adjustments,
         }
     }
 
@@ -3716,7 +3725,7 @@ impl Patch {
             after: self.before.clone(),
             changes: self.changes.iter().rev().map(Change::inverse).collect(),
             auxiliary_changed: self.auxiliary_changed,
-            edit_tolerance: self.edit_tolerance.clone(),
+            advisory_adjustments: self.advisory_adjustments.clone(),
         }
     }
 
@@ -3733,7 +3742,7 @@ impl Patch {
         &self,
         limits: PatchLimits,
     ) -> std::result::Result<litchi_core::patch::Patch<Reversible>, PatchError> {
-        if self.auxiliary_changed || !self.edit_tolerance.is_clean() {
+        if self.auxiliary_changed {
             return Err(PatchError::InvalidText {
                 field: "DOC auxiliary-table durable patch",
             });

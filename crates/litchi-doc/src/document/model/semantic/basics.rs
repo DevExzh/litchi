@@ -135,19 +135,6 @@ impl Document {
             .unwrap_or(&self.0.tolerance)
     }
 
-    pub(crate) fn record_edit_tolerance(&mut self, report: &crate::ToleranceReport) -> Result<()> {
-        if !report.is_clean() {
-            let state = Arc::get_mut(&mut self.0).ok_or_else(|| {
-                PackageError::InvalidFormat(
-                    "the edited DOC projection was shared before publication".into(),
-                )
-            })?;
-            state.tolerance.append(report);
-            state.list_label_tolerance.take();
-        }
-        Ok(())
-    }
-
     /// The `Equation Native` stream of the embedded equation object in the
     /// storage `ObjectPool/_<storage_id>`: its 28-byte header and its MTEF.
     /// The storage number is a run's picture location

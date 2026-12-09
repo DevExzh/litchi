@@ -336,11 +336,12 @@ impl fmt::Debug for Patch {
 }
 
 impl Patch {
-    /// Advisory proofing and smart-tag ranges adjusted by the edit. Saving
-    /// and reopening the resulting file does not replay the edit.
+    /// Advisory proofing and smart-tag tables the edit adjusted, each once.
+    /// These are facts about the edit; the document's read report lists
+    /// only read repairs.
     #[must_use]
-    pub fn tolerance_report(&self) -> &crate::ToleranceReport {
-        &self.inner.edit_tolerance
+    pub fn advisory_adjustments(&self) -> &[body_text::AdvisoryAdjustment] {
+        &self.inner.advisory_adjustments
     }
 
     fn from_body(inner: body_text::Patch) -> Self {
