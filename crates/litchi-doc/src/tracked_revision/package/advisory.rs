@@ -93,8 +93,8 @@ pub(super) fn splice_checking_ranges(
     Ok(())
 }
 
-/// Clamp a tag to its surviving text. A tag around the whole edited text
-/// covers the new text; a wholly replaced tag becomes empty.
+/// Clamp a tag to its surviving text. A tag over the whole edited text
+/// covers the new text; a tag strictly inside it becomes empty.
 /// The start order (and therefore the property-bag order) stays fixed.
 pub(super) fn splice_bookmarks(
     tables: &mut [CpTable],
@@ -158,8 +158,9 @@ pub(super) fn splice_bookmarks(
         }
         let mut first = shift(left)?;
         let last = if left < end && start < right && left != right {
-            if left <= start && end <= right && (left < start || end < right) {
-                // A tag around the whole edited text keeps covering it.
+            if left <= start && end <= right {
+                // A tag around (or exactly over) the whole edited text keeps
+                // covering it.
                 note(adjusted, 117);
                 first = left;
                 shift(right)?
@@ -256,6 +257,8 @@ mod tests {
         assert_eq!(spliced((2, 10), 4, 6, 5), (2, 13));
         assert_eq!(spliced((4, 10), 4, 6, 1), (4, 9));
         assert_eq!(spliced((2, 6), 4, 6, 3), (2, 7));
+        // A tag exactly over the replaced text, as over a whole paragraph.
+        assert_eq!(spliced((4, 6), 4, 6, 3), (4, 7));
     }
 
     #[test]
@@ -263,5 +266,6 @@ mod tests {
         assert_eq!(spliced((2, 8), 4, 10, 1), (2, 4));
         assert_eq!(spliced((6, 12), 4, 8, 1), (5, 9));
         assert_eq!(spliced((4, 8), 2, 10, 3), (5, 5));
+        assert_eq!(spliced((4, 8), 4, 10, 3), (7, 7));
     }
 }
