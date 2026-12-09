@@ -695,6 +695,22 @@ impl Odp {
         }
     }
 
+    /// Slide text in the regular presentation order, retaining manual break locations.
+    #[cfg(feature = "markdown")]
+    pub(crate) fn markdown_slide_texts(&self) -> Result<Vec<String>> {
+        self.check_source()?;
+        let content = self.content_xml()?;
+        let texts = if content.contains("line-break") {
+            litchi_odp::codec::slide_texts_with_line_breaks(content, self.styles_xml()?)
+                .map_err(core_error)
+        } else {
+            self.slides()
+                .map(|slides| slides.iter().map(litchi_odp::Slide::all_text).collect())
+        };
+        self.check_source()?;
+        texts
+    }
+
     /// One parsed slide, for the presentation family view.
     pub(crate) fn slide(&self, position: usize) -> Result<Option<litchi_odp::Slide>> {
         match &self.0.owner {

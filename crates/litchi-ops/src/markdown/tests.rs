@@ -960,6 +960,19 @@ fn binary_slide_breaks_use_the_heading_or_body_spelling() {
 
 #[cfg(feature = "odp")]
 #[test]
+fn odp_manual_breaks_preserve_the_order_of_linked_shapes() {
+    let file = crate::open(test_data("unified-ops/acceptance-fixtures/parts.odp")).unwrap();
+    let soft = file.to_markdown().unwrap();
+    let options =
+        MarkdownOptions::new().with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+    let hard = file.to_markdown_with_options(&options).unwrap();
+    assert!(soft.contains("Line one\nLine two\nLine three\nLinked box\nGo\nNext"));
+    assert!(hard.contains("Line one\\\nLine two\\\nLine three\nLinked box\nGo\nNext"));
+    assert_eq!(hard.replace("\\\n", "\n"), soft);
+}
+
+#[cfg(feature = "odp")]
+#[test]
 fn odp_hard_breaks_distinguish_lines_from_separate_paragraphs() {
     let xml = concat!(
         r#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,

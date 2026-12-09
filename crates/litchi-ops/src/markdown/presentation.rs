@@ -42,25 +42,16 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
     let slide_texts = ordinary()?;
     #[cfg(feature = "odp")]
     let slide_texts = match view.inner() {
-        Inner::Odp(odp) if options.line_break_style == LineBreakStyle::Hard => {
-            odp.check_source()?;
-            let scene = odp.scene()?;
-            let slides = odp
-                .slides()?
-                .into_iter()
-                .enumerate()
-                .map(|(i, slide)| {
-                    let text = scene
-                        .pages()
-                        .get(i)
-                        .and_then(odp_text)
-                        .unwrap_or_else(|| slide.all_text());
-                    (i + 1, text)
-                })
-                .collect();
-            odp.check_source()?;
-            slides
-        },
+        Inner::Odp(odp) => odp
+            .markdown_slide_texts()?
+            .into_iter()
+            .enumerate()
+            .map(|(i, text)| (i + 1, text))
+            .collect(),
+        #[cfg_attr(
+            not(any(feature = "ppt", feature = "pptx", feature = "keynote")),
+            expect(unreachable_patterns, reason = "ODP is the only presentation format")
+        )]
         _ => ordinary()?,
     };
 
@@ -156,50 +147,6 @@ fn marked_slide_text(text: &str, breaks: &[std::ops::Range<usize>], title_only: 
     }
     marked.push_str(&text[start..]);
     marked
-}
-
-/// Keep paragraph and shape boundaries separate from in-paragraph ODF line breaks.
-#[cfg(feature = "odp")]
-fn odp_text(page: &litchi_odp::scene::Page) -> Option<String> {
-    let mut paragraphs = Vec::new();
-    let mut objects: Vec<_> = page.objects().iter().rev().collect();
-    let mut title = Vec::new();
-    while let Some(object) = objects.pop() {
-        objects.extend(object.children().iter().rev());
-        if let Some(story) = object.story() {
-            let content = if object.class() == Some("title") {
-                &mut title
-            } else {
-                &mut paragraphs
-            };
-            content.extend(
-                story
-                    .paragraphs()
-                    .iter()
-                    .map(litchi_odp::scene::Paragraph::text),
-            );
-        }
-        if let Some(table) = object.table() {
-            for row in table.rows() {
-                for cell in row.cells().iter().filter(|cell| !cell.is_covered()) {
-                    paragraphs.extend(
-                        cell.story()
-                            .paragraphs()
-                            .iter()
-                            .map(litchi_odp::scene::Paragraph::text),
-                    );
-                }
-            }
-        }
-    }
-    title.append(&mut paragraphs);
-    title.iter().any(|p| p.contains('\n')).then(|| {
-        title
-            .into_iter()
-            .map(|p| p.replace('\n', "\x0b"))
-            .collect::<Vec<_>>()
-            .join("\n")
-    })
 }
 
 /// The binary reader can put several CR-separated paragraphs in its first

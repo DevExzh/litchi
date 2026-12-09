@@ -357,9 +357,10 @@ impl Parser {
         element: &BytesStart<'_>,
         element_type: Element,
         paragraph: &mut ParagraphText,
+        manual_break: char,
     ) -> Result<()> {
         match element_type {
-            Element::TextLineBreak => paragraph.push_explicit('\n', 1),
+            Element::TextLineBreak => paragraph.push_explicit(manual_break, 1),
             Element::TextTab => paragraph.push_explicit('\t', 1),
             Element::TextSpace => {
                 let count = Self::get_attr(reader, element, TEXT_NAMESPACE, b"c")?

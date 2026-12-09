@@ -925,9 +925,28 @@ impl Parser {
             0,
             false,
             ShapeContainerScope::DrawPages,
+            '\n',
             &mut tolerance,
         )?;
         Ok((slides, tolerance))
+    }
+
+    pub(crate) fn slide_texts_with_line_breaks(
+        content: &str,
+        styles: Option<&str>,
+    ) -> Result<Vec<String>> {
+        Ok(Self::parse_pages_with_styles::<false, _>(
+            content.as_bytes(),
+            styles,
+            0,
+            false,
+            ShapeContainerScope::DrawPages,
+            '\x0b',
+            &mut ToleranceReport::default(),
+        )?
+        .into_iter()
+        .map(|slide| slide.all_text())
+        .collect())
     }
 
     /// Parse one slide while retaining full-document validation semantics.
@@ -978,6 +997,7 @@ impl Parser {
             index,
             false,
             ShapeContainerScope::DrawPages,
+            '\n',
             tolerance,
         )?;
         Ok(slides.pop())
@@ -995,6 +1015,7 @@ impl Parser {
             0,
             true,
             ShapeContainerScope::DrawPages,
+            '\n',
             &mut ToleranceReport::default(),
         )
     }
@@ -1012,6 +1033,7 @@ impl Parser {
             0,
             true,
             ShapeContainerScope::SpreadsheetTables,
+            '\n',
             &mut ToleranceReport::default(),
         )?;
         Ok(tables.into_iter().map(|table| table.shapes).collect())
@@ -1035,6 +1057,7 @@ impl Parser {
         selected_index: usize,
         retain_text_shapes: bool,
         container_scope: ShapeContainerScope,
+        manual_break: char,
         tolerance: &mut ToleranceReport,
     ) -> Result<Vec<Slide>> {
         let sheet_scope = container_scope == ShapeContainerScope::SpreadsheetTables;
@@ -1322,6 +1345,7 @@ impl Parser {
                                         element,
                                         element_type,
                                         paragraph,
+                                        manual_break,
                                     )?;
                                 } else {
                                     let mut ignored = ParagraphText::default();
@@ -1330,6 +1354,7 @@ impl Parser {
                                         element,
                                         element_type,
                                         &mut ignored,
+                                        manual_break,
                                     )?;
                                 }
                             }
@@ -1754,6 +1779,7 @@ impl Parser {
                                         element,
                                         element_type,
                                         paragraph,
+                                        manual_break,
                                     )?;
                                 } else {
                                     let mut ignored = ParagraphText::default();
@@ -1762,6 +1788,7 @@ impl Parser {
                                         element,
                                         element_type,
                                         &mut ignored,
+                                        manual_break,
                                     )?;
                                 }
                             }
