@@ -3825,8 +3825,17 @@ impl RevisionEditor {
         let end = start
             .checked_add(removed)
             .ok_or_else(|| corrupted("CP range overflow"))?;
-        let mut tag_depths_changed = false;
+        advisory::splice_bookmarks(
+            &mut self.cp_tables,
+            start,
+            end,
+            added,
+            &mut self.edit_tolerance,
+        )?;
         for table in &mut self.cp_tables {
+            if matches!(table.index, 115 | 117) {
+                continue;
+            }
             if matches!(table.index, 55 | 90 | 98 | 132)
                 && (table.cps.iter().any(|cp| start < *cp && *cp < end)
                     || table.cps.windows(2).zip(table.records.chunks_exact(2)).any(
@@ -3843,13 +3852,6 @@ impl RevisionEditor {
                 continue;
             }
             for cp in &mut table.cps {
-                if matches!(table.index, 115 | 117) && *cp >= start && *cp <= end {
-                    tag_depths_changed = true;
-                    if *cp > start && *cp < end {
-                        self.edit_tolerance
-                            .record_wide(crate::Defect::EditedAdvisoryRange, table.index as u32);
-                    }
-                }
                 *cp = if removed == 0 {
                     if *cp >= start {
                         cp.checked_add(added)
@@ -3872,9 +3874,6 @@ impl RevisionEditor {
             if table.cps.windows(2).any(|v| v[0] > v[1]) {
                 return Err(corrupted("PLCF CPs became non-monotonic"));
             }
-        }
-        if tag_depths_changed {
-            advisory::refresh_bookmark_depths(&mut self.cp_tables)?;
         }
         if self.stale_table_char_cache && removed != added {
             let new_ccp = self

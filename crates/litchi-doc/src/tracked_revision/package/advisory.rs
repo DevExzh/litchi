@@ -75,39 +75,110 @@ pub(super) fn splice_checking_ranges(
     Ok(())
 }
 
-/// FBKFD and FBKLD store the number of active tags at the start and end.
-/// Coincident clamped boundaries can change this even for a neighboring tag.
-pub(super) fn refresh_bookmark_depths(tables: &mut [CpTable]) -> Result<()> {
-    let Some(starts) = tables.iter().find(|table| table.index == 115) else {
-        return Ok(());
+/// Clamp a tag to its surviving text. A wholly replaced tag, or one whose
+/// two surviving pieces would need separate property bags, becomes empty.
+/// The start order (and therefore the property-bag order) stays fixed.
+pub(super) fn splice_bookmarks(
+    tables: &mut [CpTable],
+    start: u32,
+    end: u32,
+    added: u32,
+    report: &mut ToleranceReport,
+) -> Result<()> {
+    let (first, last) = match (
+        tables.iter().position(|t| t.index == 115),
+        tables.iter().position(|t| t.index == 117),
+    ) {
+        (None, None) => return Ok(()),
+        (Some(first), Some(last)) => (first, last),
+        _ => {
+            return Err(corrupted(
+                "smart-tag start and end PLCs must be present together",
+            ));
+        },
     };
-    let ends = tables
-        .iter()
-        .find(|table| table.index == 117)
-        .ok_or_else(|| corrupted("smart-tag end table is missing"))?;
-    let mut ranges = Vec::with_capacity(starts.records.len() / 6);
-    for (&start, record) in starts.cps.iter().zip(starts.records.chunks_exact(6)) {
-        let index = usize::from(u16::from_le_bytes([record[0], record[1]]));
-        let end = ends
-            .cps
-            .get(..ends.records.len() / 4)
-            .and_then(|cps| cps.get(index))
-            .ok_or_else(|| corrupted("smart-tag end index exceeds its PLC"))?;
-        ranges.push((start, *end));
-    }
-    let depths = crate::parts::smart_tags::bookmark_depths(ranges.into_iter())?;
-    for table in tables
-        .iter_mut()
-        .filter(|table| matches!(table.index, 115 | 117))
+    let [begins, ends] = tables
+        .get_disjoint_mut([first, last])
+        .map_err(|_| corrupted("smart-tag PLCs overlap"))?;
+    let count = begins.records.len() / 6;
+    if ends.records.len() / 4 != count
+        || begins.cps.len() != count + 1
+        || ends.cps.len() != count + 1
     {
-        let width = if table.index == 115 { 6 } else { 4 };
-        for (record, cp) in table.records.chunks_exact_mut(width).zip(&table.cps) {
-            let (first, last) = depths
-                .get(cp)
-                .ok_or_else(|| corrupted("smart-tag boundary has no depth"))?;
-            record[width - 2..]
-                .copy_from_slice(&if table.index == 115 { first } else { last }.to_le_bytes());
-        }
+        return Err(corrupted("smart-tag PLC counts disagree"));
     }
+    let new_end = start
+        .checked_add(added)
+        .ok_or_else(|| corrupted("smart-tag CP overflows"))?;
+    let shift = |cp: u32| -> Result<u32> {
+        if cp < start {
+            Ok(cp)
+        } else if cp < end {
+            Ok(new_end)
+        } else {
+            new_end
+                .checked_add(cp - end)
+                .ok_or_else(|| corrupted("smart-tag CP overflows"))
+        }
+    };
+    // FBKLD records carry the reciprocal start index. Sorting these records
+    // after a clamp keeps their PLC monotonic without disturbing SttbfBkmkFactoid.
+    let mut end_records = Vec::with_capacity(count);
+    let mut ranges = Vec::with_capacity(count);
+    for (i, record) in begins.records.chunks_exact(6).enumerate() {
+        let e = usize::from(u16::from_le_bytes([record[0], record[1]]));
+        let back = ends
+            .records
+            .get(e * 4..e * 4 + 4)
+            .ok_or_else(|| corrupted("smart-tag end index exceeds its PLC"))?;
+        if usize::from(u16::from_le_bytes([back[0], back[1]])) != i {
+            return Err(corrupted("smart-tag PLC indexes are not reciprocal"));
+        }
+        let (left, right) = (begins.cps[i], ends.cps[e]);
+        if right < left {
+            return Err(corrupted("smart-tag end precedes its start"));
+        }
+        let first = shift(left)?;
+        let last = if left < end && start < right && left != right {
+            if left < start {
+                report.record(Defect::EditedAdvisoryRange, 117);
+                if right <= end { start } else { first }
+            } else {
+                report.record(
+                    Defect::EditedAdvisoryRange,
+                    if right <= end { 117 } else { 115 },
+                );
+                if right <= end { first } else { shift(right)? }
+            }
+        } else if right == start && left < start {
+            // A tag ending at an insertion stays attached to the text before it.
+            start
+        } else {
+            shift(right)?
+        };
+        ranges.push((first, last));
+        end_records.push((last, e, i));
+    }
+    let depths = crate::parts::smart_tags::bookmark_depths(ranges.iter().copied())?;
+    end_records.sort_unstable_by_key(|&(cp, old_index, _)| (cp, old_index));
+    for (i, ((left, _), start_record)) in ranges
+        .iter()
+        .zip(begins.records.chunks_exact_mut(6))
+        .enumerate()
+    {
+        begins.cps[i] = *left;
+        start_record[4..6].copy_from_slice(&depths[left].0.to_le_bytes());
+    }
+    for (i, (right, _, owner)) in end_records.into_iter().enumerate() {
+        ends.cps[i] = right;
+        let index = u16::try_from(i).map_err(|_| corrupted("smart-tag end index exceeds u16"))?;
+        let owner_index =
+            u16::try_from(owner).map_err(|_| corrupted("smart-tag start index exceeds u16"))?;
+        begins.records[owner * 6..owner * 6 + 2].copy_from_slice(&index.to_le_bytes());
+        ends.records[i * 4..i * 4 + 2].copy_from_slice(&owner_index.to_le_bytes());
+        ends.records[i * 4 + 2..i * 4 + 4].copy_from_slice(&depths[&right].1.to_le_bytes());
+    }
+    begins.cps[count] = shift(begins.cps[count])?;
+    ends.cps[count] = shift(ends.cps[count])?;
     Ok(())
 }

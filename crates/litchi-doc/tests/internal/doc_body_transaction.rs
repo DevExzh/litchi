@@ -501,6 +501,21 @@ fn clamped_smart_tag_ends_reopen_with_their_property_bags_and_depths() {
     let after = after.document().unwrap();
     let old = &before.smart_tags().expect("source tags").tags;
     let new = &after.smart_tags().expect("edited tags").tags;
+    let target = before
+        .body_paragraph(at)
+        .unwrap()
+        .unwrap()
+        .cp_range()
+        .unwrap();
+    let selected: Vec<_> = old
+        .iter()
+        .zip(new)
+        .filter(|(tag, _)| {
+            target.start() <= tag.start && tag.end < target.end() && tag.start < tag.end
+        })
+        .collect();
+    assert!(!selected.is_empty());
+    assert!(selected.iter().all(|(_, tag)| tag.start == tag.end));
     assert_eq!(old.len(), new.len());
     assert!(
         old.iter()
