@@ -2490,10 +2490,13 @@ fn layout_placeholders(master: &[Shape], role: LayoutRole) -> Vec<Shape> {
         };
         if keep {
             let mut copy = shape.clone();
-            copy.text = copy.text.map(|mut text| {
+            if matches!(
+                placeholder.kind,
+                PlaceholderKind::Title | PlaceholderKind::Body
+            ) && let Some(text) = &mut copy.text
+            {
                 text.paragraphs.truncate(1);
-                text
-            });
+            }
             shapes.push(copy);
         }
     }
@@ -2519,6 +2522,21 @@ pub(super) const fn role_name(role: LayoutRole) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_layout_keeps_every_master_footer_paragraph() {
+        let mut footer = Shape::new(7, ShapeKind::Shape { text_box: true });
+        footer.placeholder = Some(Placeholder {
+            kind: PlaceholderKind::Footer,
+            index: 3,
+        });
+        footer.text = Some(plain_body("Laboratory\rMartin Marcus"));
+        let layout = layout_placeholders(&[footer], LayoutRole::Blank);
+        assert_eq!(
+            layout[0].text.as_ref().unwrap().text(),
+            "Laboratory\nMartin Marcus"
+        );
+    }
 
     #[test]
     fn master_units_convert_to_emus() {
