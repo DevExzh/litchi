@@ -75,8 +75,8 @@ pub(super) fn splice_checking_ranges(
     Ok(())
 }
 
-/// Clamp a tag to its surviving text. A wholly replaced tag, or one whose
-/// two surviving pieces would need separate property bags, becomes empty.
+/// Clamp a tag to its surviving text. A tag around the whole edited text
+/// covers the new text; a wholly replaced tag becomes empty.
 /// The start order (and therefore the property-bag order) stays fixed.
 pub(super) fn splice_bookmarks(
     tables: &mut [CpTable],
@@ -138,11 +138,16 @@ pub(super) fn splice_bookmarks(
         if right < left {
             return Err(corrupted("smart-tag end precedes its start"));
         }
-        let first = shift(left)?;
+        let mut first = shift(left)?;
         let last = if left < end && start < right && left != right {
-            if left < start {
+            if left <= start && end <= right && (left < start || end < right) {
+                // A tag around the whole edited text keeps covering it.
                 report.record(Defect::EditedAdvisoryRange, 117);
-                if right <= end { start } else { first }
+                first = left;
+                shift(right)?
+            } else if left < start {
+                report.record(Defect::EditedAdvisoryRange, 117);
+                start
             } else {
                 report.record(
                     Defect::EditedAdvisoryRange,
@@ -181,4 +186,47 @@ pub(super) fn splice_bookmarks(
     begins.cps[count] = shift(begins.cps[count])?;
     ends.cps[count] = shift(ends.cps[count])?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One smart tag over `range` in a 20-character story: its FBKF start
+    /// record (end index, `bkc`, depth) and its FBKLD end record.
+    fn tag(range: (u32, u32)) -> Vec<CpTable> {
+        vec![
+            CpTable {
+                index: 115,
+                cps: vec![range.0, 20],
+                records: vec![0, 0, 0, 0, 0, 0],
+            },
+            CpTable {
+                index: 117,
+                cps: vec![range.1, 20],
+                records: vec![0, 0, 0, 0],
+            },
+        ]
+    }
+
+    fn spliced(range: (u32, u32), start: u32, end: u32, added: u32) -> (u32, u32) {
+        let mut tables = tag(range);
+        let mut report = ToleranceReport::default();
+        splice_bookmarks(&mut tables, start, end, added, &mut report).unwrap();
+        (tables[0].cps[0], tables[1].cps[0])
+    }
+
+    #[test]
+    fn a_tag_around_the_edit_covers_the_new_text() {
+        assert_eq!(spliced((2, 10), 4, 6, 5), (2, 13));
+        assert_eq!(spliced((4, 10), 4, 6, 1), (4, 9));
+        assert_eq!(spliced((2, 6), 4, 6, 3), (2, 7));
+    }
+
+    #[test]
+    fn a_tag_partly_or_wholly_replaced_keeps_only_its_old_text() {
+        assert_eq!(spliced((2, 8), 4, 10, 1), (2, 4));
+        assert_eq!(spliced((6, 12), 4, 8, 1), (5, 9));
+        assert_eq!(spliced((4, 8), 2, 10, 3), (5, 5));
+    }
 }
