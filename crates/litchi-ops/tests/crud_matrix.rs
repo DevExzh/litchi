@@ -202,6 +202,10 @@ const SPECS: &[Spec] = &[
             "ole/xls/WithConditionalFormatting.xls",
             "ole/xls/WithHyperlink.xls",
             "ole/xls/SimpleWithPageBreaks.xls",
+            // Read-only worksheet features: a table, a chart with its
+            // series and axes, and merged cells; and a PivotTable.
+            "microsoft-office/excel/excel-values-formulas-chart.xls",
+            "libreoffice-core/sc/qa/unit/data/xls/pivottable_empty_item.xls",
         ],
     },
     Spec {
@@ -1072,6 +1076,17 @@ const RECIPES: &[Recipe] = &[
         parent: "/sheet[1]",
         props: &[],
         start: true,
+    },
+    // A BIFF8 defined name needs its name and a sheet-qualified formula; the
+    // fixtures' own names are built-in names, which keep their definition, so
+    // this added name is also the one `set` can rename.
+    Recipe {
+        format: "xls",
+        element: "namedrange",
+        fixture: "create()",
+        parent: "/",
+        props: &[("name", "Totals"), ("ref", "Sheet1!$A$1:$B$2")],
+        start: false,
     },
     Recipe {
         format: "ods",
