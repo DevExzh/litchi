@@ -49,19 +49,22 @@ impl Link {
     }
 }
 
-/// Text without DOC control characters, tabs kept.
+/// Displayed text omits field and anchor marks and retains tabs and breaks.
 pub(super) fn visible(text: &str) -> Cow<'_, str> {
-    if text
-        .chars()
-        .any(|character| character.is_control() && character != '\t')
-    {
-        Cow::Owned(
-            text.chars()
-                .filter(|character| !character.is_control() || *character == '\t')
-                .collect(),
-        )
+    if text.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\n')) {
+        Cow::Owned(text.chars().filter_map(visible_char).collect())
     } else {
         Cow::Borrowed(text)
+    }
+}
+
+fn visible_char(c: char) -> Option<char> {
+    match c {
+        '\x0b' => Some('\n'),
+        '\x0c' | '\x0e' => Some('\r'),
+        '\t' | '\n' => Some(c),
+        _ if c.is_control() => None,
+        _ => Some(c),
     }
 }
 
@@ -86,8 +89,7 @@ pub(super) fn result_text(text: &str) -> Cow<'_, str> {
                 stack.pop();
             },
             _ if stack.iter().any(|instruction| *instruction) => {},
-            _ if character.is_control() && character != '\t' => {},
-            _ => output.push(character),
+            _ => output.extend(visible_char(character)),
         }
     }
     Cow::Owned(output)

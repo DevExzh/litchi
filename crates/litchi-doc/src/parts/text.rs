@@ -10,6 +10,21 @@ use super::fib::FileInformationBlock;
 use litchi_core::binary::{read_u16_le, read_u32_le};
 use std::sync::Arc;
 
+/// Project stored Word breaks into plain text. A manual line break becomes LF;
+/// a page, section or column break becomes CR, Word's paragraph separator.
+/// Each substitution preserves UTF-16 character positions.
+#[must_use]
+pub fn plain_text_breaks(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.contains(['\x0b', '\x0c', '\x0e']) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    std::borrow::Cow::Owned(text.chars().map(|c| match c {
+        '\x0b' => '\n',
+        '\x0c' | '\x0e' => '\r',
+        other => other,
+    }).collect())
+}
+
 /// Size of a `PieceDescriptor` in bytes (8 bytes as per Apache POI)
 pub const PIECE_DESCRIPTOR_SIZE: usize = 8;
 
@@ -59,7 +74,7 @@ impl TextExtractor {
 
     /// Extract all text from the document.
     pub fn extract_all_text(&self) -> Result<String> {
-        Ok(self.text.as_ref().clone())
+        Ok(plain_text_breaks(&self.text).into_owned())
     }
 
     /// Get a reference to the full extracted text.

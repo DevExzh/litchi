@@ -40,7 +40,7 @@ impl Run {
     pub fn text(&self) -> Result<String> {
         match self {
             #[cfg(feature = "doc")]
-            Self::Doc(run) => Ok(run.text()?.to_owned()),
+            Self::Doc(run) => Ok(litchi_doc::parts::text::plain_text_breaks(run.text()?).into_owned()),
             #[cfg(feature = "docx")]
             Self::Docx(run) => Ok(run.text()?),
             #[cfg(feature = "rtf")]

@@ -627,7 +627,7 @@ impl<'a> DocumentView<'a> {
                     let text = paragraph
                         .text()
                         .map_err(|error| writer.document_error(Error::from(error)))?;
-                    writer.write_object(TextObjectKind::Paragraph, text)?;
+                    writer.write_object(TextObjectKind::Paragraph, &litchi_doc::parts::text::plain_text_breaks(text))?;
                 }
                 doc.check_source()
                     .map_err(|error| writer.document_error(error))?;

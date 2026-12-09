@@ -14,6 +14,8 @@ use litchi_core::{FileFormat, Position};
 
 use super::Doc;
 use super::children::Children;
+use super::marks::visible;
+use litchi_doc::parts::text::plain_text_breaks;
 use super::spec::{self, Kind};
 use crate::error::Result;
 use crate::node::{
@@ -320,9 +322,9 @@ impl<'f> Node<'f> {
         match &self.item {
             Item::BodyParagraph { position, text, .. } => {
                 if let Some(text) = text {
-                    return Ok(Some(Cow::Borrowed(text)));
+                    return Ok(Some(plain_text_breaks(text)));
                 }
-                Ok(Some(Cow::Borrowed(
+                Ok(Some(plain_text_breaks(
                     self.doc.body_paragraph_at(*position)?.ok_or_else(|| {
                         crate::Error::new(
                             crate::Code::PathNotFound,
@@ -389,8 +391,8 @@ impl<'f> Node<'f> {
                 text.truncate(end);
                 Ok(Some(Cow::Owned(text)))
             },
-            Item::FormField(form) => Ok(form.cached_result().map(Cow::Borrowed)),
-            Item::Revision(rev) => Ok(Some(Cow::Borrowed(self.doc.reader()?.revision_text(rev)))),
+            Item::FormField(form) => Ok(form.cached_result().map(plain_text_breaks)),
+            Item::Revision(rev) => Ok(Some(plain_text_breaks(self.doc.reader()?.revision_text(rev)))),
             Item::Hyperlink(link) => Ok(Some(link.text())),
             Item::Field(field) | Item::Toc(field) => {
                 Ok(field.result.as_deref().map(super::marks::result_text))
@@ -618,23 +620,6 @@ const fn kind_step(kind: Kind) -> &'static str {
         Kind::FormField => "formfield",
         Kind::Revision => "revision",
         Kind::Picture => "picture",
-    }
-}
-
-/// Text without DOC control characters (marks, field delimiters, note and
-/// annotation references), tabs kept.
-fn visible(text: &str) -> Cow<'_, str> {
-    if text
-        .chars()
-        .any(|character| character.is_control() && character != '\t')
-    {
-        Cow::Owned(
-            text.chars()
-                .filter(|character| !character.is_control() || *character == '\t')
-                .collect(),
-        )
-    } else {
-        Cow::Borrowed(text)
     }
 }
 
