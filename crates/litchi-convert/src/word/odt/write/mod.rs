@@ -55,6 +55,9 @@ fn package_bytes(doc: &Document, rec: &mut Recorder<'_>) -> Result<Vec<u8>> {
         pkg.add_xml("content.xml", content.as_bytes())?;
         pkg.add_xml("styles.xml", shell.to_xml().as_bytes())?;
         pkg.add_xml("meta.xml", metadata.as_bytes())?;
+        if !doc.endnotes.is_empty() {
+            pkg.add_xml("settings.xml", ENDNOTE_SETTINGS.as_bytes())?;
+        }
         for (i, math) in w.equations.iter().enumerate() {
             let path = format!("Formula{}/", i + 1);
             pkg.writer()
@@ -70,6 +73,20 @@ fn package_bytes(doc: &Document, rec: &mut Recorder<'_>) -> Result<Vec<u8>> {
         Ok(())
     })
 }
+
+/// Word sets endnotes directly after the text; LibreOffice otherwise gives
+/// them pages of their own. The setting is application-specific, so other
+/// consumers ignore it; the configuration set name is a QName in the `ooo`
+/// namespace.
+const ENDNOTE_SETTINGS: &str = concat!(
+    r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+    r#"<office:document-settings xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" "#,
+    r#"xmlns:config="urn:oasis:names:tc:opendocument:xmlns:config:1.0" "#,
+    r#"xmlns:ooo="http://openoffice.org/2004/office" office:version="1.3">"#,
+    r#"<office:settings><config:config-item-set config:name="ooo:configuration-settings">"#,
+    r#"<config:config-item config:name="ContinuousEndnotes" config:type="boolean">true</config:config-item>"#,
+    r#"</config:config-item-set></office:settings></office:document-settings>"#,
+);
 
 struct Media<'d> {
     ext: &'static str,

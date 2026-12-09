@@ -232,7 +232,9 @@ impl Writer<'_, '_, '_> {
         Ok(())
     }
 
-    fn section_columns(&mut self, c: &Columns) -> String {
+    /// The section style of columns `c`. Word balances a section's columns
+    /// only when a continuous section break ends it.
+    fn section_columns(&mut self, c: &Columns, balance: bool) -> String {
         if c.count <= 1 && c.explicit.is_empty() {
             return String::new();
         }
@@ -261,7 +263,11 @@ impl Writer<'_, '_, '_> {
         }
         let props = element(
             "style:section-properties",
-            "",
+            if balance {
+                ""
+            } else {
+                " text:dont-balance-text-columns=\"true\""
+            },
             &element("style:columns", &a, &children),
         );
         self.optional_style("section", None, String::new(), props)
@@ -274,7 +280,12 @@ impl Writer<'_, '_, '_> {
             let end = section.end.clamp(start, self.doc.body.len());
             let p = &section.props;
             let loc = Location::Section { index: i };
-            let style = self.section_columns(&p.columns);
+            let balance = self
+                .doc
+                .sections
+                .get(i + 1)
+                .is_some_and(|next| next.props.start == SectionStart::Continuous);
+            let style = self.section_columns(&p.columns, balance);
             styled(out, "text:section", "text:style-name", &style);
             attr(out, "text:name", &format!("Section{}", i + 1));
             out.push('>');

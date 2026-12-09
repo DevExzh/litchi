@@ -959,3 +959,61 @@ fn a_header_repeated_on_two_master_pages_keeps_unique_bookmarks_and_paired_annot
         );
     }
 }
+
+#[test]
+fn endnotes_follow_the_text_and_only_a_continuous_break_balances_columns() {
+    use compose::{Columns, Section, SectionProps, SectionStart};
+    let columns = Columns {
+        count: 2,
+        ..Default::default()
+    };
+    let doc = Document {
+        body: vec![paragraph("balanced"), paragraph("filled in order")],
+        sections: vec![
+            Section {
+                end: 1,
+                props: SectionProps {
+                    columns: columns.clone(),
+                    ..Default::default()
+                },
+                headers: Default::default(),
+                footers: Default::default(),
+            },
+            Section {
+                end: 2,
+                props: SectionProps {
+                    start: SectionStart::Continuous,
+                    columns,
+                    ..Default::default()
+                },
+                headers: Default::default(),
+                footers: Default::default(),
+            },
+        ],
+        ..Default::default()
+    };
+    let out = convert(&docx(&doc), FileFormat::Odt, &Options::new()).unwrap();
+    let package = litchi_odf_common::core::OwnedPackage::from_bytes(out.output).unwrap();
+    let content = String::from_utf8(package.get_file("content.xml").unwrap()).unwrap();
+    let section_style = |name: &str| {
+        let tag = "<text:section text:style-name=\"";
+        let at = content.find(&format!("text:name=\"{name}\"")).unwrap();
+        let start = content[..at].rfind(&tag).unwrap() + tag.len();
+        let style = &content[start..start + content[start..].find('"').unwrap()];
+        let def = format!("<style:style style:name=\"{style}\" style:family=\"section\"");
+        let at = content.find(&def).unwrap();
+        content[at..at + content[at..].find("</style:style>").unwrap()].to_owned()
+    };
+    assert!(!section_style("Section1").contains("dont-balance-text-columns"));
+    assert!(section_style("Section2").contains("text:dont-balance-text-columns=\"true\""));
+    assert!(package.get_file("settings.xml").is_err());
+
+    let path = common::corpus_root().join("word/word-tables-layout.docx");
+    let out = convert(&common::read(&path), FileFormat::Odt, &Options::new()).unwrap();
+    let package = litchi_odf_common::core::OwnedPackage::from_bytes(out.output).unwrap();
+    let settings = String::from_utf8(package.get_file("settings.xml").unwrap()).unwrap();
+    assert!(settings.contains(
+        "<config:config-item config:name=\"ContinuousEndnotes\" config:type=\"boolean\">true</config:config-item>"
+    ));
+    assert!(settings.contains("xmlns:ooo=\"http://openoffice.org/2004/office\""));
+}
