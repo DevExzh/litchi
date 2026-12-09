@@ -16,6 +16,19 @@ pip install litchi-py
 Until a release is published on PyPI, build the package from source; see
 [Building the Python bindings](python-build.md).
 
+## Markdown export
+
+`File.to_markdown()` returns Markdown as a string. Pass `hard_breaks=True`
+to render a manual line break with a backslash followed by a line feed.
+The default emits a line feed. Cell line breaks use `<br>` in both modes.
+
+```python
+import litchi_py
+
+with litchi_py.open("document.docx") as file:
+    markdown = file.to_markdown(hard_breaks=True)
+```
+
 ## The unified API
 
 `litchi_py.open(path)` (or `open_bytes(data)`) detects the format from the

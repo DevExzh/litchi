@@ -478,6 +478,23 @@ impl File {
             .map_err(PyErr::from)
     }
 
+    /// Export the file as Markdown. Set hard_breaks to request visible manual line breaks.
+    #[pyo3(signature = (*, hard_breaks = false))]
+    fn to_markdown(&self, py: Python<'_>, hard_breaks: bool) -> PyResult<String> {
+        use litchi::markdown::{LineBreakStyle, MarkdownOptions, ToMarkdown};
+
+        let file = self.handle()?;
+        let mut options = MarkdownOptions::new();
+        if hard_breaks {
+            options.line_break_style = LineBreakStyle::Hard;
+        }
+        py.detach(|| {
+            file.to_markdown_with_options(&options)
+                .map_err(|error| Failure::read(&error))
+        })
+        .map_err(PyErr::from)
+    }
+
     /// The document properties (title, author, dates, counts, ...), as a
     /// dict with the keys that are set; dates are ISO 8601 text.
     ///

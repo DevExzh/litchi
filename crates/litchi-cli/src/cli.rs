@@ -71,6 +71,8 @@ pub(crate) enum Command {
     Query(Query),
     /// Render a document view: text, annotated, outline, stats or issues.
     View(View),
+    /// Export the file as Markdown.
+    Markdown(Markdown),
     /// Set properties on the node at a path, or on every match of a scoped
     /// selector.
     Set(Set),
@@ -121,6 +123,16 @@ pub(crate) enum Command {
     /// relationships and their targets, XML well-formedness and the format
     /// owner's checks. Exits 1 when an error is found.
     Validate(Validate),
+}
+
+/// Markdown export arguments.
+#[derive(Debug, Args)]
+pub(crate) struct Markdown {
+    /// Source file.
+    pub(crate) file: PathBuf,
+    /// Write a CommonMark hard break for each manual line break.
+    #[arg(long)]
+    pub(crate) hard_breaks: bool,
 }
 
 /// Cross-format conversion arguments.

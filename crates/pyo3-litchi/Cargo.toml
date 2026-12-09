@@ -25,6 +25,7 @@ litchi = { path = "../litchi", default-features = false, features = [
     "iwork",
     "rtf",
     "equation",
+    "markdown",
     "images",
     "eval",
     "conversion",

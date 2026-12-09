@@ -921,6 +921,9 @@ class File:
     def text(self) -> str:
         """All text of the document, in reading order."""
         ...
+    def to_markdown(self, *, hard_breaks: bool = False) -> str:
+        """Export the file as Markdown with optional CommonMark hard breaks."""
+        ...
     def metadata(self) -> Optional[Metadata]:
         """The document properties that are set, or None when the format
         reports none."""

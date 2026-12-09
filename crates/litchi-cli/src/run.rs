@@ -31,6 +31,7 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
         Command::Get(args) => get(&args, json, out),
         Command::Query(args) => query(&args, json, out),
         Command::View(args) => view(&args, json, out),
+        Command::Markdown(args) => markdown(&args, json, out),
         Command::Capabilities(args) => capabilities(&args, json, out),
         Command::Schema(args) => schema(&args, json, out),
         Command::Set(args) => {
@@ -250,6 +251,23 @@ fn query(args: &cli::Query, json: bool, out: &mut impl Write) -> Result<u8> {
             render::node_text(out, &node.view_with(options), 0)?;
         }
         writeln!(out, "{} matches", nodes.len()).map_err(|error| render::io(&error))?;
+    }
+    Ok(exit::OK)
+}
+
+fn markdown(args: &cli::Markdown, json: bool, out: &mut impl Write) -> Result<u8> {
+    use litchi_ops::markdown::{LineBreakStyle, MarkdownOptions, ToMarkdown};
+
+    let mut options = MarkdownOptions::new();
+    if args.hard_breaks {
+        options.line_break_style = LineBreakStyle::Hard;
+    }
+    let text = crate::limits::open(&args.file)?.to_markdown_with_options(&options)?;
+    if json {
+        render::json(out, &text)?;
+    } else {
+        out.write_all(text.as_bytes())
+            .map_err(|error| render::io(&error))?;
     }
     Ok(exit::OK)
 }
