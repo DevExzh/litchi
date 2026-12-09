@@ -20,6 +20,8 @@ use crate::table::{Cell, Row, Table};
 /// Where one paragraph falls among a story's top-level blocks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Placement {
+    /// A section mark between tables closes one table before the next starts.
+    TableSeparator,
     /// A paragraph outside every table (depth 0).
     Paragraph,
     /// The first paragraph of a top-level table (depth 1, no table open).
@@ -45,7 +47,16 @@ pub(crate) struct BlockGrouper {
 
 impl BlockGrouper {
     /// Place the next paragraph, whose table depth is `depth`.
-    pub(crate) fn place(&mut self, depth: u32) -> Placement {
+    pub(crate) fn place(&mut self, depth: u32, only_section_mark: bool) -> Placement {
+        // A section mark with no text right after a table only ends the
+        // table and its section; it holds nothing to read or edit, so it is
+        // not exposed as a body paragraph and later `/body/p[N]` addresses
+        // do not shift. A section mark that ends text before a table is a
+        // paragraph: its text is content.
+        if self.table_open && only_section_mark {
+            self.table_open = false;
+            return Placement::TableSeparator;
+        }
         if self.table_open && depth >= 1 {
             return Placement::TableContinue;
         }
@@ -268,7 +279,10 @@ mod tests {
 
     fn placements(depths: &[u32]) -> Vec<Placement> {
         let mut grouper = BlockGrouper::default();
-        depths.iter().map(|&depth| grouper.place(depth)).collect()
+        depths
+            .iter()
+            .map(|&depth| grouper.place(depth, false))
+            .collect()
     }
 
     #[test]

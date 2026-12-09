@@ -108,6 +108,9 @@ impl Story {
 /// The native value a node stands for.
 #[derive(Clone)]
 pub(crate) enum Item<'f> {
+    Picture(Arc<super::objects::Picture>),
+    Revision(Arc<litchi_doc::Revision>),
+    FormField(Arc<litchi_doc::LegacyFormField>),
     /// The root, the body or the comment collection.
     Bare,
     /// An ordinary main-story paragraph (`/body/p[N]`).
@@ -128,7 +131,7 @@ pub(crate) enum Item<'f> {
     },
     Table(Arc<litchi_doc::Table>),
     Row(Arc<litchi_doc::Row>),
-    Cell(Arc<litchi_doc::Cell>),
+    Cell(Arc<litchi_doc::Cell>, Option<i32>),
     Story {
         story: Arc<Story>,
         /// The note's 1-based ordinal (`footnote[N]`); 0 for other stories.
@@ -257,6 +260,21 @@ impl<'f> Node<'f> {
         }
     }
 
+    pub(super) fn cell(&self, row: &litchi_doc::Row, cell: litchi_doc::Cell, index: usize) -> Self {
+        let width = row
+            .properties()
+            .and_then(|p| {
+                let bounds = p.cell_boundaries.get(index..)?.get(..2)?;
+                Some(i32::from(bounds[1]) - i32::from(bounds[0]))
+            })
+            .filter(|w| *w >= 0);
+        self.child(
+            Kind::Cell,
+            Item::Cell(Arc::new(cell), width),
+            Position::new(index),
+        )
+    }
+
     /// The element kind.
     #[must_use]
     pub const fn element_kind(&self) -> Kind {
@@ -357,7 +375,7 @@ impl<'f> Node<'f> {
         match &self.item {
             Item::BodyParagraph { .. } | Item::Paragraph(_) => self.paragraph_text(),
             Item::Run { run, .. } => Ok(Some(visible(run.text()?))),
-            Item::Cell(cell) => Ok(Some(visible(cell.text()?))),
+            Item::Cell(cell, _) => Ok(Some(visible(cell.text()?))),
             Item::Story { story, .. } => {
                 let mut text = String::new();
                 for (index, paragraph) in story.paragraphs().iter().enumerate() {
@@ -371,6 +389,8 @@ impl<'f> Node<'f> {
                 text.truncate(end);
                 Ok(Some(Cow::Owned(text)))
             },
+            Item::FormField(form) => Ok(form.cached_result().map(Cow::Borrowed)),
+            Item::Revision(rev) => Ok(Some(Cow::Borrowed(self.doc.reader()?.revision_text(rev)))),
             Item::Hyperlink(link) => Ok(Some(link.text())),
             Item::Field(field) | Item::Toc(field) => {
                 Ok(field.result.as_deref().map(super::marks::result_text))
@@ -469,11 +489,13 @@ impl<'f> Node<'f> {
             Item::Run { run, .. } => (spec::RUN_PROPS, NodeProps::Run { run, doc: self.doc }),
             Item::Table(table) => (spec::TABLE_PROPS, NodeProps::Table(table)),
             Item::Row(row) => (spec::ROW_PROPS, NodeProps::Row(row)),
-            Item::Cell(cell) => (spec::CELL_PROPS, NodeProps::Cell(cell)),
+            Item::Cell(cell, width) => (spec::CELL_PROPS, NodeProps::Cell(cell, *width)),
             Item::Story { story, number } => match story.as_ref() {
                 Story::HeaderFooter(story) => (spec::STORY_PROPS, NodeProps::HeaderFooter(story)),
                 Story::Note(_) => (spec::NOTE_PROPS, NodeProps::Note(*number)),
-                Story::Comment(story) => (spec::COMMENT_PROPS, NodeProps::Comment(story)),
+                Story::Comment(comment) => {
+                    (spec::COMMENT_PROPS, NodeProps::Comment { comment, doc })
+                },
             },
             Item::Bare => match self.kind {
                 Kind::Styles => (
@@ -545,6 +567,9 @@ impl<'f> Node<'f> {
             },
             Item::Hyperlink(link) => (spec::HYPERLINK_PROPS, NodeProps::Hyperlink { doc, link }),
             Item::Bookmark(bookmark) => (spec::BOOKMARK_PROPS, NodeProps::Bookmark(bookmark)),
+            Item::Picture(pic) => (spec::PICTURE_PROPS, NodeProps::Picture(pic)),
+            Item::FormField(form) => (spec::FORM_PROPS, NodeProps::FormField(form)),
+            Item::Revision(rev) => (spec::REVISION_PROPS, NodeProps::Revision(rev)),
             Item::Field(field) => (spec::FIELD_PROPS, NodeProps::Field(field)),
             Item::Toc(field) => (spec::TOC_PROPS, NodeProps::Toc(field)),
             Item::Section(section) => (spec::SECTION_PROPS, NodeProps::Section(section)),
@@ -590,6 +615,9 @@ const fn kind_step(kind: Kind) -> &'static str {
         Kind::TextBox => "textbox",
         Kind::Shape => "shape",
         Kind::Equation => "equation",
+        Kind::FormField => "formfield",
+        Kind::Revision => "revision",
+        Kind::Picture => "picture",
     }
 }
 
@@ -614,6 +642,9 @@ fn visible(text: &str) -> Cow<'_, str> {
 /// order.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum NodeProps<'a> {
+    Picture(&'a super::objects::Picture),
+    Revision(&'a litchi_doc::Revision),
+    FormField(&'a litchi_doc::LegacyFormField),
     Paragraph {
         paragraph: &'a litchi_doc::Paragraph,
         doc: &'a Doc,
@@ -624,10 +655,13 @@ pub(crate) enum NodeProps<'a> {
     },
     Table(&'a litchi_doc::Table),
     Row(&'a litchi_doc::Row),
-    Cell(&'a litchi_doc::Cell),
+    Cell(&'a litchi_doc::Cell, Option<i32>),
     HeaderFooter(&'a litchi_doc::HeaderFooter),
     Note(usize),
-    Comment(&'a litchi_doc::Comment),
+    Comment {
+        comment: &'a litchi_doc::Comment,
+        doc: &'a Doc,
+    },
     /// `/styles` (style count) or `/numbering` (definition and instance
     /// counts).
     Count(usize, usize),
@@ -701,6 +735,7 @@ impl<'a> NodeProps<'a> {
                     20 => paragraph_value(doc, paragraph, K::ListStyle),
                     21 => paragraph_value(doc, paragraph, K::Start),
                     22 => paragraph_value(doc, paragraph, K::Level),
+                    23..=33 => super::parts::paragraph_layout(properties, index),
                     _ => None,
                 }
             },
@@ -730,9 +765,29 @@ impl<'a> NodeProps<'a> {
                 10 => run.is_superscript().then_some(Value::Bool(true)),
                 11 => run.is_subscript().then_some(Value::Bool(true)),
                 12 => super::parts::run_style(doc, run),
+                13 => run
+                    .properties()
+                    .highlight
+                    .map(|c| Value::Token(super::parts::highlight(c))),
+                14 | 15 => run
+                    .properties()
+                    .is_vanish
+                    .or(run.properties().is_hidden)
+                    .map(Value::Bool),
+                16 => run.properties().is_double_strikethrough.map(Value::Bool),
                 _ => None,
             },
             Self::Table(table) => match index {
+                2 => {
+                    let p = table.properties()?;
+                    p.preferred_width
+                        .map(super::parts::width_value)
+                        .or_else(|| {
+                            let width = i32::from(*p.cell_boundaries.last()?)
+                                - i32::from(*p.cell_boundaries.first()?);
+                            (width >= 0).then(|| Value::Text(Cow::Owned(format!("{width}dxa"))))
+                        })
+                },
                 0 => table
                     .row_count()
                     .ok()
@@ -749,7 +804,28 @@ impl<'a> NodeProps<'a> {
                 0 => Some(Value::Bool(row.is_header())),
                 _ => None,
             },
-            Self::Cell(cell) => match index {
+            Self::Cell(cell, grid_width) => match index {
+                2 => cell
+                    .properties()
+                    .and_then(|p| p.preferred_width)
+                    .map(super::parts::width_value)
+                    .or_else(|| grid_width.map(|w| Value::Text(Cow::Owned(format!("{w}dxa"))))),
+                3 => {
+                    use litchi_doc::parts::tap::VerticalMergeStatus as M;
+                    match cell.vertical_merge_status()? {
+                        M::None => None,
+                        M::First => Some(Value::Token("restart")),
+                        M::Merged => Some(Value::Token("continue")),
+                    }
+                },
+                4 => {
+                    use litchi_doc::parts::tap::CellMergeStatus as M;
+                    match cell.properties()?.merge_status {
+                        M::None => None,
+                        M::First => Some(Value::Token("restart")),
+                        M::Merged => Some(Value::Token("continue")),
+                    }
+                },
                 1 => cell
                     .background_color()
                     .map(|(red, green, blue)| Value::Color(Color::rgb(red, green, blue))),
@@ -763,7 +839,18 @@ impl<'a> NodeProps<'a> {
                 1 => i64::try_from(number).ok().map(Value::Int),
                 _ => None,
             },
-            Self::Comment(comment) => match index {
+            Self::Comment { comment, doc } => match index {
+                3 => comment
+                    .extended_metadata?
+                    .modified_at
+                    .map(|t| Value::Text(Cow::Owned(super::objects::date(t)))),
+                // The paragraph holding the commented range's start, or the
+                // comment's reference mark without a range, as DOCX reads it.
+                4 => super::marks::anchor_path(
+                    doc,
+                    comment.range_start.unwrap_or(comment.reference_position),
+                )
+                .map(|path| Value::Text(Cow::Owned(path))),
                 1 => Some(Value::Text(Cow::Borrowed(comment.author.as_str()))),
                 2 => Some(Value::Text(Cow::Borrowed(comment.initials.as_str()))),
                 _ => None,
@@ -789,6 +876,9 @@ impl<'a> NodeProps<'a> {
             Self::Section(section) => super::marks::section_value(section, index),
             Self::Tab(stop) => super::marks::tab_value(stop, index),
             Self::TextBox(text_box) => super::marks::text_box_value(text_box, index),
+            Self::Picture(pic) => super::objects::picture_value(pic, index),
+            Self::FormField(form) => super::objects::form_value(form, index),
+            Self::Revision(rev) => super::objects::revision_value(rev, index),
             Self::Shape(anchor) => super::marks::shape_value(anchor, index),
             Self::Equation { doc, equation } => {
                 super::equations::equation_value(doc, equation, index)
@@ -853,7 +943,7 @@ impl<'f> Project<'f> for Node<'f> {
             Item::Run { .. } => 0,
             Item::Table(table) => table.row_count()?,
             Item::Row(row) => row.cell_count()?,
-            Item::Cell(cell) => cell.paragraphs()?.len(),
+            Item::Cell(cell, _) => cell.paragraphs()?.len(),
             Item::Story { story, .. } => story.paragraphs().len(),
             Item::Style(..)
             | Item::Num(_)
@@ -866,6 +956,9 @@ impl<'f> Project<'f> for Node<'f> {
             | Item::Tab(_)
             | Item::TextBox(_)
             | Item::Shape(_)
+            | Item::Picture(_)
+            | Item::Revision(..)
+            | Item::FormField(_)
             | Item::Equation(_) => 0,
             Item::AbstractNum(_) => Children::of(self).count(),
         };

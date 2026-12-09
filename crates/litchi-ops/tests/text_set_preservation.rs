@@ -685,9 +685,9 @@ mod workbook {
     }
 }
 
-/// DOC: a paragraph text set is refused when the paragraph holds a
-/// picture, a field, a note reference or another control character (the
-/// leaf's dependency refusals); bookmarks are kept and shifted.
+/// DOC retains picture and field controls when the displayed replacement
+/// fits a single segment. A note reference and a cross-anchor splice still
+/// require an explicit structural operation.
 #[cfg(feature = "doc")]
 mod doc {
     use litchi_ops::{Code, props};
@@ -695,11 +695,9 @@ mod doc {
     use super::support::{open, refused, text};
 
     #[test]
-    fn pictures_fields_and_notes_are_refused() {
+    fn paragraph_edits_preserve_anchors_and_refuse_to_cross_them() {
         for (name, path) in [
             ("ole/doc/testPictures.doc", "/body/p[1]"), // "Sunset: \x01 …"
-            ("ole/doc/testPictures.doc", "/body/p[6]"), // SHAPE field around a picture
-            ("ole/doc/PngPicture.doc", "/body/p[2]"),   // a floating picture
             ("ole/doc/hyperlink.doc", "/body/p[1]"),    // HYPERLINK field
             ("ole/doc/inline-endnote-and-footnote.doc", "/body/p[4]"), // note references
         ] {
@@ -710,6 +708,27 @@ mod doc {
                 Code::UnsupportedCapability,
                 "{name} {path}: {error}"
             );
+        }
+        for (name, path) in [
+            ("ole/doc/testPictures.doc", "/body/p[6]"),
+            ("ole/doc/PngPicture.doc", "/body/p[2]"),
+        ] {
+            let file = open(name);
+            let before = text(&file, path);
+            let changed = file
+                .set(path, props! {litchi_ops::Key::wire("text")=>"Replaced"})
+                .unwrap();
+            let after = text(
+                &litchi_ops::open_bytes(changed.to_bytes().unwrap()).unwrap(),
+                path,
+            );
+            let anchors = |s: &str| {
+                s.chars()
+                    .filter(|c| matches!(c, '\x01' | '\x08' | '\x13'..='\x15'))
+                    .collect::<String>()
+            };
+            assert!(after.contains("Replaced"));
+            assert_eq!(anchors(&before), anchors(&after));
         }
         // A paragraph of plain text is set.
         let file = open("ole/doc/testPictures.doc");
@@ -722,20 +741,17 @@ mod doc {
         assert_eq!(text(&changed, "/body/p[5]"), "Shape:");
     }
 
-    /// `FloatingPictures.doc` tags its style names as smart
-    /// tags whose ends lie inside paragraphs 5 onwards. The set is a typed
-    /// refusal naming the range, not a corrupt file.
     #[test]
-    fn a_smart_tag_boundary_inside_the_paragraph_is_refused() {
+    fn a_smart_tag_boundary_inside_the_paragraph_is_clamped() {
         let file = open("ole/doc/FloatingPictures.doc");
-        let error = refused(&file, "/body/p[5]", "Replaced");
-        assert_eq!(error.code(), Code::UnsupportedCapability, "{error}");
-        let chain =
-            std::iter::successors(std::error::Error::source(&error), |cause| cause.source())
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(" / ");
-        assert!(chain.contains("smart tag"), "{chain}");
+        let changed = file
+            .set(
+                "/body/p[5]",
+                props! {litchi_ops::Key::wire("text")=>"Replaced"},
+            )
+            .unwrap();
+        let reopened = litchi_ops::open_bytes(changed.to_bytes().unwrap()).unwrap();
+        assert_eq!(text(&reopened, "/body/p[5]"), "Replaced");
         // A tag that ends at its paragraph's edge stays editable.
         let changed = file
             .set(

@@ -751,14 +751,17 @@ fn gap_subjects_are_unique() {
 #[test]
 fn doc_enumerates_its_unprojected_element_gaps() {
     let capabilities = Capabilities::of(FileFormat::Doc);
-    // DOC projects styles, numbering, hyperlinks, bookmarks, fields,
-    // sections, tab stops, text boxes, shapes and equations.
-    for element in ["formfield", "picture", "ole", "revision"] {
+    assert!(
+        capabilities
+            .gaps()
+            .any(|gap| gap.subject() == crate::node::spec::Subject::ElementWire("ole"))
+    );
+    for kind in ["formfield", "picture", "revision"] {
+        assert!(capabilities.elements().any(|e| e.data().canonical == kind));
         assert!(
-            capabilities
+            !capabilities
                 .gaps()
-                .any(|gap| gap.subject() == crate::node::spec::Subject::ElementWire(element)),
-            "missing DOC element gap {element}"
+                .any(|gap| gap.subject() == crate::node::spec::Subject::ElementWire(kind))
         );
     }
     let mut subjects = std::collections::HashSet::new();

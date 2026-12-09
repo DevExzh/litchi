@@ -64,6 +64,14 @@
         {
           "element": "section",
           "pathSegment": "section"
+        },
+        {
+          "element": "formfield",
+          "pathSegment": "formfield"
+        },
+        {
+          "element": "revision",
+          "pathSegment": "revision"
         }
       ],
       "properties": {}
@@ -160,6 +168,10 @@
         {
           "element": "equation",
           "pathSegment": "equation"
+        },
+        {
+          "element": "picture",
+          "pathSegment": "picture"
         }
       ],
       "properties": {
@@ -335,6 +347,74 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "lineSpacing": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "lineRule": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "border.between": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "border.bar": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shading": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shading.foreground": {
+          "type": "color",
+          "colorContext": "word",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shading.pattern": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -456,6 +536,49 @@
           "add": false,
           "set": true,
           "get": true
+        },
+        "highlight": {
+          "type": "enum",
+          "values": [
+            "none",
+            "black",
+            "blue",
+            "cyan",
+            "green",
+            "magenta",
+            "red",
+            "yellow",
+            "white",
+            "darkBlue",
+            "darkCyan",
+            "darkGreen",
+            "darkMagenta",
+            "darkRed",
+            "darkYellow",
+            "darkGray",
+            "lightGray"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "vanish": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hidden": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dstrike": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -500,6 +623,12 @@
         },
         "cols": {
           "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "width": {
+          "type": "string",
           "add": false,
           "set": false,
           "get": true
@@ -589,6 +718,32 @@
         "fill": {
           "type": "color",
           "colorContext": "word",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "width": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "vmerge": {
+          "type": "enum",
+          "values": [
+            "restart",
+            "continue"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hmerge": {
+          "type": "enum",
+          "values": [
+            "restart",
+            "continue"
+          ],
           "add": false,
           "set": false,
           "get": true
@@ -855,6 +1010,18 @@
           "get": true
         },
         "initials": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "anchoredTo": {
           "type": "string",
           "add": false,
           "set": false,
@@ -2307,35 +2474,243 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "doc",
+      "element": "picture",
+      "parent": "paragraph",
+      "elementAliases": [
+        "image",
+        "img"
+      ],
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/body/p[N]/picture[M]"
+        ]
+      },
+      "properties": {
+        "width": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "alt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "format": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "floating": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "position": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "src": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "progId": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "doc",
+      "element": "revision",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": true,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/revision[N]"
+        ]
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "start": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "end": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "action": {
+          "type": "enum",
+          "values": [
+            "accept",
+            "reject"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
+    },
+    {
+      "format": "doc",
+      "element": "formfield",
+      "parent": "document",
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "stable": [
+          "/formfield[@name=X]"
+        ],
+        "positional": [
+          "/formfield[N]"
+        ]
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "value": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "checked": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "start": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "end": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hasFormFieldData": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
     {
       "subject": "element",
-      "element": "formfield",
-      "code": "unsupported_capability",
-      "followUp": "DOC FORMTEXT, FORMCHECKBOX and FORMDROPDOWN nodes and writes",
-      "reason": "this native DOC concept is not yet projected into generic paths and queries"
-    },
-    {
-      "subject": "element",
-      "element": "picture",
-      "code": "unsupported_capability",
-      "followUp": "DOC inline and floating pictures as `picture` nodes",
-      "reason": "this native DOC concept is not yet projected into generic paths and queries"
-    },
-    {
-      "subject": "element",
       "element": "ole",
       "code": "unsupported_capability",
       "followUp": "DOC embedded objects as `ole` nodes",
-      "reason": "this native DOC concept is not yet projected into generic paths and queries"
-    },
-    {
-      "subject": "element",
-      "element": "revision",
-      "code": "unsupported_capability",
-      "followUp": "DOC revision nodes and accept/reject",
       "reason": "this native DOC concept is not yet projected into generic paths and queries"
     },
     {
@@ -2502,13 +2877,6 @@
       "code": "unsupported_capability",
       "followUp": "DOC structural batch commands",
       "reason": "DOC atomic batches currently admit paragraph text sets only; structural and read commands remain refused"
-    },
-    {
-      "subject": "view",
-      "mode": "forms",
-      "code": "unsupported_capability",
-      "followUp": "form-fields",
-      "reason": "the forms view needs a form-field projection no adapter provides"
     },
     {
       "subject": "view",

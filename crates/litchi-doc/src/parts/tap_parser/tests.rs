@@ -335,6 +335,25 @@ fn parses_full_color_range_and_raw_shading() {
 }
 
 #[test]
+fn a_nil_pattern_preserves_the_table_row() {
+    let arena = Bump::new();
+    let parser = TapParser::new(&arena);
+    let mut grpprl = table_definition_grpprl(&[2, 0, 0, 100, 0, 200, 0]);
+    let mut raw = vec![0xFF; 10];
+    raw.extend_from_slice(&full_shading([1, 2, 3, 0], [4, 5, 6, 0], u16::MAX));
+    append_variable_sprm(&mut grpprl, 0xD670, &raw);
+    let tap = parser.parse_tap(&grpprl).unwrap();
+    assert_eq!(tap.cell_count, 2);
+    assert!(
+        tap.cell_properties
+            .iter()
+            .all(|cell| cell.shading.is_none())
+    );
+    assert!(tap.cell_properties[0].shading_inherits_from_style);
+    assert!(tap.cell_properties[1].direct_style.shading);
+}
+
+#[test]
 fn rejects_malformed_full_color_shading() {
     let arena = Bump::new();
     let parser = TapParser::new(&arena);

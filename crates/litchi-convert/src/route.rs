@@ -88,11 +88,6 @@ fn through_ir(
 }
 
 /// The word-processing family's route through the composition model.
-///
-/// The DOC and DOCX readers and writers of the model live with the native
-/// word converters, which do not expose them to this route yet, and the ODT
-/// and RTF adapters have not landed; until they do, every word pair outside
-/// the native ones is refused before its source is read.
 #[cfg(feature = "word")]
 mod word {
     use litchi_core::FileFormat;
@@ -101,14 +96,21 @@ mod word {
     use crate::options::Options;
     use crate::report::Converted;
 
-    /// Refuses the pair before reading `_input`: no word format has a
-    /// reader or writer on this route yet.
-    pub(super) const fn convert(
+    pub(super) fn convert(
         source: FileFormat,
         target: FileFormat,
-        _input: &[u8],
-        _options: &Options,
+        input: &[u8],
+        options: &Options,
     ) -> Result<Converted<Vec<u8>>> {
+        #[cfg(feature = "odt")]
+        if target == FileFormat::Odt && matches!(source, FileFormat::Doc | FileFormat::Docx) {
+            let mut recorder = crate::report::Recorder::new(options);
+            let document = crate::word::read_ir(source, target, input, &mut recorder)?;
+            let output = crate::word::write_ir(document, source, target, &mut recorder)?;
+            return Ok(recorder.finish(output));
+        }
+        #[cfg(not(feature = "odt"))]
+        let _ = (input, options);
         Err(Error::not_implemented(source, target))
     }
 }

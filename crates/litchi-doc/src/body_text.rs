@@ -3,8 +3,8 @@
 //!
 //! Length-changing replacements append Unicode text, rebuild the CLX and CHPX
 //! FKPs, shift modeled main-story PLCFs, and update the FIB story length. The
-//! transaction refuses structural text, tracked ranges, non-uniform character
-//! formatting, interior position boundaries, and unmodeled dependencies before
+//! transaction retains anchored objects and fields, gives inserted text its
+//! starting character formatting, and checks structural dependencies before
 //! publication. Text, direct formatting, revision marks, and managed embedded
 //! resources share one immutable multi-operation transaction.
 
@@ -22,6 +22,7 @@
 
 mod equations;
 mod properties;
+mod segments;
 
 use properties::MarkChange;
 pub use properties::{FieldPart, HyperlinkInsert, SectionValue};
@@ -465,6 +466,19 @@ pub enum DrawingDependency {
     ObjectReplacement,
     /// Another active control whose coupled binary owner is not modeled here.
     UnsupportedControl,
+}
+
+/// An advisory range adjusted by a text edit ([MS-DOC] 2.8). Proofing
+/// ranges over new text are marked for checking again and smart tags are
+/// clamped to their surviving text. It describes the edit, not a defect of
+/// the source: the saved result reads without it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct AdvisoryAdjustment {
+    /// The FIB index of the adjusted table, such as 55 (spelling), 90
+    /// (grammar), 98 (language detection), or 115 and 117 (smart-tag starts
+    /// and ends).
+    pub fib_index: u32,
 }
 
 impl DrawingDependency {
@@ -2053,6 +2067,7 @@ impl Edit {
             |ole| crate::package::preflight_declared_streams(ole, source_limits).map(|_| ()),
         )
         .map_err(editor_open_error)?;
+        editor.advisory_adjustments = self.editor.advisory_adjustments.clone();
         editor
             .set_retained_render_limit(self.source.transaction_limits.max_retained_render_bytes());
         Ok(editor)
@@ -2338,112 +2353,184 @@ impl Edit {
     /// require equal UTF-16 length.
     pub(crate) fn replace_text(&mut self, target: TextTarget, replacement: &str) -> Result<()> {
         let span = resolve_target(&self.editor, target)?;
-        if let Some(dependency) = drawing_dependency(&span.text) {
-            return Err(Error::Refused(Refusal::DrawingDependency { dependency }));
+        self.replace_span(target, span, replacement)
+    }
+
+    pub(crate) fn replace_displayed_paragraph(
+        &mut self,
+        position: Position,
+        replacement: &str,
+    ) -> Result<()> {
+        let target = TextTarget::body_paragraph(position);
+        let span = resolve_target(&self.editor, target)?;
+        if span.text.chars().any(segments::anchor) && !replacement.chars().any(segments::anchor) {
+            let raw = segments::with_displayed_text(&span.text, replacement)?;
+            self.replace_span(target, span, &raw)
+        } else {
+            self.replace_span(target, span, replacement)
         }
-        if has_structural_content(&span.text) {
-            return Err(Error::Refused(Refusal::StructuralContent));
+    }
+
+    fn replace_span(
+        &mut self,
+        target: TextTarget,
+        span: SourceSpan,
+        replacement: &str,
+    ) -> Result<()> {
+        if span.text == replacement {
+            return Ok(());
         }
-        if has_structural_content(replacement) {
+        let story = target_story(target);
+        let anchored = story == Story::Main && span.text.chars().any(segments::anchor);
+        if !anchored {
+            if let Some(dependency) = drawing_dependency(&span.text) {
+                return Err(Error::Refused(Refusal::DrawingDependency { dependency }));
+            }
+            if has_structural_content(&span.text) {
+                return Err(Error::Refused(Refusal::StructuralContent));
+            }
+        }
+        if replacement
+            .chars()
+            .any(|ch| !(anchored && segments::anchor(ch)) && structural_character(ch))
+        {
             return Err(Error::Refused(
                 Refusal::ReplacementContainsStructuralContent,
             ));
         }
-        // Compare before charging the replacement. An exact semantic no-op
-        // must remain admissible even when the caller's quota is tighter than
-        // the already-stored value (and an empty paragraph must be able to
-        // accept an empty no-op).
-        if span.text == replacement {
-            return Ok(());
-        }
-        if let Some(fib_index) = self
-            .editor
-            .interior_range_boundary(span.start_cp, span.end_cp)
-        {
-            return Err(Error::Refused(Refusal::RangeBoundary { fib_index }));
-        }
         let actual = replacement.encode_utf16().count();
         self.ensure_replacement_capacity(actual)?;
+        self.ensure_operation_capacity()?;
         if span.start_cp == span.end_cp
             && !matches!(
                 target,
                 TextTarget::StoryParagraph {
                     story: Story::Main,
                     ..
-                }
+                } | TextTarget::FieldResult(_)
+                    | TextTarget::Field {
+                        part: FieldPart::Result,
+                        ..
+                    }
             )
         {
             return Err(Error::Refused(Refusal::EmptyParagraph));
         }
-        let dependency_end = if span.start_cp == span.end_cp {
-            span.start_cp.checked_add(1).ok_or_else(cp_overflow)?
-        } else {
-            span.end_cp
-        };
-        if text_revision_intersects(&self.editor, span.start_cp, dependency_end)? {
-            return Err(Error::Refused(Refusal::TrackedText));
-        }
-        let expected = span.text.encode_utf16().count();
-        let story = target_story(target);
-        if story != Story::Main && actual != expected {
-            return Err(Error::Refused(Refusal::StoryLengthChange {
-                story,
-                expected,
-                actual,
-            }));
-        }
-        if story != Story::Main && !self.editor.is_unicode_range(span.start_cp, span.end_cp) {
-            return Err(Error::Refused(Refusal::CompressedPiece));
-        }
-        if story == Story::Main && actual != expected {
-            self.prepare_saved_selection_length_change(span.start_cp, span.end_cp, actual)?;
-        }
-        if actual != expected
-            && let Some(&fib_index) = self.editor.unmodeled_length_dependencies().first()
-        {
-            return Err(Error::Refused(Refusal::PositionDependency { fib_index }));
-        }
-        self.ensure_operation_capacity()?;
-        // An empty ordinary paragraph has no text run, but its paragraph mark
-        // still carries the direct character formatting that must be copied to
-        // newly inserted text. Include that one mark in the formatting proof;
-        // the replacement itself remains inserted before the mark.
-        let formatting_end = if span.start_cp == span.end_cp {
-            span.start_cp.checked_add(1).ok_or_else(cp_overflow)?
-        } else {
-            span.end_cp
-        };
-        if !self
-            .editor
-            .has_uniform_character_format(span.start_cp, formatting_end)
-            .map_err(Error::Invalid)?
-        {
-            return Err(Error::Refused(Refusal::FormattingDependency));
-        }
-        // Text inserted into an empty paragraph takes its mark's formatting,
-        // so the mark is checked as well.
-        if self
-            .editor
-            .has_special_character_format(span.start_cp, formatting_end)
-            .map_err(Error::Invalid)?
-        {
-            return Err(Error::Refused(Refusal::StructuralContent));
-        }
-        let before = span.text;
+        let mut exact_only = false;
         if story == Story::Main {
+            let mixed = span.start_cp < span.end_cp
+                && !anchored
+                && !self
+                    .editor
+                    .has_uniform_character_format(span.start_cp, span.end_cp)
+                    .map_err(Error::Invalid)?;
+            let changes = if anchored || mixed {
+                // A paragraph assignment can change parts of a formatted run
+                // sequence. Keep unchanged words in their original pieces
+                // and formatting runs; each change takes the formatting at
+                // its own position.
+                segments::splices(span.start_cp, &span.text, replacement)?
+            } else {
+                vec![segments::Splice {
+                    cps: span.start_cp..span.end_cp,
+                    text: replacement,
+                    retains_text: false,
+                }]
+            };
+            // Every change is checked at its source CPs, then all of them are
+            // spliced from the end in one publication, so the formatting and
+            // position tables are written once however many words changed.
+            let editor = &self.editor;
+            for change in changes.iter().rev() {
+                let start = change.cps.start;
+                let end = change.cps.end;
+                if let Some(fib_index) = editor.interior_range_boundary(start, end) {
+                    return Err(Error::Refused(Refusal::RangeBoundary { fib_index }));
+                }
+                let format_cp = editor
+                    .insertion_format_cp(start, end)
+                    .map_err(Error::Invalid)?;
+                let formatting_end = if start == end {
+                    format_cp.checked_add(1).ok_or_else(cp_overflow)?
+                } else {
+                    end
+                };
+                if text_revision_intersects(editor, format_cp, formatting_end)? {
+                    return Err(Error::Refused(Refusal::TrackedText));
+                }
+                if editor
+                    .has_special_character_format(format_cp, formatting_end)
+                    .map_err(Error::Invalid)?
+                {
+                    return Err(Error::Refused(Refusal::StructuralContent));
+                }
+                // One region over many separate changes would give its kept
+                // words the formatting of its first character.
+                if change.retains_text
+                    && !editor
+                        .has_uniform_character_format(start, end)
+                        .map_err(Error::Invalid)?
+                {
+                    return Err(Error::Refused(Refusal::FormattingDependency));
+                }
+                if change.text.encode_utf16().count() != (end - start) as usize
+                    && let Some(&fib_index) = editor.unmodeled_length_dependencies().first()
+                {
+                    return Err(Error::Refused(Refusal::PositionDependency { fib_index }));
+                }
+                if anchored || mixed {
+                    exact_only |= !editor
+                        .has_uniform_character_format(format_cp, formatting_end)
+                        .map_err(Error::Invalid)?;
+                }
+            }
+            let splices = changes
+                .iter()
+                .rev()
+                .map(|change| (change.cps.start, change.cps.end, change.text))
+                .collect::<Vec<_>>();
             self.editor
-                .replace_plain_text(span.start_cp, span.end_cp, replacement)
+                .replace_plain_texts(&splices)
                 .map_err(Error::Invalid)?;
         } else {
+            let expected = span.text.encode_utf16().count();
+            if actual != expected {
+                return Err(Error::Refused(Refusal::StoryLengthChange {
+                    story,
+                    expected,
+                    actual,
+                }));
+            }
+            if !self.editor.is_unicode_range(span.start_cp, span.end_cp) {
+                return Err(Error::Refused(Refusal::CompressedPiece));
+            }
+            if text_revision_intersects(&self.editor, span.start_cp, span.end_cp)? {
+                return Err(Error::Refused(Refusal::TrackedText));
+            }
+            if !self
+                .editor
+                .has_uniform_character_format(span.start_cp, span.end_cp)
+                .map_err(Error::Invalid)?
+            {
+                return Err(Error::Refused(Refusal::FormattingDependency));
+            }
+            if self
+                .editor
+                .has_special_character_format(span.start_cp, span.end_cp)
+                .map_err(Error::Invalid)?
+            {
+                return Err(Error::Refused(Refusal::StructuralContent));
+            }
             self.editor
                 .replace_unicode_text_same_length(span.start_cp, span.end_cp, replacement)
                 .map_err(Error::Invalid)?;
         }
+        self.auxiliary_changed |= exact_only;
         self.replacement_units = self.replacement_units.saturating_add(actual);
         self.changes.push(Change::Text {
             target,
-            before,
-            after: replacement.to_string(),
+            before: span.text,
+            after: replacement.to_owned(),
         });
         Ok(())
     }
@@ -3024,9 +3111,52 @@ impl Edit {
         Ok(())
     }
 
-    /// Accepts an insertion/move-to mark or rejects a deletion/move-from mark
-    /// while retaining the stored text. Destructive dispositions and property
-    /// revision restoration are explicitly refused.
+    pub(crate) fn dispose_revision_range(
+        &mut self,
+        expected: &Revision,
+        action: RevisionDisposition,
+    ) -> Result<()> {
+        let revisions = self.editor.revisions().map_err(Error::Invalid)?;
+        let index = revisions
+            .iter()
+            .position(|r| {
+                r.kind == expected.kind
+                    && r.start_cp == expected.start_cp
+                    && r.end_cp == expected.end_cp
+                    && r.author_index == expected.author_index
+            })
+            .ok_or(Error::Refused(Refusal::TargetNotFound))?;
+        self.dispose_revision(Position::new(index), action)
+    }
+
+    pub(crate) fn replace_bitmap(
+        &mut self,
+        cp: u32,
+        shape: Option<u32>,
+        bytes: &[u8],
+    ) -> Result<()> {
+        self.ensure_operation_capacity()?;
+        if shape.is_none() && self.editor.is_object_preview(cp).map_err(Error::Invalid)? {
+            return Err(Error::Refused(Refusal::DrawingDependency {
+                dependency: DrawingDependency::InlinePictureOrObjectPreview,
+            }));
+        }
+        let changed = self
+            .editor
+            .replace_bitmap(cp, shape, bytes)
+            .map_err(Error::Invalid)?
+            .ok_or(Error::Refused(Refusal::DrawingDependency {
+                dependency: DrawingDependency::UnsupportedPictureGraph,
+            }))?;
+        if changed {
+            self.auxiliary_operations += 1;
+            self.auxiliary_changed = true;
+        }
+        Ok(())
+    }
+
+    /// Accepts or rejects ordinary tracked text. Moving, structural and
+    /// overlapping deletions require a larger dependency closure.
     pub(crate) fn dispose_revision(
         &mut self,
         position: Position,
@@ -3047,14 +3177,65 @@ impl Edit {
                 RevisionKind::Deletion | RevisionKind::MoveFrom
             )
         );
-        if !safe {
+        self.ensure_operation_capacity()?;
+        let before = RevisionSpec::from_revision(&revision);
+        if safe {
+            self.editor.remove(position.get()).map_err(Error::Invalid)?;
+        } else if matches!(
+            revision.kind,
+            RevisionKind::Insertion | RevisionKind::Deletion
+        ) {
+            if revisions.iter().enumerate().any(|(i, other)| {
+                i != position.get()
+                    && other.start_cp < revision.end_cp
+                    && revision.start_cp < other.end_cp
+            }) {
+                return Err(Error::Refused(Refusal::TrackedText));
+            }
+            if let Some(fib_index) = self
+                .editor
+                .interior_range_boundary(revision.start_cp, revision.end_cp)
+            {
+                return Err(Error::Refused(Refusal::RangeBoundary { fib_index }));
+            }
+            if let Some(&fib_index) = self.editor.unmodeled_length_dependencies().first() {
+                return Err(Error::Refused(Refusal::PositionDependency { fib_index }));
+            }
+            let text = self
+                .editor
+                .revision_text(&revision)
+                .map_err(Error::Invalid)?;
+            if let Some(dependency) = drawing_dependency(&text) {
+                return Err(Error::Refused(Refusal::DrawingDependency { dependency }));
+            }
+            let retained_mark =
+                revision.end_cp == self.editor.main_story_cp_len() && text.ends_with('\r');
+            let removed = if retained_mark {
+                text.strip_suffix('\r').unwrap_or(&text)
+            } else {
+                &text
+            };
+            if has_structural_content(removed) {
+                return Err(Error::Refused(Refusal::StructuralContent));
+            }
+            if retained_mark {
+                self.editor
+                    .delete_revision_before_final_mark(&revision)
+                    .map_err(Error::Invalid)?;
+            } else {
+                match disposition {
+                    RevisionDisposition::Accept => self.editor.accept(position.get()),
+                    RevisionDisposition::Reject => self.editor.reject(position.get()),
+                }
+                .map_err(Error::Invalid)?;
+            }
+            // The exact patch retains the deleted characters and their CHPX.
+            self.auxiliary_changed = true;
+        } else {
             return Err(Error::Refused(Refusal::DestructiveRevisionDisposition {
                 kind: revision.kind,
             }));
         }
-        self.ensure_operation_capacity()?;
-        let before = RevisionSpec::from_revision(&revision);
-        self.editor.remove(position.get()).map_err(Error::Invalid)?;
         self.changes.push(Change::RevisionMark {
             identity: before.identity(),
             before: Some(before),
@@ -3143,6 +3324,7 @@ impl Edit {
             snapshot.clone(),
             self.changes,
             self.auxiliary_changed,
+            self.editor.advisory_adjustments,
         );
         let diagnostics = Diagnostics::new(!patch.is_noop());
         Ok(Commit::new(snapshot, patch, diagnostics))
@@ -3215,6 +3397,7 @@ impl Edit {
             snapshot.clone(),
             self.changes,
             self.auxiliary_changed,
+            self.editor.advisory_adjustments,
         );
         Ok(PackageCommit {
             snapshot,
@@ -3290,6 +3473,7 @@ impl Edit {
                 snapshot.clone(),
                 self.changes,
                 self.auxiliary_changed,
+                self.editor.advisory_adjustments,
             ))
         })?;
         let diagnostics = Diagnostics::new(!patch.is_noop());
@@ -3386,6 +3570,7 @@ pub(crate) struct Patch {
     after: Snapshot,
     changes: Vec<Change>,
     auxiliary_changed: bool,
+    pub(crate) advisory_adjustments: Vec<AdvisoryAdjustment>,
 }
 
 impl std::fmt::Debug for Patch {
@@ -3406,12 +3591,14 @@ impl Patch {
         after: Snapshot,
         changes: Vec<Change>,
         auxiliary_changed: bool,
+        advisory_adjustments: Vec<AdvisoryAdjustment>,
     ) -> Self {
         Self {
             before,
             after,
             changes,
             auxiliary_changed,
+            advisory_adjustments,
         }
     }
 
@@ -3540,6 +3727,7 @@ impl Patch {
             after: self.before.clone(),
             changes: self.changes.iter().rev().map(Change::inverse).collect(),
             auxiliary_changed: self.auxiliary_changed,
+            advisory_adjustments: self.advisory_adjustments.clone(),
         }
     }
 
@@ -5956,10 +6144,12 @@ fn keyword_of(instruction: &str) -> Option<String> {
 }
 
 fn has_structural_content(text: &str) -> bool {
-    text.chars().any(|character| {
-        matches!(character, '\r' | '\u{7}' | '\u{13}'..='\u{15}' | '\u{fffc}')
-            || (character.is_control() && character != '\t')
-    })
+    text.chars().any(structural_character)
+}
+
+fn structural_character(character: char) -> bool {
+    matches!(character, '\r' | '\u{7}' | '\u{13}'..='\u{15}' | '\u{fffc}')
+        || (character.is_control() && character != '\t')
 }
 
 /// Return a private mutation-capable copy when `bytes` contains legacy CFB
@@ -8501,12 +8691,19 @@ mod tests {
             .expect("deletion revision");
 
         let mut destructive = source.edit().expect("destructive edit");
-        assert!(matches!(
-            destructive.dispose_revision(position, RevisionDisposition::Accept),
-            Err(Error::Refused(
-                Refusal::DestructiveRevisionDisposition { .. }
-            ))
-        ));
+        destructive
+            .dispose_revision(position, RevisionDisposition::Accept)
+            .unwrap();
+        let removed = destructive.commit().unwrap();
+        assert!(removed.package().revisions().unwrap().is_empty());
+        assert_eq!(
+            removed.package().paragraphs(Projection::All).unwrap()[0].text(),
+            ""
+        );
+        assert_eq!(
+            removed.patch().inverse().apply(removed.package()).unwrap(),
+            source
+        );
 
         let mut edit = source.edit().expect("revision edit");
         edit.dispose_revision(position, RevisionDisposition::Reject)

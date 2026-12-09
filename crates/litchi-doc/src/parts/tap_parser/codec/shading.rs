@@ -131,21 +131,19 @@ impl TapParser<'_> {
                 "DOC Shd must contain exactly 10 bytes".to_string(),
             ));
         }
-        let is_nil = bytes[..8].iter().all(|byte| *byte == 0xFF) && bytes[8..] == [0, 0];
-        if is_nil {
-            cell.shading = None;
-            cell.background_color = None;
-            cell.shading_inherits_from_style = raw;
-            cell.direct_style.shading = !raw;
-            return Ok(());
-        }
+        // ipatNil specifies no fill ([MS-DOC] 2.9.121). For raw cell
+        // defaults, nil COLORREFs distinguish the style-inheriting ShdNil,
+        // which also occurs with ipatAuto ([MS-DOC] 2.9.247).
+        let nil_pattern = bytes[8..] == [0xFF, 0xFF];
+        let is_nil =
+            bytes[..8].iter().all(|byte| *byte == 0xFF) && (nil_pattern || bytes[8..] == [0, 0]);
         let is_auto =
             bytes[..4] == [0, 0, 0, 0xFF] && bytes[4..8] == [0, 0, 0, 0xFF] && bytes[8..] == [0, 0];
-        if is_auto {
+        if nil_pattern || is_nil || is_auto {
             cell.shading = None;
             cell.background_color = None;
-            cell.shading_inherits_from_style = false;
-            cell.direct_style.shading = true;
+            cell.shading_inherits_from_style = raw && is_nil;
+            cell.direct_style.shading = !cell.shading_inherits_from_style;
             return Ok(());
         }
         let foreground_color = Self::parse_colorref(&bytes[..4])?;

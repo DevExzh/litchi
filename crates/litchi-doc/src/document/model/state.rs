@@ -249,6 +249,9 @@ pub(in crate::document) struct DocumentState {
         OnceLock<HashMap<u32, crate::parts::pap::LegacyAutoNumbering>>,
     /// The full report when paragraph numbering contributes additional repairs.
     pub(in crate::document) list_label_tolerance: OnceLock<Option<crate::ToleranceReport>>,
+    /// The start CP and decoded-text byte range of each ordinary body
+    /// paragraph, built on the first body edit lookup.
+    pub(in crate::document) body_paragraph_spans: OnceLock<Box<[(u32, std::ops::Range<usize>)]>>,
     /// The LaTeX of each decoded embedded MTEF equation, keyed by its
     /// `ObjectPool` storage name (`_<picture location>`).
     pub(in crate::document) parsed_mtef: HashMap<String, Arc<str>>,
@@ -265,6 +268,9 @@ pub(in crate::document) struct DocumentState {
     /// Memoized per-story element indexes, a weighted clean-value cache; see
     /// [`Document::story_blocks`].
     pub(in crate::document) story_indexes: super::semantic::stories::StoryIndexCache,
+    /// Main-story section ends that separate a body paragraph from a table.
+    pub(in crate::document) table_section_ends: OnceLock<Box<[u32]>>,
+
     /// The Word 6.0/95 release that wrote a lowered document, or `None` for
     /// a Word 97 or later document.
     pub(in crate::document) word_version: Option<crate::word6::Version>,

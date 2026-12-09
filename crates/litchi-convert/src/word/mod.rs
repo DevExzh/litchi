@@ -6,6 +6,8 @@
 
 mod bridge;
 mod from_doc;
+#[cfg(feature = "odt")]
+mod odt;
 mod to_doc;
 
 /// The neutral word-processing model: the leaf crate's composition model.
@@ -772,6 +774,57 @@ fn prepare_images(document: &mut model::Document, recorder: &mut Recorder<'_>) -
         }
     }
     Ok(())
+}
+
+#[cfg(feature = "odt")]
+pub(crate) fn read_ir(
+    source: FileFormat,
+    target: FileFormat,
+    input: &[u8],
+    recorder: &mut Recorder<'_>,
+) -> Result<model::Document> {
+    match source {
+        FileFormat::Doc => {
+            let package = litchi_doc::Package::from_bytes_with_options(
+                input,
+                doc_open_options(recorder.options())?,
+            )
+            .map_err(|error| Error::read(source, error))?;
+            let document = from_doc::read(&package, recorder)?;
+            audit_source_doc_shape(&package, &document, recorder)?;
+            // The DOC reader counts paragraphs, styles, lists and tables while
+            // lowering them. Include its field and drawing placements as well.
+            let mut counts = Recorder::new(recorder.options());
+            bridge::count(&document, &mut counts);
+            let counts = counts.finish(()).report;
+            for category in [Category::Fields, Category::Images, Category::Shapes] {
+                recorder.converted(category, counts.converted(category));
+            }
+            Ok(document)
+        },
+        FileFormat::Docx => {
+            let package = litchi_docx::Package::from_bytes_with_options(
+                input,
+                docx_open_options(recorder.options())?,
+            )
+            .map_err(|error| Error::read(source, error))?;
+            read_docx(&package, recorder)
+        },
+        _ => Err(Error::not_implemented(source, target)),
+    }
+}
+
+#[cfg(feature = "odt")]
+pub(crate) fn write_ir(
+    document: model::Document,
+    source: FileFormat,
+    target: FileFormat,
+    recorder: &mut Recorder<'_>,
+) -> Result<Vec<u8>> {
+    match target {
+        FileFormat::Odt => odt::write::write(&document, recorder),
+        _ => Err(Error::not_implemented(source, target)),
+    }
 }
 
 /// Reads `input` as `source`, converts it and serializes it as `target`.

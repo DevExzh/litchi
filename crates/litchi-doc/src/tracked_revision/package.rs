@@ -44,7 +44,9 @@ use std::collections::HashSet;
 use std::io::Cursor;
 use std::sync::Arc;
 
+mod advisory;
 mod equation;
+mod pictures;
 mod properties;
 
 pub(crate) use equation::ObjectFieldInsert;
@@ -978,6 +980,7 @@ pub(crate) struct RevisionEditor {
     papx: Vec<PapxRun>,
     authors: Vec<String>,
     cp_tables: Vec<CpTable>,
+    pub(crate) advisory_adjustments: Vec<crate::body_text::AdvisoryAdjustment>,
     unmodeled_cp_tables: Vec<usize>,
     /// The source's `PlcfTch` is invalid and is left out of `cp_tables`.
     stale_table_char_cache: bool,
@@ -1197,6 +1200,7 @@ impl RevisionEditor {
             papx,
             authors,
             cp_tables,
+            advisory_adjustments: Vec::new(),
             unmodeled_cp_tables,
             stale_table_char_cache,
             main_ccp,
@@ -1486,21 +1490,21 @@ impl RevisionEditor {
         &self.unmodeled_cp_tables
     }
 
-    /// The FIB index of the first modeled CP table (bookmark, smart tag,
-    /// comment range, field, note or proofing PLCF) with a position strictly
-    /// inside `start..end`. Replacing that text would collapse the range
-    /// boundary, so the text replacement refuses it instead.
+    /// The first structural CP table with a boundary strictly inside the
+    /// replacement. Advisory checker and smart-tag ranges follow the splice.
     #[must_use]
     pub(crate) fn interior_range_boundary(&self, start: u32, end: u32) -> Option<usize> {
         self.cp_tables
             .iter()
-            .find(|table| table.cps.iter().any(|cp| *cp > start && *cp < end))
+            .find(|table| {
+                !advisory::is_advisory(table.index)
+                    && table.cps.iter().any(|cp| *cp > start && *cp < end)
+            })
             .map(|table| table.index)
     }
 
     /// Whether all character runs in a non-empty range have byte-identical
-    /// direct formatting. Length-changing replacement can preserve only this
-    /// unambiguous dependency closure.
+    /// direct formatting, so a text-only inverse can restore their format.
     pub(crate) fn has_uniform_character_format(&self, start: u32, end: u32) -> Result<bool> {
         let groups = self.character_groups(start, end)?;
         Ok(groups.windows(2).all(|pair| pair[0] == pair[1]))
@@ -1587,119 +1591,156 @@ impl RevisionEditor {
         Ok(uniform)
     }
 
-    /// Replaces a main-story range by appending one Unicode piece, shifting
-    /// modeled CP tables, rebuilding CHPX FKPs, and publishing a new CLX.
-    /// Callers must first prove a uniform character-format closure. A zero
-    /// width range is accepted only as an insertion immediately before a
-    /// character (the body facade uses this for an empty paragraph and copies
-    /// the paragraph mark's character formatting).
-    pub(crate) fn replace_plain_text(
-        &mut self,
-        start: u32,
-        end: u32,
-        replacement: &str,
-    ) -> Result<()> {
-        if start > end || end > self.main_ccp || (start == end && start >= self.main_ccp) {
-            return Err(corrupted(
-                "body replacement range is empty or exceeds the main story",
-            ));
+    /// Character whose direct formatting new text inherits. At a zero-width
+    /// insertion before a drawing or field control, take the preceding plain
+    /// character, or the paragraph mark if the insertion leads the paragraph.
+    pub(crate) fn insertion_format_cp(&self, start: u32, end: u32) -> Result<u32> {
+        if start != end {
+            return Ok(start);
         }
-        if start == end {
-            let next = start
-                .checked_add(1)
-                .ok_or_else(|| corrupted("body insertion CP overflows"))?;
-            if read_units(&self.word, &self.pieces, start, next)?.as_slice() != [0x000D] {
-                return Err(corrupted(
-                    "zero-width body replacement is not before a paragraph mark",
-                ));
-            }
-            if !self.unmodeled_cp_tables.is_empty() {
-                return Err(corrupted(
-                    "zero-width body replacement has unmodeled CP-indexed dependencies",
-                ));
-            }
-        }
-        self.reject_destructive_interactions(start, end)?;
-        let formatting_end = if start == end {
-            start
-                .checked_add(1)
-                .filter(|value| *value <= self.main_ccp)
-                .ok_or_else(|| corrupted("body insertion has no following character"))?
-        } else {
-            end
+        let next = start
+            .checked_add(1)
+            .ok_or_else(|| corrupted("insertion CP overflow"))?;
+        let special = |cp, end| -> Result<bool> {
+            Ok(read_units(&self.word, &self.pieces, cp, end)?
+                .first()
+                .is_some_and(|u| matches!(u, 1 | 8 | 0x13..=0x15)))
         };
-        if !self.has_uniform_character_format(start, formatting_end)? {
-            return Err(corrupted(
-                "length-changing body replacement crosses character formatting runs",
-            ));
+        // Typing continues the formatting of the character before the
+        // insertion point, as Word does, when that is ordinary text of the
+        // same paragraph.
+        if start > 0 {
+            let previous = start - 1;
+            let unit = read_units(&self.word, &self.pieces, previous, start)?[0];
+            if (unit >= 0x20 || unit == 0x09)
+                && strict_sprms(&self.character_grpprl_at(previous)?)?
+                    .iter()
+                    .all(|sprm| {
+                        !sprm.marks_special_character()
+                            && !matches!(
+                                sprm.opcode,
+                                SPRM_C_F_RMARK | SPRM_C_F_RMARK_DEL | SPRM_C_F_OBJ | SPRM_C_F_OLE2
+                            )
+                    })
+            {
+                return Ok(previous);
+            }
         }
-        let groups = self.character_groups(start, formatting_end)?;
-        let formatting = groups
-            .first()
-            .ok_or_else(|| corrupted("body replacement has no character formatting"))?
-            .to_vec();
-        let units = replacement.encode_utf16().collect::<Vec<_>>();
-        if start == end && units.is_empty() {
-            return Err(corrupted("body insertion text is empty"));
+        if !special(start, next)? {
+            return Ok(start);
         }
-        if units.len() > MAX_TEXT_UNITS {
-            return Err(corrupted("body replacement exceeds text resource limit"));
+        if start > 0
+            && !special(start - 1, start)?
+            && !self.ends_paragraph(
+                start - 1,
+                read_units(&self.word, &self.pieces, start - 1, start)?[0],
+            )
+        {
+            return Ok(start - 1);
         }
-        let length_changed = units.len() != (end - start) as usize;
-        let added = u32::try_from(units.len())
-            .map_err(|_error| corrupted("body replacement length exceeds u32"))?;
-        let saved_selection = if length_changed {
-            self.saved_selection_splice(start, end, added)?
-        } else {
-            None
-        };
-        if length_changed && !self.unmodeled_cp_tables.is_empty() {
-            return Err(corrupted(
-                "length-changing body replacement has unmodeled CP-indexed dependencies",
-            ));
+        let mut cp = start;
+        while cp < self.main_ccp {
+            let end = cp.saturating_add(4096).min(self.main_ccp);
+            for unit in read_units(&self.word, &self.pieces, cp, end)? {
+                if self.ends_paragraph(cp, unit) {
+                    return Ok(cp);
+                }
+                cp += 1;
+            }
         }
+        Err(corrupted("insertion has no paragraph formatting"))
+    }
 
-        let paragraph = self.paragraph_papx_of_text(start);
+    /// Replaces main-story ranges, given in descending, non-overlapping CP
+    /// order, with Unicode pieces, as one publication. Each piece carries
+    /// the direct character properties at its own position; the CHPX FKPs,
+    /// the appended PAPX coverage, the CLX and the position tables are
+    /// written once for all of them.
+    pub(crate) fn replace_plain_texts(&mut self, splices: &[(u32, u32, &str)]) -> Result<()> {
+        if splices.is_empty() {
+            return Ok(());
+        }
+        if splices
+            .windows(2)
+            .any(|pair| pair[1].1 > pair[0].0 || pair[1].0 == pair[0].0)
+        {
+            return Err(corrupted("body replacements overlap or are out of order"));
+        }
         let mut candidate = self.clone();
-        let removed = end - start;
-        delete_piece_range(&mut candidate.pieces, start, end)?;
-        let mut appended = None;
-        if added != 0 {
-            let fc = align2(candidate.word.len())?;
-            candidate.word.resize(fc, 0);
-            for unit in units {
-                candidate.word.extend_from_slice(&unit.to_le_bytes());
+        let mut appended_runs = Vec::new();
+        for &(start, end, replacement) in splices {
+            if start > end
+                || end > candidate.main_ccp
+                || (start == end && start >= candidate.main_ccp)
+            {
+                return Err(corrupted(
+                    "body replacement range is empty or exceeds the main story",
+                ));
             }
-            insert_piece(
-                &mut candidate.pieces,
-                start,
-                added,
-                u32::try_from(fc).map_err(|_error| corrupted("body replacement FC exceeds u32"))?,
-            )?;
-            candidate.chpx.push(FcRun {
-                start: u32::try_from(fc)
-                    .map_err(|_error| corrupted("body replacement FC exceeds u32"))?,
-                end: u32::try_from(candidate.word.len())
-                    .map_err(|_error| corrupted("body replacement FC exceeds u32"))?,
-                grpprl: formatting,
-            });
-            appended = Some((fc, candidate.word.len()));
+            candidate.reject_destructive_interactions(start, end)?;
+            let formatting =
+                candidate.character_grpprl_at(candidate.insertion_format_cp(start, end)?)?;
+            let units = replacement.encode_utf16().collect::<Vec<_>>();
+            if start == end && units.is_empty() {
+                return Err(corrupted("body insertion text is empty"));
+            }
+            if units.len() > MAX_TEXT_UNITS {
+                return Err(corrupted("body replacement exceeds text resource limit"));
+            }
+            let length_changed = units.len() != (end - start) as usize;
+            let added = u32::try_from(units.len())
+                .map_err(|_error| corrupted("body replacement length exceeds u32"))?;
+            if length_changed && !candidate.unmodeled_cp_tables.is_empty() {
+                return Err(corrupted(
+                    "length-changing body replacement has unmodeled CP-indexed dependencies",
+                ));
+            }
+            let saved_selection = if length_changed {
+                candidate.saved_selection_splice(start, end, added)?
+            } else {
+                None
+            };
+            // Splices run from the end of the story, so the text from `start`
+            // to its paragraph mark still has its source positions.
+            let paragraph = self.paragraph_papx_of_text(start);
+            let removed = end - start;
+            delete_piece_range(&mut candidate.pieces, start, end)?;
+            if added != 0 {
+                let fc = align2(candidate.word.len())?;
+                candidate.word.resize(fc, 0);
+                for unit in units {
+                    candidate.word.extend_from_slice(&unit.to_le_bytes());
+                }
+                let fc = u32::try_from(fc)
+                    .map_err(|_error| corrupted("body replacement FC exceeds u32"))?;
+                let fc_end = u32::try_from(candidate.word.len())
+                    .map_err(|_error| corrupted("body replacement FC exceeds u32"))?;
+                insert_piece(&mut candidate.pieces, start, added, fc)?;
+                candidate.chpx.push(FcRun {
+                    start: fc,
+                    end: fc_end,
+                    grpprl: formatting,
+                });
+                if let Some(mut run) = paragraph {
+                    run.start = fc;
+                    run.end = fc_end;
+                    appended_runs.push(run);
+                }
+            }
+            candidate.shift_cp_tables(start, removed, added)?;
+            candidate.main_ccp = candidate
+                .main_ccp
+                .checked_sub(removed)
+                .and_then(|value| value.checked_add(added))
+                .ok_or_else(|| corrupted("main story CP replacement overflow"))?;
+            if let Some(replacement) = saved_selection {
+                candidate.apply_saved_selection_splice(replacement)?;
+            }
         }
-        candidate.shift_cp_tables(start, removed, added)?;
-        candidate.main_ccp = candidate
-            .main_ccp
-            .checked_sub(removed)
-            .and_then(|value| value.checked_add(added))
-            .ok_or_else(|| corrupted("main story CP replacement overflow"))?;
         candidate.rewrite_chpx()?;
-        if let (Some((fc, fc_end)), Some(paragraph)) = (appended, paragraph) {
-            candidate.cover_appended_text(fc, fc_end, paragraph)?;
-        }
+        candidate.cover_appended_runs(appended_runs)?;
         candidate.append_clx_and_cp_tables()?;
         candidate.patch_sizes()?;
-        if let Some(replacement) = saved_selection {
-            candidate.apply_saved_selection_splice(replacement)?;
-        }
         candidate.commit()?;
         *self = candidate;
         Ok(())
@@ -1911,15 +1952,33 @@ impl RevisionEditor {
     /// MS-DOC 2.4.6.1 reads a paragraph's properties at its mark, but Word
     /// writes PAPX FKP entries over every text FC, and LibreOffice relies on
     /// them: a piece whose FC no PAPX entry covers drops paragraph and list
-    /// properties of later paragraphs on import. One FKP page holding the
-    /// appended range is added after the existing pages, which keep their
-    /// bytes, and `PlcfBtePapx` is extended with it.
+    /// properties of later paragraphs on import. FKP pages holding the
+    /// appended ranges are added after the existing pages, which keep their
+    /// bytes, and `PlcfBtePapx` is extended with them; each page's entry is
+    /// the first FC of that page ([MS-DOC] 2.8.6).
     fn cover_appended_text(&mut self, fc: usize, fc_end: usize, paragraph: PapxRun) -> Result<()> {
-        let fc = u32::try_from(fc).map_err(|_| corrupted("appended text FC exceeds u32"))?;
-        let fc_end =
-            u32::try_from(fc_end).map_err(|_| corrupted("appended text FC exceeds u32"))?;
-        if fc >= fc_end {
+        let mut run = paragraph;
+        run.start = u32::try_from(fc).map_err(|_| corrupted("appended text FC exceeds u32"))?;
+        run.end = u32::try_from(fc_end).map_err(|_| corrupted("appended text FC exceeds u32"))?;
+        self.cover_appended_runs(vec![run])
+    }
+
+    /// [`Self::cover_appended_text`] for several appended ranges at once,
+    /// each run holding its range and its paragraph's properties.
+    fn cover_appended_runs(&mut self, mut runs: Vec<PapxRun>) -> Result<()> {
+        runs.retain(|run| run.start < run.end);
+        if runs.is_empty() {
             return Ok(());
+        }
+        runs.sort_by_key(|run| run.start);
+        // One page describes consecutive FCs; alignment padding between two
+        // appended ranges belongs to the earlier run.
+        for i in 1..runs.len() {
+            let next = runs[i].start;
+            if runs[i - 1].end > next {
+                return Err(corrupted("appended text ranges overlap"));
+            }
+            runs[i - 1].end = next;
         }
         let (offset, length) = fib_pair(&self.word, PLCFBTE_PAPX)?;
         let plc = slice(&self.table, offset, length, "PlcfBtePapx")?;
@@ -1928,30 +1987,32 @@ impl RevisionEditor {
         }
         let pages = (plc.len() - 4) / 8;
         let fcs = &plc[..(pages + 1) * 4];
-        if u32_at(fcs, pages * 4)? > fc {
+        if u32_at(fcs, pages * 4)? > runs[0].start {
             return Err(corrupted("appended text precedes the PAPX coverage"));
         }
-        let mut run = paragraph;
-        run.start = fc;
-        run.end = fc_end;
-        let built = build_papx_pages(std::slice::from_ref(&run))?;
+        let built = build_papx_pages(&runs)?;
         let base = align512(self.word.len())?;
         self.word.resize(base, 0);
-        let mut extended = fcs.to_vec();
+        let mut extended = fcs[..pages * 4].to_vec();
         let mut numbers = plc[(pages + 1) * 4..].to_vec();
+        let mut end = 0;
         for page in built {
             let pn = u32::try_from(self.word.len() / 512)
                 .map_err(|_| corrupted("PAPX page number exceeds u32"))?;
-            extended.extend_from_slice(&page.end.to_le_bytes());
+            extended.extend_from_slice(&page.start.to_le_bytes());
             numbers.extend_from_slice(&pn.to_le_bytes());
             self.word.extend_from_slice(&page.bytes);
+            end = page.end;
         }
+        extended.extend_from_slice(&end.to_le_bytes());
         extended.extend_from_slice(&numbers);
         append_table_block(&mut self.word, &mut self.table, PLCFBTE_PAPX, &extended)?;
-        let index = self
-            .papx
-            .partition_point(|existing| existing.start < run.start);
-        self.papx.insert(index, run);
+        for run in runs {
+            let index = self
+                .papx
+                .partition_point(|existing| existing.start < run.start);
+            self.papx.insert(index, run);
+        }
         Ok(())
     }
 
@@ -1966,6 +2027,24 @@ impl RevisionEditor {
             .clone();
         let unit = read_units(&self.word, &self.pieces, cp, cp + 1)?;
         Ok((grpprl, self.ends_paragraph(cp, unit[0])))
+    }
+
+    /// Test-only: how many `PlcfBtePapx` entries differ from the first FC
+    /// of the FKP page they point at.
+    #[cfg(test)]
+    pub(crate) fn papx_bin_table_mismatches(&self) -> Result<usize> {
+        let (offset, length) = fib_pair(&self.word, PLCFBTE_PAPX)?;
+        let plc = slice(&self.table, offset, length, "PlcfBtePapx")?;
+        let pages = (plc.len() - 4) / 8;
+        let mut mismatches = 0;
+        for page in 0..pages {
+            let fc = u32_at(plc, page * 4)?;
+            let pn = u32_at(plc, (pages + 1) * 4 + page * 4)? as usize;
+            if u32_at(&self.word, pn * 512)? != fc {
+                mismatches += 1;
+            }
+        }
+        Ok(mismatches)
     }
 
     /// Test-only structural check over the main-story pieces: how many start
@@ -3498,6 +3577,28 @@ impl RevisionEditor {
         self.protection
     }
 
+    pub(crate) fn revision_text(&self, revision: &Revision) -> Result<String> {
+        self.decode_text_range(revision.start_cp, revision.end_cp)
+    }
+
+    pub(crate) fn delete_revision_before_final_mark(&mut self, revision: &Revision) -> Result<()> {
+        let mut candidate = self.clone();
+        let mark = revision
+            .end_cp
+            .checked_sub(1)
+            .ok_or_else(|| corrupted("revision has no final mark"))?;
+        candidate.mutate_mark(mark, revision.end_cp, revision.kind, None)?;
+        if revision.start_cp < mark {
+            let mut removed = revision.clone();
+            removed.end_cp = mark;
+            candidate.delete_revision_text(&removed)?;
+        } else {
+            candidate.commit()?;
+        }
+        *self = candidate;
+        Ok(())
+    }
+
     fn delete_revision_text(&mut self, revision: &Revision) -> Result<()> {
         self.reject_destructive_interactions(revision.start_cp, revision.end_cp)?;
         if !self.unmodeled_cp_tables.is_empty() {
@@ -3529,14 +3630,10 @@ impl RevisionEditor {
         if text.iter().any(|u| matches!(*u, 0x13..=0x15)) {
             return Err(corrupted("accept/reject would delete a field boundary"));
         }
-        for table in &self.cp_tables {
-            for cp in &table.cps {
-                if *cp > start && *cp < end {
-                    return Err(corrupted(
-                        "accept/reject would split a field, bookmark, or comment range",
-                    ));
-                }
-            }
+        if self.interior_range_boundary(start, end).is_some() {
+            return Err(corrupted(
+                "accept/reject would split a field, bookmark, or comment range",
+            ));
         }
         Ok(())
     }
@@ -3799,8 +3896,46 @@ impl RevisionEditor {
         let end = start
             .checked_add(removed)
             .ok_or_else(|| corrupted("CP range overflow"))?;
+        advisory::splice_bookmarks(
+            &mut self.cp_tables,
+            start,
+            end,
+            added,
+            &mut self.advisory_adjustments,
+        )?;
         for table in &mut self.cp_tables {
-            for cp in &mut table.cps {
+            if matches!(table.index, 115 | 117) {
+                continue;
+            }
+            // New text is checked again; error states over replaced text
+            // no longer describe it.
+            if matches!(table.index, 55 | 90 | 98 | 132)
+                && (added != 0
+                    || table.cps.iter().any(|cp| start < *cp && *cp < end)
+                    || table.cps.windows(2).zip(table.records.chunks_exact(2)).any(
+                        |(range, state)| range[0] < end && start < range[1] && state[0] & 0x10 != 0,
+                    ))
+            {
+                advisory::splice_checking_ranges(
+                    table,
+                    start,
+                    end,
+                    added,
+                    &mut self.advisory_adjustments,
+                )?;
+                continue;
+            }
+            for (index, cp) in table.cps.iter_mut().enumerate() {
+                // These PLCs describe intervals from the beginning of the
+                // story. Inserting text at CP zero keeps their origin.
+                if index == 0
+                    && *cp == 0
+                    && start == 0
+                    && removed == 0
+                    && matches!(table.index, PLCFSED | 55 | 90 | 98 | 132 | PLCFTCH)
+                {
+                    continue;
+                }
                 *cp = if removed == 0 {
                     if *cp >= start {
                         cp.checked_add(added)
@@ -4313,7 +4448,7 @@ mod papx_cache_tests {
         assert_eq!(editor.retained_render_capacity(), None);
         editor.set_retained_render_limit(8 * 1024 * 1024);
         editor
-            .replace_plain_text(0, 4, "replacement")
+            .replace_plain_texts(&[(0, 4, "replacement")])
             .expect("edit");
         let retained = editor.retained_render.0.as_ref().expect("held render");
         let pointer = retained.as_ptr();

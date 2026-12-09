@@ -7,7 +7,8 @@
 //! properties of its paragraph mark ([MS-DOC] 2.4.6.1), which in a
 //! fast-saved file can lie in a piece apart from the paragraph's text.
 //! A section mark (0x0C) that ends its PAP run also ends a paragraph in
-//! the file, but the reader joins that paragraph with the next one. The
+//! the file. The reader joins that paragraph with the next one unless the
+//! section separates a body paragraph from a following table. A
 //! joined paragraph takes the properties of its first part when text
 //! precedes the section mark; a section mark alone at its start leaves the
 //! properties of the following part.
@@ -43,8 +44,8 @@ pub struct ExtractedParagraph {
     /// paragraph of a range that holds no paragraph (see
     /// [`ParagraphExtractor::extract_paragraphs`]).
     pub range: Option<CpRange>,
-    /// Whether the last CP of `range` is the paragraph's own mark (U+000D,
-    /// or the U+0007 that ends a top-level cell or row).
+    /// Whether the last CP of `range` is its paragraph, cell, row or
+    /// section mark. A section mark is separate when a table follows it.
     pub marked: bool,
 }
 
@@ -103,6 +104,7 @@ pub struct ParagraphExtractor<'a> {
     /// Ascending CPs of every cell mark (U+0007), built on first use so the
     /// per-paragraph table lookup does not rescan the row's text.
     cell_marks: OnceLock<Vec<u32>>,
+    table_section_ends: &'a [u32],
     /// The table block resolved for the previous table paragraph.
     table_span: Mutex<Option<Arc<TableSpan<'a>>>>,
     paragraph_style: Mutex<Option<(u16, Arc<[u8]>)>>,
@@ -162,6 +164,7 @@ impl<'a> ParagraphExtractor<'a> {
             cp_range: None,
             stylesheet: None,
             cell_marks: OnceLock::new(),
+            table_section_ends: &[],
             table_span: Mutex::new(None),
             paragraph_style: Mutex::new(None),
         })
@@ -225,9 +228,24 @@ impl<'a> ParagraphExtractor<'a> {
             cp_range: Some(cp_range),
             stylesheet,
             cell_marks: OnceLock::new(),
+            table_section_ends: &[],
             table_span: Mutex::new(None),
             paragraph_style: Mutex::new(None),
         }
+    }
+
+    /// Supply verified ends of main-story sections followed by a table.
+    pub(crate) fn with_table_section_ends(mut self, ends: &'a [u32]) -> Self {
+        self.table_section_ends = ends;
+        self
+    }
+
+    fn is_paragraph_mark(&self, ch: char, end: u32) -> bool {
+        matches!(ch, '\r' | '\x07') || (ch == '\x0c' && self.is_table_section_end(end))
+    }
+
+    pub(crate) fn is_table_section_end(&self, end: u32) -> bool {
+        self.table_section_ends.binary_search(&end).is_ok()
     }
 
     /// Turn this extractor into a forward decoder over its configured story
@@ -316,7 +334,7 @@ impl<'a> ParagraphExtractor<'a> {
             if current_cp >= doc_end_cp {
                 break;
             }
-            if matches!(c, '\r' | '\u{7}') && next_cp <= doc_end_cp {
+            if self.is_paragraph_mark(c, next_cp) && next_cp <= doc_end_cp {
                 if paragraph_start < next_cp
                     && let ControlFlow::Break(value) = visit(paragraph_start, next_cp)
                 {
@@ -522,7 +540,10 @@ impl<'a> ParagraphExtractor<'a> {
     pub(crate) fn extract_span(&self, para_start: u32, para_end: u32) -> Result<SharedParagraph> {
         // Extract paragraph text (excluding the CR marker itself)
         let terminator = self.text_slice(para_end - 1, para_end);
-        let marked = matches!(terminator, "\r" | "\u{7}");
+        let marked = terminator
+            .chars()
+            .next()
+            .is_some_and(|c| self.is_paragraph_mark(c, para_end));
         let paragraph_run = self.paragraph_run(para_start, para_end);
         let mut para_props = paragraph_run
             .map(|run| run.properties.clone())
@@ -959,7 +980,7 @@ impl<'a> ParagraphCursor<'a> {
             if self.current_cp >= self.doc_end_cp {
                 break;
             }
-            if matches!(character, '\r' | '\u{7}') && next_cp <= self.doc_end_cp {
+            if self.extractor.is_paragraph_mark(character, next_cp) && next_cp <= self.doc_end_cp {
                 self.current_cp = next_cp;
                 if self.paragraph_start < next_cp {
                     let start = self.paragraph_start;

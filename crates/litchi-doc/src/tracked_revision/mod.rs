@@ -7,6 +7,7 @@ mod codec;
 mod family;
 mod model;
 mod package;
+pub(crate) mod read;
 mod transaction;
 
 #[cfg(test)]

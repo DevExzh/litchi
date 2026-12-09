@@ -28,16 +28,10 @@ pub(crate) struct Children<'f> {
 enum State<'f> {
     Done,
     Error(crate::Error),
-    /// The body of a document without top-level tables.
-    Paragraphs {
-        paragraphs: litchi_doc::BodyParagraphs<'f>,
-        next: usize,
-    },
-    /// The body of a document with top-level tables, in block order.
+    /// The main story in physical block order.
     Blocks {
         blocks: litchi_doc::StoryBlocks<'f>,
         cursor: usize,
-        paragraphs: litchi_doc::BodyParagraphs<'f>,
         include_paragraphs: bool,
         include_tables: bool,
     },
@@ -83,25 +77,11 @@ impl<'f> Children<'f> {
             (Item::Bare, Kind::Body) => {
                 let include_paragraphs = wants(Kind::Paragraph);
                 let include_tables = wants(Kind::Table);
-                let paragraphs = doc.body_paragraphs()?;
-                let blocks = doc.reader()?.body_blocks()?;
-                if blocks.count(litchi_doc::StoryBlockKind::Table) == 0 {
-                    if include_paragraphs {
-                        State::Paragraphs {
-                            paragraphs,
-                            next: 0,
-                        }
-                    } else {
-                        State::Done
-                    }
-                } else {
-                    State::Blocks {
-                        blocks,
-                        cursor: 0,
-                        paragraphs,
-                        include_paragraphs,
-                        include_tables,
-                    }
+                State::Blocks {
+                    blocks: doc.reader()?.body_blocks()?,
+                    cursor: 0,
+                    include_paragraphs,
+                    include_tables,
                 }
             },
             (Item::Bare, Kind::Comments) => {
@@ -134,6 +114,9 @@ impl<'f> Children<'f> {
                 if wants(Kind::Tab) {
                     nodes.extend(super::nav::tab_nodes(parent, paragraph));
                 }
+                if wants(Kind::Picture) {
+                    nodes.extend(super::objects::pictures(parent, paragraph)?);
+                }
                 if wants(Kind::Equation) {
                     nodes.extend(super::equations::equation_nodes(parent, paragraph)?);
                 }
@@ -161,13 +144,11 @@ impl<'f> Children<'f> {
                 row.cells()?
                     .into_iter()
                     .enumerate()
-                    .map(|(index, cell)| {
-                        parent.child(Kind::Cell, Item::Cell(Arc::new(cell)), Position::new(index))
-                    })
+                    .map(|(index, cell)| parent.cell(row, cell, index))
                     .collect::<Vec<_>>()
                     .into_iter(),
             ),
-            (Item::Cell(cell), _) => {
+            (Item::Cell(cell, _), _) => {
                 State::List(paragraph_nodes(parent, cell.paragraphs()?.into_iter()).into_iter())
             },
             (Item::Story { story, .. }, _) => {
@@ -305,27 +286,9 @@ impl<'f> Iterator for Children<'f> {
                     Some(node) => return Some(Ok(node)),
                     None => self.state = State::Done,
                 },
-                State::Paragraphs { paragraphs, next } => {
-                    return match paragraphs.next() {
-                        Some(Ok(text)) => {
-                            let position = Position::new(*next);
-                            *next = next.saturating_add(1);
-                            Some(Ok(Node::paragraph_with_text(self.doc, position, text)))
-                        },
-                        Some(Err(error)) => {
-                            self.state = State::Done;
-                            Some(Err(error.into()))
-                        },
-                        None => {
-                            self.state = State::Done;
-                            continue;
-                        },
-                    };
-                },
                 State::Blocks {
                     blocks,
                     cursor,
-                    paragraphs,
                     include_paragraphs,
                     include_tables,
                 } => {
@@ -337,20 +300,10 @@ impl<'f> Iterator for Children<'f> {
                     let ordinal = Position::new(block.ordinal());
                     match block.kind() {
                         litchi_doc::StoryBlockKind::Paragraph => {
-                            // The body traversal yields exactly the paragraphs
-                            // outside tables, in the order of these blocks.
-                            let text = match paragraphs.next() {
-                                Some(Ok(text)) => Some(text),
-                                Some(Err(error)) => {
-                                    self.state = State::Done;
-                                    return Some(Err(error.into()));
-                                },
-                                None => None,
-                            };
                             if !*include_paragraphs {
                                 continue;
                             }
-                            return Some(Ok(match text {
+                            return Some(Ok(match blocks.paragraph_text(ordinal) {
                                 Some(text) => Node::paragraph_with_text(self.doc, ordinal, text),
                                 None => Node::paragraph(self.doc, ordinal),
                             }));

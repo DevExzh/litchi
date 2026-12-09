@@ -780,8 +780,9 @@ pub enum PapxDefect {
     Page,
     /// One run's `PapxInFkp`/`GrpPrlAndIstd` could not be read — a
     /// malformed entry, a SPRM sequence the parser cannot consume exactly,
-    /// or an unresolvable data indirection. The run reads with default
-    /// paragraph properties; the other runs on the page are unaffected.
+    /// or an unresolvable data indirection. The run reads with default formatting.
+    /// Independently readable table membership, depth and terminator flags
+    /// are kept so the document retains its table and paragraph boundaries.
     Run,
     /// A run's `GrpPrlAndIstd` ended in the one zero pad byte a repeated
     /// producer emits after a complete odd-length SPRM sequence. The byte —

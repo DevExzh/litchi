@@ -707,7 +707,12 @@ impl ParagraphProperties {
             PackageError::Corrupted(format!("sprmPShd80 has invalid pattern {ipat:#04x}"))
         })?;
         if pattern == ShadingPattern::Auto {
-            return Ok(None);
+            // A clear pattern displays its background ([MS-DOC] 2.9.247).
+            return Ok((1..=16).contains(&ico_back).then(|| Shading {
+                foreground_color: None,
+                background_color: Some(Self::get_ico_color(ico_back)),
+                pattern,
+            }));
         }
         let palette_color = |index| match index {
             0 => Ok(None),
@@ -741,7 +746,13 @@ impl ParagraphProperties {
                 PackageError::Corrupted(format!("sprmPShd has invalid pattern {pattern_code:#06x}"))
             })?;
         if pattern == ShadingPattern::Auto {
-            return Ok(None);
+            // ShdAuto and ShdNil both use an automatic background. An
+            // explicit COLORREF under a clear pattern is a solid fill.
+            return Ok((data[7] == 0).then(|| Shading {
+                foreground_color: None,
+                background_color: Some((data[4], data[5], data[6])),
+                pattern,
+            }));
         }
         let colorref = |bytes: &[u8]| match bytes[3] {
             0 => Ok(Some((bytes[0], bytes[1], bytes[2]))),

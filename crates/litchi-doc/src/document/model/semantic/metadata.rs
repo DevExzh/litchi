@@ -236,6 +236,25 @@ impl Document {
         self.0.revision_authors.authors()
     }
 
+    /// Tracked text and formatting ranges of the main story, in character
+    /// position order. Available on detached read projections.
+    pub fn tracked_revisions(&self) -> Result<Vec<crate::Revision>> {
+        crate::tracked_revision::read::inventory(
+            self.0.chp_bin_table.as_ref(),
+            self.0.pap_bin_table.as_ref(),
+            self.revision_authors(),
+            self.fib().get_main_doc_range().1,
+        )
+    }
+
+    /// The stored text of a main-story revision in this document.
+    pub fn revision_text(&self, revision: &crate::Revision) -> &str {
+        self.0.text_extractor.text_at_range(
+            revision.start_cp,
+            revision.end_cp.min(self.fib().get_main_doc_range().1),
+        )
+    }
+
     /// Get section property revision marks in document order.
     #[must_use]
     pub fn section_revisions(&self) -> &[crate::revision::SectionRevisionMark] {

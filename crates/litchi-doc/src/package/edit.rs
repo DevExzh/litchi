@@ -336,6 +336,14 @@ impl fmt::Debug for Patch {
 }
 
 impl Patch {
+    /// Advisory proofing and smart-tag tables the edit adjusted, each once.
+    /// These are facts about the edit; the document's read report lists
+    /// only read repairs.
+    #[must_use]
+    pub fn advisory_adjustments(&self) -> &[body_text::AdvisoryAdjustment] {
+        &self.inner.advisory_adjustments
+    }
+
     fn from_body(inner: body_text::Patch) -> Self {
         Self { inner }
     }
@@ -634,6 +642,15 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(Error::from)
     }
 
+    /// Set the visible text of a main-story paragraph. Retain picture and
+    /// drawing anchors and field instructions. A replacement spanning an
+    /// anchor requires explicit matching anchor characters in the new text.
+    pub fn replace_displayed_paragraph(&mut self, position: Position, text: &str) -> Result<()> {
+        self.inner_mut()?
+            .replace_displayed_paragraph(position, text)
+            .map_err(Error::from)
+    }
+
     /// Replace one checked body, table-cell, or field target.
     pub fn replace_text(&mut self, target: body_text::TextTarget, replacement: &str) -> Result<()> {
         self.inner_mut()?
@@ -878,7 +895,32 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
             .map_err(Error::from)
     }
 
-    /// Accept or reject one safe revision mark.
+    /// Replace a main-story bitmap with the same BLIP type and payload length.
+    /// Supply the shape ID for a floating picture. Shared floating store
+    /// entries and BLIPs with multiple image identifiers require a different layout.
+    pub fn replace_picture_payload(
+        &mut self,
+        cp: u32,
+        shape_id: Option<u32>,
+        bytes: &[u8],
+    ) -> Result<()> {
+        self.inner_mut()?
+            .replace_bitmap(cp, shape_id, bytes)
+            .map_err(Error::from)
+    }
+
+    /// Dispose of a revision by its range, kind and author in the staged document.
+    pub fn dispose_revision_range(
+        &mut self,
+        expected: &crate::Revision,
+        action: body_text::RevisionDisposition,
+    ) -> Result<()> {
+        self.inner_mut()?
+            .dispose_revision_range(expected, action)
+            .map_err(Error::from)
+    }
+
+    /// Accept or reject the selected main-story tracked revision.
     pub fn dispose_revision(
         &mut self,
         position: Position,

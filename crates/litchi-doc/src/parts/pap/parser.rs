@@ -223,6 +223,31 @@ impl ParagraphProperties {
         current.validate_table_marks()
     }
 
+    /// Resolve only the direct table membership, depth and terminator
+    /// properties when the row's other formatting could not be decoded.
+    /// The piece modifier follows the expanded PAPX in normal SPRM order.
+    pub(crate) fn direct_table_marks(direct: Grpprl<'_>, piece: Grpprl<'_>) -> Result<Self> {
+        use crate::sprm_operations::{
+            SPRM_P_DTAP, SPRM_P_F_IN_TABLE, SPRM_P_F_INNER_TABLE_CELL, SPRM_P_F_INNER_TTP,
+            SPRM_P_F_TTP, SPRM_P_ITAP,
+        };
+        let mut properties = Self::default();
+        for sprm in direct.iter().chain(piece.iter()) {
+            if matches!(
+                sprm.opcode,
+                SPRM_P_F_IN_TABLE
+                    | SPRM_P_F_TTP
+                    | SPRM_P_ITAP
+                    | SPRM_P_DTAP
+                    | SPRM_P_F_INNER_TABLE_CELL
+                    | SPRM_P_F_INNER_TTP
+            ) {
+                Self::apply_sprm(&mut properties, &sprm)?;
+            }
+        }
+        properties.validate_table_marks()
+    }
+
     // [MS-DOC] 2.4.3 and 2.6.2 constrain the resulting table membership
     // and depth. Either property can follow the row or cell flag in a PAPX.
     fn validate_table_marks(self) -> Result<Self> {

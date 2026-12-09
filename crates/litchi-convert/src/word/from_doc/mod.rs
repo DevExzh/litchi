@@ -18,8 +18,8 @@ use litchi_doc::parts::pap::ParagraphProperties;
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::word::model::{
-    Columns, Document, LineNumberRestart, LineNumbering, NumberFormat, ParaProps, Protection,
-    RunProps, Section, SectionProps, SectionStart, SectionVerticalAlign, Settings,
+    Columns, Document, DocumentGrid, LineNumberRestart, LineNumbering, NumberFormat, ParaProps,
+    Protection, RunProps, Section, SectionProps, SectionStart, SectionVerticalAlign, Settings,
 };
 
 /// Reads `package` into the model, recording what the model cannot hold.
@@ -726,6 +726,16 @@ fn section_props(section: &litchi_doc::section::Section) -> SectionProps {
         }),
         text_direction: None,
         line_pitch: section.page_grid.line_pitch_twips.map(u32::from),
+        document_grid: match section.page_grid.mode {
+            litchi_doc::section::PageGridMode::Disabled => DocumentGrid::None,
+            litchi_doc::section::PageGridMode::LinesOnly => DocumentGrid::Lines,
+            litchi_doc::section::PageGridMode::CharactersAndLines => {
+                DocumentGrid::LinesAndCharacters
+            },
+            litchi_doc::section::PageGridMode::EnforceCharacterGrid => {
+                DocumentGrid::SnapToCharacters
+            },
+        },
     }
 }
 

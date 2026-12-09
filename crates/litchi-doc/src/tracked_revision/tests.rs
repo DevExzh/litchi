@@ -871,6 +871,38 @@ fn appended_text_is_covered_by_its_paragraphs_papx() {
     }
 }
 
+/// Several replacements are published together: every appended text range
+/// keeps the properties of its own paragraph, and each `PlcfBtePapx` entry
+/// is the first FC of its page (MS-DOC 2.8.6).
+#[test]
+fn replacements_in_several_paragraphs_are_covered_by_one_publication() {
+    let mut writer = Builder::new();
+    for text in ["First paragraph", "Second paragraph", "Third paragraph"] {
+        writer.add_paragraph(text).unwrap();
+    }
+    let mut source = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut source).unwrap();
+    let mut editor = RevisionEditor::open(source.into_inner(), Limits::default()).unwrap();
+    assert_eq!(editor.papx_bin_table_mismatches().unwrap(), 0);
+    editor
+        .replace_plain_texts(&[(35, 36, "ZZ"), (17, 17, "Y"), (2, 3, "XX")])
+        .unwrap();
+    let after = RevisionEditor::open(editor.finish().unwrap(), Limits::default()).unwrap();
+    assert_eq!(after.papx_bin_table_mismatches().unwrap(), 0);
+    assert_eq!(after.papx_coverage_gaps().unwrap(), (0, 0));
+    let text = crate::body_text::Snapshot::open(after.finish().unwrap(), Limits::default())
+        .unwrap()
+        .paragraphs(crate::body_text::Projection::All)
+        .unwrap()
+        .iter()
+        .map(|paragraph| paragraph.text().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        text,
+        ["FiXXst paragraph", "SYecond paragraph", "ThZZrd paragraph"]
+    );
+}
+
 /// A paragraph ends at a section mark (0x000C that closes a `PlcfSed`
 /// section, MS-DOC 2.4.2): text inserted into it takes its own PAPX, not the
 /// next paragraph's. A page break (0x000C inside a section) ends nothing.
