@@ -1208,3 +1208,42 @@ fn every_story_keeps_its_visible_text() {
         }
     }
 }
+
+#[test]
+fn an_unset_default_run_size_becomes_words_implied_ten_points() {
+    let default_style = |doc: &Document| {
+        let out = convert(&docx(doc), FileFormat::Odt, &Options::new()).unwrap();
+        let package = litchi_odf_common::core::OwnedPackage::from_bytes(out.output).unwrap();
+        let styles = String::from_utf8(package.get_file("styles.xml").unwrap()).unwrap();
+        let start = styles
+            .find("<style:default-style style:family=\"paragraph\">")
+            .unwrap();
+        let end = start + styles[start..].find("</style:default-style>").unwrap();
+        let text = styles[start..end].to_owned();
+        text[text.find("<style:text-properties").unwrap()..].to_owned()
+    };
+    let mut doc = Document {
+        body: vec![paragraph("size")],
+        ..Default::default()
+    };
+    let unset = default_style(&doc);
+    for key in [
+        "fo:font-size",
+        "style:font-size-asian",
+        "style:font-size-complex",
+    ] {
+        assert_eq!(start_attribute(&unset, key), Some("10pt"), "{key}");
+    }
+    doc.defaults.run = RunProps {
+        size: Some(24),
+        size_cs: Some(28),
+        ..Default::default()
+    };
+    let set = default_style(&doc);
+    assert_eq!(start_attribute(&set, "fo:font-size"), Some("12pt"));
+    assert_eq!(start_attribute(&set, "style:font-size-asian"), Some("12pt"));
+    assert_eq!(
+        start_attribute(&set, "style:font-size-complex"),
+        Some("14pt")
+    );
+}
