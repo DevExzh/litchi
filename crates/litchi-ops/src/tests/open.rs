@@ -1473,7 +1473,7 @@ mod damaged_containers {
         bytes[link..link + 4].copy_from_slice(&entry.start_sector.to_le_bytes());
     }
 
-    /// The `docProps/` parts of an OOXML package, each with its XML text.
+    /// The XML property parts of an OOXML package.
     #[cfg(feature = "conversion")]
     fn doc_props(bytes: &[u8]) -> std::collections::BTreeMap<String, String> {
         use std::io::Read as _;
@@ -1482,7 +1482,10 @@ mod damaged_containers {
         for index in 0..archive.len() {
             let mut part = archive.by_index(index).unwrap();
             let full = part.name().unwrap().into_owned();
-            if let Some(name) = full.strip_prefix("docProps/") {
+            if let Some(name) = full
+                .strip_prefix("docProps/")
+                .filter(|name| name.ends_with(".xml"))
+            {
                 let name = name.to_owned();
                 let mut text = String::new();
                 part.read_to_string(&mut text).unwrap();
@@ -1537,9 +1540,7 @@ mod damaged_containers {
         use litchi_convert::PropertyGroup;
         const SUMMARY: &str = "\u{5}SummaryInformation";
         const DOCUMENT_SUMMARY: &str = "\u{5}DocumentSummaryInformation";
-        // Each fixture, with whether its conversion carries the custom
-        // properties and the extended `app.xml` ones: PPTX output keeps only
-        // the core properties.
+        // Whether the conversion carries the source custom and extended properties.
         for (fixture, format, target, custom, extended) in [
             (
                 "microsoft-office/word/word-review-controls.doc",
@@ -1559,8 +1560,8 @@ mod damaged_containers {
                 "govdocs1/ppt/123307.ppt",
                 FileFormat::Ppt,
                 FileFormat::Pptx,
-                false,
-                false,
+                true,
+                true,
             ),
         ] {
             let pristine = std::fs::read(super::super::test_data(fixture)).unwrap();
@@ -1633,8 +1634,8 @@ mod damaged_containers {
                 // `core.xml` without the summary properties.
                 let expected_parts: &[&str] = match (format, name == SUMMARY) {
                     (FileFormat::Doc, true) => &["app.xml", "core.xml", "custom.xml"],
-                    (FileFormat::Ppt, true) => &["app.xml"],
-                    (FileFormat::Ppt, false) => &["app.xml", "core.xml"],
+                    (FileFormat::Ppt, true) => &["app.xml", "custom.xml"],
+                    (FileFormat::Ppt, false) => &["app.xml", "core.xml", "custom.xml"],
                     _ => &["app.xml", "core.xml"],
                 };
                 assert_eq!(
@@ -1715,7 +1716,13 @@ mod damaged_containers {
                         );
                     }
                     assert!(!core.contains("<cp:category"), "{fixture} {name}: {core}");
-                    assert!(!parts.contains_key("custom.xml"), "{fixture} {name}");
+                    if format == FileFormat::Ppt {
+                        let custom = &parts["custom.xml"];
+                        assert!(custom.contains("OLE Code Page"), "{fixture} {name}");
+                        assert!(!custom.contains("OLE Byte Count"), "{fixture} {name}");
+                    } else {
+                        assert!(!parts.contains_key("custom.xml"), "{fixture} {name}");
+                    }
                 }
 
                 let error = file
