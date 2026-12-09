@@ -455,6 +455,17 @@ mod tests {
         assert_eq!(result, CellValue::String("1235".to_string()));
     }
 
+    fn text(value: f64, format: &str) -> CellValue {
+        let engine = TestEngine::new();
+        eval_text(engine.ctx(), "Sheet1", &[num_expr(value), str_expr(format)]).unwrap()
+    }
+
+    #[test]
+    fn test_eval_text_keeps_point_without_decimals() {
+        assert_eq!(text(5.0, "0.##"), CellValue::String("5.".to_string()));
+        assert_eq!(text(5.0, "#.##"), CellValue::String("5.".to_string()));
+    }
+
     #[test]
     fn test_eval_text_string() {
         let engine = TestEngine::new();

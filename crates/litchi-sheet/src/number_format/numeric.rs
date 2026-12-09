@@ -145,9 +145,9 @@ fn decimal(out: &mut impl Write, n: f64, mask: &[Token<'_>]) -> fmt::Result {
         .rposition(|t| *t == Token::Symbol('0'))
         .map_or(0, |i| i + 1);
     let visible = required.max(significant);
-    if visible > 0 || decimal.is_empty() || decimal.contains(&Token::Symbol('?')) {
-        out.write_char('.')?;
-    }
+    // Excel keeps the point even when optional digits show nothing: `0.##`
+    // displays 5 as `5.`.
+    out.write_char('.')?;
     let mut i = 0;
     for token in decimal {
         if token.digit() {
