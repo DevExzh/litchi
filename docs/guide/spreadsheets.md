@@ -30,6 +30,12 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+On XLSX, XLSB and ODS cell nodes the `display` property contains formatted
+text. For XLS use `node.as_xls()` and the native node’s `display()` accessor.
+Excel applies the cell’s number format to the stored value or cached formula
+result. ODS supplies the text saved by the producer. An XLSX hyperlink edit
+can set `display` to change the hyperlink label.
+
 ## The workbook view
 
 `File::workbook()` lists the worksheets. It also implements the generic

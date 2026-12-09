@@ -29,7 +29,8 @@
       "format": {
         "type": "SharedString",
         "merge": "E1:F2",
-        "mergeAnchor": true
+        "mergeAnchor": true,
+        "display": "Merged"
       },
       "children": []
     },
@@ -59,7 +60,8 @@
         "alignment.wrapText": true,
         "alignment.horizontal": "center",
         "alignment.vertical": "top",
-        "numberformat": "0.00%"
+        "numberformat": "0.00%",
+        "display": ""
       },
       "children": []
     },

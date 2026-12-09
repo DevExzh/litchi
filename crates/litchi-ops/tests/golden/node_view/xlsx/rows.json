@@ -19,7 +19,8 @@
         "font.bold": true,
         "font.color": "dk1",
         "font.size": "11pt",
-        "font.name": "Calibri"
+        "font.name": "Calibri",
+        "display": "Region"
       },
       "children": []
     },
@@ -34,7 +35,8 @@
         "font.bold": true,
         "font.color": "dk1",
         "font.size": "11pt",
-        "font.name": "Calibri"
+        "font.name": "Calibri",
+        "display": "Sales"
       },
       "children": []
     },
@@ -49,7 +51,8 @@
         "font.bold": true,
         "font.color": "dk1",
         "font.size": "11pt",
-        "font.name": "Calibri"
+        "font.name": "Calibri",
+        "display": "Status"
       },
       "children": []
     },
@@ -62,7 +65,8 @@
       "format": {
         "type": "SharedString",
         "merge": "E1:F2",
-        "mergeAnchor": true
+        "mergeAnchor": true,
+        "display": "Merged"
       },
       "children": []
     }
@@ -81,7 +85,8 @@
       "preview": "A2",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "West"
       },
       "children": []
     },
@@ -110,7 +115,8 @@
         "alignment.wrapText": true,
         "alignment.horizontal": "center",
         "alignment.vertical": "top",
-        "numberformat": "0.00%"
+        "numberformat": "0.00%",
+        "display": "120000.00%"
       },
       "children": []
     },
@@ -121,7 +127,8 @@
       "preview": "C2",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "open"
       },
       "children": []
     },
@@ -151,7 +158,8 @@
         "alignment.wrapText": true,
         "alignment.horizontal": "center",
         "alignment.vertical": "top",
-        "numberformat": "0.00%"
+        "numberformat": "0.00%",
+        "display": ""
       },
       "children": []
     },
@@ -164,7 +172,8 @@
       "format": {
         "type": "Number",
         "empty": true,
-        "merge": "E1:F2"
+        "merge": "E1:F2",
+        "display": ""
       },
       "children": []
     }
@@ -186,7 +195,8 @@
       "preview": "A7",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "West"
       },
       "children": []
     }

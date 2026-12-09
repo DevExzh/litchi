@@ -1,13 +1,13 @@
-//! Convert documents and presentations to Markdown.
+//! Convert workbooks, documents and presentations to Markdown.
 //!
 //! [`ToMarkdown`](crate::markdown::ToMarkdown) is implemented for
-//! [`File`](crate::File), its document and presentation views, and the
+//! [`File`](crate::File), its Excel and ODS workbook views, document and presentation views, and the
 //! element wrappers those views return. A document converts paragraph by
 //! paragraph and table by table, with direct formatting, lists, headings,
 //! DOCX hyperlinks, images and notes; a presentation converts to one
 //! `# Slide N` section per slide. Content that Markdown cannot carry
 //! faithfully is refused with a typed [`Error`](crate::Error) rather than
-//! dropped, and a workbook is refused as an unsupported capability.
+//! dropped. Each Excel or ODS worksheet produces a table beneath its tab heading.
 //!
 //! ```
 //! # #[cfg(feature = "docx")]
