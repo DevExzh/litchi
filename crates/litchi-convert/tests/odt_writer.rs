@@ -875,3 +875,87 @@ fn an_undated_revision_gets_the_document_date_or_the_epoch() {
         );
     }
 }
+
+#[test]
+fn a_header_repeated_on_two_master_pages_keeps_unique_bookmarks_and_paired_annotations() {
+    use compose::{Comment, HeaderFooterSet, Section, SectionProps};
+    let header = Paragraph {
+        inlines: vec![
+            Inline::BookmarkStart {
+                id: 3,
+                name: "heading_mark".into(),
+            },
+            Inline::CommentStart { index: 0 },
+            Inline::Text {
+                text: "header text".into(),
+                props: Default::default(),
+            },
+            Inline::CommentEnd { index: 0 },
+            Inline::CommentReference {
+                index: 0,
+                props: Default::default(),
+            },
+            Inline::BookmarkEnd { id: 3 },
+        ],
+        ..Default::default()
+    };
+    let doc = Document {
+        body: vec![paragraph("portrait"), paragraph("landscape")],
+        comments: vec![Comment {
+            author: "Ada".into(),
+            initials: "A".into(),
+            date: None,
+            blocks: vec![paragraph("note on the header")],
+        }],
+        sections: vec![
+            Section {
+                end: 1,
+                props: SectionProps::default(),
+                headers: HeaderFooterSet {
+                    default: Some(vec![Block::Paragraph(header)]),
+                    ..Default::default()
+                },
+                footers: Default::default(),
+            },
+            Section {
+                end: 2,
+                props: SectionProps {
+                    landscape: true,
+                    page_width: 15840,
+                    page_height: 12240,
+                    ..Default::default()
+                },
+                headers: Default::default(),
+                footers: Default::default(),
+            },
+        ],
+        ..Default::default()
+    };
+    let out = convert(&docx(&doc), FileFormat::Odt, &Options::new()).unwrap();
+    assert_eq!(out.report.findings_in(Category::Bookmarks).count(), 0);
+    assert_eq!(out.report.findings_in(Category::Comments).count(), 0);
+    let package = litchi_odf_common::core::OwnedPackage::from_bytes(out.output).unwrap();
+    let styles = String::from_utf8(package.get_file("styles.xml").unwrap()).unwrap();
+    let masters: Vec<&str> = styles
+        .split("<style:master-page ")
+        .skip(1)
+        .map(|m| &m[..m.find("</style:master-page>").unwrap()])
+        .collect();
+    assert_eq!(masters.len(), 2);
+    for master in &masters {
+        assert!(master.contains("header text"));
+        assert_eq!(
+            master.matches("<office:annotation ").count(),
+            master.matches("<office:annotation-end ").count()
+        );
+    }
+    assert_eq!(styles.matches("<office:annotation ").count(), 1);
+    for tag in ["<text:bookmark-start ", "<text:bookmark-end "] {
+        assert_eq!(
+            styles
+                .matches(&format!("{tag}text:name=\"heading_mark\""))
+                .count(),
+            1
+        );
+    }
+}

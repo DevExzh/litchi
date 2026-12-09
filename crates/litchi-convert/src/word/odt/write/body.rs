@@ -333,21 +333,29 @@ impl Writer<'_, '_, '_> {
                         .dropped(Category::Text, loc, Reason::UnreadableSource)?;
                 }
             },
+            // A header or footer repeated on several master pages repeats
+            // its bookmarks; ODF bookmark names are unique, so only the
+            // first copy keeps them.
             Inline::BookmarkStart { id, name } => {
-                self.bookmarks.insert(*id, name.clone());
-                xml = element(
-                    "text:bookmark-start",
-                    &format!(" text:name=\"{}\"", escaped(name)),
-                    "",
-                );
+                let first = self.bookmark_names.insert(name.clone());
+                self.bookmarks.insert(*id, first.then(|| name.clone()));
+                if first {
+                    xml = element(
+                        "text:bookmark-start",
+                        &format!(" text:name=\"{}\"", escaped(name)),
+                        "",
+                    );
+                }
             },
             Inline::BookmarkEnd { id } => {
                 if let Some(name) = self.bookmarks.remove(id) {
-                    xml = element(
-                        "text:bookmark-end",
-                        &format!(" text:name=\"{}\"", escaped(&name)),
-                        "",
-                    );
+                    if let Some(name) = name {
+                        xml = element(
+                            "text:bookmark-end",
+                            &format!(" text:name=\"{}\"", escaped(&name)),
+                            "",
+                        );
+                    }
                 } else {
                     self.rec
                         .dropped(Category::Bookmarks, loc, Reason::UnreadableSource)?;
@@ -360,14 +368,16 @@ impl Writer<'_, '_, '_> {
             Inline::CommentStart { index } | Inline::CommentReference { index, .. } => {
                 self.annotation(&mut xml, *index, story, loc)?
             },
+            // Only the copy of a repeated region that holds the annotation
+            // closes it.
             Inline::CommentEnd { index } => {
-                if self.comments.contains(index) {
+                if self.open_annotations.remove(index) {
                     xml = element(
                         "office:annotation-end",
                         &format!(" office:name=\"comment{index}\""),
                         "",
                     );
-                } else {
+                } else if !self.comments.contains(index) {
                     self.loss(Category::Comments, loc)?;
                 }
             },
@@ -635,6 +645,7 @@ impl Writer<'_, '_, '_> {
         if !self.comments.insert(index) {
             return Ok(());
         }
+        self.open_annotations.insert(index);
         let _ = write!(out, "<office:annotation office:name=\"comment{index}\">");
         out.push_str(&element("dc:creator", "", &escaped(&c.author)));
         if let Some(d) = c.date {
@@ -675,7 +686,7 @@ impl Writer<'_, '_, '_> {
                 )?;
             }
         }
-        if !self.bookmarks.is_empty() {
+        if self.bookmarks.values().any(Option::is_some) {
             self.loss(Category::Bookmarks, Location::Document)?;
         }
         Ok(())
