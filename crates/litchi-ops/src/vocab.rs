@@ -198,6 +198,13 @@ pub mod tokens {
 /// `font.latin` is [`keys::font::LATIN`].
 pub mod keys {
     include!("vocab/keys.rs");
+
+    /// `lineWidth` (number): the chart line width this name had before
+    /// shapes and placeholders declared it as a length.
+    #[deprecated(
+        note = "lineWidth is a length on shapes and placeholders and a number on charts; use keys::shape::LINE_WIDTH, keys::placeholder::LINE_WIDTH or keys::chart::LINE_WIDTH"
+    )]
+    pub const LINE_WIDTH: PropKey<f64> = PropKey::new("lineWidth");
 }
 
 impl ElementKind {
@@ -379,7 +386,7 @@ pub(crate) fn parse_token<E: TokenEnum>(text: &str) -> Result<E, Error> {
 
 /// A property key that carries its value type `V`.
 ///
-/// The generated constants in [`keys`] are the only `PropKey`s; each
+/// The constants in [`keys`] are the only `PropKey`s; each
 /// converts into a [`Key`] in its canonical spelling.
 ///
 /// ```
