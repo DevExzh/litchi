@@ -101,15 +101,19 @@ fn main() {}
 
 The upgrade translates code-page cell text to Unicode, maps fonts, cell
 formats and number formats, and carries workbook and sheet protection
-verifiers. It translates supported scalar formulas, internal sheet references
-and shared formulas. A formula using a defined name, an external workbook or
-unsupported tokens keeps its stored result, which can differ from a fresh
-recalculation. Notes retain their text with a neutral author.
+verifiers. It translates supported scalar and shared formulas. BIFF5 3-D
+references can be translated when they directly identify retained worksheets
+by tab index. A reference resolved through the legacy `EXTERNSHEET` table
+keeps its stored result, even when it points back into the same workbook.
+Formulas using defined names or unsupported tokens also keep their stored
+results, which can differ from a fresh recalculation. Notes retain their text
+with a neutral author.
 
 The report counts translated constructs and identifies losses such as omitted
 defined names, charts, macro sheets, embedded objects, drawings, VBA and
-unhandled records. Chart and macro tabs retain their names as empty worksheets. Grouped BIFF findings include the occurrence count and first
-source offset. Use `ConversionOnLoss::Fail` to refuse any fidelity loss.
+unhandled records. Chart and macro tabs retain their names as empty worksheets.
+Grouped BIFF findings include the occurrence count and first source offset.
+Use `ConversionOnLoss::Fail` to refuse any fidelity loss.
 Password-to-open encryption and unsupported legacy BIFF versions return errors.
 
 ## Fidelity findings

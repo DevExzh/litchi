@@ -1409,6 +1409,36 @@ fn explicit_upgrade_rejects_encryption_limits_and_other_versions() {
 }
 
 #[test]
+fn ordinary_formulas_with_refn_or_arean_keep_their_caches() {
+    let mut body = numeric_formula(BiffVersion::Biff4, 0, 0, 17.0, &[0x4c, 0, 0xc0, 1]);
+    body.extend(numeric_formula(
+        BiffVersion::Biff4,
+        1,
+        0,
+        23.0,
+        &[0x4d, 0, 0xc0, 1, 0xc0, 1, 1],
+    ));
+    let result = crate::upgrade::to_biff8(&biff4_stream(&body), OpenOptions::new()).unwrap();
+    assert_eq!(result.report.formulas, 0);
+    assert!(
+        result.report.records.iter().any(|record| record.change
+            == crate::upgrade::Change::FormulaText
+            && record.count == 2)
+    );
+    let sheet = result
+        .package
+        .reader_ref()
+        .unwrap()
+        .xls_worksheet(0)
+        .unwrap();
+    for (row, cached) in [(0, 17.0), (1, 23.0)] {
+        let cell = sheet.get_cell(row, 0).unwrap();
+        assert!(cell.formula().is_none());
+        assert_eq!(cell.value(), &CellValue::Float(cached));
+    }
+}
+
+#[test]
 fn upgraded_internal_and_shared_references_use_the_target_sheet_and_cell() {
     let version = BiffVersion::Biff5;
     // Internal address of the third catalog entry, with a macro sheet before it.

@@ -83,6 +83,10 @@ pub(crate) fn decode(
                 && matches!((op & 0x1f) | 0x20, 0x24 | 0x25 | 0x2c | 0x2d | 0x3a | 0x3b) =>
             {
                 let base = (op & 0x1f) | 0x20;
+                let relative = matches!(base, 0x2c | 0x2d);
+                if relative && !shared {
+                    return Err(Untranslated(Change::FormulaText));
+                }
                 let scope = if matches!(base, 0x3a | 0x3b) {
                     // BIFF5 stores an extern-sheet selector, eight reserved bytes and
                     // two source BOUNDSHEET indices. Only negative selectors are internal.
@@ -101,7 +105,6 @@ pub(crate) fn decode(
                 } else {
                     None
                 };
-                let relative = shared && matches!(base, 0x2c | 0x2d);
                 let cell = |row: u16, col: u8| {
                     let r = u32::from(row & 0x3fff);
                     let c = u32::from(col);
