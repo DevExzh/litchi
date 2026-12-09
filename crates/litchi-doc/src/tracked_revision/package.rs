@@ -1954,7 +1954,8 @@ impl RevisionEditor {
     /// them: a piece whose FC no PAPX entry covers drops paragraph and list
     /// properties of later paragraphs on import. FKP pages holding the
     /// appended ranges are added after the existing pages, which keep their
-    /// bytes, and `PlcfBtePapx` is extended with them.
+    /// bytes, and `PlcfBtePapx` is extended with them; each page's entry is
+    /// the first FC of that page ([MS-DOC] 2.8.6).
     fn cover_appended_text(&mut self, fc: usize, fc_end: usize, paragraph: PapxRun) -> Result<()> {
         let mut run = paragraph;
         run.start = u32::try_from(fc).map_err(|_| corrupted("appended text FC exceeds u32"))?;
@@ -1992,15 +1993,18 @@ impl RevisionEditor {
         let built = build_papx_pages(&runs)?;
         let base = align512(self.word.len())?;
         self.word.resize(base, 0);
-        let mut extended = fcs.to_vec();
+        let mut extended = fcs[..pages * 4].to_vec();
         let mut numbers = plc[(pages + 1) * 4..].to_vec();
+        let mut end = 0;
         for page in built {
             let pn = u32::try_from(self.word.len() / 512)
                 .map_err(|_| corrupted("PAPX page number exceeds u32"))?;
-            extended.extend_from_slice(&page.end.to_le_bytes());
+            extended.extend_from_slice(&page.start.to_le_bytes());
             numbers.extend_from_slice(&pn.to_le_bytes());
             self.word.extend_from_slice(&page.bytes);
+            end = page.end;
         }
+        extended.extend_from_slice(&end.to_le_bytes());
         extended.extend_from_slice(&numbers);
         append_table_block(&mut self.word, &mut self.table, PLCFBTE_PAPX, &extended)?;
         for run in runs {
@@ -2023,6 +2027,24 @@ impl RevisionEditor {
             .clone();
         let unit = read_units(&self.word, &self.pieces, cp, cp + 1)?;
         Ok((grpprl, self.ends_paragraph(cp, unit[0])))
+    }
+
+    /// Test-only: how many `PlcfBtePapx` entries differ from the first FC
+    /// of the FKP page they point at.
+    #[cfg(test)]
+    pub(crate) fn papx_bin_table_mismatches(&self) -> Result<usize> {
+        let (offset, length) = fib_pair(&self.word, PLCFBTE_PAPX)?;
+        let plc = slice(&self.table, offset, length, "PlcfBtePapx")?;
+        let pages = (plc.len() - 4) / 8;
+        let mut mismatches = 0;
+        for page in 0..pages {
+            let fc = u32_at(plc, page * 4)?;
+            let pn = u32_at(plc, (pages + 1) * 4 + page * 4)? as usize;
+            if u32_at(&self.word, pn * 512)? != fc {
+                mismatches += 1;
+            }
+        }
+        Ok(mismatches)
     }
 
     /// Test-only structural check over the main-story pieces: how many start

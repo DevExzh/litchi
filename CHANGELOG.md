@@ -555,6 +555,8 @@ The format is based on [Keep a Changelog], and this project adheres to
   bounds at open, so path and byte opens refuse the same workbooks.
 - `litchi-ops` documentation builds without default features and with the
   `encryption` feature alone.
+- DOC text edits list each paragraph-formatting page they append under the
+  page's first text position, as the format requires.
 - DOC list counters skip covered cells in merged ranges and row-end marks.
   Word 6/95 lists numbered down a table resume each column's counter in the
   next row.
