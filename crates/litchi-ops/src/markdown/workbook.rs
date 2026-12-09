@@ -170,8 +170,8 @@ impl Book<'_> {
                 && merge.c <= merge.end_c
                 && (merge.r != merge.end_r || merge.c != merge.end_c)
         });
-        // BIFF can list the same range twice. Both occurrences describe the
-        // same HTML span; distinct intersections still have no single layout.
+        // BIFF can list the same range twice. Each occurrence describes the
+        // same HTML span.
         grid.merges
             .sort_unstable_by_key(|m| (m.r, m.c, m.end_r, m.end_c));
         grid.merges.dedup();

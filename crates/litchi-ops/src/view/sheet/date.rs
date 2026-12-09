@@ -1,22 +1,26 @@
 //! Calendar serials of stored ISO spreadsheet dates.
 const SECONDS_PER_DAY: f64 = 86_400.0;
+
 /// Days from 1970-01-01 to the proleptic Gregorian date.
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = if month <= 2 { year - 1 } else { year };
+fn days_from_civil(year: i64, month: i64, day: i64) -> Option<i64> {
+    let year = if month <= 2 {
+        year.checked_sub(1)?
+    } else {
+        year
+    };
     let era = year.div_euclid(400);
-    let year_of_era = year - era * 400;
+    let year_of_era = year.rem_euclid(400);
     let month_index = (month + 9) % 12;
     let day_of_year = (153 * month_index + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
+    i64::try_from(i128::from(era) * 146_097 + i128::from(day_of_era) - 719_468).ok()
 }
 
 /// The day number of 1899-12-30, the ODF default null date.
 #[cfg(feature = "ods")]
 pub(super) const DEFAULT_NULL_DATE: i64 = -25_569;
 
-/// `lexical` without a trailing time-zone designator (`Z`, `+hh:mm`,
-/// `-hh:mm`): the wall-clock date and time as written.
+/// The stored wall-clock date and time with any time-zone suffix removed.
 pub(super) fn strip_zone(lexical: &str) -> &str {
     if let Some(rest) = lexical.strip_suffix('Z') {
         return rest;
@@ -39,28 +43,23 @@ pub(super) fn strip_zone(lexical: &str) -> &str {
 pub(super) fn civil_days(date: &str) -> Option<i64> {
     let mut parts = date.splitn(3, '-');
     let year: i64 = parts.next()?.parse().ok()?;
-    if !(0..=9999).contains(&year) {
-        return None;
-    }
     let month: i64 = parts.next()?.parse().ok()?;
     let day: i64 = parts.next()?.parse().ok()?;
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
     }
-    Some(days_from_civil(year, month, day))
+    days_from_civil(year, month, day)
 }
 
-/// The serial of an `xsd:date` or `xsd:dateTime` lexical value counted
-/// from the day number `epoch`; `None` when it does not parse. A
-/// time-zone designator is ignored: the value is the wall-clock date and
-/// time as written.
+/// Days from `epoch` to the stored ISO wall-clock date and time. Returns
+/// `None` when the value cannot be represented.
 pub(crate) fn date_serial(lexical: &str, epoch: i64) -> Option<f64> {
     let lexical = strip_zone(lexical);
     let (date, time) = match lexical.split_once('T') {
         Some((date, time)) => (date, Some(time)),
         None => (lexical, None),
     };
-    let days = civil_days(date)? - epoch;
+    let days = civil_days(date)?.checked_sub(epoch)?;
     let seconds = match time {
         Some(time) => {
             let mut fields = time.splitn(3, ':');

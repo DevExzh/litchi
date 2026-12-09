@@ -352,9 +352,12 @@ mod tests {
         let epoch = null_date(None);
         assert_eq!(date_serial("1899-12-31", epoch), Some(1.0));
         assert_eq!(date_serial("1900-03-01", epoch), Some(61.0));
+        assert_eq!(date_serial("10000-01-01", epoch), Some(2_958_466.0));
+        assert_eq!(date_serial("999999999999999999-01-01", epoch), None);
         assert_eq!(date_serial("2024-01-15", epoch), Some(45_306.0));
         assert_eq!(date_serial("2024-01-15T12:00:00", epoch), Some(45_306.5));
         assert_eq!(date_serial("not a date", epoch), None);
+        assert_eq!(date_serial("éééé", epoch), None);
         // A zone is ignored: the wall-clock value as written.
         assert_eq!(date_serial("2024-01-15T12:00:00Z", epoch), Some(45_306.5));
         assert_eq!(
