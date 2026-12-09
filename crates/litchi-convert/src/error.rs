@@ -100,6 +100,19 @@ pub enum LeafError {
     Core(#[from] litchi_core::Error),
 }
 
+impl LeafError {
+    fn read_message(&self, format: FileFormat) -> std::borrow::Cow<'_, str> {
+        #[cfg(feature = "sheet")]
+        if let Self::Xls(litchi_xls::package::Error::Reader(
+            litchi_xls::Error::UnsupportedFeature(reason),
+        )) = self
+        {
+            return reason.as_str().into();
+        }
+        format!("cannot read the {format:?} source").into()
+    }
+}
+
 /// The error of a conversion.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -128,7 +141,7 @@ pub enum Error {
         reason: Unsupported,
     },
     /// The source could not be read by its leaf crate.
-    #[error("cannot read the {format:?} source")]
+    #[error("{}", .source.read_message(*.format))]
     Read {
         /// The source format.
         format: FileFormat,

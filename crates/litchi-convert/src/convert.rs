@@ -409,6 +409,32 @@ mod tests {
 
     #[cfg(feature = "sheet")]
     #[test]
+    fn biff8_upgrade_explains_the_native_refusal_on_both_routes() {
+        let source = litchi_xls::Package::new().unwrap();
+        let options = Options::new().upgrade_biff8(true);
+        let bytes = source.to_bytes().unwrap();
+        for result in [
+            convert(&bytes, FileFormat::Xls, &options),
+            crate::opened::Package::Xls(&source).convert(FileFormat::Xls, &options),
+        ] {
+            let error = result.unwrap_err();
+            let Error::Read {
+                source:
+                    crate::LeafError::Xls(litchi_xls::package::Error::Reader(
+                        litchi_xls::Error::UnsupportedFeature(reason),
+                    )),
+                ..
+            } = &error
+            else {
+                panic!("expected the legacy upgrade refusal, got {error:?}");
+            };
+            assert_eq!(error.to_string(), *reason);
+            assert!(reason.contains("Excel 4.0 worksheet or Excel 5.0/95 workbook"));
+        }
+    }
+
+    #[cfg(feature = "sheet")]
+    #[test]
     fn upgrade_requires_an_explicit_pair_and_a_new_destination() {
         let input = include_bytes!("../../../test-data/govdocs1/xls/600796.xls");
         let opts = Options::new().upgrade_biff8(true);

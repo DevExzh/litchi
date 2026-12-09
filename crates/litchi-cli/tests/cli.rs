@@ -2429,4 +2429,22 @@ fn biff8_upgrade_reports_record_losses_and_protects_the_source_path() {
             .unwrap()
             .contains("SPTR S-BAND ANTENNA")
     );
+    let retry = dir.path().join("second.xls");
+    let result = expect(
+        5,
+        [
+            "convert",
+            arg(&output),
+            arg(&retry),
+            "--upgrade-biff8",
+            "--json",
+        ],
+    );
+    let error: Value = serde_json::from_str(&result.stderr).unwrap();
+    assert_eq!(error["code"], "unsupported_capability");
+    assert_eq!(
+        error["error"],
+        "a BIFF8 upgrade requires an Excel 4.0 worksheet or Excel 5.0/95 workbook"
+    );
+    assert!(!retry.exists());
 }
