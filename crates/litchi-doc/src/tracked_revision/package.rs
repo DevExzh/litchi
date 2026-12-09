@@ -3856,8 +3856,11 @@ impl RevisionEditor {
             if matches!(table.index, 115 | 117) {
                 continue;
             }
+            // New text is checked again; error states over replaced text
+            // no longer describe it.
             if matches!(table.index, 55 | 90 | 98 | 132)
-                && (table.cps.iter().any(|cp| start < *cp && *cp < end)
+                && (added != 0
+                    || table.cps.iter().any(|cp| start < *cp && *cp < end)
                     || table.cps.windows(2).zip(table.records.chunks_exact(2)).any(
                         |(range, state)| range[0] < end && start < range[1] && state[0] & 0x10 != 0,
                     ))

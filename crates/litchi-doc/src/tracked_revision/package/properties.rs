@@ -196,7 +196,9 @@ impl RevisionEditor {
         if self
             .cp_tables
             .iter()
-            .filter(|table| table.index != PLCFFLD_MOM)
+            .filter(|table| {
+                table.index != PLCFFLD_MOM && !super::advisory::is_advisory(table.index)
+            })
             .any(|table| table.cps.iter().any(|cp| *cp > start && *cp < end))
         {
             return Err(corrupted("deletion would collapse an anchored range"));

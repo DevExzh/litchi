@@ -784,3 +784,53 @@ fn separate_changes_in_a_mixed_paragraph_keep_the_runs_between_them() {
     assert_eq!(formatted[0], "boldX");
     assert_eq!(formatted[3], "strikethroughY");
 }
+
+#[test]
+fn text_typed_into_a_clean_proofing_range_is_checked_again() {
+    use litchi_doc::{
+        ProofingEntry, ProofingFeature, ProofingState, ProofingStateTable, ProofingStatus,
+        ProofingTables,
+    };
+    let clean = ProofingStatus::try_new(
+        ProofingFeature::Spelling,
+        ProofingState::Clean,
+        false,
+        false,
+        false,
+    )
+    .unwrap();
+    let mut writer = Builder::new();
+    writer.add_paragraph("the cat").unwrap();
+    writer.add_paragraph("untouched").unwrap();
+    let checking = ProofingStateTable::try_new(
+        ProofingFeature::Spelling,
+        vec![ProofingEntry::new(0, clean)],
+        17,
+    )
+    .unwrap();
+    writer.set_proofing_tables(ProofingTables::try_new(Some(checking), None).unwrap());
+    let file = open_bytes(bytes(writer)).unwrap();
+    let changed = file
+        .set("/body/p[1]", props! {Key::wire("text")=>"the big cat"})
+        .unwrap();
+    let reopened = litchi_doc::Package::from_bytes(&changed.to_bytes().unwrap())
+        .unwrap()
+        .document();
+    let spelling = reopened.proofing_tables().unwrap().spelling().unwrap();
+    let states: Vec<_> = spelling
+        .ranges()
+        .map(|r| (r.start_cp(), r.end_cp(), r.status().state()))
+        .collect();
+    assert!(
+        states
+            .iter()
+            .any(|&(start, end, state)| start <= 4 && 8 <= end && state == ProofingState::Dirty),
+        "{states:?}"
+    );
+    assert!(
+        states
+            .iter()
+            .any(|&(_, end, state)| end == 21 && state == ProofingState::Clean),
+        "{states:?}"
+    );
+}
