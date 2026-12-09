@@ -251,7 +251,9 @@ pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, om
             }
             continue;
         }
-        if !visible && (stored.is_none() || matches!(page, Page::Slide { local: false, .. })) {
+        // A setting switched off on a slide means no placeholder there; only
+        // a master keeps an unshown stored setting.
+        if !visible && (stored.is_none() || matches!(page, Page::Slide { .. })) {
             continue;
         }
         // A title master provides its own placeholder drawing. Missing fields
@@ -280,7 +282,6 @@ pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, om
                 );
             }
             shape.id = 0;
-            shape.hidden |= !visible;
             shapes.push(shape);
         } else if let Some(text) = stored.filter(|s| !s.is_empty())
             && !matches!(page, Page::Slide { local: false, .. })
