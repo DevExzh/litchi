@@ -919,6 +919,23 @@ pub struct SectionProps {
     pub text_direction: Option<CellTextDirection>,
     /// Document grid line pitch in twips.
     pub line_pitch: Option<u32>,
+    /// The document grid the pitches apply to.
+    pub document_grid: DocumentGrid,
+}
+
+/// The kind of a section's document grid (`w:docGrid@w:type`, DOC
+/// `sprmSClm`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DocumentGrid {
+    /// No grid: the line pitch is recorded but not applied.
+    #[default]
+    None,
+    /// Lines snap to the line pitch.
+    Lines,
+    /// Lines snap to the line pitch and characters to the character pitch.
+    LinesAndCharacters,
+    /// Characters snap to the character pitch; lines do not snap.
+    SnapToCharacters,
 }
 
 impl Default for SectionProps {
@@ -944,6 +961,7 @@ impl Default for SectionProps {
             line_numbering: None,
             text_direction: None,
             line_pitch: None,
+            document_grid: DocumentGrid::None,
         }
     }
 }

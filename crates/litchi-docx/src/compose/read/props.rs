@@ -7,11 +7,11 @@ use litchi_core::RGBColor;
 use super::dom::Node;
 use crate::compose::lang;
 use crate::compose::model::{
-    Border, CellMargins, CellProps, CellTextDirection, CellVerticalAlign, Columns, FontHint,
-    LineNumberRestart, LineNumbering, LineSpacing, NumberingRef, ParaProps, ParagraphBorders,
-    RowHeight, RowProps, RunProps, SectionProps, SectionStart, SectionVerticalAlign, Shading,
-    TabAlignment, TabLeader, TabStop, TableAlignment, TableBorders, TableProps, VerticalAlign,
-    VerticalMerge, Width,
+    Border, CellMargins, CellProps, CellTextDirection, CellVerticalAlign, Columns, DocumentGrid,
+    FontHint, LineNumberRestart, LineNumbering, LineSpacing, NumberingRef, ParaProps,
+    ParagraphBorders, RowHeight, RowProps, RunProps, SectionProps, SectionStart,
+    SectionVerticalAlign, Shading, TabAlignment, TabLeader, TabStop, TableAlignment, TableBorders,
+    TableProps, VerticalAlign, VerticalMerge, Width,
 };
 use crate::compose::parse_hex;
 use crate::compose::vocab;
@@ -473,8 +473,13 @@ pub(super) fn section(node: &Node) -> SectionProps {
         });
     }
     props.text_direction = node.child_val("textDirection").and_then(text_direction);
-    props.line_pitch = node
-        .child("docGrid")
-        .and_then(|grid| number(grid.attr("linePitch")));
+    let grid = node.child("docGrid");
+    props.line_pitch = grid.and_then(|grid| number(grid.attr("linePitch")));
+    props.document_grid = match grid.and_then(|grid| grid.attr("type")) {
+        Some("lines") => DocumentGrid::Lines,
+        Some("linesAndChars") => DocumentGrid::LinesAndCharacters,
+        Some("snapToChars") => DocumentGrid::SnapToCharacters,
+        _ => DocumentGrid::None,
+    };
     props
 }
