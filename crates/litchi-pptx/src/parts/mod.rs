@@ -8,7 +8,7 @@ mod presentation;
 mod slide;
 
 pub use presentation::{PresentationPart, SlideReference};
-pub use slide::{SlideLayoutPart, SlideMasterPart, SlidePart};
+pub use slide::{SlideLayoutPart, SlideMasterPart, SlidePart, SlideText};
 #[cfg(test)]
 pub(crate) use slide::{take_proved_root_hits, take_root_scans};
 #[cfg(test)]
