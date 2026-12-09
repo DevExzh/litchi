@@ -130,7 +130,12 @@ pub(crate) struct Book<'a> {
 impl Book<'_> {
     pub(crate) fn heading(&mut self, name: &str, hidden: bool) -> Result<()> {
         self.out.write_str("# ").map_err(byte_limit)?;
-        super::table::inline_text(&mut self.out, name, " ").map_err(byte_limit)?;
+        self.out
+            .write_str(&litchi_markdown::escape::heading(
+                name,
+                self.options.line_break_style,
+            ))
+            .map_err(byte_limit)?;
         self.out
             .write_str(if hidden { " (hidden)\n\n" } else { "\n\n" })
             .map_err(byte_limit)

@@ -174,6 +174,8 @@ pub(super) struct MarkdownWriter {
     buffer: String,
     /// Current options
     options: MarkdownOptions,
+    /// Whether the current physical block is an ATX heading.
+    in_heading: bool,
     /// Current formatting state to avoid duplicate markers
     current_bold: bool,
     current_italic: bool,
@@ -572,6 +574,7 @@ impl MarkdownWriter {
         Self {
             buffer: String::with_capacity(4096), // Pre-allocate reasonable size
             options,
+            in_heading: false,
             current_bold: false,
             current_italic: false,
             current_strikethrough: false,
@@ -677,7 +680,7 @@ impl MarkdownWriter {
             self.buffer.push('\n');
         }
         self.buffer.extend(std::iter::repeat_n('~', required));
-        self.buffer.push_str("\n\n");
+        self.end_block();
     }
 
     fn heading_level(&self, para: &Paragraph) -> Result<Option<u8>> {
@@ -743,9 +746,18 @@ impl MarkdownWriter {
         }
     }
 
+    fn end_block(&mut self) {
+        self.buffer.push_str("\n\n");
+        self.in_heading = false;
+    }
+
     fn write_literal(&mut self, text: &str) {
-        self.buffer
-            .push_str(&escape::paragraph(text, self.options.line_break_style));
+        let escaped = if self.in_heading {
+            escape::heading(text, self.options.line_break_style)
+        } else {
+            escape::paragraph(text, self.options.line_break_style)
+        };
+        self.buffer.push_str(&escaped);
     }
 
     fn write_html_literal(&mut self, text: &str) {
@@ -919,6 +931,7 @@ impl MarkdownWriter {
             self.buffer.push_str("> ");
         }
         if let Some(level) = explicit_heading_level.or(self.heading_level(para)?) {
+            self.in_heading = true;
             self.buffer
                 .extend(std::iter::repeat_n('#', usize::from(level)));
             self.buffer.push(' ');
@@ -928,7 +941,7 @@ impl MarkdownWriter {
         if let Paragraph::Odt(paragraph) = para
             && self.write_whole_odt_hyperlink(paragraph)?
         {
-            self.buffer.push_str("\n\n");
+            self.end_block();
             return Ok(());
         }
 
@@ -946,7 +959,7 @@ impl MarkdownWriter {
                     // This paragraph contains display equations
                     // Process runs and equations together in order
                     self.write_paragraph_with_display_equations(para, display_equations)?;
-                    self.buffer.push_str("\n\n");
+                    self.end_block();
                     return Ok(());
                 }
             }
@@ -963,7 +976,7 @@ impl MarkdownWriter {
             let runs: Vec<Run> = runs.into_iter().map(Run::Doc).collect();
             self.write_pieces(&runs, pieces)?;
             self.close_formatting();
-            self.buffer.push_str("\n\n");
+            self.end_block();
             return Ok(());
         }
 
@@ -987,7 +1000,7 @@ impl MarkdownWriter {
                 }
                 self.write_pieces(&runs, pieces)?;
                 self.close_formatting();
-                self.buffer.push_str("\n\n");
+                self.end_block();
                 return Ok(());
             }
         }
@@ -1002,7 +1015,7 @@ impl MarkdownWriter {
             }
             self.write_docx_projected_runs(&runs, projection)?;
             self.close_formatting();
-            self.buffer.push_str("\n\n");
+            self.end_block();
             return Ok(());
         }
 
@@ -1065,11 +1078,11 @@ impl MarkdownWriter {
                 }
                 for (index, part) in text.split('\r').enumerate() {
                     if index > 0 {
-                        self.buffer.push_str("\n\n");
+                        self.end_block();
                     }
                     self.write_literal(part);
                 }
-                self.buffer.push_str("\n\n");
+                self.end_block();
                 return Ok(());
             }
 
@@ -1094,7 +1107,7 @@ impl MarkdownWriter {
         self.close_formatting();
 
         // Add paragraph break
-        self.buffer.push_str("\n\n");
+        self.end_block();
         Ok(())
     }
 
@@ -1190,7 +1203,7 @@ impl MarkdownWriter {
             {
                 self.close_formatting();
                 if self.buffer.len() > content_start && !self.buffer.ends_with("\n\n") {
-                    self.buffer.push_str("\n\n");
+                    self.end_block();
                 }
                 paragraph_break = false;
             }
@@ -1207,7 +1220,7 @@ impl MarkdownWriter {
                                     if self.buffer.len() > content_start
                                         && !self.buffer.ends_with("\n\n")
                                     {
-                                        self.buffer.push_str("\n\n");
+                                        self.end_block();
                                     }
                                     paragraph_break = false;
                                 }
@@ -1311,7 +1324,7 @@ impl MarkdownWriter {
                     let kept = self.buffer.trim_end_matches([' ', '\t']).len();
                     self.buffer.truncate(kept);
                     if !self.buffer.is_empty() && !self.buffer.ends_with("\n\n") {
-                        self.buffer.push_str("\n\n");
+                        self.end_block();
                     }
                 },
                 Piece::LinkStart => {
@@ -1545,7 +1558,7 @@ impl MarkdownWriter {
                 for (index, part) in shown.split('\r').enumerate() {
                     if index > 0 {
                         self.close_formatting();
-                        self.buffer.push_str("\n\n");
+                        self.end_block();
                     }
                     self.write_run_text(run, Some(part.to_owned()))?;
                 }
@@ -1825,7 +1838,7 @@ impl MarkdownWriter {
         }
 
         // Add spacing after table
-        self.buffer.push_str("\n\n");
+        self.end_block();
         Ok(())
     }
 

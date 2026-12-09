@@ -86,17 +86,11 @@ fn keynote(file: &File, markdown: &mut String, options: &MarkdownOptions) -> Res
             .map(str::trim)
             .filter(|title| !title.is_empty())
         {
-            Some(title)
-                if options.line_break_style == litchi_markdown::LineBreakStyle::Hard
-                    && title.contains(['\x0b', '\u{2028}']) =>
-            {
-                markdown.push_str(&format!(
-                    "# Slide {index}\n\n{}\n\n",
-                    iwork_text(title, options)
-                ));
-            },
             Some(title) => {
-                markdown.push_str(&format!("# Slide {index} {}\n\n", escape::text(title)));
+                markdown.push_str(&format!(
+                    "# Slide {index} {}\n\n",
+                    escape::heading(title, options.line_break_style)
+                ));
             },
             None => markdown.push_str(&format!("# Slide {index}\n\n")),
         }

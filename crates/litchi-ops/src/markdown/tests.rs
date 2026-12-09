@@ -55,6 +55,21 @@ fn real_doc_inline_images_become_data_uri_images() {
 }
 
 #[cfg(feature = "doc")]
+#[test]
+fn doc_atx_headings_keep_manual_breaks_on_one_line() {
+    for (path, heading) in [
+        (
+            "govdocs1/doc/532241.doc",
+            r"## **ADDENDUM to AO 96\-OSS\-03**",
+        ),
+        ("ole/doc/watermark.doc", "# ** 1.\tTERM**"),
+    ] {
+        let md = crate::open(test_data(path)).unwrap().to_markdown().unwrap();
+        assert!(md.lines().any(|line| line == heading), "{path}: {heading}");
+    }
+}
+
+#[cfg(feature = "doc")]
 mod doc_lists {
     use super::*;
     use crate::view::document::Paragraph;
@@ -439,6 +454,21 @@ mod docx {
             archive.write_all(contents.as_bytes()).unwrap();
         }
         archive.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn docx_heading_manual_break_uses_atx_inline_syntax() {
+        let bytes = styled_docx(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Title</w:t><w:br/><w:t>Subtitle</w:t></w:r></w:p></w:body></w:document>"#,
+        );
+        let file = crate::open_bytes(bytes).unwrap();
+        assert_eq!(file.to_markdown().unwrap(), "# Title Subtitle\n\n");
+        let hard =
+            MarkdownOptions::new().with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+        assert_eq!(
+            file.to_markdown_with_options(&hard).unwrap(),
+            "# Title<br>Subtitle\n\n"
+        );
     }
 
     #[test]

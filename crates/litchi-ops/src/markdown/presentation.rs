@@ -105,12 +105,12 @@ pub(super) fn slide_text(slide: &Slide, options: &MarkdownOptions) -> Result<Str
     let _ = options;
     match slide {
         #[cfg(feature = "pptx")]
-        Slide::Pptx(data) if hard && !data.line_breaks.is_empty() => {
-            Ok(marked_slide_text(&data.text, &data.line_breaks))
+        Slide::Pptx(data) if !data.line_breaks.is_empty() => {
+            Ok(marked_slide_text(&data.text, &data.line_breaks, !hard))
         },
         #[cfg(feature = "ppt")]
         Slide::Ppt(data) if !data.line_breaks.is_empty() => {
-            Ok(marked_slide_text(&data.text, &data.line_breaks))
+            Ok(marked_slide_text(&data.text, &data.line_breaks, false))
         },
         #[cfg(feature = "odp")]
         Slide::Odp(data) if hard => Ok(detached_odp_text(data)),
@@ -144,7 +144,7 @@ fn detached_odp_text(data: &litchi_odp::Slide) -> String {
 }
 
 #[cfg(any(feature = "ppt", feature = "pptx"))]
-fn marked_slide_text(text: &str, breaks: &[std::ops::Range<usize>]) -> String {
+fn marked_slide_text(text: &str, breaks: &[std::ops::Range<usize>], title_only: bool) -> String {
     let mut marked = String::with_capacity(text.len());
     let mut start = 0;
     for range in breaks {
@@ -154,6 +154,10 @@ fn marked_slide_text(text: &str, breaks: &[std::ops::Range<usize>]) -> String {
         else {
             return text.to_owned();
         };
+        // Soft PPTX body text retains the reader's historical run separators.
+        if title_only && before.contains('\n') {
+            break;
+        }
         marked.push_str(before);
         marked.push('\x0b');
         start = range.end;

@@ -319,7 +319,8 @@ as a space. `LineBreakStyle::Hard` emits a backslash immediately followed by
 a line feed. Both styles separate paragraphs with a blank line and use
 `<br>` for line breaks inside table cells, including multiline spreadsheet
 values. Separate DOC and RTF cell paragraphs use a space in a pipe table
-and `<br>` in an HTML table. Fenced code blocks keep literal newlines.
+and `<br>` in an HTML table. Fenced code blocks keep literal newlines. ATX headings keep
+one source line. Inside a heading, Soft uses a space and Hard uses `<br>`.
 
 In binary Word text extraction, a manual line break becomes LF. A page,
 section or column break becomes CR, the paragraph separator used by DOC.
