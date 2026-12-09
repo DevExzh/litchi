@@ -713,6 +713,27 @@ mod docx {
 
 #[cfg(feature = "rtf")]
 #[test]
+fn rtf_hyperlink_manual_break_is_inside_the_label_in_both_styles() {
+    let file = crate::open_bytes(
+        br#"{\rtf1{\field{\*\fldinst HYPERLINK "http://x.y/"}{\fldrslt A\line B}}}"#.to_vec(),
+    )
+    .unwrap();
+    for styles in [false, true] {
+        let options = MarkdownOptions::new().with_styles(styles);
+        assert_eq!(
+            file.to_markdown_with_options(&options).unwrap(),
+            "[A\nB](<http://x.y/>)\n\n"
+        );
+        let hard = options.with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+        assert_eq!(
+            file.to_markdown_with_options(&hard).unwrap(),
+            "[A\\\nB](<http://x.y/>)\n\n"
+        );
+    }
+}
+
+#[cfg(feature = "rtf")]
+#[test]
 fn rtf_manual_breaks_in_field_results_and_notes_keep_their_positions() {
     let file = crate::open_bytes(br"{\rtf1 A{\field{\*\fldinst REF example}{\fldrslt B\line C\par D}}E{\footnote X{\b \line Y}\par Z}\par F}".to_vec()).unwrap();
     let hard = MarkdownOptions::new().with_line_break_style(litchi_markdown::LineBreakStyle::Hard);

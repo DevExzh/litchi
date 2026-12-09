@@ -426,6 +426,8 @@ fn displayed(
         .get(index)
         .ok_or_else(|| super::invariant("an RTF nested field refers to a missing field"))?;
     let result = field.result.as_ref();
+    let link = field.hyperlink();
+    let preserve_manual = preserve_manual || link.is_some();
     let manual = if preserve_manual {
         document.field_line_breaks(index)
     } else {
@@ -455,7 +457,7 @@ fn displayed(
     }
     push_lines(&mut segments, &result[at..], at, manual);
     let segments = normalize(segments);
-    let Some(link) = field.hyperlink() else {
+    let Some(link) = link else {
         return Ok(segments);
     };
     let mut destination = String::new();
@@ -476,7 +478,7 @@ fn displayed(
             Segment::Text(piece) => text.push_str(&piece),
             Segment::Break => {
                 return Err(unrepresentable(
-                    "Markdown export cannot keep an RTF hyperlink whose text spans lines",
+                    "Markdown export cannot keep an RTF hyperlink whose text spans paragraphs",
                 ));
             },
             Segment::Link { .. } => {

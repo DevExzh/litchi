@@ -355,7 +355,7 @@ without a result, which Word draws from its instruction, returns
 `unsupported_element`. A DOCX tracked
 insertion shows and a tracked deletion does not; a page or column break
 starts a new paragraph. What Markdown cannot place, such as a DOCX text box,
-an RTF note in a table cell or an RTF hyperlink whose text spans lines,
+an RTF note in a table cell or an RTF hyperlink whose text spans paragraphs,
 returns `unsupported_element`; ODT
 hyperlinks, notes and images still do.
 
