@@ -65,9 +65,17 @@ A point comment points to the paragraph containing its reference. In DOC, a
 position between body paragraphs or in a later story resolves to the nearest
 preceding body paragraph, including a paragraph in a table cell.
 
-By default, a DOC with a malformed section table or section property record
-opens with default section layout and records `AuxiliaryTableDefect::Sections`.
-Select `litchi_doc::Leniency::Strict` to return the section parse error.
+The DOC comment count includes every stored reference. A comment whose
+annotation marker or final paragraph mark fails validation has no readable
+node. Listing the children of `/comments` returns `corrupt_file` at the
+first such error and yields no partial list. An indexed read of
+`/comments/comment[N]` checks only that comment, so the other stored indices
+remain usable.
+
+Word 97 and later DOC readers discard an unreadable section table and record
+`AuxiliaryTableDefect::Sections` under every leniency setting, including the
+default `Strict`. Earlier Word formats retain the readable sections when an
+individual section's properties are damaged.
 
 ## Equations
 

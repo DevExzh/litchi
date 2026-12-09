@@ -8,9 +8,10 @@ impl Document {
 
     /// Get all comments in main-document reference order.
     ///
-    /// The first malformed comment fails the whole call;
-    /// [`Self::comment`] reads one comment at a time, so a malformed comment
-    /// fails only its own read.
+    /// An invalid annotation mark or missing final paragraph mark makes this
+    /// list return [`PackageError::Corrupted`]. The unified `/comments`
+    /// traversal surfaces that error before yielding its children.
+    /// [`Self::comment`] checks one stored index at a time.
     pub fn comments(&self) -> Result<Vec<Comment>> {
         let references = self.0.comments_table.references();
         let mut result = Vec::with_capacity(references.len());
@@ -20,7 +21,7 @@ impl Document {
         Ok(result)
     }
 
-    /// The number of comments, in main-document reference order.
+    /// The number of stored references, including comments that fail validation on read.
     #[must_use]
     pub fn comment_count(&self) -> usize {
         self.0.comments_table.count()
