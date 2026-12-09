@@ -665,3 +665,31 @@ fn a_section_before_a_table_preserves_the_body_paragraph_identity() {
         );
     }
 }
+
+#[test]
+fn an_unreadable_picture_is_listed_without_a_payload() {
+    for (path, anchor) in [
+        ("ole/doc/testPictures.doc", "/body/p[6]/picture"),
+        ("microsoft-office/word/word-vector-diagram.doc", ""),
+        (
+            "poi/test-data/document/ca.kwsymphony.www_education_School_Concert_Seat_Booking_Form_2011-12.doc",
+            "",
+        ),
+    ] {
+        let file = open_bytes(fixture(path)).unwrap();
+        let pictures: Vec<_> = file
+            .query("picture")
+            .unwrap()
+            .map(|node| node.unwrap())
+            .collect();
+        assert!(!pictures.is_empty(), "{path}");
+        let payloadless = pictures
+            .iter()
+            .filter(|node| !node.view().format().unwrap().any(|v| v.key() == "format"))
+            .count();
+        assert!(payloadless > 0, "{path}");
+        if !anchor.is_empty() {
+            assert!(file.query(anchor).unwrap().count() > 0);
+        }
+    }
+}

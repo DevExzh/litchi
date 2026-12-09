@@ -13,7 +13,9 @@ use std::sync::Arc;
 pub(crate) struct Picture {
     pub(super) cp: u32,
     pub(super) image: litchi_doc::Image,
-    extension: &'static str,
+    /// `None` when the picture's payload cannot be read; the anchor is
+    /// still listed so sibling addresses stay stable.
+    extension: Option<&'static str>,
     alt: Option<String>,
     extent: Option<(i32, i32)>,
 }
@@ -45,12 +47,11 @@ pub(super) fn pictures<'f>(
                 _ => continue,
             };
             for image in images {
-                let file = doc
-                    .image_data(&image)
-                    .map_err(|e| litchi_doc::Error::InvalidFormat(e.to_string()))?;
-                let alt = doc
-                    .image_description(&image)
-                    .map_err(|e| litchi_doc::Error::InvalidFormat(e.to_string()))?;
+                // An anchor whose picture block cannot be decoded (for
+                // example a drawn-object placeholder in a SHAPE field result)
+                // reads without a payload instead of failing the query.
+                let extension = doc.image_data(&image).ok().map(|file| file.extension());
+                let alt = doc.image_description(&image).ok().flatten();
                 let extent = match image.drawing_shape_id() {
                     Some(id) => doc
                         .shape_positions()
@@ -75,7 +76,7 @@ pub(super) fn pictures<'f>(
                 let picture = Picture {
                     cp,
                     image,
-                    extension: file.extension(),
+                    extension,
                     alt,
                     extent,
                 };
@@ -95,7 +96,7 @@ pub(super) fn picture_value(pic: &Picture, index: usize) -> Option<Value<'_>> {
         0 => pic.extent.map(|v| Value::Length(Length::from_twips(v.0))),
         1 => pic.extent.map(|v| Value::Length(Length::from_twips(v.1))),
         2 => pic.alt.as_deref().map(|s| Value::Text(Cow::Borrowed(s))),
-        3 => Some(Value::Text(Cow::Borrowed(pic.extension))),
+        3 => pic.extension.map(|v| Value::Text(Cow::Borrowed(v))),
         4 => Some(Value::Bool(pic.image.drawing_shape_id().is_some())),
         5 => Some(Value::Int(i64::from(pic.cp))),
         _ => None,
