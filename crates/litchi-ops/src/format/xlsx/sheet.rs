@@ -31,6 +31,33 @@ fn convert_value(value: &xlsx::cell::Value) -> CellValue {
     }
 }
 
+/// The stored scalar used by Excel's display, including ISO date cells.
+pub(crate) fn cached_value(cell: &xlsx::cell::Cell, code: &str, date_1904: bool) -> CellValue {
+    let value = match cell {
+        xlsx::Cell::Value(v) => v,
+        xlsx::Cell::Formula(f) => match f.cached() {
+            Some(cache) => cache.value(),
+            None => return CellValue::Empty,
+        },
+        xlsx::Cell::Unknown(v) => return CellValue::String(v.value().unwrap_or("").to_owned()),
+        _ => return CellValue::Empty,
+    };
+    if let xlsx::Value::Date(date) = value
+        && !code.eq_ignore_ascii_case("General")
+    {
+        // Unix day numbers of Excel's 1904 and (leap-day-adjusted) 1900 bases.
+        let epoch = if date_1904 { -24_107 } else { -25_569 };
+        if let Some(serial) = crate::view::sheet::date::date_serial(date.as_str(), epoch) {
+            return CellValue::DateTime(if !date_1904 && serial < 61.0 {
+                serial - 1.0
+            } else {
+                serial
+            });
+        }
+    }
+    convert_value(value)
+}
+
 fn convert_cell(cell: &xlsx::cell::Cell) -> CellValue {
     match cell {
         xlsx::cell::Cell::Empty => CellValue::Empty,
@@ -407,5 +434,85 @@ impl CoreCell for XlsxCell {
 
     fn is_formula(&self) -> bool {
         matches!(self.value, CellValue::Formula { .. })
+    }
+}
+
+#[cfg(feature = "markdown")]
+impl super::Xlsx {
+    pub(crate) fn write_markdown(
+        &self,
+        book: &mut crate::markdown::workbook::Book<'_>,
+    ) -> Result<()> {
+        use super::node::SheetHandle;
+        use litchi_core::sheet::WorkbookTrait;
+        use std::collections::HashMap;
+
+        self.0.owner.finish(|| {
+            let date_1904 = self.is_1904_date_system();
+            let mut codes = HashMap::<Option<xlsx::StyleKey>, String>::new();
+            for pos in 0..self.0.owner.len() {
+                let Some(handle) = SheetHandle::at(self, pos)? else {
+                    continue;
+                };
+                book.heading(handle.name(), handle.visibility().is_hidden())?;
+                if !handle.is_grid() {
+                    book.placeholder(if handle.kind() == xlsx::WorksheetKind::Chart {
+                        "Chart"
+                    } else {
+                        "Non-worksheet tab"
+                    })?;
+                    continue;
+                }
+                let source = handle.grid()?;
+                let mut grid = book.grid();
+                for (at, cell) in source.cells(Rect::ALL)? {
+                    if matches!(cell, xlsx::Cell::Empty) {
+                        continue;
+                    }
+                    let key = match &handle {
+                        SheetHandle::Source { sheet } => sheet.style_key(at)?,
+                        SheetHandle::Eager { sheet, .. } => sheet.style(at)?.map(|s| s.key()),
+                    };
+                    let code = match codes.entry(key) {
+                        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                        std::collections::hash_map::Entry::Vacant(e) => {
+                            let format = match &handle {
+                                SheetHandle::Source { sheet } => sheet.format(e.key().as_ref())?,
+                                SheetHandle::Eager { .. } => handle.effective_format(at)?,
+                            };
+                            e.insert(crate::view::sheet::display::xlsx(format.as_ref()).to_owned())
+                        },
+                    };
+                    grid.cell(
+                        at.row().get(),
+                        at.column().get(),
+                        litchi_sheet::number_format::display(
+                            &cached_value(cell, code, date_1904),
+                            code,
+                            date_1904,
+                        ),
+                    )?;
+                }
+                for m in source.merges()? {
+                    let (r, c) = m.end();
+                    grid.merge(
+                        m.start().row().get(),
+                        m.start().column().get(),
+                        r - 1,
+                        c - 1,
+                    )?;
+                }
+                book.table(grid)?;
+                for _ in 0..self.sheet_chart_count(pos)? {
+                    book.placeholder("Chart")?;
+                }
+                for drawing in handle.drawing_elements()? {
+                    if drawing.kind == xlsx::drawing::edit::ElementKind::Picture {
+                        book.placeholder("Image")?;
+                    }
+                }
+            }
+            Ok(())
+        })
     }
 }

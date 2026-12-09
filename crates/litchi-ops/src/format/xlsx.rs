@@ -124,6 +124,8 @@ struct XlsxState {
     /// Worksheet names in catalog order, built on the first generic-trait
     /// request rather than at open.
     names: OnceLock<Box<[String]>>,
+    /// Display format for cells without a local style.
+    base_number_format: OnceLock<String>,
     /// Core properties, read at open as the facade does.
     metadata: Metadata,
     /// Repairs of that core-properties read, folded into
@@ -450,6 +452,7 @@ impl Xlsx {
         XlsxState {
             owner,
             names: OnceLock::new(),
+            base_number_format: OnceLock::new(),
             metadata,
             metadata_repairs,
             retain_source: options.retain_source,

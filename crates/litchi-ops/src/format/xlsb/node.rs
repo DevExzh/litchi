@@ -711,7 +711,7 @@ impl<'f> Node<'f> {
                     state: sheet.handle.state(),
                 },
             ),
-            Item::Cell(cell) => (CELL_PROPS, Props::Cell(cell.props()?)),
+            Item::Cell(cell) => (CELL_PROPS, Props::Cell(cell.props(date_1904(self.file))?)),
             Item::Range(range) => {
                 if range.grid.cached_only() {
                     return Ok(Format::empty());
@@ -861,7 +861,7 @@ impl CellItem {
         }
     }
 
-    fn props(&self) -> Result<CellProps<'_>> {
+    fn props(&self, date_1904: bool) -> Result<CellProps<'_>> {
         let state = self.state()?;
         let cached_only = match &self.source {
             CellSource::Grid(grid) => grid.cached_only(),
@@ -877,6 +877,7 @@ impl CellItem {
             .transpose()?
             .flatten();
         Ok(CellProps {
+            date_1904,
             state,
             format,
             merge,
@@ -1062,6 +1063,7 @@ pub(crate) enum Props<'a> {
 }
 
 pub(crate) struct CellProps<'a> {
+    date_1904: bool,
     state: CellState<'a>,
     format: Option<&'a StyleFormat>,
     merge: Option<(Rect, bool)>,
@@ -1291,6 +1293,17 @@ fn table_ref(table: &xlsb::package::table::Table) -> String {
 
 impl<'a> CellProps<'a> {
     fn get(&self, key: CellKey) -> Option<Value<'a>> {
+        if key == CellKey::Display {
+            let output = match self.state {
+                CellState::Stored(cell) => {
+                    let code = self.format.map_or("General", |f| f.style.display_code());
+                    litchi_sheet::number_format::display(cell.value(), code, self.date_1904)
+                        .to_string()
+                },
+                _ => return None,
+            };
+            return Some(Value::Text(Cow::Owned(output)));
+        }
         if let CellKey::Merge = key {
             return self
                 .merge
@@ -1491,7 +1504,8 @@ fn format_value(format: &StyleFormat, key: CellKey) -> Option<Value<'_>> {
             2 => Some(Value::Token("rtl")),
             _ => None,
         }),
-        CellKey::Type
+        CellKey::Display
+        | CellKey::Type
         | CellKey::Formula
         | CellKey::CachedValue
         | CellKey::Evaluated

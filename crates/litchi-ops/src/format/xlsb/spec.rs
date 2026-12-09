@@ -614,6 +614,7 @@ pub(crate) enum CellKey {
     NumberFormat,
     Merge,
     MergeAnchor,
+    Display,
 }
 
 impl CellKey {
@@ -651,6 +652,7 @@ impl CellKey {
         Self::NumberFormat,
         Self::Merge,
         Self::MergeAnchor,
+        Self::Display,
     ];
 
     pub(crate) fn at(index: usize) -> Option<Self> {
@@ -693,6 +695,7 @@ pub(crate) static CELL_PROPS: &[PropSpec] = &[
     workbook::CELL_PROPS[42],
     workbook::CELL_PROPS[43],
     workbook::CELL_PROPS[44],
+    PropSpec::new("display", ValueType::Text),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1151,12 +1154,6 @@ static GAPS: &[GapSpec] = &[
         "tooltip",
         "not supported yet",
         "XLSB hyperlink tooltips are not resolved into cell properties yet",
-    ),
-    property_gap(
-        "cell",
-        "display",
-        "not supported yet",
-        "XLSB cells expose stored values, not a separately formatted display string",
     ),
     property_gap(
         "cell",

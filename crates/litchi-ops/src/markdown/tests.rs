@@ -689,16 +689,15 @@ fn presentations_render_one_section_per_slide() {
 
 #[cfg(feature = "xlsx")]
 #[test]
-fn workbooks_are_refused_as_an_unsupported_capability() {
+fn a_worksheet_chart_has_a_markdown_placeholder() {
     let file = crate::open(test_data(
-        "libreoffice-core/chart2/qa/extras/data/xlsx/boxWhisker.xlsx",
+        "microsoft-office/excel/excel-values-formulas-chart.xlsx",
     ))
     .unwrap();
-    let error = file
-        .to_markdown()
-        .expect_err("workbooks have no Markdown output");
-    assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
-    assert_eq!(error.format(), Some(litchi_core::FileFormat::Xlsx));
+    let markdown = file.to_markdown().unwrap();
+    assert!(markdown.starts_with("# Sales chart\n\n![Chart]"));
+    assert!(markdown.contains("# Sheet1\n\n| Item | Quantity | Unit price | Total | Category |"));
+    assert_eq!(file.workbook().unwrap().to_markdown().unwrap(), markdown);
 }
 
 #[cfg(feature = "docx")]

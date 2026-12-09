@@ -907,7 +907,7 @@ pub(crate) const CELL_LINK_TABLE: Table<CellLinkSetter, 3, 2> = Table::new(
 const CELL_LINK_PROPS: &[PropSpec] = &CELL_LINK_TABLE.readable();
 
 const CELL_CAPABILITY_LEN: usize =
-    CELL_PROPS.len() + cell_write_only_count() + CELL_LINK_PROPS.len();
+    CELL_PROPS.len() + cell_write_only_count() + CELL_LINK_PROPS.len() - 1;
 
 const fn cell_capability_array() -> [PropSpec; CELL_CAPABILITY_LEN] {
     let mut props = [PropSpec::new("", ValueType::Text); CELL_CAPABILITY_LEN];
@@ -957,8 +957,21 @@ const fn cell_capability_array() -> [PropSpec; CELL_CAPABILITY_LEN] {
     }
     let mut link_index = 0;
     while link_index < CELL_LINK_PROPS.len() {
-        props[next] = CELL_LINK_PROPS[link_index];
-        next += 1;
+        let link = CELL_LINK_PROPS[link_index];
+        if cell_reads(link.name) {
+            let mut index = 0;
+            while index < CELL_PROPS.len() {
+                if same_name(props[index].name, link.name) {
+                    props[index].access.set = link.access.set;
+                    props[index].access.add = link.access.add;
+                    props[index].admission = link.admission;
+                }
+                index += 1;
+            }
+        } else {
+            props[next] = link;
+            next += 1;
+        }
         link_index += 1;
     }
     props
@@ -1262,12 +1275,11 @@ const fn with_props(
     }
 }
 
-const fn is_range_merge_gap(gap: &GapSpec) -> bool {
+const fn is_projected_gap(gap: &GapSpec) -> bool {
     match gap.subject {
         Subject::PropertyWire { element, key } => {
-            // Cell hyperlinks and the sheet auto-filter are write-only
-            // setters; their read gaps stay.
-            same_name(element, "range") && same_name(key, "merge")
+            (same_name(element, "range") && same_name(key, "merge"))
+                || (same_name(element, "cell") && same_name(key, "display"))
         },
         _ => false,
     }
@@ -1278,7 +1290,7 @@ const fn removed_gap_count() -> usize {
     let mut count = 0;
     let mut index = 0;
     while index < source.len() {
-        if is_range_merge_gap(&source[index]) {
+        if is_projected_gap(&source[index]) {
             count += 1;
         }
         index += 1;
@@ -1314,7 +1326,7 @@ const fn xlsx_gaps() -> [GapSpec; XLSX_GAP_COUNT] {
     let mut result_index = 0;
     while source_index < source.len() {
         let gap = source[source_index];
-        if !is_range_merge_gap(&gap) {
+        if !is_projected_gap(&gap) {
             result[result_index] = gap;
             result_index += 1;
         }

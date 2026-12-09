@@ -37,7 +37,7 @@
 //!
 //! # Markdown
 //!
-//! With the `markdown` feature, [`File`], its document and presentation
+//! With the `markdown` feature, [`File`], its workbook, document and presentation
 //! views and the document elements of `view::document` implement
 //! `litchi_markdown::ToMarkdown`, reporting this crate's typed [`Error`].
 //!
@@ -70,7 +70,12 @@
 //!   paragraph text does not place.
 //! - Presentations (PPT, PPTX, ODP, Keynote) convert to one `# Slide N`
 //!   section per slide, separated by thematic breaks.
-//! - Workbooks are refused with [`Code::UnsupportedCapability`].
+//! - Excel and OpenDocument workbooks produce a section per tab. The first
+//!   row of the trimmed range is the header. Hidden tabs carry `(hidden)`,
+//!   and merged ranges use HTML row and column spans. Excel cells use en-US
+//!   number formats and stored formula results. ODS cells use their stored
+//!   display text. Charts and images appear as placeholders. Each table is
+//!   limited to four million cells and each export to 64 MiB of UTF-8.
 //! - A [`File::Locked`] is refused with [`Code::DocumentProtected`]; a
 //!   [`File::Signed`] converts the file it wraps.
 //!

@@ -415,6 +415,7 @@ props! {
         FontScheme => "font.scheme": ValueType::Token(&FONT_SCHEME),
         RelativeIndent => "alignment.relativeIndent": ValueType::Int,
         JustifyLastLine => "alignment.justifyLastLine": ValueType::Bool,
+        Display => "display": ValueType::Text,
     }
 }
 

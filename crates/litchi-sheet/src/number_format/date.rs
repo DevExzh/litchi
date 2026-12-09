@@ -127,6 +127,11 @@ pub(super) fn write(
     let time = serial.fract() * 86_400.0 * scale as f64;
     let ticks = if seconds.is_some() {
         time.round()
+    } else if tokens
+        .iter()
+        .any(|t| matches!(t, Token::Date('h', _) | Token::Elapsed('h' | 'm', _)))
+    {
+        (time / 60.0).round() * 60.0
     } else {
         time.floor()
     } as u64;

@@ -2112,6 +2112,7 @@ dependencies = [
  "litchi-ppt",
  "litchi-pptx",
  "litchi-rtf",
+ "litchi-sheet",
  "litchi-sheet-text",
  "litchi-sign",
  "litchi-vba",

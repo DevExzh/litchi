@@ -316,7 +316,7 @@ impl SheetHandle {
         })
     }
 
-    #[cfg(feature = "eval")]
+    #[cfg(any(feature = "eval", feature = "markdown"))]
     pub(super) fn name(&self) -> &str {
         match self {
             Self::Eager { sheet, .. } => sheet.name(),
@@ -344,7 +344,7 @@ impl SheetHandle {
         self.kind() == xlsx::WorksheetKind::Worksheet
     }
 
-    fn visibility(&self) -> &xlsx::Visibility {
+    pub(super) fn visibility(&self) -> &xlsx::Visibility {
         match self {
             Self::Eager { sheet, .. } => sheet.visibility(),
             Self::Source { sheet, .. } => sheet.visibility(),
@@ -606,6 +606,17 @@ impl Grid {
 fn lost_grid() -> Error {
     Error::new(Code::InternalError, "a worksheet grid lost its leaf grid")
         .with_format(FileFormat::Xlsx)
+}
+
+impl Xlsx {
+    fn base_display_code(&self) -> Result<&str> {
+        if let Some(code) = self.0.base_number_format.get() {
+            return Ok(code);
+        }
+        let format = base_format(self)?;
+        let code = crate::view::sheet::display::xlsx(format.as_ref());
+        Ok(self.0.base_number_format.get_or_init(|| code.to_owned()))
+    }
 }
 
 fn base_format(file: &Xlsx) -> Result<Option<CellFormat>> {
@@ -1036,7 +1047,7 @@ impl<'f> Node<'f> {
                     visibility: sheet.handle.visibility(),
                 },
             ),
-            Item::Cell(cell) => (CELL_PROPS, Props::Cell(cell.props()?)),
+            Item::Cell(cell) => (CELL_PROPS, Props::Cell(cell.props(file)?)),
             Item::Range(range) => (
                 RANGE_PROPS,
                 Props::Range(range.grid.is_exact_merge(range.rect)?),
@@ -1194,14 +1205,21 @@ impl CellItem {
         Ok(None)
     }
 
-    fn props<'a>(&'a self) -> Result<CellProps<'a>> {
+    fn props<'a>(&'a self, file: &'a Xlsx) -> Result<CellProps<'a>> {
         let state = self.state()?;
         let format = match state {
             CellState::Stored(_) => self.format()?,
             _ => None,
         };
         let merge = self.merge(state)?;
+        let code = match (format, state) {
+            (Some(format), _) => crate::view::sheet::display::xlsx(Some(format)),
+            (None, CellState::Stored(_)) => file.base_display_code()?,
+            _ => "General",
+        };
         Ok(CellProps {
+            code,
+            date_1904: litchi_core::sheet::WorkbookTrait::is_1904_date_system(file),
             state,
             format,
             merge,
@@ -1492,6 +1510,8 @@ pub(crate) enum Props<'a> {
 
 /// What a cell's keys read.
 pub(crate) struct CellProps<'a> {
+    code: &'a str,
+    date_1904: bool,
     state: CellState<'a>,
     format: Option<&'a CellFormat>,
     merge: Option<(Rect, bool)>,
@@ -1715,6 +1735,18 @@ fn table_value(table: &xlsx::Table, key: TableKey) -> Option<Value<'_>> {
 
 impl<'a> CellProps<'a> {
     fn get(&self, key: CellKey) -> Option<Value<'a>> {
+        if key == CellKey::Display {
+            let output = match self.state {
+                CellState::Stored(cell) => litchi_sheet::number_format::display(
+                    &super::sheet::cached_value(cell, self.code, self.date_1904),
+                    self.code,
+                    self.date_1904,
+                )
+                .to_string(),
+                _ => return None,
+            };
+            return Some(Value::Text(Cow::Owned(output)));
+        }
         match key {
             CellKey::Merge => {
                 return self
@@ -1887,7 +1919,8 @@ fn format_value(format: &CellFormat, key: CellKey) -> Option<Value<'_>> {
                 .then(|| number_format.code().map(text))
                 .flatten()
         },
-        CellKey::Type
+        CellKey::Display
+        | CellKey::Type
         | CellKey::Formula
         | CellKey::CachedValue
         | CellKey::Evaluated

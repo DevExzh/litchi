@@ -640,6 +640,7 @@ fn cell_value<'a>(
         return matches!(key, CellKey::Empty).then_some(Value::Bool(true));
     };
     match key {
+        CellKey::Display => Some(Value::Text(Cow::Borrowed(&cell.text))),
         CellKey::Type => cell_type(&cell.value).map(Value::Token),
         CellKey::Formula => cell
             .formula

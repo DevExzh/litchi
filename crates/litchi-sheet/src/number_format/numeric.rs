@@ -106,7 +106,14 @@ fn rounded(n: f64, precision: usize) -> f64 {
     let scale = 10f64.powi(precision as i32);
     let scaled = n * scale;
     if scaled < (1_u64 << 52) as f64 {
-        scaled.round() / scale
+        // Excel rounds the displayed decimal even when the binary value is
+        // one representable step below its decimal half.
+        let round = if scaled.fract() < 0.5 && scaled.next_up().fract() == 0.5 {
+            scaled.next_up().round()
+        } else {
+            scaled.round()
+        };
+        round / scale
     } else {
         n
     }
@@ -228,7 +235,11 @@ fn scientific(
         .iter()
         .filter(|t| **t == Token::Symbol('0'))
         .count();
-    write!(out, "{:0width$}", exp.unsigned_abs())
+    let digits = exp.unsigned_abs().to_string();
+    for _ in digits.len()..width {
+        out.write_char('0')?;
+    }
+    out.write_str(&digits)
 }
 
 // Best rational with a bounded denominator, including the last admissible
