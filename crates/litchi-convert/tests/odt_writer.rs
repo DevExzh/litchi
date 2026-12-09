@@ -835,3 +835,43 @@ fn only_a_line_grid_snaps_lines_to_the_pitch() {
         assert!(!styles.contains("style:layout-grid-mode"), "{stem}");
     }
 }
+
+#[test]
+fn an_undated_revision_gets_the_document_date_or_the_epoch() {
+    use compose::{Revision, RevisionKind};
+    for modified in [None, Some("2024-05-01T10:30:00Z")] {
+        let mut doc = Document {
+            body: vec![Block::Paragraph(Paragraph {
+                inlines: vec![Inline::Text {
+                    text: "added".into(),
+                    props: RunProps {
+                        revision: Some(Revision {
+                            kind: RevisionKind::Inserted,
+                            author: "Ada".into(),
+                            date: None,
+                        }),
+                        ..Default::default()
+                    },
+                }],
+                ..Default::default()
+            })],
+            ..Default::default()
+        };
+        doc.metadata.modified = modified.map(|m| m.parse().unwrap());
+        let out = convert(&docx(&doc), FileFormat::Odt, &Options::new()).unwrap();
+        assert!(
+            out.report
+                .findings_in(Category::TrackedChanges)
+                .any(|f| f.reason == Reason::Approximated)
+        );
+        let package = litchi_odf_common::core::OwnedPackage::from_bytes(out.output).unwrap();
+        let content = String::from_utf8(package.get_file("content.xml").unwrap()).unwrap();
+        let date = modified.unwrap_or("1970-01-01T00:00:00");
+        assert!(
+            content.contains(&format!(
+                "<dc:creator>Ada</dc:creator><dc:date>{date}</dc:date></office:change-info>"
+            )),
+            "{content}"
+        );
+    }
+}

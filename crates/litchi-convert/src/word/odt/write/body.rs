@@ -437,7 +437,7 @@ impl Writer<'_, '_, '_> {
                 if scalar {
                     self.loss(Category::TrackedChanges, loc)?;
                 } else {
-                    self.revision(out, &xml, revision);
+                    self.revision(out, &xml, revision, loc)?;
                     return Ok(());
                 }
             }
@@ -531,7 +531,13 @@ impl Writer<'_, '_, '_> {
         Ok(element("draw:frame", &a, child))
     }
 
-    fn revision(&mut self, out: &mut String, content: &str, r: &Revision) {
+    fn revision(
+        &mut self,
+        out: &mut String,
+        content: &str,
+        r: &Revision,
+        loc: Location,
+    ) -> Result<()> {
         self.rec.converted(Category::TrackedChanges, 1);
         self.change_id += 1;
         let id = format!("change{}", self.change_id);
@@ -545,10 +551,18 @@ impl Writer<'_, '_, '_> {
         );
         self.changes
             .push_str(&element("dc:creator", "", &escaped(&r.author)));
-        if let Some(date) = r.date {
-            self.changes
-                .push_str(&element("dc:date", "", &timestamp(date)));
-        }
+        // ODF requires a date on every change; Word may omit it.
+        let date = match r.date {
+            Some(date) => timestamp(date),
+            None => {
+                self.loss(Category::TrackedChanges, loc)?;
+                self.doc
+                    .metadata
+                    .modified
+                    .map_or_else(|| String::from("1970-01-01T00:00:00"), |t| t.to_string())
+            },
+        };
+        self.changes.push_str(&element("dc:date", "", &date));
         self.changes.push_str("</office:change-info>");
         match r.kind {
             RevisionKind::Inserted => {
@@ -563,6 +577,7 @@ impl Writer<'_, '_, '_> {
             },
         }
         let _ = write!(self.changes, "</{kind}></text:changed-region>");
+        Ok(())
     }
 
     fn note(
