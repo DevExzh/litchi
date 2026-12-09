@@ -75,23 +75,22 @@ fn eager_insertion_instantiates_layout_placeholders() {
         .unwrap();
     let package = edit.commit().unwrap().into_package();
     assert_eq!(placeholders(&slide_xml(&package, 1)), expected());
-    // An empty placeholder holds no run, so the run-slot text verb refuses
-    // it; the text-body verb fills it.
     let mut edit = package.edit().unwrap();
-    assert!(edit.set_shape_text(1usize, 0usize, "Agenda").is_err());
-    let title = litchi_pptx::opened::TextAssignment::new(
+    assert!(edit.set_shape_text(1usize, 0usize, "Agenda").unwrap());
+    let body = litchi_pptx::opened::TextAssignment::new(
         litchi_pptx::opened::TextTarget::Shape {
-            shape: Position::new(0),
+            shape: Position::new(1),
         },
-        litchi_pptx::opened::TextProperties::default().with_text("Agenda"),
+        litchi_pptx::opened::TextProperties::default().with_text("Topics"),
     );
-    assert_eq!(edit.set_text_properties(1usize, &[title]).unwrap(), 1);
+    assert_eq!(edit.set_text_properties(1usize, &[body]).unwrap(), 1);
     let package = edit.commit().unwrap().into_package();
     let reopened = Package::from_bytes(&package.to_bytes().unwrap()).unwrap();
     let scene_xml = slide_xml(&reopened, 1);
     let scene =
         litchi_pptx::shape::Scene::read(&scene_xml, litchi_pptx::shape::Limits::DEFAULT).unwrap();
     assert_eq!(scene.at(0).unwrap().text(), Some("Agenda"));
+    assert_eq!(scene.at(1).unwrap().text(), Some("Topics"));
 }
 
 #[test]

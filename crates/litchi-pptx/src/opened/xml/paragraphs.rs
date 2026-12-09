@@ -1,0 +1,238 @@
+//! Emit replacement paragraphs in their source namespace and formatting scopes.
+
+use std::ops::Range;
+
+use super::{Node, child, children, dropped_content, qualified, root};
+use crate::opened::xml::{empty_run, escape_character_data, span_bytes};
+use crate::{Error, Result};
+
+/// Admit every append before copying. In particular a long list of empty lines
+/// can replicate the last paragraph's formatting many times.
+pub(in crate::opened) struct Output {
+    bytes: Vec<u8>,
+    maximum: usize,
+}
+
+impl Output {
+    pub(in crate::opened) fn new(maximum: usize) -> Self {
+        Self {
+            bytes: Vec::new(),
+            maximum,
+        }
+    }
+
+    pub(in crate::opened) fn append(&mut self, bytes: &[u8]) -> Result<()> {
+        let observed = self.bytes.len().saturating_add(bytes.len());
+        if observed > self.maximum {
+            return Err(Error::Limit {
+                kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
+                observed,
+                maximum: self.maximum,
+            });
+        }
+        if observed > self.bytes.capacity() {
+            let capacity = self
+                .bytes
+                .capacity()
+                .saturating_mul(2)
+                .max(observed)
+                .min(self.maximum);
+            self.bytes
+                .try_reserve_exact(capacity - self.bytes.len())
+                .map_err(|source| Error::Allocation {
+                    resource: "opened-presentation shape text XML",
+                    source,
+                })?;
+        }
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    pub(in crate::opened) fn into_inner(self) -> Vec<u8> {
+        self.bytes
+    }
+}
+
+struct Template {
+    before_runs: Vec<u8>,
+    run_open: Vec<u8>,
+    run_close: Vec<u8>,
+    soft_break: Vec<u8>,
+    after_runs: Vec<u8>,
+}
+
+impl Template {
+    fn read(xml: &[u8]) -> Result<Self> {
+        let p = root(xml)?;
+        let kids = children(xml, &p)?;
+        for kid in &kids {
+            if kid.local(xml) == b"r"
+                && children(xml, kid)?
+                    .iter()
+                    .any(|child| !matches!(child.local(xml), b"rPr" | b"t" | b"br" | b"tab"))
+            {
+                return Err(dropped_content());
+            }
+            if !matches!(
+                kid.local(xml),
+                b"pPr" | b"endParaRPr" | b"r" | b"br" | b"tab"
+            ) {
+                return Err(dropped_content());
+            }
+        }
+        let props = |name: &[u8]| child(xml, &kids, name).map(|kid| &xml[kid.span.clone()]);
+        let mut before_runs = opening(xml, &p);
+        before_runs.extend_from_slice(props(b"pPr").unwrap_or_default());
+        let mut after_runs = props(b"endParaRPr").unwrap_or_default().to_vec();
+        after_runs.extend_from_slice(&closing(p.qname(xml)));
+        let mut soft_break = vec![b'<'];
+        soft_break.extend_from_slice(&qualified(p.prefix(xml), "br"));
+        soft_break.extend_from_slice(b"/>");
+        // Keep namespace declarations on the run as well as those on the
+        // paragraph. The run's property subtree can use either scope.
+        let empty;
+        let (run_xml, run) = if let Some(run) = child(xml, &kids, b"r") {
+            (xml, run.clone())
+        } else {
+            empty = empty_run(p.qname(xml), props(b"endParaRPr"))?;
+            (empty.as_slice(), root(&empty)?)
+        };
+        let run_kids = children(run_xml, &run)?;
+        let mut run_open = opening(run_xml, &run);
+        if let Some(rpr) = child(run_xml, &run_kids, b"rPr") {
+            run_open.extend_from_slice(&run_xml[rpr.span.clone()]);
+        }
+        let t = qualified(run.prefix(run_xml), "t");
+        run_open.push(b'<');
+        run_open.extend_from_slice(&t);
+        run_open.push(b'>');
+        let mut run_close = closing(&t);
+        run_close.extend_from_slice(&closing(run.qname(run_xml)));
+        Ok(Self {
+            before_runs,
+            run_open,
+            run_close,
+            soft_break,
+            after_runs,
+        })
+    }
+
+    fn write(&self, line: &str, output: &mut Output) -> Result<()> {
+        output.append(&self.before_runs)?;
+        for (i, segment) in line.split('\u{b}').enumerate() {
+            if i > 0 {
+                output.append(&self.soft_break)?;
+            }
+            output.append(&self.run_open)?;
+            let escaped = escape_character_data(segment, output.maximum)?;
+            output.append(escaped.as_bytes())?;
+            output.append(&self.run_close)?;
+        }
+        output.append(&self.after_runs)
+    }
+}
+
+fn opening(xml: &[u8], node: &Node) -> Vec<u8> {
+    let mut tag = xml[node.span.start..node.open_end].to_vec();
+    if node.empty {
+        tag.truncate(tag.len() - 2);
+        tag.push(b'>');
+    }
+    tag
+}
+
+fn closing(qname: &[u8]) -> Vec<u8> {
+    let mut tag = b"</".to_vec();
+    tag.extend_from_slice(qname);
+    tag.push(b'>');
+    tag
+}
+
+pub(in crate::opened) fn rewrite(
+    xml: &[u8],
+    paragraphs: &[Range<usize>],
+    text: &str,
+    cursor: &mut usize,
+    output: &mut Output,
+) -> Result<()> {
+    let mut lines = text.split('\n');
+    for (i, paragraph) in paragraphs.iter().enumerate() {
+        output.append(span_bytes(xml, *cursor..paragraph.start)?)?;
+        let template = Template::read(span_bytes(xml, paragraph.clone())?)?;
+        if let Some(line) = lines.next() {
+            template.write(line, output)?;
+        }
+        if i + 1 == paragraphs.len() {
+            for line in lines.by_ref() {
+                template.write(line, output)?;
+            }
+        }
+        *cursor = paragraph.end;
+    }
+    Ok(())
+}
+
+/// Admit only a canonical single-run paragraph with scalar DrawingML
+/// formatting. The caller also compares the surrounding markup byte for
+/// byte with its immediate predecessor. Unknown XML cannot be duplicated or
+/// removed by transporting a shape-text patch.
+pub(in crate::opened) fn can_repeat_in_source_patch(
+    xml: &[u8],
+    prefix: &[u8],
+    suffix: &[u8],
+) -> Result<bool> {
+    use litchi_ooxml_common::xml::attributes::BytesStartExt as _;
+    use quick_xml::events::Event;
+    let mut reader = quick_xml::Reader::from_reader(xml);
+    let para_prefix = root(xml)?.prefix(xml);
+    loop {
+        match reader
+            .read_event()
+            .map_err(|err| Error::Xml(err.to_string()))?
+        {
+            Event::Start(tag) | Event::Empty(tag) => {
+                let name = tag.name();
+                if name.prefix().map_or(&[][..], |p| p.into_inner()) != para_prefix {
+                    return Ok(false);
+                }
+                let allowed: &[&[u8]] = match tag.local_name().as_ref() {
+                    b"p" | b"r" | b"t" => &[],
+                    b"rPr" | b"endParaRPr" => &[
+                        b"lang",
+                        b"altLang",
+                        b"sz",
+                        b"b",
+                        b"i",
+                        b"u",
+                        b"strike",
+                        b"kern",
+                        b"spc",
+                        b"baseline",
+                        b"dirty",
+                    ],
+                    b"pPr" => &[b"lvl", b"algn", b"marL", b"marR", b"indent", b"rtl"],
+                    _ => return Ok(false),
+                };
+                for attr in tag.checked_attributes() {
+                    let attr = attr.map_err(|err| Error::Xml(err.to_string()))?;
+                    if !allowed.contains(&attr.key.as_ref()) {
+                        return Ok(false);
+                    }
+                }
+            },
+            Event::End(_) | Event::Text(_) | Event::CData(_) | Event::GeneralRef(_) => {},
+            Event::Eof => break,
+            _ => return Ok(false),
+        }
+    }
+    let template = match Template::read(xml) {
+        Ok(template) => template,
+        Err(Error::Refused(_) | Error::Invalid(_)) => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    Ok(
+        prefix.strip_prefix(template.before_runs.as_slice()) == Some(template.run_open.as_slice())
+            && suffix.strip_prefix(template.run_close.as_slice())
+                == Some(template.after_runs.as_slice()),
+    )
+}

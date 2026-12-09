@@ -715,6 +715,10 @@ impl Report {
 pub(crate) struct Recorder<'options> {
     options: &'options Options,
     report: Report,
+    // Package relationships can provide a fallback finding when a sheet
+    // reader has already reported the same loss at a more precise location.
+    #[cfg(feature = "ods")]
+    dropped_categories: Option<std::collections::BTreeSet<Category>>,
 }
 
 #[allow(
@@ -758,12 +762,33 @@ impl<'options> Recorder<'options> {
         Self {
             options,
             report: Report::new(),
+            #[cfg(feature = "ods")]
+            dropped_categories: None,
         }
     }
 
     /// The options of this conversion.
     pub(crate) const fn options(&self) -> &'options Options {
         self.options
+    }
+
+    #[cfg(feature = "ods")]
+    pub(crate) fn track_dropped_categories(&mut self) {
+        self.dropped_categories = Some(Default::default());
+    }
+
+    /// A package-wide fallback must not duplicate a detailed loss, even
+    /// when the findings retention budget omitted the detailed finding.
+    #[cfg(feature = "ods")]
+    pub(crate) fn dropped_fallback(&mut self, category: Category) -> Result<()> {
+        if self
+            .dropped_categories
+            .as_ref()
+            .is_some_and(|seen| seen.contains(&category))
+        {
+            return Ok(());
+        }
+        self.dropped(category, Location::Document, Reason::NotYetSupported)
     }
 
     /// Counts `count` faithfully converted constructs of `category`.
@@ -783,6 +808,10 @@ impl<'options> Recorder<'options> {
             });
         }
         if finding.severity == Severity::Dropped {
+            #[cfg(feature = "ods")]
+            if let Some(seen) = &mut self.dropped_categories {
+                seen.insert(finding.category);
+            }
             self.report.dropped = self.report.dropped.saturating_add(1);
         }
         let cap = self.options.limits.max_findings;
@@ -894,5 +923,23 @@ mod tests {
         assert_eq!(report.omitted_findings(), 2);
         assert!(report.has_dropped());
         assert!(!report.is_lossless());
+    }
+    #[cfg(feature = "ods")]
+    #[test]
+    fn a_package_fallback_respects_detailed_losses_omitted_from_the_report() {
+        let options = Options::new().limits(Limits::new().max_findings(0));
+        let mut recorder = Recorder::new(&options);
+        recorder.track_dropped_categories();
+        recorder
+            .dropped(
+                Category::Charts,
+                Location::Sheet { sheet: 0 },
+                Reason::NotYetSupported,
+            )
+            .unwrap();
+        recorder.dropped_fallback(Category::Charts).unwrap();
+        recorder.dropped_fallback(Category::Images).unwrap();
+        let report = recorder.finish(()).report;
+        assert_eq!(report.omitted_findings(), 2);
     }
 }

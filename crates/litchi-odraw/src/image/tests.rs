@@ -516,6 +516,24 @@ fn compressed_wmf_becomes_a_placeable_wmf_file() {
     let checksum = (0..10).fold(0u16, |sum, index| sum ^ u16_at(&data, 2 * index));
     assert_eq!(u16_at(&data, 20), checksum);
     assert_eq!(&data[22..], wmf.as_slice());
+
+    // A producer can also compress an already placeable WMF. At the exact
+    // file budget the owned result keeps the original header and every byte.
+    let stored = meta_body(data.len(), [0; 4], [1, 1], true, &zlib(&data));
+    let bytes = record(0, 0x216, 0xF01B, &stored);
+    let blip = Blip::parse(&bytes, Limits::default()).unwrap();
+    let embedded = File::new(blip, None, 0, Limits::default());
+    let budget = data.len() as u64;
+    assert_eq!(
+        embedded.owned_file_data_within(budget).unwrap().as_deref(),
+        Some(data.as_ref())
+    );
+    assert!(
+        embedded
+            .owned_file_data_within(budget - 1)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

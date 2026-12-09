@@ -91,7 +91,11 @@ fn read_position(data: &[u8], record_type: RecordType) -> Result<u32> {
 }
 
 /// Parse the metacharacter atoms of one text body, in record order.
-pub(crate) fn metachars_from_records<'a>(
+///
+/// # Errors
+///
+/// Returns an error when an atom's size, format or position is invalid.
+pub fn metachars_from_records<'a>(
     records: impl IntoIterator<Item = &'a Record>,
 ) -> Result<Vec<TextMetachar>> {
     let mut result = Vec::new();

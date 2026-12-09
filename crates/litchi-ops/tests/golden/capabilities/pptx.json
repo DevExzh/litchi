@@ -425,6 +425,12 @@
           "set": true,
           "get": true
         },
+        "background": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "notes": {
           "type": "string",
           "add": false,
@@ -435,7 +441,7 @@
           "type": "string",
           "add": false,
           "set": true,
-          "get": false
+          "get": true
         },
         "title": {
           "type": "string",
@@ -780,17 +786,35 @@
           "set": true,
           "get": false
         },
+        "list": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "fill": {
           "type": "string",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
+        },
+        "line": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "lineWidth": {
+          "type": "length",
+          "add": false,
+          "set": false,
+          "get": true
         },
         "geometry": {
           "type": "string",
           "add": true,
           "set": true,
-          "get": false
+          "get": true
         }
       },
       "predicates": {
@@ -1113,17 +1137,35 @@
           "set": true,
           "get": false
         },
+        "list": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "fill": {
           "type": "string",
           "add": false,
           "set": true,
-          "get": false
+          "get": true
+        },
+        "line": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "lineWidth": {
+          "type": "length",
+          "add": false,
+          "set": false,
+          "get": true
         },
         "geometry": {
           "type": "string",
           "add": false,
           "set": true,
-          "get": false
+          "get": true
         }
       },
       "predicates": {
@@ -1231,6 +1273,36 @@
           "type": "string",
           "add": true,
           "set": true,
+          "get": true
+        },
+        "crop": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cropLeft": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cropTop": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cropRight": {
+          "type": "number",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cropBottom": {
+          "type": "number",
+          "add": false,
+          "set": false,
           "get": true
         },
         "src": {
@@ -1617,6 +1689,30 @@
           "type": "length",
           "add": false,
           "set": true,
+          "get": true
+        },
+        "colspan": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "rowspan": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hmerge": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "vmerge": {
+          "type": "bool",
+          "add": false,
+          "set": false,
           "get": true
         },
         "text": {
@@ -3110,6 +3206,12 @@
           "type": "font-size",
           "add": true,
           "set": true,
+          "get": true
+        },
+        "list": {
+          "type": "string",
+          "add": false,
+          "set": false,
           "get": true
         },
         "text": {
@@ -4895,22 +4997,6 @@
     {
       "subject": "property",
       "element": "slide",
-      "key": "background",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "slide backgrounds are not read per slide yet"
-    },
-    {
-      "subject": "property",
-      "element": "slide",
-      "key": "transition",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "slide transitions are not read per slide yet"
-    },
-    {
-      "subject": "property",
-      "element": "slide",
       "key": "notes",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
@@ -4919,42 +5005,10 @@
     {
       "subject": "property",
       "element": "shape",
-      "key": "fill",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the shape record keeps no spPr fill, line or geometry span"
-    },
-    {
-      "subject": "property",
-      "element": "shape",
       "key": "opacity",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "the shape record keeps no spPr fill, line or geometry span"
-    },
-    {
-      "subject": "property",
-      "element": "shape",
-      "key": "geometry",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the shape record keeps no spPr fill, line or geometry span"
-    },
-    {
-      "subject": "property",
-      "element": "shape",
-      "key": "line",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the shape record keeps no spPr fill, line or geometry span"
-    },
-    {
-      "subject": "property",
-      "element": "shape",
-      "key": "lineWidth",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the shape record keeps no spPr fill, line or geometry span"
+      "reason": "the shape does not project fill opacity"
     },
     {
       "subject": "property",
@@ -4998,83 +5052,11 @@
     },
     {
       "subject": "property",
-      "element": "shape",
-      "key": "list",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "bullets are read but not yet named in OfficeCLI's list vocabulary"
-    },
-    {
-      "subject": "property",
-      "element": "paragraph",
-      "key": "list",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "bullets are read but not yet named in OfficeCLI's list vocabulary"
-    },
-    {
-      "subject": "property",
       "element": "table",
       "key": "colWidths",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "the table node does not list its grid widths; read /slide[N]/table[N]/col[N]"
-    },
-    {
-      "subject": "property",
-      "element": "tc",
-      "key": "colspan",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the table reader does not read cell properties yet"
-    },
-    {
-      "subject": "property",
-      "element": "tc",
-      "key": "rowspan",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the table reader does not read cell properties yet"
-    },
-    {
-      "subject": "property",
-      "element": "picture",
-      "key": "crop",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the picture reader does not model the blip fill's a:srcRect yet"
-    },
-    {
-      "subject": "property",
-      "element": "picture",
-      "key": "cropLeft",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the picture reader does not model the blip fill's a:srcRect yet"
-    },
-    {
-      "subject": "property",
-      "element": "picture",
-      "key": "cropTop",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the picture reader does not model the blip fill's a:srcRect yet"
-    },
-    {
-      "subject": "property",
-      "element": "picture",
-      "key": "cropRight",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the picture reader does not model the blip fill's a:srcRect yet"
-    },
-    {
-      "subject": "property",
-      "element": "picture",
-      "key": "cropBottom",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the picture reader does not model the blip fill's a:srcRect yet"
     },
     {
       "subject": "property",

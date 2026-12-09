@@ -14,6 +14,7 @@ use super::read::{
 use super::tree::Node;
 use crate::client_anchor;
 use crate::embedded::storage::{Kind as StorageKind, Storage};
+use crate::package::codec::parse_clsid;
 use crate::package::{Error, Result};
 
 const COMP_OBJ: &str = "\u{1}CompObj";
@@ -172,24 +173,6 @@ fn collect_entries(
         path.pop();
     }
     Ok(())
-}
-
-/// The 16 on-disk bytes of a CLSID written as `XXXXXXXX-XXXX-XXXX-XXXX-
-/// XXXXXXXXXXXX` (the first three fields little-endian); `None` for an
-/// empty or malformed one.
-fn parse_clsid(text: &str) -> Option<[u8; 16]> {
-    let hex: String = text.chars().filter(|c| *c != '-').collect();
-    if hex.len() != 32 {
-        return None;
-    }
-    let mut bytes = [0u8; 16];
-    for (index, byte) in bytes.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(hex.get(index * 2..index * 2 + 2)?, 16).ok()?;
-    }
-    bytes[..4].reverse();
-    bytes[4..6].reverse();
-    bytes[6..8].reverse();
-    Some(bytes)
 }
 
 /// The complete `ExOleObjStg` record holding `storage`, zlib-compressed

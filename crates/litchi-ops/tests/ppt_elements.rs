@@ -562,7 +562,7 @@ fn run_formatting_and_text_set_round_trip() {
 }
 
 #[test]
-fn a_text_change_that_cuts_a_run_hyperlink_is_refused() {
+fn a_text_change_clips_a_partial_run_hyperlink() {
     each_owner(&text_deck(), |source| {
         let linked = reopen(
             &source
@@ -575,20 +575,23 @@ fn a_text_change_that_cuts_a_run_hyperlink_is_refused() {
                 .file,
         );
         // "world\rSe" -> "X" replaces the start of the linked "Second line".
-        let error = linked
+        let changed = linked
             .set(
                 "/slide[1]/shape[1]",
                 props! { litchi_ops::Key::wire("text") => "Hello brave\u{b}new Xcond line" },
             )
-            .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability);
-        let mut chain = error.to_string();
-        let mut cause = std::error::Error::source(&error);
-        while let Some(current) = cause {
-            chain.push_str(&current.to_string());
-            cause = current.source();
-        }
-        assert!(chain.contains("TextInteractiveInfoAtom"), "{chain}");
+            .unwrap();
+        assert!(
+            changed
+                .tolerance_report()
+                .unwrap()
+                .repairs()
+                .contains(&litchi_ppt::Defect::EditedTextRange.repair())
+        );
+        assert_eq!(
+            text(&reopen(&changed), "/slide[1]/shape[1]"),
+            "Hello brave\u{b}new Xcond line"
+        );
         // A change beside the link keeps it.
         let kept = reopen(
             &linked

@@ -650,65 +650,75 @@ fn atomic_batch_reports_each_scalar_noop_before_changed_items() {
 }
 
 #[test]
-fn deferred_rich_sst_dependency_failure_keeps_the_original_wire_index() {
+fn insert_then_remove_in_an_atomic_batch_preserves_the_absent_row() {
+    let bytes = fixture();
+    let absent = "/sheet[1]/B60";
+    for eager in [false, true] {
+        let original = open_owner(&bytes, eager);
+        for change_neighbor in [false, true] {
+            let mut items = vec![batch_set(
+                absent,
+                Props::new().with(litchi_ops::Key::wire("value"), "temporary"),
+            )];
+            let expected = if change_neighbor {
+                let neighbor = Props::new().with(litchi_ops::Key::wire("value"), 7);
+                items.push(batch_set(B1, neighbor.clone()));
+                original.set(B1, neighbor).unwrap().to_bytes().unwrap()
+            } else {
+                bytes.clone()
+            };
+            items.push(batch_remove(absent));
+            let result = original.batch(items, BatchMode::Atomic).unwrap();
+            assert!(
+                result
+                    .value()
+                    .iter()
+                    .all(|item| matches!(item, ItemResult::Applied(_)))
+            );
+            assert_eq!(result.file().to_bytes().unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn removing_the_last_rich_reference_succeeds_in_both_batch_modes() {
     for eager in [false, true] {
         let original = open_owner(&rich_fixture(), eager);
-        let before = original.to_bytes().expect("publish rich source");
-        let atomic = original
-            .batch(
-                [
-                    batch_set(
-                        "/sheet[1]/B1",
-                        Props::new().with(litchi_ops::Key::wire("value"), 3),
-                    ),
-                    batch_remove("/sheet[1]/A1"),
-                    batch_set(
-                        "/sheet[1]/C1",
-                        Props::new().with(litchi_ops::Key::wire("value"), 4),
-                    ),
-                ],
-                BatchMode::Atomic,
-            )
-            .expect_err("atomic batch must report the deferred rich dependency");
-        assert_eq!(atomic.item(), Some(1));
-        assert_eq!(atomic.code(), Code::UnsupportedCapability);
-        assert_eq!(original.to_bytes().expect("publish rich rollback"), before);
-
-        let best_effort = original
-            .batch(
-                [
-                    batch_set(
-                        "/sheet[1]/B1",
-                        Props::new().with(litchi_ops::Key::wire("value"), 3),
-                    ),
-                    batch_remove("/sheet[1]/A1"),
-                    batch_set(
-                        "/sheet[1]/C1",
-                        Props::new().with(litchi_ops::Key::wire("value"), 4),
-                    ),
-                ],
-                BatchMode::BestEffort,
-            )
-            .expect("best-effort rich dependency batch");
-        assert!(matches!(
-            &best_effort.value()[0],
-            ItemResult::Applied(applied) if applied.changed
-        ));
-        assert!(matches!(
-            &best_effort.value()[1],
-            ItemResult::Failed(error)
-                if error.item() == Some(1) && error.code() == Code::UnsupportedCapability
-        ));
-        assert!(matches!(
-            &best_effort.value()[2],
-            ItemResult::Applied(applied) if applied.changed
-        ));
-        assert_eq!(cell_text(best_effort.file(), B1).as_deref(), Some("3"));
-        assert_eq!(
-            cell_text(best_effort.file(), "/sheet[1]/C1").as_deref(),
-            Some("4")
-        );
-        assert_eq!(cell_text(best_effort.file(), A1).as_deref(), Some("rich"));
+        let before = original.to_bytes().unwrap();
+        for mode in [BatchMode::Atomic, BatchMode::BestEffort] {
+            let result = original
+                .batch(
+                    [
+                        batch_set(
+                            "/sheet[1]/B1",
+                            Props::new().with(litchi_ops::Key::wire("value"), 3),
+                        ),
+                        batch_remove(A1),
+                        batch_set(
+                            "/sheet[1]/C1",
+                            Props::new().with(litchi_ops::Key::wire("value"), 4),
+                        ),
+                    ],
+                    mode,
+                )
+                .unwrap();
+            assert!(
+                result
+                    .value()
+                    .iter()
+                    .all(|item| matches!(item, ItemResult::Applied(_)))
+            );
+            assert_eq!(
+                cell_text(result.file(), "/sheet[1]/B1").as_deref(),
+                Some("3")
+            );
+            assert_eq!(
+                cell_text(result.file(), "/sheet[1]/C1").as_deref(),
+                Some("4")
+            );
+            assert_eq!(cell_text(result.file(), A1).as_deref(), Some(""));
+        }
+        assert_eq!(original.to_bytes().unwrap(), before);
     }
 }
 

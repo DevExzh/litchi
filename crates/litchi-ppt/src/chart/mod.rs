@@ -18,8 +18,8 @@ pub mod semantic {
     pub use super::model::Models;
     pub use litchi_ograph::chart::{
         Ai, Binding, Cache, CellRef, Context, Count, DataKind, Family, Group, GroupId, ItemsMut,
-        Label, Legend, Link, Model, Order, Owner, Props, Raw, Rect, Role, RowCol, Series, Source,
-        Value, ValueRef, XlValue, axis, cache, format, group, layout,
+        Label, Legend, Link, Model, Order, Owner, Plot, Props, Raw, Rect, Role, RowCol, Series,
+        Source, Value, ValueRef, XlValue, axis, cache, format, group, layout,
     };
 }
 
@@ -33,3 +33,17 @@ mod tests;
 pub use model::{Chart, Excel, Failure, Frame, Graph, Info, Inventory, Kind};
 
 pub(crate) use package::enumerate;
+
+/// Reads the plotted data of a Graph object identified by its PPT persist ID.
+/// Embedded servers may store their preview streams beside the Workbook.
+///
+/// # Errors
+///
+/// Returns an error when the storage or its chart data cannot be decoded
+/// within the presentation and Graph source limits.
+pub fn graph_plot(
+    presentation: &crate::Presentation,
+    persist_id: u32,
+) -> crate::package::Result<semantic::Plot> {
+    codec::graph_plot(presentation, persist_id)
+}

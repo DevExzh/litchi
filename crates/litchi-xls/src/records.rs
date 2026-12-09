@@ -7,7 +7,7 @@
 use crate::error::{Error, Result};
 use crate::leniency::{
     Leniency, SharedStringDefect, SheetDefect, SheetNameDefect, ToleranceLog, ToleranceReport,
-    first_unpaired_surrogate,
+    WorkbookDefect, first_unpaired_surrogate,
 };
 use crate::utils;
 use litchi_biff::RecordRef;
@@ -506,7 +506,7 @@ pub struct SharedStringTable {
     ///
     /// Boxed sparse entries keep the common plain-string case compact.
     pub properties: Vec<Option<Box<SharedStringProperties>>>,
-    /// Total number of references to shared strings in the workbook.
+    /// Number of shared-string references declared by the workbook.
     pub total_count: u32,
 }
 
@@ -634,12 +634,8 @@ impl SharedStringTable {
                 "SST counts must be non-negative signed integers".to_string(),
             ));
         }
-        if total_count < unique_count {
-            return Err(Error::InvalidData(
-                "SST total count is smaller than its unique count".to_string(),
-            ));
-        }
 
+        cursor.check_reference_count(total_count, unique_count);
         let unique_count = unique_count as usize;
         let available = segments.iter().map(|segment| segment.len()).sum::<usize>();
         if unique_count > available.saturating_sub(8) / 3 {
@@ -915,6 +911,13 @@ struct SstPosition {
 }
 
 impl<'a> SstCursor<'a> {
+    fn check_reference_count(&mut self, total: u32, unique: u32) {
+        if total < unique {
+            self.repairs
+                .record(WorkbookDefect::SharedStringReferenceCount, 0, total);
+        }
+    }
+
     fn new(segments: &'a [&'a [u8]]) -> Self {
         Self {
             segments: SstSegments::Slices(segments),
@@ -1637,11 +1640,7 @@ fn scan_shared_string_records_as<T: SharedStringText>(
             "SST counts must be non-negative signed integers".to_owned(),
         ));
     }
-    if total_count < unique_count {
-        return Err(SharedStringScanError::Invalid(
-            "SST total count is smaller than its unique count".to_owned(),
-        ));
-    }
+    cursor.check_reference_count(total_count, unique_count);
     let unique_count = usize::try_from(unique_count).map_err(|_| {
         SharedStringScanError::Invalid("SST unique count does not fit in usize".to_owned())
     })?;
@@ -1787,6 +1786,37 @@ mod sst_measure_tests {
         let frames = sst_frames(payloads);
         let records: Vec<RecordRef<'_>> = frames.iter().map(Frame::as_ref).collect();
         scan_both_ways(&records)
+    }
+
+    #[test]
+    fn a_complete_sst_with_too_few_declared_references_reports_its_original_count() {
+        let mut payload = sst_header(1, 2);
+        payload.extend_from_slice(b"\x01\x00\x00a\x01\x00\x00b");
+        let mut eager = ToleranceReport::default();
+        let table =
+            SharedStringTable::parse_segments(&[&payload], &Encoding::Utf16Le, &mut eager).unwrap();
+        assert_eq!(table.total_count, 1);
+        assert_eq!(table.strings, ["a", "b"]);
+
+        let frames = sst_frames(&[payload]);
+        let records: Vec<_> = frames.iter().map(Frame::as_ref).collect();
+        let mut indexed = ToleranceReport::default();
+        assert_eq!(
+            scan_shared_string_records(&records, &mut indexed)
+                .unwrap()
+                .entries
+                .len(),
+            2
+        );
+        for report in [&eager, &indexed] {
+            assert_eq!(report.total(), 1);
+            assert_eq!(report.count(WorkbookDefect::SharedStringReferenceCount), 1);
+            let defect = report.defects()[0];
+            assert_eq!(
+                (defect.record_type(), defect.ordinal(), defect.observed()),
+                (Some(0x00fc), 0, 1)
+            );
+        }
     }
 
     /// One uncompressed string of `units`, entirely inside the `SST` record.
@@ -2386,7 +2416,7 @@ mod sst_measure_tests {
     fn the_sst_index_over_the_corpus_is_pinned() {
         // Includes the native corpus under `test-data/microsoft-office`, and
         // POI's two date-windowing workbooks, whose container now opens.
-        const CORPUS_DIGEST: u64 = 0x9c47_622d_ef27_1d51;
+        const CORPUS_DIGEST: u64 = 0xbfdd_3392_d47b_de9c;
 
         let root = test_data_root();
         let mut fixtures = Vec::new();
@@ -2927,13 +2957,13 @@ impl CellRecord {
     /// Returns an error if validation, decoding, encoding, or the requested operation fails.
     pub fn parse(record_type: u16, data: &[u8], encoding: &Encoding) -> Result<Self> {
         match record_type {
-            0x0201 => Self::parse_blank(data),           // Blank
-            0x0203 => Self::parse_number(data),          // Number
-            0x0204 => Self::parse_label(data, encoding), // Label
-            0x0205 => Self::parse_bool_err(data),        // BoolErr
-            0x027E => Self::parse_rk(data),              // RK
-            0x00FD => Self::parse_label_sst(data),       // LabelSst
-            0x0006 => Self::parse_formula(data),         // Formula
+            0x0201 => Self::parse_blank(data),                    // Blank
+            0x0203 => Self::parse_number(data),                   // Number
+            0x0204 | 0x00d6 => Self::parse_label(data, encoding), // Label
+            0x0205 => Self::parse_bool_err(data),                 // BoolErr
+            0x027E => Self::parse_rk(data),                       // RK
+            0x00FD => Self::parse_label_sst(data),                // LabelSst
+            0x0006 => Self::parse_formula(data),                  // Formula
             _ => Err(Error::InvalidRecord {
                 record_type,
                 message: "Unknown cell record type".to_string(),
@@ -2962,13 +2992,13 @@ impl CellRecord {
         encoding: &Encoding,
     ) -> Result<MeasuredCell> {
         match record_type {
-            0x0201 => Self::measure_fixed(data, 6),        // Blank
-            0x0203 => Self::measure_fixed(data, 14),       // Number
-            0x0204 => Self::measure_label(data, encoding), // Label
-            0x0205 => Self::measure_fixed(data, 8),        // BoolErr
-            0x027E => Self::measure_fixed(data, 10),       // RK
-            0x00FD => Self::measure_fixed(data, 10),       // LabelSst
-            0x0006 => Self::measure_formula(data),         // Formula
+            0x0201 => Self::measure_fixed(data, 6),  // Blank
+            0x0203 => Self::measure_fixed(data, 14), // Number
+            0x0204 | 0x00d6 => Self::measure_label(data, encoding), // Label
+            0x0205 => Self::measure_fixed(data, 8),  // BoolErr
+            0x027E => Self::measure_fixed(data, 10), // RK
+            0x00FD => Self::measure_fixed(data, 10), // LabelSst
+            0x0006 => Self::measure_formula(data),   // Formula
             _ => Err(Error::InvalidRecord {
                 record_type,
                 message: "Unknown cell record type".to_string(),
@@ -3131,7 +3161,7 @@ impl CellRecord {
         record_type: u16,
         data: &[u8],
     ) -> Option<(u16, u16, u16)> {
-        if record_type != 0x0204 || data.len() < 8 {
+        if !matches!(record_type, 0x0204 | 0x00d6) || data.len() < 8 {
             return None;
         }
         let unit = utils::string_record_unpaired_surrogate(&data[6..])?;

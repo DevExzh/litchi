@@ -290,6 +290,21 @@ impl Package {
         Ok(Self::from_parts(shared, presentation, options))
     }
 
+    pub(super) fn append_edit_report(
+        &mut self,
+        report: &crate::leniency::ToleranceReport,
+    ) -> Result<()> {
+        if !report.is_clean() {
+            let data = Arc::get_mut(&mut self.inner)
+                .and_then(|inner| Arc::get_mut(&mut inner.presentation.inner))
+                .ok_or_else(|| {
+                    Error::Corrupted("edited PPT projection was shared before publication".into())
+                })?;
+            data.tolerance.append(report);
+        }
+        Ok(())
+    }
+
     fn from_parts(
         shared: Arc<SharedOleFile>,
         presentation: Presentation,

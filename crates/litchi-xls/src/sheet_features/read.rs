@@ -354,6 +354,39 @@ fn rgb_of(palette: &crate::Palette, icv: u32) -> Option<u32> {
     Some((u32::from(color.red()) << 16) | (u32::from(color.green()) << 8) | u32::from(color.blue()))
 }
 
+/// The first worksheet window's freeze geometry and the protection of its grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SheetSettings {
+    /// Frozen columns and rows, in that order.
+    pub frozen_panes: Option<(u16, u16)>,
+    /// Whether the worksheet contents are protected.
+    pub protected: bool,
+}
+
+pub(super) fn settings(bytes: &[u8], sheet: usize) -> Result<SheetSettings> {
+    let globals = Globals::parse(bytes)?;
+    let mut views = crate::view::ViewCollector::new();
+    let mut protection = crate::protection::SheetProtectionCollector::new();
+    for record in stream::substream(bytes, globals.worksheet(sheet)?)? {
+        let offset = u32::try_from(record.start)
+            .map_err(|_| crate::Error::InvalidData("worksheet record offset exceeds u32".into()))?;
+        views.feed_record_at(record.kind, record.payload(bytes), offset)?;
+        protection.feed_record(record.kind, record.payload(bytes), offset)?;
+    }
+    let (views, _) = views.finish_reporting()?;
+    Ok(SheetSettings {
+        frozen_panes: views
+            .first()
+            .filter(|v| v.has_frozen_panes())
+            .and_then(|v| v.pane())
+            .map(|p| (p.horizontal_split(), p.vertical_split())),
+        protected: protection
+            .finish(&mut crate::ToleranceReport::default())?
+            .is_protected(),
+    })
+}
+
 /// Every feature `select` names on the worksheet at catalog position `sheet`.
 pub(super) fn features(
     stream_bytes: &[u8],

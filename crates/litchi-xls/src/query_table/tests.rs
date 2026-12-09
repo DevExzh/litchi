@@ -596,10 +596,8 @@ fn collect_from_fixture(name: &str) -> Vec<QueryTable> {
     collector.finish()
 }
 
-/// 57456.xls declares an SST whose total count underflows its unique
-/// count, which the (deliberately strict) workbook parser rejects before
-/// any worksheet is reached; walk the fixture's records directly so the
-/// real bytes still drive the collector.
+/// The workbook's SST payload is too short for its declared entries.
+/// Read the query table directly from the worksheet records.
 #[test]
 fn web_query_57456_fixture() {
     let tables = collect_from_fixture("57456.xls");

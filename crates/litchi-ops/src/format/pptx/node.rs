@@ -22,6 +22,9 @@
 //! The view's `format` member reads typed values from those leaf values with
 //! OfficeCLI's keys ([`super::spec`]), local properties only.
 
+#[path = "visual.rs"]
+mod visual;
+
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
 use std::fmt;
@@ -47,9 +50,9 @@ use super::spec::{
     AXIS_PROPS, AxisKey, CELL_PROPS, COLUMN_PROPS, COMMENT_PROPS, CellKey, ChartKey, CommentKey,
     EQUATION_PROPS, FRAME_PROPS, FrameKey, HYPERLINK_PROPS, Kind, LINKED_FRAME_PROPS,
     LinkedFrameKey, MEDIA_PROPS, MediaKey, NODE_PROPS, NOTES_PROPS, NodeKey, NotesKey,
-    PARAGRAPH_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey, ROW_PROPS, RUN_PROPS,
-    RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_PROPS, SLIDE_PROPS, SLIDE_SIZE, SMARTART_PROPS,
-    SeriesKey, ShapeKey, SlideKey, SmartArtKey, TABLE_PROPS, THEME_PROPS, TableKey,
+    PARAGRAPH_PROPS, PICTURE_PROPS, PLACEHOLDER_TYPE, PRESENTATION_PROPS, ParagraphKey, ROW_PROPS,
+    RUN_PROPS, RootKey, RowKey, RunKey, SERIES_PROPS, SHAPE_PROPS, SLIDE_PROPS, SLIDE_SIZE,
+    SMARTART_PROPS, SeriesKey, ShapeKey, SlideKey, SmartArtKey, TABLE_PROPS, THEME_PROPS, TableKey,
 };
 use super::steps::{self, Builder};
 use super::text;
@@ -138,7 +141,7 @@ pub(super) struct SlideItem {
     /// and decodes nothing.
     pub(super) listed: bool,
     scene: OnceLock<SharedScene>,
-    facts: OnceLock<SlideFacts>,
+    facts: OnceLock<Arc<SlideFacts>>,
 }
 
 impl SlideItem {
@@ -169,7 +172,7 @@ impl SlideItem {
         let facts = file
             .slide_facts(self.position as usize)?
             .ok_or_else(|| missing_slide(self.position))?;
-        Ok(self.facts.get_or_init(|| facts))
+        Ok(self.facts.get_or_init(|| Arc::new(facts)))
     }
 }
 
@@ -1085,7 +1088,21 @@ impl<'f> Node<'f> {
             Item::Equation(item) => item.text(),
             // OfficeCLI's `GetShapeText` is "" for a shape without text.
             Item::Tree(tree) if tree.kind == Kind::Shape => {
-                Some(Cow::Borrowed(tree.handle.view().text().unwrap_or("")))
+                let flat = tree.handle.view().text().unwrap_or("");
+                // The flat scene omits leading empty paragraphs. Reading local
+                // paragraph properties is optional for the plain-text view.
+                match tree.body() {
+                    Ok(Some(body))
+                        if body.paragraphs.len() > 1
+                            && body.paragraphs[0]
+                                .runs
+                                .iter()
+                                .all(|run| run.text.is_empty()) =>
+                    {
+                        Some(Cow::Owned(body.text()))
+                    },
+                    _ => Some(Cow::Borrowed(flat)),
+                }
             },
             Item::Tree(tree) if tree.kind == Kind::SmartArt => tree
                 .diagram(self.file)?
@@ -1218,7 +1235,16 @@ impl<'f> Node<'f> {
                         .map(|item| &*item.link),
                     key == ShapeKey::Tooltip,
                 ),
+                Some(
+                    ShapeKey::Fill | ShapeKey::Line | ShapeKey::LineWidth | ShapeKey::Geometry,
+                ) => visual::Visual::read(&tree.handle.view().self_contained_xml()?)?
+                    .value(SHAPE_PROPS[index].name),
                 Some(key) => TreeProps::read_for(tree, Needs::shape(tree, key))?.shape(key),
+                None => None,
+            },
+            Kind::Picture if index >= LINKED_FRAME_PROPS.len() => match PICTURE_PROPS.get(index) {
+                Some(prop) => visual::Visual::read(&tree.handle.view().self_contained_xml()?)?
+                    .value(prop.name),
                 None => None,
             },
             Kind::Picture | Kind::Group => match LinkedFrameKey::at(index) {
@@ -1289,7 +1315,15 @@ impl<'f> Node<'f> {
                 )
             },
             Item::Slide(slide) if slide.listed => (SLIDE_PROPS, PropKind::Empty),
-            Item::Slide(slide) => (SLIDE_PROPS, PropKind::Slide(slide.facts(self.file)?)),
+            Item::Slide(slide) => (
+                SLIDE_PROPS,
+                PropKind::Slide(
+                    slide.facts(self.file)?,
+                    visual::Visual::read(litchi_pptx::shape::owned::raw::xml(
+                        slide.scene(self.file)?,
+                    ))?,
+                ),
+            ),
             Item::Master(master) if master.listed => {
                 (Kind::SlideMaster.spec().props, PropKind::Empty)
             },
@@ -1307,13 +1341,20 @@ impl<'f> Node<'f> {
             Item::Tree(tree) => match tree.kind {
                 Kind::Shape => {
                     let mut props = TreeProps::read(tree, true)?;
+                    props.visual = visual::Visual::read(&tree.handle.view().self_contained_xml()?)?;
                     props.link = super::links::of_shape(self.file, tree)?.map(|item| item.link);
                     (SHAPE_PROPS, PropKind::Shape(Box::new(props)))
                 },
                 Kind::Picture | Kind::Group => {
                     let mut props = TreeProps::read(tree, false)?;
                     props.link = super::links::of_frame(self.file, tree)?.map(|item| item.link);
-                    (LINKED_FRAME_PROPS, PropKind::LinkedFrame(Box::new(props)))
+                    if tree.kind == Kind::Picture {
+                        props.visual =
+                            visual::Visual::read(&tree.handle.view().self_contained_xml()?)?;
+                        (PICTURE_PROPS, PropKind::LinkedFrame(Box::new(props)))
+                    } else {
+                        (LINKED_FRAME_PROPS, PropKind::LinkedFrame(Box::new(props)))
+                    }
                 },
                 Kind::Table => {
                     let (rows, cols) = text::table_shape(&tree.handle)?;
@@ -1371,7 +1412,24 @@ impl<'f> Node<'f> {
                 ),
                 None => (RUN_PROPS, PropKind::Empty),
             },
-            Item::Cell(cell) => (CELL_PROPS, PropKind::Cell(text::cell_properties(cell)?)),
+            Item::Cell(cell) => {
+                let table = cell.table.handle.table()?;
+                let selected = table.cell(cell.row as usize, cell.column as usize)?;
+                let merge = selected
+                    .map(|cell| visual::cell_merge(cell.xml()?))
+                    .transpose()?
+                    .unwrap_or_default();
+                (
+                    CELL_PROPS,
+                    PropKind::Cell(
+                        selected
+                            .map(|cell| cell.properties())
+                            .transpose()?
+                            .unwrap_or_default(),
+                        merge,
+                    ),
+                )
+            },
             Item::Row(row) => (ROW_PROPS, PropKind::Row(text::row_height(row)?)),
             Item::LineBreak(_) => (&[][..], PropKind::Empty),
             Item::Series(item) => (SERIES_PROPS, PropKind::Series(item)),
@@ -1552,7 +1610,7 @@ enum PropKind<'a> {
         size: (i64, i64),
         metadata: Option<&'a Metadata>,
     },
-    Slide(&'a SlideFacts),
+    Slide(&'a SlideFacts, visual::Visual),
     Master(&'a MasterFacts),
     Layout(&'a LayoutFacts),
     Shape(Box<TreeProps<'a>>),
@@ -1571,7 +1629,7 @@ enum PropKind<'a> {
         Option<Arc<litchi_pptx::hyperlinks::Link>>,
     ),
     Notes(&'a str),
-    Cell(litchi_pptx::table::CellProperties),
+    Cell(litchi_pptx::table::CellProperties, [Option<i64>; 4]),
     /// A table row's height.
     Row(Option<i64>),
     Comment(&'a Comment),
@@ -1592,6 +1650,7 @@ enum PropKind<'a> {
 /// ordinary property.
 struct TreeProps<'a> {
     tree: &'a TreeItem,
+    visual: visual::Visual,
     transform: Option<Transform>,
     description: Option<Cow<'a, str>>,
     text: Option<text::Facts<'a>>,
@@ -1651,6 +1710,9 @@ impl Needs {
 
     fn shape(tree: &TreeItem, key: ShapeKey) -> Self {
         match key {
+            ShapeKey::Fill | ShapeKey::Line | ShapeKey::LineWidth | ShapeKey::Geometry => {
+                Self::NONE
+            },
             ShapeKey::Name
             | ShapeKey::PhType
             | ShapeKey::PhIndex
@@ -1675,6 +1737,7 @@ impl Needs {
             | ShapeKey::Highlight
             | ShapeKey::Spacing
             | ShapeKey::Color
+            | ShapeKey::List
             | ShapeKey::Align
             | ShapeKey::LineSpacing
             | ShapeKey::SpaceBefore
@@ -1735,6 +1798,7 @@ impl<'a> TreeProps<'a> {
         };
         Ok(Self {
             tree,
+            visual: visual::Visual::default(),
             transform,
             description,
             text,
@@ -1850,6 +1914,9 @@ impl<'a> TreeProps<'a> {
     fn shape(&self, key: ShapeKey) -> Option<Value<'a>> {
         let tree = self.tree;
         match key {
+            ShapeKey::Fill | ShapeKey::Line | ShapeKey::LineWidth | ShapeKey::Geometry => {
+                self.visual.value(SHAPE_PROPS[key as usize].name)
+            },
             ShapeKey::Name => Some(self.name()),
             ShapeKey::PhType => tree.placeholder_type().map(Value::Token),
             ShapeKey::PhIndex | ShapeKey::Id => None,
@@ -1878,6 +1945,7 @@ impl<'a> TreeProps<'a> {
             | ShapeKey::Highlight
             | ShapeKey::Spacing
             | ShapeKey::Color
+            | ShapeKey::List
             | ShapeKey::Align
             | ShapeKey::LineSpacing
             | ShapeKey::SpaceBefore
@@ -1908,6 +1976,9 @@ impl<'a> TreeProps<'a> {
     /// The value at `index` of [`LINKED_FRAME_PROPS`]: a frame key, then the
     /// click action.
     fn linked_frame(&self, index: usize) -> Option<Value<'a>> {
+        if self.tree.kind == Kind::Picture && index >= LINKED_FRAME_PROPS.len() {
+            return self.visual.value(PICTURE_PROPS.get(index)?.name);
+        }
         match LinkedFrameKey::at(index)? {
             LinkedFrameKey::Link => super::links::click_value(self.link.as_deref(), false),
             LinkedFrameKey::Tooltip => super::links::click_value(self.link.as_deref(), true),
@@ -2153,7 +2224,12 @@ impl<'a> Props<'a> {
                     },
                 }
             },
-            PropKind::Slide(facts) => match SlideKey::at(index)? {
+            PropKind::Slide(facts, visual) => match SlideKey::at(index)? {
+                SlideKey::Background => visual.value("background"),
+                SlideKey::Transition => facts
+                    .transition
+                    .as_deref()
+                    .map(|name| Value::Text(Cow::Borrowed(name))),
                 SlideKey::Layout => facts
                     .layout
                     .as_deref()
@@ -2190,7 +2266,13 @@ impl<'a> Props<'a> {
                 RunKey::Tooltip => super::links::click_value(link.as_deref(), true),
                 key => text::run_value(properties, key),
             },
-            PropKind::Cell(properties) => text::cell_value(properties, CellKey::at(index)?),
+            PropKind::Cell(properties, merge) => match CellKey::at(index)? {
+                CellKey::Colspan => merge[0].map(Value::Int),
+                CellKey::Rowspan => merge[1].map(Value::Int),
+                CellKey::Hmerge => merge[2].map(|_| Value::Bool(true)),
+                CellKey::Vmerge => merge[3].map(|_| Value::Bool(true)),
+                key => text::cell_value(properties, key),
+            },
             PropKind::Row(height) => match RowKey::at(index)? {
                 RowKey::Height => height.map(length),
             },

@@ -50,11 +50,88 @@ fn cached<K: PartialEq + Copy, V: Clone>(
     Ok(value)
 }
 
+/// Read the original slide part before the shape scene selects compatibility
+/// branches using its own set of supported drawing namespaces.
+fn read_transition(xml: &[u8]) -> Result<Option<String>> {
+    if memchr::memmem::find(xml, b"transition").is_none() {
+        return Ok(None);
+    }
+    Ok(litchi_pptx::transition::read(xml, Default::default())?
+        .as_ref()
+        .and_then(transition_name))
+}
+
+fn transition_name(transition: &litchi_pptx::transition::Transition) -> Option<String> {
+    use litchi_pptx::transition::{Kind, Shape};
+    Some(
+        match transition.kind() {
+            Kind::None => return None,
+            Kind::Cut { .. } => "cut",
+            Kind::Fade { .. } => "fade",
+            Kind::Push(_) => "push",
+            Kind::Wipe(_) => "wipe",
+            Kind::Split { .. } => "split",
+            Kind::Uncover(_) => "pull",
+            Kind::Cover(_) => "cover",
+            Kind::Dissolve => "dissolve",
+            Kind::Blinds(_) => "blinds",
+            Kind::Checker(_) => "checker",
+            Kind::RandomBars(_) => "randomBar",
+            Kind::Shape(Shape::Circle) => "circle",
+            Kind::Shape(Shape::Diamond) => "diamond",
+            Kind::Shape(Shape::Plus) => "plus",
+            Kind::Wedge => "wedge",
+            Kind::Zoom(_) => "zoom",
+            Kind::Random => "random",
+            Kind::Wheel(_) => "wheel",
+            Kind::Newsflash => "newsflash",
+            Kind::Ripple(_) => "ripple",
+            Kind::Conveyor(_) => "conveyor",
+            Kind::Doors(_) => "doors",
+            Kind::Ferris(_) => "ferris",
+            Kind::Flash => "flash",
+            Kind::Flip(_) => "flip",
+            Kind::FlyThrough(_) => "flythrough",
+            Kind::Gallery(_) => "gallery",
+            Kind::Glitter(_) => "glitter",
+            Kind::Honeycomb => "honeycomb",
+            Kind::Pan(_) => "pan",
+            Kind::Prism(_) => "prism",
+            Kind::Reveal(_) => "reveal",
+            Kind::Shred(_) => "shred",
+            Kind::Switch(_) => "switch",
+            Kind::Vortex(_) => "vortex",
+            Kind::Warp(_) => "warp",
+            Kind::WheelReverse(_) => "wheelReverse",
+            Kind::Window(_) => "window",
+            Kind::Morph(_) => "morph",
+            Kind::Preset(preset) => preset.name().unwrap_or("prstTrans"),
+            Kind::Strips(_) => "strips",
+            Kind::Comb(_) => "comb",
+            Kind::Raw(raw) => {
+                let mut reader = quick_xml::Reader::from_str(raw.xml());
+                return match reader.read_event().ok()? {
+                    quick_xml::events::Event::Start(tag) | quick_xml::events::Event::Empty(tag) => {
+                        std::str::from_utf8(tag.local_name().as_ref())
+                            .ok()
+                            .map(str::to_owned)
+                    },
+                    _ => None,
+                };
+            },
+            _ => return None,
+        }
+        .to_owned(),
+    )
+}
+
 /// The values a slide node exposes from the presentation and its layout.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct SlideFacts {
     /// `p:cSld@name`, when the slide has one.
     pub(crate) name: Option<String>,
+    /// The visual effect selected from the slide transition.
+    pub(crate) transition: Option<String>,
     /// `p:sld@show="0"`.
     pub(crate) hidden: bool,
     /// The layout's `p:cSld@name`, when it has one.
@@ -350,6 +427,7 @@ impl Pptx {
                     let Some(slide) = self.revised_slide(position)? else {
                         return Ok(None);
                     };
+                    let transition = slide.transition()?.as_ref().and_then(transition_name);
                     let name = slide.authored_name()?;
                     let hidden = slide.is_hidden()?;
                     let (layout, layout_type) = match slide.layout()? {
@@ -360,6 +438,7 @@ impl Pptx {
                         None => (None, None),
                     };
                     return Ok(Some(SlideFacts {
+                        transition,
                         name,
                         hidden,
                         layout,
@@ -369,6 +448,11 @@ impl Pptx {
                 let Some(slide) = presentation.slide(position) else {
                     return Ok(None);
                 };
+                let part = presentation
+                    .source_backed_package()
+                    .part(related::raw::slide_part_uri(&slide))?
+                    .data()?;
+                let transition = read_transition(part.as_bytes())?;
                 let name = slide.authored_name()?;
                 let hidden = slide.is_hidden()?;
                 let (layout, layout_type) = match slide.layout()? {
@@ -379,6 +463,7 @@ impl Pptx {
                     None => (None, None),
                 };
                 Ok(Some(SlideFacts {
+                    transition,
                     name,
                     hidden,
                     layout,
@@ -389,6 +474,7 @@ impl Pptx {
                 let Some(slide) = super::eager_slide(self, package, position)? else {
                     return Ok(None);
                 };
+                let transition = read_transition(slide.part().part().blob())?;
                 let name = slide.part().authored_name()?;
                 let hidden = slide.is_hidden()?;
                 let (layout, layout_type) = match slide.layout()? {
@@ -396,6 +482,7 @@ impl Pptx {
                     None => (None, None),
                 };
                 Ok(Some(SlideFacts {
+                    transition,
                     name,
                     hidden,
                     layout,

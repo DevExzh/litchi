@@ -34,6 +34,8 @@ pub use objects::{
     PictureSpec as Picture, ShapeGeometry, ShapeSpec as Shape,
 };
 
+mod names;
+
 #[path = "objects.rs"]
 mod objects;
 
@@ -942,7 +944,7 @@ impl Edit {
     /// Write or update the `_FilterDatabase` name of `sheet`.
     fn put_filter_database(&mut self, sheet: usize, area: Area) -> Result<()> {
         let globals = Globals::parse(&self.stream)?;
-        let xti = self.internal_xti(sheet)?;
+        let xti = Self::internal_xti(&mut self.stream, sheet)?;
         let globals = if xti.1 {
             Globals::parse(&self.stream)?
         } else {
@@ -955,15 +957,7 @@ impl Edit {
             stream::splice(&mut self.stream, record.start, record.end, &name)?;
             return Ok(());
         }
-        let at = globals
-            .records
-            .iter()
-            .rposition(|record| matches!(record.kind, stream::LBL | stream::EXTERN_SHEET))
-            .map(|index| globals.records[index].end)
-            .ok_or(refused(
-                RefusalKind::UnsupportedOperation,
-                "the workbook globals have no ExternSheet",
-            ))?;
+        let at = names::append_position(&globals)?;
         stream::splice(&mut self.stream, at, at, &name)?;
         Ok(())
     }
@@ -971,8 +965,8 @@ impl Edit {
     /// The `ExternSheet` index of the internal reference to `sheet`, added
     /// (with the internal `SupBook` and `ExternSheet`) when missing; the
     /// flag says whether the globals changed.
-    fn internal_xti(&mut self, sheet: usize) -> Result<(u16, bool)> {
-        let globals = Globals::parse(&self.stream)?;
+    fn internal_xti(stream: &mut Vec<u8>, sheet: usize) -> Result<(u16, bool)> {
+        let globals = Globals::parse(stream)?;
         let sheet_u16 = u16::try_from(sheet).map_err(|_| {
             refused(
                 RefusalKind::InvalidValue,
@@ -988,12 +982,12 @@ impl Edit {
             .collect();
         let internal = books
             .iter()
-            .position(|index| u16_at(globals.records[*index].payload(&self.stream), 2) == 0x0401);
+            .position(|index| u16_at(globals.records[*index].payload(stream), 2) == 0x0401);
         let extern_sheet = globals.first(stream::EXTERN_SHEET);
         match (internal, extern_sheet) {
             (Some(book), Some(index)) => {
                 let record = globals.records[index];
-                let payload = record.payload(&self.stream);
+                let payload = record.payload(stream);
                 if globals
                     .records
                     .get(index + 1)
@@ -1027,7 +1021,7 @@ impl Edit {
                 grown.extend_from_slice(&sheet_u16.to_le_bytes());
                 grown.extend_from_slice(&sheet_u16.to_le_bytes());
                 let bytes = stream::record(stream::EXTERN_SHEET, &grown)?;
-                stream::splice(&mut self.stream, record.start, record.end, &bytes)?;
+                stream::splice(stream, record.start, record.end, &bytes)?;
                 Ok((u16::try_from(count).unwrap_or(u16::MAX), true))
             },
             (None, None) => {
@@ -1044,31 +1038,13 @@ impl Edit {
                 xti.extend_from_slice(&sheet_u16.to_le_bytes());
                 xti.extend_from_slice(&sheet_u16.to_le_bytes());
                 bytes.extend(stream::record(stream::EXTERN_SHEET, &xti)?);
-                let following = [
-                    stream::LBL,
-                    0x0813, // RTD
-                    0x01c1, // RecalcId
-                    0x0866, // HFPicture
-                    stream::MSO_DRAWING_GROUP,
-                    stream::SST,
-                    stream::EXT_SST,
-                    stream::EOF,
-                ];
-                let at = globals
-                    .records
-                    .iter()
-                    .position(|record| following.contains(&record.kind))
-                    .map(|index| globals.records[index].start)
-                    .ok_or(refused(
-                        RefusalKind::UnsupportedOperation,
-                        "the workbook globals have no EOF",
-                    ))?;
-                stream::splice(&mut self.stream, at, at, &bytes)?;
+                let at = names::first_link_position(&globals)?;
+                stream::splice(stream, at, at, &bytes)?;
                 Ok((0, true))
             },
             _ => Err(refused(
                 RefusalKind::UnsupportedOperation,
-                "a workbook with only external references takes no new filter name",
+                "the supporting-link records cannot represent a new internal sheet reference",
             )),
         }
     }

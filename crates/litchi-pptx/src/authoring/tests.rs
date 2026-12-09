@@ -22,6 +22,7 @@ fn rich_deck() -> Deck {
     title.xfrm = frame(457_200, 274_320, 8_229_600, 1_143_000);
     title.text = Some(TextBody {
         props: BodyProps {
+            warp: None,
             anchor: Some(Anchor::Middle),
             insets: Some([1, 2, 3, 4]),
             wrap: Some(true),
@@ -145,6 +146,7 @@ fn rich_deck() -> Deck {
     };
     deck.masters.push(Master {
         layouts: vec![Layout {
+            hide_master_shapes: false,
             name: Some("Title Only".to_owned()),
             role: LayoutRole::TitleOnly,
             shapes: Vec::new(),

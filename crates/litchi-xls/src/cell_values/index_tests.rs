@@ -101,6 +101,7 @@ fn fixed_index_handles_repeated_coordinates_and_bounded_ranges() {
 #[test]
 fn structural_index_distinguishes_disjoint_cells_and_sheet_wide_axes() {
     let cell = StructuralChange::Cell {
+        records: None,
         sheet: 0,
         reference: Reference { row: 3, column: 2 },
         before: None,
@@ -126,6 +127,7 @@ fn structural_index_distinguishes_disjoint_cells_and_sheet_wide_axes() {
     index.insert(&rename, 2);
 
     let disjoint = StructuralChange::Cell {
+        records: None,
         sheet: 0,
         reference: Reference { row: 3, column: 3 },
         before: None,
@@ -134,6 +136,7 @@ fn structural_index_distinguishes_disjoint_cells_and_sheet_wide_axes() {
     assert!(!index.overlaps(&disjoint));
     assert!(index.overlaps(&cell));
     assert!(index.overlaps(&StructuralChange::Cell {
+        records: None,
         sheet: 1,
         reference: Reference {
             row: 100,

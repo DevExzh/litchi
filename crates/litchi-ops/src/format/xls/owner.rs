@@ -154,7 +154,7 @@ impl<'f> SheetHandle<'f> {
         }))
     }
 
-    fn eager_worksheet(&self) -> Result<&'f litchi_xls::Worksheet> {
+    pub(super) fn eager_worksheet(&self) -> Result<&'f litchi_xls::Worksheet> {
         let worksheet_index = self.metadata().parsed_worksheet_index().ok_or_else(|| {
             Error::new(
                 Code::UnsupportedCapability,

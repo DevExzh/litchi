@@ -277,6 +277,54 @@ fn signed_outline_text_admits_exact_noops_and_refuses_changes() {
     );
 }
 
+#[test]
+fn straight_lines_and_connectors_refuse_edits_with_or_without_a_textbox() {
+    use litchi_ppt::writer::{Builder, ShapeOptions, ShapeProperties, ShapeType};
+    let mut builder = Builder::new();
+    let slide = builder.add_slide().unwrap();
+    for shape_type in [ShapeType::Line, ShapeType::Connector] {
+        for text in [None, Some("Authored label".to_owned())] {
+            builder
+                .add_shape_with(
+                    slide,
+                    ShapeProperties {
+                        shape_type,
+                        text,
+                        ..ShapeProperties::default()
+                    },
+                    ShapeOptions::new(),
+                )
+                .unwrap();
+        }
+    }
+    let mut output = Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut builder, &mut output).unwrap();
+    let bytes = output.into_inner();
+    let source = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(
+        texts(&source)[0],
+        ["", "Authored label", "", "Authored label"]
+    );
+    for shape in 0..4 {
+        assert!(matches!(
+            source.edit_text(target(0, shape)),
+            Err(litchi_ppt::text_edit::Error::Refused(
+                Refusal::StraightLineText
+            ))
+        ));
+        let mut edit = source.edit().unwrap();
+        let error = edit
+            .set_shape_text(target(0, shape), "Other label")
+            .unwrap_err();
+        assert_eq!(refusal(&error), Some(&Refusal::StraightLineText));
+        let error = edit
+            .set_shape_texts(&[ShapeTextReplacement::new(target(0, shape), "Other label")])
+            .unwrap_err();
+        assert_eq!(refusal(&error), Some(&Refusal::StraightLineText));
+        assert_eq!(edit.commit().unwrap().package().to_bytes().unwrap(), bytes);
+    }
+}
+
 /// Corpus coverage of a length-changing replacement: every top-level shape of
 /// every readable, unencrypted PPT fixture under `test-data`, one edit per
 /// shape. Formatting runs follow the minimal edit of the text, empty text
@@ -310,7 +358,14 @@ fn corpus_length_change_coverage_is_pinned() {
         "poi/test-data/slideshow/testPPT_oleWorkbook.ppt",
         "poi/test-data/slideshow/text-margins.ppt",
     ];
-    let (mut changed, mut closure, mut ranges, mut no_text_atom, mut no_textbox) = (0, 0, 0, 0, 0);
+    let (
+        mut changed,
+        mut closure,
+        mut ranges,
+        mut no_text_atom,
+        mut no_textbox,
+        mut straight_lines,
+    ) = (0, 0, 0, 0, 0, 0);
     for deck in DECKS {
         let package = Package::from_bytes(&fixture(deck)).unwrap();
         let shapes = texts(&package);
@@ -332,6 +387,7 @@ fn corpus_length_change_coverage_is_pinned() {
                         Some(Refusal::TextRangeDependency { .. }) => ranges += 1,
                         Some(Refusal::NoTextAtom) => no_text_atom += 1,
                         Some(Refusal::NoTextbox) => no_textbox += 1,
+                        Some(Refusal::StraightLineText) => straight_lines += 1,
                         other => panic!("{deck} {slide}/{shape}: unexpected {other:?}"),
                     },
                 }
@@ -339,7 +395,14 @@ fn corpus_length_change_coverage_is_pinned() {
         }
     }
     assert_eq!(
-        (changed, closure, ranges, no_text_atom, no_textbox),
-        (173, 0, 20, 0, 21)
+        (
+            changed,
+            closure,
+            ranges,
+            no_text_atom,
+            no_textbox,
+            straight_lines
+        ),
+        (177, 0, 16, 0, 20, 1)
     );
 }

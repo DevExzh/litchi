@@ -1,5 +1,5 @@
 //! The source-backed worksheet-visibility family: same-length
-//! `BoundSheet8` visibility splices (the former
+//! tab visibility and window selection splices (the former
 //! `sheet_visibility::Edit::commit_source_backed`).
 
 use crate::Result;

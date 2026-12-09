@@ -24,3 +24,6 @@ pub(crate) use wire::{PLOT_AREA, SHT_PROPS};
 pub(crate) fn validate_chart(chart: &Model, limits: Limits, require_topology: bool) -> Result<()> {
     validate::validate(chart, limits, require_topology)
 }
+
+mod plot;
+pub use plot::Plot;

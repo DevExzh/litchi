@@ -754,6 +754,11 @@ impl Writer<'_, '_, '_> {
                 }
                 return Ok(());
             },
+            ShapeKind::Chart(_) => {
+                self.recorder
+                    .dropped(Category::Charts, location, Reason::NotYetSupported)?;
+                return Ok(());
+            },
             ShapeKind::Table(table) => {
                 let Some(xfrm) = xfrm else { return Ok(()) };
                 let rows = table.rows.len();

@@ -47,7 +47,8 @@ pub struct Limits {
     /// counted ([`Report::omitted_findings`](crate::Report::omitted_findings)).
     pub max_findings: usize,
     /// The aggregate XML attribute budget used while validating generated
-    /// OOXML parts.
+    /// OOXML parts and ODS `content.xml`. The ODS writer and target reader
+    /// admit up to 1,000,000 attributes per member.
     pub max_xml_attributes: usize,
 }
 
@@ -94,9 +95,12 @@ impl Limits {
         self
     }
 
-    /// Sets the aggregate attribute budget per generated OOXML part. XLSX
+    /// Sets the aggregate attribute budget for generated XML. XLSX
     /// accepts at most 1,000,000 attributes per part, its default here.
     /// Requesting a higher XLSX budget returns an invalid-limit write error.
+    /// ODS uses the smaller of this budget and 1,000,000, returning
+    /// [`Error::LimitExceeded`](crate::Error::LimitExceeded) with
+    /// [`LimitKind::XmlAttributes`](crate::LimitKind::XmlAttributes) on overflow.
     #[must_use]
     pub const fn max_xml_attributes(mut self, attributes: usize) -> Self {
         self.max_xml_attributes = attributes;

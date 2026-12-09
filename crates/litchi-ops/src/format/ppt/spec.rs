@@ -192,6 +192,8 @@ const SLIDE_PROPS: &[PropSpec] = &[
     raw("slideId", ValueType::Int),
     raw("persistId", ValueType::Int),
     PropSpec::new("hidden", ValueType::Bool),
+    PropSpec::new("background", ValueType::Text),
+    PropSpec::new("transition", ValueType::Text),
 ];
 
 const SHAPE_PROPS: &[PropSpec] = &[
@@ -206,6 +208,11 @@ const SHAPE_PROPS: &[PropSpec] = &[
     length("height", LengthSpec::EXTENT),
     PropSpec::new("rotation", ValueType::Number),
     PropSpec::new("hidden", ValueType::Bool),
+    PropSpec::new("fill", ValueType::Text),
+    PropSpec::new("line", ValueType::Text),
+    length("lineWidth", LengthSpec::EXTENT),
+    PropSpec::new("geometry", ValueType::Text),
+    PropSpec::new("list", ValueType::Text),
 ];
 
 const PLACEHOLDER_PROPS: &[PropSpec] = &[
@@ -221,6 +228,7 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     length("height", LengthSpec::EXTENT),
     PropSpec::new("rotation", ValueType::Number),
     PropSpec::new("hidden", ValueType::Bool),
+    PropSpec::new("list", ValueType::Text),
 ];
 
 const PICTURE_PROPS: &[PropSpec] = &[
@@ -235,6 +243,11 @@ const PICTURE_PROPS: &[PropSpec] = &[
     length("height", LengthSpec::EXTENT),
     PropSpec::new("rotation", ValueType::Number),
     PropSpec::new("hidden", ValueType::Bool),
+    PropSpec::new("crop", ValueType::Text),
+    PropSpec::new("cropLeft", ValueType::Number),
+    PropSpec::new("cropTop", ValueType::Number),
+    PropSpec::new("cropRight", ValueType::Number),
+    PropSpec::new("cropBottom", ValueType::Number),
 ];
 
 const TABLE_PROPS: &[PropSpec] = &[
@@ -420,7 +433,10 @@ const ROW_PROPS: &[PropSpec] = &[length("height", LengthSpec::EXTENT)];
 
 /// A table cell: one cell shape; its text is the node's text
 /// member and `text` a write-only registry key, as for paragraphs.
-const CELL_PROPS: &[PropSpec] = &[];
+const CELL_PROPS: &[PropSpec] = &[
+    PropSpec::new("colspan", ValueType::Int),
+    PropSpec::new("rowspan", ValueType::Int),
+];
 
 /// A table column: its width.
 const COLUMN_PROPS: &[PropSpec] = &[length("width", LengthSpec::EXTENT)];
@@ -428,7 +444,16 @@ const COLUMN_PROPS: &[PropSpec] = &[length("width", LengthSpec::EXTENT)];
 /// A paragraph of a shape's text body: the text between paragraph marks. Its
 /// text is the node's text member, as for PPTX paragraphs; `text` is a
 /// write-only registry key.
-const PARAGRAPH_PROPS: &[PropSpec] = &[];
+const PARAGRAPH_PROPS: &[PropSpec] = &[
+    PropSpec::new("list", ValueType::Text),
+    PropSpec::new(
+        "align",
+        ValueType::Token(&super::super::presentation_values::ALIGN),
+    ),
+    length("indent", LengthSpec::POSITION),
+    length("marginLeft", LengthSpec::POSITION),
+    PropSpec::new("level", ValueType::Int),
+];
 
 const fn element(
     kind: Kind,
@@ -568,12 +593,6 @@ static PICTURE_MEDIA_GAP: GapSpec = property_gap(
     "mediaType",
     "not supported yet",
     "legacy PPT frame classification is exposed as frameKind",
-);
-static SHAPE_FILL_GAP: GapSpec = property_gap(
-    "shape",
-    "fill",
-    "not supported yet",
-    "legacy PPT exposes only common geometry in the unified node view",
 );
 static STATS_CHART_GAP: GapSpec = GapSpec {
     subject: Subject::ViewWire("stats.charts"),
@@ -971,7 +990,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
     ],
     gaps: &[
         PICTURE_MEDIA_GAP,
-        SHAPE_FILL_GAP,
         STATS_CHART_GAP,
         // OfficeCLI's Mermaid `diagram`.
         GapSpec {
@@ -1126,16 +1144,30 @@ pub(super) const NOTES_WRITE_TABLE: crate::registry::Table<TextSetter, 1, 0> =
     crate::registry::Table::new(text_write_entries(true), []);
 pub(crate) const NOTES_CAPABILITY_PROPS: &[PropSpec] = &NOTES_WRITE_TABLE.readable();
 
-pub(super) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<TextSetter, 1, 0> =
-    crate::registry::Table::new(text_write_entries(false), []);
+const fn text_body_write_entries<const N: usize>(
+    props: &[PropSpec],
+) -> [crate::registry::Entry<TextSetter>; N] {
+    let mut entries = [text_write_entries(false)[0]; N];
+    let mut i = 0;
+    while i < props.len() {
+        entries[i] = crate::registry::Entry::read(props[i]);
+        i += 1;
+    }
+    entries
+}
+
+const PARAGRAPH_WRITE_COUNT: usize = PARAGRAPH_PROPS.len() + 1;
+pub(super) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<
+    TextSetter,
+    PARAGRAPH_WRITE_COUNT,
+    0,
+> = crate::registry::Table::new(text_body_write_entries(PARAGRAPH_PROPS), []);
 pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
 
-/// The cell registry: the write-only `text` key.
-pub(super) const CELL_WRITE_TABLE: crate::registry::Table<TextSetter, 1, 0> =
-    crate::registry::Table::new(text_write_entries(false), []);
+const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 1;
+pub(super) const CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 0> =
+    crate::registry::Table::new(text_body_write_entries(CELL_PROPS), []);
 pub(crate) const CELL_CAPABILITY_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
-
-const _: () = assert!(CELL_PROPS.is_empty());
 
 /// Comment assignments, as the PPTX comment registry: `text`,
 /// `x` and `y` are settable; `author` (required), `initials` and `date` are

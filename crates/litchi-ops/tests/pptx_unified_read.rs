@@ -714,3 +714,137 @@ fn a_compatibility_graphic_frame_does_not_refuse_the_slide() {
         assert!(String::from_utf8_lossy(slide.blob()).contains("com:legacyDrawing"));
     }
 }
+
+#[test]
+fn powerpoint_compatibility_transition_is_visible_on_the_first_slide() {
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.pptx");
+    for file in files(bytes.to_vec()) {
+        assert_eq!(
+            property(&file.get("/slide[1]").unwrap(), "transition").as_deref(),
+            Some("fade")
+        );
+        let edited = file
+            .set(
+                "/slide[1]",
+                litchi_ops::props! { litchi_ops::Key::wire("transition") => "push-right" },
+            )
+            .unwrap();
+        assert_eq!(
+            property(&edited.get("/slide[1]").unwrap(), "transition").as_deref(),
+            Some("push")
+        );
+    }
+}
+
+#[test]
+fn authored_shape_slide_crop_and_merge_properties_reach_both_owners() {
+    let bytes = presentation::bytes();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let part = package
+        .get_part_mut(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+        .unwrap();
+    let original = std::str::from_utf8(part.blob()).unwrap();
+    let mut xml = original.replace("<p:cSld>", r#"<p:cSld><p:bg><p:bgPr><a:solidFill><a:srgbClr val="123456"/></a:solidFill></p:bgPr></p:bg>"#)
+        .replace("</p:cSld>", "</p:cSld><p:transition><p:fade/></p:transition>")
+        .replacen("</a:prstGeom>", r#"</a:prstGeom><a:solidFill><a:srgbClr val="ABCDEF"/></a:solidFill><a:ln w="12700"><a:solidFill><a:srgbClr val="336699"/></a:solidFill></a:ln>"#, 1)
+        .replace(r#"<a:pPr lvl="1"/>"#, r#"<a:pPr lvl="1"><a:buChar char="•"/></a:pPr>"#)
+        .replace("<a:p><a:r><a:t>Second point", r#"<a:p><a:pPr><a:buAutoNum type="romanLcPeriod"/></a:pPr><a:r><a:t>Second point"#)
+        .replace("<a:stretch>", r#"<a:srcRect l="-1000" t="12500" r="5000" b="2500"/><a:stretch>"#);
+    for attr in [
+        r#"gridSpan="2" rowSpan="2""#,
+        r#"hMerge="1" rowSpan="2""#,
+        r#"vMerge="true" gridSpan="2""#,
+        r#"hMerge="true" vMerge="1""#,
+    ] {
+        xml = xml.replacen("<a:tc>", &format!("<a:tc {attr}>"), 1);
+    }
+    part.set_blob(xml.into_bytes());
+    let mut out = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut out)).unwrap();
+    for file in files(out) {
+        for (path, key, expected) in [
+            ("/slide[1]", "background", "#123456"),
+            ("/slide[1]", "transition", "fade"),
+            ("/slide[1]/shape[2]", "list", "bullet"),
+            ("/slide[1]/shape[2]/paragraph[1]", "list", "bullet"),
+            ("/slide[1]/shape[2]/paragraph[2]", "list", "romanLc"),
+            ("/slide[1]/shape[3]", "geometry", "rect"),
+            ("/slide[1]/shape[3]", "fill", "#ABCDEF"),
+            ("/slide[1]/shape[3]", "line", "#336699"),
+            ("/slide[1]/picture[1]", "crop", "-1,12.5,5,2.5"),
+            ("/slide[1]/picture[1]", "cropTop", "12.5"),
+            ("/slide[1]/table[1]/tr[1]/tc[1]", "colspan", "2"),
+            ("/slide[1]/table[1]/tr[1]/tc[1]", "rowspan", "2"),
+            ("/slide[1]/table[1]/tr[2]/tc[2]", "hmerge", "true"),
+            ("/slide[1]/table[1]/tr[2]/tc[2]", "vmerge", "true"),
+        ] {
+            let node = file.get(path).unwrap();
+            assert_eq!(
+                property(&node, key).as_deref(),
+                Some(expected),
+                "{path} {key}"
+            );
+        }
+        let shape = file.get("/slide[1]/shape[3]").unwrap();
+        assert_eq!(
+            property_value(&shape, "lineWidth"),
+            Some(Value::Length(litchi_ops::value::Length::from_emu(12700)))
+        );
+    }
+}
+
+#[test]
+fn malformed_optional_visual_values_leave_other_node_properties_readable() {
+    let bytes = presentation::bytes();
+    let mut package = litchi_opc::OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+    let part = package
+        .get_part_mut(&litchi_opc::PackURI::new("/ppt/slides/slide1.xml").unwrap())
+        .unwrap();
+    let xml = std::str::from_utf8(part.blob()).unwrap()
+        .replacen("</a:prstGeom>", r#"</a:prstGeom><a:ln w="12.5"><a:solidFill><a:srgbClr val="336699"/></a:solidFill></a:ln>"#, 1)
+        .replace("<a:stretch>", r#"<a:srcRect l="bad" t="12500"/><a:stretch>"#)
+        .replacen("<a:tc>", r#"<a:tc gridSpan="bad" rowSpan="2" hMerge="maybe" vMerge="1">"#, 1);
+    part.set_blob(xml.into_bytes());
+    let mut out = Vec::new();
+    package.write_to(std::io::Cursor::new(&mut out)).unwrap();
+    for file in files(out) {
+        for (path, key, expected) in [
+            ("/slide[1]/shape[3]", "lineWidth", None),
+            ("/slide[1]/shape[3]", "line", Some("#336699")),
+            ("/slide[1]/shape[3]", "geometry", Some("rect")),
+            ("/slide[1]/picture[1]", "crop", None),
+            ("/slide[1]/picture[1]", "cropLeft", None),
+            ("/slide[1]/picture[1]", "cropTop", Some("12.5")),
+            ("/slide[1]/picture[1]", "cropBottom", Some("0")),
+            ("/slide[1]/table[1]/tr[1]/tc[1]", "colspan", None),
+            ("/slide[1]/table[1]/tr[1]/tc[1]", "rowspan", Some("2")),
+            ("/slide[1]/table[1]/tr[1]/tc[1]", "hmerge", None),
+            ("/slide[1]/table[1]/tr[1]/tc[1]", "vmerge", Some("true")),
+        ] {
+            assert_eq!(
+                property(&file.get(path).unwrap(), key).as_deref(),
+                expected,
+                "{path} {key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn shape_text_reopens_with_leading_empty_lines_and_a_soft_break() {
+    for file in files(presentation::bytes()) {
+        let path = "/slide[1]/shape[1]";
+        let edited = file
+            .set(
+                path,
+                litchi_ops::props! { litchi_ops::Key::wire("text") => "\n\n一\u{b}二\n" },
+            )
+            .unwrap();
+        let reopened = litchi_ops::open_bytes(edited.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            text(&reopened.get(path).unwrap()).as_deref(),
+            Some("\n\n一\n二\n")
+        );
+    }
+}

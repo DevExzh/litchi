@@ -36,6 +36,17 @@ For DOC → DOCX, use `litchi::ConversionOptions::limits` with
 ceiling. The DOC converter forwards that ceiling to generated OOXML. If it is
 exceeded, publication returns the typed `limit_exceeded` error.
 
+With the `litchi-convert` crate’s `ods` feature, `Limits::max_xml_attributes`
+bounds the total attributes in the generated `content.xml`. Both the writer
+and the ODS reader support up to 1,000,000 attributes per member. Exceeding
+the effective ceiling returns `Error::LimitExceeded` with
+`LimitKind::XmlAttributes`, the observed count and the maximum.
+
+The ODS reader also limits uncompressed `content.xml` to 16 MiB.
+`ReopenLimits::max_entry_bytes` can set a lower member limit. Exceeding
+either byte ceiling returns `Error::LimitExceeded` with `LimitKind::EntryBytes`,
+the observed uncompressed size and the effective maximum.
+
 For an edited XLSX snapshot, the same `max_xml_attributes` setting also
 controls the XLSX snapshot publication and its per-part XML attribute audit
 before conversion. The default is 1,000,000 aggregate attributes, the

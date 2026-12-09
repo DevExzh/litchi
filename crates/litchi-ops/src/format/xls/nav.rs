@@ -73,6 +73,21 @@ impl<'f> Nav<'f> {
 
     /// A defined name: the Nth in workbook order, or by unique name.
     fn named_range(self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
+        let select = if let Select::Identity(ids) = select {
+            let mut keys = ids.iter();
+            let Some((identity, name)) = keys.next() else {
+                return Ok(Lookup::NotApplicable);
+            };
+            if !identity.key.eq_ignore_ascii_case("name") || keys.next().is_some() {
+                return Ok(Lookup::NotApplicable);
+            }
+            Select::Name {
+                name,
+                case: identity.case,
+            }
+        } else {
+            select
+        };
         let names = super::node::defined_names(self.file)?;
         let index = match select {
             Select::Ordinal(position) => Some(position.get()),
@@ -100,6 +115,20 @@ impl<'f> Nav<'f> {
             Some(index) => Self::found(Node::new_named_range(self.file, index)),
             None => Lookup::Missing,
         })
+    }
+
+    fn workbook_table(self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
+        let mut tables = Vec::new();
+        for position in 0..tab_count(self.file)? {
+            if let Some(handle) = SheetHandle::at(self.file, position)? {
+                tables.extend(
+                    super::features::list_handle(self.file, &handle, Kind::Table)?
+                        .into_iter()
+                        .map(|table| (position, table)),
+                );
+            }
+        }
+        super::features::lookup_scoped(self.file, tables.into_iter(), select)
     }
 
     fn in_sheet(
@@ -356,18 +385,7 @@ impl<'f> Navigate<'f> for Nav<'f> {
     type Children = Children<'f>;
 
     const FORMAT: FileFormat = FileFormat::Xls;
-    const ABSENT: &'static [&'static str] = &[
-        "table",
-        "chart",
-        "series",
-        "axis",
-        "pivottable",
-        "slicer",
-        "sparkline",
-        "mergeCell",
-        "ole",
-        "run",
-    ];
+    const ABSENT: &'static [&'static str] = &["slicer", "sparkline", "ole", "run"];
 
     fn check_source(&self) -> Result<()> {
         self.file.check_source()
@@ -393,6 +411,22 @@ impl<'f> Navigate<'f> for Nav<'f> {
             match (parent.item(), step.kind) {
                 (Item::Workbook, Kind::Sheet) => self.sheet(step.select),
                 (Item::Workbook, Kind::NamedRange) => self.named_range(step.select),
+                (Item::Workbook, Kind::Table) => self.workbook_table(step.select),
+                (Item::Feature(chart), kind @ (Kind::Series | Kind::Axis))
+                    if chart.kind == Kind::Chart =>
+                {
+                    super::features::lookup_items(
+                        self.file,
+                        parent.sheet_position(),
+                        chart
+                            .chart_children()
+                            .iter()
+                            .filter(|child| child.kind == kind)
+                            .cloned()
+                            .collect(),
+                        step.select,
+                    )
+                },
                 (Item::Sheet(sheet), kind) => self.in_sheet(sheet, kind, step.select),
                 _ => Ok(Lookup::NotApplicable),
             }
@@ -414,6 +448,18 @@ impl<'f> Navigate<'f> for Nav<'f> {
                 (Item::Workbook, Kind::Sheet) => out.kind("sheet", tab_count(self.file)?),
                 (Item::Workbook, Kind::NamedRange) => {
                     out.kind("namedrange", super::node::defined_names(self.file)?.len());
+                },
+                (Item::Feature(chart), kind @ (Kind::Series | Kind::Axis))
+                    if chart.kind == Kind::Chart =>
+                {
+                    out.kind(
+                        super::features::step_name(kind),
+                        chart
+                            .chart_children()
+                            .iter()
+                            .filter(|item| item.kind == kind)
+                            .count(),
+                    );
                 },
                 (Item::Sheet(sheet), Kind::Row) => {
                     out.kind("row", sheet.grid()?.row_indices().len())

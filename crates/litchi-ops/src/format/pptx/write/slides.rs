@@ -39,20 +39,18 @@ impl Pptx {
         let mut layout = None;
         // `Some(None)` removes the slide's direct transition.
         let mut transition: Option<Option<litchi_pptx::transition::Transition>> = None;
-        let mut properties = 0_u8;
+        let mut properties = [false; super::super::spec::SLIDE_WRITE_COUNT];
         for (key, value) in props.iter() {
             let (index, entry) = SLIDE_WRITE_TABLE
                 .resolve(key.as_str())
                 .map_err(|error| error.with_property_wire(key.as_str().to_owned()))?;
-            let bit = 1_u8 << index;
-            if properties & bit != 0 {
+            if std::mem::replace(&mut properties[index], true) {
                 return Err(error(
                     Code::InvalidArgument,
                     "a slide property was assigned more than once",
                 )
                 .with_property_wire(entry.spec.name));
             }
-            properties |= bit;
             entry.prepare(Operation::Set, value, |setter, value| {
                 match setter {
                     SlideProperty::Name => {

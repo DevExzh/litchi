@@ -1473,7 +1473,7 @@ mod damaged_containers {
         bytes[link..link + 4].copy_from_slice(&entry.start_sector.to_le_bytes());
     }
 
-    /// The `docProps/` parts of an OOXML package, each with its XML text.
+    /// The XML property parts of an OOXML package.
     #[cfg(feature = "conversion")]
     fn doc_props(bytes: &[u8]) -> std::collections::BTreeMap<String, String> {
         use std::io::Read as _;
@@ -1482,7 +1482,10 @@ mod damaged_containers {
         for index in 0..archive.len() {
             let mut part = archive.by_index(index).unwrap();
             let full = part.name().unwrap().into_owned();
-            if let Some(name) = full.strip_prefix("docProps/") {
+            if let Some(name) = full
+                .strip_prefix("docProps/")
+                .filter(|name| name.ends_with(".xml"))
+            {
                 let name = name.to_owned();
                 let mut text = String::new();
                 part.read_to_string(&mut text).unwrap();
@@ -1537,9 +1540,7 @@ mod damaged_containers {
         use litchi_convert::PropertyGroup;
         const SUMMARY: &str = "\u{5}SummaryInformation";
         const DOCUMENT_SUMMARY: &str = "\u{5}DocumentSummaryInformation";
-        // Each fixture, with whether its conversion carries the custom
-        // properties and the extended `app.xml` ones: PPTX output keeps only
-        // the core properties.
+        // Whether the conversion carries the source custom and extended properties.
         for (fixture, format, target, custom, extended) in [
             (
                 "microsoft-office/word/word-review-controls.doc",
@@ -1560,7 +1561,7 @@ mod damaged_containers {
                 FileFormat::Ppt,
                 FileFormat::Pptx,
                 false,
-                false,
+                true,
             ),
         ] {
             let pristine = std::fs::read(super::super::test_data(fixture)).unwrap();
@@ -1613,7 +1614,7 @@ mod damaged_containers {
                 let converted = file.convert_to(target).expect("the conversion succeeds");
                 let dropped = if name == SUMMARY {
                     vec![(name, PropertyGroup::Core)]
-                } else if custom {
+                } else if custom || format == FileFormat::Ppt {
                     vec![
                         (name, PropertyGroup::Extended),
                         (name, PropertyGroup::Custom),
@@ -1627,14 +1628,10 @@ mod damaged_containers {
                     "{fixture} {name}"
                 );
                 let parts = doc_props(&converted.output);
-                // DOC keeps `core.xml` for the category; XLSX always writes
-                // both parts; PPTX always writes `app.xml`, which names
-                // litchi as the producer, and has nothing to put in
-                // `core.xml` without the summary properties.
+                // The readable stream determines which property parts carry values.
                 let expected_parts: &[&str] = match (format, name == SUMMARY) {
                     (FileFormat::Doc, true) => &["app.xml", "core.xml", "custom.xml"],
                     (FileFormat::Ppt, true) => &["app.xml"],
-                    (FileFormat::Ppt, false) => &["app.xml", "core.xml"],
                     _ => &["app.xml", "core.xml"],
                 };
                 assert_eq!(
@@ -1644,14 +1641,16 @@ mod damaged_containers {
                 );
                 let core = parts.get("core.xml").map_or("", String::as_str);
                 let app = parts.get("app.xml").map_or("", String::as_str);
-                // Every converted package names litchi as its producer.
+                let application = if format == FileFormat::Ppt && name == DOCUMENT_SUMMARY {
+                    source
+                        .application
+                        .as_deref()
+                        .unwrap_or(litchi_core::producer::NAME)
+                } else {
+                    litchi_core::producer::NAME
+                };
                 assert!(
-                    has(
-                        &parts,
-                        "app.xml",
-                        "Application",
-                        litchi_core::producer::NAME
-                    ),
+                    has(&parts, "app.xml", "Application", application),
                     "{fixture} {name}: {app}"
                 );
                 if name == SUMMARY {

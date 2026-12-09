@@ -349,7 +349,7 @@ fn create_round_trip_placeholder_escher_drawing(
     drawing(&shape_container)
 }
 
-fn create_table_escher_drawing() -> Vec<u8> {
+fn create_table_escher_drawing(merged: bool) -> Vec<u8> {
     use crate::officeart_wire::{
         ShapeBuilder, record_type, write_atom, write_child_anchor, write_container, write_spgr,
     };
@@ -367,7 +367,7 @@ fn create_table_escher_drawing() -> Vec<u8> {
         container
     }
 
-    fn table_cell(shape_id: u32, text: &str, left: i32, top: i32) -> Vec<u8> {
+    fn table_cell(shape_id: u32, text: &str, left: i32, top: i32, width: i32) -> Vec<u8> {
         let mut children = Vec::new();
         ShapeBuilder::new(1, shape_id)
             .with_flags(CHILD_SHAPE_FLAGS)
@@ -377,7 +377,7 @@ fn create_table_escher_drawing() -> Vec<u8> {
             &mut children,
             left,
             top,
-            left + 100,
+            left + width,
             top + 50,
             Default::default(),
         )
@@ -441,7 +441,11 @@ fn create_table_escher_drawing() -> Vec<u8> {
         (13, "A2", 0, 50),
         (14, "B2", 100, 50),
     ] {
-        table_children.extend_from_slice(&table_cell(shape_id, text, left, top));
+        if merged && shape_id == 12 {
+            continue;
+        }
+        let width = if merged && shape_id == 11 { 200 } else { 100 };
+        table_children.extend_from_slice(&table_cell(shape_id, text, left, top, width));
     }
     let mut table_group = Vec::new();
     write_container(
@@ -1427,7 +1431,7 @@ fn table_group_is_exposed_with_grid_and_text() {
     let doc_data = vec![0u8; 32];
     let ppdrawing = create_test_record(
         RecordType::PPDrawing,
-        create_table_escher_drawing(),
+        create_table_escher_drawing(false),
         Vec::new(),
     );
     let record = create_test_record(RecordType::Slide, Vec::new(), vec![ppdrawing]);
@@ -1445,6 +1449,22 @@ fn table_group_is_exposed_with_grid_and_text() {
     assert_eq!(table.cell(1, 1), Some("B2"));
     assert_eq!((table.left(), table.top()), (20, 30));
     assert_eq!((table.width(), table.height()), (200, 100));
+}
+
+#[test]
+fn a_wide_table_cell_spans_the_proven_grid_columns() {
+    let data = [0u8; 32];
+    let drawing = create_test_record(
+        RecordType::PPDrawing,
+        create_table_escher_drawing(true),
+        Vec::new(),
+    );
+    let record = create_test_record(RecordType::Slide, Vec::new(), vec![drawing]);
+    let slide = Slide::from_slide_data(create_slide_data(record, 256, &data), 1);
+    let table = slide.shapes().unwrap()[0].as_table().unwrap();
+    assert_eq!(table.cell_span(0, 0), Some((2, 1)));
+    assert_eq!(table.cell_span(0, 1), None);
+    assert_eq!(table.cell_span(1, 1), Some((1, 1)));
 }
 
 #[test]

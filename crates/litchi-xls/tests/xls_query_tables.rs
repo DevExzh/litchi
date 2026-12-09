@@ -101,14 +101,15 @@ fn text_query_mr_extra_lines() {
 
 #[test]
 fn web_query_57456_is_blocked_by_an_unrelated_sst_defect() {
-    // 57456.xls declares an SST whose total count underflows its unique
-    // count; the deliberately strict workbook parser rejects the file before
-    // any worksheet is reached. Its query table is therefore covered by a
-    // record-level test inside the crate (query_table::tests). This test
-    // documents the pre-existing boundary so a future SST-leniency change
-    // can promote the fixture to a full read test.
+    // Its SST payload is too short for the declared string count.
     let result = Reader::new(File::open(poi_fixture("57456.xls")).unwrap());
-    assert!(result.is_err());
+    let error = result.expect_err("the declared entries are missing");
+    assert!(
+        error
+            .to_string()
+            .contains("SST declares 1761 strings but its records are too short"),
+        "{error}"
+    );
 }
 
 #[test]

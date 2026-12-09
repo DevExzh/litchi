@@ -38,6 +38,12 @@ and the slide's `hidden` property.
 A slide is `/slide[N]` and a shape on it is `/slide[N]/shape[M]`, both
 one-based.
 
+PPT and PPTX report `geometry` as a DrawingML preset name such as `rect`.
+Freeform geometry is `custom`. A PPT shape without a matching preset uses
+`officeArt:<id>`, where `<id>` is its decimal OfficeArt shape type. A PPT
+paragraph with explicit first-line and left-margin positions reports their
+difference as `indent`. Negative values indicate a hanging indent.
+
 ```rust
 use litchi::value::Length;
 use litchi::{FileFormat, NewNode};

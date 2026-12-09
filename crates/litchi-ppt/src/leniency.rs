@@ -885,15 +885,30 @@ impl PowerPoint40Defect {
     }
 }
 
-/// One class of defect repaired while a presentation was read.
+/// A class of repair recorded while reading or editing a presentation.
 ///
-/// This enumeration is closed by design: it is the exhaustive contract of
-/// what a read may change about a presentation. Every class except
-/// [`Defect::UserEditChain`] is repaired under every [`Leniency`] variant; opt-in classes join this
-/// enumeration together with the [`Leniency`] variants that gate them.
+/// Each variant documents the substitution and its context. Text-edit
+/// findings describe a change made by the requested replacement. They are
+/// available in the published presentation's tolerance report. Repairs
+/// to [`Defect::UserEditChain`] require the corresponding [`Leniency`] opt-in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Defect {
+    /// A shape text replacement adjusted an annotation to the remaining UTF-16
+    /// range or surviving field marker (MS-PPT 2.9.47–2.9.54, 2.9.59 and
+    /// 2.9.79). The context is its
+    /// record type and the location identifies its slide and shape.
+    EditedTextRange,
+    /// A text action and its matching range were removed when neither endpoint
+    /// enclosed any surviving character (MS-PPT 2.9.56–2.9.59). The location
+    /// identifies the shape, and the context is the range atom type.
+    RemovedEmptyTextInteraction,
+    /// A click or hover action and its range were removed because both endpoints
+    /// lay strictly inside the replaced text (MS-PPT 2.9.56–2.9.59).
+    RemovedReplacedTextInteraction,
+    /// A changed dual-format file published the PowerPoint 97 presentation
+    /// as a standalone file and discarded its PowerPoint 95 representation.
+    RemovedPowerPoint95Copy,
     /// A text-property defect repaired the way `PowerPoint` repairs it.
     TextProp(TextPropDefect),
     /// An `OfficeArt` shape defect repaired the way `PowerPoint` repairs it.
@@ -935,6 +950,16 @@ impl Defect {
     #[must_use]
     pub const fn repair(self) -> &'static str {
         match self {
+            Self::RemovedEmptyTextInteraction => {
+                "removed a text interaction whose range became empty"
+            },
+            Self::RemovedReplacedTextInteraction => {
+                "removed a text interaction whose linked text was replaced"
+            },
+            Self::EditedTextRange => "adjusted text annotation coverage to the edited text",
+            Self::RemovedPowerPoint95Copy => {
+                "published the edited PowerPoint 97 storage and removed the PowerPoint 95 copy"
+            },
             Self::TextProp(defect) => defect.repair(),
             Self::Shape(defect) => defect.repair(),
             Self::SlideList(defect) => defect.repair(),

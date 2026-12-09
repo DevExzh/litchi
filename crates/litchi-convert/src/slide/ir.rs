@@ -1,5 +1,5 @@
 //! The presentation family's route through its intermediate
-//! representation: read any slide format into the [`Deck`] and write any
+//! representation: read any slide format into the [`Deck`](super::model::Deck) and write any
 //! slide format out of it.
 //!
 //! The native pairs (see [`crate::route`]) keep their own converters; this
@@ -7,7 +7,7 @@
 
 use litchi_core::FileFormat;
 
-use super::model::Deck;
+use super::model::SourceDeck;
 use super::{powerpoint95, ppt_open_options, ppt_read, ppt_write, pptx, pptx_open_options};
 use crate::convert::write_limited;
 use crate::error::{Error, Result};
@@ -53,7 +53,7 @@ fn read(
     target: FileFormat,
     input: &[u8],
     recorder: &mut Recorder<'_>,
-) -> Result<Deck> {
+) -> Result<SourceDeck> {
     match source {
         FileFormat::Ppt => {
             let open = ppt_open_options(recorder.options())?;
@@ -65,7 +65,9 @@ fn read(
                     match litchi_ppt::powerpoint95::Presentation::from_bytes_with_options(
                         input, open,
                     ) {
-                        Ok(presentation) => powerpoint95::read(&presentation, recorder),
+                        Ok(presentation) => {
+                            powerpoint95::read(&presentation, recorder).map(Into::into)
+                        },
                         Err(litchi_ppt::Error::InvalidFormat(_)) => Err(Error::read(source, error)),
                         Err(failure) => Err(Error::read(source, failure)),
                     }
@@ -79,7 +81,7 @@ fn read(
                 pptx_open_options(recorder.options())?,
             )
             .map_err(|error| Error::read(source, error))?;
-            pptx::read(&package, recorder)
+            pptx::read(&package, recorder).map(Into::into)
         },
         _ => Err(Error::not_implemented(source, target)),
     }
@@ -87,7 +89,7 @@ fn read(
 
 /// Writes `deck` as `target` and serializes it under the output ceiling.
 fn write(
-    deck: Deck,
+    deck: SourceDeck,
     source: FileFormat,
     target: FileFormat,
     mut recorder: Recorder<'_>,
@@ -105,7 +107,7 @@ fn write(
             })
         },
         FileFormat::Ppt => {
-            let package = ppt_write::write(&deck, &mut recorder)?;
+            let package = ppt_write::write(&deck.deck, &mut recorder)?;
             recorder.finish(package).try_map(|output| {
                 write_limited(
                     options,

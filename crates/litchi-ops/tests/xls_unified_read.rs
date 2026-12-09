@@ -313,12 +313,16 @@ fn sheet_names_are_unicode_normalized_and_cell_coordinates_are_bounded() {
 }
 
 #[test]
-fn unsupported_legacy_axes_return_typed_capability_gaps() {
+fn empty_inventories_and_unimplemented_elements_have_distinct_errors() {
     let file = eager(&workbook_bytes());
     for path in ["/sheet[1]/table[1]", "/sheet[1]/chart[1]"] {
         let error = file.get(path).expect_err(path);
-        assert_code(&error, Code::UnsupportedCapability);
+        assert_code(&error, Code::PathNotFound);
     }
+    assert_code(
+        &file.get("/sheet[1]/slicer[1]").unwrap_err(),
+        Code::UnsupportedCapability,
+    );
     // Notes are readable; this fixture has none.
     assert_code(
         &file.get("/sheet[1]/comment[1]").expect_err("no note"),

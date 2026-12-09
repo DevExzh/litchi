@@ -9,6 +9,8 @@ pub(crate) mod ir;
 mod model;
 mod names;
 mod numfmt;
+#[cfg(feature = "ods")]
+mod ods;
 mod xls;
 mod xlsb;
 mod xlsx;
@@ -133,7 +135,7 @@ pub fn xlsb_to_xls(
     options: &Options,
 ) -> Result<Converted<litchi_xls::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsb::read::read(source, &mut recorder)?;
+    let workbook = xlsb::read::read(source, FileFormat::Xls, &mut recorder)?;
     finish_xls(workbook, recorder)
 }
 
@@ -164,7 +166,7 @@ pub fn xlsb_to_xlsx(
     options: &Options,
 ) -> Result<Converted<litchi_xlsx::Package>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xlsb::read::read(source, &mut recorder)?;
+    let workbook = xlsb::read::read(source, FileFormat::Xlsx, &mut recorder)?;
     finish_xlsx(
         workbook,
         litchi_xlsx::authoring::PivotParts::default(),

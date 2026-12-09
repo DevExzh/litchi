@@ -599,3 +599,103 @@ fn a_skipped_overrunning_record_surfaces_in_the_tolerance_report() {
         "{report:?}"
     );
 }
+
+#[test]
+fn authored_officeart_and_paragraph_properties_are_queryable() {
+    use litchi_ppt::transition::{TransitionInfo, TransitionType};
+    use litchi_ppt::writer::text_format::TextAlign;
+    use litchi_ppt::writer::{
+        FillStyle, LineStyleConfig, Paragraph, ShapeColor, ShapeOptions, ShapeProperties,
+    };
+    let mut b = Builder::new();
+    let s = b.add_slide().unwrap();
+    b.add_shape_with(
+        s,
+        ShapeProperties {
+            fill: Some(FillStyle::solid_rgb(17, 34, 51)),
+            line: Some(LineStyleConfig::with_color_and_width(
+                ShapeColor::rgb(17, 51, 85),
+                2.0,
+            )),
+            paragraphs: Some(vec![
+                Paragraph::new("日本😀")
+                    .with_bullet('•')
+                    .align(TextAlign::JustifyLow)
+                    .left_margin(24)
+                    .first_line_indent(-12),
+            ]),
+            ..Default::default()
+        },
+        ShapeOptions::new(),
+    )
+    .unwrap();
+    let png = include_bytes!("../../../test-data/officecli/examples/ppt/ole/thumb-docx.png");
+    let image = b.add_picture_data(png.to_vec()).unwrap();
+    b.add_shape_with(
+        s,
+        ShapeProperties {
+            shape_type: litchi_ppt::writer::ShapeType::Picture,
+            picture_index: Some(image),
+            ..Default::default()
+        },
+        ShapeOptions::new().crop(litchi_ppt::writer::PictureCrop {
+            left: 12500,
+            top: 25000,
+            right: 12345,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    b.set_slide_transition(
+        s,
+        TransitionInfo::with_type(TransitionType::Wipe)
+            .with_direction(litchi_ppt::transition::TransitionDirection::FromLeft),
+    )
+    .unwrap();
+    let bytes = b.build().unwrap().to_bytes().unwrap();
+    for file in [eager(&bytes), litchi_ops::open_bytes(bytes).unwrap()] {
+        let prop = |path: &str, key: &str| {
+            file.get(path)
+                .unwrap()
+                .view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == key)
+                .map(|p| p.to_string())
+        };
+        for (path, key, value) in [
+            ("/slide[1]/picture[1]", "cropLeft", "12.5"),
+            ("/slide[1]/picture[1]", "cropTop", "25"),
+            ("/slide[1]/picture[1]", "crop", "12.5,25,12.344,0"),
+            ("/slide[1]", "transition", "wipe"),
+            ("/slide[1]/shape[1]", "geometry", "rect"),
+            ("/slide[1]/shape[1]", "fill", "#112233"),
+            ("/slide[1]/shape[1]", "line", "#113355"),
+            ("/slide[1]/shape[1]/paragraph[1]", "list", "bullet"),
+            ("/slide[1]/shape[1]/paragraph[1]", "align", "justLow"),
+        ] {
+            assert_eq!(prop(path, key).as_deref(), Some(value), "{path} {key}");
+        }
+        let paragraph = file.get("/slide[1]/shape[1]/paragraph[1]").unwrap();
+        let indent = paragraph
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == "indent")
+            .unwrap();
+        assert_eq!(
+            indent.into_value(),
+            litchi_ops::node::Value::Length(litchi_ops::value::Length::from_emu(-57_150))
+        );
+        let align = paragraph
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == "align")
+            .unwrap();
+        assert_eq!(
+            align.into_value(),
+            litchi_ops::node::Value::Token("justLow")
+        );
+    }
+}

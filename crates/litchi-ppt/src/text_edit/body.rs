@@ -11,18 +11,15 @@
 //! them is replaced ([`TextChange`]). Every position after the span moves by
 //! the length difference. Formatting runs keep their exact exception bytes;
 //! the replacement takes the formatting of the run where the replaced span
-//! starts, and a run inside the span disappears with it. A position-bearing
-//! record whose range lies partly or entirely inside the replaced span (a
-//! metacharacter field, a bookmark, an interaction) is refused with a typed
-//! refusal naming the record, never dropped: its subject would be removed.
+//! starts. Bookmarks and interactions keep their UTF-16 offsets within the
+//! replacement up to its end. A complete click or hover pair is removed when
+//! its range collapses or both endpoints lie strictly inside the replaced
+//! span. Collapsed bookmarks, ambiguous interactions
+//! and replacements that erase a metacharacter raise typed refusals.
 
 use super::{Error, Refusal, Result, TextKind, drawing_payload, record_type};
 use crate::consts::RecordType;
 use crate::package::Error as PackageError;
-
-/// `TextHeaderAtom.textType` `Tx_TYPE_OTHER` (MS-PPT 2.13.33), the text type
-/// `PowerPoint` gives a text box or an `AutoShape` that is not a placeholder.
-const TEXT_TYPE_OTHER: u32 = 4;
 
 /// The paragraph mark that ends every paragraph of a text atom.
 const PARAGRAPH_MARK: u16 = 0x000D;
@@ -38,6 +35,9 @@ pub(super) struct TextChange {
     new_end: usize,
     /// Length of the old text.
     old_len: usize,
+    /// A single metacharacter marker in each replaced span, when the two
+    /// can be paired without choosing between candidates.
+    marker: Option<(usize, usize)>,
     /// The new text.
     new_units: Vec<u16>,
 }
@@ -58,7 +58,16 @@ impl TextChange {
             .take(limit)
             .take_while(|(left, right)| left == right)
             .count();
+        let marker = |units: &[u16]| {
+            let mut positions = units[prefix..units.len() - suffix]
+                .iter()
+                .enumerate()
+                .filter(|(_, unit)| **unit == u16::from(b'*'));
+            let (position, _) = positions.next()?;
+            positions.next().is_none().then_some(prefix + position)
+        };
         Self {
+            marker: marker(old).zip(marker(new)),
             start: prefix,
             old_end: old.len() - suffix,
             new_end: new.len() - suffix,
@@ -96,39 +105,96 @@ impl TextChange {
         }
     }
 
-    /// The new range of the old half-open range `begin..end`, or `None` when
-    /// the range ends or begins strictly inside the replaced span, or lies
-    /// inside it, so that part of its subject would be removed. A range that
-    /// covers the whole span grows or shrinks with it; a range beside the
-    /// span keeps its text.
-    fn range(&self, begin: usize, end: usize) -> Option<(usize, usize)> {
-        // A reversed range (`end < begin`) maps to no range.
-        let shift = |position: usize| {
-            position
-                .checked_sub(self.old_end)?
-                .checked_add(self.new_end)
-        };
-        let (new_begin, new_end) = if end <= self.start {
-            (begin, end)
-        } else if begin >= self.old_end {
-            (shift(begin)?, shift(end)?)
-        } else if begin <= self.start && end >= self.old_end {
-            (begin, shift(end)?)
-        } else {
+    /// Map a half-open interaction or bookmark in UTF-16 units. Surviving
+    /// prefix/suffix positions follow their text. Inside the replacement the
+    /// old offset from its start survives up to its end. Both formats require
+    /// a nonempty range (MS-PPT 2.9.53 and 2.9.59).
+    fn clipped_range(&self, begin: usize, end: usize) -> Option<(usize, usize, bool)> {
+        if begin >= end || end > i32::MAX as usize {
             return None;
+        }
+        let limit = self.new_len().checked_add(1)?;
+        let map = |position: usize, after: bool| {
+            if position < self.start || (position == self.start && !after) {
+                position
+            } else if position >= self.old_end {
+                self.new_end.saturating_add(position - self.old_end)
+            } else {
+                position.min(self.new_end)
+            }
         };
-        (new_begin < new_end).then_some((new_begin, new_end))
+        // An insertion at a range's start precedes the old subject. An
+        // insertion at its end follows it.
+        let left = map(begin, true);
+        let right = map(end, false);
+        let inside = |p| self.start < p && p < self.old_end;
+        let clamped = inside(begin) || inside(end) || right > limit;
+        let range = (left.min(limit), right.min(limit), clamped);
+        let boundary = |pos: usize| {
+            !matches!(
+                self.new_units.get(pos.saturating_sub(1)).zip(self.new_units.get(pos)),
+                Some((0xd800..=0xdbff, 0xdc00..=0xdfff)) if pos > 0
+            )
+        };
+        (boundary(range.0) && boundary(range.1)).then_some(range)
     }
 
-    /// The new position of the one-character field at old `position`, or
-    /// `None` when the replaced span holds it.
+    fn range(&self, begin: usize, end: usize) -> Option<(usize, usize, bool)> {
+        self.clipped_range(begin, end).filter(|(a, b, _)| a < b)
+    }
+
+    fn removed_interaction(&self, begin: usize, end: usize) -> Option<crate::Defect> {
+        if begin >= end || end > self.old_len.saturating_add(1) {
+            return None;
+        }
+        if self
+            .clipped_range(begin, end)
+            .is_some_and(|(a, b, _)| a == b)
+        {
+            return Some(crate::Defect::RemovedEmptyTextInteraction);
+        }
+        (self.start < begin && end < self.old_end)
+            .then_some(crate::Defect::RemovedReplacedTextInteraction)
+    }
+
+    /// An action may be removed only together with its validated range.
+    pub(super) fn deletes_interaction(&self, info: &[u8], anchor: &[u8]) -> Result<bool> {
+        if !paired_interaction(info, anchor)? {
+            return Ok(false);
+        }
+        let range = drawing_payload(anchor)?;
+        let begin = u32::from_le_bytes(
+            range[..4]
+                .try_into()
+                .map_err(|_| PackageError::Corrupted("invalid interaction start".into()))?,
+        ) as usize;
+        let end = u32::from_le_bytes(
+            range[4..]
+                .try_into()
+                .map_err(|_| PackageError::Corrupted("invalid interaction end".into()))?,
+        ) as usize;
+        if self.removed_interaction(begin, end).is_none() {
+            return Ok(false);
+        }
+        // A malformed action is never discarded as an empty hyperlink.
+        crate::Interaction::parse_bytes(info, &crate::InteractionLimits::default())?;
+        Ok(true)
+    }
+
+    /// Whether the one surviving metacharacter changes position within the edit.
+    pub(super) fn moves_marker(&self) -> bool {
+        self.marker.is_some_and(|(old, new)| old != new)
+    }
+
+    /// The moved position of a field with an identifiable surviving character.
     fn field(&self, position: usize) -> Option<usize> {
         if position < self.start {
             Some(position)
         } else if position >= self.old_end {
             (position - self.old_end).checked_add(self.new_end)
         } else {
-            None
+            self.marker
+                .and_then(|(old, new)| (old == position).then_some(new))
         }
     }
 
@@ -234,6 +300,39 @@ fn remap_style(record: &[u8], change: &TextChange) -> Option<Vec<u8>> {
     with_payload(record, &rewritten)
 }
 
+/// Special-info and master-level runs can include the implicit paragraph
+/// mark. Keep that convention and cover an insertion at the very end of a
+/// body with the last run's properties.
+fn counted_annotations(
+    mut runs: Vec<(u32, &[u8])>,
+    change: &TextChange,
+    paragraphs: bool,
+) -> Option<Vec<u8>> {
+    let coverage = runs
+        .iter()
+        .try_fold(0usize, |n, (count, _)| n.checked_add(*count as usize))?;
+    let default: &[u8] = if paragraphs { &[0; 6] } else { &[0; 8] };
+    if coverage < change.old_len {
+        // Uncovered characters had no explicit indent or special information.
+        runs.push((u32::try_from(change.old_len - coverage).ok()?, default));
+    }
+    let mark = usize::from(coverage > change.old_len);
+    let required = change.new_len().checked_add(mark)?;
+    if required == 0 {
+        return Some(Vec::new());
+    }
+    if runs.is_empty() {
+        return run_bytes(&[(u32::try_from(required).ok()?, default)]);
+    }
+    let mut mapped = change.remap_runs(&runs, change.old_len.checked_add(mark)?, paragraphs)?;
+    let (last, previous) = mapped.split_last_mut()?;
+    let before = previous
+        .iter()
+        .try_fold(0usize, |n, (count, _)| n.checked_add(*count as usize))?;
+    last.0 = u32::try_from(required.checked_sub(before)?).ok()?;
+    run_bytes(&mapped)
+}
+
 /// A `TextSpecialInfoAtom` (MS-PPT 2.9.54) with its runs remapped.
 fn remap_special_info(record: &[u8], change: &TextChange) -> Option<Vec<u8>> {
     let payload = drawing_payload(record).ok()?;
@@ -245,7 +344,7 @@ fn remap_special_info(record: &[u8], change: &TextChange) -> Option<Vec<u8>> {
         runs.push((count, payload.get(offset..offset + 4 + length)?));
         offset += 4 + length;
     }
-    let rewritten = run_bytes(&change.remap_runs(&runs, change.old_len.checked_add(1)?, false)?)?;
+    let rewritten = counted_annotations(runs, change, false)?;
     crate::TextSpecialInfoRuns::parse(&rewritten).ok()?;
     with_payload(record, &rewritten)
 }
@@ -254,14 +353,14 @@ fn remap_special_info(record: &[u8], change: &TextChange) -> Option<Vec<u8>> {
 /// level runs remapped.
 fn remap_master_levels(record: &[u8], change: &TextChange) -> Option<Vec<u8>> {
     let payload = drawing_payload(record).ok()?;
-    if payload.is_empty() || !payload.len().is_multiple_of(6) {
+    if !payload.len().is_multiple_of(6) {
         return None;
     }
     let runs = payload
         .chunks_exact(6)
         .map(|run| (u32::from_le_bytes([run[0], run[1], run[2], run[3]]), run))
         .collect::<Vec<_>>();
-    let rewritten = run_bytes(&change.remap_runs(&runs, change.old_len.checked_add(1)?, true)?)?;
+    let rewritten = counted_annotations(runs, change, true)?;
     crate::MasterTextPropLevels::parse(&rewritten).ok()?;
     with_payload(record, &rewritten)
 }
@@ -274,7 +373,7 @@ fn remap_range(record: &[u8], change: &TextChange) -> Option<Vec<u8>> {
     let payload = drawing_payload(record).ok()?;
     let begin = usize::try_from(u32::from_le_bytes(*payload.first_chunk::<4>()?)).ok()?;
     let end = usize::try_from(u32::from_le_bytes(*payload.get(4..)?.first_chunk::<4>()?)).ok()?;
-    let (begin, end) = change.range(begin, end)?;
+    let (begin, end, _) = change.range(begin, end)?;
     let mut rewritten = payload.to_vec();
     rewritten[..4].copy_from_slice(&u32::try_from(begin).ok()?.to_le_bytes());
     rewritten[4..8].copy_from_slice(&u32::try_from(end).ok()?.to_le_bytes());
@@ -315,8 +414,8 @@ impl Annotations {
     ///
     /// # Errors
     ///
-    /// Returns [`Refusal::TextRangeDependency`] for a record whose range the
-    /// replaced span would cut or remove, or whose runs cannot be read, and
+    /// Returns [`Refusal::TextRangeDependency`] for a range with no valid
+    /// mapped extent, a removed field, or runs that cannot be read, and
     /// [`Refusal::DependencyClosure`] for a repeated or unknown record.
     pub(super) fn resize(&mut self, record: &[u8], change: &TextChange) -> Result<Vec<u8>> {
         let kind = record_type(record)?;
@@ -459,10 +558,14 @@ pub(super) fn insert_text_atom<'a>(
 }
 
 /// The records of a new `OfficeArtClientTextbox` that holds `encoded`: a
-/// `TextHeaderAtom` of type `Tx_TYPE_OTHER`, the text atom, and a
+/// `TextHeaderAtom` with the shape's text type, the text atom, and a
 /// `StyleTextPropAtom` with one empty paragraph run and one empty character
 /// run, so the text takes the master's default style.
-pub(super) fn new_textbox_records(kind: TextKind, encoded: &[u8]) -> Result<Vec<u8>> {
+pub(super) fn new_textbox_records(
+    text_type: u32,
+    kind: TextKind,
+    encoded: &[u8],
+) -> Result<Vec<u8>> {
     let units = TextChange::units(kind, encoded).len();
     let coverage = u32::try_from(units)
         .ok()
@@ -472,7 +575,7 @@ pub(super) fn new_textbox_records(kind: TextKind, encoded: &[u8]) -> Result<Vec<
     data.extend_from_slice(&0_u16.to_le_bytes());
     data.extend_from_slice(&(RecordType::TextHeaderAtom as u16).to_le_bytes());
     data.extend_from_slice(&4_u32.to_le_bytes());
-    data.extend_from_slice(&TEXT_TYPE_OTHER.to_le_bytes());
+    data.extend_from_slice(&text_type.to_le_bytes());
     data.extend_from_slice(&text_atom_record(kind, encoded)?);
     let mut style = Vec::with_capacity(18);
     style.extend_from_slice(&coverage.to_le_bytes());
@@ -487,14 +590,27 @@ pub(super) fn new_textbox_records(kind: TextKind, encoded: &[u8]) -> Result<Vec<
     Ok(data)
 }
 
+fn paired_interaction(info: &[u8], anchor: &[u8]) -> Result<bool> {
+    Ok(record_type(info)? == RecordType::InteractiveInfo as u16
+        && record_type(anchor)? == RecordType::TextInteractiveInfoAtom as u16
+        && super::record_version(info)? == 15
+        && super::record_version(anchor)? == 0
+        && super::record_instance(info)? <= 1
+        && super::record_instance(info)? == super::record_instance(anchor)?
+        && drawing_payload(anchor)?.len() == 8)
+}
+
 /// The fields and ranges of a text body's annotation records: each
 /// metacharacter position as a one-unit range, and each interaction and
 /// bookmark range, with the record's name.
 pub(super) fn positioned_ranges<'a>(
     annotations: impl IntoIterator<Item = &'a [u8]>,
+    coverage: usize,
 ) -> Result<Vec<PositionedRange>> {
     let mut ranges = Vec::new();
+    let mut previous = None;
     for record in annotations {
+        let preceding = previous.replace(record);
         let kind = record_type(record)?;
         let payload = drawing_payload(record)?;
         let read = |offset: usize| {
@@ -506,19 +622,47 @@ pub(super) fn positioned_ranges<'a>(
         if let Some(record) = field_record_name(kind) {
             let position = read(0)
                 .ok_or_else(|| PackageError::Corrupted("metacharacter atom is truncated".into()))?;
-            ranges.push(PositionedRange::Field { position, record });
+            ranges.push(PositionedRange::Field {
+                position,
+                record,
+                kind,
+            });
+        } else if kind == RecordType::MasterTextPropAtom as u16
+            || kind == RecordType::TextSpecInfoAtom as u16
+        {
+            let count = if kind == RecordType::MasterTextPropAtom as u16 {
+                crate::MasterTextPropLevels::parse(payload)
+                    .ok()
+                    .map(|runs| runs.total_count())
+            } else {
+                crate::TextSpecialInfoRuns::parse(payload)
+                    .ok()
+                    .map(|runs| runs.total_count())
+            };
+            if count.is_some_and(|count| {
+                count > coverage as u64 || count < coverage.saturating_sub(1) as u64
+            }) {
+                ranges.push(PositionedRange::CoverageRepair { kind });
+            }
         } else if kind == RecordType::TextInteractiveInfoAtom as u16
             || kind == RecordType::TextBookmarkAtom as u16
         {
+            let paired = preceding
+                .map(|info| paired_interaction(info, record))
+                .transpose()?
+                .unwrap_or(false);
             let record = if kind == RecordType::TextBookmarkAtom as u16 {
                 "TextBookmarkAtom"
             } else {
                 "TextInteractiveInfoAtom"
             };
             match (read(0), read(4)) {
-                (Some(begin), Some(end)) => {
-                    ranges.push(PositionedRange::Span { begin, end, record })
-                },
+                (Some(begin), Some(end)) => ranges.push(PositionedRange::Span {
+                    begin,
+                    end,
+                    record,
+                    paired,
+                }),
                 _ => return Err(Error::Refused(Refusal::TextRangeDependency { record })),
             }
         }
@@ -529,13 +673,17 @@ pub(super) fn positioned_ranges<'a>(
 /// A character position or range a text body's annotation record pins.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PositionedRange {
+    /// An annotation with a count outside the source text or final mark.
+    CoverageRepair { kind: u16 },
     /// A metacharacter field at one position.
     Field {
+        kind: u16,
         position: usize,
         record: &'static str,
     },
     /// An interaction or bookmark over `begin..end`.
     Span {
+        paired: bool,
         begin: usize,
         end: usize,
         record: &'static str,
@@ -544,13 +692,60 @@ pub(super) enum PositionedRange {
 
 impl PositionedRange {
     /// Refuses `change` when it would cut or remove this range's subject.
-    pub(super) fn check(self, change: &TextChange) -> Result<()> {
+    pub(super) fn check(
+        self,
+        change: &TextChange,
+    ) -> Result<Option<(crate::leniency::Defect, u16)>> {
         let (kept, record) = match self {
-            Self::Field { position, record } => (change.field(position).is_some(), record),
-            Self::Span { begin, end, record } => (change.range(begin, end).is_some(), record),
+            Self::Field {
+                position,
+                record,
+                kind,
+            } => {
+                if change
+                    .marker
+                    .is_some_and(|(old, new)| old == position && old != new)
+                {
+                    return Ok(Some((crate::Defect::EditedTextRange, kind)));
+                }
+                (change.field(position).is_some(), record)
+            },
+            Self::Span {
+                begin,
+                end,
+                record,
+                paired,
+            } => {
+                if record == "TextInteractiveInfoAtom"
+                    && let Some(defect) = change.removed_interaction(begin, end)
+                {
+                    return if paired {
+                        Ok(Some((defect, RecordType::TextInteractiveInfoAtom as u16)))
+                    } else {
+                        Err(Error::Refused(Refusal::TextRangeDependency { record }))
+                    };
+                }
+                if change.old_len == change.new_len() {
+                    return Ok(None);
+                }
+                let (_, _, clamped) = change
+                    .range(begin, end)
+                    .ok_or(Error::Refused(Refusal::TextRangeDependency { record }))?;
+                let kind = if record == "TextBookmarkAtom" {
+                    RecordType::TextBookmarkAtom
+                } else {
+                    RecordType::TextInteractiveInfoAtom
+                };
+                return Ok(
+                    clamped.then_some((crate::leniency::Defect::EditedTextRange, kind as u16))
+                );
+            },
+            Self::CoverageRepair { kind } => {
+                return Ok(Some((crate::leniency::Defect::EditedTextRange, kind)));
+            },
         };
         if kept {
-            Ok(())
+            Ok(None)
         } else {
             Err(Error::Refused(Refusal::TextRangeDependency { record }))
         }
