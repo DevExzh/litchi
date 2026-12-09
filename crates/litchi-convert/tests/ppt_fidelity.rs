@@ -260,6 +260,12 @@ fn marked_master_text_resolves_at_its_position_for_each_slide() {
         }
         assert!(!text.contains("*Naval") && !text.contains("*May") && !text.contains(">*<"));
     }
+    for part in [
+        "/ppt/notesMasters/notesMaster1.xml",
+        "/ppt/handoutMasters/handoutMaster1.xml",
+    ] {
+        assert!(xml(opc, part).contains("<a:t>Notes Header</a:t>"), "{part}");
+    }
     assert!(xml(opc, "/ppt/slides/slide1.xml").contains("type=\"datetime1\""));
 }
 
