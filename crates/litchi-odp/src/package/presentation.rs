@@ -254,6 +254,21 @@ impl Presentation {
         Ok(slides)
     }
 
+    /// Visible text in slide order, with VT for explicit line breaks and LF between paragraphs.
+    /// The scan records the same content repairs as [`Self::slides`].
+    ///
+    /// # Errors
+    /// Returns the same XML and resource errors as [`Self::slides`].
+    pub fn slide_texts_with_line_breaks(&self) -> FamilyResult<Vec<String>> {
+        let (slides, report) = Parser::parse_slides_with_report_from_reader(
+            self.inner.package.content_xml().as_bytes(),
+            self.inner.package.styles_xml(),
+            '\x0b',
+        )?;
+        self.publish_tolerance(&report);
+        Ok(slides.iter().map(Slide::all_text).collect())
+    }
+
     /// Inspect inert slide-show settings and ordered custom shows.
     ///
     /// # Errors

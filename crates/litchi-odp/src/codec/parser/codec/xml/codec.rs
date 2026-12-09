@@ -910,13 +910,14 @@ impl Parser {
         xml_content: &str,
         styles_xml: Option<&str>,
     ) -> Result<(Vec<Slide>, ToleranceReport)> {
-        Self::parse_slides_with_report_from_reader(xml_content.as_bytes(), styles_xml)
+        Self::parse_slides_with_report_from_reader(xml_content.as_bytes(), styles_xml, '\n')
     }
 
     /// [`Self::parse_slides_with_report`] over a bounded caller-owned reader.
     pub(crate) fn parse_slides_with_report_from_reader<R: BufRead>(
         reader: R,
         styles_xml: Option<&str>,
+        manual_break: char,
     ) -> Result<(Vec<Slide>, ToleranceReport)> {
         let mut tolerance = ToleranceReport::default();
         let slides = Self::parse_pages_with_styles::<false, R>(
@@ -925,7 +926,7 @@ impl Parser {
             0,
             false,
             ShapeContainerScope::DrawPages,
-            '\n',
+            manual_break,
             &mut tolerance,
         )?;
         Ok((slides, tolerance))
@@ -935,18 +936,9 @@ impl Parser {
         content: &str,
         styles: Option<&str>,
     ) -> Result<Vec<String>> {
-        Ok(Self::parse_pages_with_styles::<false, _>(
-            content.as_bytes(),
-            styles,
-            0,
-            false,
-            ShapeContainerScope::DrawPages,
-            '\x0b',
-            &mut ToleranceReport::default(),
-        )?
-        .into_iter()
-        .map(|slide| slide.all_text())
-        .collect())
+        let (slides, _) =
+            Self::parse_slides_with_report_from_reader(content.as_bytes(), styles, '\x0b')?;
+        Ok(slides.iter().map(Slide::all_text).collect())
     }
 
     /// Parse one slide while retaining full-document validation semantics.

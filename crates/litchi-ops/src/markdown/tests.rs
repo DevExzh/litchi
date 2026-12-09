@@ -1083,9 +1083,17 @@ fn binary_slide_breaks_use_the_heading_or_body_spelling() {
 fn odp_manual_breaks_preserve_the_order_of_linked_shapes() {
     let file = crate::open(test_data("unified-ops/acceptance-fixtures/parts.odp")).unwrap();
     let soft = file.to_markdown().unwrap();
+    let File::Odp(odp) = &file else {
+        panic!("expected an ODP presentation")
+    };
+    let soft_slides = odp.markdown_slide_texts().unwrap();
     let options =
         MarkdownOptions::new().with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
     let hard = file.to_markdown_with_options(&options).unwrap();
+    assert!(std::ptr::eq(
+        soft_slides,
+        odp.markdown_slide_texts().unwrap()
+    ));
     assert!(soft.contains("Line one\nLine two\nLine three\nLinked box\nGo\nNext"));
     assert!(hard.contains("Line one\\\nLine two\\\nLine three\nLinked box\nGo\nNext"));
     assert_eq!(hard.replace("\\\n", "\n"), soft);

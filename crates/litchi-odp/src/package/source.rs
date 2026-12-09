@@ -780,6 +780,7 @@ impl SourceBackedPresentation {
 
     fn parse_slides_from_source(
         &self,
+        manual_break: char,
     ) -> Result<(Vec<Slide>, litchi_odf_common::leniency::ToleranceReport)> {
         self.check_source()?;
         // The optional styles part was validated during open.  Reuse its
@@ -789,14 +790,18 @@ impl SourceBackedPresentation {
         let result = match self
             .package
             .with_verified_member_reader("content.xml", |reader| {
-                Parser::parse_slides_with_report_from_reader(reader, styles_xml)
+                Parser::parse_slides_with_report_from_reader(reader, styles_xml, manual_break)
             }) {
             Ok(result) => Ok(result),
             Err(SourceMemberReaderError::Core { error, .. })
                 if encrypted_member_cannot_stream(&error) =>
             {
                 let content_xml = self.read_content_xml()?;
-                Parser::parse_slides_with_report(&content_xml, styles_xml)
+                Parser::parse_slides_with_report_from_reader(
+                    content_xml.as_bytes(),
+                    styles_xml,
+                    manual_break,
+                )
             },
             Err(error) => Err(source_reader_error(error)),
         };
@@ -956,7 +961,7 @@ impl SourceBackedPresentation {
             // Content repairs are found by the slide
             // scan; a scan that fails outright reports its error through
             // `slides()`, and the report then lists the package repairs only.
-            if let Ok((_slides, content)) = self.parse_slides_from_source() {
+            if let Ok((_slides, content)) = self.parse_slides_from_source('\n') {
                 merged.append(&content);
             }
             merged
@@ -1033,13 +1038,33 @@ impl SourceBackedPresentation {
     }
 
     fn slides_uncached(&self) -> Result<Vec<Slide>> {
-        let (slides, content) = self.parse_slides_from_source()?;
+        self.scan_slides('\n')
+    }
+
+    fn scan_slides(&self, manual_break: char) -> Result<Vec<Slide>> {
+        let (slides, content) = self.parse_slides_from_source(manual_break)?;
         if self.tolerance.get().is_none() {
             let mut merged = self.open_tolerance.clone();
             merged.append(&content);
             let _ = self.tolerance.set(merged);
         }
         Ok(slides)
+    }
+
+    /// Visible text in slide order, with VT for explicit line breaks and LF between paragraphs.
+    /// The verified source scan publishes its content repairs to [`Self::tolerance_report`].
+    ///
+    /// # Errors
+    /// Returns a source-change, XML or resource error when the slides cannot be read.
+    pub fn slide_texts_with_line_breaks(&self) -> Result<Vec<String>> {
+        if self.deferred.is_some() {
+            return self.effective()?.slide_texts_with_line_breaks();
+        }
+        Ok(self
+            .scan_slides('\x0b')?
+            .iter()
+            .map(Slide::all_text)
+            .collect())
     }
 
     /// Parse one slide while retaining the parser's complete-document

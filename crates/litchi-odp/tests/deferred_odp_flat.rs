@@ -19,6 +19,18 @@ fn flat_with_pages(page: &str, count: usize) -> String {
 }
 
 #[test]
+fn flat_open_retains_explicit_break_offsets_alongside_ordinary_slide_text() {
+    let xml = flat_with_pages(
+        r#"<draw:page draw:name="one" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><draw:custom-shape><text:p>Été<text:line-break/>冬</text:p><text:p>Last</text:p></draw:custom-shape></draw:page>"#,
+        1,
+    );
+    let flat = FlatPresentation::from_bytes(xml.as_bytes()).unwrap();
+    assert_eq!(flat.slides()[0].all_text(), "Été\n冬\nLast");
+    assert_eq!(flat.slide_texts_with_line_breaks(), ["Été\x0b冬\nLast"]);
+    assert!(flat.tolerance_report().is_clean());
+}
+
+#[test]
 fn flat_read_slides_notes_and_byte_exact_noop() {
     let flat = FlatPresentation::from_bytes(FLAT.as_bytes()).unwrap();
     assert_eq!(flat.slide_count(), 1);

@@ -104,7 +104,40 @@ pub struct Presentation {
     xml: Arc<str>,
     page_ranges: Arc<[Range<usize>]>,
     slides: Arc<[Slide]>,
+    // Byte offsets in Slide::all_text for explicit text:line-break elements.
+    line_breaks: Arc<BTreeMap<usize, Vec<usize>>>,
     tolerance: Arc<litchi_odf_common::leniency::ToleranceReport>,
+}
+
+/// XML cannot contain VT. The semantic parser uses it here to distinguish
+/// explicit breaks until their offsets are saved and normal slide text uses LF.
+fn take_line_breaks(slides: &mut [Slide]) -> BTreeMap<usize, Vec<usize>> {
+    fn normalize(text: &mut String) {
+        if text.contains('\x0b') {
+            *text = text.replace('\x0b', "\n");
+        }
+    }
+    let mut breaks = BTreeMap::new();
+    for (index, slide) in slides.iter_mut().enumerate() {
+        let text = slide.all_text();
+        let offsets: Vec<_> = text.match_indices('\x0b').map(|(at, _)| at).collect();
+        if !offsets.is_empty() {
+            breaks.insert(index, offsets);
+        }
+        normalize(&mut slide.text);
+        if let Some(title) = &mut slide.title {
+            normalize(title);
+        }
+        if let Some(notes) = &mut slide.notes {
+            normalize(notes);
+        }
+        let mut shapes: Vec<_> = slide.shapes.iter_mut().collect();
+        while let Some(shape) = shapes.pop() {
+            normalize(&mut shape.text);
+            shapes.extend(shape.children.iter_mut());
+        }
+    }
+    breaks
 }
 
 impl Presentation {
@@ -190,7 +223,18 @@ impl Presentation {
         let xml = String::from_utf8(bytes.to_vec())
             .map_err(|error| CoreError::InvalidFormat(format!("flat ODP is not UTF-8: {error}")))?;
         let page_ranges = scan_flat(&xml, bounds)?;
-        let (slides, tolerance) = Parser::parse_slides_with_report(&xml, Some(&xml))?;
+        let manual_break = if xml.contains("line-break") {
+            '\x0b'
+        } else {
+            '\n'
+        };
+        let (mut slides, tolerance) =
+            Parser::parse_slides_with_report_from_reader(xml.as_bytes(), Some(&xml), manual_break)?;
+        let line_breaks = if manual_break == '\x0b' {
+            take_line_breaks(&mut slides)
+        } else {
+            BTreeMap::new()
+        };
         if slides.len() != page_ranges.len() {
             return invalid("flat ODP slide projection does not match its page structure");
         }
@@ -200,8 +244,22 @@ impl Presentation {
             xml: Arc::from(xml),
             page_ranges: Arc::from(page_ranges),
             slides: Arc::from(slides),
+            line_breaks: Arc::new(line_breaks),
             tolerance: Arc::new(tolerance),
         })
+    }
+
+    /// Visible text in slide order, with VT for explicit line breaks and LF between paragraphs.
+    /// Uses the slides and break positions captured during open.
+    #[must_use]
+    pub fn slide_texts_with_line_breaks(&self) -> Vec<String> {
+        let mut texts: Vec<_> = self.slides.iter().map(Slide::all_text).collect();
+        for (&slide, offsets) in self.line_breaks.iter() {
+            for &at in offsets {
+                texts[slide].replace_range(at..at + 1, "\x0b");
+            }
+        }
+        texts
     }
 
     /// Everything a tolerant read repaired while this presentation was

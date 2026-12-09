@@ -41,18 +41,18 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
     #[cfg(not(feature = "odp"))]
     let slide_texts = ordinary()?;
     #[cfg(feature = "odp")]
+    let owned;
+    #[cfg(feature = "odp")]
     let slide_texts = match view.inner() {
-        Inner::Odp(odp) => odp
-            .markdown_slide_texts()?
-            .into_iter()
-            .enumerate()
-            .map(|(i, text)| (i + 1, text))
-            .collect(),
+        Inner::Odp(odp) => odp.markdown_slide_texts()?,
         #[cfg_attr(
             not(any(feature = "ppt", feature = "pptx", feature = "keynote")),
             expect(unreachable_patterns, reason = "ODP is the only presentation format")
         )]
-        _ => ordinary()?,
+        _ => {
+            owned = ordinary()?;
+            &owned
+        },
     };
 
     // Ordinary conversion is serial, so options never select a global worker
