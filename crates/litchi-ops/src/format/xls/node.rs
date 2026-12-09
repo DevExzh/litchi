@@ -559,6 +559,16 @@ fn text(value: &str) -> Value<'static> {
 
 impl<'a> CellProps<'a> {
     fn get(&self, key: CellKey) -> Option<Value<'a>> {
+        if matches!(key, CellKey::Display) {
+            let CellState::Stored(cell) = self.state else {
+                return None;
+            };
+            let styles = self.styles.as_ref()?.formatting();
+            let code = crate::view::sheet::display::xls(styles, cell.xf);
+            let date_1904 = matches!(styles.date_system(), litchi_xls::DateSystem::Excel1904);
+            let value = litchi_sheet::number_format::display(&cell.value, code, date_1904);
+            return Some(Value::Text(Cow::Owned(value.to_string())));
+        }
         let value = match self.state {
             CellState::Stored(cell) => &cell.value,
             CellState::Stub => {

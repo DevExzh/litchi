@@ -438,11 +438,11 @@ mod tests {
                 ] {
                     let path = format!("/Summary/{address}");
                     let cell = file.get(path.as_str())?;
-                    let display = match &file {
-                        #[cfg(feature = "xls")]
-                        crate::File::Xls(_) => cell.as_xls().unwrap().display()?,
-                        _ => cell.get(DISPLAY)?,
-                    };
+                    let display = cell.get(DISPLAY)?;
+                    #[cfg(feature = "xls")]
+                    if let Some(xls_cell) = cell.as_xls() {
+                        assert_eq!(display, xls_cell.display()?);
+                    }
                     assert_eq!(
                         display.as_deref().unwrap_or_default(),
                         expected,
