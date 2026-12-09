@@ -46,10 +46,6 @@ pub(super) fn write(out: &mut impl Write, tokens: &[Token<'_>], number: f64) -> 
     let first = first_digit.saturating_sub(usize::from(
         first_digit > 0 && tokens[first_digit - 1] == Token::Symbol('.'),
     ));
-    if number < 0.0 {
-        out.write_char('-')?;
-    }
-    literals(out, &tokens[..first], number)?;
     let mut last = tokens.iter().rposition(|t| t.digit()).unwrap_or(first);
     let slash = tokens.iter().position(|t| *t == Token::Symbol('/'));
     if let Some(slash) = slash
@@ -81,6 +77,21 @@ pub(super) fn write(out: &mut impl Write, tokens: &[Token<'_>], number: f64) -> 
     if !n.is_finite() {
         return out.write_str("###");
     }
+    if number < 0.0 {
+        let special = mask
+            .iter()
+            .any(|t| matches!(t, Token::Symbol('E' | 'e' | '/')));
+        let precision = split_decimal(mask)
+            .1
+            .iter()
+            .filter(|t| t.digit())
+            .count()
+            .min(30);
+        if special || rounded(n, precision) != 0.0 {
+            out.write_char('-')?;
+        }
+    }
+    literals(out, &tokens[..first], number)?;
     if let Some(pos) = mask
         .iter()
         .position(|t| matches!(t, Token::Symbol('E' | 'e')))
@@ -185,7 +196,7 @@ fn integer(out: &mut impl Write, mask: &[Token<'_>], digits: &str, grouping: boo
             } else {
                 let c = match t {
                     Token::Symbol('0') => '0',
-                    Token::Symbol('?') => ' ',
+                    Token::Symbol('?') => '\u{2007}',
                     _ => '\0',
                 };
                 if c != '\0' {
@@ -290,25 +301,55 @@ fn fraction(
     let p = p % q;
     if !whole.is_empty() {
         let gap = whole.iter().rposition(|t| t.digit()).map_or(0, |i| i + 1);
-        integer(out, &whole[..gap], &format!("{integral:.0}"), true)?;
-        if p == 0 {
-            return if integral == 0.0 {
-                out.write_char('0')
-            } else {
-                Ok(())
-            };
+        if integral == 0.0 && p == 0 && !whole[..gap].contains(&Token::Symbol('0')) {
+            out.write_char('0')?;
+        } else {
+            integer(out, &whole[..gap], &format!("{integral:.0}"), true)?;
         }
         literals(out, &whole[gap..], n)?;
+        if p == 0 && !numerator.contains(&Token::Symbol('0')) {
+            for _ in numerator.iter().filter(|t| **t == Token::Symbol('?')) {
+                out.write_char('\u{2007}')?;
+            }
+            out.write_char(' ')?;
+            for _ in denominator.iter().filter(|t| **t == Token::Symbol('?')) {
+                out.write_char('\u{2007}')?;
+            }
+            return Ok(());
+        }
     }
     let num = if whole.is_empty() {
         integral * q as f64 + p as f64
     } else {
         p as f64
     };
-    integer(out, numerator, &format!("{num:.0}"), false)?;
+    if num == 0.0 && !numerator.contains(&Token::Symbol('0')) {
+        for _ in 1..numerator
+            .iter()
+            .filter(|t| **t == Token::Symbol('?'))
+            .count()
+        {
+            out.write_char('\u{2007}')?;
+        }
+        out.write_char('0')?;
+    } else {
+        integer(out, numerator, &format!("{num:.0}"), false)?;
+    }
     out.write_char('/')?;
     if fixed.is_some() {
         write!(out, "{q}")
+    } else if denominator
+        .iter()
+        .all(|t| matches!(t, Token::Symbol('?' | '#')))
+    {
+        let digits = q.to_string();
+        out.write_str(&digits)?;
+        for token in denominator.iter().skip(digits.len()) {
+            if *token == Token::Symbol('?') {
+                out.write_char('\u{2007}')?;
+            }
+        }
+        Ok(())
     } else {
         integer(out, denominator, &q.to_string(), false)
     }

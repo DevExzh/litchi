@@ -13,28 +13,28 @@ mod numeric;
 pub fn builtin(id: u32) -> Option<&'static str> {
     Some(match id {
         0 => "General",
-        1 => "0",
-        2 => "0.00",
-        3 => "#,##0",
-        4 => "#,##0.00",
-        5 => r##""$"#,##0_);("$"#,##0)"##,
-        6 => r##""$"#,##0_);[Red]("$"#,##0)"##,
-        7 => r##""$"#,##0.00_);("$"#,##0.00)"##,
-        8 => r##""$"#,##0.00_);[Red]("$"#,##0.00)"##,
-        9 => "0%",
-        10 => "0.00%",
+        1 | 59 => "0",
+        2 | 60 => "0.00",
+        3 | 61 => "#,##0",
+        4 | 62 => "#,##0.00",
+        5 | 63 => r##""$"#,##0_);("$"#,##0)"##,
+        6 | 64 => r##""$"#,##0_);[Red]("$"#,##0)"##,
+        7 | 65 => r##""$"#,##0.00_);("$"#,##0.00)"##,
+        8 | 66 => r##""$"#,##0.00_);[Red]("$"#,##0.00)"##,
+        9 | 67 => "0%",
+        10 | 68 => "0.00%",
         11 => "0.00E+00",
-        12 => "# ?/?",
-        13 => "# ??/??",
-        14 => "m/d/yy",
-        15 => "d-mmm-yy",
-        16 => "d-mmm",
-        17 => "mmm-yy",
+        12 | 69 => "# ?/?",
+        13 | 70 => "# ??/??",
+        14 | 27..=31 | 36 | 50..=58 | 71 | 72 => "mm-dd-yy",
+        15 | 73 => "d-mmm-yy",
+        16 | 74 => "d-mmm",
+        17 | 75 => "mmm-yy",
         18 => "h:mm AM/PM",
         19 => "h:mm:ss AM/PM",
-        20 => "h:mm",
-        21 => "h:mm:ss",
-        22 => "m/d/yy h:mm",
+        20 | 76 => "h:mm",
+        21 | 32..=35 | 77 => "h:mm:ss",
+        22 | 78 => "m/d/yy h:mm",
         37 => "#,##0 ;(#,##0)",
         38 => "#,##0 ;[Red](#,##0)",
         39 => "#,##0.00;(#,##0.00)",
@@ -43,9 +43,9 @@ pub fn builtin(id: u32) -> Option<&'static str> {
         42 => r#"_("$"* #,##0_);_("$"* (#,##0);_("$"* "-"_);_(@_)"#,
         43 => r#"_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)"#,
         44 => r#"_("$"* #,##0.00_);_("$"* (#,##0.00);_("$"* "-"??_);_(@_)"#,
-        45 => "mm:ss",
-        46 => "[h]:mm:ss",
-        47 => "mmss.0",
+        45 | 79 => "mm:ss",
+        46 | 80 => "[h]:mm:ss",
+        47 | 81 => "mmss.0",
         48 => "##0.0E+0",
         49 => "@",
         _ => return None,
@@ -156,20 +156,12 @@ fn sections(code: &str) -> Vec<&str> {
     result
 }
 
-fn condition(mut section: &str, number: f64) -> Option<bool> {
+fn condition(mut section: &str) -> Option<(&'static str, f64)> {
     while let Some(rest) = section.strip_prefix('[') {
         let (directive, after) = rest.split_once(']')?;
         for op in ["<=", ">=", "<>", "<", ">", "="] {
             if let Some(limit) = directive.strip_prefix(op) {
-                let limit = limit.parse::<f64>().ok()?;
-                return Some(match op {
-                    "<=" => number <= limit,
-                    ">=" => number >= limit,
-                    "<>" => number != limit,
-                    "<" => number < limit,
-                    ">" => number > limit,
-                    _ => number == limit,
-                });
+                return Some((op, limit.parse().ok()?));
             }
         }
         section = after;
@@ -177,27 +169,54 @@ fn condition(mut section: &str, number: f64) -> Option<bool> {
     None
 }
 
-fn select<'a>(sections: &[&'a str], number: f64) -> Option<(&'a str, f64)> {
-    if sections
-        .iter()
-        .take(2)
-        .any(|s| condition(s, number).is_some())
-    {
-        for section in sections.iter().take(3) {
-            if condition(section, number).unwrap_or(true) {
-                return Some((section, number));
-            }
-        }
-        return None;
+fn satisfies(number: f64, (op, limit): (&str, f64)) -> bool {
+    match op {
+        "<=" => number <= limit,
+        ">=" => number >= limit,
+        "<>" => number != limit,
+        "<" => number < limit,
+        ">" => number > limit,
+        _ => number == limit,
     }
-    let index = if number < 0.0 && sections.len() >= 2 {
+}
+
+fn select<'a>(sections: &[&'a str], number: f64) -> Option<(&'a str, f64)> {
+    let first = condition(sections[0]);
+    let second = sections.get(1).and_then(|s| condition(s));
+    let index = if first.is_some() || second.is_some() {
+        let positive = if sections.len() >= 3 {
+            number > 0.0
+        } else {
+            number >= 0.0
+        };
+        if first.map_or(positive, |c| satisfies(number, c)) {
+            0
+        } else if sections.len() == 1 {
+            return Some(("General", number));
+        } else if second.map_or(sections.len() == 2 || number < 0.0, |c| {
+            satisfies(number, c)
+        }) {
+            1
+        } else if sections.len() >= 3 {
+            2
+        } else {
+            return None;
+        }
+    } else if number < 0.0 && sections.len() >= 2 {
         1
     } else if number == 0.0 && sections.len() >= 3 {
         2
     } else {
         0
     };
-    Some((sections[index], if index == 1 { -number } else { number }))
+    // A negative section supplies its own sign (often parentheses). A
+    // condition that selects both signs still needs an automatic minus.
+    let magnitude = if index != 0 || matches!(first, Some(("<" | "<=", 0.0))) {
+        number.abs()
+    } else {
+        number
+    };
+    Some((sections[index], magnitude))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -308,6 +327,17 @@ mod tests {
             (1.25, "# ?/?", "1 1/4"),
             (2.625, "# ?/8", "2 5/8"),
             (0.125, "?/?", "1/8"),
+            (1.25, "# ??/??", "1 \u{2007}1/4\u{2007}"),
+            (1.0, "# ?/?", "1 \u{2007} \u{2007}"),
+            (-3.0, "[<0](0);0", "(3)"),
+            (-3.0, "[<5]0;0", "-3"),
+            (4.0, "[<0]0", "4"),
+            (-0.2, "0", "0"),
+            (1.99999, "h:mm", "23:59"),
+            (38608.45208333333, "h:mm", "10:51"),
+            (0.0, "yyyy-mm-dd", "1899-12-31"),
+            (1.0, "yyyy-mm-dd", "1900-01-01"),
+            (366.0, "yyyy-mm-dd", "1900-12-31"),
             (12345.0, "0.00E+00", "1.23E+04"),
             (0.0123, "##0.0E+0", "12.3E-3"),
             (12345678.0, "#,##0,,", "12"),

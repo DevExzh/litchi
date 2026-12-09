@@ -121,7 +121,7 @@
   "format": {
     "type": "Number",
     "numberformat": "mm-dd-yy",
-    "display": "3/25/01"
+    "display": "03-25-01"
   },
   "children": []
 },
