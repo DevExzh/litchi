@@ -23,7 +23,7 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 | Command | Does |
 |---|---|
 | `create FILE [--type T] [--force]` | Create a blank document; the type comes from `--type` or the extension. Refuses an existing file unless `--force`. |
-| `convert INPUT OUTPUT [--fail-on-loss] [--no-verify-output]` | Convert within a supported document family. The output extension selects the target format. `--no-verify-output` skips the output fidelity check. For DOC to DOCX, it also skips the read-back that can reject unreadable generated DOCX content. |
+| `convert INPUT OUTPUT [--upgrade-biff8] [--fail-on-loss] [--no-verify-output]` | Convert within a supported document family. The output extension selects the target format. `--no-verify-output` skips the output fidelity check. For DOC to DOCX, it also skips the read-back that can reject unreadable generated DOCX content. |
 | `markdown FILE [--hard-breaks]` | Write Markdown to standard output. Within a paragraph, the default uses a line feed and `--hard-breaks` uses a backslash followed by a line feed. Inside a heading, the default uses a space and `--hard-breaks` uses `<br>`. Cell line breaks use `<br>` in both modes. |
 | `get FILE [PATH] [--depth N]` | Print the node at a path (default `/`) with N levels of children (default 1). |
 | `query FILE SELECTOR [--limit N] [--depth N]` | Print every node a selector matches. |
@@ -48,6 +48,15 @@ the same as in the Rust API (see [Reading files](guide/reading.md#paths-and-quer
 | `validate FILE` | Check the package structure, read-only. Exits 1 when an error is found. |
 
 Run `litchi <command> --help` for every option of a command.
+
+Use `litchi convert original.xls editable.xls --upgrade-biff8` for an Excel
+4.0 worksheet or Excel 5.0/95 workbook. The destination must be new. The
+command lists the fidelity findings and counts of translated constructs.
+Add `--fail-on-loss` to refuse a lossy copy. With `--json`, each finding
+has a snake_case `category` and `severity`. Its `location` and `reason` objects
+have a snake_case `kind` and the fields for that kind. For example,
+`biff_records` locations give the first source offset and the occurrence count.
+The `converted` object uses the same category names for its counts.
 
 ## Writes
 

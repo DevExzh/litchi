@@ -23,6 +23,8 @@ pub enum Unsupported {
     NotImplemented,
     /// Source and target are the same format.
     SameFormat,
+    /// A BIFF8 upgrade was requested for a pair other than XLS to XLS.
+    Biff8UpgradeRequiresXls,
     /// The target names the flat XML or the template form of an
     /// `OpenDocument` format (`.fodt`, `.fods`, `.fodp`, `.ott`, `.ots` or
     /// `.otp`); a conversion writes only the packaged document form
@@ -98,6 +100,19 @@ pub enum LeafError {
     Core(#[from] litchi_core::Error),
 }
 
+impl LeafError {
+    fn read_message(&self, format: FileFormat) -> std::borrow::Cow<'_, str> {
+        #[cfg(feature = "sheet")]
+        if let Self::Xls(litchi_xls::package::Error::Reader(
+            litchi_xls::Error::UnsupportedFeature(reason),
+        )) = self
+        {
+            return reason.as_str().into();
+        }
+        format!("cannot read the {format:?} source").into()
+    }
+}
+
 /// The error of a conversion.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -126,7 +141,7 @@ pub enum Error {
         reason: Unsupported,
     },
     /// The source could not be read by its leaf crate.
-    #[error("cannot read the {format:?} source")]
+    #[error("{}", .source.read_message(*.format))]
     Read {
         /// The source format.
         format: FileFormat,

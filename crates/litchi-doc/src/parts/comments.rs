@@ -247,7 +247,7 @@ impl CommentsTable {
             }
             descriptors.push(descriptor);
         }
-        let ranges = parse_annotation_ranges(fib, table_stream, main_end, &referenced_tags)?;
+        let ranges = parse_annotation_ranges(fib, table_stream, &referenced_tags)?;
         let extended_metadata = parse_extended_metadata(fib, table_stream, ref_plcf.count())?;
 
         let mut references = Vec::with_capacity(ref_plcf.count());
@@ -256,10 +256,9 @@ impl CommentsTable {
             let reference_cp = ref_plcf.position(index).ok_or_else(|| {
                 PackageError::Corrupted("PlcfandRef is missing a character position".to_string())
             })?;
-            if reference_cp >= main_end || previous_ref.is_some_and(|cp| cp >= reference_cp) {
+            if previous_ref.is_some_and(|cp| cp >= reference_cp) {
                 return Err(PackageError::Corrupted(
-                    "PlcfandRef CPs must be unique, increasing, and inside the main document"
-                        .to_string(),
+                    "PlcfandRef CPs must be unique and increasing".to_string(),
                 ));
             }
             previous_ref = Some(reference_cp);
@@ -288,6 +287,12 @@ impl CommentsTable {
                 })
                 .transpose()?;
 
+            if reference_cp >= main_end || range.is_some_and(|(_, end)| end > main_end) {
+                tolerance.record(
+                    CommentDefect::PositionOutsideMainStory,
+                    u16::try_from(index).unwrap_or(u16::MAX),
+                );
+            }
             references.push(CommentReference {
                 reference_cp,
                 marker_cp,
@@ -446,7 +451,6 @@ fn parse_dttm(value: u32) -> Result<Option<DateTime>> {
 fn parse_annotation_ranges(
     fib: &FileInformationBlock,
     table_stream: &[u8],
-    main_end: u32,
     referenced_tags: &HashSet<u32>,
 ) -> Result<HashMap<u32, (u32, u32)>> {
     let pointer_lengths =
@@ -476,7 +480,7 @@ fn parse_annotation_ranges(
         ));
     }
 
-    validate_bookmark_cps(&starts, main_end, "PlcfAtnBkf")?;
+    validate_bookmark_cps(&starts, "PlcfAtnBkf")?;
 
     let ends_data = required_table_slice(fib, table_stream, 43, "PlcfAtnBkl")?;
     if ends_data.len() != (tags.len() + 1) * 4 {
@@ -495,10 +499,9 @@ fn parse_annotation_ranges(
     // The final CP of a bookmark PLC is ignored per [MS-DOC] 2.8.10; writers
     // disagree on whether it counts the paragraph mark that separates the main
     // document from the subdocuments, so it carries no reliable information.
-    if ends[..ends.len() - 1].iter().any(|&cp| cp > main_end)
-        || ends[..ends.len() - 1]
-            .windows(2)
-            .any(|pair| pair[0] > pair[1])
+    if ends[..ends.len() - 1]
+        .windows(2)
+        .any(|pair| pair[0] > pair[1])
     {
         return Err(PackageError::Corrupted(
             "PlcfAtnBkl has invalid or non-monotonic character positions".to_string(),
@@ -586,18 +589,16 @@ fn parse_annotation_bookmark_tags(data: &[u8]) -> Result<Vec<u32>> {
     Ok(tags)
 }
 
-fn validate_bookmark_cps(plcf: &Plcf<'_>, main_end: u32, name: &str) -> Result<()> {
-    // Every CP except the last must be inside the main document and
-    // monotonic. The final CP of a bookmark PLC is ignored per [MS-DOC]
-    // 2.8.10, so no constraint is placed on it.
+fn validate_bookmark_cps(plcf: &Plcf<'_>, name: &str) -> Result<()> {
+    // [MS-DOC] 2.8.10 ignores the final CP of a bookmark PLC.
     let mut previous = None;
     for index in 0..plcf.count() {
         let cp = plcf
             .position(index)
             .ok_or_else(|| PackageError::Corrupted(format!("{name} is missing a CP")))?;
-        if cp > main_end || previous.is_some_and(|value| value > cp) {
+        if previous.is_some_and(|value| value > cp) {
             return Err(PackageError::Corrupted(format!(
-                "{name} has out-of-range or non-monotonic CPs"
+                "{name} has non-monotonic CPs"
             )));
         }
         previous = Some(cp);
@@ -1056,7 +1057,7 @@ mod tests {
 
         let fib = FileInformationBlock::parse(&fib_data).unwrap();
         let tags = HashSet::from([7]);
-        let ranges = parse_annotation_ranges(&fib, &table, 20, &tags).unwrap();
+        let ranges = parse_annotation_ranges(&fib, &table, &tags).unwrap();
         assert_eq!(ranges.get(&7), Some(&(3, 9)));
         let comments = CommentsTable::parse(&fib, &table).unwrap();
         let comment = comments.find_at_position(2).unwrap();
@@ -1074,7 +1075,7 @@ mod tests {
         word_final_cp[ends_offset as usize + 4..ends_offset as usize + 8]
             .copy_from_slice(&22u32.to_le_bytes());
         assert_eq!(
-            parse_annotation_ranges(&fib, &word_final_cp, 20, &tags)
+            parse_annotation_ranges(&fib, &word_final_cp, &tags)
                 .unwrap()
                 .get(&7),
             Some(&(3, 9))
@@ -1083,11 +1084,11 @@ mod tests {
         let mut malformed = table.clone();
         malformed[starts_offset as usize..starts_offset as usize + 4]
             .copy_from_slice(&21u32.to_le_bytes());
-        assert!(parse_annotation_ranges(&fib, &malformed, 20, &tags).is_err());
+        assert!(parse_annotation_ranges(&fib, &malformed, &tags).is_err());
 
         let mut bad_bkc = table.clone();
         bad_bkc[starts_offset as usize + 10] = 0x80;
-        assert!(parse_annotation_ranges(&fib, &bad_bkc, 20, &tags).is_err());
+        assert!(parse_annotation_ranges(&fib, &bad_bkc, &tags).is_err());
     }
 
     #[test]

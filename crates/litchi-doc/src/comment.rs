@@ -38,7 +38,9 @@ pub struct ExtendedMetadata {
 /// User-facing DOC comment data.
 #[derive(Debug, Clone)]
 pub struct Comment {
-    /// Position of the comment-reference character in the main document.
+    /// Stored reference CP. A point comment anchors here, and a ranged
+    /// comment anchors at [`Self::range_start`]. If the selected CP is
+    /// outside body paragraphs, the unified reader uses the preceding one.
     pub reference_position: u32,
     /// Full author name.
     pub author: String,

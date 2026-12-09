@@ -468,41 +468,47 @@ pub(super) fn shape_value(anchor: &ShapeAnchor, index: usize) -> Option<Value<'s
     }
 }
 
-/// The path of the body paragraph holding main-story position `cp`: a
-/// top-level `/body/p[N]`, or a cell paragraph
-/// `/body/tbl[T]/tr[R]/tc[C]/p[P]` (the table itself when no cell of it
-/// holds `cp`).
+/// The addressable body paragraph containing the anchor, or the last one
+/// before it. Row marks, gaps between blocks and later stories can all
+/// follow a paragraph without belonging to one.
 pub(super) fn anchor_path(doc: &Doc, cp: u32) -> Option<String> {
-    let reader = doc.reader().ok()?;
-    let blocks = reader.body_blocks().ok()?;
-    let contains = |range: litchi_doc::CpRange| range.start() <= cp && cp < range.end();
-    let block = blocks.iter().find(|block| contains(block.cp_range()))?;
-    let step = match block.kind() {
-        litchi_doc::StoryBlockKind::Paragraph => {
-            return Some(format!("/body/p[{}]", block.ordinal() + 1));
-        },
-        litchi_doc::StoryBlockKind::Table => format!("/body/tbl[{}]", block.ordinal() + 1),
-        _ => return None,
-    };
-    let table = blocks
-        .table(litchi_core::Position::new(block.ordinal()))
-        .ok()??;
-    for (r, row) in table.rows().ok()?.iter().enumerate() {
-        for (c, cell) in row.cells().ok()?.iter().enumerate() {
-            if !cell.cp_range().is_some_and(contains) {
-                continue;
-            }
-            let cell_step = format!("{step}/tr[{}]/tc[{}]", r + 1, c + 1);
-            let paragraph = cell
-                .paragraphs()
-                .ok()?
-                .iter()
-                .position(|p| p.cp_range().is_some_and(contains));
-            return Some(match paragraph {
-                Some(p) => format!("{cell_step}/p[{}]", p + 1),
-                None => cell_step,
-            });
+    use litchi_core::Position;
+    use litchi_doc::StoryBlockKind;
+
+    let blocks = doc.reader().ok()?.body_blocks().ok()?;
+    let end = blocks
+        .iter()
+        .take_while(|block| block.cp_range().start() <= cp)
+        .count();
+    for position in (0..end).rev() {
+        let block = blocks.get(Position::new(position))?;
+        let ordinal = block.ordinal();
+        match block.kind() {
+            StoryBlockKind::Paragraph => return Some(format!("/body/p[{}]", ordinal + 1)),
+            StoryBlockKind::Table => {
+                let Some(table) = blocks.table(Position::new(ordinal)).ok()? else {
+                    continue;
+                };
+                for (r, row) in table.rows().ok()?.into_iter().enumerate().rev() {
+                    for (c, cell) in row.cells().ok()?.into_iter().enumerate().rev() {
+                        if cell.cp_range().is_some_and(|range| range.start() <= cp)
+                            && let Some(paragraph) = cell.paragraphs().ok()?.iter().rposition(|p| {
+                                p.cp_range().is_some_and(|range| range.start() <= cp)
+                            })
+                        {
+                            return Some(format!(
+                                "/body/tbl[{}]/tr[{}]/tc[{}]/p[{}]",
+                                ordinal + 1,
+                                r + 1,
+                                c + 1,
+                                paragraph + 1
+                            ));
+                        }
+                    }
+                }
+            },
+            _ => {},
         }
     }
-    Some(step)
+    None
 }

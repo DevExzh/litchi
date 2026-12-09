@@ -269,20 +269,36 @@ pub(crate) fn write_with_options(
     book: &Book,
     options: crate::OpenOptions<'_>,
 ) -> Result<Written, WriteError> {
+    write_with_property_streams(book, options, None)
+}
+
+/// Writes the original OLE property sets verbatim when upgrading a workbook.
+pub(crate) fn write_with_property_streams(
+    book: &Book,
+    options: crate::OpenOptions<'_>,
+    property_streams_override: Option<Vec<(&'static str, Vec<u8>)>>,
+) -> Result<Written, WriteError> {
     let mut writer = Writer::new(book);
     let features = writer.features();
     let stream = writer.workbook_stream();
     let mut ole = litchi_cfb::writer::OleWriter::new();
     ole.create_stream_owned(&["Workbook"], stream)
         .map_err(WriteError::Container)?;
-    let properties =
-        litchi_ole_common::property_set::summary_properties::SummaryProperties::from_metadata(
-            &book.properties,
-        );
-    if let Some(streams) = property_streams(properties.ok().as_ref(), &mut writer.findings) {
-        streams
-            .write_into(&mut ole)
-            .map_err(WriteError::Container)?;
+    if let Some(streams) = property_streams_override {
+        for (name, bytes) in streams {
+            ole.create_stream_owned(&[name], bytes)
+                .map_err(WriteError::Container)?;
+        }
+    } else {
+        let properties =
+            litchi_ole_common::property_set::summary_properties::SummaryProperties::from_metadata(
+                &book.properties,
+            );
+        if let Some(streams) = property_streams(properties.ok().as_ref(), &mut writer.findings) {
+            streams
+                .write_into(&mut ole)
+                .map_err(WriteError::Container)?;
+        }
     }
     let mut output = std::io::Cursor::new(Vec::new());
     ole.write_to(&mut output).map_err(WriteError::Container)?;

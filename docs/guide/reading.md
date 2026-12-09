@@ -348,6 +348,9 @@ export reads each stored paragraph. A detached ODP slide supplies flattened
 title, body and shape text, so hard mode treats embedded line feeds within
 each of those strings as line breaks.
 
+DOC, DOCX, RTF and ODT Markdown exports omit review comments, including their
+authors and reference marks. Text selected by a comment stays in the output.
+
 Inline content converts in place. DOC and DOCX hyperlinks become Markdown
 links, footnotes and endnotes become `[^fn-N]` and `[^en-N]` references with
 their definitions after the body, and pictures become images whose bytes are

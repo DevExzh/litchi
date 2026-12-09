@@ -69,6 +69,12 @@ KNOWN_CI_MANIFEST_BLOCKERS = frozenset(
         "litchi-odf-common: `flate2` is replaced by `[patch.crates-io]` "
         "(vendor/flate2); the published crate builds against the "
         "unpatched crates.io release instead",
+        "litchi-odraw: `flate2` is replaced by `[patch.crates-io]` "
+        "(vendor/flate2); the published crate builds against the "
+        "unpatched crates.io release instead",
+        "litchi-ops: `flate2` is replaced by `[patch.crates-io]` "
+        "(vendor/flate2); the published crate builds against the "
+        "unpatched crates.io release instead",
         "litchi-ppt: `flate2` is replaced by `[patch.crates-io]` "
         "(vendor/flate2); the published crate builds against the "
         "unpatched crates.io release instead",

@@ -62,6 +62,7 @@ litchi-slide    = { workspace = true, optional = true }
 litchi-xls      = { workspace = true, optional = true }
 litchi-xlsb     = { workspace = true, optional = true }
 litchi-xlsx     = { workspace = true, optional = true }
+serde           = { workspace = true }
 thiserror       = { workspace = true }
 xml-minifier    = { workspace = true }
 

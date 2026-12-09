@@ -59,6 +59,27 @@ fn main() -> litchi::Result<()> {
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
+In DOC and DOCX, `/comments/comment[N]` exposes a read-only `anchoredTo`
+path. A ranged comment points to the paragraph containing the range start.
+A point comment points to the paragraph containing its reference. In DOC, a
+position between body paragraphs or in a later story resolves to the nearest
+preceding body paragraph, including a paragraph in a table cell. DOC-to-DOCX
+conversion writes a repaired reference at the end of that paragraph and
+reports an approximated comment attachment. A range that crosses out of the
+main story becomes a point comment.
+
+The DOC comment count includes every stored reference. A comment whose
+annotation marker or final paragraph mark fails validation has no readable
+node. Listing the children of `/comments` returns `corrupt_file` at the
+first such error and yields no partial list. An indexed read of
+`/comments/comment[N]` checks only that comment, so the other stored indices
+remain usable.
+
+Word 97 and later DOC readers discard an unreadable section table and record
+`AuxiliaryTableDefect::Sections` under every leniency setting, including the
+default `Strict`. Earlier Word formats retain the readable sections when an
+individual section's properties are damaged.
+
 ## Equations
 
 With the `equation` feature, `litchi::equation` converts MathType, Equation

@@ -820,6 +820,107 @@ fn papx_alignment_padding_is_trimmed_by_default_and_recorded() {
     );
 }
 
+#[test]
+fn malformed_word97_section_tables_are_discarded_under_both_policies() {
+    let clean = writer_document(|writer| {
+        writer.add_section_break_at_cp(37).unwrap();
+        writer.add_paragraph("Second section").unwrap();
+    });
+    let original = litchi_doc::Package::from_bytes(&clean).unwrap();
+    let body = original.document().text().unwrap().to_owned();
+    assert_eq!(original.document().sections().len(), 2);
+
+    let truncated = edit_word_stream(&clean, |word| break_table_pointer(word, 6));
+    // Three CPs precede the two 12-byte SEDs. fcSepx starts at byte 2 in each.
+    let set_second_sepx = |word: &[u8], table: &mut [u8], fc: i32| {
+        let offset = table_pointer(word, 6) + 12 + 12 + 2;
+        table[offset..offset + 4].copy_from_slice(&fc.to_le_bytes());
+    };
+    let bad_offset = edit_table_stream(clean.clone(), |word, table| {
+        set_second_sepx(word, table, i32::try_from(word.len()).unwrap());
+    });
+    let bad_length = edit_table_stream(
+        edit_word_stream(&clean, |word| {
+            word.extend_from_slice(&(-1i16).to_le_bytes())
+        }),
+        |word, table| set_second_sepx(word, table, i32::try_from(word.len() - 2).unwrap()),
+    );
+    for bytes in [truncated, bad_offset, bad_length] {
+        for policy in [Leniency::Strict, Leniency::TolerateStylesheetDefects] {
+            let options = OpenOptions::default().leniency(policy);
+            let package = litchi_doc::Package::from_bytes_with_options(&bytes, options).unwrap();
+            assert_eq!(package.to_bytes().unwrap(), bytes);
+            let document = package.document();
+            assert_eq!(document.text().unwrap(), body);
+            assert!(document.sections().is_empty());
+            let report = document.tolerance_report();
+            assert_eq!(report.total(), 1);
+            assert_eq!(
+                report.defects()[0].defect,
+                Defect::AuxiliaryTable(AuxiliaryTableDefect::Sections)
+            );
+            assert_eq!(report.defects()[0].context, 6);
+        }
+    }
+}
+
+#[test]
+fn word2_keeps_sections_when_the_last_sepx_is_out_of_bounds() {
+    let mut bytes = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-data/govdocs1/doc/530491.doc"),
+    )
+    .unwrap();
+    let original = litchi_doc::Package::from_bytes(&bytes).unwrap().document();
+    assert_eq!(original.sections().len(), 2);
+
+    // The two WinWord 2 SEDs follow three CPs. fcSepx starts at byte 2 of each SED.
+    let pair = 0x58 + 6 * 6;
+    let plc = u32::from_le_bytes(bytes[pair..pair + 4].try_into().unwrap()) as usize;
+    let fc = plc + 3 * 4 + 6 + 2;
+    let eof = u32::try_from(bytes.len()).unwrap();
+    bytes[fc..fc + 4].copy_from_slice(&eof.to_le_bytes());
+    let package = litchi_doc::Package::from_bytes(&bytes).unwrap();
+    let document = package.document();
+    assert_eq!(document.sections().len(), 2);
+    assert_eq!(document.sections()[0], original.sections()[0]);
+    assert_eq!(document.text().unwrap(), original.text().unwrap());
+    let report = document.tolerance_report();
+    assert_eq!(report.total(), 1);
+    assert_eq!(
+        report.defects()[0].defect,
+        Defect::Word6(litchi_doc::word6::Defect::Table)
+    );
+    assert_eq!(report.defects()[0].context, eof);
+}
+
+#[test]
+fn word6_keeps_section_properties_before_a_truncated_sprm() {
+    let bytes = std::fs::read(fixture("word6-no-table-stream.doc")).unwrap();
+    let damaged = edit_word_stream(&bytes, |word| {
+        let pair = 0x58 + 6 * 8;
+        let plc = u32::from_le_bytes(word[pair..pair + 4].try_into().unwrap()) as usize;
+        let offset = u32::try_from(word.len()).unwrap();
+        word[plc + 10..plc + 14].copy_from_slice(&offset.to_le_bytes());
+        // A complete even-page break followed by an opcode missing its operand.
+        word.extend_from_slice(&[3, 0, 142, 3, 161]);
+    });
+    let document = litchi_doc::Package::from_bytes(&damaged)
+        .unwrap()
+        .document();
+    assert_eq!(document.sections().len(), 1);
+    assert_eq!(
+        document.sections()[0].break_kind,
+        litchi_doc::section::BreakKind::EvenPage
+    );
+    assert!(
+        document
+            .tolerance_report()
+            .defects()
+            .iter()
+            .any(|d| d.defect == Defect::Word6(litchi_doc::word6::Defect::TruncatedSprm))
+    );
+}
+
 /// MS-DOC 2.9.17 marks the Brc80 reserved bit "MUST be ignored", and an Ico
 /// above 16 names no color: a section page border carrying either reads with
 /// the bit masked and automatic color, recorded against the SPRM, instead of

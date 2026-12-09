@@ -345,6 +345,145 @@ fn the_first_body_edit_addresses_the_empty_paragraph_after_the_last_table_row() 
 }
 
 #[test]
+fn comment_anchor_uses_the_range_start_or_the_point_reference() {
+    use litchi_doc::writer::CommentEntry;
+
+    for (entry, expected) in [
+        (
+            CommentEntry::new(10, "Review", "Alice", "A").with_range(0, 10),
+            "/body/p[1]",
+        ),
+        (CommentEntry::new(10, "Review", "Alice", "A"), "/body/p[2]"),
+    ] {
+        let mut writer = Builder::new();
+        writer.add_paragraph("First 😀").unwrap();
+        writer.add_paragraph("Second").unwrap();
+        writer.add_comment(entry);
+        let file = open_bytes(bytes(writer)).unwrap();
+        assert_eq!(
+            prop(&file, "/comments/comment[1]", "anchoredTo").as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
+fn comment_anchor_follows_the_last_addressable_paragraph_in_a_table() {
+    use litchi_doc::writer::CommentEntry;
+
+    let mut writer = Builder::new();
+    let table = writer.add_table_in_flow(1, 2).unwrap();
+    writer.set_table_cell_text(table, 0, 0, "one").unwrap();
+    writer.set_table_cell_text(table, 0, 1, "two").unwrap();
+    writer.add_paragraph("After").unwrap();
+    writer.add_comment(CommentEntry::new(10, "Review", "Alice", "A").with_range(4, 6));
+    let file = open_bytes(bytes(writer)).unwrap();
+    let path = "/body/tbl[1]/tr[1]/tc[2]/p[1]";
+    assert_eq!(
+        prop(&file, "/comments/comment[1]", "anchoredTo").as_deref(),
+        Some(path)
+    );
+    let File::Doc(doc) = &file else {
+        unreachable!()
+    };
+    let row_mark = doc
+        .reader()
+        .unwrap()
+        .body_blocks()
+        .unwrap()
+        .table(Position::new(0))
+        .unwrap()
+        .unwrap()
+        .cp_range()
+        .unwrap()
+        .end()
+        - 1;
+    assert_eq!(
+        super::marks::anchor_path(doc, row_mark).as_deref(),
+        Some(path)
+    );
+    assert!(file.get(path).is_ok());
+}
+
+#[test]
+fn comment_positions_in_other_stories_or_past_the_file_use_the_last_body_paragraph() {
+    use litchi_doc::writer::{CommentEntry, FootnoteEntry, Kind, Shape};
+    use litchi_ole_common::object::Package;
+
+    for ranged in [false, true] {
+        let mut writer = Builder::new();
+        writer.add_paragraph("First").unwrap();
+        writer
+            .insert_floating_text_box(
+                Shape::new(Kind::Rectangle, 1000, 500).unwrap(),
+                FloatingPosition::new(0, 0),
+                "Text box",
+            )
+            .unwrap();
+        writer.add_paragraph("Last").unwrap();
+        writer.set_odd_header("Header");
+        writer.add_footnote(FootnoteEntry::new(0, "Footnote", 1));
+        let comment = CommentEntry::new(2, "Review", "Alice", "A");
+        writer.add_comment(if ranged {
+            comment.with_range(0, 1)
+        } else {
+            comment
+        });
+        let data = bytes(writer);
+        let reader = litchi_doc::Package::from_bytes(&data).unwrap().document();
+        let fib = reader.fib();
+        let last = reader
+            .body_blocks()
+            .unwrap()
+            .count(litchi_doc::StoryBlockKind::Paragraph);
+        let expected = format!("/body/p[{last}]");
+        for cp in [
+            fib.get_header_range().unwrap().0,
+            fib.get_footnote_range().unwrap().0,
+            fib.get_textbox_range().unwrap().0,
+            u32::MAX,
+        ] {
+            let mut editor = Package::open(data.clone()).unwrap().edit().unwrap();
+            let path = [if fib.which_table_stream() {
+                "1Table"
+            } else {
+                "0Table"
+            }
+            .to_owned()];
+            let mut table = editor.stream(&path).unwrap().to_vec();
+            for index in if ranged { &[42, 43][..] } else { &[4][..] } {
+                let offset = fib.get_table_pointer(*index).unwrap().0 as usize;
+                table[offset..offset + 4].copy_from_slice(&cp.to_le_bytes());
+            }
+            editor.put_stream(&path, table).unwrap();
+            let mut output = Vec::new();
+            editor
+                .commit()
+                .unwrap()
+                .into_package()
+                .write_to(&mut output)
+                .unwrap();
+            let file = open_bytes(output).unwrap();
+            assert_eq!(
+                prop(&file, "/comments/comment[1]", "anchoredTo").as_deref(),
+                Some(expected.as_str()),
+                "ranged={ranged}, cp={cp}"
+            );
+            assert!(file.get(expected.as_str()).is_ok());
+            let crate::ToleranceReport::Doc(report) = file.tolerance_report().unwrap() else {
+                unreachable!()
+            };
+            if !ranged || cp > fib.get_main_doc_range().1 {
+                assert!(report.defects().iter().any(|entry| entry.defect
+                    == litchi_doc::Defect::Comment(
+                        litchi_doc::CommentDefect::PositionOutsideMainStory
+                    )));
+            }
+        }
+    }
+}
+
+#[test]
 fn comment_ranges_and_direct_paragraph_and_cell_geometry_are_projected() {
     use litchi_doc::parts::pap::{Border, BorderStyle, Borders};
     use litchi_doc::parts::tap::{CellShading, ShadingPattern};

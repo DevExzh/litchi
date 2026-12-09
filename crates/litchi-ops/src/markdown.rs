@@ -142,6 +142,7 @@ impl ToMarkdown for DocumentView<'_> {
 
     /// Convert the document: optional YAML front matter, then every
     /// paragraph and table in document order, then DOCX note definitions.
+    /// DOC, DOCX, RTF and ODT omit review comments and keep the selected text.
     /// A Pages document converts as [`File`] converts it.
     ///
     /// # Errors

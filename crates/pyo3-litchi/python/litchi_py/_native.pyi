@@ -745,6 +745,10 @@ class ConversionShapeContainer:
 
 @final
 class ConversionLocation:
+    offset: Optional[int]
+    record_type: Optional[int]
+    count: Optional[int]
+    description: Optional[str]
     kind: LocationKind
     story: Optional[Story]
     index: Optional[int]
@@ -1767,6 +1771,7 @@ class File:
         max_output_bytes: Optional[int] = None,
         max_findings: Optional[int] = None,
         max_xml_attributes: Optional[int] = None,
+        upgrade_biff8: bool = False,
     ) -> Converted:
         """Convert this snapshot to target bytes with a typed fidelity report."""
         ...
@@ -1780,6 +1785,7 @@ class File:
         max_output_bytes: Optional[int] = None,
         max_findings: Optional[int] = None,
         max_xml_attributes: Optional[int] = None,
+        upgrade_biff8: bool = False,
     ) -> Exported:
         """Convert and atomically publish this snapshot by destination extension."""
         ...

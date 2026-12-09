@@ -18,8 +18,9 @@ use litchi_doc::parts::pap::ParagraphProperties;
 use crate::error::{Error, Result};
 use crate::report::{Category, Location, Reason, Recorder, Story};
 use crate::word::model::{
-    Columns, Document, DocumentGrid, LineNumberRestart, LineNumbering, NumberFormat, ParaProps,
-    Protection, RunProps, Section, SectionProps, SectionStart, SectionVerticalAlign, Settings,
+    Block, Columns, Document, DocumentGrid, Inline, LineNumberRestart, LineNumbering, NumberFormat,
+    ParaProps, Paragraph, Protection, RunProps, Section, SectionProps, SectionStart,
+    SectionVerticalAlign, Settings,
 };
 
 /// Reads `package` into the model, recording what the model cannot hold.
@@ -178,6 +179,9 @@ struct Reader<'d, 'r, 'o> {
     /// converted section shows.
     header_sources: [Option<usize>; 6],
     marks: BTreeMap<u32, Vec<Mark>>,
+    /// Comment marks at the end of a main-story paragraph. A missing
+    /// destination gets a body paragraph when the main story is complete.
+    comment_tails: BTreeMap<Option<u32>, Vec<Inline>>,
     /// Picture offset or drawing shape id to model image index.
     images: HashMap<(bool, u32), usize>,
     /// What decoding each stored BLIP gave, so that each is decoded once.
@@ -210,6 +214,7 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             note_starts: Default::default(),
             header_sources: [None; 6],
             marks: BTreeMap::new(),
+            comment_tails: BTreeMap::new(),
             images: HashMap::new(),
             blips: HashMap::new(),
             blip_hasher: std::collections::hash_map::RandomState::new(),
@@ -300,18 +305,8 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
                     .iter()
                     .map(|comment| text_start(&comment.paragraphs))
                     .collect();
-                for (index, comment) in comments.iter().enumerate() {
-                    self.comment_refs.insert(comment.reference_position, index);
-                    if let (Some(start), Some(end)) = (comment.range_start, comment.range_end) {
-                        self.marks
-                            .entry(start)
-                            .or_default()
-                            .push(Mark::CommentStart { index });
-                        self.marks
-                            .entry(end)
-                            .or_default()
-                            .push(Mark::CommentEnd { index });
-                    }
+                self.read_comment_anchors(&comments)?;
+                for comment in &comments {
                     let date = comment
                         .extended_metadata
                         .as_ref()
@@ -365,9 +360,113 @@ impl<'d, 'r, 'o> Reader<'d, 'r, 'o> {
             .dropped(category, Location::Document, Reason::UnreadableSource)
     }
 
+    /// Place intact attachments in the main story and keep a damaged
+    /// attachment's reference at the end of its resolved body paragraph.
+    fn read_comment_anchors(&mut self, comments: &[litchi_doc::Comment]) -> Result<()> {
+        let main_end = self.document.fib().get_main_doc_range().1;
+        let needs_paragraphs = comments.iter().any(|comment| {
+            comment.reference_position >= main_end
+                || comment.range_end.is_some_and(|end| end >= main_end)
+        });
+        let paragraphs = if needs_paragraphs {
+            self.body_paragraph_ranges()?
+        } else {
+            Vec::new()
+        };
+        let paragraph_end = |cp| {
+            let after = paragraphs.partition_point(|range| range.start() <= cp);
+            paragraphs[..after].last().map(|range| range.end())
+        };
+        for (index, comment) in comments.iter().enumerate() {
+            let range = comment.range_start.zip(comment.range_end);
+            let in_body = range.filter(|&(start, end)| start < main_end && end <= main_end);
+            if let Some((start, end)) = in_body {
+                self.marks
+                    .entry(start)
+                    .or_default()
+                    .push(Mark::CommentStart { index });
+                if end == main_end {
+                    // This exclusive boundary can also be the first CP of a note.
+                    self.comment_tails
+                        .entry(paragraph_end(end))
+                        .or_default()
+                        .push(Inline::CommentEnd { index });
+                } else {
+                    self.marks
+                        .entry(end)
+                        .or_default()
+                        .push(Mark::CommentEnd { index });
+                }
+            }
+            if comment.reference_position < main_end && range == in_body {
+                self.comment_refs.insert(comment.reference_position, index);
+            } else {
+                self.recorder.degraded(
+                    Category::Comments,
+                    Location::Note {
+                        story: Story::Comment,
+                        index,
+                    },
+                    Reason::Approximated,
+                )?;
+                let anchor = comment.range_start.unwrap_or(comment.reference_position);
+                self.comment_tails
+                    .entry(paragraph_end(anchor))
+                    .or_default()
+                    .push(Inline::CommentReference {
+                        index,
+                        props: RunProps::default(),
+                    });
+            }
+        }
+        Ok(())
+    }
+
+    /// The paragraphs addressable as DOC comment anchors, in CP order.
+    /// Row marks and nested table paragraphs have no direct cell paragraph path.
+    fn body_paragraph_ranges(&self) -> Result<Vec<litchi_doc::CpRange>> {
+        use litchi_doc::StoryBlockKind;
+        let blocks = self.document.body_blocks().map_err(read_error)?;
+        let mut ranges = Vec::new();
+        for block in blocks.iter() {
+            match block.kind() {
+                StoryBlockKind::Paragraph => ranges.push(block.cp_range()),
+                StoryBlockKind::Table => {
+                    if let Some(table) = blocks
+                        .table(position(block.ordinal()))
+                        .map_err(read_error)?
+                    {
+                        for row in table.rows().map_err(read_error)? {
+                            for cell in row.cells().map_err(read_error)? {
+                                ranges.extend(
+                                    cell.paragraphs()
+                                        .map_err(read_error)?
+                                        .iter()
+                                        .filter_map(litchi_doc::Paragraph::cp_range),
+                                );
+                            }
+                        }
+                    }
+                },
+                _ => {},
+            }
+        }
+        Ok(ranges)
+    }
+
     fn read_body(&mut self) -> Result<()> {
         let blocks = self.read_story(DocStory::Main, None)?;
         self.model.body = blocks;
+        if !self.comment_tails.is_empty() {
+            let inlines = std::mem::take(&mut self.comment_tails)
+                .into_values()
+                .flatten()
+                .collect();
+            self.model.body.push(Block::Paragraph(Paragraph {
+                inlines,
+                ..Paragraph::default()
+            }));
+        }
         for (story, kind) in [
             (DocStory::Footnote, NoteStory::Footnote),
             (DocStory::Endnote, NoteStory::Endnote),

@@ -593,16 +593,8 @@ impl Package {
             .leniency(options.leniency_value())
             .compatibility_profile(options.compatibility_profile_value())
             .external_link_limits(options.external_link_limits_value());
-        let written =
-            crate::writer::book::write_with_options(&book, copy_options).map_err(|error| {
-                match error {
-                    crate::writer::book::WriteError::Reopen(error) => error,
-                    crate::writer::book::WriteError::Container(error) => Error::Cfb(error),
-                    crate::writer::book::WriteError::SheetFeatures(_) => Error::Reader(
-                        ReaderError::Internal("the BIFF8 image of a legacy workbook was refused"),
-                    ),
-                }
-            })?;
+        let written = crate::writer::book::write_with_options(&book, copy_options)
+            .map_err(legacy_write_error)?;
         drop(book);
         crate::legacy::record_findings(version, &mut report, &written.findings);
         let image = written.package;
@@ -660,6 +652,20 @@ impl Package {
     #[must_use]
     pub fn legacy_version(&self) -> Option<crate::records::BiffVersion> {
         self.inner.legacy.as_ref().map(|legacy| legacy.version)
+    }
+
+    /// Upgrades an opened Excel 4.0 worksheet or Excel 5.0/95 workbook into a separate
+    /// BIFF8 package under the source's reader limits, returning its fidelity report.
+    pub fn upgrade_to_biff8(&self) -> Result<crate::upgrade::Upgraded> {
+        let Some(source) = &self.inner.legacy else {
+            return Err(crate::upgrade::unsupported_source());
+        };
+        let options = OpenOptions::new()
+            .source_limits(self.source_limits().unwrap_or_default())
+            .leniency(self.leniency())
+            .compatibility_profile(self.compatibility_profile().unwrap_or_default())
+            .external_link_limits(self.external_link_limits());
+        crate::upgrade::to_biff8(&source.bytes, options)
     }
 
     /// Number of PivotTable view headers in a pre-BIFF8 source. Its compatibility
@@ -1979,7 +1985,7 @@ fn intersect_cfb_limits(
 
 /// The property-set stream names [MS-OLEPS] 2.25 gives the summary
 /// information sets.
-const PROPERTY_SET_STREAMS: [&str; 2] =
+pub(crate) const PROPERTY_SET_STREAMS: [&str; 2] =
     ["\u{5}SummaryInformation", "\u{5}DocumentSummaryInformation"];
 
 /// A summary-information stream whose own sector chain the container found
@@ -2042,6 +2048,16 @@ fn eager_metadata(ole_file: &mut OleFile<Cursor<Vec<u8>>>) -> Metadata {
         .unwrap_or_default()
 }
 
+pub(crate) fn legacy_write_error(error: crate::writer::book::WriteError) -> Error {
+    match error {
+        crate::writer::book::WriteError::Reopen(error) => error,
+        crate::writer::book::WriteError::Container(error) => Error::Cfb(error),
+        crate::writer::book::WriteError::SheetFeatures(_) => Error::Reader(ReaderError::Internal(
+            "the BIFF8 image of a legacy workbook was refused",
+        )),
+    }
+}
+
 /// The original file of a legacy package and its workbook stream: the
 /// `Book` stream of an Excel 5.0/95 compound file, or the whole record
 /// stream of an Excel 4.0 worksheet.
@@ -2065,7 +2081,9 @@ fn legacy_published_source(legacy: &crate::legacy::LegacyOrigin) -> Result<(Arc<
 
 /// The `Book` stream of an Excel 5.0/95 workbook, or `None` when the
 /// compound file holds a later workbook (or none).
-fn biff5_book_stream(ole_file: &mut OleFile<Cursor<Vec<u8>>>) -> Result<Option<Vec<u8>>> {
+pub(crate) fn biff5_book_stream<R: Read + io::Seek>(
+    ole_file: &mut OleFile<R>,
+) -> Result<Option<Vec<u8>>> {
     let name = if ole_file.exists(&["Workbook"]) {
         "Workbook"
     } else if ole_file.exists(&["Book"]) {

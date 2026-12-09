@@ -1540,6 +1540,7 @@ dependencies = [
  "litchi-xls",
  "litchi-xlsb",
  "litchi-xlsx",
+ "serde",
  "thiserror",
  "xml-minifier",
 ]

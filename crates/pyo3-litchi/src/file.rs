@@ -1197,7 +1197,8 @@ impl File {
     /// construct. Resource limits are applied while the target is serialized.
     /// ``verify_output=False`` skips the output fidelity check. For DOC to DOCX,
     /// it also skips the read-back that can reject unreadable generated DOCX content.
-    #[pyo3(signature = (target, *, on_loss = OnLoss::Degrade, verify_output = true, max_input_bytes = None, max_output_bytes = None, max_findings = None, max_xml_attributes = None))]
+    /// ``upgrade_biff8=True`` upgrades a legacy XLS to a separate BIFF8 workbook.
+    #[pyo3(signature = (target, *, on_loss = OnLoss::Degrade, verify_output = true, max_input_bytes = None, max_output_bytes = None, max_findings = None, max_xml_attributes = None, upgrade_biff8 = false))]
     fn convert_to(
         &self,
         py: Python<'_>,
@@ -1208,6 +1209,7 @@ impl File {
         #[pyo3(from_py_with = ints::max_output_bytes)] max_output_bytes: Option<u64>,
         #[pyo3(from_py_with = ints::max_findings)] max_findings: Option<usize>,
         #[pyo3(from_py_with = ints::max_xml_attributes)] max_xml_attributes: Option<usize>,
+        upgrade_biff8: bool,
     ) -> PyResult<Converted> {
         let file = self.handle()?;
         let options = conversion::options(
@@ -1217,7 +1219,8 @@ impl File {
             max_output_bytes,
             max_findings,
             max_xml_attributes,
-        );
+        )
+        .upgrade_biff8(upgrade_biff8);
         let converted = py.detach(|| {
             file.convert_to_with(conversion::target(target), &options)
                 .map_err(|error| Failure::read(&error))
@@ -1231,7 +1234,8 @@ impl File {
     /// destination is left untouched when conversion or publication fails.
     /// ``verify_output=False`` skips the output fidelity check. For DOC to DOCX,
     /// it also skips the read-back that can reject unreadable generated DOCX content.
-    #[pyo3(signature = (path, *, on_loss = OnLoss::Degrade, verify_output = true, max_input_bytes = None, max_output_bytes = None, max_findings = None, max_xml_attributes = None))]
+    /// ``upgrade_biff8=True`` upgrades a legacy XLS to a separate BIFF8 workbook.
+    #[pyo3(signature = (path, *, on_loss = OnLoss::Degrade, verify_output = true, max_input_bytes = None, max_output_bytes = None, max_findings = None, max_xml_attributes = None, upgrade_biff8 = false))]
     fn export(
         &self,
         py: Python<'_>,
@@ -1242,6 +1246,7 @@ impl File {
         #[pyo3(from_py_with = ints::max_output_bytes)] max_output_bytes: Option<u64>,
         #[pyo3(from_py_with = ints::max_findings)] max_findings: Option<usize>,
         #[pyo3(from_py_with = ints::max_xml_attributes)] max_xml_attributes: Option<usize>,
+        upgrade_biff8: bool,
     ) -> PyResult<Exported> {
         let file = self.handle()?;
         let options = conversion::options(
@@ -1251,7 +1256,8 @@ impl File {
             max_output_bytes,
             max_findings,
             max_xml_attributes,
-        );
+        )
+        .upgrade_biff8(upgrade_biff8);
         let exported = py.detach(|| {
             file.export_with(&path, &options)
                 .map_err(|error| Failure::read(&error))

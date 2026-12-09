@@ -35,6 +35,88 @@ use crate::{Code, File};
 
 #[cfg(feature = "doc")]
 #[test]
+fn doc_markdown_omits_comment_stories_and_keeps_annotated_words() {
+    use litchi_doc::writer::CommentEntry;
+    let mut builder = litchi_doc::Builder::new();
+    builder.add_paragraph("Before selected after").unwrap();
+    builder.add_comment(CommentEntry::new(3, "Private review", "Author", "A").with_range(7, 15));
+    let mut out = std::io::Cursor::new(Vec::new());
+    builder.build().unwrap().write_to(&mut out).unwrap();
+    let file = crate::open_bytes(out.into_inner()).unwrap();
+    assert_eq!(file.to_markdown().unwrap(), "Before selected after\n\n");
+}
+
+#[cfg(feature = "docx")]
+#[test]
+fn docx_markdown_omits_review_comments() {
+    let file = crate::open(test_data("ooxml/docx/testComment.docx")).unwrap();
+    assert_eq!(
+        file.to_markdown().unwrap(),
+        "this is a comment paragraph\\!\n\n"
+    );
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_markdown_omits_review_comments() {
+    let file = crate::open(test_data(
+        "libreoffice-core/sw/qa/extras/rtfexport/data/text-with-comment.rtf",
+    ))
+    .unwrap();
+    assert_eq!(
+        file.to_markdown().unwrap(),
+        "He heard quiet steps behind him.\n\n"
+    );
+}
+
+#[cfg(feature = "odt")]
+#[test]
+fn odt_markdown_omits_annotation_metadata_and_content_in_paragraphs_and_tables() {
+    let source = br#"<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+        xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+        xmlns:tab="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+        xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:x="http://www.w3.org/1999/xlink"
+        xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"
+        xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+        office:version="1.3" office:mimetype="application/vnd.oasis.opendocument.text">
+        <office:master-styles><style:master-page style:name="Standard"><style:header>
+        <t:p>Header<o:annotation><t:p><draw:frame draw:name="Private drawing"><draw:image x:href="Pictures/review.png"/></draw:frame></t:p></o:annotation></t:p>
+        </style:header></style:master-page></office:master-styles>
+        <office:body><office:text>
+        <t:h t:outline-level="2">Heading</t:h>
+        <t:p>Before <o:annotation o:name="review"><dc:creator>Author</dc:creator>
+        <t:p><t:a x:href="https://example.org/">Private link</t:a></t:p></o:annotation>selected<o:annotation-end o:name="review"/> after</t:p>
+        <tab:table><tab:table-row><tab:table-cell><t:p>Cell<o:annotation><t:p>Private text</t:p></o:annotation></t:p></tab:table-cell></tab:table-row></tab:table>
+        </office:text></office:body></office:document>"#;
+    let file = crate::open_bytes(source.to_vec()).unwrap();
+    let md = file.to_markdown().unwrap();
+    assert!(
+        md.contains("## Heading")
+            && md.contains("Before selected after")
+            && md.contains("| Cell |"),
+        "{md:?}"
+    );
+    assert!(!md.contains("Author") && !md.contains("Private"), "{md:?}");
+    let package = litchi_odt::flat::Document::from_bytes(source)
+        .unwrap()
+        .to_package()
+        .unwrap();
+    assert_eq!(package.document().unwrap().images().unwrap().len(), 1);
+    let bytes = package.to_bytes().unwrap();
+    assert_eq!(
+        crate::open_bytes(bytes.clone())
+            .unwrap()
+            .to_markdown()
+            .unwrap(),
+        md
+    );
+    let path = crate::tests::temporary_with(&bytes, ".odt");
+    assert_eq!(crate::open(path.path()).unwrap().to_markdown().unwrap(), md);
+}
+
+#[cfg(feature = "doc")]
+#[test]
 fn real_doc_inline_images_become_data_uri_images() {
     let file = crate::open(test_data("ole/doc/testPictures.doc")).unwrap();
     for options in [

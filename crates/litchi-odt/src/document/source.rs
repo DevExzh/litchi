@@ -658,12 +658,19 @@ impl SourceBackedDocument {
 
     /// Discover referenced, inline, missing, and inert linked images.
     pub fn images(&self) -> Result<Vec<crate::Image>> {
-        self.check_source()?;
-        let result = crate::media::scan_package(
+        self.images_in_parts(
             self.content.xml_content(),
             self.styles.as_ref().map(Styles::xml_content),
-            &self.package,
-        );
+        )
+    }
+
+    pub(super) fn images_in_parts(
+        &self,
+        content: &str,
+        styles: Option<&str>,
+    ) -> Result<Vec<crate::Image>> {
+        self.check_source()?;
+        let result = crate::media::scan_package(content, styles, &self.package);
         prefer_current(self.source.as_ref(), self.source_version, result)
     }
 

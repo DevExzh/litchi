@@ -21,6 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use std::cell::RefCell;
 
+use litchi_core::FileFormat;
 use litchi_ops::batch::{Applied, BatchItem, ItemResult};
 use litchi_ops::error::Remedy;
 use litchi_ops::node::{Node, SerializeError, View, ViewOptions};
@@ -229,6 +230,11 @@ pub(crate) fn error(error: &Error, json: bool) {
 /// Rust methods.
 fn suggestion(error: &Error) -> Option<Cow<'_, str>> {
     match error.remedy() {
+        Some(Remedy::Convert(FileFormat::Xlsx)) if error.format() == Some(FileFormat::Xls) => {
+            Some(Cow::Borrowed(
+                "use `litchi convert INPUT OUTPUT.xls --upgrade-biff8` for a new BIFF8 copy or `litchi convert INPUT OUTPUT.xlsx` for XLSX",
+            ))
+        },
         Some(Remedy::Convert(target)) => {
             let name = format!("{target:?}");
             Some(Cow::Owned(format!(

@@ -142,6 +142,9 @@ pub(crate) struct Convert {
     pub(crate) input: PathBuf,
     /// Destination document. Its extension selects the target format.
     pub(crate) output: PathBuf,
+    /// Upgrade an Excel 4.0 or Excel 5.0/95 workbook to a new BIFF8 .xls file and list its findings.
+    #[arg(long)]
+    pub(crate) upgrade_biff8: bool,
     /// Refuse conversions that would report a fidelity finding.
     #[arg(long)]
     pub(crate) fail_on_loss: bool,

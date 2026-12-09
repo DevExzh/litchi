@@ -11,6 +11,7 @@ mod open_parse;
 mod package;
 mod semantic;
 mod source;
+mod text_content;
 mod validation;
 
 #[cfg(test)]
@@ -19,3 +20,4 @@ mod tests;
 pub use catalog::{SourceBackedDocumentCatalog, TextBlockCatalogEntry};
 pub use model::Document;
 pub use source::SourceBackedDocument;
+pub use text_content::TextContent;

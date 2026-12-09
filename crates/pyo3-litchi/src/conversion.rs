@@ -107,6 +107,14 @@ pub struct ConversionLocation {
     container: Option<ConversionShapeContainer>,
     /// The slide index for a notes-page location.
     slide: Option<usize>,
+    /// First source BIFF record offset in the workbook stream.
+    offset: Option<usize>,
+    /// Source BIFF record number, when known.
+    record_type: Option<u16>,
+    /// Number of represented source records.
+    count: Option<u32>,
+    /// Translation decision for these source records.
+    description: Option<String>,
     /// Debug detail retained only for a future core variant.
     detail: Option<String>,
 }
@@ -127,6 +135,10 @@ impl ConversionLocation {
             last_column: None,
             container: None,
             slide: None,
+            offset: None,
+            record_type: None,
+            count: None,
+            description: None,
             detail: None,
         }
     }
@@ -134,6 +146,18 @@ impl ConversionLocation {
     fn from_core(location: litchi_convert::Location) -> Self {
         use litchi_convert::Location as Core;
         match location {
+            Core::BiffRecords {
+                offset,
+                record_type,
+                count,
+                description,
+            } => Self {
+                offset: Some(offset),
+                record_type,
+                count: Some(count),
+                description: Some(description.to_owned()),
+                ..Self::empty(LocationKind::BiffRecords)
+            },
             Core::Document => Self::empty(LocationKind::Document),
             Core::Paragraph { story, index } => Self {
                 story: Some(Story::from_core(story)),
@@ -248,7 +272,7 @@ pub struct ConversionReason {
     maximum: Option<u64>,
     /// The producer field whose optional value was ignored.
     field: Option<String>,
-    /// The unreadable property-set stream of an `UnreadableStream` finding.
+    /// The unreadable property-set stream or the omitted compound-file entry.
     stream: Option<String>,
     /// The property group an `UnreadableStream` finding dropped.
     dropped: Option<PropertyGroup>,
@@ -293,6 +317,7 @@ impl ConversionReason {
                 result.field = Some((*field).to_owned());
                 result.value = Some(u64::from(*value));
             },
+            Core::OmittedCompoundEntry { name } => result.stream = Some(name.clone()),
             Core::UnreadableStream { stream, dropped } => {
                 result.stream = Some((*stream).to_owned());
                 result.dropped = Some(PropertyGroup::from_core(*dropped));
