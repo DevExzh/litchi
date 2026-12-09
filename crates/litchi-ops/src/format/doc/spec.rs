@@ -398,8 +398,8 @@ pub(crate) const CELL_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, Access::READ),
     prop("fill", ValueType::Color(ColorContext::Word), Access::READ),
     read("width", ValueType::Text),
-    read("vmerge", ValueType::Text),
-    read("hmerge", ValueType::Text),
+    read("vmerge", ValueType::Token(&MERGE)),
+    read("hmerge", ValueType::Token(&MERGE)),
 ];
 
 /// Header and footer properties, in [`super::node::NodeProps`] index order.
@@ -420,9 +420,11 @@ pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
     prop("author", ValueType::Text, Access::READ),
     prop("initials", ValueType::Text, Access::READ),
     read("date", ValueType::Text),
-    read("rangeStart", ValueType::Int),
-    read("rangeEnd", ValueType::Int),
+    read("anchoredTo", ValueType::Text),
 ];
+
+/// Cell `vmerge` and `hmerge`, under the `ST_Merge` spelling.
+pub(crate) static MERGE: Tokens = Tokens::new("merge", &["restart", "continue"], &[]);
 
 /// A style's `type` (`StdfBase.stk`), under the `ST_StyleType` spelling.
 pub(crate) static STYLE_TYPE: Tokens = Tokens::new(

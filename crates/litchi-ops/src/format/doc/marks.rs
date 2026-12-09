@@ -463,3 +463,42 @@ pub(super) fn shape_value(anchor: &ShapeAnchor, index: usize) -> Option<Value<'s
         _ => None,
     }
 }
+
+/// The path of the body paragraph holding main-story position `cp`: a
+/// top-level `/body/p[N]`, or a cell paragraph
+/// `/body/tbl[T]/tr[R]/tc[C]/p[P]` (the table itself when no cell of it
+/// holds `cp`).
+pub(super) fn anchor_path(doc: &Doc, cp: u32) -> Option<String> {
+    let reader = doc.reader().ok()?;
+    let blocks = reader.body_blocks().ok()?;
+    let contains = |range: litchi_doc::CpRange| range.start() <= cp && cp < range.end();
+    let block = blocks.iter().find(|block| contains(block.cp_range()))?;
+    let step = match block.kind() {
+        litchi_doc::StoryBlockKind::Paragraph => {
+            return Some(format!("/body/p[{}]", block.ordinal() + 1));
+        },
+        litchi_doc::StoryBlockKind::Table => format!("/body/tbl[{}]", block.ordinal() + 1),
+        _ => return None,
+    };
+    let table = blocks
+        .table(litchi_core::Position::new(block.ordinal()))
+        .ok()??;
+    for (r, row) in table.rows().ok()?.iter().enumerate() {
+        for (c, cell) in row.cells().ok()?.iter().enumerate() {
+            if !cell.cp_range().is_some_and(contains) {
+                continue;
+            }
+            let cell_step = format!("{step}/tr[{}]/tc[{}]", r + 1, c + 1);
+            let paragraph = cell
+                .paragraphs()
+                .ok()?
+                .iter()
+                .position(|p| p.cp_range().is_some_and(contains));
+            return Some(match paragraph {
+                Some(p) => format!("{cell_step}/p[{}]", p + 1),
+                None => cell_step,
+            });
+        }
+    }
+    Some(step)
+}

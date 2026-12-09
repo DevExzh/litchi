@@ -729,13 +729,21 @@
           "get": true
         },
         "vmerge": {
-          "type": "string",
+          "type": "enum",
+          "values": [
+            "restart",
+            "continue"
+          ],
           "add": false,
           "set": false,
           "get": true
         },
         "hmerge": {
-          "type": "string",
+          "type": "enum",
+          "values": [
+            "restart",
+            "continue"
+          ],
           "add": false,
           "set": false,
           "get": true
@@ -1013,14 +1021,8 @@
           "set": false,
           "get": true
         },
-        "rangeStart": {
-          "type": "int",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "rangeEnd": {
-          "type": "int",
+        "anchoredTo": {
+          "type": "string",
           "add": false,
           "set": false,
           "get": true

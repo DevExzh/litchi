@@ -167,7 +167,8 @@ pub(super) fn form_value(form: &LegacyFormField, index: usize) -> Option<Value<'
         3 => match form.form_data()?.checkbox_state()? {
             CheckBoxState::Checked => Some(Value::Bool(true)),
             CheckBoxState::Unchecked => Some(Value::Bool(false)),
-            CheckBoxState::Undefined => None,
+            // `iRes` 25: the check box shows its default state (`wDef`).
+            CheckBoxState::Undefined => form.form_data()?.is_checked_by_default().map(Value::Bool),
         },
         4 => Some(Value::Int(i64::from(form.field().start_cp))),
         5 => Some(Value::Int(i64::from(form.field().end_cp))),

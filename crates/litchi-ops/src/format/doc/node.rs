@@ -493,7 +493,9 @@ impl<'f> Node<'f> {
             Item::Story { story, number } => match story.as_ref() {
                 Story::HeaderFooter(story) => (spec::STORY_PROPS, NodeProps::HeaderFooter(story)),
                 Story::Note(_) => (spec::NOTE_PROPS, NodeProps::Note(*number)),
-                Story::Comment(story) => (spec::COMMENT_PROPS, NodeProps::Comment(story)),
+                Story::Comment(comment) => {
+                    (spec::COMMENT_PROPS, NodeProps::Comment { comment, doc })
+                },
             },
             Item::Bare => match self.kind {
                 Kind::Styles => (
@@ -656,7 +658,10 @@ pub(crate) enum NodeProps<'a> {
     Cell(&'a litchi_doc::Cell, Option<i32>),
     HeaderFooter(&'a litchi_doc::HeaderFooter),
     Note(usize),
-    Comment(&'a litchi_doc::Comment),
+    Comment {
+        comment: &'a litchi_doc::Comment,
+        doc: &'a Doc,
+    },
     /// `/styles` (style count) or `/numbering` (definition and instance
     /// counts).
     Count(usize, usize),
@@ -809,16 +814,16 @@ impl<'a> NodeProps<'a> {
                     use litchi_doc::parts::tap::VerticalMergeStatus as M;
                     match cell.vertical_merge_status()? {
                         M::None => None,
-                        M::First => Some(Value::Text(Cow::Borrowed("restart"))),
-                        M::Merged => Some(Value::Text(Cow::Borrowed("continue"))),
+                        M::First => Some(Value::Token("restart")),
+                        M::Merged => Some(Value::Token("continue")),
                     }
                 },
                 4 => {
                     use litchi_doc::parts::tap::CellMergeStatus as M;
                     match cell.properties()?.merge_status {
                         M::None => None,
-                        M::First => Some(Value::Text(Cow::Borrowed("restart"))),
-                        M::Merged => Some(Value::Text(Cow::Borrowed("continue"))),
+                        M::First => Some(Value::Token("restart")),
+                        M::Merged => Some(Value::Token("continue")),
                     }
                 },
                 1 => cell
@@ -834,13 +839,18 @@ impl<'a> NodeProps<'a> {
                 1 => i64::try_from(number).ok().map(Value::Int),
                 _ => None,
             },
-            Self::Comment(comment) => match index {
+            Self::Comment { comment, doc } => match index {
                 3 => comment
                     .extended_metadata?
                     .modified_at
                     .map(|t| Value::Text(Cow::Owned(super::objects::date(t)))),
-                4 => comment.range_start.map(|cp| Value::Int(i64::from(cp))),
-                5 => comment.range_end.map(|cp| Value::Int(i64::from(cp))),
+                // The paragraph holding the commented range's start, or the
+                // comment's reference mark without a range, as DOCX reads it.
+                4 => super::marks::anchor_path(
+                    doc,
+                    comment.range_start.unwrap_or(comment.reference_position),
+                )
+                .map(|path| Value::Text(Cow::Owned(path))),
                 1 => Some(Value::Text(Cow::Borrowed(comment.author.as_str()))),
                 2 => Some(Value::Text(Cow::Borrowed(comment.initials.as_str()))),
                 _ => None,

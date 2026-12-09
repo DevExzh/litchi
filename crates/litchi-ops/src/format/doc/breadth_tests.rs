@@ -130,6 +130,11 @@ fn form_fields_are_addressable_by_name_and_in_both_views() {
         prop(&file, "/formfield[2]", "type").as_deref(),
         Some("checkbox")
     );
+    // The check box keeps `iRes` 25, so its default state applies.
+    assert_eq!(
+        prop(&file, "/formfield[2]", "checked").as_deref(),
+        Some("true")
+    );
     assert_eq!(
         prop(&file, "/formfield[3]", "type").as_deref(),
         Some("dropdown")
@@ -348,8 +353,12 @@ fn comment_ranges_and_direct_paragraph_and_cell_geometry_are_projected() {
     ))
     .unwrap();
     let comment = "/comments/comment[1]";
-    assert_eq!(prop(&file, comment, "rangeStart").as_deref(), Some("118"));
-    assert_eq!(prop(&file, comment, "rangeEnd").as_deref(), Some("136"));
+    // DOCX's key: the paragraph holding the commented range's start.
+    assert_eq!(
+        prop(&file, comment, "anchoredTo").as_deref(),
+        Some("/body/p[4]")
+    );
+    assert_eq!(prop(&file, comment, "rangeStart"), None);
     assert_eq!(
         prop(&file, comment, "date").as_deref(),
         Some("2026-10-15T16:20:00")
