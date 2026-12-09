@@ -51,7 +51,10 @@ impl Link {
 
 /// Displayed text omits field and anchor marks and retains tabs and breaks.
 pub(super) fn visible(text: &str) -> Cow<'_, str> {
-    if text.chars().any(|c| c.is_control() && !matches!(c, '\t' | '\n')) {
+    if text
+        .chars()
+        .any(|c| c.is_control() && !matches!(c, '\t' | '\n'))
+    {
         Cow::Owned(text.chars().filter_map(visible_char).collect())
     } else {
         Cow::Borrowed(text)

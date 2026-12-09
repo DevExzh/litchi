@@ -124,7 +124,7 @@ pub mod format;
 pub mod import;
 mod locked;
 #[cfg(feature = "markdown")]
-mod markdown;
+pub mod markdown;
 pub mod merge;
 pub mod new_node;
 pub mod node;

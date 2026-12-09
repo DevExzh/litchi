@@ -12,6 +12,8 @@ pub struct PptxSlide {
     pub text: String,
     /// The slide's name (`p:cSld@name`).
     pub name: Option<String>,
+    #[cfg(feature = "markdown")]
+    pub(crate) line_breaks: Vec<std::ops::Range<usize>>,
 }
 
 /// The text, one-based number and shape count extracted from a legacy PPT
@@ -25,6 +27,8 @@ pub struct PptSlide {
     pub slide_number: usize,
     /// The number of shapes on the slide.
     pub shape_count: usize,
+    #[cfg(feature = "markdown")]
+    pub(crate) line_breaks: Vec<std::ops::Range<usize>>,
 }
 
 /// A slide of a presentation.

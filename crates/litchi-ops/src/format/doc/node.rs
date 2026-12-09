@@ -15,7 +15,6 @@ use litchi_core::{FileFormat, Position};
 use super::Doc;
 use super::children::Children;
 use super::marks::visible;
-use litchi_doc::parts::text::plain_text_breaks;
 use super::spec::{self, Kind};
 use crate::error::Result;
 use crate::node::{
@@ -23,6 +22,7 @@ use crate::node::{
     ViewOptions,
 };
 use crate::value::{Color, Length};
+use litchi_doc::parts::text::plain_text_breaks;
 
 /// The longest DOC path: `/body/tbl[N]/tr[N]/tc[N]/p[N]/r[N]`.
 const MAX_STEPS: usize = 6;
@@ -392,7 +392,9 @@ impl<'f> Node<'f> {
                 Ok(Some(Cow::Owned(text)))
             },
             Item::FormField(form) => Ok(form.cached_result().map(plain_text_breaks)),
-            Item::Revision(rev) => Ok(Some(plain_text_breaks(self.doc.reader()?.revision_text(rev)))),
+            Item::Revision(rev) => Ok(Some(plain_text_breaks(
+                self.doc.reader()?.revision_text(rev),
+            ))),
             Item::Hyperlink(link) => Ok(Some(link.text())),
             Item::Field(field) | Item::Toc(field) => {
                 Ok(field.result.as_deref().map(super::marks::result_text))

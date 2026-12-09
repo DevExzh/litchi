@@ -378,6 +378,13 @@ impl<'d> DocContext<'d> {
                             );
                         }
                     },
+                    '\x0b' if !hidden => text.push('\n'),
+                    // A link label cannot contain a Markdown paragraph boundary.
+                    '\x0c' | '\x0e' if link_open && !hidden => text.push('\n'),
+                    '\x0c' | '\x0e' if !hidden => {
+                        flush(&mut text, &mut stack, &mut output, index);
+                        output.push((index, Held::Piece(Piece::Break)));
+                    },
                     '\0' if properties.is_spec => {},
                     other => text.push(other),
                 }

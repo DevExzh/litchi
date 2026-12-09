@@ -11,13 +11,13 @@ pub(super) fn style(requested: TableStyle, merged: bool) -> TableStyle {
     }
 }
 
-pub(super) fn pipe_text(out: &mut impl Write, text: &str) -> fmt::Result {
+pub(super) fn inline_text(out: &mut impl Write, text: &str, line_break: &str) -> fmt::Result {
     let escaped = escape::text(text);
     let mut parts = escaped.split_inclusive(['\r', '\n']).peekable();
     while let Some(part) = parts.next() {
         if let Some(line) = part.strip_suffix(['\r', '\n']) {
             out.write_str(line)?;
-            out.write_char(' ')?;
+            out.write_str(line_break)?;
             if part.ends_with('\r') && parts.peek() == Some(&"\n") {
                 parts.next();
             }

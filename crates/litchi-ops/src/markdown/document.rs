@@ -53,9 +53,11 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
     // list the body paragraphs first, in order.
     #[cfg(feature = "rtf")]
     let rtf_context = match view.inner() {
-        Inner::Rtf(rtf) => {
-            Some(super::rtf::RtfContext::new(rtf.document())?).filter(|context| !context.is_empty())
-        },
+        Inner::Rtf(rtf) => Some(super::rtf::RtfContext::new(
+            rtf.document(),
+            options.line_break_style,
+        )?)
+        .filter(|context| !context.is_empty()),
         #[allow(unreachable_patterns, reason = "document formats are feature-gated")]
         _ => None,
     };
@@ -163,7 +165,7 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
     let content_md = {
         let mut content = writer.finish();
         if let Some(context) = &rtf_context {
-            content.push_str(&context.trailing_markdown());
+            content.push_str(&context.trailing_markdown(options.line_break_style));
         }
         content
     };

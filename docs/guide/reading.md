@@ -303,14 +303,31 @@ They report their own error types.
 With the `markdown` feature, Excel and ODS workbooks, documents and presentations convert to Markdown.
 
 ```rust
-use litchi::markdown::ToMarkdown;
+use litchi::markdown::{LineBreakStyle, MarkdownOptions, ToMarkdown};
 
 fn main() -> litchi::Result<()> {
     let file = litchi::open("../../test-data/ooxml/docx/table-alignment.docx")?;
-    println!("{}", file.to_markdown()?);
+    let options = MarkdownOptions::new().with_line_break_style(LineBreakStyle::Hard);
+    println!("{}", file.to_markdown_with_options(&options)?);
     Ok(())
 }
 ```
+
+The default, `LineBreakStyle::Soft`, emits a single line feed for a manual
+line break in a word-processing paragraph. A Markdown reader may display it
+as a space. `LineBreakStyle::Hard` emits a backslash immediately followed by
+a line feed. Both styles separate paragraphs with a blank line and use
+`<br>` for line breaks inside table cells, including multiline spreadsheet
+values. Fenced code blocks keep literal newlines.
+
+In binary Word text extraction, a manual line break becomes LF. A page,
+section or column break becomes CR, the paragraph separator used by DOC.
+In Markdown those page and column boundaries start new paragraphs. Within
+a table cell all three break characters start a new line.
+
+The default PowerPoint XML export separates text runs with a line feed.
+Hard-break export marks explicit DrawingML line breaks, including repeated
+breaks between the same two runs.
 
 Inline content converts in place. DOC and DOCX hyperlinks become Markdown
 links, footnotes and endnotes become `[^fn-N]` and `[^en-N]` references with

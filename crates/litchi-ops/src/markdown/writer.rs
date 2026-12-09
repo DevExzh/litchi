@@ -315,6 +315,8 @@ fn analyze_table_spans(table: &Table) -> Result<Vec<Vec<CellSpan>>> {
 /// boundary, a note reference or an image.
 enum CellPart {
     Text(String),
+    #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
+    ParagraphBreak,
     #[cfg(any(feature = "doc", feature = "docx"))]
     Math(String),
     #[cfg(any(feature = "doc", feature = "rtf"))]
@@ -374,12 +376,11 @@ fn cell_parts(
     #[cfg(feature = "rtf")] rtf: Option<&RtfContext>,
 ) -> Result<Vec<CellPart>> {
     #[cfg(feature = "rtf")]
-    if let Some(context) = rtf
-        && let crate::view::document::Cell::Rtf(cell) = cell
-    {
+    if let crate::view::document::Cell::Rtf(cell) = cell {
         let mut parts = Vec::new();
-        for segment in context.cell_parts(cell) {
+        for segment in RtfContext::cell_parts(rtf, cell) {
             match segment {
+                super::rtf::CellSegment::ParagraphBreak => parts.push(CellPart::ParagraphBreak),
                 super::rtf::CellSegment::Text(text) => parts.push(CellPart::Text(text)),
                 super::rtf::CellSegment::Link {
                     text,
@@ -414,7 +415,7 @@ fn cell_parts(
             let mut parts = Vec::new();
             for (index, paragraph) in pieces.into_iter().enumerate() {
                 if index > 0 {
-                    parts.push(CellPart::Text("\n".to_owned()));
+                    parts.push(CellPart::ParagraphBreak);
                 }
                 for piece in paragraph {
                     parts.push(match piece {
@@ -442,7 +443,10 @@ fn cell_parts(
         let mut parts = Vec::new();
         for (index, paragraph) in doc_cell.paragraphs_including_nested().iter().enumerate() {
             if index > 0 {
-                text.push('\n');
+                if !text.is_empty() {
+                    parts.push(CellPart::Text(std::mem::take(&mut text)));
+                }
+                parts.push(CellPart::ParagraphBreak);
             }
             if paragraph.needs_list_label_context() {
                 return Err(unrepresentable(
@@ -463,12 +467,14 @@ fn cell_parts(
                 },
                 None => {
                     for run in paragraph.runs()? {
-                        text.push_str(&run.displayed_text());
+                        text.extend(run.displayed_text().chars().map(|c| match c {
+                            '\x0b' | '\x0c' | '\x0e' => '\n',
+                            other => other,
+                        }));
                     }
                 },
             }
         }
-        text.retain(|character| character != '\u{c}');
         if !text.is_empty() || parts.is_empty() {
             parts.push(CellPart::Text(text));
         }
@@ -487,7 +493,6 @@ fn doc_cell_parts(
     parts: &mut Vec<CellPart>,
 ) -> Result<()> {
     let flush = |text: &mut String, parts: &mut Vec<CellPart>| {
-        text.retain(|character| character != '\u{c}');
         if !text.is_empty() {
             parts.push(CellPart::Text(std::mem::take(text)));
         }
@@ -514,7 +519,6 @@ fn doc_cell_parts(
                     parts.push(CellPart::Math(latex.to_owned()));
                 }
             },
-            #[cfg(feature = "rtf")]
             Piece::Break => text.push('\n'),
             Piece::LinkStart => {
                 flush(text, parts);
@@ -739,7 +743,8 @@ impl MarkdownWriter {
     }
 
     fn write_literal(&mut self, text: &str) {
-        self.buffer.push_str(&escape::text(text));
+        self.buffer
+            .push_str(&escape::paragraph(text, self.options.line_break_style));
     }
 
     fn write_html_literal(&mut self, text: &str) {
@@ -899,7 +904,15 @@ impl MarkdownWriter {
                 self.write_code_block(&text);
                 return Ok(());
             }
-            self.write_code_block(&displayed_paragraph_text(para)?);
+            let text = displayed_paragraph_text(para)?;
+            #[cfg(feature = "doc")]
+            let text =
+                if matches!(para, Paragraph::Doc(_)) && text.contains(['\x0b', '\x0c', '\x0e']) {
+                    text.replace(['\x0b', '\x0c', '\x0e'], "\n")
+                } else {
+                    text
+                };
+            self.write_code_block(&text);
             return Ok(());
         }
         if block == ParagraphBlock::Quote {
@@ -1045,6 +1058,20 @@ impl MarkdownWriter {
         } else {
             // Plain text mode - just get text directly (single XML parse)
             let text = displayed_paragraph_text(para)?;
+            #[cfg(feature = "doc")]
+            if let Paragraph::Doc(_) = para {
+                if let Some(list_info) = resolved_list {
+                    self.write_list_prefix(list_info)?;
+                }
+                for (index, part) in text.split(['\x0c', '\x0e']).enumerate() {
+                    if index > 0 {
+                        self.buffer.push_str("\n\n");
+                    }
+                    self.write_literal(&part.replace('\x0b', "\n"));
+                }
+                self.buffer.push_str("\n\n");
+                return Ok(());
+            }
 
             let list_info = resolved_list.cloned().or_else(|| {
                 Self::permits_text_list_fallback(para)
@@ -1279,7 +1306,6 @@ impl MarkdownWriter {
                 },
                 #[cfg(feature = "doc")]
                 Piece::Run => self.write_run(run_at(index)?)?,
-                #[cfg(feature = "rtf")]
                 Piece::Break => {
                     self.close_formatting();
                     let kept = self.buffer.trim_end_matches([' ', '\t']).len();
@@ -1511,6 +1537,20 @@ impl MarkdownWriter {
             self.close_formatting();
             self.buffer.push_str(&equation_markdown);
             return Ok(());
+        }
+        #[cfg(feature = "doc")]
+        if let Run::Doc(native) = run {
+            let shown = native.displayed_text();
+            if shown.contains(['\x0b', '\x0c', '\x0e']) {
+                for (index, part) in shown.split(['\x0c', '\x0e']).enumerate() {
+                    if index > 0 {
+                        self.close_formatting();
+                        self.buffer.push_str("\n\n");
+                    }
+                    self.write_run_text(run, Some(part.replace('\x0b', "\n")))?;
+                }
+                return Ok(());
+            }
         }
         self.write_run_text(run, None)
     }
@@ -1875,6 +1915,8 @@ impl MarkdownWriter {
         for part in parts {
             match part {
                 CellPart::Text(text) => self.write_markdown_escaped(text),
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
+                CellPart::ParagraphBreak => self.buffer.push(' '),
                 #[cfg(any(feature = "doc", feature = "docx"))]
                 CellPart::Math(latex) => {
                     let latex = latex.replace('|', "\\vert ");
@@ -1916,6 +1958,8 @@ impl MarkdownWriter {
         for part in parts {
             match part {
                 CellPart::Text(part) => Self::escape_html_to_buffer(&mut html, part),
+                #[cfg(any(feature = "doc", feature = "docx", feature = "rtf"))]
+                CellPart::ParagraphBreak => html.push_str("<br>"),
                 #[cfg(any(feature = "doc", feature = "docx"))]
                 CellPart::Math(latex) => {
                     Self::escape_html_to_buffer(&mut html, &self.format_equation(latex, true));
@@ -1960,7 +2004,7 @@ impl MarkdownWriter {
         &self.notes
     }
 
-    /// Write markdown-escaped text (escape | and convert \n to space) directly to buffer.
+    /// Write literal table text with escaped pipes and inline HTML line breaks.
     ///
     /// **Performance**: Single-pass escaping without intermediate allocations.
     fn write_markdown_escaped(&mut self, text: &str) {
@@ -1971,7 +2015,7 @@ impl MarkdownWriter {
     ///
     /// **Performance**: Single-pass escaping without intermediate allocations.
     fn escape_markdown_to_buffer(buffer: &mut String, text: &str) {
-        super::table::pipe_text(buffer, text).expect("writing to a string");
+        super::table::inline_text(buffer, text, "<br>").expect("writing to a string");
     }
 
     /// Write a table in HTML format with proper colspan and rowspan attributes.
@@ -2529,7 +2573,7 @@ mod tests {
     fn markdown_table_text_escapes_ampersands_and_normalizes_crlf() {
         let mut output = String::new();
         MarkdownWriter::escape_markdown_to_buffer(&mut output, "&copy;\r\nnext");
-        assert_eq!(output, "\\&copy; next");
+        assert_eq!(output, "\\&copy;<br>next");
     }
 }
 
@@ -2616,6 +2660,7 @@ fn doc_code_text(doc: &DocContext<'_>, paragraph: &litchi_doc::Paragraph) -> Res
     for (index, piece) in pieces {
         match piece {
             Piece::Text(piece) | Piece::Plain(piece) => text.push_str(&piece),
+            Piece::Break => text.push('\n'),
             Piece::Run => {
                 if let Some(run) = runs.get(index) {
                     text.push_str(&run.displayed_text());
@@ -2652,9 +2697,7 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
 }
 
 /// `markdown` without C0 control characters other than tab and line feed.
-/// A source's line, page and column breaks become a space; every other
-/// control character, such as a DOC field mark, note reference or object
-/// anchor, has no text and is dropped.
+/// A remaining field mark, note reference or object anchor has no text.
 #[cfg(feature = "doc")]
 pub(super) fn without_controls(markdown: String) -> String {
     if !markdown
@@ -2667,7 +2710,6 @@ pub(super) fn without_controls(markdown: String) -> String {
         .chars()
         .filter_map(|character| match character {
             '\t' | '\n' => Some(character),
-            '\u{b}' | '\u{c}' | '\u{e}' => Some(' '),
             _ if character.is_ascii_control() => None,
             _ => Some(character),
         })

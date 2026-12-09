@@ -41,6 +41,26 @@ pub fn text(input: &str) -> Cow<'_, str> {
     Cow::Owned(output)
 }
 
+/// Escape literal paragraph text and render its manual line breaks in the
+/// requested style. Renderer-owned block separators are written separately.
+#[must_use]
+pub fn paragraph(input: &str, style: crate::LineBreakStyle) -> Cow<'_, str> {
+    let escaped = text(input);
+    if style == crate::LineBreakStyle::Soft || !escaped.contains('\n') {
+        return escaped;
+    }
+    let mut output = String::with_capacity(escaped.len());
+    for line in escaped.split_inclusive('\n') {
+        if let Some(line) = line.strip_suffix('\n') {
+            output.push_str(line.strip_suffix('\r').unwrap_or(line));
+            output.push_str("\\\n");
+        } else {
+            output.push_str(line);
+        }
+    }
+    Cow::Owned(output)
+}
+
 /// Encode a URI for use in an angle-bracket Markdown link destination.
 ///
 /// `CommonMark` permits balanced parentheses in this form, but whitespace,

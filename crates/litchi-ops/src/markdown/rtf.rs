@@ -14,7 +14,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
-use litchi_markdown::escape;
+use litchi_markdown::{LineBreakStyle, escape};
 
 use super::inline::{NoteKey, Piece};
 use super::unrepresentable;
@@ -52,8 +52,10 @@ enum Segment {
 
 /// A part of an RTF table cell's content.
 pub(super) enum CellSegment {
-    /// Text, its paragraphs separated by line feeds.
+    /// Text with its manual line breaks.
     Text(String),
+    /// A source paragraph boundary within the cell.
+    ParagraphBreak,
     /// A hyperlink with its shown text and escaped destination.
     Link {
         text: String,
@@ -79,7 +81,7 @@ impl RtfContext {
     /// cell or a field result, a field result in a story the export does not
     /// hold, a hyperlink inside another hyperlink and a hyperlink whose shown
     /// text spans lines.
-    pub(super) fn new(document: &litchi_rtf::raw::Tree<'_>) -> Result<Self> {
+    pub(super) fn new(document: &litchi_rtf::raw::Tree<'_>, style: LineBreakStyle) -> Result<Self> {
         let ranges = document.paragraph_text_ranges();
         let mut inserts: HashMap<usize, Vec<(usize, Insert)>> = HashMap::new();
         let place = |inserts: &mut HashMap<usize, Vec<(usize, Insert)>>,
@@ -115,7 +117,7 @@ impl RtfContext {
             if hides_result(&field.instruction) {
                 continue;
             }
-            let segments = displayed(fields, field_index, 0)?;
+            let segments = displayed(document, field_index, 0, style)?;
             if segments.is_empty() {
                 // A field with no cached result shows nothing.
                 continue;
@@ -168,7 +170,8 @@ impl RtfContext {
 
         let mut notes = Vec::new();
         let (mut footnotes, mut endnotes) = (0u32, 0u32);
-        for (note, in_body_text) in document.notes_with_placement() {
+        for (index, (note, in_body_text)) in document.notes_with_placement().into_iter().enumerate()
+        {
             let key = if note.is_footnote {
                 footnotes = footnotes.saturating_add(1);
                 NoteKey::Footnote(footnotes)
@@ -195,7 +198,15 @@ impl RtfContext {
                     results.push((field.position, segments));
                 }
             }
-            notes.push((key, note_markdown(&note.content, results)?));
+            notes.push((
+                key,
+                note_markdown(
+                    &note.content,
+                    results,
+                    document.note_line_breaks(index),
+                    style,
+                )?,
+            ));
         }
         if !in_notes.is_empty() {
             return Err(unrepresentable(
@@ -275,19 +286,29 @@ impl RtfContext {
 
     /// The parts of the RTF table cell `cell`: its text, with the results of
     /// the fields in it at their places.
-    pub(super) fn cell_parts(&self, cell: &litchi_rtf::Cell<'_>) -> Vec<CellSegment> {
+    pub(super) fn cell_parts(
+        context: Option<&Self>,
+        cell: &litchi_rtf::Cell<'_>,
+    ) -> Vec<CellSegment> {
         let text = cell.text();
-        let mut results: Vec<(usize, &[Segment])> = Vec::new();
-        for event in cell.story_events() {
-            if let litchi_rtf::CellStoryEvent::Field(field) = event
-                && let Some(segments) = self.cells.get(&field.field_index)
-            {
-                self.placed_cells.borrow_mut().insert(field.field_index);
-                results.push((field.position, segments));
+        let mut results = Vec::new();
+        if let Some(context) = context {
+            for event in cell.story_events() {
+                if let litchi_rtf::CellStoryEvent::Field(field) = event
+                    && let Some(segments) = context.cells.get(&field.field_index)
+                {
+                    context.placed_cells.borrow_mut().insert(field.field_index);
+                    results.push((field.position, Some(segments)));
+                }
             }
         }
-        if results.is_empty() {
-            return vec![CellSegment::Text(text.to_owned())];
+        // A line feed outside a cell paragraph's text range is its closing
+        // paragraph mark. A line feed inside the range is a manual break.
+        for paragraph in cell.paragraphs() {
+            let end = paragraph.text_range().end;
+            if paragraph.has_paragraph_break() && text.as_bytes().get(end) == Some(&b'\n') {
+                results.push((end, None));
+            }
         }
         results.sort_by_key(|(position, _)| *position);
         let mut parts = Vec::new();
@@ -297,10 +318,19 @@ impl RtfContext {
             let position = floor_boundary(text, position.clamp(at, text.len()));
             current.push_str(&text[at..position]);
             at = position;
+            let Some(segments) = segments else {
+                parts.push(CellSegment::Text(std::mem::take(&mut current)));
+                parts.push(CellSegment::ParagraphBreak);
+                at += 1;
+                continue;
+            };
             for segment in segments {
                 match segment {
                     Segment::Text(piece) => current.push_str(piece),
-                    Segment::Break => current.push('\n'),
+                    Segment::Break => {
+                        parts.push(CellSegment::Text(std::mem::take(&mut current)));
+                        parts.push(CellSegment::ParagraphBreak);
+                    },
                     Segment::Link {
                         text,
                         destination,
@@ -340,11 +370,11 @@ impl RtfContext {
 
     /// The Markdown of the field results after the document's last
     /// paragraph mark, as paragraphs, or an empty string.
-    pub(super) fn trailing_markdown(&self) -> String {
+    pub(super) fn trailing_markdown(&self, style: LineBreakStyle) -> String {
         let mut markdown = String::new();
         for segment in &self.trailing {
             match segment {
-                Segment::Text(text) => markdown.push_str(&escape::text(text)),
+                Segment::Text(text) => markdown.push_str(&escape::paragraph(text, style)),
                 Segment::Break => {
                     let kept = markdown.trim_end().len();
                     markdown.truncate(kept);
@@ -356,7 +386,7 @@ impl RtfContext {
                     title,
                 } => {
                     markdown.push('[');
-                    markdown.push_str(&escape::text(text));
+                    markdown.push_str(&escape::paragraph(text, style));
                     super::writer::write_link_end(&mut markdown, destination, title.as_deref());
                 },
             }
@@ -378,7 +408,13 @@ impl RtfContext {
 /// What field `index` of `fields` shows: its cached result, with the
 /// results of the fields nested in it at their places, split into lines;
 /// a `HYPERLINK` field with a target shows it as one link.
-fn displayed(fields: &[litchi_rtf::Field<'_>], index: usize, depth: usize) -> Result<Vec<Segment>> {
+fn displayed(
+    document: &litchi_rtf::raw::Tree<'_>,
+    index: usize,
+    depth: usize,
+    style: LineBreakStyle,
+) -> Result<Vec<Segment>> {
+    let fields = document.fields();
     if depth >= MAX_FIELD_DEPTH {
         return Err(unrepresentable(
             "Markdown export cannot show RTF fields nested this deeply",
@@ -388,6 +424,11 @@ fn displayed(fields: &[litchi_rtf::Field<'_>], index: usize, depth: usize) -> Re
         .get(index)
         .ok_or_else(|| super::invariant("an RTF nested field refers to a missing field"))?;
     let result = field.result.as_ref();
+    let manual = if style == LineBreakStyle::Hard {
+        document.field_line_breaks(index)
+    } else {
+        &[]
+    };
     let mut nested: Vec<(usize, usize)> = field
         .result_events
         .iter()
@@ -401,16 +442,16 @@ fn displayed(fields: &[litchi_rtf::Field<'_>], index: usize, depth: usize) -> Re
     let mut at = 0usize;
     for (position, nested) in nested {
         let position = floor_boundary(result, position.clamp(at, result.len()));
-        push_lines(&mut segments, &result[at..position]);
+        push_lines(&mut segments, &result[at..position], at, manual);
         at = position;
         if fields
             .get(nested)
             .is_some_and(|inner| !hides_result(&inner.instruction))
         {
-            segments.extend(displayed(fields, nested, depth + 1)?);
+            segments.extend(displayed(document, nested, depth + 1, style)?);
         }
     }
-    push_lines(&mut segments, &result[at..]);
+    push_lines(&mut segments, &result[at..], at, manual);
     let segments = normalize(segments);
     let Some(link) = field.hyperlink() else {
         return Ok(segments);
@@ -454,19 +495,20 @@ fn displayed(fields: &[litchi_rtf::Field<'_>], index: usize, depth: usize) -> Re
 }
 
 /// Append `text` to `segments`, a paragraph mark between its lines.
-fn push_lines(segments: &mut Vec<Segment>, text: &str) {
-    for (index, line) in text.split('\n').enumerate() {
-        if index > 0 {
-            segments.push(Segment::Break);
+fn push_lines(segments: &mut Vec<Segment>, text: &str, offset: usize, manual: &[usize]) {
+    let mut start = 0;
+    for (at, _) in text.match_indices(['\n', '\r']) {
+        if manual.binary_search(&(offset + at)).is_ok() {
+            continue;
         }
-        for (part, piece) in line.split('\r').enumerate() {
-            if part > 0 {
-                segments.push(Segment::Break);
-            }
-            if !piece.is_empty() {
-                segments.push(Segment::Text(piece.to_owned()));
-            }
+        if start < at {
+            segments.push(Segment::Text(text[start..at].to_owned()));
         }
+        segments.push(Segment::Break);
+        start = at + 1;
+    }
+    if start < text.len() {
+        segments.push(Segment::Text(text[start..].to_owned()));
     }
 }
 
@@ -495,8 +537,13 @@ fn floor_boundary(text: &str, mut index: usize) -> usize {
 
 /// The Markdown text of a note's `content`, with field `results` placed at
 /// their offsets in it.
-fn note_markdown(content: &str, mut results: Vec<(usize, Vec<Segment>)>) -> Result<String> {
-    if results.is_empty() {
+fn note_markdown(
+    content: &str,
+    mut results: Vec<(usize, Vec<Segment>)>,
+    manual: &[usize],
+    style: LineBreakStyle,
+) -> Result<String> {
+    if results.is_empty() && (style == LineBreakStyle::Soft || manual.is_empty()) {
         return Ok(content
             .trim()
             .lines()
@@ -507,24 +554,34 @@ fn note_markdown(content: &str, mut results: Vec<(usize, Vec<Segment>)>) -> Resu
     results.sort_by_key(|(position, _)| *position);
     // Each line as text to escape and Markdown to keep.
     let mut lines: Vec<Vec<(bool, String)>> = vec![Vec::new()];
-    let push_text = |lines: &mut Vec<Vec<(bool, String)>>, text: &str| {
-        for (index, line) in text.split('\n').enumerate() {
-            if index > 0 {
-                lines.push(Vec::new());
+    let push_text = |lines: &mut Vec<Vec<(bool, String)>>, text: &str, offset: usize| {
+        let mut start = 0;
+        for (at, _) in text.match_indices('\n') {
+            if style == LineBreakStyle::Hard && manual.binary_search(&(offset + at)).is_ok() {
+                continue;
             }
-            if let Some(current) = lines.last_mut() {
-                current.push((false, line.trim_end_matches('\r').to_owned()));
+            if let Some(line) = lines.last_mut() {
+                line.push((false, text[start..at].trim_end_matches('\r').to_owned()));
             }
+            lines.push(Vec::new());
+            start = at + 1;
+        }
+        if let Some(line) = lines.last_mut() {
+            line.push((false, text[start..].trim_end_matches('\r').to_owned()));
         }
     };
     let mut at = 0usize;
     for (position, segments) in results {
         let position = floor_boundary(content, position.clamp(at, content.len()));
-        push_text(&mut lines, &content[at..position]);
+        push_text(&mut lines, &content[at..position], at);
         at = position;
         for segment in segments {
             match segment {
-                Segment::Text(text) => push_text(&mut lines, &text),
+                Segment::Text(text) => {
+                    if let Some(line) = lines.last_mut() {
+                        line.push((false, text));
+                    }
+                },
                 Segment::Break => lines.push(Vec::new()),
                 Segment::Link {
                     text,
@@ -532,7 +589,7 @@ fn note_markdown(content: &str, mut results: Vec<(usize, Vec<Segment>)>) -> Resu
                     title,
                 } => {
                     let mut link = String::from("[");
-                    link.push_str(&escape::text(&text));
+                    link.push_str(&escape::paragraph(&text, style));
                     super::writer::write_link_end(&mut link, &destination, title.as_deref());
                     if let Some(current) = lines.last_mut() {
                         current.push((true, link));
@@ -541,7 +598,7 @@ fn note_markdown(content: &str, mut results: Vec<(usize, Vec<Segment>)>) -> Resu
             }
         }
     }
-    push_text(&mut lines, &content[at..]);
+    push_text(&mut lines, &content[at..], at);
     let rendered: Vec<String> = lines
         .into_iter()
         .map(|line| {
@@ -550,7 +607,7 @@ fn note_markdown(content: &str, mut results: Vec<(usize, Vec<Segment>)>) -> Resu
                 if markdown {
                     out.push_str(&piece);
                 } else {
-                    out.push_str(&escape::text(&piece));
+                    out.push_str(&escape::paragraph(&piece, style));
                 }
             }
             out.trim_end().to_owned()

@@ -3,10 +3,11 @@
 
 #[cfg(feature = "yaml")]
 use litchi_core::Metadata;
-use litchi_markdown::{MarkdownOptions, escape};
+use litchi_markdown::{LineBreakStyle, MarkdownOptions, escape};
 
-#[cfg(feature = "yaml")]
+#[cfg(any(feature = "yaml", feature = "odp"))]
 use crate::view::presentation::Inner;
+use crate::view::presentation::Slide;
 use crate::{PresentationView, Result};
 
 /// Convert a presentation view, naming its format on every error.
@@ -34,7 +35,24 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
 
     // Use the fast path that extracts text without shape parsing, which is
     // significantly faster for PPT files.
-    let slide_texts = view.extract_text_for_markdown()?;
+    let slide_texts = match view.inner() {
+        #[cfg(feature = "odp")]
+        Inner::Odp(odp)
+            if options.line_break_style == LineBreakStyle::Hard =>
+        {
+            odp.check_source()?;
+            let slides = odp
+                .scene()?
+                .pages()
+                .iter()
+                .enumerate()
+                .map(|(i, page)| (i + 1, odp_text(page)))
+                .collect();
+            odp.check_source()?;
+            slides
+        },
+        _ => view.extract_text_for_markdown(|slide| slide_text(slide, options))?,
+    };
 
     // Ordinary conversion is serial, so options never select a global worker
     // pool. Iterate in producer order to retain deterministic output.
@@ -45,6 +63,14 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
         }
 
         let (first_line, body) = split_title_and_body(text);
+        // An ATX heading occupies one Markdown source line. A multiline
+        // title belongs below the numbered heading so its breaks can render.
+        let (first_line, body) =
+            if options.line_break_style == LineBreakStyle::Hard && first_line.contains('\x0b') {
+                ("", text.as_str())
+            } else {
+                (first_line, body)
+            };
         let header_text = if first_line.is_empty() {
             format!("# Slide {}", slide_num)
         } else {
@@ -55,7 +81,7 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
         content_md.push_str("\n\n");
 
         if !body.is_empty() {
-            content_md.push_str(&escape::text(body));
+            write_slide_text(&mut content_md, body, options);
             content_md.push_str("\n\n");
         }
     }
@@ -65,6 +91,108 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
     markdown.push_str(&metadata_md);
     markdown.push_str(&content_md);
     Ok(markdown)
+}
+
+/// Text for a slide, with explicit breaks distinguished from run and shape separators.
+pub(super) fn slide_text(slide: &Slide, options: &MarkdownOptions) -> Result<String> {
+    if options.line_break_style == LineBreakStyle::Hard {
+        match slide {
+            #[cfg(feature = "pptx")]
+            Slide::Pptx(data) if !data.line_breaks.is_empty() => {
+                return Ok(marked_slide_text(&data.text, &data.line_breaks));
+            },
+            #[cfg(feature = "ppt")]
+            Slide::Ppt(data) if !data.line_breaks.is_empty() => {
+                return Ok(marked_slide_text(&data.text, &data.line_breaks));
+            },
+            #[cfg(feature = "odp")]
+            Slide::Odp(data) => {
+                // A detached slide exposes its title, body and individual shape texts.
+                let mut data = data.clone();
+                data.title = data.title.map(|text| text.replace('\n', "\x0b"));
+                data.text = data.text.replace('\n', "\x0b");
+                let mut shapes: Vec<_> = data.shapes.iter_mut().collect();
+                while let Some(shape) = shapes.pop() {
+                    shape.text = shape.text.replace('\n', "\x0b");
+                    shapes.extend(shape.children.iter_mut());
+                }
+                return Ok(data.all_text());
+            },
+            _ => (),
+        }
+    }
+    slide.text()
+}
+
+#[cfg(any(feature = "ppt", feature = "pptx"))]
+fn marked_slide_text(text: &str, breaks: &[std::ops::Range<usize>]) -> String {
+    let mut marked = String::with_capacity(text.len());
+    let mut start = 0;
+    for range in breaks {
+        // A caller may have replaced the public text of this detached slide.
+        let (Some(before), Some("" | "\n")) =
+            (text.get(start..range.start), text.get(range.clone()))
+        else {
+            return text.to_owned();
+        };
+        marked.push_str(before);
+        marked.push('\x0b');
+        start = range.end;
+    }
+    marked.push_str(&text[start..]);
+    marked
+}
+
+/// Keep paragraph and shape boundaries separate from in-paragraph ODF line breaks.
+#[cfg(feature = "odp")]
+fn odp_text(page: &litchi_odp::scene::Page) -> String {
+    let mut paragraphs = Vec::new();
+    let mut objects: Vec<_> = page.objects().iter().rev().collect();
+    let mut title = Vec::new();
+    while let Some(object) = objects.pop() {
+        objects.extend(object.children().iter().rev());
+        if let Some(story) = object.story() {
+            let content = if object.class() == Some("title") {
+                &mut title
+            } else {
+                &mut paragraphs
+            };
+            content.extend(
+                story
+                    .paragraphs()
+                    .iter()
+                    .map(|p| p.text().replace('\n', "\x0b")),
+            );
+        }
+        if let Some(table) = object.table() {
+            for row in table.rows() {
+                for cell in row.cells().iter().filter(|cell| !cell.is_covered()) {
+                    paragraphs.extend(
+                        cell.story()
+                            .paragraphs()
+                            .iter()
+                            .map(|p| p.text().replace('\n', "\x0b")),
+                    );
+                }
+            }
+        }
+    }
+    title.append(&mut paragraphs);
+    title.join("\n")
+}
+
+/// Escape literal slide text. PowerPoint uses a vertical tab for a manual break.
+pub(super) fn write_slide_text(out: &mut String, text: &str, options: &MarkdownOptions) {
+    if options.line_break_style == LineBreakStyle::Hard {
+        for (i, part) in text.split('\x0b').enumerate() {
+            if i > 0 {
+                out.push_str("\\\n");
+            }
+            out.push_str(&escape::text(part));
+        }
+    } else {
+        out.push_str(&escape::text(text));
+    }
 }
 
 /// The document properties the front matter renders, when the format has

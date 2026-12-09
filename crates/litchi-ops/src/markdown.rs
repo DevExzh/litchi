@@ -44,7 +44,7 @@ mod writer;
 mod tests;
 
 use litchi_core::FileFormat;
-use litchi_markdown::{MarkdownOptions, ToMarkdown};
+pub use litchi_markdown::{LineBreakStyle, MarkdownOptions, ToMarkdown};
 
 #[cfg(document_view)]
 use crate::DocumentView;
@@ -206,7 +206,15 @@ impl ToMarkdown for crate::view::document::Paragraph {
     fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
         let mut writer = writer::MarkdownWriter::new(*options);
         writer.write_paragraph(self)?;
-        Ok(writer.finish().trim_end().to_string())
+        let mut text = writer.finish();
+        if options.line_break_style == LineBreakStyle::Hard {
+            if text.ends_with("\n\n") {
+                text.truncate(text.len() - 2);
+            }
+        } else {
+            text.truncate(text.trim_end().len());
+        }
+        Ok(text)
     }
 }
 
@@ -240,8 +248,11 @@ impl ToMarkdown for crate::view::presentation::Slide {
     type Error = Error;
 
     /// The slide's text, escaped; presentations format whole slides.
-    fn to_markdown_with_options(&self, _options: &MarkdownOptions) -> Result<String> {
-        Ok(litchi_markdown::escape::text(&self.text()?).into_owned())
+    fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
+        let text = presentation::slide_text(self, options)?;
+        let mut output = String::new();
+        presentation::write_slide_text(&mut output, &text, options);
+        Ok(output)
     }
 }
 

@@ -130,7 +130,7 @@ pub(crate) struct Book<'a> {
 impl Book<'_> {
     pub(crate) fn heading(&mut self, name: &str, hidden: bool) -> Result<()> {
         self.out.write_str("# ").map_err(byte_limit)?;
-        super::table::pipe_text(&mut self.out, name).map_err(byte_limit)?;
+        super::table::inline_text(&mut self.out, name, " ").map_err(byte_limit)?;
         self.out
             .write_str(if hidden { " (hidden)\n\n" } else { "\n\n" })
             .map_err(byte_limit)
@@ -241,7 +241,7 @@ impl Book<'_> {
                     }
                 } else {
                     self.out.write_char(' ').map_err(byte_limit)?;
-                    super::table::pipe_text(&mut self.out, text).map_err(byte_limit)?;
+                    super::table::inline_text(&mut self.out, text, "<br>").map_err(byte_limit)?;
                     self.out.write_str(" |").map_err(byte_limit)?;
                 }
             }
@@ -481,7 +481,7 @@ mod tests {
         book.table(grid)?;
         assert_eq!(
             book.out.text,
-            "| a\\|b c | last |\n|----------|----------|\n\n"
+            "| a\\|b<br>c | last |\n|----------|----------|\n\n"
         );
         let mut grid = book.grid();
         grid.cell(0, 0, "a")?;

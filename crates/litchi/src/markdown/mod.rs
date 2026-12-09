@@ -34,6 +34,6 @@
 
 // Re-export public API (format-agnostic helpers live in litchi-markdown)
 pub use litchi_markdown::{
-    EquationStyle, MarkdownOptions, ScriptStyle, StrikethroughStyle, TableStyle, ToMarkdown,
-    unicode,
+    EquationStyle, LineBreakStyle, MarkdownOptions, ScriptStyle, StrikethroughStyle, TableStyle,
+    ToMarkdown, unicode,
 };

@@ -216,7 +216,7 @@ impl Pptx {
 
     /// All slide text for one selected slide, or `None` past the catalog end.
     pub(super) fn slide_text(&self, position: usize) -> Result<Option<String>> {
-        Ok(self.slide(position)?.map(|slide| slide.into_parts().0))
+        Ok(self.slide(position)?.map(|slide| slide.into_parts().text))
     }
 
     /// The number of slide masters in the owner catalog.
