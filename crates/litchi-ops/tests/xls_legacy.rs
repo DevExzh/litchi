@@ -59,6 +59,8 @@ fn assert_read_only(error: &litchi_ops::Error, version: &str) {
     let message = error.message();
     assert!(message.contains(version), "{message}");
     assert!(message.contains("read-only"), "{message}");
+    assert!(message.contains("BIFF8"), "{message}");
+    assert!(!message.contains("--upgrade-biff8"), "{message}");
     assert!(
         error.suggestion().is_some_and(|text| text.contains("XLSX")),
         "the refusal names the conversion: {error}"

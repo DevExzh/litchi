@@ -124,10 +124,14 @@ fn read_only_refusals_suggest_the_convert_command() {
             .path()
             .join(Path::new(relative).file_name().expect("name"));
         std::fs::copy(fixture(relative), &copy).expect("copy");
-        let expected = format!(
-            "convert it with `litchi convert INPUT OUTPUT.{target}` and edit the {} copy",
-            target.to_ascii_uppercase()
-        );
+        let expected = if target == "xlsx" {
+            "use `litchi convert INPUT OUTPUT.xls --upgrade-biff8` for a new BIFF8 copy or `litchi convert INPUT OUTPUT.xlsx` for XLSX".to_owned()
+        } else {
+            format!(
+                "convert it with `litchi convert INPUT OUTPUT.{target}` and edit the {} copy",
+                target.to_ascii_uppercase()
+            )
+        };
         let args = ["set", arg(&copy), path, "--prop", "text=changed"];
         let run = expect(5, args);
         assert!(

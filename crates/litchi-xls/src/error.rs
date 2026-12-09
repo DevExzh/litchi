@@ -596,7 +596,7 @@ impl fmt::Display for Error {
             },
             Error::ReadOnly { version, operation } => write!(
                 f,
-                "{} is read-only ({operation}). Use upgrade_to_biff8 to edit a new XLS copy, or convert to XLSX",
+                "{} is read-only ({operation}). Upgrade the workbook to a new BIFF8 XLS file or convert it to XLSX before editing",
                 crate::legacy::described(*version)
             ),
         }
