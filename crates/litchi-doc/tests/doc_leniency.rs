@@ -820,6 +820,63 @@ fn papx_alignment_padding_is_trimmed_by_default_and_recorded() {
     );
 }
 
+#[test]
+fn damaged_section_tables_are_discarded_as_a_unit_unless_opened_strictly() {
+    let clean = writer_document(|writer| {
+        writer.add_section_break_at_cp(37).unwrap();
+        writer.add_paragraph("Second section").unwrap();
+    });
+    let strict = || OpenOptions::default().leniency(Leniency::Strict);
+    let original = litchi_doc::Package::from_bytes_with_options(&clean, strict()).unwrap();
+    let body = original.document().text().unwrap().to_owned();
+    assert_eq!(original.document().sections().len(), 2);
+
+    let truncated = edit_word_stream(&clean, |word| break_table_pointer(word, 6));
+    // Three CPs precede the two 12-byte SEDs. fcSepx starts at byte 2 in each.
+    let set_second_sepx = |word: &[u8], table: &mut [u8], fc: i32| {
+        let offset = table_pointer(word, 6) + 12 + 12 + 2;
+        table[offset..offset + 4].copy_from_slice(&fc.to_le_bytes());
+    };
+    let bad_offset = edit_table_stream(clean.clone(), |word, table| {
+        set_second_sepx(word, table, i32::try_from(word.len()).unwrap());
+    });
+    let bad_length = edit_table_stream(
+        edit_word_stream(&clean, |word| {
+            word.extend_from_slice(&(-1i16).to_le_bytes())
+        }),
+        |word, table| set_second_sepx(word, table, i32::try_from(word.len() - 2).unwrap()),
+    );
+    for (bytes, message) in [
+        (
+            truncated,
+            "PlcfSed does not contain complete CP and SED arrays",
+        ),
+        (bad_offset, "SEPX size extends beyond WordDocument"),
+        (bad_length, "SEPX contains a negative grpprl size"),
+    ] {
+        let package = litchi_doc::Package::from_bytes(&bytes).unwrap();
+        assert_eq!(package.to_bytes().unwrap(), bytes);
+        let document = package.document();
+        assert_eq!(document.text().unwrap(), body);
+        assert!(document.sections().is_empty());
+        assert!(document.section_at_cp(0).is_none());
+        let report = document.tolerance_report();
+        assert_eq!(report.total(), 1);
+        assert_eq!(
+            report.defects()[0].defect,
+            Defect::AuxiliaryTable(AuxiliaryTableDefect::Sections)
+        );
+        assert_eq!(report.defects()[0].context, 6);
+
+        let error = litchi_doc::Package::from_bytes_with_options(&bytes, strict()).unwrap_err();
+        assert!(matches!(error, litchi_doc::Error::Corrupted(reason) if reason == message));
+        let mut raw = Reader::from_reader_with_options(Cursor::new(bytes), strict()).unwrap();
+        assert!(
+            matches!(raw.document(), Err(litchi_doc::Error::Corrupted(reason)) if reason == message)
+        );
+    }
+}
+
 /// MS-DOC 2.9.17 marks the Brc80 reserved bit "MUST be ignored", and an Ico
 /// above 16 names no color: a section page border carrying either reads with
 /// the bit masked and automatic color, recorded against the SPRM, instead of

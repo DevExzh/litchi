@@ -459,8 +459,8 @@ impl Default for OpenOptions {
 /// ```
 /// use litchi_ops::DocOptions;
 ///
-/// let strict = DocOptions::default();
-/// assert_eq!(strict, DocOptions::new());
+/// let options = DocOptions::default();
+/// assert_eq!(options, DocOptions::new());
 /// ```
 #[cfg(feature = "doc")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -472,11 +472,11 @@ pub struct DocOptions {
 
 #[cfg(feature = "doc")]
 impl DocOptions {
-    /// Leaf defaults: [`litchi_doc::Leniency::Strict`].
+    /// Use the leaf default, [`litchi_doc::Leniency::Permissive`].
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            leniency: litchi_doc::Leniency::Strict,
+            leniency: litchi_doc::Leniency::Permissive,
             source_limits: None,
         }
     }
@@ -498,8 +498,8 @@ impl DocOptions {
 
     /// Set the DOC reader's [`litchi_doc::Leniency`].
     ///
-    /// Every variant applies the same recorded repairs, including the
-    /// stylesheet ones, so the choice does not change what a read returns.
+    /// A strict open returns the parse error for malformed section layout.
+    /// The default open drops the section table and records the defect.
     ///
     /// ```
     /// let options = litchi_ops::DocOptions::new().leniency(litchi_doc::Leniency::Strict);
@@ -603,7 +603,10 @@ mod tests {
     #[cfg(feature = "doc")]
     #[test]
     fn builder_sets_doc_sub_options() {
-        assert_eq!(DocOptions::default().leniency, litchi_doc::Leniency::Strict);
+        assert_eq!(
+            DocOptions::default().leniency,
+            litchi_doc::Leniency::default()
+        );
         let doc = DocOptions::new().leniency(litchi_doc::Leniency::TolerateStylesheetDefects);
         let options = OpenOptions::new().doc(doc);
         assert_eq!(options.doc, Some(doc));

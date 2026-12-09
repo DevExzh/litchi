@@ -29,7 +29,7 @@ use litchi_core::detection::FileFormat;
 /// `litchi_doc::leniency` and `litchi_xls::leniency`:
 ///
 /// 1. **Reference-compatible repairs are applied by default and recorded.**
-///    Under every `Leniency` variant, including the default `Strict`, a
+///    Under every `Leniency` variant, including `Strict`, a
 ///    reader repairs data the specification leaves undefined but real
 ///    producers emit anyway — data Word, Excel, `PowerPoint` and LibreOffice
 ///    read past without complaint. Each repair substitutes the value
@@ -45,6 +45,10 @@ use litchi_core::detection::FileFormat;
 ///    Malformed framing (record, sector or piece-table grammar, ill-formed
 ///    XML), broken stream grammar, unsupported or absent decryption material,
 ///    and configured resource limits are rejected under every variant.
+///
+/// A DOC open treats a broken section layout table as optional by default.
+/// It records the discarded table and reads the body with default section
+/// properties. Explicit DOC strict mode returns the section parse error.
 ///
 /// # When lazily parsed parts contribute
 ///

@@ -360,14 +360,25 @@ impl Document {
         });
         let attached_glossary =
             AttachedGlossary::parse(&fib, &word_document, &table_stream, data_stream.as_deref());
-        // Section ranges feed only layout queries (`sections()`,
-        // `section_at_cp()`), never structural offsets, so a malformed
-        // PlcfSed degrades to the same empty table an absent one produces.
-        let sections = auxiliary_recorded(
-            SectionsTable::parse_recording(&fib, &table_stream, &word_document, &revision_authors),
-            AuxiliaryTableDefect::Sections,
-            &mut tolerance,
-        );
+        let sections = match SectionsTable::parse_recording(
+            &fib,
+            &table_stream,
+            &word_document,
+            &revision_authors,
+        ) {
+            Ok((sections, repairs)) => {
+                tolerance.append(&repairs);
+                sections
+            },
+            Err(PackageError::Corrupted(_))
+                if options.leniency_value() != crate::Leniency::Strict =>
+            {
+                let defect = AuxiliaryTableDefect::Sections;
+                tolerance.record(defect, defect.fib_index());
+                SectionsTable::default()
+            },
+            Err(error) => return Err(error),
+        };
         let shape_anchors = Self::parse_shape_anchors(&fib, &table_stream);
         let header_shape_anchors = Self::parse_header_shape_anchors(&fib, &table_stream);
         let drawing_images = crate::image::DrawingSource::new(
