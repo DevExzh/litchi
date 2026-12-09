@@ -41,7 +41,7 @@ impl Run {
         match self {
             #[cfg(feature = "doc")]
             Self::Doc(run) => {
-                Ok(litchi_doc::parts::text::plain_text_breaks(run.text()?).into_owned())
+                Ok(litchi_doc::parts::text::display_text_breaks(run.text()?).into_owned())
             },
             #[cfg(feature = "docx")]
             Self::Docx(run) => Ok(run.text()?),

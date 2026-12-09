@@ -152,7 +152,7 @@ fn doc_document_view_iterator_uses_forward_leaf_cursor() {
         .expect("decode first paragraph");
     assert!(!first.text().expect("first text").is_empty());
 
-    let text = view
+    let paragraphs = view
         .paragraphs_iter()
         .expect("paragraph iterator")
         .map(|paragraph| {
@@ -162,9 +162,12 @@ fn doc_document_view_iterator_uses_forward_leaf_cursor() {
                 .expect("text")
                 .to_owned()
         })
-        .collect::<Vec<_>>()
-        .join("\r");
-    assert_eq!(text, file.text().expect("plain text").trim_end());
+        .collect::<Vec<_>>();
+    // This document has a page break in its own paragraph.
+    assert!(paragraphs.iter().any(|text| text == "\n"));
+    let whole = file.text().expect("plain text");
+    assert!(whole.contains("End of page 1\r\r\rThis is page two."));
+    assert_eq!(paragraphs.join("\n"), whole.trim_end().replace('\r', "\n"));
 }
 
 #[cfg(feature = "pptx")]

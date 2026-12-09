@@ -22,7 +22,7 @@ use crate::node::{
     ViewOptions,
 };
 use crate::value::{Color, Length};
-use litchi_doc::parts::text::plain_text_breaks;
+use litchi_doc::parts::text::display_text_breaks;
 
 /// The longest DOC path: `/body/tbl[N]/tr[N]/tc[N]/p[N]/r[N]`.
 const MAX_STEPS: usize = 6;
@@ -322,9 +322,9 @@ impl<'f> Node<'f> {
         match &self.item {
             Item::BodyParagraph { position, text, .. } => {
                 if let Some(text) = text {
-                    return Ok(Some(plain_text_breaks(text)));
+                    return Ok(Some(display_text_breaks(text)));
                 }
-                Ok(Some(plain_text_breaks(
+                Ok(Some(display_text_breaks(
                     self.doc.body_paragraph_at(*position)?.ok_or_else(|| {
                         crate::Error::new(
                             crate::Code::PathNotFound,
@@ -391,15 +391,19 @@ impl<'f> Node<'f> {
                 text.truncate(end);
                 Ok(Some(Cow::Owned(text)))
             },
-            Item::FormField(form) => Ok(form.cached_result().map(plain_text_breaks)),
-            Item::Revision(rev) => Ok(Some(plain_text_breaks(
+            Item::FormField(form) => Ok(form.cached_result().map(display_text_breaks)),
+            Item::Revision(rev) => Ok(Some(display_text_breaks(
                 self.doc.reader()?.revision_text(rev),
             ))),
             Item::Hyperlink(link) => Ok(Some(link.text())),
             Item::Field(field) | Item::Toc(field) => {
                 Ok(field.result.as_deref().map(super::marks::result_text))
             },
-            Item::TextBox(text_box) => Ok(Some(visible(&text_box.text_box.text))),
+            Item::TextBox(text_box) => {
+                // The last stored paragraph mark closes the text-box story.
+                let text = &text_box.text_box.text;
+                Ok(Some(visible(text.strip_suffix('\r').unwrap_or(text))))
+            },
             _ => Ok(None),
         }
     }

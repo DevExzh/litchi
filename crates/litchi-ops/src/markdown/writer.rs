@@ -484,11 +484,7 @@ fn cell_parts(
                 },
                 None => {
                     for run in paragraph.runs()? {
-                        text.extend(
-                            run.displayed_text()
-                                .chars()
-                                .map(|c| if c == '\r' { '\n' } else { c }),
-                        );
+                        text.push_str(&run.displayed_text());
                     }
                 },
             }
@@ -1675,7 +1671,7 @@ impl MarkdownWriter {
         }
         #[cfg(feature = "doc")]
         if let Run::Doc(native) = run {
-            let shown = native.displayed_text();
+            let shown = doc_run_markdown_text(native)?;
             if shown.contains('\r') {
                 for (index, part) in shown.split('\r').enumerate() {
                     if index > 0 {
@@ -2847,12 +2843,28 @@ pub(super) fn write_link_end(output: &mut String, destination: &str, title: Opti
     output.push(')');
 }
 
+/// Preserve page and column boundaries until a detached DOC run is rendered.
+#[cfg(feature = "doc")]
+fn doc_run_markdown_text(run: &litchi_doc::Run) -> Result<std::borrow::Cow<'_, str>> {
+    let raw = run.text()?;
+    let props = run.properties();
+    if !raw.contains(['\x0c', '\x0e']) || (props.is_spec && props.symbol.is_some()) {
+        return Ok(run.displayed_text());
+    }
+    let text = litchi_doc::parts::text::plain_text_breaks(raw);
+    if props.is_spec && raw.contains('\0') {
+        Ok(std::borrow::Cow::Owned(text.replace('\0', "")))
+    } else {
+        Ok(text)
+    }
+}
+
 /// A run's text as the document displays it: a DOC run shows the characters
 /// its special characters stand for ([`litchi_doc::Run::displayed_text`]).
 fn displayed_run_text(run: &Run) -> Result<String> {
     match run {
         #[cfg(feature = "doc")]
-        Run::Doc(run) => Ok(run.displayed_text().into_owned()),
+        Run::Doc(run) => Ok(doc_run_markdown_text(run)?.into_owned()),
         #[allow(
             unreachable_patterns,
             reason = "the other variants depend on enabled formats"
@@ -2894,7 +2906,11 @@ fn displayed_paragraph_text(paragraph: &Paragraph) -> Result<String> {
         Paragraph::Doc(doc) => {
             let runs = doc.runs()?;
             if runs.iter().any(|run| run.properties().is_spec) {
-                Ok(runs.iter().map(litchi_doc::Run::displayed_text).collect())
+                let mut text = String::new();
+                for run in &runs {
+                    text.push_str(&doc_run_markdown_text(run)?);
+                }
+                Ok(text)
             } else {
                 Ok(litchi_doc::parts::text::plain_text_breaks(doc.text()?).into_owned())
             }

@@ -21,10 +21,28 @@ pub fn plain_text_breaks(text: &str) -> std::borrow::Cow<'_, str> {
     std::borrow::Cow::Owned(text.chars().map(plain_text_char).collect())
 }
 
-pub(crate) fn plain_text_char(c: char) -> char {
+fn plain_text_char(c: char) -> char {
     match c {
         '\x0b' => '\n',
         '\x0c' | '\x0e' => '\r',
+        other => other,
+    }
+}
+
+/// Display stored Word text in a paragraph, run or node. Manual, page,
+/// section and column breaks and stored paragraph marks are represented by LF.
+#[must_use]
+pub fn display_text_breaks(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains(['\x0b', '\x0c', '\x0e', '\r']) {
+        std::borrow::Cow::Owned(text.chars().map(display_text_char).collect())
+    } else {
+        std::borrow::Cow::Borrowed(text)
+    }
+}
+
+pub(crate) fn display_text_char(c: char) -> char {
+    match c {
+        '\x0b' | '\x0c' | '\x0e' | '\r' => '\n',
         other => other,
     }
 }

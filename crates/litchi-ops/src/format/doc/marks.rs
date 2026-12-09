@@ -63,8 +63,7 @@ pub(super) fn visible(text: &str) -> Cow<'_, str> {
 
 fn visible_char(c: char) -> Option<char> {
     match c {
-        '\x0b' => Some('\n'),
-        '\x0c' | '\x0e' => Some('\r'),
+        '\x0b' | '\x0c' | '\x0e' | '\r' => Some('\n'),
         '\t' | '\n' => Some(c),
         _ if c.is_control() => None,
         _ => Some(c),

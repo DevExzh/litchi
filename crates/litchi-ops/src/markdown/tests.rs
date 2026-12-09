@@ -100,7 +100,7 @@ mod doc_lists {
         let file = crate::open_bytes(bytes).unwrap();
         assert_eq!(file.text().unwrap(), "A\nB\rC\rD\r");
         let node = file.get("/body/p[1]").unwrap();
-        assert_eq!(node.view().text().unwrap().as_deref(), Some("A\nB\rC\rD"));
+        assert_eq!(node.view().text().unwrap().as_deref(), Some("A\nB\nC\nD"));
         for styles in [false, true] {
             let soft = MarkdownOptions::new().with_styles(styles);
             let hard = soft.with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
@@ -122,6 +122,47 @@ mod doc_lists {
                 );
             }
         }
+    }
+
+    #[test]
+    fn doc_displayed_paragraphs_runs_nodes_and_views_use_lf() {
+        let bytes = doc_with_overrides(&[
+            ("Postsecondary Education\x0cTHE PROGRAM", None),
+            ("\x0e", None),
+        ]);
+        let file = crate::open_bytes(bytes).unwrap();
+        let doc = file.document().unwrap();
+        let paragraphs = doc.paragraphs().unwrap();
+        let expected = "Postsecondary Education\nTHE PROGRAM";
+        assert_eq!(paragraphs[0].text().unwrap(), expected);
+        assert_eq!(paragraphs[0].runs().unwrap()[0].text().unwrap(), expected);
+        for path in ["/body/p[1]", "/body/p[1]/r[1]"] {
+            assert_eq!(
+                file.get(path).unwrap().view().text().unwrap().as_deref(),
+                Some(expected)
+            );
+        }
+        assert_eq!(
+            file.get("/body/p[2]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("\n")
+        );
+        assert_eq!(
+            file.view(crate::view::Mode::Text).unwrap(),
+            format!("{expected}\n\n\n")
+        );
+        assert_eq!(
+            file.text().unwrap(),
+            "Postsecondary Education\rTHE PROGRAM\r\r\r"
+        );
+        let mut bytes = Vec::new();
+        doc.write_text_to(&mut bytes, litchi_core::TextOutputOptions::default())
+            .unwrap();
+        assert_eq!(bytes, b"Postsecondary Education\rTHE PROGRAM\r\r");
     }
 
     #[test]

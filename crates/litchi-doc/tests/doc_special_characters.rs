@@ -50,7 +50,7 @@ fn stored_run_breaks_have_plain_text_separators_when_displayed() {
     let runs = paragraphs[0].runs().unwrap();
     let run = &runs[0];
     assert_eq!(run.text().unwrap(), "A\x0bB\x0cC\x0eD");
-    assert_eq!(run.displayed_text(), "A\nB\rC\rD");
+    assert_eq!(run.displayed_text(), "A\nB\nC\nD");
 }
 
 #[test]

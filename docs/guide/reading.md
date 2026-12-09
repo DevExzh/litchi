@@ -324,7 +324,8 @@ one source line. Inside a heading, Soft uses a space and Hard uses `<br>`.
 Only breaks between a block’s contents produce line-break markup.
 
 In binary Word text extraction, a manual line break becomes LF. A page,
-section or column break becomes CR, the paragraph separator used by DOC.
+section or column break becomes CR in whole-file and streaming text. Paragraphs,
+runs, nodes and document views use LF for all three break characters.
 In Markdown those page and column boundaries start new paragraphs. Within
 a table cell all three break characters start a new line.
 

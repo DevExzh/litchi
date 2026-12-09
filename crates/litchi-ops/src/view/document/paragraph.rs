@@ -41,7 +41,7 @@ impl Paragraph {
         match self {
             #[cfg(feature = "doc")]
             Self::Doc(paragraph) => {
-                Ok(litchi_doc::parts::text::plain_text_breaks(paragraph.text()?).into_owned())
+                Ok(litchi_doc::parts::text::display_text_breaks(paragraph.text()?).into_owned())
             },
             #[cfg(feature = "docx")]
             Self::Docx(paragraph) => Ok(paragraph.text()?.to_owned()),
