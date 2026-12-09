@@ -10,8 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
-- Binary Word exposes pictures, tracked revisions, legacy form fields, comment ranges and additional formatting through the unified API. Embedded bitmaps can be replaced and tracked insertions and deletions accepted or rejected.
-- DOC paragraph edits retain picture and field anchors, inherit the starting run’s formatting and report adjusted proofing and smart-tag ranges.
+- Binary Word exposes pictures, tracked revisions, legacy form fields, comment anchors and additional formatting through the unified API. Embedded bitmaps can be replaced and tracked insertions and deletions accepted or rejected; embedded-object previews read their `progId` and refuse replacement.
+- DOC paragraph edits retain picture and field anchors, keep the runs of unchanged words, continue the preceding run’s formatting for typed text and report adjusted proofing and smart-tag ranges with the edit (`Patch::advisory_adjustments`).
 - Conversion output fidelity checks are enabled by default. Use Rust's `ConversionOptions::new().verify_output(false)`, CLI `--no-verify-output` or Python `verify_output=False` to skip them.
   For DOC to DOCX, disabling verification also skips the read-back that can reject unreadable output. PPT shapes are checked before equation edits in both modes.
 - PPT and PPTX presentation nodes expose list styles, paragraph indentation, shape fills and outlines, table cell spans, picture crops, slide transitions and direct backgrounds.
@@ -294,6 +294,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOC reads end a section-marked paragraph before a table on its own and recover table marks from malformed PAPX runs. Some files therefore get different `/body/p[N]` addresses, paragraph counts and table boundaries.
 - Legacy Word reads, Markdown exports and conversions share repeated formatting. DOCX-to-DOC conversion applies equations and page setup in a single document edit.
 
 - `litchi_convert::Error::UnknownSource` now says “the source is not a recognized document of a format this build converts”.
