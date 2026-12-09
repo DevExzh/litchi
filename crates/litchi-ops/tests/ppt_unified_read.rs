@@ -699,3 +699,47 @@ fn authored_officeart_and_paragraph_properties_are_queryable() {
         );
     }
 }
+
+#[test]
+fn random_bars_transition_reads_as_the_pptx_token() {
+    use litchi_ppt::transition::{TransitionInfo, TransitionType};
+    let mut b = Builder::new();
+    let s = b.add_slide().unwrap();
+    b.set_slide_transition(
+        s,
+        TransitionInfo::with_type(TransitionType::RandomBars)
+            .with_direction(litchi_ppt::transition::TransitionDirection::Vertical),
+    )
+    .unwrap();
+    let bytes = b.build().unwrap().to_bytes().unwrap();
+    let transition = |file: &File| {
+        file.get("/slide[1]")
+            .unwrap()
+            .view()
+            .format()
+            .unwrap()
+            .find(|p| p.key() == "transition")
+            .map(|p| p.to_string())
+    };
+    let value = transition(&eager(&bytes)).unwrap();
+    assert_eq!(value, "randomBar");
+    assert_eq!(
+        transition(&litchi_ops::open_bytes(bytes).unwrap()).as_deref(),
+        Some("randomBar")
+    );
+    // The value read from PPT is accepted as is by the PPTX writer.
+    #[cfg(feature = "pptx")]
+    {
+        let pptx = include_bytes!(
+            "../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.pptx"
+        );
+        let edited = litchi_ops::open_bytes(pptx.to_vec())
+            .unwrap()
+            .set(
+                "/slide[1]",
+                litchi_ops::props! { litchi_ops::Key::wire("transition") => value },
+            )
+            .unwrap();
+        assert_eq!(transition(&edited).as_deref(), Some("randomBar"));
+    }
+}
