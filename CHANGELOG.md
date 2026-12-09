@@ -299,6 +299,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- DOC page and column breaks at a paragraph edge preserve its heading or list marker. Binary PowerPoint paragraph marks become spaces in slide titles and blank lines in body text. RTF bare CR and CRLF each render one line break. Packaged, source-backed and flat ODP presentations expose `slide_texts_with_line_breaks`, and Markdown shares the opened presentation’s tolerance report.
 - **Breaking** Add `line_break_style: LineBreakStyle::Soft` or `..Default::default()` to exhaustive Rust `MarkdownOptions` literals. DOC text and Markdown now preserve manual line, page and column breaks. DOC table-cell node text retains line feeds (LF), and `litchi_doc::Cell::text` maps a stored `0x0C` to LF.
 - DOC comment anchors resolve to the containing or preceding body paragraph. DOC-to-DOCX conversion keeps comment marks in the main story and reports relocated references.
 - DOC, DOCX, RTF and ODT Markdown exports omit review comments and retain the selected text.
