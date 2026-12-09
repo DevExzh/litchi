@@ -48,6 +48,11 @@ pub(crate) struct BlockGrouper {
 impl BlockGrouper {
     /// Place the next paragraph, whose table depth is `depth`.
     pub(crate) fn place(&mut self, depth: u32, only_section_mark: bool) -> Placement {
+        // A section mark with no text right after a table only ends the
+        // table and its section; it holds nothing to read or edit, so it is
+        // not exposed as a body paragraph and later `/body/p[N]` addresses
+        // do not shift. A section mark that ends text before a table is a
+        // paragraph: its text is content.
         if self.table_open && only_section_mark {
             self.table_open = false;
             return Placement::TableSeparator;
