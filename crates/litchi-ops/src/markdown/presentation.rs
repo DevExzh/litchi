@@ -73,12 +73,13 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
         let (first_line, body) = split_title_and_body(text);
         // An ATX heading occupies one Markdown source line. A multiline
         // title belongs below the numbered heading so its breaks can render.
-        let (first_line, body) =
-            if options.line_break_style == LineBreakStyle::Hard && first_line.contains('\x0b') {
-                ("", text.as_str())
-            } else {
-                (first_line, body)
-            };
+        let (first_line, body) = if options.line_break_style == LineBreakStyle::Hard
+            && first_line.contains(['\x0b', '\u{2028}'])
+        {
+            ("", text.as_str())
+        } else {
+            (first_line, body)
+        };
         let header_text = if first_line.is_empty() {
             format!("# Slide {}", slide_num)
         } else {
@@ -210,7 +211,7 @@ fn odp_text(page: &litchi_odp::scene::Page) -> Option<String> {
 /// Escape literal slide text. PowerPoint uses a vertical tab for a manual break.
 pub(super) fn write_slide_text(out: &mut String, text: &str, options: &MarkdownOptions) {
     if options.line_break_style == LineBreakStyle::Hard {
-        for (i, part) in text.split('\x0b').enumerate() {
+        for (i, part) in text.split(['\x0b', '\u{2028}']).enumerate() {
             if i > 0 {
                 out.push_str("\\\n");
             }
