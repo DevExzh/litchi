@@ -12,7 +12,7 @@ pub struct PptxSlide {
     pub text: String,
     /// The slide's name (`p:cSld@name`).
     pub name: Option<String>,
-    #[cfg(feature = "markdown")]
+    #[cfg(all(feature = "pptx", feature = "markdown"))]
     pub(crate) line_breaks: Vec<std::ops::Range<usize>>,
 }
 
@@ -27,7 +27,7 @@ pub struct PptSlide {
     pub slide_number: usize,
     /// The number of shapes on the slide.
     pub shape_count: usize,
-    #[cfg(feature = "markdown")]
+    #[cfg(all(feature = "ppt", feature = "markdown"))]
     pub(crate) line_breaks: Vec<std::ops::Range<usize>>,
 }
 
