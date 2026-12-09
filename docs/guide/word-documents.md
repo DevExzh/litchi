@@ -63,7 +63,10 @@ In DOC and DOCX, `/comments/comment[N]` exposes a read-only `anchoredTo`
 path. A ranged comment points to the paragraph containing the range start.
 A point comment points to the paragraph containing its reference. In DOC, a
 position between body paragraphs or in a later story resolves to the nearest
-preceding body paragraph, including a paragraph in a table cell.
+preceding body paragraph, including a paragraph in a table cell. DOC-to-DOCX
+conversion writes a repaired reference at the end of that paragraph and
+reports an approximated comment attachment. A range that crosses out of the
+main story becomes a point comment.
 
 The DOC comment count includes every stored reference. A comment whose
 annotation marker or final paragraph mark fails validation has no readable
