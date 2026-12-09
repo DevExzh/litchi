@@ -107,6 +107,7 @@ pub enum Change {
 /// Occurrences of one translation decision. Unhandled record types and omitted
 /// sheet types have separate entries. Offsets refer to the original BIFF stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Record {
     /// The decision made by the reader.
     pub change: Change,
@@ -124,6 +125,7 @@ pub struct Record {
 
 /// Fidelity information accompanying a newly written BIFF8 workbook.
 #[derive(Debug, Default)]
+#[non_exhaustive]
 pub struct Report {
     /// Source record decisions, grouped by kind.
     pub records: Vec<Record>,
@@ -151,6 +153,7 @@ pub struct Report {
 
 /// One new, editable BIFF8 package and its fidelity report.
 #[derive(Debug)]
+#[non_exhaustive]
 pub struct Upgraded {
     /// The workbook to publish to a separate destination.
     pub package: Package,
