@@ -308,30 +308,35 @@ fn mixed_formatting_crosses_fkp_pages_and_inherits_the_starting_run() {
 }
 
 #[test]
-fn a_section_mark_and_the_following_empty_paragraph_have_distinct_targets() {
+fn the_first_body_edit_addresses_the_empty_paragraph_after_the_last_table_row() {
     let file = open_bytes(fixture("govdocs1/doc/828223.doc")).unwrap();
-    assert_eq!(
-        file.set("/body/p[1]", props! {Key::wire("text")=>"marker"})
-            .unwrap_err()
-            .code(),
-        crate::Code::UnsupportedCapability
-    );
+    assert!(file.find("/body/p[2]").unwrap().is_none());
+    let table_path = "/body/tbl[1]";
+    let before = file.get(table_path).unwrap().view().child_count().unwrap();
     let edited = file
-        .set("/body/p[2]", props! {Key::wire("text")=>"marker"})
+        .set("/body/p[1]", props! {Key::wire("text")=>"marker"})
         .unwrap();
     let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
-    for (path, text) in [("/body/p[1]", ""), ("/body/p[2]", "marker")] {
-        assert_eq!(
-            reopened
-                .get(path)
-                .unwrap()
-                .view()
-                .text()
-                .unwrap()
-                .as_deref(),
-            Some(text)
-        );
-    }
+    assert_eq!(
+        reopened
+            .get("/body/p[1]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .as_deref(),
+        Some("marker")
+    );
+    assert!(reopened.find("/body/p[2]").unwrap().is_none());
+    assert_eq!(
+        reopened
+            .get(table_path)
+            .unwrap()
+            .view()
+            .child_count()
+            .unwrap(),
+        before
+    );
 }
 
 #[test]
@@ -550,5 +555,113 @@ fn editing_within_a_mixed_paragraph_preserves_the_prefix_and_suffix_runs() {
                 .trim_end_matches(" last")
         );
         assert_eq!(underlined, " last");
+    }
+}
+
+/// The writer supplies the section PLC and the PAPX on either side. Use a
+/// section mark at the end of the requested paragraph in its original piece.
+fn section_followed_by_table(heading: &str, prior_table: bool) -> Vec<u8> {
+    use litchi_cfb::{OleFile, OleFileLimits, OleWriter};
+    use litchi_doc::parts::piece_table::PieceTable;
+    let mut builder = Builder::new();
+    if prior_table {
+        // A flow table already supplies the following empty paragraph.
+        builder.add_table_in_flow(1, 1).unwrap();
+    } else {
+        builder.add_paragraph(heading).unwrap();
+    }
+    builder.add_table_in_flow(1, 1).unwrap();
+    let paragraph = builder
+        .build()
+        .unwrap()
+        .document()
+        .body_paragraph(Position::new(0))
+        .unwrap()
+        .unwrap();
+    assert_eq!(paragraph.text().unwrap(), heading);
+    let end = paragraph.cp_range().unwrap().end();
+    builder.add_section_break_at_cp(end).unwrap();
+    let source = bytes(builder);
+    let doc = litchi_doc::Package::from_bytes(&source).unwrap().document();
+    let mut ole = OleFile::open(Cursor::new(source), OleFileLimits::default()).unwrap();
+    let table_name = if doc.fib().which_table_stream() {
+        "1Table"
+    } else {
+        "0Table"
+    };
+    let table = ole.open_stream(&[table_name]).unwrap();
+    let (offset, len) = doc.fib().get_table_pointer(33).unwrap();
+    let pieces = PieceTable::parse(&table[offset as usize..(offset + len) as usize]).unwrap();
+    let fc = pieces.cp_to_fc(end - 1).unwrap() as usize;
+    let mut writer = OleWriter::new();
+    for path in ole.list_streams() {
+        let names = path.iter().map(String::as_str).collect::<Vec<_>>();
+        let mut data = ole.open_stream(&names).unwrap();
+        if names == ["WordDocument"] {
+            assert_eq!(data[fc], b'\r');
+            data[fc] = 0x0c;
+        }
+        writer.create_stream(&names, &data).unwrap();
+    }
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    output.into_inner()
+}
+
+#[test]
+fn a_section_before_a_table_preserves_the_body_paragraph_identity() {
+    for (heading, prior_table) in [("first", false), ("", false), ("", true)] {
+        let input = section_followed_by_table(heading, prior_table);
+        let doc = litchi_doc::Package::from_bytes(&input).unwrap().document();
+        assert_eq!(
+            doc.paragraph_count().unwrap(),
+            doc.paragraphs().unwrap().len()
+        );
+        assert_eq!(
+            doc.paragraph_count().unwrap(),
+            doc.paragraphs_iter().count()
+        );
+        let blocks = doc.body_blocks().unwrap();
+        let tables = 1 + usize::from(prior_table);
+        assert_eq!(blocks.count(litchi_doc::StoryBlockKind::Table), tables);
+        assert_eq!(doc.table_count().unwrap(), tables);
+        assert_eq!(doc.tables().unwrap().len(), tables);
+        let file = open_bytes(input).unwrap();
+        let tail = if prior_table {
+            assert_eq!(blocks.count(litchi_doc::StoryBlockKind::Paragraph), 1);
+            "/body/p[1]"
+        } else {
+            assert_eq!(blocks.count(litchi_doc::StoryBlockKind::Paragraph), 2);
+            assert_eq!(
+                file.get("/body/p[1]")
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .as_deref(),
+                Some(heading)
+            );
+            assert_eq!(
+                file.set("/body/p[1]", props! {Key::wire("text")=>"wrong"})
+                    .unwrap_err()
+                    .code(),
+                crate::Code::UnsupportedCapability
+            );
+            "/body/p[2]"
+        };
+        let edited = file
+            .set(tail, props! {Key::wire("text")=>"changed"})
+            .unwrap();
+        let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
+        assert_eq!(
+            reopened
+                .get(tail)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some("changed")
+        );
     }
 }

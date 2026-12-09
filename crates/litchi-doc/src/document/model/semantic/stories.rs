@@ -178,7 +178,8 @@ impl StoryIndex {
                     return ControlFlow::Break(());
                 };
                 paragraph_ends.push(end);
-                let kind = match grouper.place(depth) {
+                let only_section_mark = end - start == 1 && extractor.is_table_section_end(end);
+                let kind = match grouper.place(depth, only_section_mark) {
                     Placement::Paragraph => StoryBlockKind::Paragraph,
                     Placement::TableStart => StoryBlockKind::Table,
                     Placement::TableContinue => {
@@ -187,7 +188,9 @@ impl StoryIndex {
                         }
                         return ControlFlow::Continue(());
                     },
-                    Placement::Orphan => return ControlFlow::Continue(()),
+                    Placement::Orphan | Placement::TableSeparator => {
+                        return ControlFlow::Continue(());
+                    },
                 };
                 let (Ok(position), Ok(ordinal)) = (
                     u32::try_from(blocks.len()),
@@ -621,6 +624,44 @@ impl Document {
         Ok(index)
     }
 
+    /// A body paragraph and the first cell of the next section cannot form
+    /// one paragraph. Use PlcfSed to distinguish the section mark from a
+    /// page break and the PAPX at each paragraph mark to prove membership.
+    pub(super) fn table_section_ends(&self) -> &[u32] {
+        self.0.table_section_ends.get_or_init(|| {
+            let Some(pap) = self.0.pap_bin_table.as_ref() else {
+                return Box::default();
+            };
+            let text = &self.0.text_extractor;
+            self.sections()
+                .windows(2)
+                .filter_map(|sections| {
+                    let end = sections[0].end_cp;
+                    let mark = end.checked_sub(1)?;
+                    if sections[1].start_cp != end
+                        || text.text_at_range(mark, end) != "\x0c"
+                        || pap.properties_at(mark)?.in_table
+                    {
+                        return None;
+                    }
+                    let following = text.text_at_range(end, sections[1].end_cp);
+                    let boundary = following.find(['\r', '\x07'])?;
+                    let offset =
+                        u32::try_from(following[..boundary].encode_utf16().count()).ok()?;
+                    pap.properties_at(end.checked_add(offset)?)?
+                        .in_table
+                        .then_some(end)
+                })
+                .collect()
+        })
+    }
+
+    pub(super) fn is_standalone_section_mark(&self, paragraph: &Paragraph) -> bool {
+        paragraph.cp_range().is_some_and(|r| {
+            r.len() == 1 && self.table_section_ends().binary_search(&r.end()).is_ok()
+        })
+    }
+
     /// A paragraph extractor over the story range `range`.
     fn story_extractor(&self, range: CpRange) -> ParagraphExtractor<'_> {
         ParagraphExtractor::new_with_story_range(
@@ -631,6 +672,7 @@ impl Document {
             (range.start, range.end),
             self.0.stylesheet.as_ref(),
         )
+        .with_table_section_ends(self.table_section_ends())
     }
 
     /// Build the paragraphs at `paragraphs` of the story `index` describes.

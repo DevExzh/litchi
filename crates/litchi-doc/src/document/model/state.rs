@@ -265,6 +265,9 @@ pub(in crate::document) struct DocumentState {
     /// Memoized per-story element indexes, a weighted clean-value cache; see
     /// [`Document::story_blocks`].
     pub(in crate::document) story_indexes: super::semantic::stories::StoryIndexCache,
+    /// Main-story section ends that separate a body paragraph from a table.
+    pub(in crate::document) table_section_ends: OnceLock<Box<[u32]>>,
+
     /// The Word 6.0/95 release that wrote a lowered document, or `None` for
     /// a Word 97 or later document.
     pub(in crate::document) word_version: Option<crate::word6::Version>,

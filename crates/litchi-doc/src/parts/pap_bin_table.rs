@@ -58,8 +58,8 @@ pub struct ParagraphRun {
     pub(crate) initial_style_index: Option<u16>,
     /// Version-specific paragraph-height metadata from `BxPap`.
     pub paragraph_height: Option<ParagraphHeight>,
-    /// Whether the PAPX could not be read, so the run carries default
-    /// properties in its place (recorded as [`PapxDefect::Run`]).
+    /// Whether the full PAPX could not be read. The run then carries
+    /// default formatting and any proven table marks ([`PapxDefect::Run`]).
     #[allow(
         dead_code,
         reason = "the public owned run retains this field for Debug and Clone"
@@ -259,9 +259,16 @@ impl PapBinTable {
                                     },
                                     Err(_) => {
                                         tolerance.record(PapxDefect::Run, context);
+                                        let marks = Self::table_marks_after_format_error(
+                                            grpprl,
+                                            piece_modifier,
+                                            data_stream,
+                                            &mut visited,
+                                        )
+                                        .unwrap_or_default();
                                         (
                                             ParagraphFormat {
-                                                properties: Arc::default(),
+                                                properties: Arc::new(marks),
                                                 direct_grpprl: Vec::new(),
                                                 initial_style_index: None,
                                                 unread: true,
@@ -368,24 +375,7 @@ impl PapBinTable {
             (Some(u16::from(grpprl_and_istd[0])), &[][..])
         };
 
-        // Validate the full direct group before following any indirection.
-        let parsed = Grpprl::parse(direct_sprms)?;
-        let expanded = if let Some(data) = data_stream {
-            visited.clear();
-            Self::expand_parsed_indirections(direct_sprms, parsed, data, visited, 0)?
-        } else {
-            if parsed.iter().any(|sprm| {
-                matches!(
-                    sprm.opcode,
-                    SPRM_P_HUGE_PAPX | SPRM_P_TABLE_PROPS | SPRM_P_TABLE_PROPS_LEGACY
-                )
-            }) {
-                return Err(PackageError::Corrupted(
-                    "PAPX data indirection requires a Data Stream".to_string(),
-                ));
-            }
-            None
-        };
+        let (parsed, expanded) = Self::expanded_group(direct_sprms, data_stream, visited)?;
         let sprms = expanded.as_deref().unwrap_or(direct_sprms);
 
         // With no expansion and no piece modifier the concatenation reproduces
@@ -414,6 +404,53 @@ impl PapBinTable {
             properties.style_index = style_index;
         }
         Ok((properties, direct_grpprl, style_index))
+    }
+
+    /// A malformed table layout does not cancel valid paragraph marks in
+    /// the same PAPX. The marks identify table cells and rows independently
+    /// of their widths or padding ([MS-DOC] 2.4.3).
+    fn table_marks_after_format_error(
+        grpprl_and_istd: &[u8],
+        piece_modifier: &[u8],
+        data_stream: Option<&[u8]>,
+        visited: &mut HashSet<u32>,
+    ) -> Option<ParagraphProperties> {
+        let direct_sprms = grpprl_and_istd.get(2..).unwrap_or_default();
+        let (parsed, expanded) = Self::expanded_group(direct_sprms, data_stream, visited).ok()?;
+        let direct = match expanded.as_deref() {
+            Some(sprms) => Grpprl::parse(sprms).ok()?,
+            None => parsed,
+        };
+        let marks =
+            ParagraphProperties::direct_table_marks(direct, Grpprl::parse(piece_modifier).ok()?)
+                .ok()?;
+        marks.in_table.then_some(marks)
+    }
+
+    fn expanded_group<'a>(
+        direct_sprms: &'a [u8],
+        data_stream: Option<&[u8]>,
+        visited: &mut HashSet<u32>,
+    ) -> Result<(Grpprl<'a>, Option<Vec<u8>>)> {
+        // Validate the full direct group before following any indirection.
+        let parsed = Grpprl::parse(direct_sprms)?;
+        let expanded = if let Some(data) = data_stream {
+            visited.clear();
+            Self::expand_parsed_indirections(direct_sprms, parsed, data, visited, 0)?
+        } else {
+            if parsed.iter().any(|sprm| {
+                matches!(
+                    sprm.opcode,
+                    SPRM_P_HUGE_PAPX | SPRM_P_TABLE_PROPS | SPRM_P_TABLE_PROPS_LEGACY
+                )
+            }) {
+                return Err(PackageError::Corrupted(
+                    "PAPX data indirection requires a Data Stream".to_string(),
+                ));
+            }
+            None
+        };
+        Ok((parsed, expanded))
     }
 
     /// Expand `sprmPHugePapx`/`sprmPTableProps` `PrcData` references.
@@ -589,6 +626,24 @@ impl PapBinTable {
 mod tests {
     use super::*;
     use crate::leniency::Leniency;
+
+    #[test]
+    fn unreadable_table_padding_preserves_only_valid_direct_table_marks() {
+        // The row has valid in-table and row-end SPRMs and a malformed
+        // default padding operand. The standalone TAP decoder stays strict.
+        let row = [
+            0, 0, 0x16, 0x24, 1, 0x17, 0x24, 1, 0x34, 0xd6, 6, 0, 3, 1, 3, 0, 0,
+        ];
+        assert!(PapBinTable::parse_properties(&row, &[], None, None).is_err());
+        let recover = |bytes: &[u8], modifier: &[u8]| {
+            PapBinTable::table_marks_after_format_error(bytes, modifier, None, &mut HashSet::new())
+        };
+        let props = recover(&row, &[]).unwrap();
+        assert!(props.in_table && props.is_table_row_end);
+        assert!(props.table_properties.is_none());
+        assert!(recover(&row[..row.len() - 1], &[]).is_none());
+        assert!(recover(&row, &[0x16, 0x24, 0]).is_none());
+    }
 
     fn style_record(
         invariant_id: u16,

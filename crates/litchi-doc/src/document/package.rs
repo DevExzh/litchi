@@ -616,6 +616,7 @@ impl Document {
             font_table_source,
             font_table: std::sync::OnceLock::new(),
             story_indexes: super::model::StoryIndexCache::new(),
+            table_section_ends: Default::default(),
             word_version: word6,
             word6_omissions: word6_omissions.into_boxed_slice(),
             write_version,

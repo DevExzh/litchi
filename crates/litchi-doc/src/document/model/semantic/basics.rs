@@ -57,7 +57,11 @@ impl Document {
                 .get_all_subdoc_ranges()
                 .into_iter()
                 .map(|(_, start_cp, end_cp)| (start_cp, end_cp)),
-        )
+        )?
+        .checked_add(self.table_section_ends().len())
+        .ok_or_else(|| {
+            PackageError::Corrupted("DOC paragraph count exceeds the addressable range".to_owned())
+        })
     }
 
     /// Get the number of tables in the document.
@@ -86,7 +90,10 @@ impl Document {
             .paragraphs()?
             .iter()
             .filter(|paragraph| {
-                grouper.place(paragraph.properties().table_depth()) == Placement::TableStart
+                grouper.place(
+                    paragraph.properties().table_depth(),
+                    self.is_standalone_section_mark(paragraph),
+                ) == Placement::TableStart
             })
             .count())
     }

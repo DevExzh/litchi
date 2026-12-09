@@ -192,7 +192,7 @@
 - Upstream path: `by_type/doc.zip`, member `500/500883.doc`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
 
-`doc/828223.doc` is a Word document with adjacent section and paragraph marks following a table.
+`doc/828223.doc` is a Word form with a table-row mark followed by an empty body paragraph.
 
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
 - Upstream path: `by_type/doc.zip`, member `828/828223.doc`.
