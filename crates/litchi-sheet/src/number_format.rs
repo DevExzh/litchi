@@ -349,6 +349,11 @@ mod tests {
             (1.5, "[$€-407]0.00", "€1.50"),
             (3.0, "00000", "00003"),
             (60.0, "yyyy-mm-dd", "1900-02-29"),
+            (1.0, "dddd", "Sunday"),
+            (59.0, "ddd", "Tue"),
+            (60.0, "dddd", "Wednesday"),
+            (61.0, "dddd", "Thursday"),
+            (44561.0, "dddd", "Friday"),
             (
                 44561.5,
                 "ddd, mmmm d, yyyy h:mm AM/PM",

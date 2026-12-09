@@ -467,6 +467,15 @@ mod tests {
     }
 
     #[test]
+    fn test_eval_text_counts_weekdays_from_a_sunday() {
+        assert_eq!(text(1.0, "dddd"), CellValue::String("Sunday".to_string()));
+        assert_eq!(
+            text(60.0, "dddd"),
+            CellValue::String("Wednesday".to_string())
+        );
+    }
+
+    #[test]
     fn test_eval_text_string() {
         let engine = TestEngine::new();
         let ctx = engine.ctx();

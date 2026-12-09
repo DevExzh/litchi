@@ -143,15 +143,9 @@ pub(super) fn write(
     let minute = whole / 60 % 60;
     let second = whole % 60;
     let period = tokens.iter().any(|t| matches!(t, Token::Period(_)));
-    let weekday = DAYS[((day
-        + if date_1904 {
-            5
-        } else if day <= 60 {
-            0
-        } else {
-            6
-        })
-        % 7) as usize];
+    // Excel counts weekdays from serial 1 as a Sunday, including the
+    // nonexistent 29 February 1900 (serial 60), which it treats as a Wednesday.
+    let weekday = DAYS[((day + if date_1904 { 5 } else { 6 }) % 7) as usize];
     let mut previous = None;
     let mut i = 0;
     while let Some(&t) = tokens.get(i) {
