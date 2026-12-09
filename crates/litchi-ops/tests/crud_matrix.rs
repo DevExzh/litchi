@@ -183,6 +183,10 @@ const SPECS: &[Spec] = &[
             "poi/test-data/document/Bug53453Section.doc",
             "ole/doc/FloatingPictures.doc",
             "unified-ops/acceptance-fixtures/marks.doc",
+            // An inline picture and text revisions the editor changes in
+            // place (generated), and legacy form fields (Microsoft Word).
+            "unified-ops/acceptance-fixtures/edits.doc",
+            "microsoft-office/word/word-legacy-form.doc",
         ],
     },
     Spec {
@@ -202,6 +206,10 @@ const SPECS: &[Spec] = &[
             "ole/xls/WithConditionalFormatting.xls",
             "ole/xls/WithHyperlink.xls",
             "ole/xls/SimpleWithPageBreaks.xls",
+            // Read-only worksheet features: a table, a chart with its
+            // series and axes, and merged cells; and a PivotTable.
+            "microsoft-office/excel/excel-values-formulas-chart.xls",
+            "libreoffice-core/sc/qa/unit/data/xls/pivottable_empty_item.xls",
         ],
     },
     Spec {
@@ -443,6 +451,9 @@ struct Recipe {
     start: bool,
 }
 
+/// A one-pixel green PNG, the size of the generated DOC fixture's picture
+/// bitmap.
+const GREEN_PIXEL: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
 const PNG: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGP4z8DwHxkzoAsAAA8hD/EEN8afAAAAAElFTkSuQmCC";
 
 /// Inert media payloads: the leaf stores them undecoded.
@@ -1073,6 +1084,17 @@ const RECIPES: &[Recipe] = &[
         props: &[],
         start: true,
     },
+    // A BIFF8 defined name needs its name and a sheet-qualified formula; the
+    // fixtures' own names are built-in names, which keep their definition, so
+    // this added name is also the one `set` can rename.
+    Recipe {
+        format: "xls",
+        element: "namedrange",
+        fixture: "create()",
+        parent: "/",
+        props: &[("name", "Totals"), ("ref", "Sheet1!$A$1:$B$2")],
+        start: false,
+    },
     Recipe {
         format: "ods",
         element: "namedrange",
@@ -1660,6 +1682,14 @@ fn try_set(
         // The chart-grid fixtures intentionally start at 12pt. Use a known
         // distinct point size so the new chart CRUD cell proves mutation,
         // reopen and transaction paths rather than only a no-op admission.
+        // A picture source is image data, not free text. DOC replaces a
+        // bitmap in place, so a one-pixel image fits the generated
+        // fixture's one-pixel picture.
+        let values = if changed && property.name() == "src" {
+            vec![PNG.to_owned(), GREEN_PIXEL.to_owned()]
+        } else {
+            values
+        };
         let values = if changed && element.name() == "chart" && property.name() == "font.size" {
             let target = if now.as_deref() == Some("17pt") {
                 "19pt"

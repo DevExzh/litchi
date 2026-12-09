@@ -528,6 +528,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - `soapberry-zip`'s `read_many_parallel`, `read_many_parallel_results`,
   `read_many_parallel_cached` and `read_all_parallel`; use a
   `ParallelReadSession`.
+- The top-level `litchi_ops::keys::LINE_WIDTH` constant. PPT and PPTX shapes
+  and placeholders read `lineWidth` as a length while charts keep a number;
+  use `keys::shape::LINE_WIDTH`, `keys::placeholder::LINE_WIDTH` or
+  `keys::chart::LINE_WIDTH`.
 
 ### Removed
 

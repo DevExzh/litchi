@@ -761,6 +761,7 @@ fn dynamic_keys_are_explicitly_accounted_for() {
         "highlight",
         "hyperlink",
         "indent",
+        "lineWidth",
         "merge",
         "outline",
         "padding.bottom",
@@ -814,4 +815,17 @@ fn dynamic_keys_are_explicitly_accounted_for() {
             }
         }
     }
+}
+
+/// The top-level `lineWidth` key published before the name became mixed
+/// still compiles, with its chart number type.
+#[test]
+#[allow(deprecated, reason = "the deprecated key must keep compiling")]
+fn the_deprecated_line_width_key_keeps_its_type() {
+    let key: litchi_ops::PropKey<f64> = litchi_ops::keys::LINE_WIDTH;
+    assert_eq!(key.name(), "lineWidth");
+    assert_eq!(
+        litchi_ops::keys::chart::LINE_WIDTH.name(),
+        litchi_ops::keys::LINE_WIDTH.name()
+    );
 }

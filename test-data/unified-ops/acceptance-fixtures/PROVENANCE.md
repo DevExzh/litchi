@@ -16,6 +16,7 @@ files are covered by the repository's Apache-2.0 license.
 | `layers.odg` | Drawing with named layers | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `frames.oth` | Web document with picture and text frames | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `marks.doc` | Legacy document with tabs and a text box | Litchi | Created in this repository | Apache-2.0 (repository) |
+| `edits.doc` | Legacy document with an inline picture and tracked insertions and deletions | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `frames.odm` | Master document with picture and text frames | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `parts.odt` | Text document with lists, fields, a table, shapes, and formulas | Litchi | Created in this repository | Apache-2.0 (repository) |
 | `parts.oth` | Web document containing the ODT fixture content | Litchi | Created in this repository | Apache-2.0 (repository) |

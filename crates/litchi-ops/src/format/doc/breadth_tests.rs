@@ -734,7 +734,7 @@ fn an_embedded_object_preview_reads_its_program_and_refuses_a_new_source() {
     );
     assert_eq!(prop(&file, "/body/p[3]/picture[1]", "progId"), None);
     let doc = litchi_doc::Package::from_bytes(&source).unwrap().document();
-    let cp: u32 = prop(&file, path, "position").unwrap().parse().unwrap();
+    let cp: u32 = prop(&file, path, "start").unwrap().parse().unwrap();
     let image = doc
         .paragraphs()
         .unwrap()

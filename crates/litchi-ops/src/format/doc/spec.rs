@@ -1063,7 +1063,7 @@ pub(crate) const PICTURE_PROPS: &[PropSpec] = &[
     read("alt", ValueType::Text),
     read("format", ValueType::Text),
     read("floating", ValueType::Bool),
-    read("position", ValueType::Int),
+    read("start", ValueType::Int),
     prop("src", ValueType::Text, SET_ONLY),
     read("progId", ValueType::Text),
 ];

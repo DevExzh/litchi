@@ -961,11 +961,14 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
             _ => {},
         }
     }
+    // A cell reads `display` as its value formatted by its number format,
+    // which the value and format items already rebuild. Writing `display`
+    // sets a hyperlink's display text instead, so the dump never carries it.
     let mut props = out.props(
         cell,
         ElementKind::Cell,
         Command::Set,
-        &["value", "formula", "type", "clear"],
+        &["value", "formula", "type", "clear", "display"],
     )?;
     if props
         .get(crate::Key::wire("numberformat"))

@@ -139,6 +139,21 @@ fn cell_properties(file: &File, path: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The cell's stored formatting: its properties without the formatted
+/// `display`, which follows the value.
+fn cell_formatting(file: &File, path: &str) -> Vec<(String, String)> {
+    cell_properties(file, path)
+        .into_iter()
+        .filter(|(key, _)| key != "display")
+        .collect()
+}
+
+fn cell_display(file: &File, path: &str) -> Option<String> {
+    cell_properties(file, path)
+        .into_iter()
+        .find_map(|(key, value)| (key == "display").then_some(value))
+}
+
 fn batch_set(path: &'static str, properties: Props<'static>) -> BatchItem<'static> {
     let mut item = BatchItem::new("set");
     item.path = Some(path.into());
@@ -369,7 +384,7 @@ fn scalar_values_round_trip_for_source_and_eager_owners() {
     for eager in [false, true] {
         let original = open_owner(&bytes, eager);
         let original_bytes = original.to_bytes().expect("publish original owner");
-        let before_format = cell_properties(&original, A1);
+        let before_format = cell_formatting(&original, A1);
 
         let updated = original
             .set(A1, props! { litchi_ops::Key::wire("value") => "changed" })
@@ -382,7 +397,11 @@ fn scalar_values_round_trip_for_source_and_eager_owners() {
         assert_eq!(cell_text(&updated, A1).as_deref(), Some("changed"));
         assert_eq!(cell_text(&updated, B1).as_deref(), Some("7.25"));
         assert_eq!(cell_text(&updated, C1).as_deref(), Some("FALSE"));
-        assert_eq!(cell_properties(&updated, A1), before_format);
+        assert_eq!(cell_formatting(&updated, A1), before_format);
+        // The formatted display follows each written value on both owners.
+        assert_eq!(cell_display(&updated, A1).as_deref(), Some("changed"));
+        assert_eq!(cell_display(&updated, B1).as_deref(), Some("7.25"));
+        assert_eq!(cell_display(&updated, C1).as_deref(), Some("FALSE"));
         assert_eq!(
             original.to_bytes().expect("publish detached original"),
             original_bytes,
