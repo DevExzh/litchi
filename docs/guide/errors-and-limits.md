@@ -73,7 +73,7 @@ fn main() -> litchi::Result<()> {
 | `unsupported_property` | The element does not support the property. |
 | `unsupported_element`, `unsupported_type` | The element kind or value type is not supported here. |
 | `unsupported_command` | The batch command is not supported. |
-| `unsupported_capability` | The format cannot do what was asked: Markdown of a workbook, a rendering view mode, an edit the format does not support. |
+| `unsupported_capability` | The format cannot do what was asked: a rendering view mode or an edit the format does not support. |
 | `invalid_json`, `corrupt_batch` | A JSON or batch payload is malformed. |
 | `validation_error` | The result failed validation. |
 | `output_too_large` | The output would exceed its size ceiling. |

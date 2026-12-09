@@ -225,7 +225,6 @@ fn source_cell_commit_preserves_standard_table_children_and_refuses_paragraph_fl
     assert!(reopened.content_xml().unwrap().contains(COLUMN));
 
     for unsafe_cell in [
-        r#"<table:table-cell office:value-type="string"><text:p>first</text:p><text:p>second</text:p></table:table-cell>"#,
         r#"<table:table-cell office:value-type="string">outside<text:p>inside</text:p></table:table-cell>"#,
         r#"<table:table-cell office:value-type="string"><text:p><![CDATA[opaque]]></text:p></table:table-cell>"#,
         r#"<table:table-cell office:value-type="string"><text:p>a&amp;b</text:p></table:table-cell>"#,
@@ -244,6 +243,32 @@ fn source_cell_commit_preserves_standard_table_children_and_refuses_paragraph_fl
         );
         assert!(edit.commit().is_err());
     }
+}
+
+#[test]
+fn source_cell_commit_rewrites_a_row_keeping_each_cell_paragraph() {
+    let row = concat!(
+        r#"<table:table-row><table:table-cell office:value-type="string"><text:p>first</text:p><text:p/><text:p>third</text:p></table:table-cell>"#,
+        r#"<table:table-cell office:value-type="string"><text:p>editable</text:p></table:table-cell></table:table-row>"#,
+    );
+    let source = package(&content("", row), false).unwrap();
+    let owner = SourceBackedSpreadsheet::from_read_at(Arc::new(OwnedSource::new(source))).unwrap();
+    let mut edit = owner.edit_cells().unwrap();
+    assert_eq!(
+        edit.set_cell("Data", 0, 1, text("one\ntwo")).unwrap(),
+        Some(true)
+    );
+    let commit = edit.commit().unwrap();
+    let mut output = Vec::new();
+    commit.package().write_to(&mut output).unwrap();
+    let reopened =
+        SourceBackedSpreadsheet::from_read_at(Arc::new(OwnedSource::new(output.clone()))).unwrap();
+    let xml = reopened.content_xml().unwrap();
+    assert!(xml.contains("<text:p>first</text:p><text:p></text:p><text:p>third</text:p>"));
+    assert!(xml.contains("<text:p>one</text:p><text:p>two</text:p>"));
+    let workbook = Package::from_bytes(&output).unwrap().workbook().unwrap();
+    assert_eq!(cell_text(&workbook, 0, 0), Some("first\n\nthird"));
+    assert_eq!(cell_text(&workbook, 0, 1), Some("one\ntwo"));
 }
 
 #[test]
@@ -597,13 +622,6 @@ fn source_cell_commit_reports_the_first_failing_row_in_a_window() {
     // problem in the later row, whether it is found by the descendant scan
     // or by the synthetic-document reparse.
     let cases = [
-        (
-            concat!(
-                r#"<table:table-row><table:table-cell office:value-type="string"><text:p>alpha</text:p></table:table-cell></table:table-row>"#,
-                r#"<table:table-row><table:table-cell office:value-type="string"><text:p>first</text:p><text:p>second</text:p></table:table-cell><table:table-cell office:value-type="string"><text:p>beta</text:p></table:table-cell></table:table-row>"#,
-            ),
-            "flat ODS edit requires at most one direct text paragraph per cell",
-        ),
         (
             concat!(
                 r#"<table:table-row><table:table-cell office:value-type="string"><text:p>alpha</text:p></table:table-cell></table:table-row>"#,

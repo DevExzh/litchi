@@ -59,7 +59,7 @@ use crate::format::xlsx::Xlsx;
 pub struct WorkbookView<'a>(Inner<'a>);
 
 #[derive(Clone, Copy)]
-enum Inner<'a> {
+pub(crate) enum Inner<'a> {
     #[cfg(feature = "xlsx")]
     Xlsx(&'a Xlsx),
     #[cfg(feature = "xlsb")]
@@ -76,6 +76,13 @@ enum Inner<'a> {
 }
 
 impl<'a> WorkbookView<'a> {
+    #[cfg(all(
+        feature = "markdown",
+        any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods")
+    ))]
+    pub(crate) fn inner(&self) -> Inner<'a> {
+        self.0
+    }
     #[cfg(feature = "xlsx")]
     pub(crate) fn xlsx(handle: &'a Xlsx) -> Self {
         Self(Inner::Xlsx(handle))

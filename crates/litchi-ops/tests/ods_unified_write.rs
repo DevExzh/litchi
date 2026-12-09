@@ -639,3 +639,62 @@ fn views_reflect_writes() {
         .must();
     assert!(file.view(Mode::Text).must().contains("A1=Head"));
 }
+
+/// The published `content.xml` of `file`.
+fn content_xml(file: &File) -> String {
+    use std::io::Read as _;
+    let bytes = file.to_bytes().must();
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).expect("a package");
+    let mut xml = String::new();
+    archive
+        .by_name("content.xml")
+        .expect("content.xml")
+        .read_to_string(&mut xml)
+        .expect("UTF-8 content");
+    xml
+}
+
+#[test]
+fn cell_paragraphs_survive_an_edit_and_line_breaks_author_paragraphs() {
+    // Each line break of authored text starts a paragraph.
+    let authored = litchi_ops::create(FileFormat::Ods)
+        .must()
+        .set(
+            "/Sheet1/A1",
+            props! { litchi_ops::Key::wire("value") => "first\n\nthird\n" },
+        )
+        .must();
+    assert!(content_xml(&authored).contains(
+        "<text:p>first</text:p><text:p></text:p><text:p>third</text:p><text:p></text:p>"
+    ));
+    let bytes = authored.to_bytes().must();
+    for mode in [litchi_ops::SourceMode::Auto, litchi_ops::SourceMode::Eager] {
+        let original = litchi_ops::open_bytes_with(
+            bytes.clone(),
+            &litchi_ops::OpenOptions::new().source_mode(mode),
+        )
+        .must();
+        assert_eq!(text(&original, "/Sheet1/A1"), "first\n\nthird\n");
+        // The edit rewrites the row that holds the multi-paragraph cell.
+        let file = original
+            .set(
+                "/Sheet1/B1",
+                props! { litchi_ops::Key::wire("value") => "one\ntwo" },
+            )
+            .must();
+        let xml = content_xml(&file);
+        assert!(
+            xml.contains(
+                "<text:p>first</text:p><text:p></text:p><text:p>third</text:p><text:p></text:p>"
+            ),
+            "{mode:?}: the paragraphs of a cell in the edited row are kept"
+        );
+        assert!(
+            xml.contains("<text:p>one</text:p><text:p>two</text:p>"),
+            "{mode:?}: the edited cell starts a paragraph at its line break"
+        );
+        let reopened = reopen(&file);
+        assert_eq!(text(&reopened, "/Sheet1/A1"), "first\n\nthird\n");
+        assert_eq!(text(&reopened, "/Sheet1/B1"), "one\ntwo");
+    }
+}

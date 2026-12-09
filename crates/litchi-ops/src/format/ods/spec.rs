@@ -60,10 +60,11 @@ pub(crate) enum CellKey {
     Merge,
     MergeAnchor,
     Link,
+    Display,
 }
 
 impl CellKey {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Type,
         Self::Formula,
         Self::CachedValue,
@@ -71,6 +72,7 @@ impl CellKey {
         Self::Merge,
         Self::MergeAnchor,
         Self::Link,
+        Self::Display,
     ];
 
     pub(crate) fn at(index: usize) -> Option<Self> {
@@ -90,6 +92,7 @@ pub(crate) static CELL_PROPS: &[PropSpec] = &[
     PropSpec::new("merge", ValueType::Text),
     PropSpec::new("mergeAnchor", ValueType::Bool),
     PropSpec::new("link", ValueType::Text),
+    PropSpec::new("display", ValueType::Text),
 ];
 
 /// A range: whether it is exactly one merged span.

@@ -24,7 +24,7 @@ pub(crate) enum Styles<'a> {
 }
 
 impl Styles<'_> {
-    fn formatting(&self) -> &Formatting {
+    pub(super) fn formatting(&self) -> &Formatting {
         match self {
             Self::Eager(reader) => reader.formatting(),
             Self::Source { formatting, .. } => formatting,
@@ -182,7 +182,11 @@ pub(crate) fn value(styles: &Styles<'_>, xf: u16, key: CellKey) -> Option<Value<
             .number_format(format.number_format_id())
             .filter(|_| format.number_format_id() != 0)
             .map(|format| Value::Text(Cow::Owned(format.code().to_owned()))),
-        CellKey::Type | CellKey::Formula | CellKey::CachedValue | CellKey::Empty => None,
+        CellKey::Type
+        | CellKey::Formula
+        | CellKey::CachedValue
+        | CellKey::Empty
+        | CellKey::Display => None,
     }
 }
 

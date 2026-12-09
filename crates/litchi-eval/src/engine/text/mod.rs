@@ -1,5 +1,4 @@
 mod basic;
-mod excel_formatter;
 mod formatting;
 mod helpers;
 mod modern;

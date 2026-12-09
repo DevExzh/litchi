@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLS, XLSX, XLSB and ODS export worksheets as bounded Markdown tables with formatted values, hidden-tab headings and merged-cell spans.
+- Excel cell displays and the `TEXT` function share en-US number formatting. ODS cell displays expose the producer’s stored text, and ODS cells keep one paragraph per line through edits.
 - Conversion output fidelity checks are enabled by default. Use Rust's `ConversionOptions::new().verify_output(false)`, CLI `--no-verify-output` or Python `verify_output=False` to skip them.
   For DOC to DOCX, disabling verification also skips the read-back that can reject unreadable output. PPT shapes are checked before equation edits in both modes.
 - PPT and PPTX presentation nodes expose list styles, paragraph indentation, shape fills and outlines, table cell spans, picture crops, slide transitions and direct backgrounds.

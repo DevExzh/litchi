@@ -901,6 +901,12 @@
           "set": true,
           "get": true
         },
+        "display": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "add": true,
@@ -988,12 +994,6 @@
           "get": false
         },
         "tooltip": {
-          "type": "string",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "display": {
           "type": "string",
           "add": false,
           "set": true,
@@ -4250,14 +4250,6 @@
       "subject": "property",
       "element": "cell",
       "key": "tooltip",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "hyperlink targets are not resolved into cell properties yet"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "display",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "hyperlink targets are not resolved into cell properties yet"

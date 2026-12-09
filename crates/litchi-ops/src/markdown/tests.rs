@@ -689,16 +689,31 @@ fn presentations_render_one_section_per_slide() {
 
 #[cfg(feature = "xlsx")]
 #[test]
-fn workbooks_are_refused_as_an_unsupported_capability() {
+fn a_workbook_with_an_empty_stylesheet_uses_general() -> crate::Result<()> {
+    let path = test_data("poi/test-data/spreadsheet/47889.xlsx");
+    for file in [
+        crate::open(&path)?,
+        crate::open_bytes(std::fs::read(&path)?)?,
+    ] {
+        let cell = file.get("/sheet[1]/C5")?;
+        assert_eq!(cell.get(crate::vocab::keys::DISPLAY)?.as_deref(), Some("0"));
+        assert_eq!(file.query("cell[type=Number]")?.count(), 10);
+        assert!(file.to_markdown()?.contains(" | 0 |"));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "xlsx")]
+#[test]
+fn a_worksheet_chart_has_a_markdown_placeholder() {
     let file = crate::open(test_data(
-        "libreoffice-core/chart2/qa/extras/data/xlsx/boxWhisker.xlsx",
+        "microsoft-office/excel/excel-values-formulas-chart.xlsx",
     ))
     .unwrap();
-    let error = file
-        .to_markdown()
-        .expect_err("workbooks have no Markdown output");
-    assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
-    assert_eq!(error.format(), Some(litchi_core::FileFormat::Xlsx));
+    let markdown = file.to_markdown().unwrap();
+    assert!(markdown.starts_with("# Sales chart\n\n![Chart]"));
+    assert!(markdown.contains("# Sheet1\n\n| Item | Quantity | Unit price | Total | Category |"));
+    assert_eq!(file.workbook().unwrap().to_markdown().unwrap(), markdown);
 }
 
 #[cfg(feature = "docx")]

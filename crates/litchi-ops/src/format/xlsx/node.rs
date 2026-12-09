@@ -316,7 +316,7 @@ impl SheetHandle {
         })
     }
 
-    #[cfg(feature = "eval")]
+    #[cfg(any(feature = "eval", feature = "markdown"))]
     pub(super) fn name(&self) -> &str {
         match self {
             Self::Eager { sheet, .. } => sheet.name(),
@@ -344,7 +344,7 @@ impl SheetHandle {
         self.kind() == xlsx::WorksheetKind::Worksheet
     }
 
-    fn visibility(&self) -> &xlsx::Visibility {
+    pub(super) fn visibility(&self) -> &xlsx::Visibility {
         match self {
             Self::Eager { sheet, .. } => sheet.visibility(),
             Self::Source { sheet, .. } => sheet.visibility(),
@@ -606,6 +606,102 @@ impl Grid {
 fn lost_grid() -> Error {
     Error::new(Code::InternalError, "a worksheet grid lost its leaf grid")
         .with_format(FileFormat::Xlsx)
+}
+
+impl Xlsx {
+    pub(super) fn base_display_code(&self) -> Result<&str> {
+        if let Some(code) = self.0.base_number_format.get() {
+            return Ok(code);
+        }
+        let format = match base_format(self) {
+            Ok(format) => format,
+            Err(error) if error.code() == Code::CorruptFile && self.omits_cell_formats()? => None,
+            Err(error) => return Err(error),
+        };
+        let code = crate::view::sheet::display::xlsx(format.as_ref());
+        Ok(self.0.base_number_format.get_or_init(|| code.to_owned()))
+    }
+
+    /// An unstyled cell can belong to a workbook with a styles part that
+    /// declares no cell formats (ECMA-376 §18.8.39). The native format
+    /// lookup expects an XF record. Inspect that optional collection only
+    /// when the native lookup fails, using the validated styles relationship.
+    fn omits_cell_formats(&self) -> Result<bool> {
+        fn styles_uri(rels: &litchi_opc::Relationships) -> Result<Option<litchi_opc::PackURI>> {
+            use litchi_opc::constants::relationship_type::{STRICT_STYLES, STYLES};
+            Ok(rels
+                .iter()
+                .find(|r| matches!(r.reltype(), STYLES | STRICT_STYLES))
+                .map(|r| r.target_partname())
+                .transpose()?)
+        }
+        match &self.0.owner {
+            XlsxOwner::Source(workbook) => {
+                let package = workbook.source_backed_package()?;
+                let Some(uri) = styles_uri(package.main_document_part()?.rels())? else {
+                    return Ok(true);
+                };
+                Ok(no_cell_formats(package.part(&uri)?.data()?.as_bytes()))
+            },
+            XlsxOwner::Eager(workbook) => {
+                let package = workbook.clone().into_plain_opc();
+                let Some(uri) = styles_uri(package.main_document_part()?.rels())? else {
+                    return Ok(true);
+                };
+                Ok(no_cell_formats(package.get_part(&uri)?.blob()))
+            },
+        }
+    }
+}
+
+/// Prove that the stylesheet omits cellXfs. An explicitly empty or malformed
+/// collection keeps the native error. Validate other style collections when present.
+fn no_cell_formats(xml: &[u8]) -> bool {
+    use quick_xml::events::Event;
+    use quick_xml::reader::NsReader;
+    use xlsx::raw::namespace::is_spreadsheetml_name;
+
+    let Ok(xml) = litchi_ooxml_common::mce::process_ooxml(xml) else {
+        return false;
+    };
+    let mut reader = NsReader::from_reader(xml.as_ref());
+    reader.config_mut().expand_empty_elements = true;
+    let mut depth = 0usize;
+    let mut root = false;
+    let mut children = false;
+    loop {
+        match reader.read_resolved_event() {
+            Ok((ns, Event::Start(element))) => {
+                if depth == 0 {
+                    if root || !is_spreadsheetml_name(&ns, element.name(), b"styleSheet") {
+                        return false;
+                    }
+                    root = true;
+                } else {
+                    if depth == 1 && is_spreadsheetml_name(&ns, element.name(), b"cellXfs") {
+                        return false;
+                    }
+                    children = true;
+                }
+                depth += 1;
+            },
+            Ok((_, Event::End(_))) if depth > 0 => depth -= 1,
+            Ok((_, Event::Decl(_))) if !root => {},
+            Ok((_, Event::Comment(_) | Event::PI(_))) => {},
+            Ok((_, Event::Text(text))) if depth > 1 || text.iter().all(u8::is_ascii_whitespace) => {
+            },
+            Ok((_, Event::Eof)) => {
+                return root
+                    && depth == 0
+                    && (!children
+                        || std::str::from_utf8(xml.as_ref())
+                            .ok()
+                            .and_then(|xml| xlsx::style::stylesheet::Styles::parse(xml).ok())
+                            .is_some_and(|s| s.cell_xfs.is_empty()));
+            },
+            _ => return false,
+        }
+    }
 }
 
 fn base_format(file: &Xlsx) -> Result<Option<CellFormat>> {
@@ -1036,7 +1132,7 @@ impl<'f> Node<'f> {
                     visibility: sheet.handle.visibility(),
                 },
             ),
-            Item::Cell(cell) => (CELL_PROPS, Props::Cell(cell.props()?)),
+            Item::Cell(cell) => (CELL_PROPS, Props::Cell(cell.props(file)?)),
             Item::Range(range) => (
                 RANGE_PROPS,
                 Props::Range(range.grid.is_exact_merge(range.rect)?),
@@ -1194,7 +1290,7 @@ impl CellItem {
         Ok(None)
     }
 
-    fn props<'a>(&'a self) -> Result<CellProps<'a>> {
+    fn props<'a>(&'a self, file: &'a Xlsx) -> Result<CellProps<'a>> {
         let state = self.state()?;
         let format = match state {
             CellState::Stored(_) => self.format()?,
@@ -1202,6 +1298,7 @@ impl CellItem {
         };
         let merge = self.merge(state)?;
         Ok(CellProps {
+            file,
             state,
             format,
             merge,
@@ -1492,6 +1589,9 @@ pub(crate) enum Props<'a> {
 
 /// What a cell's keys read.
 pub(crate) struct CellProps<'a> {
+    /// The workbook, whose base format and date system only `display`
+    /// reads, so other keys of an unstyled cell never parse the styles part.
+    file: &'a Xlsx,
     state: CellState<'a>,
     format: Option<&'a CellFormat>,
     merge: Option<(Rect, bool)>,
@@ -1715,6 +1815,25 @@ fn table_value(table: &xlsx::Table, key: TableKey) -> Option<Value<'_>> {
 
 impl<'a> CellProps<'a> {
     fn get(&self, key: CellKey) -> Option<Value<'a>> {
+        if key == CellKey::Display {
+            let CellState::Stored(cell) = self.state else {
+                return None;
+            };
+            // An unstyled cell uses the workbook's base format. A styles part
+            // that cannot supply it leaves the cell without a display entry.
+            let code = match self.format {
+                Some(format) => crate::view::sheet::display::xlsx(Some(format)),
+                None => self.file.base_display_code().ok()?,
+            };
+            let date_1904 = litchi_core::sheet::WorkbookTrait::is_1904_date_system(self.file);
+            let output = litchi_sheet::number_format::display(
+                &super::sheet::cached_value(cell, code, date_1904),
+                code,
+                date_1904,
+            )
+            .to_string();
+            return Some(Value::Text(Cow::Owned(output)));
+        }
         match key {
             CellKey::Merge => {
                 return self
@@ -1887,7 +2006,8 @@ fn format_value(format: &CellFormat, key: CellKey) -> Option<Value<'_>> {
                 .then(|| number_format.code().map(text))
                 .flatten()
         },
-        CellKey::Type
+        CellKey::Display
+        | CellKey::Type
         | CellKey::Formula
         | CellKey::CachedValue
         | CellKey::Evaluated

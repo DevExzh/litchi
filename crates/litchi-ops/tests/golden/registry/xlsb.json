@@ -749,6 +749,12 @@
           "set": false,
           "get": true
         },
+        "display": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "aliases": [
@@ -922,11 +928,6 @@
           "code": "unsupported_capability",
           "followUp": "not supported yet",
           "reason": "XLSB hyperlink tooltips are not resolved into cell properties yet"
-        },
-        "display": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "XLSB cells expose stored values, not a separately formatted display string"
         },
         "phonetic": {
           "code": "unsupported_capability",

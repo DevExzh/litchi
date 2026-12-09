@@ -20,7 +20,8 @@
         "font.bold": true,
         "font.color": "dk1",
         "font.size": "11pt",
-        "font.name": "Calibri"
+        "font.name": "Calibri",
+        "display": "Region"
       },
       "children": []
     },
@@ -31,7 +32,8 @@
       "preview": "A2",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "West"
       },
       "children": []
     },
@@ -42,7 +44,8 @@
       "preview": "A3",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "East"
       },
       "children": []
     },
@@ -53,7 +56,8 @@
       "preview": "A4",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "North"
       },
       "children": []
     },
@@ -64,7 +68,8 @@
       "preview": "A5",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "South"
       },
       "children": []
     },
@@ -75,7 +80,8 @@
       "preview": "A7",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "West"
       },
       "children": []
     }
@@ -102,7 +108,8 @@
         "font.bold": true,
         "font.color": "dk1",
         "font.size": "11pt",
-        "font.name": "Calibri"
+        "font.name": "Calibri",
+        "display": "Status"
       },
       "children": []
     },
@@ -113,7 +120,8 @@
       "preview": "C2",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "open"
       },
       "children": []
     },
@@ -124,7 +132,8 @@
       "preview": "C3",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "closed"
       },
       "children": []
     },
@@ -135,7 +144,8 @@
       "preview": "C4",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "open"
       },
       "children": []
     },
@@ -146,7 +156,8 @@
       "preview": "C5",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "closed"
       },
       "children": []
     },
@@ -159,7 +170,8 @@
       "format": {
         "type": "Number",
         "formula": "B6*2",
-        "evaluated": false
+        "evaluated": false,
+        "display": ""
       },
       "children": []
     }

@@ -227,6 +227,50 @@ fn queries_build_each_grid_once() {
     assert!(probe.touched().is_empty());
 }
 
+/// A key of an unstyled cell other than `display` leaves the styles part
+/// unread; `display` reads it for the workbook's base format.
+#[test]
+fn unstyled_cell_keys_read_styles_only_for_display() {
+    let probe = Probe::open(kitchen());
+    assert_eq!(
+        query_paths(&probe.file, "Notes!cell[type=Number]"),
+        ["/sheet[2]/C3", "/sheet[2]/C4"]
+    );
+    assert_eq!(probe.touched(), [STRINGS, SHEET2]);
+    assert_eq!(
+        query_paths(&probe.file, "Notes!cell[display=90]"),
+        ["/sheet[2]/C3"]
+    );
+    assert_eq!(probe.touched(), [STYLES]);
+}
+
+/// A styles part that does not parse leaves the value and type of an
+/// unstyled cell readable; only its display is missing.
+#[test]
+fn corrupt_styles_leave_unstyled_values_readable() {
+    let bytes = super::workbook(
+        &[super::small_sheet(
+            "Values",
+            r#"<row r="1"><c r="A1"><v>42</v></c></row>"#,
+        )],
+        "",
+        &[],
+        "<styleSheet><cellXfs",
+    );
+    let file = super::open_bytes_with(bytes, crate::options::SourceMode::Auto);
+    let cell = get(&file, "/Values/A1").expect("the cell");
+    let view = cell.view();
+    assert_eq!(view.text().expect("text").as_deref(), Some("42"));
+    let props: Vec<String> = view
+        .format()
+        .expect("the format entries")
+        .map(|prop| format!("{}={prop}", prop.key()))
+        .collect();
+    assert_eq!(props, ["type=Number"]);
+    assert_eq!(query_paths(&file, "cell[value=42]"), ["/sheet[1]/A1"]);
+    assert_eq!(query_paths(&file, "cell[type=Number]"), ["/sheet[1]/A1"]);
+}
+
 /// A limit stops the walk in the first worksheet; the later worksheets stay
 /// unread.
 #[test]

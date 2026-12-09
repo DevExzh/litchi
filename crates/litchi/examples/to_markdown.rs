@@ -1,14 +1,7 @@
-//! Comprehensive CLI tool for converting Office documents and presentations to Markdown.
+//! Convert Office documents, presentations and workbooks to Markdown.
 //!
-//! This example provides a full-featured command-line interface for converting:
-//! - Word documents (.doc, .docx, .rtf)
-//! - PowerPoint presentations (.ppt, .pptx)
-//! - OpenDocument files (.odt, .odp)
-//!
-//! to Markdown format with extensive customization options.
-//!
-//! Every input opens through `litchi::open`, which detects the format from
-//! the content; the `File` it returns converts itself to Markdown.
+//! Each input opens through `litchi::open`, which detects its format from
+//! its content. The file renders with the selected Markdown options.
 //!
 //! # Usage
 //!
@@ -43,14 +36,11 @@ use litchi::markdown::{
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Convert Office documents and presentations to Markdown
+/// Convert Office documents, presentations and workbooks to Markdown.
 #[derive(Parser, Debug)]
 #[command(
     name = "to_markdown",
-    about = "Convert Office documents and presentations to Markdown format",
-    long_about = "A high-performance CLI tool for converting Microsoft Office and OpenDocument files to Markdown.\n\
-                  Supports Word documents (.doc, .docx, .rtf), PowerPoint presentations (.ppt, .pptx),\n\
-                  and OpenDocument formats (.odt, .odp) with extensive customization options.",
+    about = "Convert Office documents, presentations and workbooks to Markdown",
     version
 )]
 struct Args {
@@ -301,46 +291,20 @@ fn convert_file(
     options: &MarkdownOptions,
     verbose: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    // One detection pass: the format comes from the content, and the
-    // container is indexed once, for the conversion below to read. Only an
-    // encrypted OOXML package whose name does not say what it holds has no
-    // knowable format.
     let file = litchi::open(input)?;
-    let format = file
-        .format()
-        .ok_or_else(|| format!("Could not detect file format for: {}", input.display()))?;
-
-    if verbose {
-        println!("  Detected format: {:?}", format);
+    if verbose && let Some(format) = file.format() {
+        println!("  Detected format: {format:?}");
+        match Family::of(format) {
+            Family::Document => println!("  Processing document..."),
+            Family::Workbook => println!("  Processing workbook..."),
+            Family::Presentation => {
+                let slides = file.presentation()?.slide_count()?;
+                println!("  Processing presentation ({slides} slides)...");
+            },
+            _ => {},
+        }
     }
-
-    // Convert based on the format's family
-    let markdown = match Family::of(format) {
-        Family::Document => {
-            // Word document formats
-            if verbose {
-                println!("  Processing document...");
-            }
-
-            file.to_markdown_with_options(options)?
-        },
-        Family::Presentation => {
-            // PowerPoint presentation formats
-            if verbose {
-                let slide_count = file.presentation()?.slide_count()?;
-                println!("  Processing presentation ({} slides)...", slide_count);
-            }
-
-            file.to_markdown_with_options(options)?
-        },
-        _ => {
-            return Err(format!(
-                "Unsupported file format: {:?}. Only documents and presentations are supported.",
-                format
-            )
-            .into());
-        },
-    };
+    let markdown = file.to_markdown_with_options(options)?;
 
     // Write output
     if verbose {

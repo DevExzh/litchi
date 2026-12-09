@@ -15,7 +15,8 @@
       "preview": "A2",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "West"
       },
       "children": []
     },
@@ -44,7 +45,8 @@
         "alignment.wrapText": true,
         "alignment.horizontal": "center",
         "alignment.vertical": "top",
-        "numberformat": "0.00%"
+        "numberformat": "0.00%",
+        "display": "120000.00%"
       },
       "children": []
     },
@@ -55,7 +57,8 @@
       "preview": "A3",
       "childCount": 0,
       "format": {
-        "type": "SharedString"
+        "type": "SharedString",
+        "display": "East"
       },
       "children": []
     },
@@ -66,7 +69,8 @@
       "preview": "B3",
       "childCount": 0,
       "format": {
-        "type": "Number"
+        "type": "Number",
+        "display": "800"
       },
       "children": []
     }
@@ -90,7 +94,8 @@
       "format": {
         "type": "SharedString",
         "merge": "E1:F2",
-        "mergeAnchor": true
+        "mergeAnchor": true,
+        "display": "Merged"
       },
       "children": []
     },
@@ -120,7 +125,8 @@
         "alignment.wrapText": true,
         "alignment.horizontal": "center",
         "alignment.vertical": "top",
-        "numberformat": "0.00%"
+        "numberformat": "0.00%",
+        "display": ""
       },
       "children": []
     }

@@ -1977,6 +1977,7 @@ name = "litchi-odraw"
 version = "0.1.0"
 dependencies = [
  "bitflags",
+ "flate2 1.1.10",
  "litchi-core",
  "zerocopy",
  "zerocopy-derive",
@@ -2081,6 +2082,7 @@ dependencies = [
  "base64",
  "caseless",
  "chrono",
+ "flate2 1.1.10",
  "litchi-biff",
  "litchi-cfb",
  "litchi-core",
@@ -2112,6 +2114,7 @@ dependencies = [
  "litchi-ppt",
  "litchi-pptx",
  "litchi-rtf",
+ "litchi-sheet",
  "litchi-sheet-text",
  "litchi-sign",
  "litchi-vba",

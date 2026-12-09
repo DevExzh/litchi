@@ -232,7 +232,7 @@ fn lost_owner() -> Error {
 
 impl SheetHandle {
     /// The worksheet's charts, in drawing order.
-    fn charts(&self) -> Result<Vec<xlsb::drawing::edit::ChartPart>> {
+    pub(super) fn charts(&self) -> Result<Vec<xlsb::drawing::edit::ChartPart>> {
         if !self.is_grid() {
             return Ok(Vec::new());
         }

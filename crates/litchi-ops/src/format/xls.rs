@@ -133,6 +133,36 @@ const _: () = {
     assert!(size_of::<Xls>() == size_of::<usize>());
 };
 
+impl Node<'_> {
+    /// Formatted en-US display text of this BIFF cell, including a formula's
+    /// cached result. Coordinates without a stored cell and other node kinds
+    /// return `None`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the native style read error or a source freshness error.
+    pub fn display(&self) -> Result<Option<String>> {
+        let file = self.file();
+        file.finish(|| {
+            let node::CellState::Stored(cell) = self.cell_state()? else {
+                return Ok(None);
+            };
+            let held;
+            let styles = if let Some(source) = file.owner().source_workbook() {
+                held = source.formatting()?;
+                &held
+            } else {
+                file.owner().reader_ref()?.formatting()
+            };
+            let code = crate::view::sheet::display::xls(styles, cell.xf);
+            let date_1904 = matches!(styles.date_system(), litchi_xls::DateSystem::Excel1904);
+            Ok(Some(
+                litchi_sheet::number_format::display(&cell.value, code, date_1904).to_string(),
+            ))
+        })
+    }
+}
+
 impl Xls {
     /// Whether two handles retain the same immutable owner snapshot.
     pub(crate) fn same_snapshot(&self, other: &Self) -> bool {
@@ -490,7 +520,7 @@ impl Xls {
         .then_some(package)
     }
 
-    pub(super) fn owner(&self) -> &Package {
+    pub(crate) fn owner(&self) -> &Package {
         &self.0.package
     }
 

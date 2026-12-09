@@ -29,6 +29,10 @@
 //! # }
 //! ```
 
+#[cfg(any(feature = "ods", feature = "xlsx"))]
+pub(crate) mod date;
+#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb"))]
+pub(crate) mod display;
 #[cfg(feature = "numbers")]
 pub(crate) mod numbers;
 #[cfg(feature = "ods")]
