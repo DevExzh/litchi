@@ -346,7 +346,7 @@ fn extended(
         metadata.content_status = string(ds::CONTENT_STATUS);
         metadata.language = string(ds::LANGUAGE);
         metadata.version = string(ds::DOCUMENT_VERSION);
-        if string(ds::CONTENT_TYPE).is_some_and(|s| !s.is_empty()) {
+        if string(ds::CONTENT_TYPE).is_some_and(|s| !s.trim().is_empty()) {
             loss(recorder)?;
         }
         for identifier in section.property_ids() {
@@ -384,10 +384,13 @@ fn extended(
                 // MS-OLEPS dictionary, locale and case-sensitivity metadata
                 // describe the property set, not document properties.
                 0 | 0x8000_0000 | 0x8000_0003 => {},
-                _ => match section.property(identifier) {
-                    None | Some(Value::Empty) => {},
-                    Some(Value::Lpstr(s) | Value::Lpwstr(s) | Value::Bstr(s)) if s.is_empty() => {},
-                    Some(_) => loss(recorder)?,
+                _ => {
+                    if section
+                        .property(identifier)
+                        .is_some_and(|v| has_display_value(section.property_name(identifier), v))
+                    {
+                        loss(recorder)?;
+                    }
                 },
             }
         }
@@ -420,6 +423,20 @@ fn extended(
         }
     }
     Ok(app)
+}
+
+/// An unknown built-in has a display value if it contains text or the
+/// property's dictionary supplies a name. Unnamed binary state has no
+/// document-property label in either format.
+fn has_display_value(name: Option<&str>, value: &Value) -> bool {
+    match value {
+        Value::Empty | Value::Null => false,
+        Value::Lpstr(s) | Value::Lpwstr(s) | Value::Bstr(s) => !s.trim().is_empty(),
+        Value::HeadingPairs(pairs) => !pairs.pairs().is_empty(),
+        Value::DocParts(parts) => !parts.values().is_empty(),
+        Value::Blob(bytes) if bytes.is_empty() => false,
+        _ => name.is_some_and(|s| !s.trim().is_empty()),
+    }
 }
 
 /// A property can exceed the target's numeric or XML limits. Isolate such
@@ -522,6 +539,17 @@ fn escaped(value: &str, recorder: &mut Recorder<'_>) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_builtin_reports_user_visible_content() {
+        assert!(has_display_value(
+            None,
+            &Value::Lpwstr("Review date".into())
+        ));
+        assert!(has_display_value(Some("Rating"), &Value::I4(3)));
+        assert!(!has_display_value(None, &Value::I4(3)));
+        assert!(!has_display_value(None, &Value::Null));
+    }
 
     #[test]
     fn property_publication_failure_preserves_the_deck() {

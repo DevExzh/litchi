@@ -1614,7 +1614,7 @@ mod damaged_containers {
                 let converted = file.convert_to(target).expect("the conversion succeeds");
                 let dropped = if name == SUMMARY {
                     vec![(name, PropertyGroup::Core)]
-                } else if custom {
+                } else if custom || format == FileFormat::Ppt {
                     vec![
                         (name, PropertyGroup::Extended),
                         (name, PropertyGroup::Custom),
@@ -1628,10 +1628,7 @@ mod damaged_containers {
                     "{fixture} {name}"
                 );
                 let parts = doc_props(&converted.output);
-                // DOC keeps `core.xml` for the category; XLSX always writes
-                // both parts; PPTX always writes `app.xml`, which names
-                // litchi as the producer, and has nothing to put in
-                // `core.xml` without the summary properties.
+                // The readable stream determines which property parts carry values.
                 let expected_parts: &[&str] = match (format, name == SUMMARY) {
                     (FileFormat::Doc, true) => &["app.xml", "core.xml", "custom.xml"],
                     (FileFormat::Ppt, true) => &["app.xml"],
