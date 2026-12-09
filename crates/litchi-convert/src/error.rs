@@ -23,6 +23,8 @@ pub enum Unsupported {
     NotImplemented,
     /// Source and target are the same format.
     SameFormat,
+    /// A BIFF8 upgrade was requested for a pair other than XLS to XLS.
+    Biff8UpgradeRequiresXls,
     /// The target names the flat XML or the template form of an
     /// `OpenDocument` format (`.fodt`, `.fods`, `.fodp`, `.ott`, `.ots` or
     /// `.otp`); a conversion writes only the packaged document form

@@ -333,6 +333,7 @@ py_enum! {
 py_enum! {
     /// `litchi_py.LocationKind`: the kind of a source location.
     pub(crate) enum LocationKind = "LocationKind" {
+        BiffRecords => "biff_records",
         Document => "document",
         Paragraph => "paragraph",
         Table => "table",
@@ -476,6 +477,7 @@ impl TargetLimit {
 py_enum! {
     /// `litchi_py.ReasonKind`: the reason a conversion finding was emitted.
     pub(crate) enum ReasonKind = "ReasonKind" {
+        OmittedCompoundEntry => "omitted_compound_entry",
         NotRepresentable => "not_representable",
         NotYetSupported => "not_yet_supported",
         Approximated => "approximated",
@@ -523,6 +525,7 @@ impl ReasonKind {
             litchi_convert::Reason::FormulaNotTranslatable => Self::FormulaNotTranslatable,
             litchi_convert::Reason::FunctionNotAvailable => Self::FunctionNotAvailable,
             litchi_convert::Reason::ReferenceNotTranslatable => Self::ReferenceNotTranslatable,
+            litchi_convert::Reason::OmittedCompoundEntry { .. } => Self::OmittedCompoundEntry,
             litchi_convert::Reason::CachedValueOnly => Self::CachedValueOnly,
             litchi_convert::Reason::FontSubstituted => Self::FontSubstituted,
             litchi_convert::Reason::UnreadableSource => Self::UnreadableSource,

@@ -35,7 +35,10 @@ fn map_write_error(error: leaf::WriteError) -> Error {
     }
 }
 
-fn map_finding(finding: leaf::Finding, recorder: &mut Recorder<'_>) -> Result<()> {
+pub(in crate::sheet) fn map_finding(
+    finding: leaf::Finding,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
     match finding {
         leaf::Finding::Shortened {
             limit,

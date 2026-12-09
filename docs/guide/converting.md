@@ -76,6 +76,42 @@ edits in both modes.
 The CLI accepts `--no-verify-output` and `--fail-on-loss` on
 `litchi convert INPUT OUTPUT`.
 
+## Upgrading legacy XLS workbooks
+
+Excel 4.0 worksheets and Excel 5.0/95 workbooks open read-only. To edit a
+BIFF8 copy, select the XLS target with `upgrade_biff8(true)`. An export
+requires a new destination path.
+
+```rust
+#[cfg(feature = "conversion")]
+fn main() -> litchi::Result<()> {
+    let source = litchi::open("../../test-data/govdocs1/xls/600796.xls")?;
+    let options = litchi::ConversionOptions::new().upgrade_biff8(true);
+    let converted = source.convert_to_with(litchi::FileFormat::Xls, &options)?;
+    for finding in converted.report.findings() {
+        println!("{finding}");
+    }
+    let editable = litchi::open_bytes(converted.output)?;
+    assert!(editable.text()?.contains("SPTR S-BAND ANTENNA"));
+    Ok(())
+}
+#[cfg(not(feature = "conversion"))]
+fn main() {}
+```
+
+The upgrade translates code-page cell text to Unicode, maps fonts, cell
+formats and number formats, and carries workbook and sheet protection
+verifiers. It translates supported scalar formulas, internal sheet references
+and shared formulas. A formula using a defined name, an external workbook or
+unsupported tokens keeps its stored result, which can differ from a fresh
+recalculation. Notes retain their text with a neutral author.
+
+The report counts translated constructs and identifies losses such as omitted
+defined names, charts, macro sheets, embedded objects, drawings, VBA and
+unhandled records. Chart tabs retain their names as empty worksheets. Grouped BIFF findings include the occurrence count and first
+source offset. Use `ConversionOnLoss::Fail` to refuse any fidelity loss.
+Password-to-open encryption and unsupported legacy BIFF versions return errors.
+
 ## Fidelity findings
 
 Conversion reports distinguish a retained value from a value that had to be

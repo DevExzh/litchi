@@ -9,7 +9,7 @@ use litchi_core::atomic::{self, Overwrite};
 
 use crate::{Code, Error, File, Result};
 
-pub use litchi_convert::{Limits, OnLoss, Options, ReopenLimits};
+pub use litchi_convert::{Limits, Location, OnLoss, Options, Reason, ReopenLimits};
 
 struct Publish(atomic::Error);
 
@@ -175,11 +175,11 @@ impl File {
                     )
                 }));
         }
-        // An Excel 4.0 or Excel 5.0/95 source does not convert to XLS: that
-        // would re-serialize the read-only workbook.
+        // Only the explicit upgrade can reserialize a legacy source as XLS.
         #[cfg(feature = "xls")]
         if let Self::Xls(handle) = self
             && target == FileFormat::Xls
+            && !options.upgrade_biff8
         {
             handle.refuse_read_only("converting to Xls")?;
         }
@@ -291,7 +291,10 @@ impl File {
                     .zip(handle.retained_source_len())
                     .map(|(p, n)| (p, n as u64)))
             },
-            (Self::Xls(handle), FileFormat::Xlsx | FileFormat::Xlsb) => {
+            (Self::Xls(handle), FileFormat::Xlsx | FileFormat::Xlsb | FileFormat::Xls) => {
+                if target == FileFormat::Xls && !options.upgrade_biff8 {
+                    return Ok(None);
+                }
                 let Some(p) = handle.conversion_package(options.xls_external_link_limits) else {
                     return Ok(None);
                 };
@@ -338,7 +341,11 @@ impl File {
         atomic::save::<(), Publish, _, _>(
             &destination,
             litchi_core::Durability::default(),
-            Overwrite::Replace,
+            if options.upgrade_biff8 {
+                Overwrite::Refuse
+            } else {
+                Overwrite::Replace
+            },
             |writer| {
                 use std::io::Write as _;
                 writer

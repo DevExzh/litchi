@@ -19,6 +19,10 @@ struct ConvertJson {
     target: &'static str,
     findings_retained: usize,
     findings_omitted: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    findings: Option<Vec<serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    converted: Option<std::collections::BTreeMap<String, u64>>,
 }
 
 /// Runs the parsed command line, writing its result to `out`, and returns
@@ -121,6 +125,7 @@ pub(crate) fn run(cli: Cli, out: &mut impl Write) -> Result<u8> {
 fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> {
     let file = crate::limits::open(&args.input)?;
     let options = litchi_ops::conversion::Options::new()
+        .upgrade_biff8(args.upgrade_biff8)
         .verify_output(!args.no_verify_output)
         .on_loss(if args.fail_on_loss {
             litchi_ops::conversion::OnLoss::Fail
@@ -138,6 +143,23 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                 target: formats::name(exported.target),
                 findings_retained,
                 findings_omitted,
+                findings: args.upgrade_biff8.then(|| exported.report.findings().iter().map(|finding| {
+                    use litchi_ops::conversion::{Location, Reason};
+                    let location = match finding.location {
+                        Location::BiffRecords { offset, record_type, count, description } => serde_json::json!({
+                            "offset": offset, "record_type": record_type, "count": count, "description": description
+                        }),
+                        other => serde_json::json!(format!("{other:?}")),
+                    };
+                    let reason = match &finding.reason {
+                        Reason::OmittedCompoundEntry { name } => serde_json::json!({"omitted_compound_entry": name}),
+                        other => serde_json::json!(format!("{other:?}")),
+                    };
+                    serde_json::json!({"category": format!("{:?}", finding.category),
+                       "severity": format!("{:?}", finding.severity), "location": location, "reason": reason})
+                }).collect()),
+                converted: args.upgrade_biff8.then(|| exported.report.converted_counts()
+                    .map(|(category, count)| (format!("{category:?}"), count)).collect()),
             },
         )?;
     } else {
@@ -160,6 +182,15 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
             )
         }
         .map_err(|error| render::io(&error))?;
+        if args.upgrade_biff8 {
+            for finding in exported.report.findings() {
+                writeln!(out, "{finding}").map_err(|error| render::io(&error))?;
+            }
+            for (category, count) in exported.report.converted_counts() {
+                writeln!(out, "{category:?} converted: {count}")
+                    .map_err(|error| render::io(&error))?;
+            }
+        }
     }
     Ok(exit::OK)
 }

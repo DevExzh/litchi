@@ -271,6 +271,17 @@ pub enum Location {
         /// The index within that story kind.
         index: usize,
     },
+    /// Source records grouped by translation decision in a BIFF4/5 workbook.
+    BiffRecords {
+        /// First byte offset in the worksheet file or BIFF5 workbook stream.
+        offset: usize,
+        /// The BIFF record number, when identifiable.
+        record_type: Option<u16>,
+        /// Number of occurrences of this decision.
+        count: u32,
+        /// The source grammar's description of the decision.
+        description: &'static str,
+    },
     /// A worksheet.
     Sheet {
         /// The sheet index.
@@ -553,6 +564,11 @@ pub enum Reason {
     PivotTable {
         /// The cache, view or layout feature that prevented conversion.
         detail: &'static str,
+    },
+    /// A top-level compound-file stream or storage was left out of the output.
+    OmittedCompoundEntry {
+        /// Entry name in the source root storage.
+        name: String,
     },
     /// The conversion invalidates the construct (for example a signature).
     Invalidated,

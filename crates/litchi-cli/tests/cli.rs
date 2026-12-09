@@ -2390,3 +2390,43 @@ fn limit_options_raise_the_xls_and_xlsx_bounds() {
         ],
     );
 }
+
+#[test]
+fn biff8_upgrade_reports_record_losses_and_protects_the_source_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("original.xls");
+    let output = dir.path().join("editable.xls");
+    let original = std::fs::read(fixture("govdocs1/xls/600796.xls")).unwrap();
+    std::fs::write(&input, &original).unwrap();
+    assert_ne!(
+        litchi(["convert", arg(&input), arg(&input), "--upgrade-biff8"]).status,
+        0
+    );
+    assert_eq!(std::fs::read(&input).unwrap(), original);
+    let document = expect(
+        0,
+        [
+            "convert",
+            arg(&input),
+            arg(&output),
+            "--upgrade-biff8",
+            "--json",
+        ],
+    )
+    .json();
+    assert!(
+        document["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["location"]["count"].is_number())
+    );
+    assert!(document["converted"]["Text"].as_u64().unwrap() > 0);
+    assert!(
+        litchi_ops::open(&output)
+            .unwrap()
+            .text()
+            .unwrap()
+            .contains("SPTR S-BAND ANTENNA")
+    );
+}

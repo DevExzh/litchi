@@ -188,7 +188,7 @@ impl Xls {
         };
         Err(Error::new(
             crate::Code::UnsupportedCapability,
-            format!("{files} are read-only: {action} is not supported"),
+            format!("{files} are read-only. To enable {action}, use the explicit BIFF8 upgrade (--upgrade-biff8) on a new XLS file"),
         )
         .with_format(FileFormat::Xls)
         .with_conversion_remedy(FileFormat::Xlsx))

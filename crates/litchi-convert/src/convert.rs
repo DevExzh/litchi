@@ -154,8 +154,19 @@ pub fn convert(input: &[u8], target: FileFormat, options: &Options) -> Result<Co
         Some(crate::detect::Detection::Encrypted) => return Err(Error::PasswordRequired),
         None => return Err(Error::UnknownSource),
     };
-    let family = check_pair(source, target)?;
-    let converted = crate::route::convert(family, source, target, input, options)?;
+    let converted = if options.upgrade_biff8 {
+        if (source, target) != (FileFormat::Xls, FileFormat::Xls) {
+            return Err(Error::Unsupported {
+                from: source,
+                to: target,
+                reason: Unsupported::Biff8UpgradeRequiresXls,
+            });
+        }
+        dispatch(Family::Sheet, source, target, input, options)?
+    } else {
+        let family = check_pair(source, target)?;
+        crate::route::convert(family, source, target, input, options)?
+    };
     let output_len = u64::try_from(converted.output.len()).unwrap_or(u64::MAX);
     charge(LimitKind::OutputBytes, output_len, options)?;
     Ok(converted)
@@ -203,7 +214,11 @@ pub fn convert_file(
     atomic::save::<(), Publish, _, _>(
         target,
         Durability::default(),
-        Overwrite::Replace,
+        if options.upgrade_biff8 {
+            Overwrite::Refuse
+        } else {
+            Overwrite::Replace
+        },
         |writer| {
             writer
                 .write_all(&converted.output)
@@ -391,6 +406,59 @@ pub(crate) fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "sheet")]
+    #[test]
+    fn upgrade_requires_an_explicit_pair_and_a_new_destination() {
+        let input = include_bytes!("../../../test-data/govdocs1/xls/600796.xls");
+        let opts = Options::new().upgrade_biff8(true);
+        assert!(matches!(
+            convert(input, FileFormat::Xls, &Options::new()),
+            Err(Error::Unsupported {
+                reason: Unsupported::SameFormat,
+                ..
+            })
+        ));
+        assert!(matches!(
+            convert(input, FileFormat::Xlsx, &opts),
+            Err(Error::Unsupported {
+                reason: Unsupported::Biff8UpgradeRequiresXls,
+                ..
+            })
+        ));
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source.xls");
+        let target = dir.path().join("upgraded.xls");
+        std::fs::write(&source, input).unwrap();
+        std::fs::hard_link(&source, &target).unwrap();
+        assert!(convert_file(&source, &target, &opts).is_err());
+        assert_eq!(std::fs::read(&source).unwrap().as_slice(), input);
+        std::fs::remove_file(&target).unwrap();
+        let refused = opts
+            .clone()
+            .on_loss(crate::OnLoss::Fail)
+            .limits(crate::Limits::new().max_findings(0));
+        assert!(matches!(
+            convert_file(&source, &target, &refused),
+            Err(Error::LossRefused { .. })
+        ));
+        assert!(!target.exists());
+        let converted = convert_file(
+            &source,
+            &target,
+            &opts.limits(crate::Limits::new().max_findings(0)),
+        )
+        .unwrap();
+        assert!(converted.report.has_dropped());
+        assert!(converted.report.findings().is_empty());
+        assert!(converted.report.omitted_findings() > 0);
+        assert!(
+            litchi_xls::Package::open(target)
+                .unwrap()
+                .legacy_version()
+                .is_none()
+        );
+    }
 
     #[test]
     fn extensions_map_case_insensitively() {
