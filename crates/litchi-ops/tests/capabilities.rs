@@ -783,8 +783,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             continue;
         }
         for property in element.properties() {
-            // Cell hyperlinks and the sheet auto-filter are write-only
-            // setters.
+            // The display key reads the formatted cell and can set a hyperlink label.
             let link_write = (element.name() == "cell"
                 && matches!(property.name(), "link" | "tooltip" | "display"))
                 || (element.name() == "sheet" && property.name() == "autoFilter");
@@ -864,7 +863,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                     )))
                 || (matches!(element.name(), "row" | "column") && property.name() == "outline")
                 || (element.name() == "sheet" && property.name() == "merge")
-                || link_write;
+                || (link_write && property.name() != "display");
             assert_eq!(property.get(), !write_only, "{}", property.name());
             let sheet_write =
                 element.name() == "sheet" && matches!(property.name(), "name" | "hidden");
