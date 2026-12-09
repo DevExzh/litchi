@@ -768,7 +768,6 @@ fn dynamic_keys_are_explicitly_accounted_for() {
         "padding.left",
         "padding.right",
         "padding.top",
-        "position",
         "value",
         "width",
         "x",

@@ -921,6 +921,9 @@ pub const POINT_COUNT: PropKey<i64> = PropKey::new("pointCount");
 /// `pos` (int): tab in doc, docx, odm, odt, oth, rtf.
 pub const POS: PropKey<i64> = PropKey::new("pos");
 
+/// `position` (length | string): legend, paragraph, run in docx, odc.
+pub const POSITION: PropKey<Length> = PropKey::new("position");
+
 /// `poster` (string): audio, media, video in pptx.
 pub const POSTER: PropKey<Text> = PropKey::new("poster");
 
@@ -1203,7 +1206,7 @@ pub const STARMATH: PropKey<Text> = PropKey::new("starmath");
 /// `starmathVersion` (string, read only): math in odf.
 pub const STARMATH_VERSION: PropKey<Text> = PropKey::new("starmathVersion");
 
-/// `start` (int): abstractNum, formfield, level, num, paragraph, revision in doc, docx, odm, odt, oth, rtf.
+/// `start` (int): abstractNum, formfield, level, num, paragraph, picture, revision in doc, docx, odm, odt, oth, rtf.
 pub const START: PropKey<i64> = PropKey::new("start");
 
 /// `startDate` (string, read only): modernComment in pptx.
@@ -5142,10 +5145,6 @@ pub mod picture {
     /// Declared by ods, xls, xlsb, xlsx.
     pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
 
-    /// `position` (int, read only), scoped to the `picture` element.
-    /// Declared by doc.
-    pub const POSITION: PropKey<i64> = PropKey::new("position");
-
     /// `progId` (string, read only), scoped to the `picture` element.
     /// Declared by doc.
     pub const PROG_ID: PropKey<Text> = PropKey::new("progId");
@@ -5177,6 +5176,10 @@ pub mod picture {
     /// `src` (string), scoped to the `picture` element.
     /// Declared by doc, docx, keynote, odm, ods, odt, oth, pptx, xls, xlsb, xlsx.
     pub const SRC: PropKey<Text> = PropKey::new("src");
+
+    /// `start` (int, read only), scoped to the `picture` element.
+    /// Declared by doc.
+    pub const START: PropKey<i64> = PropKey::new("start");
 
     /// `title` (string), scoped to the `picture` element.
     /// Declared by ods, xls, xlsb, xlsx.
