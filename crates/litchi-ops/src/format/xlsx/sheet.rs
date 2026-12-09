@@ -471,10 +471,16 @@ impl super::Xlsx {
                     }
                     let key = match &handle {
                         SheetHandle::Source { sheet } => sheet.style_key(at)?,
-                        SheetHandle::Eager { sheet, .. } => sheet.style(at)?.map(|s| s.key()),
+                        SheetHandle::Eager { sheet, .. } => match sheet.local_style(at)? {
+                            Some(xlsx::LocalStyle::Shared(style)) => Some(style.key()),
+                            _ => None,
+                        },
                     };
                     let code = match codes.entry(key) {
                         std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                        std::collections::hash_map::Entry::Vacant(e) if e.key().is_none() => {
+                            e.insert(self.base_display_code()?.to_owned())
+                        },
                         std::collections::hash_map::Entry::Vacant(e) => {
                             let format = match &handle {
                                 SheetHandle::Source { sheet } => sheet.format(e.key().as_ref())?,

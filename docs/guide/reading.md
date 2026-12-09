@@ -351,5 +351,6 @@ spans. Chart sheets, embedded charts and images appear as placeholders.
 Excel displays numeric cells in en-US using their number formats and the
 workbook’s date system. Formula cells show their stored result, an absent
 cache is empty, and errors keep their spreadsheet spelling. ODS uses the
-producer’s stored display text. The Markdown export returns `limit_exceeded`
+producer’s stored display text. When an XLSB worksheet offers only its cached
+values, its table includes a marker for unavailable formats and merges. The Markdown export returns `limit_exceeded`
 past four million table cells on one sheet or 64 MiB of UTF-8 output.

@@ -829,12 +829,6 @@ pub(crate) const CELL_WRITE_TABLE: Table<CellSetter, 54, 42> = Table::new(
 /// Read-schema projection of the write registry for capability reporting.
 pub(crate) const CELL_WRITE_PROPS: &[PropSpec] = &CELL_WRITE_TABLE.readable();
 
-/// Cell capability projection: all shared read properties in their existing
-/// order, with matching registry properties upgraded to writable and every
-/// other registry entry (`value`, `clear`, the border shorthands) appended
-/// write-only.  The XLSB adapter continues to consume only the
-/// shared `CELL_PROPS` slice, so this write metadata cannot alter its read
-/// semantics.
 /// Whether `name` is a shared readable cell property.
 const fn cell_reads(name: &str) -> bool {
     let mut index = 0;
@@ -847,14 +841,13 @@ const fn cell_reads(name: &str) -> bool {
     false
 }
 
-/// The cell write registry entries that are not readable cell properties
-/// (`value`, `clear` and the border shorthands): appended write-only.
-const fn cell_write_only_count() -> usize {
+/// Count setters that add a key to the read property table.
+const fn write_only_count(setters: &[PropSpec]) -> usize {
     let mut count = 0;
     let mut index = 0;
-    while index < CELL_WRITE_PROPS.len() {
-        if !cell_reads(CELL_WRITE_PROPS[index].name) {
-            count += 1;
+    while index < setters.len() {
+        if !cell_reads(setters[index].name) {
+            count += 1
         }
         index += 1;
     }
@@ -906,73 +899,45 @@ pub(crate) const CELL_LINK_TABLE: Table<CellLinkSetter, 3, 2> = Table::new(
 
 const CELL_LINK_PROPS: &[PropSpec] = &CELL_LINK_TABLE.readable();
 
-const CELL_CAPABILITY_LEN: usize =
-    CELL_PROPS.len() + cell_write_only_count() + CELL_LINK_PROPS.len() - 1;
+const CELL_CAPABILITY_LEN: usize = CELL_PROPS.len()
+    + write_only_count(CELL_WRITE_PROPS)
+    + write_only_count(MERGE_WRITE_PROPS)
+    + write_only_count(CELL_LINK_PROPS);
 
+/// Preserve the read type and order of each projected key, then append
+/// write-only keys in registry order. A setter contributes its admission
+/// policy even when a read serves a different purpose, as for hyperlink
+/// labels written through the `display` key.
 const fn cell_capability_array() -> [PropSpec; CELL_CAPABILITY_LEN] {
     let mut props = [PropSpec::new("", ValueType::Text); CELL_CAPABILITY_LEN];
-    let mut index = 0;
-    while index < CELL_PROPS.len() {
-        let mut prop = CELL_PROPS[index];
-        let mut write_index = 0;
-        while write_index < CELL_WRITE_PROPS.len() {
-            let write = CELL_WRITE_PROPS[write_index];
-            if same_name(prop.name, write.name) {
-                prop.access.set = write.access.set;
-                prop.access.add = write.access.add;
-                prop.admission = write.admission;
-            }
-            write_index += 1;
-        }
-        props[index] = prop;
-        index += 1;
+    let mut next = 0;
+    while next < CELL_PROPS.len() {
+        props[next] = CELL_PROPS[next];
+        next += 1;
     }
-    // `merge` is already a readable cell property, so only upgrade its set
-    // flag here.  Keep the read type (`string`) independent of the setter's
-    // scalar admission type.
-    let mut merge_index = 0;
-    while merge_index < MERGE_WRITE_PROPS.len() {
-        let write = MERGE_WRITE_PROPS[merge_index];
-        let mut prop_index = 0;
-        while prop_index < props.len() {
-            if same_name(props[prop_index].name, write.name) {
-                props[prop_index].access.set = write.access.set;
-                props[prop_index].access.add = write.access.add;
-                props[prop_index].admission = write.admission;
+    let registries = [CELL_WRITE_PROPS, MERGE_WRITE_PROPS, CELL_LINK_PROPS];
+    let mut registry = 0;
+    while registry < registries.len() {
+        let setters = registries[registry];
+        let mut i = 0;
+        while i < setters.len() {
+            let mut setter = setters[i];
+            let mut read = 0;
+            while read < CELL_PROPS.len() && !same_name(props[read].name, setter.name) {
+                read += 1;
             }
-            prop_index += 1;
-        }
-        merge_index += 1;
-    }
-    let mut next = CELL_PROPS.len();
-    let mut write_index = 0;
-    while write_index < CELL_WRITE_PROPS.len() {
-        let mut write = CELL_WRITE_PROPS[write_index];
-        if !cell_reads(write.name) {
-            write.access.get = false;
-            props[next] = write;
-            next += 1;
-        }
-        write_index += 1;
-    }
-    let mut link_index = 0;
-    while link_index < CELL_LINK_PROPS.len() {
-        let link = CELL_LINK_PROPS[link_index];
-        if cell_reads(link.name) {
-            let mut index = 0;
-            while index < CELL_PROPS.len() {
-                if same_name(props[index].name, link.name) {
-                    props[index].access.set = link.access.set;
-                    props[index].access.add = link.access.add;
-                    props[index].admission = link.admission;
-                }
-                index += 1;
+            if read < CELL_PROPS.len() {
+                props[read].access.set = setter.access.set;
+                props[read].access.add = setter.access.add;
+                props[read].admission = setter.admission;
+            } else {
+                setter.access.get = false;
+                props[next] = setter;
+                next += 1;
             }
-        } else {
-            props[next] = link;
-            next += 1;
+            i += 1;
         }
-        link_index += 1;
+        registry += 1;
     }
     props
 }

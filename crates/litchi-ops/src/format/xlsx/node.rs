@@ -609,13 +609,98 @@ fn lost_grid() -> Error {
 }
 
 impl Xlsx {
-    fn base_display_code(&self) -> Result<&str> {
+    pub(super) fn base_display_code(&self) -> Result<&str> {
         if let Some(code) = self.0.base_number_format.get() {
             return Ok(code);
         }
-        let format = base_format(self)?;
+        let format = match base_format(self) {
+            Ok(format) => format,
+            Err(error) if error.code() == Code::CorruptFile && self.omits_cell_formats()? => None,
+            Err(error) => return Err(error),
+        };
         let code = crate::view::sheet::display::xlsx(format.as_ref());
         Ok(self.0.base_number_format.get_or_init(|| code.to_owned()))
+    }
+
+    /// An unstyled cell can belong to a workbook with a styles part that
+    /// declares no cell formats (ECMA-376 §18.8.39). The native format
+    /// lookup expects an XF record. Inspect that optional collection only
+    /// when the native lookup fails, using the validated styles relationship.
+    fn omits_cell_formats(&self) -> Result<bool> {
+        fn styles_uri(rels: &litchi_opc::Relationships) -> Result<Option<litchi_opc::PackURI>> {
+            use litchi_opc::constants::relationship_type::{STRICT_STYLES, STYLES};
+            Ok(rels
+                .iter()
+                .find(|r| matches!(r.reltype(), STYLES | STRICT_STYLES))
+                .map(|r| r.target_partname())
+                .transpose()?)
+        }
+        match &self.0.owner {
+            XlsxOwner::Source(workbook) => {
+                let package = workbook.source_backed_package()?;
+                let Some(uri) = styles_uri(package.main_document_part()?.rels())? else {
+                    return Ok(true);
+                };
+                Ok(no_cell_formats(package.part(&uri)?.data()?.as_bytes()))
+            },
+            XlsxOwner::Eager(workbook) => {
+                let package = workbook.clone().into_plain_opc();
+                let Some(uri) = styles_uri(package.main_document_part()?.rels())? else {
+                    return Ok(true);
+                };
+                Ok(no_cell_formats(package.get_part(&uri)?.blob()))
+            },
+        }
+    }
+}
+
+/// Prove that the stylesheet omits cellXfs. An explicitly empty or malformed
+/// collection keeps the native error. Validate other style collections when present.
+fn no_cell_formats(xml: &[u8]) -> bool {
+    use quick_xml::events::Event;
+    use quick_xml::reader::NsReader;
+    use xlsx::raw::namespace::is_spreadsheetml_name;
+
+    let Ok(xml) = litchi_ooxml_common::mce::process_ooxml(xml) else {
+        return false;
+    };
+    let mut reader = NsReader::from_reader(xml.as_ref());
+    reader.config_mut().expand_empty_elements = true;
+    let mut depth = 0usize;
+    let mut root = false;
+    let mut children = false;
+    loop {
+        match reader.read_resolved_event() {
+            Ok((ns, Event::Start(element))) => {
+                if depth == 0 {
+                    if root || !is_spreadsheetml_name(&ns, element.name(), b"styleSheet") {
+                        return false;
+                    }
+                    root = true;
+                } else {
+                    if depth == 1 && is_spreadsheetml_name(&ns, element.name(), b"cellXfs") {
+                        return false;
+                    }
+                    children = true;
+                }
+                depth += 1;
+            },
+            Ok((_, Event::End(_))) if depth > 0 => depth -= 1,
+            Ok((_, Event::Decl(_))) if !root => {},
+            Ok((_, Event::Comment(_) | Event::PI(_))) => {},
+            Ok((_, Event::Text(text))) if depth > 1 || text.iter().all(u8::is_ascii_whitespace) => {
+            },
+            Ok((_, Event::Eof)) => {
+                return root
+                    && depth == 0
+                    && (!children
+                        || std::str::from_utf8(xml.as_ref())
+                            .ok()
+                            .and_then(|xml| xlsx::style::stylesheet::Styles::parse(xml).ok())
+                            .is_some_and(|s| s.cell_xfs.is_empty()));
+            },
+            _ => return false,
+        }
     }
 }
 

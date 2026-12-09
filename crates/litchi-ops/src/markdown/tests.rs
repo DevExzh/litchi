@@ -689,6 +689,22 @@ fn presentations_render_one_section_per_slide() {
 
 #[cfg(feature = "xlsx")]
 #[test]
+fn a_workbook_with_an_empty_stylesheet_uses_general() -> crate::Result<()> {
+    let path = test_data("poi/test-data/spreadsheet/47889.xlsx");
+    for file in [
+        crate::open(&path)?,
+        crate::open_bytes(std::fs::read(&path)?)?,
+    ] {
+        let cell = file.get("/sheet[1]/C5")?;
+        assert_eq!(cell.get(crate::vocab::keys::DISPLAY)?.as_deref(), Some("0"));
+        assert_eq!(file.query("cell[type=Number]")?.count(), 10);
+        assert!(file.to_markdown()?.contains(" | 0 |"));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "xlsx")]
+#[test]
 fn a_worksheet_chart_has_a_markdown_placeholder() {
     let file = crate::open(test_data(
         "microsoft-office/excel/excel-values-formulas-chart.xlsx",

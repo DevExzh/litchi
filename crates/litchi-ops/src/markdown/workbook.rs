@@ -170,7 +170,11 @@ impl Book<'_> {
                 && merge.c <= merge.end_c
                 && (merge.r != merge.end_r || merge.c != merge.end_c)
         });
-        grid.merges.sort_unstable_by_key(|m| (m.r, m.c));
+        // BIFF can list the same range twice. Both occurrences describe the
+        // same HTML span; distinct intersections still have no single layout.
+        grid.merges
+            .sort_unstable_by_key(|m| (m.r, m.c, m.end_r, m.end_c));
+        grid.merges.dedup();
         let style = super::table::style(self.options.table_style, !grid.merges.is_empty());
         let html = style != TableStyle::Markdown;
         let styled = style == TableStyle::StyledHtml;
@@ -261,7 +265,7 @@ impl Book<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Rectangle {
     r: u32,
     c: u32,
@@ -480,6 +484,25 @@ mod tests {
         grid.cell(0, 0, "a")?;
         let error = grid.cell(1_048_575, 16_383, "b").unwrap_err();
         assert_eq!(error.code(), Code::LimitExceeded);
+        Ok(())
+    }
+
+    #[test]
+    fn duplicate_merge_records_describe_one_html_span() -> Result<()> {
+        let options = MarkdownOptions::new();
+        let mut book = Book {
+            options: &options,
+            out: Limited::new(256),
+        };
+        let mut grid = book.grid();
+        grid.cell(1, 2, "heading")?;
+        grid.merge(1, 2, 2, 3)?;
+        grid.merge(1, 2, 2, 3)?;
+        book.table(grid)?;
+        assert_eq!(
+            book.out.text,
+            "<table><tr><th colspan=\"2\" rowspan=\"2\">heading</th></tr><tr></tr></table>\n\n"
+        );
         Ok(())
     }
 
