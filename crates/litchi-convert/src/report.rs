@@ -4,6 +4,7 @@
 //! The default [`Options`] include the output fidelity check.
 //! Every construct carried over faithfully is counted per [`Category`].
 
+use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -45,8 +46,9 @@ impl<T> Converted<T> {
 }
 
 /// The content family a finding or a converted count belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[non_exhaustive]
+#[serde(rename_all = "snake_case")]
 pub enum Category {
     // Shared by every family.
     /// Plain text content.
@@ -184,7 +186,8 @@ pub enum Category {
 }
 
 /// How badly a construct was affected.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Severity {
     /// Carried over approximately: the target holds a nearest equivalent.
     Degraded,
@@ -193,8 +196,9 @@ pub enum Severity {
 }
 
 /// The story a word-processing location is in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[non_exhaustive]
+#[serde(rename_all = "snake_case")]
 pub enum Story {
     /// The main document body.
     Main,
@@ -213,8 +217,9 @@ pub enum Story {
 }
 
 /// The kind of drawing container a shape sits in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[non_exhaustive]
+#[serde(tag = "kind", content = "index", rename_all = "snake_case")]
 pub enum ShapeContainer {
     /// A word-processing document.
     Document,
@@ -233,8 +238,9 @@ pub enum ShapeContainer {
 /// Where in the source document a finding was observed.
 ///
 /// Indices are zero-based and count in source document order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[non_exhaustive]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Location {
     /// The document, workbook or presentation as a whole.
     Document,
@@ -365,8 +371,9 @@ pub enum Location {
 /// A group of document properties, named in a
 /// [`Reason::UnreadableStream`] finding by the legacy property-set stream
 /// that supplies it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[non_exhaustive]
+#[serde(rename_all = "snake_case")]
 pub enum PropertyGroup {
     /// The summary properties of `\u{5}SummaryInformation`: title, subject,
     /// author, keywords, comments, template, last author, revision, the
@@ -383,8 +390,9 @@ pub enum PropertyGroup {
 }
 
 /// An image encoding, as named in a [`Reason`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[non_exhaustive]
+#[serde(rename_all = "snake_case")]
 pub enum ImageKind {
     /// PNG.
     Png,
@@ -409,8 +417,9 @@ pub enum ImageKind {
 }
 
 /// A hard ceiling of the target format.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[non_exhaustive]
+#[serde(rename_all = "snake_case")]
 pub enum TargetLimit {
     /// XML attributes in a PivotCache definition part.
     PivotCacheDefinitionAttributes,
@@ -461,8 +470,9 @@ pub enum TargetLimit {
 }
 
 /// Why a construct was degraded or dropped.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[non_exhaustive]
+#[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Reason {
     /// The target format has no equivalent construct.
     NotRepresentable,
@@ -579,7 +589,7 @@ pub enum Reason {
 }
 
 /// One construct that was degraded or dropped.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[non_exhaustive]
 pub struct Finding {
     /// The content family.

@@ -1,10 +1,12 @@
 //! One function per verb, each a direct call into `litchi-ops`.
 
+use std::collections::BTreeMap;
 use std::io::{Read as _, Write};
 use std::path::{Path, PathBuf};
 
 use litchi_ops::batch::{BatchItem, ItemResult, Options, SourceLimits, Unsupported};
 use litchi_ops::capabilities::Capabilities;
+use litchi_ops::conversion::{Category, Finding};
 use litchi_ops::node::ViewOptions;
 use litchi_ops::view::Mode;
 use litchi_ops::{BatchMode, Code, Error, File, Overwrite, Props, Result, SaveTo};
@@ -14,15 +16,15 @@ use crate::render::{self, ItemJson, Report, Summary};
 use crate::{exit, formats};
 
 #[derive(serde::Serialize)]
-struct ConvertJson {
+struct ConvertJson<'a> {
     path: String,
     target: &'static str,
     findings_retained: usize,
     findings_omitted: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    findings: Option<Vec<serde_json::Value>>,
+    findings: Option<&'a [Finding]>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    converted: Option<std::collections::BTreeMap<String, u64>>,
+    converted: Option<BTreeMap<Category, u64>>,
 }
 
 /// Runs the parsed command line, writing its result to `out`, and returns
@@ -143,23 +145,10 @@ fn convert(args: &cli::Convert, json: bool, out: &mut impl Write) -> Result<u8> 
                 target: formats::name(exported.target),
                 findings_retained,
                 findings_omitted,
-                findings: args.upgrade_biff8.then(|| exported.report.findings().iter().map(|finding| {
-                    use litchi_ops::conversion::{Location, Reason};
-                    let location = match finding.location {
-                        Location::BiffRecords { offset, record_type, count, description } => serde_json::json!({
-                            "offset": offset, "record_type": record_type, "count": count, "description": description
-                        }),
-                        other => serde_json::json!(format!("{other:?}")),
-                    };
-                    let reason = match &finding.reason {
-                        Reason::OmittedCompoundEntry { name } => serde_json::json!({"omitted_compound_entry": name}),
-                        other => serde_json::json!(format!("{other:?}")),
-                    };
-                    serde_json::json!({"category": format!("{:?}", finding.category),
-                       "severity": format!("{:?}", finding.severity), "location": location, "reason": reason})
-                }).collect()),
-                converted: args.upgrade_biff8.then(|| exported.report.converted_counts()
-                    .map(|(category, count)| (format!("{category:?}"), count)).collect()),
+                findings: args.upgrade_biff8.then(|| exported.report.findings()),
+                converted: args
+                    .upgrade_biff8
+                    .then(|| exported.report.converted_counts().collect()),
             },
         )?;
     } else {

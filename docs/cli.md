@@ -51,7 +51,11 @@ Run `litchi <command> --help` for every option of a command.
 Use `litchi convert original.xls editable.xls --upgrade-biff8` for an Excel
 4.0 worksheet or Excel 5.0/95 workbook. The destination must be new. The
 command lists the fidelity findings and counts of translated constructs.
-Add `--json` for structured output or `--fail-on-loss` to refuse a lossy copy.
+Add `--fail-on-loss` to refuse a lossy copy. With `--json`, each finding
+has a snake_case `category` and `severity`. Its `location` and `reason` objects
+have a snake_case `kind` and the fields for that kind. For example,
+`biff_records` locations give the first source offset and the occurrence count.
+The `converted` object uses the same category names for its counts.
 
 ## Writes
 

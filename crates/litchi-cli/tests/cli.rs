@@ -2418,14 +2418,19 @@ fn biff8_upgrade_reports_record_losses_and_protects_the_source_path() {
         ],
     )
     .json();
-    assert!(
-        document["findings"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|f| f["location"]["count"].is_number())
-    );
-    assert!(document["converted"]["Text"].as_u64().unwrap() > 0);
+    let findings = document["findings"].as_array().unwrap();
+    let printer = findings
+        .iter()
+        .find(|f| f["location"]["record_type"] == 0x004d)
+        .unwrap();
+    assert_eq!(printer["category"], "print_settings");
+    assert_eq!(printer["severity"], "dropped");
+    assert_eq!(printer["location"]["kind"], "biff_records");
+    assert_eq!(printer["location"]["count"], 3);
+    assert!(printer["location"]["offset"].is_number());
+    assert_eq!(printer["reason"], json!({"kind": "not_yet_supported"}));
+    assert!(document["converted"]["text"].as_u64().unwrap() > 0);
+    assert!(document["converted"]["cell_styles"].as_u64().unwrap() > 0);
     assert!(
         litchi_ops::open(&output)
             .unwrap()
@@ -2451,4 +2456,39 @@ fn biff8_upgrade_reports_record_losses_and_protects_the_source_path() {
         "a BIFF8 upgrade requires an Excel 4.0 worksheet or Excel 5.0/95 workbook"
     );
     assert!(!retry.exists());
+}
+
+#[test]
+fn conversion_finding_json_keeps_location_and_reason_fields() {
+    use litchi_ops::conversion::{Category, Finding, Location, Reason};
+    let finding = Finding::dropped(
+        Category::EmbeddedObjects,
+        Location::Document,
+        Reason::OmittedCompoundEntry {
+            name: "ObjectPool".to_owned(),
+        },
+    );
+    assert_eq!(
+        serde_json::to_value(&finding).unwrap(),
+        json!({
+            "category": "embedded_objects", "severity": "dropped", "location": {"kind": "document"},
+            "reason": {"kind": "omitted_compound_entry", "name": "ObjectPool"}
+        })
+    );
+    let finding = Finding::degraded(
+        Category::Comments,
+        Location::Cell {
+            sheet: 0,
+            row: 2,
+            column: 1,
+        },
+        Reason::CommentAuthorNormalized,
+    );
+    assert_eq!(
+        serde_json::to_value(&finding).unwrap(),
+        json!({
+            "category": "comments", "severity": "degraded", "location": {"kind": "cell", "sheet": 0, "row": 2, "column": 1},
+            "reason": {"kind": "comment_author_normalized"}
+        })
+    );
 }
