@@ -51,16 +51,20 @@ pub(super) fn embedding(
     } else {
         return None;
     };
-    // ExOleObjStg holds the entire compound file, including its root CLSID
-    // and native streams. No server is invoked to obtain the embedding.
-    bytes
-        .starts_with(&[0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1])
-        .then(|| OpaquePayload {
-            content_type: ct::OFC_OLE_OBJECT.to_owned(),
-            bytes,
-            media_kind: None,
-            target: None,
-        })
+    // A CLSID on an empty root storage identifies the server but carries
+    // no document. Keep its drawing preview instead of publishing a dead frame.
+    let compound =
+        litchi_cfb::OleFile::open(std::io::Cursor::new(bytes.as_slice()), Default::default())
+            .ok()?;
+    if compound.root_entry()?.sid_child == litchi_cfb::consts::NOSTREAM {
+        return None;
+    }
+    Some(OpaquePayload {
+        content_type: ct::OFC_OLE_OBJECT.to_owned(),
+        bytes,
+        media_kind: None,
+        target: None,
+    })
 }
 
 pub(super) fn chart(plot: &Plot) -> Option<Spec> {
