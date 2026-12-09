@@ -871,6 +871,12 @@ fn lossy_inputs_report_findings_and_fail_refuses_them() {
             .any(|finding| finding.reason == litchi_convert::Reason::ReplacedByPicture)
     );
     let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let deck = litchi_pptx::authoring::read(&package).unwrap();
+    assert!(deck.slides[3].shapes.iter().any(|shape| {
+        shape.name.as_deref() == Some("Content Placeholder 3")
+            && matches!(shape.kind, litchi_pptx::authoring::ShapeKind::Picture { image, .. }
+                if !deck.images[image.0].bytes.is_empty())
+    }));
     let opc = package.opc().unwrap();
     assert!(!opc.try_iter_parts().any(|part| {
         part.unwrap()
