@@ -17,11 +17,22 @@ struct Pending {
 
 #[derive(Default)]
 pub(crate) struct Formulas {
+    placeholders: Vec<usize>,
     pending: Vec<Pending>,
     sheet: usize,
 }
 
 impl Formulas {
+    pub(super) fn placeholder(&mut self, budget: &mut Budget, sheet: usize) -> Result<()> {
+        reserve_one(
+            budget,
+            &mut self.placeholders,
+            "tracking placeholder worksheets",
+        )?;
+        self.placeholders.push(sheet);
+        Ok(())
+    }
+
     pub(super) fn start_sheet(&mut self, sheet: usize) -> usize {
         self.sheet = sheet;
         self.pending.len()
@@ -76,7 +87,11 @@ pub(super) fn translate(
     let Some(audit) = &mut reading.audit else {
         return Ok(());
     };
-    let pending = std::mem::take(&mut audit.formulas.pending);
+    let Formulas {
+        pending,
+        placeholders,
+        ..
+    } = std::mem::take(&mut audit.formulas);
     let biff5 = reading.version == BiffVersion::Biff5;
     let length_at = if biff5 { 20 } else { 16 };
     let mut shared = HashMap::new();
@@ -120,6 +135,11 @@ pub(super) fn translate(
             let b = sheet_indices.get(usize::from(last)).copied().flatten()?;
             // Refuse a span that crosses a sheet omitted from the output.
             if b.checked_sub(a)? != usize::from(last.checked_sub(first)?) {
+                return None;
+            }
+            // A replacement tab has no source grid. Formulas that use it retain their cache.
+            let next = placeholders.partition_point(|&index| index < a);
+            if placeholders.get(next).is_some_and(|&index| index <= b) {
                 return None;
             }
             let first_name = book.sheets.get(a)?.name.clone();

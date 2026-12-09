@@ -190,7 +190,7 @@ pub(crate) fn decode_pivot(tokens: &[u8], names: &[Option<&str>]) -> Result<Expr
             .checked_sub(1)
             .ok_or(DecodeError::Invalid)?;
         let depth = 1 + depths.drain(kept..).max().unwrap_or(0);
-        if depth > 256 {
+        if depth > MAX_EXPRESSION_DEPTH {
             return Err(DecodeError::Invalid);
         }
         depths.push(depth);
@@ -212,6 +212,7 @@ struct Decoder<'a> {
 }
 
 const STACK_LIMIT: usize = 4096;
+const MAX_EXPRESSION_DEPTH: usize = 256;
 
 impl Decoder<'_> {
     fn byte(&mut self) -> Result<u8, DecodeError> {

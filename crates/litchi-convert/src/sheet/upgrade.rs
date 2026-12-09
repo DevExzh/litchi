@@ -86,6 +86,10 @@ fn record_loss(record: &Record, recorder: &mut Recorder<'_>) -> Result<()> {
             (C::Formulas, R::CachedValueOnly)
         },
         Change::SharedFormula => (C::Formulas, R::Approximated),
+        Change::MacroFormula => {
+            recorder.dropped(C::Macros, location, R::NotYetSupported)?;
+            (C::Formulas, R::CachedValueOnly)
+        },
         Change::TextDecoding | Change::CodePage => (C::Text, R::Approximated),
         Change::MissingStringResult | Change::NonFiniteNumber | Change::SubnormalOrNegativeZero => {
             (C::Cells, R::Approximated)
@@ -103,8 +107,13 @@ fn record_loss(record: &Record, recorder: &mut Recorder<'_>) -> Result<()> {
         // Both the observed value and its meaning survive translation.
         Change::PaperSize | Change::ActiveCell => return Ok(()),
         Change::WindowSettings => (C::SheetViews, R::Approximated),
-        Change::ChartSheet => {
-            recorder.dropped(C::Charts, location, R::NotYetSupported)?;
+        Change::ChartSheet | Change::MacroSheet => {
+            let category = if record.change == Change::ChartSheet {
+                C::Charts
+            } else {
+                C::Macros
+            };
+            recorder.dropped(category, location, R::NotYetSupported)?;
             (C::SheetKinds, R::Approximated)
         },
         dropped => {

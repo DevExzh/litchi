@@ -108,7 +108,7 @@ recalculation. Notes retain their text with a neutral author.
 
 The report counts translated constructs and identifies losses such as omitted
 defined names, charts, macro sheets, embedded objects, drawings, VBA and
-unhandled records. Chart tabs retain their names as empty worksheets. Grouped BIFF findings include the occurrence count and first
+unhandled records. Chart and macro tabs retain their names as empty worksheets. Grouped BIFF findings include the occurrence count and first
 source offset. Use `ConversionOnLoss::Fail` to refuse any fidelity loss.
 Password-to-open encryption and unsupported legacy BIFF versions return errors.
 

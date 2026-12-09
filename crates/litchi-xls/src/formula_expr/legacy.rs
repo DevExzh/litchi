@@ -27,14 +27,24 @@ pub(crate) fn decode(
         origin,
         context: None,
     };
-    // Bound nesting before an expression reaches recursive writer operations.
-    for _ in 0..128 {
-        if decoder.position == tokens.len() && decoder.stack.len() == 1 {
-            return Ok(decoder.pop()?);
-        }
+    let mut depths = Vec::new();
+    while decoder.position < tokens.len() {
         let op = decoder.byte()?;
         match op {
-            0x03..=0x16 | 0x19 | 0x1c..=0x1f => decoder.base(op)?,
+            0x03..=0x16 | 0x1c..=0x1f => decoder.base(op)?,
+            0x19 => {
+                let flags = *tokens.get(decoder.position).ok_or(DecodeError::Invalid)?;
+                if flags & 0x20 != 0 {
+                    return Err(Untranslated(Change::MacroFormula));
+                }
+                if !matches!(flags, 0x00 | 0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x40 | 0x41) {
+                    return Err(Untranslated(Change::FormulaText));
+                }
+                decoder.attribute()?;
+                if flags != 0x10 {
+                    continue;
+                }
+            },
             0x17 => {
                 let length = usize::from(decoder.byte()?);
                 let text = tokens
@@ -47,11 +57,22 @@ pub(crate) fn decode(
             0x21 | 0x41 | 0x61 | 0x22 | 0x42 | 0x62 => {
                 let at = decoder.position + usize::from(op & 0x1f == 2);
                 let index = tokens.get(at..at + 2).ok_or(DecodeError::Invalid)?;
-                if matches!(
-                    u16::from_le_bytes([index[0], index[1]]),
-                    0xff | 0x8000..=0xffff
-                ) {
-                    return Err(Untranslated(Change::FormulaText));
+                let index = u16::from_le_bytes([index[0], index[1]]);
+                if index == 0xff {
+                    return Err(Untranslated(Change::FormulaName));
+                }
+                // The worksheet and Excel 4.0 macro functions share the Ftab index space.
+                // Admit worksheet functions only, including when a producer puts a macro
+                // function in an ordinary worksheet rather than a macro sheet.
+                if !worksheet_function(index) {
+                    let change = if index & 0x8000 != 0
+                        || super::functions::biff8_by_index(index).is_some()
+                    {
+                        Change::MacroFormula
+                    } else {
+                        Change::FormulaText
+                    };
+                    return Err(Untranslated(change));
                 }
                 decoder.classified(op)?;
             },
@@ -117,6 +138,30 @@ pub(crate) fn decode(
             },
             _ => return Err(Untranslated(Change::FormulaText)),
         }
+        // Every token that reaches here replaced its operands with one node.
+        let kept = decoder
+            .stack
+            .len()
+            .checked_sub(1)
+            .ok_or(DecodeError::Invalid)?;
+        let depth = 1 + depths.drain(kept..).max().unwrap_or(0);
+        if depth > super::MAX_EXPRESSION_DEPTH {
+            return Err(Untranslated(Change::FormulaText));
+        }
+        depths.push(depth);
     }
-    Err(Untranslated(Change::FormulaText))
+    if decoder.stack.len() == 1 {
+        Ok(decoder.pop()?)
+    } else {
+        Err(Untranslated(Change::FormulaText))
+    }
+}
+
+fn worksheet_function(index: u16) -> bool {
+    matches!(index,
+        0..=52 | 56..=78 | 82..=83 | 86 | 97..=102 | 105 | 109 | 111..=121 |
+        124..=131 | 140..=144 | 148 | 162..=165 | 167..=169 | 183..=184 | 189..=190 |
+        193..=199 | 204..=216 | 219..=222 | 227..=235 | 244 | 247 | 252 | 261 |
+        269..=332 | 336..=337 | 342..=347 | 350..=354 | 358..=367
+    )
 }

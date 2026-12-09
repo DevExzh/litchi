@@ -132,9 +132,11 @@ impl Class {
     pub(crate) fn biff5(self) -> Option<crate::biff5::Defect> {
         use crate::biff5::Defect;
         Some(match self {
-            Self::FormulaText | Self::FormulaName | Self::FormulaExternal | Self::SharedFormula => {
-                Defect::FormulaText
-            },
+            Self::FormulaText
+            | Self::FormulaName
+            | Self::FormulaExternal
+            | Self::MacroFormula
+            | Self::SharedFormula => Defect::FormulaText,
             Self::MissingStringResult => Defect::MissingStringResult,
             Self::NonFiniteNumber => Defect::NonFiniteNumber,
             Self::SubnormalOrNegativeZero => Defect::SubnormalOrNegativeZero,
@@ -164,7 +166,7 @@ impl Class {
             Self::TrailingData => Defect::TrailingData,
             Self::Biff8Limit => Defect::Biff8Limit,
             Self::FormatIdentifier => Defect::FormatIdentifier,
-            Self::SheetContent | Self::ChartSheet => Defect::SheetContent,
+            Self::SheetContent | Self::ChartSheet | Self::MacroSheet => Defect::SheetContent,
             Self::SheetPosition => Defect::SheetPosition,
             Self::UnlistedSubstream => Defect::UnlistedSubstream,
             Self::SheetName => Defect::SheetName,
@@ -180,9 +182,11 @@ impl Class {
     pub(crate) fn biff4(self) -> Option<crate::biff4::Defect> {
         use crate::biff4::Defect;
         Some(match self {
-            Self::FormulaText | Self::FormulaName | Self::FormulaExternal | Self::SharedFormula => {
-                Defect::FormulaText
-            },
+            Self::FormulaText
+            | Self::FormulaName
+            | Self::FormulaExternal
+            | Self::MacroFormula
+            | Self::SharedFormula => Defect::FormulaText,
             Self::MissingStringResult => Defect::MissingStringResult,
             Self::NonFiniteNumber => Defect::NonFiniteNumber,
             Self::SubnormalOrNegativeZero => Defect::SubnormalOrNegativeZero,
@@ -215,6 +219,7 @@ impl Class {
             Self::FormatIdentifier
             | Self::SheetContent
             | Self::ChartSheet
+            | Self::MacroSheet
             | Self::SheetPosition
             | Self::UnlistedSubstream
             | Self::SheetName

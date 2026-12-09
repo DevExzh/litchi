@@ -18,6 +18,8 @@ pub enum Change {
     FormulaName,
     /// A formula referred to an external workbook or an omitted worksheet.
     FormulaExternal,
+    /// A macro-sheet function or assignment retains only its stored result.
+    MacroFormula,
     /// A shared formula definition was replaced by individual formulas or cached values.
     SharedFormula,
     /// A missing formula string result was replaced with empty text.
@@ -84,6 +86,8 @@ pub enum Change {
     SheetContent,
     /// A chart sheet retains its name, position and visibility as an empty worksheet.
     ChartSheet,
+    /// A macro sheet or Visual Basic module retains its tab as an empty worksheet.
+    MacroSheet,
     /// Geometry and display settings of a workbook window were normalized.
     WindowSettings,
     /// A sheet catalog entry did not point to a readable worksheet.
@@ -224,6 +228,9 @@ impl Audit {
                 Change::FormulaExternal => {
                     "the formula references an external or omitted sheet and retains its stored result"
                 },
+                Change::MacroFormula => {
+                    "a macro-sheet operation was omitted and its stored result retained"
+                },
                 Change::SharedFormula => {
                     "the shared formula group was replaced by individual formulas or stored results"
                 },
@@ -231,6 +238,9 @@ impl Audit {
                 Change::OleObject => "a worksheet OLE object or link was omitted",
                 Change::Control => "a worksheet form control was omitted",
                 Change::ObjectMacro => "a macro assigned to a drawing object was omitted",
+                Change::MacroSheet => {
+                    "the macro sheet or module was replaced by an empty worksheet"
+                },
                 Change::ChartSheet => {
                     "the chart was dropped and its tab retained as an empty worksheet"
                 },

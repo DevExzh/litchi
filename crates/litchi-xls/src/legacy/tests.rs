@@ -1275,6 +1275,14 @@ fn explicit_upgrade_counts_omissions_after_the_read_diagnostic_cap() {
     external.resize(18, 0);
     body.extend(numeric_formula(BiffVersion::Biff5, 1, 0, 12.0, &name));
     body.extend(numeric_formula(BiffVersion::Biff5, 2, 0, 17.0, &external));
+    // A macro-sheet function in an ordinary worksheet also keeps only its cached result.
+    body.extend(numeric_formula(
+        BiffVersion::Biff5,
+        3,
+        0,
+        42.0,
+        &[0x1e, 1, 0, 0x42, 1, 185, 0],
+    ));
     body.extend(record(0x005d, &[0; 24]));
     let mut ole_picture = vec![0; 60];
     ole_picture[4] = 8;
@@ -1304,7 +1312,8 @@ fn explicit_upgrade_counts_omissions_after_the_read_diagnostic_cap() {
         (Change::DefinedNames, 1),
         (Change::FormulaName, 1),
         (Change::FormulaExternal, 1),
-        (Change::SheetContent, 1),
+        (Change::MacroFormula, 1),
+        (Change::MacroSheet, 1),
         (Change::EmbeddedChart, 1),
         (Change::DrawingObjects, 1),
         (Change::OleObject, 1),
@@ -1335,7 +1344,7 @@ fn explicit_upgrade_counts_omissions_after_the_read_diagnostic_cap() {
     );
     assert_eq!(
         result.package.workbook().worksheet_names().unwrap(),
-        ["Data", "Chart"]
+        ["Data", "Macro", "Chart"]
     );
     assert_eq!(result.report.omitted_entries, ["_VBA_PROJECT_CUR"]);
     assert_eq!(result.report.protected_objects, 1);
@@ -1407,6 +1416,9 @@ fn upgraded_internal_and_shared_references_use_the_target_sheet_and_cell() {
     ref3d.extend([0; 8]);
     ref3d.extend([2, 0, 2, 0, 0, 0, 0]);
     let mut formulas = numeric_formula(version, 0, 0, 7.0, &ref3d);
+    let mut macro_ref = ref3d.clone();
+    macro_ref[11..15].copy_from_slice(&[1, 0, 1, 0]);
+    formulas.extend(numeric_formula(version, 0, 1, 19.0, &macro_ref));
     let anchor = [1, 1, 0, 1, 0];
     formulas.extend(numeric_formula(version, 1, 1, 7.0, &anchor));
     // B2:B3 shares a reference to the cell one column to the left.
@@ -1441,6 +1453,11 @@ fn upgraded_internal_and_shared_references_use_the_target_sheet_and_cell() {
             .formula()
             .unwrap()
             .contains("Last")
+    );
+    assert!(sheet.get_cell(0, 1).unwrap().formula().is_none());
+    assert_eq!(
+        sheet.get_cell(0, 1).unwrap().value(),
+        &CellValue::Float(19.0)
     );
     assert_eq!(sheet.get_cell(1, 1).unwrap().formula(), Some("=A2"));
     assert_eq!(sheet.get_cell(2, 1).unwrap().formula(), Some("=A3"));

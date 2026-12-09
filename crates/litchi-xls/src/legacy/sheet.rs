@@ -200,8 +200,18 @@ pub(crate) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
                     None
                 },
             },
-            2 if reading.audit.is_some() => {
-                reading.record(Class::ChartSheet, entry.offset, 2);
+            kind @ (1 | 2 | 6) if reading.audit.is_some() => {
+                let change = if kind == 2 {
+                    Class::ChartSheet
+                } else {
+                    Class::MacroSheet
+                };
+                reading.record(change, entry.offset, u32::from(kind));
+                if let Some(audit) = &mut reading.audit {
+                    audit
+                        .formulas
+                        .placeholder(&mut reading.budget, book.sheets.len())?;
+                }
                 let mut sheet = Sheet::new(entry.name.clone());
                 sheet.visibility = entry.visibility;
                 Some(sheet)
