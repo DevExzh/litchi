@@ -140,13 +140,17 @@ impl Class {
             Self::SubnormalOrNegativeZero => Defect::SubnormalOrNegativeZero,
             Self::DefinedNames => Defect::DefinedNames,
             Self::EmbeddedChart => Defect::EmbeddedChart,
-            Self::DrawingObjects => Defect::DrawingObjects,
+            Self::DrawingObjects
+            | Self::Picture
+            | Self::OleObject
+            | Self::Control
+            | Self::ObjectMacro => Defect::DrawingObjects,
             Self::RichTextRuns => Defect::RichTextRuns,
             Self::TextDecoding => Defect::TextDecoding,
             Self::CodePage => Defect::CodePage,
             Self::CellSelection => Defect::CellSelection,
             Self::ActiveCell => Defect::ActiveCell,
-            Self::ViewFlags => Defect::ViewFlags,
+            Self::ViewFlags | Self::WindowSettings => Defect::ViewFlags,
             Self::PageSetupFields => Defect::PageSetupFields,
             Self::PaperSize => Defect::PaperSize,
             Self::FontFamily => Defect::FontFamily,
@@ -160,7 +164,7 @@ impl Class {
             Self::TrailingData => Defect::TrailingData,
             Self::Biff8Limit => Defect::Biff8Limit,
             Self::FormatIdentifier => Defect::FormatIdentifier,
-            Self::SheetContent => Defect::SheetContent,
+            Self::SheetContent | Self::ChartSheet => Defect::SheetContent,
             Self::SheetPosition => Defect::SheetPosition,
             Self::UnlistedSubstream => Defect::UnlistedSubstream,
             Self::SheetName => Defect::SheetName,
@@ -184,13 +188,17 @@ impl Class {
             Self::SubnormalOrNegativeZero => Defect::SubnormalOrNegativeZero,
             Self::DefinedNames => Defect::DefinedNames,
             Self::EmbeddedChart => Defect::EmbeddedChart,
-            Self::DrawingObjects => Defect::DrawingObjects,
+            Self::DrawingObjects
+            | Self::Picture
+            | Self::OleObject
+            | Self::Control
+            | Self::ObjectMacro => Defect::DrawingObjects,
             Self::RichTextRuns => Defect::RichTextRuns,
             Self::TextDecoding => Defect::TextDecoding,
             Self::CodePage => Defect::CodePage,
             Self::CellSelection => Defect::CellSelection,
             Self::ActiveCell => Defect::ActiveCell,
-            Self::ViewFlags => Defect::ViewFlags,
+            Self::ViewFlags | Self::WindowSettings => Defect::ViewFlags,
             Self::PageSetupFields => Defect::PageSetupFields,
             Self::PaperSize => Defect::PaperSize,
             Self::FontFamily => Defect::FontFamily,
@@ -206,6 +214,7 @@ impl Class {
             Self::UsedAttributeFlags => Defect::UsedAttributeFlags,
             Self::FormatIdentifier
             | Self::SheetContent
+            | Self::ChartSheet
             | Self::SheetPosition
             | Self::UnlistedSubstream
             | Self::SheetName
@@ -273,7 +282,7 @@ pub(crate) struct Reading {
     pub(crate) version: BiffVersion,
     page: litchi_codepage::Mbcs,
     pub(crate) budget: Budget,
-    pub(crate) audit: Option<crate::upgrade::Audit>,
+    pub(crate) audit: Option<Box<crate::upgrade::Audit>>,
     report: ToleranceReport,
     /// Classes recorded once per substream: the first offset and a count,
     /// keyed by class and, for [`Class::OtherRecord`], the record type.
@@ -296,7 +305,7 @@ impl Reading {
 
     pub(crate) fn for_upgrade(version: BiffVersion, budget: Budget) -> Self {
         Self {
-            audit: Some(crate::upgrade::Audit::default()),
+            audit: Some(Box::default()),
             ..Self::new(version, budget)
         }
     }

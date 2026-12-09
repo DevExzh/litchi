@@ -12,7 +12,7 @@ use std::io::Cursor;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum Change {
-    /// Formula cells keep their cached results; the formulas are not read.
+    /// The cell retains its stored result when its formula cannot be translated.
     FormulaText,
     /// A formula referred to a legacy defined-name or external-name index.
     FormulaName,
@@ -20,71 +20,83 @@ pub enum Change {
     FormulaExternal,
     /// A shared formula definition was replaced by individual formulas or cached values.
     SharedFormula,
-    /// A formula announced a text result whose `STRING` record does not follow; the cell reads as empty text.
+    /// A missing formula string result was replaced with empty text.
     MissingStringResult,
-    /// A `NUMBER`, `RK`, `MULRK` or `FORMULA` value is not a finite number (an infinity or a NaN).
+    /// A non-finite cell value was replaced with the Excel number error.
     NonFiniteNumber,
-    /// A `NUMBER`, `RK`, `MULRK` or `FORMULA` value is a subnormal number or negative zero, which Excel 97 and later do not store; it reads as zero.
+    /// A subnormal number or negative zero was written as zero.
     SubnormalOrNegativeZero,
-    /// Defined names (`NAME` records) are not read.
+    /// Source defined names were omitted.
     DefinedNames,
-    /// Embedded charts (nested `BOF`..`EOF` substreams) are not read.
+    /// An embedded chart substream was omitted.
     EmbeddedChart,
-    /// Drawing objects (`OBJ`, `TXO`, `IMDATA` and related records) are not read.
+    /// Worksheet drawing records were omitted.
     DrawingObjects,
-    /// The character formatting runs of rich text (`RSTRING`) are not read; the text is.
+    /// A picture or image payload was omitted.
+    Picture,
+    /// A picture with an OLE link or embedded-object formula was omitted.
+    OleObject,
+    /// A worksheet form control was omitted.
+    Control,
+    /// A macro assigned to a drawing object was omitted.
+    ObjectMacro,
+    /// Rich-text cell formatting runs were omitted.
     RichTextRuns,
-    /// Text not valid in the file's code page was decoded with U+FFFD replacement characters.
+    /// Undecodable text contained replacement characters.
     TextDecoding,
-    /// The `CODEPAGE` record names a code page without a decoder; text is decoded as Windows-1252.
+    /// An unsupported code page used the Windows-1252 fallback.
     CodePage,
-    /// The selection of a window pane other than the active one is not read.
+    /// An inactive pane selection was omitted.
     CellSelection,
-    /// A `SELECTION` record's active cell lies outside its active range; both are kept.
+    /// A selection retained an active cell outside its range.
     ActiveCell,
-    /// `WINDOW2` or `WSBOOL` flags the workbook model does not hold (outline symbols, a custom gridline colour, frozen panes without a split, the `WINDOW2` bit 0x0800 these formats do not define, automatic page breaks, applied outline styles) are not read.
+    /// Worksheet view flags were omitted.
     ViewFlags,
-    /// `SETUP` fields the workbook model does not hold are not read.
+    /// Some print settings lacked a writer representation.
     PageSetupFields,
-    /// A `SETUP` paper size is a printer-driver identifier (118..=255); it is kept as stored.
+    /// A printer-specific paper identifier was retained.
     PaperSize,
-    /// A `FONT` family is outside 0..=5; it reads from its low nibble (no family when that is outside 1..=5 too), as the Excel 97-2003 reader and LibreOffice read it.
+    /// An invalid font family was normalized.
     FontFamily,
-    /// A `FONT` record has an empty name; a renderer substitutes its default face.
+    /// An empty font name required the default face.
     FontName,
-    /// An `XF` names font 4, which does not exist, or a font past the font table; it uses the default font.
+    /// A missing font reference used the default font.
     FontReference,
-    /// An `XF` names a number format that is neither built in nor defined; it uses General.
+    /// A missing number-format reference used General.
     NumberFormatReference,
-    /// A cell, `ROW` or `COLINFO` record names an `XF` past the XF table; it uses the default cell format.
+    /// An invalid XF reference used the default cell format.
     XfReference,
-    /// A record this reader does not interpret is not read.
+    /// An unhandled record type was omitted.
     OtherRecord,
-    /// A cell record named a position a later record also names; the later record wins, as in Excel.
+    /// A later stored cell replaced an earlier cell at the same position.
     DuplicateCell,
-    /// A record this reader interprets was malformed and is skipped.
+    /// A malformed source record was skipped.
     MalformedRecord,
-    /// Bytes other than zero padding follow the last substream's `EOF` record; they are not read.
+    /// Trailing data after the last EOF was omitted.
     TrailingData,
-    /// Content beyond a limit of the workbook model (fonts, cell formats, number formats, text length) was shortened or left out, once per decision.
+    /// A writer limit affected the workbook representation.
     Biff8Limit,
-    /// A cell `XF`'s used-attribute flags say an attribute comes from its parent style, and that attribute differs from the parent's: the cell XF's own attribute is read instead.
+    /// An XF uses its own attributes where the source specified inheritance.
     UsedAttributeFlags,
-    /// A `FORMAT` record's identifier is one a workbook does not define (a built-in identifier other than 5-8 and 41-44, or one past 0x01FF), or repeats an earlier one; the later record is kept.
+    /// A custom number format used an invalid or repeated identifier.
     FormatIdentifier,
-    /// A chart sheet, macro sheet, dialog sheet or Visual Basic module is not read and not listed among the sheets.
+    /// A non-worksheet substream was omitted.
     SheetContent,
-    /// A `BOUNDSHEET` position does not lead to a worksheet, which is not read.
+    /// A chart sheet retains its name, position and visibility as an empty worksheet.
+    ChartSheet,
+    /// Geometry and display settings of a workbook window were normalized.
+    WindowSettings,
+    /// A sheet catalog entry did not point to a readable worksheet.
     SheetPosition,
-    /// A substream after the workbook globals that no `BOUNDSHEET` entry leads to is not read.
+    /// A substream had no matching sheet catalog entry.
     UnlistedSubstream,
-    /// A sheet name later Excel versions do not accept (a character of `: \ * ? / [ ]`, an edge apostrophe, an empty or a repeated name) was repaired: each such character became `_`, edge apostrophes were dropped, an empty name became `Sheet` and a repeated one gained a ` (n)` suffix.
+    /// A worksheet needed a valid, unique BIFF8 name.
     SheetName,
-    /// Every worksheet that is read is hidden, because the visible ones are not read; a workbook shows at least one sheet, so the first is shown.
+    /// The first remaining worksheet was made visible.
     NoVisibleSheet,
-    /// The `WINDOW1` active tab or first visible tab names a hidden worksheet; it moves to the first visible one, as LibreOffice moves it.
+    /// The active or first visible tab moved to a visible worksheet.
     HiddenTab,
-    /// The Visual Basic project stored beside the workbook is not read.
+    /// The source VBA project was omitted.
     VbaProject,
 }
 
@@ -115,7 +127,7 @@ pub struct Report {
     pub omitted_entries: Vec<String>,
     /// Decisions made by the BIFF8 writer, including cell and style limits.
     pub writer_findings: Vec<book::Finding>,
-    /// Text cell values translated from the source code page to the BIFF8 shared string table.
+    /// Text cell values translated from the source code page to BIFF8 Unicode strings.
     pub text_cells: u64,
     /// Cell formulas encoded in the BIFF8 grammar.
     pub formulas: u64,
@@ -196,26 +208,58 @@ impl Audit {
         if let Some(error) = self.error {
             return Err(error.into());
         }
-        self.report.records = self.records.into_values().map(|mut record| {
+        for mut record in self.records.into_values() {
             let defect = if version == BiffVersion::Biff4 {
                 record.change.biff4().map(crate::Defect::Biff4)
             } else {
                 record.change.biff5().map(crate::Defect::Biff5)
-            }.expect("change belongs to the source BIFF grammar");
+            };
             record.description = match record.change {
-                Change::FormulaText => "the formula could not be translated and its stored result was retained",
-                Change::FormulaName => "the formula uses a legacy name index and retains its stored result",
-                Change::FormulaExternal => "the formula references an external or omitted sheet and retains its stored result",
-                Change::SharedFormula => "the shared formula group was replaced by individual formulas or stored results",
-                _ => defect.description(),
+                Change::FormulaText => {
+                    "the formula could not be translated and its stored result was retained"
+                },
+                Change::FormulaName => {
+                    "the formula uses a legacy name index and retains its stored result"
+                },
+                Change::FormulaExternal => {
+                    "the formula references an external or omitted sheet and retains its stored result"
+                },
+                Change::SharedFormula => {
+                    "the shared formula group was replaced by individual formulas or stored results"
+                },
+                Change::Picture => "a picture or its image data was omitted",
+                Change::OleObject => "a worksheet OLE object or link was omitted",
+                Change::Control => "a worksheet form control was omitted",
+                Change::ObjectMacro => "a macro assigned to a drawing object was omitted",
+                Change::ChartSheet => {
+                    "the chart was dropped and its tab retained as an empty worksheet"
+                },
+                Change::WindowSettings => {
+                    "workbook window geometry or display options were normalized"
+                },
+                Change::UsedAttributeFlags => {
+                    "cell formatting uses explicit values where the source inherits from a style"
+                },
+                _ => defect
+                    .ok_or(Error::InvalidData(
+                        "unrecognized change in the legacy BIFF grammar",
+                    ))?
+                    .description(),
             };
             record.record_type = match record.change {
                 Change::OtherRecord | Change::MalformedRecord => Some(record.observed as u16),
                 Change::SharedFormula => Some(0x04bc),
-                _ => defect.record_type(),
+                Change::WindowSettings => Some(0x003d),
+                Change::OleObject | Change::Control | Change::ObjectMacro => Some(0x005d),
+                Change::UsedAttributeFlags => Some(if version == BiffVersion::Biff4 {
+                    0x0443
+                } else {
+                    0x00e0
+                }),
+                _ => defect.and_then(|d| d.record_type()),
             };
-            record
-        }).collect();
+            self.report.records.push(record);
+        }
         self.report.records.sort_by_key(|r| r.offset);
         Ok(self.report)
     }
@@ -305,7 +349,7 @@ pub fn to_biff8(source: &[u8], options: OpenOptions<'_>) -> Result<Upgraded> {
     let mut report = reading
         .audit
         .take()
-        .expect("upgrade reader has an audit")
+        .ok_or(Error::InvalidData("missing legacy upgrade report"))?
         .finish(reading.version)?;
     report.omitted_entries = omitted;
     prepare_book(&mut book, &mut report, &mut reading.budget)?;

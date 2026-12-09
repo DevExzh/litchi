@@ -1276,6 +1276,10 @@ fn explicit_upgrade_counts_omissions_after_the_read_diagnostic_cap() {
     body.extend(numeric_formula(BiffVersion::Biff5, 1, 0, 12.0, &name));
     body.extend(numeric_formula(BiffVersion::Biff5, 2, 0, 17.0, &external));
     body.extend(record(0x005d, &[0; 24]));
+    let mut ole_picture = vec![0; 60];
+    ole_picture[4] = 8;
+    ole_picture[50] = 6;
+    body.extend(record(0x005d, &ole_picture));
     body.extend(biff5_worksheet(0x20, &[]));
     let globals = [
         record(0x0018, &[]),
@@ -1290,6 +1294,7 @@ fn explicit_upgrade_counts_omissions_after_the_read_diagnostic_cap() {
             &[
                 (0, b"Data", biff5_worksheet(0x10, &body)),
                 (1, b"Macro", biff5_worksheet(0x40, &[])),
+                (2, b"Chart", biff5_worksheet(0x20, &[])),
             ],
         ),
         true,
@@ -1302,6 +1307,8 @@ fn explicit_upgrade_counts_omissions_after_the_read_diagnostic_cap() {
         (Change::SheetContent, 1),
         (Change::EmbeddedChart, 1),
         (Change::DrawingObjects, 1),
+        (Change::OleObject, 1),
+        (Change::ChartSheet, 1),
     ] {
         assert!(
             result
@@ -1325,6 +1332,10 @@ fn explicit_upgrade_counts_omissions_after_the_read_diagnostic_cap() {
             .records
             .iter()
             .any(|r| r.record_type == Some(0x17))
+    );
+    assert_eq!(
+        result.package.workbook().worksheet_names().unwrap(),
+        ["Data", "Chart"]
     );
     assert_eq!(result.report.omitted_entries, ["_VBA_PROJECT_CUR"]);
     assert_eq!(result.report.protected_objects, 1);

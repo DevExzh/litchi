@@ -45,6 +45,18 @@ impl Globals {
             0x0022 => self.date1904 = read_u16(data, 0) == Some(1),
             0x0019 => self.windows_protected = read_u16(data, 0).is_some_and(|flag| flag != 0),
             0x003D => {
+                if reading.audit.is_some() {
+                    // The BIFF8 writer emits its standard window geometry, options and tab width.
+                    let defaults = [0x0168, 0x001e, 0x4000, 0x2000, 0x0038];
+                    if defaults
+                        .iter()
+                        .enumerate()
+                        .any(|(i, &v)| read_u16(data, i * 2).is_some_and(|x| x != v))
+                        || read_u16(data, 16).is_some_and(|v| v != 600)
+                    {
+                        reading.record(Class::WindowSettings, offset, 1);
+                    }
+                }
                 // WINDOW1: the tab fields follow the window geometry; Excel
                 // 4.0 has none.
                 if let (Some(active), Some(first)) = (read_u16(data, 10), read_u16(data, 12)) {
@@ -87,6 +99,31 @@ fn is_drawing(kind: u16) -> bool {
         kind,
         0x005D | 0x01B6 | 0x007F | 0x00A9 | 0x00EB | 0x00EC | 0x00ED
     )
+}
+
+fn drawing_record(reading: &mut Reading, kind: u16, data: &[u8], offset: usize) -> Result<()> {
+    let change = match kind {
+        0x007f if reading.audit.is_some() => Class::Picture,
+        0x005d if reading.audit.is_some() => {
+            // The BIFF4/5 OBJ common header ends in the anchor and macro byte count.
+            if read_u16(data, 26).is_some_and(|n| n != 0) {
+                reading.note(Class::ObjectMacro, offset)?;
+            }
+            match read_u16(data, 4) {
+                Some(7 | 11..=20) => Class::Control,
+                Some(8)
+                    if reading.version == BiffVersion::Biff5
+                        && read_u16(data, 50).is_some_and(|n| n >= 6) =>
+                {
+                    Class::OleObject
+                },
+                Some(8) => Class::Picture,
+                _ => Class::DrawingObjects,
+            }
+        },
+        _ => Class::DrawingObjects,
+    };
+    reading.note(change, offset)
 }
 
 /// Read an Excel 5.0/95 `Book` stream into a workbook description.
@@ -162,6 +199,12 @@ pub(crate) fn read_workbook(reading: &mut Reading, stream: &[u8]) -> Result<Book
                     reading.record(Class::SheetPosition, entry.offset, reason);
                     None
                 },
+            },
+            2 if reading.audit.is_some() => {
+                reading.record(Class::ChartSheet, entry.offset, 2);
+                let mut sheet = Sheet::new(entry.name.clone());
+                sheet.visibility = entry.visibility;
+                Some(sheet)
             },
             other => {
                 reading.record(Class::SheetContent, entry.offset, u32::from(other));
@@ -944,7 +987,7 @@ fn read_worksheet(
             0x00A1 => setup(reading, sheet, &mut page, data, offset),
             0x001A | 0x001B => breaks(reading, sheet, kind, data, offset)?,
             0x0018 | 0x0218 => reading.note(Class::DefinedNames, offset)?,
-            _ if is_drawing(kind) => reading.note(Class::DrawingObjects, offset)?,
+            _ if is_drawing(kind) => drawing_record(reading, kind, data, offset)?,
             _ if globals.record(reading, kind, data, offset) => {},
             _ if match tables.as_deref_mut() {
                 Some(tables) => {

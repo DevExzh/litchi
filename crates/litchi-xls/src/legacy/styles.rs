@@ -311,7 +311,10 @@ impl StyleTables {
             biff5_xf(data, offset)
         };
         match xf {
-            Some(xf) => {
+            Some(mut xf) => {
+                if reading.audit.is_some() && reading.version == BiffVersion::Biff5 && !xf.style {
+                    xf.inherited = !(data[7] >> 2) & 0x3f;
+                }
                 reserve_one(
                     &mut reading.budget,
                     &mut self.xfs,
