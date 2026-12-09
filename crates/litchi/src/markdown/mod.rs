@@ -5,7 +5,8 @@
 //! element wrappers those views return. A document converts paragraph by
 //! paragraph and table by table, with direct formatting, lists, headings,
 //! DOCX hyperlinks, images and notes; a presentation converts to one
-//! `# Slide N` section per slide. Content that Markdown cannot carry
+//! `# Slide N` section per slide. DOC, DOCX, RTF and ODT omit review comments
+//! and their reference marks. The selected body text is included. Content that Markdown cannot carry
 //! faithfully is refused with a typed [`Error`](crate::Error) rather than
 //! dropped. Each Excel or ODS worksheet produces a table beneath its tab heading.
 //!

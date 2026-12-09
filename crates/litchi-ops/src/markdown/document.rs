@@ -1,8 +1,4 @@
-//! Markdown for the word-processing family: the facade's
-//! `impl ToMarkdown for Document` and the `Document` helpers it called
-//! (`validate_markdown_projection`, `markdown_docx_document`,
-//! `markdown_list_items`, `markdown_heading_levels` and
-//! `check_source_freshness_after_markdown`), moved onto [`DocumentView`].
+//! Markdown rendering for word-processing documents.
 
 use litchi_core::Metadata;
 use litchi_markdown::MarkdownOptions;
@@ -29,6 +25,14 @@ pub(super) fn convert(view: &DocumentView<'_>, options: &MarkdownOptions) -> Res
     )
 )]
 fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Result<String> {
+    #[cfg(feature = "odt")]
+    #[allow(
+        irrefutable_let_patterns,
+        reason = "an ODT-only build has one document variant"
+    )]
+    if let Inner::Odt(odt) = view.inner() {
+        return finish_odt(odt.owner(), odt_markdown(odt, options));
+    }
     validate_projection(view)?;
 
     // Write metadata first (must be sequential)
@@ -71,7 +75,6 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
     let docx_bundle = docx_document(view)?
         .map(|document| super::docx::Bundle::build(&elements, &document))
         .transpose()?;
-    let mut heading_levels = heading_levels(view)?;
     if resolved_lists.is_empty() {
         resolved_lists
             .try_reserve_exact(elements.len())
@@ -82,17 +85,6 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
             "the resolved list metadata is not aligned with the document elements",
         ));
     }
-    if heading_levels.is_empty() {
-        heading_levels
-            .try_reserve_exact(elements.len())
-            .map_err(|source| allocation("Markdown heading alignment", source))?;
-        heading_levels.resize(elements.len(), None);
-    } else if heading_levels.len() != elements.len() {
-        return Err(invariant(
-            "the heading metadata is not aligned with the document elements",
-        ));
-    }
-
     // Ordinary conversion is serial. The public options value remains part
     // of the rendering contract, but it never selects a hidden global
     // scheduler.
@@ -101,11 +93,8 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
     let estimated_size = elements.len() * 150;
     writer.reserve(estimated_size);
 
-    for (_element_index, ((element, resolved_list), heading_level)) in elements
-        .into_iter()
-        .zip(resolved_lists.iter())
-        .zip(heading_levels.iter())
-        .enumerate()
+    for (_element_index, (element, resolved_list)) in
+        elements.into_iter().zip(resolved_lists.iter()).enumerate()
     {
         #[cfg(feature = "doc")]
         if let Some(context) = &doc_context
@@ -122,7 +111,7 @@ fn convert_in_format(view: &DocumentView<'_>, options: &MarkdownOptions) -> Resu
                 writer.write_paragraph_with_projection(
                     &para,
                     resolved_list.as_ref(),
-                    *heading_level,
+                    None,
                     #[cfg(feature = "docx")]
                     docx_bundle
                         .as_ref()
@@ -251,7 +240,7 @@ fn validate_docx_blocks(blocks: Vec<litchi_docx::Block>) -> Result<()> {
 /// Reject source semantics that the Markdown adapter cannot place without
 /// guessing. The adapter never follows targets or activates content.
 fn validate_projection(view: &DocumentView<'_>) -> Result<()> {
-    #[cfg(any(feature = "rtf", feature = "odt"))]
+    #[cfg(feature = "rtf")]
     let unsupported = |kind: &str| {
         unrepresentable(format!(
             "Markdown export cannot preserve {kind} without its source placement context"
@@ -279,38 +268,7 @@ fn validate_projection(view: &DocumentView<'_>) -> Result<()> {
             }
         },
         #[cfg(feature = "odt")]
-        Inner::Odt(odt) => {
-            let result = match odt.owner() {
-                OdtOwner::Eager(document) => (|| {
-                    let odt_error = super::odt_error;
-                    if !document.hyperlinks().map_err(odt_error)?.is_empty() {
-                        return Err(unsupported("ODT hyperlinks"));
-                    }
-                    if !document.footnotes().map_err(odt_error)?.is_empty() {
-                        return Err(unsupported("ODT footnotes"));
-                    }
-                    if !document.images().map_err(odt_error)?.is_empty() {
-                        return Err(unsupported("ODT images"));
-                    }
-                    Ok(())
-                })(),
-                #[cfg(any(unix, windows))]
-                OdtOwner::Source(document) => (|| {
-                    let odt_error = super::odt_error;
-                    if !document.hyperlinks().map_err(odt_error)?.is_empty() {
-                        return Err(unsupported("ODT hyperlinks"));
-                    }
-                    if !document.footnotes().map_err(odt_error)?.is_empty() {
-                        return Err(unsupported("ODT footnotes"));
-                    }
-                    if !document.images().map_err(odt_error)?.is_empty() {
-                        return Err(unsupported("ODT images"));
-                    }
-                    Ok(())
-                })(),
-            };
-            finish_odt(odt.owner(), result)?;
-        },
+        Inner::Odt(_) => {},
         // Pages converts through the iWork adapter before reaching here.
         #[cfg(feature = "pages")]
         Inner::Pages { .. } => {},
@@ -373,51 +331,49 @@ fn elements_with_lists(
     Ok((elements, lists))
 }
 
-/// Preserve ODT outline levels while the ODT semantic model is still
-/// available. The paragraph wrapper stores only paragraph content, so this
-/// sidecar is aligned with [`DocumentView::elements`].
-fn heading_levels(view: &DocumentView<'_>) -> Result<Vec<Option<u8>>> {
-    #[allow(
-        unreachable_patterns,
-        reason = "match arms are feature-gated; some are unreachable depending on the enabled features"
-    )]
-    match view.inner() {
-        #[cfg(feature = "odt")]
-        Inner::Odt(odt) => match odt.owner() {
-            OdtOwner::Eager(document) => {
-                odt_heading_levels(document.elements().map_err(super::odt_error)?)
-            },
-            #[cfg(any(unix, windows))]
-            owner @ OdtOwner::Source(document) => {
-                let result = document
-                    .elements()
-                    .map_err(super::odt_error)
-                    .and_then(odt_heading_levels);
-                finish_odt(owner, result)
-            },
-        },
-        _ => Ok(Vec::new()),
-    }
-}
-
-/// The outline level of each ODT element that becomes a document element.
+/// Render the visible ODT content in a single ordered pass so a heading's
+/// level stays with its paragraph when annotation paragraphs are omitted.
 #[cfg(feature = "odt")]
-fn odt_heading_levels(
-    source: Vec<litchi_odt::elements::parser::OrderElement>,
-) -> Result<Vec<Option<u8>>> {
+fn odt_markdown(odt: &crate::format::odt::Odt, options: &MarkdownOptions) -> Result<String> {
+    use crate::view::document::{Paragraph, Table};
     use litchi_odt::elements::parser::OrderElement;
 
-    let mut levels = Vec::new();
-    levels
-        .try_reserve_exact(source.len())
-        .map_err(|source| allocation("Markdown ODT heading metadata", source))?;
-    for element in source {
-        match element {
-            OrderElement::Paragraph(_)
-            | OrderElement::NumberedParagraph(_)
-            | OrderElement::Table(_) => levels.push(None),
-            OrderElement::Heading(heading) => {
-                let level = heading.level().ok_or_else(|| {
+    let content = match odt.owner() {
+        OdtOwner::Eager(document) => document.text_content(),
+        #[cfg(any(unix, windows))]
+        OdtOwner::Source(document) => document.text_content(),
+    }
+    .map_err(super::odt_error)?;
+    let unsupported = |kind| {
+        unrepresentable(format!(
+            "Markdown export cannot preserve ODT {kind} without its source placement context"
+        ))
+    };
+    if !content.hyperlinks().map_err(super::odt_error)?.is_empty() {
+        return Err(unsupported("hyperlinks"));
+    }
+    if content
+        .notes()
+        .map_err(super::odt_error)?
+        .iter()
+        .any(|note| note.class() == litchi_odt::note::NoteClass::Footnote)
+    {
+        return Err(unsupported("footnotes"));
+    }
+    if content.has_images().map_err(super::odt_error)? {
+        return Err(unsupported("images"));
+    }
+
+    let mut writer = MarkdownWriter::new(*options);
+    if options.include_metadata {
+        writer.write_metadata(&odt.metadata()?.unwrap_or_default())?;
+    }
+    for element in content.elements().map_err(super::odt_error)? {
+        let (paragraph, level) = match element {
+            OrderElement::Paragraph(p) => (p, None),
+            OrderElement::NumberedParagraph(p) => (p.into_paragraph(), None),
+            OrderElement::Heading(h) => {
+                let level = h.level().ok_or_else(|| {
                     unrepresentable("an ODT heading has no representable outline level")
                 })?;
                 if !(1..=6).contains(&level) {
@@ -425,14 +381,30 @@ fn odt_heading_levels(
                         "ODT heading outline level {level} is outside Markdown's range"
                     )));
                 }
-                levels.push(Some(level));
+                (
+                    h.try_into_paragraph().map_err(super::odt_error)?,
+                    Some(level),
+                )
             },
-            // `elements()` deliberately omits ODT lists from the document
-            // view, so they must not consume alignment.
-            OrderElement::List(_) => {},
-        }
+            OrderElement::Table(t) => {
+                writer.write_table(&Table::Odt(Box::new(t)))?;
+                continue;
+            },
+            OrderElement::List(_) => continue,
+        };
+        writer.write_paragraph_with_projection(
+            &Paragraph::Odt(paragraph),
+            None,
+            level,
+            #[cfg(feature = "docx")]
+            None,
+            #[cfg(feature = "doc")]
+            None,
+            #[cfg(feature = "rtf")]
+            None,
+        )?;
     }
-    Ok(levels)
+    Ok(writer.finish())
 }
 
 /// Check the source revision after a complete Markdown conversion. The
@@ -523,6 +495,7 @@ fn resolve_doc_lists(
 ) -> Result<(Vec<DocumentElement>, Vec<Option<ListItemInfo>>)> {
     use crate::view::document::{Paragraph, Table};
 
+    let comments = document.fib().get_comment_range();
     let elements = document.elements_with_list_labels()?;
     let mut blocks = Vec::new();
     blocks
@@ -539,6 +512,15 @@ fn resolve_doc_lists(
     // plain paragraph.
     let mut open: Vec<(u8, usize)> = Vec::new();
     for element in elements {
+        if let Some((start, end)) = comments {
+            let range = match &element.element {
+                litchi_doc::Element::Paragraph(p) => p.cp_range(),
+                litchi_doc::Element::Table(table) => table.cp_range(),
+            };
+            if range.is_some_and(|range| (start..end).contains(&range.start())) {
+                continue;
+            }
+        }
         blocks.push(match element.element {
             litchi_doc::Element::Paragraph(p) => {
                 DocumentElement::Paragraph(Box::new(Paragraph::Doc(*p)))
