@@ -279,11 +279,19 @@ pub struct Cell {
 }
 
 impl Cell {
+    fn cell_text(text: String) -> String {
+        if text.contains(['\x0b', '\x0c', '\x0e']) {
+            text.replace(['\x0b', '\x0c', '\x0e'], "\n")
+        } else {
+            text
+        }
+    }
+
     /// Create a new Cell.
     pub(crate) fn new(text: String) -> Self {
         let para = Paragraph::new(text.clone());
         Self {
-            text: Arc::new(text.replace(['\x0b', '\x0c', '\x0e'], "\n")),
+            text: Arc::new(Self::cell_text(text)),
             paragraphs: Arc::new(vec![para]),
             depth: 0,
             properties: None,
@@ -304,7 +312,7 @@ impl Cell {
             .collect::<Vec<&str>>()
             .join("\n");
         Self {
-            text: Arc::new(text.replace(['\x0b', '\x0c', '\x0e'], "\n")),
+            text: Arc::new(Self::cell_text(text)),
             paragraphs: Arc::new(paragraphs),
             depth,
             properties,

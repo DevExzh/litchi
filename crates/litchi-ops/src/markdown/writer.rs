@@ -1551,6 +1551,7 @@ impl MarkdownWriter {
                 }
                 return Ok(());
             }
+            return self.write_run_text(run, Some(shown.into_owned()));
         }
         self.write_run_text(run, None)
     }
