@@ -426,6 +426,9 @@ impl OpenCell {
         }
         if local == b"p" {
             if parent == Some(Kind::Cell) {
+                if self.paragraph_count > 0 {
+                    self.append_characters("\n")?;
+                }
                 self.paragraph_count = self.paragraph_count.checked_add(1).ok_or_else(|| {
                     Error::InvalidFormat("ODS cell paragraph count overflows usize".to_string())
                 })?;
@@ -1992,6 +1995,55 @@ mod attribute_error_order_tests {
     }
 
     #[test]
+    fn cell_paragraph_breaks_preserve_empty_paragraphs_and_link_offsets() {
+        let xml = document(concat!(
+            r#"<table:table-cell office:value-type="string"><text:p><text:span>début</text:span></text:p>"#,
+            r#"<office:annotation><text:p>note</text:p></office:annotation><text:p/>"#,
+            r##"<text:p><text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:type="simple" xlink:href="#S.B1">東京</text:a></text:p>"##,
+            r#"<text:p/></table:table-cell>"#,
+        ));
+        let sheets = parse(&xml).expect("multiline cell parses");
+        let cell = &sheets[0].rows[0].cells[0];
+        let expected = "début\n\n東京\n";
+        assert_eq!(cell.text, expected);
+        assert_eq!(cell.value, super::CellValue::Text(expected.to_owned()));
+        let [link] = cell.hyperlinks.as_slice() else {
+            panic!("expected one hyperlink");
+        };
+        assert_eq!(link.range(), "début\n\n".len().."début\n\n東京".len());
+        assert_eq!(&cell.text[link.range()], link.text());
+    }
+
+    #[test]
+    fn cell_text_writes_one_paragraph_per_line_and_splits_spanning_links() {
+        let xml = document(concat!(
+            r#"<table:table-cell office:value-type="string"><text:p>ab</text:p>"#,
+            r##"<text:p><text:a xmlns:xlink="http://www.w3.org/1999/xlink" xlink:type="simple" xlink:href="#S.B1">cd</text:a>e</text:p></table:table-cell>"##,
+        ));
+        let sheets = parse(&xml).expect("multiline cell parses");
+        let mut cell = sheets[0].rows[0].cells[0].clone();
+        assert_eq!(cell.text, "ab\ncde");
+        let anchor = r##"<text:a xlink:type="simple" xlink:href="#S.B1">"##;
+        let written = super::write_cell_fragment(&cell, None).expect("writes");
+        assert!(
+            written.contains(&format!(
+                "<text:p>ab</text:p><text:p>{anchor}cd</text:a>e</text:p>"
+            )),
+            "{written}"
+        );
+        // An anchor over the break is written once in each paragraph.
+        cell.hyperlinks[0].set_range(1..5);
+        cell.hyperlinks[0].text = "b\ncd".to_owned();
+        let written = super::write_cell_fragment(&cell, None).expect("writes");
+        assert!(
+            written.contains(&format!(
+                "<text:p>a{anchor}b</text:a></text:p><text:p>{anchor}cd</text:a>e</text:p>"
+            )),
+            "{written}"
+        );
+    }
+
+    #[test]
     fn an_annotation_is_not_cell_text() {
         let xml = document(
             r#"<table:table-cell office:value-type="string"><office:annotation xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:creator>me</dc:creator><text:p>NOTE</text:p></office:annotation><text:p>visible</text:p></table:table-cell>"#,
@@ -2802,17 +2854,7 @@ fn write_cell_bounded(
         || !cell.hyperlinks.is_empty()
         || matches!(cell.value, CellValue::Text(_))
     {
-        bounded_push(
-            output,
-            if requires_xml_space_preserve(&cell.text) {
-                "<text:p xml:space=\"preserve\">"
-            } else {
-                "<text:p>"
-            },
-            max_bytes,
-        )?;
-        write_cell_text_bounded(output, &cell.text, &cell.hyperlinks, max_bytes)?;
-        bounded_push(output, "</text:p>", max_bytes)?;
+        write_cell_paragraphs(output, &cell.text, &cell.hyperlinks, max_bytes)?;
     }
     bounded_push(
         output,
@@ -3031,13 +3073,7 @@ fn write_cell_inner(
         || !cell.hyperlinks.is_empty()
         || matches!(cell.value, CellValue::Text(_))
     {
-        output.push_str(if requires_xml_space_preserve(&cell.text) {
-            "<text:p xml:space=\"preserve\">"
-        } else {
-            "<text:p>"
-        });
-        write_cell_text(output, &cell.text, &cell.hyperlinks);
-        output.push_str("</text:p>");
+        write_cell_paragraphs(output, &cell.text, &cell.hyperlinks, usize::MAX)?;
     }
     output.push_str(if covered {
         "</table:covered-table-cell>"
@@ -3047,36 +3083,63 @@ fn write_cell_inner(
     Ok(())
 }
 
-fn write_cell_text(output: &mut String, text: &str, hyperlinks: &[Link]) {
-    let mut cursor = 0usize;
-    for hyperlink in hyperlinks {
-        let range = hyperlink.range();
-        output.push_str(&escape_xml(&text[cursor..range.start]));
-        hyperlink.write_xml(output);
-        cursor = range.end;
-    }
-    output.push_str(&escape_xml(&text[cursor..]));
-}
-
-fn requires_xml_space_preserve(text: &str) -> bool {
-    text.bytes()
-        .any(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
-}
-
-fn write_cell_text_bounded(
+/// Writes cell text as one `text:p` per line: the reader joins a cell's
+/// paragraphs with LF, so each LF starts a new paragraph. A hyperlink that
+/// spans a break is written as one anchor per paragraph.
+fn write_cell_paragraphs(
     output: &mut String,
     text: &str,
     hyperlinks: &[Link],
     max_bytes: usize,
 ) -> Result<()> {
-    let mut cursor = 0usize;
-    for hyperlink in hyperlinks {
-        let range = hyperlink.range();
-        bounded_push(output, &escape_xml(&text[cursor..range.start]), max_bytes)?;
-        write_link_bounded(output, hyperlink, max_bytes)?;
-        cursor = range.end;
+    let mut links = hyperlinks.iter().peekable();
+    let mut start = 0usize;
+    for paragraph in text.split('\n') {
+        let end = start + paragraph.len();
+        bounded_push(
+            output,
+            if requires_xml_space_preserve(paragraph) {
+                "<text:p xml:space=\"preserve\">"
+            } else {
+                "<text:p>"
+            },
+            max_bytes,
+        )?;
+        let mut cursor = start;
+        while let Some(link) = links.peek() {
+            let range = link.range();
+            if range.start > end || (range.start == end && end < text.len() && !range.is_empty()) {
+                break;
+            }
+            let to = range.end.min(end);
+            bounded_push(
+                output,
+                &escape_xml(&text[cursor..range.start.max(cursor)]),
+                max_bytes,
+            )?;
+            if range.start >= start && range.end <= end {
+                write_link_bounded(output, link, max_bytes)?;
+            } else if range.start.max(start) < to {
+                let mut piece = (*link).clone();
+                piece.text = text[range.start.max(start)..to].to_owned();
+                write_link_bounded(output, &piece, max_bytes)?;
+            }
+            cursor = to;
+            if range.end > end {
+                break;
+            }
+            links.next();
+        }
+        bounded_push(output, &escape_xml(&text[cursor..end]), max_bytes)?;
+        bounded_push(output, "</text:p>", max_bytes)?;
+        start = end + 1;
     }
-    bounded_push(output, &escape_xml(&text[cursor..]), max_bytes)
+    Ok(())
+}
+
+fn requires_xml_space_preserve(text: &str) -> bool {
+    text.bytes()
+        .any(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
 }
 
 fn write_link_bounded(output: &mut String, link: &Link, max_bytes: usize) -> Result<()> {

@@ -296,7 +296,7 @@ impl SheetHandle {
         })
     }
 
-    fn drawing_elements(&self) -> Result<Vec<Element>> {
+    pub(super) fn drawing_elements(&self) -> Result<Vec<Element>> {
         Ok(match self {
             Self::Eager { .. } => self.eager()?.drawing_elements(self.position().get())?,
             Self::Source { sheet, .. } => sheet.drawing_elements()?,

@@ -24,6 +24,19 @@ mod iwork;
 mod presentation;
 #[cfg(feature = "rtf")]
 mod rtf;
+#[cfg(any(
+    feature = "doc",
+    feature = "docx",
+    feature = "odt",
+    feature = "rtf",
+    feature = "xls",
+    feature = "xlsx",
+    feature = "xlsb",
+    feature = "ods"
+))]
+mod table;
+#[cfg(any(feature = "xls", feature = "xlsx", feature = "xlsb", feature = "ods"))]
+pub(crate) mod workbook;
 #[cfg(any(feature = "doc", feature = "docx", feature = "rtf", feature = "odt"))]
 mod writer;
 
@@ -42,13 +55,13 @@ use crate::{Code, Error, File, Result};
 impl ToMarkdown for File {
     type Error = Error;
 
-    /// Convert a document or presentation to Markdown (a Pages document or a
+    /// Convert a workbook, document or presentation to Markdown (a Pages document or a
     /// Keynote presentation included); a [`File::Signed`] converts the file
     /// it wraps.
     ///
     /// # Errors
     ///
-    /// Returns [`Code::UnsupportedCapability`] for a workbook,
+    /// Returns [`Code::UnsupportedCapability`] for formats without Markdown support,
     /// [`Code::DocumentProtected`] for a [`File::Locked`], and otherwise the
     /// errors the [crate documentation](crate#markdown) lists.
     #[cfg_attr(
@@ -61,11 +74,15 @@ impl ToMarkdown for File {
             feature = "pptx",
             feature = "odp",
             feature = "pages",
-            feature = "keynote"
+            feature = "keynote",
+            feature = "xls",
+            feature = "xlsx",
+            feature = "xlsb",
+            feature = "ods"
         )),
         allow(
             clippy::only_used_in_recursion,
-            reason = "without a document or presentation format only a signed file passes the options on"
+            reason = "only a signed file forwards options in a build without a Markdown projection"
         )
     )]
     fn to_markdown_with_options(&self, options: &MarkdownOptions) -> Result<String> {
@@ -92,22 +109,30 @@ impl ToMarkdown for File {
             #[cfg(feature = "keynote")]
             Self::Keynote(handle) => iwork::convert(self, handle, options)
                 .map_err(|error| in_format(error, FileFormat::Keynote)),
+            #[cfg(feature = "xls")]
+            Self::Xls(file) => crate::WorkbookView::xls(file).to_markdown_with_options(options),
+            #[cfg(feature = "xlsx")]
+            Self::Xlsx(file) => crate::WorkbookView::xlsx(file).to_markdown_with_options(options),
+            #[cfg(feature = "xlsb")]
+            Self::Xlsb(file) => crate::WorkbookView::xlsb(file).to_markdown_with_options(options),
+            #[cfg(feature = "ods")]
+            Self::Ods(file) => crate::WorkbookView::ods(file).to_markdown_with_options(options),
             Self::Locked(locked) => Err(locked.read_error()),
             Self::Signed(signed) => signed.file().to_markdown_with_options(options),
             #[allow(
                 unreachable_patterns,
-                reason = "only workbooks remain, and a build without a workbook format has none"
+                reason = "only formats without a Markdown projection remain"
             )]
-            other => Err(workbook_unsupported(other.format())),
+            other => Err(unsupported_format(other.format())),
         }
     }
 }
 
-/// The refusal of Markdown output for a workbook.
-fn workbook_unsupported(format: Option<FileFormat>) -> Error {
+/// A format without a Markdown projection.
+fn unsupported_format(format: Option<FileFormat>) -> Error {
     let error = Error::new(
         Code::UnsupportedCapability,
-        "Markdown output is available for documents and presentations, not for workbooks",
+        "Markdown output is unavailable for this format",
     );
     match format {
         Some(format) => error.with_format(format),
@@ -252,7 +277,11 @@ fn allocation(resource: &'static str, source: std::collections::TryReserveError)
             feature = "pptx",
             feature = "odp",
             feature = "pages",
-            feature = "keynote"
+            feature = "keynote",
+            feature = "xls",
+            feature = "xlsx",
+            feature = "xlsb",
+            feature = "ods"
         )
     )
 ))]
@@ -276,7 +305,11 @@ fn feature_required(what: &str, feature: &'static str) -> Error {
         feature = "pptx",
         feature = "odp",
         feature = "pages",
-        feature = "keynote"
+        feature = "keynote",
+        feature = "xls",
+        feature = "xlsx",
+        feature = "xlsb",
+        feature = "ods"
     )
 ))]
 fn yaml_required() -> Error {
@@ -295,7 +328,11 @@ fn yaml_required() -> Error {
         feature = "pptx",
         feature = "odp",
         feature = "pages",
-        feature = "keynote"
+        feature = "keynote",
+        feature = "xls",
+        feature = "xlsx",
+        feature = "xlsb",
+        feature = "ods"
     )
 ))]
 fn yaml_front_matter(metadata: &litchi_core::Metadata) -> Result<String> {
@@ -327,7 +364,11 @@ fn odt_error(error: litchi_core::Error) -> Error {
     feature = "pptx",
     feature = "odp",
     feature = "pages",
-    feature = "keynote"
+    feature = "keynote",
+    feature = "xls",
+    feature = "xlsx",
+    feature = "xlsb",
+    feature = "ods"
 ))]
 fn in_format(error: Error, format: FileFormat) -> Error {
     if error.format().is_some() {

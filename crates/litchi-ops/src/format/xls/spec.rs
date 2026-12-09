@@ -59,10 +59,11 @@ pub(crate) enum CellKey {
     FormulaHidden,
     NumFmtId,
     NumberFormat,
+    Display,
 }
 
 /// Each [`CellKey`] with its shared workbook property name, in table order.
-const CELL_KEYS: [(CellKey, &str); 27] = [
+const CELL_KEYS: [(CellKey, &str); 28] = [
     (CellKey::Type, "type"),
     (CellKey::Formula, "formula"),
     (CellKey::CachedValue, "cachedValue"),
@@ -90,6 +91,7 @@ const CELL_KEYS: [(CellKey, &str); 27] = [
     (CellKey::FormulaHidden, "protection.hidden"),
     (CellKey::NumFmtId, "numFmtId"),
     (CellKey::NumberFormat, "numberformat"),
+    (CellKey::Display, "display"),
 ];
 
 impl CellKey {

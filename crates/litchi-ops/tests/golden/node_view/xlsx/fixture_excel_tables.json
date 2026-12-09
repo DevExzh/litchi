@@ -94,7 +94,8 @@
     "type": "Number",
     "formula": "INT(B2/10)",
     "cachedValue": "4",
-    "evaluated": true
+    "evaluated": true,
+    "display": "4"
   },
   "children": []
 },

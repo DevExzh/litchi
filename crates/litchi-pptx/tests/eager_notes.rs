@@ -91,6 +91,53 @@ fn eager_notes_match_source_and_survive_owner_drop() {
     assert_eq!(raw::data(&eager), raw::data(&source_notes));
 }
 
+fn deck_with_notes_master_picture(relationship_type: &str, external: bool) -> Vec<u8> {
+    rewrite(&deck(), |opc| {
+        let uri = PackURI::new("/ppt/notesMasters/notesMaster1.xml").unwrap();
+        let master = opc.get_part_mut(&uri).unwrap();
+        master.set_blob(
+            include_bytes!("../../../test-data/ooxml/pptx/notes-master/picture.xml").to_vec(),
+        );
+        master.rels_mut().add_relationship(
+            relationship_type.to_owned(),
+            "../media/logo.png".to_owned(),
+            "rIdLogo".to_owned(),
+            external,
+        );
+        opc.add_part(Box::new(BlobPart::new(
+            PackURI::new("/ppt/media/logo.png").unwrap(),
+            ct::PNG.to_owned(),
+            include_bytes!("../../../test-data/officecli/examples/word/pictures-logo.png").to_vec(),
+        )));
+    })
+}
+
+#[test]
+fn slide_notes_read_with_an_image_on_the_notes_master() {
+    let bytes = deck_with_notes_master_picture(rt::IMAGE, false);
+    let package = Package::from_bytes(&bytes).unwrap();
+    let presentation = package.presentation().unwrap();
+    let slide = presentation.slide(0).unwrap().unwrap();
+    assert_eq!(slide.notes().unwrap().unwrap().text(), Some("First note"));
+
+    let source = SourceBackedPresentation::from_reader(Cursor::new(&bytes)).unwrap();
+    let slide = source.slide(0).unwrap();
+    assert_eq!(slide.notes().unwrap().unwrap().text(), Some("First note"));
+}
+
+#[test]
+fn notes_master_picture_requires_an_internal_image_relationship() {
+    for (relationship_type, external) in [(rt::IMAGE, true), (rt::HYPERLINK, false)] {
+        let bytes = deck_with_notes_master_picture(relationship_type, external);
+        let package = Package::from_bytes(&bytes).unwrap();
+        let presentation = package.presentation().unwrap();
+        assert!(presentation.slide(0).unwrap().unwrap().notes().is_err());
+
+        let source = SourceBackedPresentation::from_reader(Cursor::new(&bytes)).unwrap();
+        assert!(source.slide(0).unwrap().notes().is_err());
+    }
+}
+
 #[test]
 fn eager_notes_do_not_require_the_presentation_notes_graph() {
     let bytes = deck();

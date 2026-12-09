@@ -366,20 +366,35 @@ impl Reader<'_, '_, '_> {
     }
 }
 
-/// Splits a DOC level text into literals and level placeholders
-/// (characters U+0000 through U+0008).
+/// Splits a DOC level text into literals and level placeholders.
+///
+/// `litchi_doc` spells the placeholder characters U+0000 through U+0008 of
+/// the level's XST as `%1` through `%9`, the notation of `w:lvlText`; the raw
+/// characters are accepted as well.
 fn level_text(text: &str) -> Vec<LevelText> {
     let mut parts = Vec::new();
     let mut literal = String::new();
-    for character in text.chars() {
-        let code = u32::from(character);
-        if code <= 8 {
-            if !literal.is_empty() {
-                parts.push(LevelText::Literal(std::mem::take(&mut literal)));
-            }
-            parts.push(LevelText::Level(code as u8));
-        } else {
-            literal.push(character);
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        let level = match character {
+            '%' => match characters.peek().and_then(|next| next.to_digit(10)) {
+                Some(digit @ 1..=9) => {
+                    characters.next();
+                    Some(digit - 1)
+                },
+                _ => None,
+            },
+            '\0'..='\u{8}' => Some(u32::from(character)),
+            _ => None,
+        };
+        match level.and_then(|level| u8::try_from(level).ok()) {
+            Some(level) => {
+                if !literal.is_empty() {
+                    parts.push(LevelText::Literal(std::mem::take(&mut literal)));
+                }
+                parts.push(LevelText::Level(level));
+            },
+            None => literal.push(character),
         }
     }
     if !literal.is_empty() {
@@ -415,5 +430,32 @@ mod unique_name_tests {
         assert_eq!(unique_name("body text 2", &mut names), "body text 2 (2)");
         assert_eq!(unique_name("Body Text 2", &mut names), "Body Text 2 (3)");
         assert_eq!(unique_name("Quote", &mut names), "Quote");
+    }
+}
+
+#[cfg(test)]
+mod level_text_tests {
+    use super::*;
+
+    #[test]
+    fn percent_placeholders_become_level_references() {
+        assert_eq!(
+            level_text("%1.%2."),
+            [
+                LevelText::Level(0),
+                LevelText::Literal(".".into()),
+                LevelText::Level(1),
+                LevelText::Literal(".".into()),
+            ]
+        );
+        assert_eq!(
+            level_text("(\u{2})"),
+            [
+                LevelText::Literal("(".into()),
+                LevelText::Level(2),
+                LevelText::Literal(")".into()),
+            ]
+        );
+        assert_eq!(level_text("100%0%"), [LevelText::Literal("100%0%".into())]);
     }
 }

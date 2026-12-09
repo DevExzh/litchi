@@ -61,7 +61,7 @@ to the unified API and shared OpenDocument support; open it through
 | `images` | EMF, WMF and PICT conversion to PNG, JPEG, WebP and SVG (`litchi::images`). |
 | `eval` | Spreadsheet formula evaluation (`litchi::eval`, `File::evaluate`, `File::recalculate`). |
 | `web-functions` | The `ENCODEURL`, `WEBSERVICE` and `FILTERXML` formula functions; enables `eval`. `WEBSERVICE` fetches only through a transport the caller supplies. |
-| `markdown` | Markdown output for documents and presentations (`litchi::markdown::ToMarkdown`). |
+| `markdown` | Markdown output for documents, presentations, and Excel and ODS workbooks (`litchi::markdown::ToMarkdown`). |
 | `yaml` | YAML output of document metadata (`litchi::MetadataYaml`). |
 | `sheet-text` | Delimited (CSV, TSV, PRN), SYLK, DIF and fixed-width text workbooks; enables `sheet`. |
 

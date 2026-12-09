@@ -1,0 +1,412 @@
+#![cfg(feature = "slide")]
+
+use litchi_convert::{Category, FileFormat, Options, Report, convert};
+use litchi_opc::{OpcPackage, PackURI, constants::relationship_type as rt};
+
+const CHART: &[u8] = include_bytes!("../../../test-data/ole/ppt/graph-freeform.ppt");
+const OLE: &[u8] =
+    include_bytes!("../../../test-data/poi/test-data/slideshow/ppt_with_embeded.ppt");
+const FOOTERS: &[u8] =
+    include_bytes!("../../../test-data/poi/test-data/slideshow/headers_footers.ppt");
+const MODERN_FOOTER: &[u8] =
+    include_bytes!("../../../test-data/poi/test-data/slideshow/bug58144-headers-footers-2007.ppt");
+
+fn reopen(input: &[u8]) -> (litchi_pptx::Package, Report) {
+    let converted = convert(input, FileFormat::Pptx, &Options::new()).unwrap();
+    for category in [
+        Category::Metadata,
+        Category::Handouts,
+        Category::HeadersFooters,
+        Category::EmbeddedObjects,
+    ] {
+        assert_eq!(
+            converted.report.findings_in(category).count(),
+            0,
+            "{:?}",
+            converted.report.findings()
+        );
+    }
+    (
+        litchi_pptx::Package::from_bytes(&converted.output).unwrap(),
+        converted.report,
+    )
+}
+
+fn xml<'a>(opc: &'a OpcPackage, part: &str) -> &'a str {
+    std::str::from_utf8(opc.get_part(&PackURI::new(part).unwrap()).unwrap().blob()).unwrap()
+}
+
+#[test]
+fn core_extended_and_typed_custom_properties_survive_together() {
+    let (package, _) = reopen(CHART);
+    let meta = package.metadata().unwrap();
+    assert_eq!(meta.title.as_deref(), Some("Sales review"));
+    assert_eq!(meta.author.as_deref(), Some("Planning"));
+    assert_eq!(meta.category.as_deref(), Some("Reports"));
+    let app = package.app_props().unwrap().unwrap();
+    assert_eq!(app.company.as_deref(), Some("Quarterly Planning"));
+    assert_eq!(app.manager.as_deref(), Some("Editor"));
+    assert_eq!(
+        (app.slides, app.notes, app.hidden_slides),
+        (Some(1), Some(0), Some(0))
+    );
+    let edit = package.edit_metadata().unwrap();
+    let props = edit.custom_props();
+    use litchi_ooxml_common::custom::Value;
+    assert_eq!(props.get("Approved"), Some(&Value::Bool(true)));
+    assert_eq!(props.get("Edition"), Some(&Value::I32(7)));
+    assert_eq!(props.get("Forecast"), Some(&Value::F64(6.25)));
+    assert_eq!(
+        props.get("Department"),
+        Some(&Value::Text("R&D".to_owned()))
+    );
+    assert_eq!(props.iter().count(), 4);
+}
+
+#[test]
+fn graph_chart_keeps_its_series_categories_caches_and_editable_data() {
+    let (pkg, report) = reopen(CHART);
+    assert_eq!(report.converted(Category::Charts), 1);
+    let presentation = pkg.presentation().unwrap();
+    let slide = presentation.slide(0).unwrap().unwrap();
+    let charts = slide.charts().unwrap();
+    assert_eq!(charts.len(), 1);
+    assert_eq!(
+        charts[0].chart_info().unwrap().title.as_deref(),
+        Some("Territory sales")
+    );
+    let part = charts[0].part();
+    assert!(
+        part.rels()
+            .iter()
+            .any(|r| r.reltype() == rt::PACKAGE && !r.is_external())
+    );
+    let chart = std::str::from_utf8(part.blob()).unwrap();
+    assert!(chart.contains("<c:barDir val=\"bar\""));
+    assert_eq!(chart.matches("<c:ser>").count(), 2);
+    for value in ["Actual", "Budget", "North", "South", "West", "5.5", "7.25"] {
+        assert!(chart.contains(&format!("<c:v>{value}</c:v>")), "{value}");
+    }
+    assert!(chart.contains("<c:tx><c:strRef><c:f>Sheet1!$B$1</c:f><c:strCache>"));
+    assert!(chart.contains("<c:tx><c:strRef><c:f>Sheet1!$C$1</c:f><c:strCache>"));
+    assert!(chart.contains("<c:externalData"));
+}
+
+#[test]
+fn freeform_keeps_the_path_origin_cubic_and_separate_unfilled_path() {
+    let (pkg, report) = reopen(CHART);
+    assert_eq!(report.findings_in(Category::Shapes).count(), 0);
+    let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide1.xml");
+    assert!(slide.contains("showMasterSp=\"0\""));
+    assert!(slide.contains("<a:custGeom>"));
+    assert_eq!(slide.matches("<a:path w=\"200\" h=\"100\"").count(), 2);
+    assert!(slide.contains("<a:moveTo><a:pt x=\"0\" y=\"0\"/>"));
+    assert!(slide.contains("<a:cubicBezTo><a:pt x=\"130\" y=\"30\"/><a:pt x=\"165\" y=\"70\"/><a:pt x=\"175\" y=\"50\"/></a:cubicBezTo>"));
+    assert!(slide.contains("<a:close/>"));
+    assert!(slide.contains("h=\"100\" fill=\"none\">"));
+}
+
+#[test]
+fn word_and_excel_frames_keep_the_exact_compound_files_and_previews() {
+    let source = litchi_ppt::Package::from_bytes(OLE)
+        .unwrap()
+        .presentation()
+        .unwrap();
+    let objects = source.ole_objects().unwrap().unwrap();
+    let mut payloads = Vec::new();
+    for object in objects.objects {
+        if let litchi_ppt::embedded::object::ExternalObject::Object(def) = object {
+            let storage = source.ole_storage(def.object.persist_id).unwrap().unwrap();
+            payloads.push(
+                storage
+                    .decompressed_bytes(source.source_limits().max_entry_bytes())
+                    .unwrap(),
+            );
+        }
+    }
+    let (pkg, report) = reopen(OLE);
+    assert_eq!(
+        report.converted(Category::EmbeddedObjects) as usize,
+        payloads.len()
+    );
+    let opc = pkg.opc().unwrap();
+    let mut frames = String::new();
+    for slide in pkg.presentation().unwrap().slides().unwrap() {
+        frames.push_str(std::str::from_utf8(slide.part().part().blob()).unwrap());
+    }
+    assert!(frames.contains("progId=\"Word.Document.8\""));
+    assert!(frames.contains("progId=\"Excel.Sheet.8\""));
+    for frame in frames.split("<p:oleObj ").skip(1) {
+        let object = frame.split("</p:oleObj>").next().unwrap();
+        assert!(object.contains("<p:embed/>") && object.contains("<a:blip r:embed="));
+    }
+    for part in opc.try_iter_parts() {
+        let part = part.unwrap();
+        if part.partname().as_str().starts_with("/ppt/embeddings/") {
+            let index = payloads
+                .iter()
+                .position(|p| p == part.blob())
+                .expect("original storage");
+            payloads.swap_remove(index);
+        }
+    }
+    assert!(payloads.is_empty());
+}
+
+#[test]
+fn print_masters_and_slide_specific_footer_text_and_fields_are_reachable() {
+    let (pkg, _) = reopen(FOOTERS);
+    let opc = pkg.opc().unwrap();
+    let pres = opc.main_document_part().unwrap();
+    for (rel, path, root) in [
+        (
+            rt::HANDOUT_MASTER,
+            "/ppt/handoutMasters/handoutMaster1.xml",
+            "<p:handoutMaster ",
+        ),
+        (
+            rt::NOTES_MASTER,
+            "/ppt/notesMasters/notesMaster1.xml",
+            "<p:notesMaster ",
+        ),
+    ] {
+        assert!(
+            pres.rels()
+                .iter()
+                .any(|r| r.reltype() == rel && !r.is_external())
+        );
+        let master = opc.get_part(&PackURI::new(path).unwrap()).unwrap();
+        assert!(master.rels().iter().any(|r| r.reltype() == rt::THEME));
+        let content = xml(opc, path);
+        assert!(content.contains(root) && content.contains("<p:hf "));
+    }
+    let global = xml(opc, "/ppt/slides/slide1.xml");
+    let local = xml(opc, "/ppt/slides/slide2.xml");
+    assert!(global.contains("<a:t>08/03/08</a:t>"));
+    assert!(global.contains("Global Slide Footer") && global.contains("type=\"datetime1\""));
+    assert!(local.contains("per-slide footer") && local.contains("custom date format"));
+    assert!(!local.contains("Global Slide Footer"));
+    assert!(global.contains("type=\"slidenum\"") && local.contains("type=\"slidenum\""));
+    let (pkg, _) = reopen(MODERN_FOOTER);
+    let opc = pkg.opc().unwrap();
+    let print = xml(opc, "/ppt/handoutMasters/handoutMaster1.xml");
+    assert!(print.contains(r#"<p:hf dt="0" hdr="1" ftr="1" sldNum="1"/>"#));
+    let local = xml(opc, "/ppt/slides/slide1.xml");
+    assert!(local.contains("<p:ph type=\"ftr\"") && local.contains("Slide footer"));
+    let footer = local
+        .split("<p:sp>")
+        .find(|shape| {
+            shape
+                .split("</p:sp>")
+                .next()
+                .is_some_and(|xml| xml.contains("Slide footer"))
+        })
+        .unwrap();
+    assert!(
+        !footer
+            .split("</p:sp>")
+            .next()
+            .unwrap()
+            .contains("hidden=\"1\"")
+    );
+}
+
+#[test]
+fn literal_footer_survives_global_and_local_footer_settings() {
+    let (pkg, _) = reopen(include_bytes!(
+        "../../../test-data/ole/ppt/literal-footer.ppt"
+    ));
+    let deck = litchi_pptx::authoring::read(&pkg).unwrap();
+    let master = &deck.masters[0];
+    for shapes in std::iter::once(&master.shapes)
+        .chain(master.layouts.iter().map(|layout| &layout.shapes))
+        .chain(deck.slides.iter().map(|slide| &slide.shapes))
+    {
+        let footer = shapes
+            .iter()
+            .find(|shape| {
+                shape
+                    .placeholder
+                    .is_some_and(|p| p.kind == litchi_pptx::authoring::PlaceholderKind::Footer)
+            })
+            .unwrap();
+        assert_eq!(
+            footer.text.as_ref().unwrap().text(),
+            "Conference * program\nMarch 11, 2008"
+        );
+    }
+}
+
+#[test]
+fn marked_master_text_resolves_at_its_position_for_each_slide() {
+    let (pkg, _) = reopen(include_bytes!(
+        "../../../test-data/ole/ppt/marked-footer.ppt"
+    ));
+    let opc = pkg.opc().unwrap();
+    for (part, prefix) in [
+        ("/ppt/slideMasters/slideMaster1.xml", "Global Slide Footer"),
+        ("/ppt/slideLayouts/slideLayout1.xml", "Global Slide Footer"),
+        ("/ppt/slides/slide1.xml", "Global Slide Footer"),
+        ("/ppt/slides/slide2.xml", "per-slide footer"),
+    ] {
+        let text = xml(opc, part);
+        for value in [
+            prefix,
+            "Naval Research Laboratory",
+            "Martin Marcus",
+            "May 17, 2001",
+        ] {
+            assert!(text.contains(value), "{part}: {value}");
+        }
+        assert!(!text.contains("*Naval") && !text.contains("*May") && !text.contains(">*<"));
+    }
+    for part in [
+        "/ppt/notesMasters/notesMaster1.xml",
+        "/ppt/handoutMasters/handoutMaster1.xml",
+    ] {
+        assert!(xml(opc, part).contains("<a:t>Notes Header</a:t>"), "{part}");
+    }
+    assert!(xml(opc, "/ppt/slides/slide1.xml").contains("type=\"datetime1\""));
+}
+
+#[test]
+fn embedded_graph_with_an_ole_presentation_stream_preserves_the_plotted_data() {
+    let input = include_bytes!("../../../test-data/poi/test-data/slideshow/bug61881.ppt");
+    let (package, report) = reopen(input);
+    assert_eq!(report.converted(Category::Charts), 1);
+    let opc = package.opc().unwrap();
+    let plot = xml(opc, "/ppt/charts/chart1.xml");
+    for label in [
+        "RUCAM",
+        "RUCAM + DLST",
+        "Unrelated",
+        "Highly Probable",
+        "170",
+    ] {
+        assert!(plot.contains(&format!("<c:v>{label}</c:v>")), "{label}");
+    }
+}
+
+#[test]
+fn a_title_master_can_suppress_the_main_master_graphics_on_its_layout() {
+    let bytes = include_bytes!("../../../test-data/poi/test-data/slideshow/slide_master.ppt");
+    let result = convert(bytes, FileFormat::Pptx, &Options::new()).unwrap();
+    let pkg = litchi_pptx::Package::from_bytes(&result.output).unwrap();
+    let layout = xml(pkg.opc().unwrap(), "/ppt/slideLayouts/slideLayout2.xml");
+    assert!(layout.contains("<p:sldLayout ") && layout.contains("showMasterSp=\"0\""));
+}
+
+#[test]
+fn an_unsupported_custom_value_keeps_other_properties_and_reports_loss() {
+    use litchi_ole_common::property_set::Value;
+    let source = litchi_ppt::Package::from_bytes(CHART).unwrap();
+    let mut edit = source.edit_metadata().unwrap();
+    let props = edit.properties_mut().unwrap();
+    props
+        .edit_summary_information(|e| e.set_app_name("Source presentation editor"))
+        .unwrap();
+    props
+        .set_user_defined("Opaque value", Value::Blob(vec![1, 2, 3]))
+        .unwrap();
+    props
+        .set_user_defined("Filed at", Value::Filetime(133_485_408_000_000_000))
+        .unwrap();
+    props
+        .set_user_defined("OLE Code Page", Value::Lpstr("user value".into()))
+        .unwrap();
+    let source = edit.commit().unwrap().into_package();
+    let converted = litchi_convert::slide::ppt_to_pptx(&source, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Metadata)
+            .next()
+            .is_some()
+    );
+    let pkg = litchi_pptx::Package::from_bytes(&converted.output.to_bytes().unwrap()).unwrap();
+    assert_eq!(
+        pkg.metadata().unwrap().company.as_deref(),
+        Some("Quarterly Planning")
+    );
+    assert_eq!(
+        pkg.app_props().unwrap().unwrap().application.as_deref(),
+        Some("Source presentation editor")
+    );
+    let edit = pkg.edit_metadata().unwrap();
+    assert!(matches!(
+        edit.custom_props().get("Filed at"),
+        Some(litchi_ooxml_common::custom::Value::Time(_))
+    ));
+    assert_eq!(
+        edit.custom_props().get("OLE Code Page"),
+        Some(&litchi_ooxml_common::custom::Value::Text(
+            "user value".into()
+        ))
+    );
+    assert!(!edit.custom_props().contains("OLE Code Page (2)"));
+}
+
+#[test]
+fn generated_slides_obey_the_selected_xml_attribute_limit() {
+    let options = Options::new().limits(litchi_convert::Limits::new().max_xml_attributes(2));
+    assert!(convert(CHART, FileFormat::Pptx, &options).is_err());
+}
+
+#[test]
+fn geometric_text_keeps_its_drawingml_text_warp_and_unicode_content() {
+    let input = include_bytes!(
+        "../../../test-data/libreoffice-core/sd/qa/unit/data/ppt/tdf143315-WordartWithoutBullet.ppt"
+    );
+    let (pkg, report) = reopen(input);
+    assert_eq!(report.findings_in(Category::Shapes).count(), 0);
+    let slide = xml(pkg.opc().unwrap(), "/ppt/slides/slide1.xml");
+    assert!(slide.contains(r#"<p:cNvSpPr txBox="1"/>"#));
+    assert!(slide.contains("<a:prstTxWarp prst=\"textPlain\"") && slide.contains("בדיקה"));
+}
+
+#[test]
+fn an_unreadable_graph_uses_its_frame_preview_and_a_chart_finding() {
+    use litchi_ppt::embedded::{
+        object::{ExternalObject, ObjectSubtype},
+        storage::{Kind, Storage},
+    };
+    let source = litchi_ppt::Package::from_bytes(include_bytes!(
+        "../../../test-data/poi/test-data/slideshow/bug61881.ppt"
+    ))
+    .unwrap();
+    let id = source
+        .presentation()
+        .unwrap()
+        .ole_objects()
+        .unwrap()
+        .unwrap()
+        .objects
+        .into_iter()
+        .find_map(|object| match object {
+            ExternalObject::Object(d)
+                if d.object.subtype == ObjectSubtype::Graph
+                    || d.program_id
+                        .as_deref()
+                        .is_some_and(|p| p.starts_with("MSGraph")) =>
+            {
+                Some(d.object.persist_id)
+            },
+            _ => None,
+        })
+        .unwrap();
+    let mut edit = source.edit_objects().unwrap();
+    edit.replace_storage(
+        id,
+        Storage::uncompressed(Kind::OleObject, vec![1, 2, 3]).unwrap(),
+    )
+    .unwrap();
+    let input = edit.commit().unwrap().into_package();
+    let converted = litchi_convert::slide::ppt_to_pptx(&input, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings_in(Category::Charts)
+            .any(|f| f.reason == litchi_convert::Reason::ReplacedByPicture)
+    );
+    assert_eq!(converted.report.converted(Category::Charts), 0);
+}

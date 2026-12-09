@@ -121,7 +121,8 @@
       "litchi-cfb"
     ],
     "litchi-eval": [
-      "litchi-core"
+      "litchi-core",
+      "litchi-sheet"
     ],
     "litchi-fonts": [
       "litchi-core"
@@ -345,6 +346,7 @@
       "litchi-ppt",
       "litchi-pptx",
       "litchi-rtf",
+      "litchi-sheet",
       "litchi-sheet-text",
       "litchi-sign",
       "litchi-vba",

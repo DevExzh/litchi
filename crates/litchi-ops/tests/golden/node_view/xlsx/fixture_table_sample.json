@@ -31,7 +31,8 @@
     "formula": "Tabelle1[[#This Row],[Field 4 ]]/Tabelle1[[#Totals],[Field 4 ]]",
     "cachedValue": "0.16666666666666666",
     "evaluated": true,
-    "numberformat": "0%"
+    "numberformat": "0%",
+    "display": "17%"
   },
   "children": []
 }

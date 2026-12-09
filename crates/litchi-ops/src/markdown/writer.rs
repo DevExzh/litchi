@@ -8,7 +8,6 @@
 
 use litchi_core::Metadata;
 use litchi_markdown::{MarkdownOptions, TableStyle, escape};
-use memchr::memchr;
 
 #[cfg(feature = "doc")]
 use super::doc::DocContext;
@@ -1772,11 +1771,11 @@ impl MarkdownWriter {
             rtf,
         )?;
 
-        match self.options.table_style {
-            TableStyle::Markdown if !has_merged_cells => {
+        match super::table::style(self.options.table_style, has_merged_cells) {
+            TableStyle::Markdown => {
                 self.write_markdown_table(&cell_data);
             },
-            TableStyle::MinimalHtml | TableStyle::Markdown => {
+            TableStyle::MinimalHtml => {
                 self.write_html_table(table, &cell_data, false)?;
             },
             TableStyle::StyledHtml => {
@@ -1964,7 +1963,6 @@ impl MarkdownWriter {
     /// Write markdown-escaped text (escape | and convert \n to space) directly to buffer.
     ///
     /// **Performance**: Single-pass escaping without intermediate allocations.
-    /// Uses SIMD-accelerated memchr for fast searching.
     fn write_markdown_escaped(&mut self, text: &str) {
         Self::escape_markdown_to_buffer(&mut self.buffer, text);
     }
@@ -1972,22 +1970,8 @@ impl MarkdownWriter {
     /// Helper function to escape markdown to a string buffer.
     ///
     /// **Performance**: Single-pass escaping without intermediate allocations.
-    /// Uses SIMD-accelerated memchr for fast searching.
     fn escape_markdown_to_buffer(buffer: &mut String, text: &str) {
-        let escaped = escape::text(text);
-        let mut characters = escaped.chars().peekable();
-        while let Some(character) = characters.next() {
-            match character {
-                '\r' => {
-                    if characters.peek() == Some(&'\n') {
-                        characters.next();
-                    }
-                    buffer.push(' ');
-                },
-                '\n' => buffer.push(' '),
-                other => buffer.push(other),
-            }
-        }
+        super::table::pipe_text(buffer, text).expect("writing to a string");
     }
 
     /// Write a table in HTML format with proper colspan and rowspan attributes.
@@ -2040,20 +2024,8 @@ impl MarkdownWriter {
                 }
 
                 // Write opening tag with colspan/rowspan attributes
-                cell_buffer.push('<');
-                cell_buffer.push_str(tag);
-
-                if span.colspan > 1 {
-                    use std::fmt::Write;
-                    let _ = write!(cell_buffer, " colspan=\"{}\"", span.colspan);
-                }
-
-                if span.rowspan > 1 {
-                    use std::fmt::Write;
-                    let _ = write!(cell_buffer, " rowspan=\"{}\"", span.rowspan);
-                }
-
-                cell_buffer.push('>');
+                super::table::html_cell_start(&mut cell_buffer, tag, span.colspan, span.rowspan)
+                    .expect("writing to a string");
 
                 // The cell's content, already HTML.
                 cell_buffer.push_str(text);
@@ -2162,42 +2134,8 @@ impl MarkdownWriter {
     ///
     /// **Performance**: Single-pass escaping that writes directly to the buffer,
     /// avoiding the 4 intermediate string allocations from chained `replace()` calls.
-    /// Uses SIMD-accelerated memchr for fast searching.
     fn escape_html_to_buffer(buffer: &mut String, text: &str) {
-        let bytes = text.as_bytes();
-        let mut pos = 0;
-
-        while pos < bytes.len() {
-            // Find the next character that needs escaping
-            let next_special = b"&<>\n"
-                .iter()
-                .filter_map(|&ch| memchr(ch, &bytes[pos..]).map(|p| pos + p))
-                .min();
-
-            if let Some(special_pos) = next_special {
-                // Write everything up to the special character
-                if special_pos > pos {
-                    buffer.push_str(&text[pos..special_pos]);
-                }
-
-                // Write the escape sequence
-                match bytes[special_pos] {
-                    b'&' => buffer.push_str("&amp;"),
-                    b'<' => buffer.push_str("&lt;"),
-                    b'>' => buffer.push_str("&gt;"),
-                    b'\n' => buffer.push_str("<br>"),
-                    _ => return,
-                }
-
-                pos = special_pos + 1;
-            } else {
-                // No more special characters, write rest and return
-                if pos < bytes.len() {
-                    buffer.push_str(&text[pos..]);
-                }
-                return;
-            }
-        }
+        super::table::html_text(buffer, text).expect("writing to a string");
     }
 
     /// Get the final markdown output.

@@ -123,12 +123,14 @@ xls     = [
     "dep:litchi-ole-common",
     "dep:litchi-sign",
     "dep:litchi-vba",
+    "dep:litchi-sheet",
     "dep:litchi-xls",
 ]
 xlsx    = [
     "dep:base64",
     "dep:litchi-drawingml",
     "dep:litchi-ooxml-common",
+    "dep:litchi-sheet",
     "dep:litchi-xlsx",
     "opc",
 ]
@@ -136,6 +138,7 @@ xlsb    = [
     "dep:base64",
     "dep:litchi-drawingml",
     "dep:litchi-ooxml-common",
+    "dep:litchi-sheet",
     "dep:litchi-xlsb",
     "opc",
 ]
@@ -245,6 +248,7 @@ litchi-pages        = { workspace = true, optional = true } # Pages owner
 litchi-ppt          = { workspace = true, optional = true }
 litchi-pptx         = { workspace = true, optional = true }
 litchi-rtf          = { workspace = true, optional = true }
+litchi-sheet        = { workspace = true, optional = true }
 litchi-sheet-text   = { workspace = true } # Delimited tokenizer and decoding for `File::import`
 litchi-sign         = { workspace = true, optional = true }
 litchi-vba          = { workspace = true, optional = true }

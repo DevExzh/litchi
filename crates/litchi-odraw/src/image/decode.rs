@@ -55,10 +55,30 @@ impl<'data> Meta<'data> {
     pub fn file_data(&self, max_bytes: u32) -> Result<Cow<'data, [u8]>> {
         let header = self.header();
         let maximum = usize::try_from(max_bytes).unwrap_or(usize::MAX);
-        let data = match header.compression {
-            Compression::None => Cow::Borrowed(self.data()),
-            Compression::Deflate => Cow::Owned(inflate(self.data(), &header, max_bytes)?),
-        };
+        if header.compression == Compression::Deflate {
+            // Reserve the standalone header before decoding so the largest
+            // metafile needs only one image-sized allocation.
+            let prefix = match self.kind() {
+                Kind::Wmf => PLACEABLE_LEN,
+                Kind::Pict => PICT_FILE_HEADER_LEN,
+                _ => 0,
+            };
+            let mut file = inflate(self.data(), &header, max_bytes, prefix)?;
+            if self.kind() == Kind::Wmf && file[prefix..].starts_with(&PLACEABLE_KEY.to_le_bytes())
+            {
+                file.drain(..prefix);
+            } else {
+                if file.len() > maximum {
+                    return Err(over_limit(file.len(), max_bytes));
+                }
+                if self.kind() == Kind::Wmf {
+                    let placeable = placeable_header(&file[prefix..], &header);
+                    file[..prefix].copy_from_slice(&placeable);
+                }
+            }
+            return Ok(Cow::Owned(file));
+        }
+        let data = Cow::Borrowed(self.data());
         let prefix = match self.kind() {
             Kind::Wmf if !data.starts_with(&PLACEABLE_KEY.to_le_bytes()) => {
                 placeable_header(&data, &header).to_vec()
@@ -86,20 +106,22 @@ fn over_limit(observed: usize, maximum: u32) -> Error {
 }
 
 /// Inflates an RFC 1950 payload into at most `maximum` bytes.
-fn inflate(data: &[u8], header: &MetaHeader, max_bytes: u32) -> Result<Vec<u8>> {
+fn inflate(data: &[u8], header: &MetaHeader, max_bytes: u32, prefix: usize) -> Result<Vec<u8>> {
     let maximum = usize::try_from(max_bytes).unwrap_or(usize::MAX);
     // One byte past the ceiling shows that the stream exceeds it.
     let ceiling = maximum.saturating_add(1);
     let declared = usize::try_from(header.size).unwrap_or(usize::MAX);
     let capacity = declared
+        .saturating_add(1)
         .min(ceiling)
         .min(data.len().saturating_mul(MAX_DEFLATE_RATIO))
         .max(64);
-    let mut output = Vec::with_capacity(capacity);
+    let mut output = Vec::with_capacity(capacity.saturating_add(prefix));
+    output.resize(prefix, 0);
     let mut decoder = Decompress::new(true);
     loop {
         if output.len() == output.capacity() {
-            let grow = output.capacity().min(ceiling - output.len());
+            let grow = output.capacity().min(ceiling - (output.len() - prefix));
             output.reserve_exact(grow);
         }
         let consumed = usize::try_from(decoder.total_in()).unwrap_or(usize::MAX);
@@ -110,8 +132,8 @@ fn inflate(data: &[u8], header: &MetaHeader, max_bytes: u32) -> Result<Vec<u8>> 
             .map_err(|_error| Error::MalformedImage {
                 reason: "compressed metafile payload is not a valid zlib stream",
             })?;
-        if output.len() > maximum {
-            return Err(over_limit(output.len(), max_bytes));
+        if output.len() - prefix > maximum {
+            return Err(over_limit(output.len() - prefix, max_bytes));
         }
         if status == Status::StreamEnd {
             return Ok(output);

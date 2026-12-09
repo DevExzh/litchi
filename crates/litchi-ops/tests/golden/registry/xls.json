@@ -565,6 +565,12 @@
           "set": false,
           "get": true
         },
+        "display": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "aliases": [

@@ -9,8 +9,8 @@
 //! `markdown_file_parity.rs`, which pinned the golden to them. This test
 //! carries that parity on: `File` produces the same bytes where the facade
 //! produced Markdown, and refuses where the facade refused. The golden is
-//! fixed reference data now: a difference is a behaviour change to review,
-//! not output to record again.
+//! fixed reference data. Selected XLS, XLSX, XLSB and ODS worksheets also
+//! pin formatted tables on both routes. Review differences against the input fixture.
 
 #![cfg(all(
     feature = "markdown",
@@ -84,6 +84,15 @@ fn file_markdown_matches_the_recorded_facade_markdown_over_the_corpus() {
         let mut columns = line.split('\t');
         let relative = columns.next().expect("a fixture column");
         let path = fixture(relative);
+        if match path.extension().and_then(|ext| ext.to_str()) {
+            Some("xls") => !cfg!(feature = "xls"),
+            Some("xlsx") => !cfg!(feature = "xlsx"),
+            Some("xlsb") => !cfg!(feature = "xlsb"),
+            Some("ods") => !cfg!(feature = "ods"),
+            _ => false,
+        } {
+            continue;
+        }
         assert!(path.is_file(), "the corpus lost {relative}");
         fixtures += 1;
 

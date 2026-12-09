@@ -853,7 +853,7 @@ fn lossy_inputs_report_findings_and_fail_refuses_them() {
         "{refused:?}"
     );
 
-    // Media and OLE frames keep only their preview pictures.
+    // The Excel frame contains a root-only compound file and a preview.
     let ppt = fixture("powerpoint-media-objects.ppt");
     let converted = convert_ok(&ppt, FileFormat::Pptx, "media-objects");
     assert!(
@@ -863,13 +863,27 @@ fn lossy_inputs_report_findings_and_fail_refuses_them() {
             .next()
             .is_some()
     );
+    assert_eq!(converted.report.converted(Category::EmbeddedObjects), 0);
     assert!(
         converted
             .report
             .findings_in(Category::EmbeddedObjects)
-            .next()
-            .is_some()
+            .any(|finding| finding.reason == litchi_convert::Reason::ReplacedByPicture)
     );
+    let package = litchi_pptx::Package::from_bytes(&converted.output).unwrap();
+    let deck = litchi_pptx::authoring::read(&package).unwrap();
+    assert!(deck.slides[3].shapes.iter().any(|shape| {
+        shape.name.as_deref() == Some("Content Placeholder 3")
+            && matches!(shape.kind, litchi_pptx::authoring::ShapeKind::Picture { image, .. }
+                if !deck.images[image.0].bytes.is_empty())
+    }));
+    let opc = package.opc().unwrap();
+    assert!(!opc.try_iter_parts().any(|part| {
+        part.unwrap()
+            .partname()
+            .as_str()
+            .starts_with("/ppt/embeddings/oleObject")
+    }));
     assert!(matches!(
         convert(
             &ppt,

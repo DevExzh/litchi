@@ -178,6 +178,10 @@ pub(crate) struct ResolvedStyle {
 }
 
 impl ResolvedStyle {
+    pub(crate) fn display_code(&self) -> &str {
+        crate::view::sheet::display::xlsb(self.xf.num_fmt_id, self.number_format.as_deref())
+    }
+
     fn resolve(xf: CellFormat, styles: &litchi_xlsb::package::styles_table::StylesTable) -> Self {
         let record = |id: u32| usize::try_from(id).ok().filter(|index| *index != 0);
         let font = record(xf.font_id).and_then(|index| styles.get_font(index).cloned());
@@ -544,4 +548,76 @@ fn unsupported_tables() -> Error {
         "the selected XLSB tab does not own worksheet tables",
     )
     .with_format(FileFormat::Xlsb)
+}
+
+#[cfg(feature = "markdown")]
+impl Xlsb {
+    pub(crate) fn write_markdown(
+        &self,
+        book: &mut crate::markdown::workbook::Book<'_>,
+    ) -> Result<()> {
+        use litchi_core::sheet::{Cell as _, WorkbookTrait};
+        self.finish(|| {
+            let date_1904 = self.is_1904_date_system();
+            let mut codes = HashMap::<u32, String>::new();
+            for pos in 0..self.tab_count()? {
+                let Some(handle) = SheetHandle::at(self, pos)? else {
+                    continue;
+                };
+                book.heading(handle.name(), !handle.state().is_visible())?;
+                if !handle.is_grid() {
+                    book.placeholder(if handle.kind() == Kind::Chart {
+                        "Chart"
+                    } else {
+                        "Non-worksheet tab"
+                    })?;
+                    continue;
+                }
+                let read = handle.grid_read()?;
+                let mut grid = book.grid();
+                for cell in read.leaf.cells_in(litchi_sheet::Rect::ALL)? {
+                    if matches!(cell.value(), litchi_core::sheet::CellValue::Empty) {
+                        continue;
+                    }
+                    let code = if read.cached_only {
+                        "General"
+                    } else {
+                        match codes.entry(cell.style_id()) {
+                            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+                            std::collections::hash_map::Entry::Vacant(e) => {
+                                let format = handle.style_for_cell(cell)?;
+                                e.insert(
+                                    format
+                                        .as_ref()
+                                        .map_or("General", ResolvedStyle::display_code)
+                                        .to_owned(),
+                                )
+                            },
+                        }
+                    };
+                    grid.cell(
+                        cell.row(),
+                        cell.column(),
+                        litchi_sheet::number_format::display(cell.value(), code, date_1904),
+                    )?;
+                }
+                for m in read.leaf.worksheet().merged_cells() {
+                    grid.merge(m.row_first, m.col_first, m.row_last, m.col_last)?;
+                }
+                book.table(grid)?;
+                if read.cached_only {
+                    book.placeholder("Cell formats and merges unavailable")?;
+                }
+                for _ in handle.charts()? {
+                    book.placeholder("Chart")?;
+                }
+                for drawing in handle.drawing_elements()? {
+                    if drawing.kind == litchi_xlsb::drawing::edit::ElementKind::Picture {
+                        book.placeholder("Image")?;
+                    }
+                }
+            }
+            Ok(())
+        })
+    }
 }

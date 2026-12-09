@@ -291,6 +291,15 @@ impl Reader<'_> {
             };
             let background = self.background(&master.root, &master.name);
             let mut converted = Master {
+                header_footer: master
+                    .root
+                    .child("hf")
+                    .map(|hf| super::model::HeaderFooter {
+                        date: hf.attr_bool("dt").unwrap_or(true),
+                        header: hf.attr_bool("hdr").unwrap_or(true),
+                        footer: hf.attr_bool("ftr").unwrap_or(true),
+                        number: hf.attr_bool("sldNum").unwrap_or(true),
+                    }),
                 theme,
                 shapes,
                 background,
@@ -330,6 +339,7 @@ impl Reader<'_> {
                 let role = role_from(layout.root.attr("type").unwrap_or("cust"));
                 let background = self.background(&layout.root, &layout.name);
                 converted.layouts.push(Layout {
+                    hide_master_shapes: layout.root.attr_bool("showMasterSp") == Some(false),
                     name: layout
                         .root
                         .child("cSld")
@@ -462,6 +472,7 @@ impl Reader<'_> {
                 );
             }
             deck.slides.push(Slide {
+                hide_master_shapes: slide.root.attr_bool("showMasterSp") == Some(false),
                 hidden: slide.root.attr_bool("show") == Some(false),
                 master,
                 layout: Some(layout),
@@ -1074,6 +1085,10 @@ impl Reader<'_> {
                 payload,
             },
         );
+        if let Some(ole) = data.descendant("oleObj") {
+            shape.ole_program = ole.attr("progId").map(str::to_owned);
+            shape.ole_icon = ole.attr_bool("showAsIcon").unwrap_or(false);
+        }
         shape.xfrm = xfrm;
         shape.name = name;
         Ok(Some(shape))
@@ -1829,6 +1844,29 @@ fn body_props_of(element: &Element) -> BodyProps {
         ]
     });
     BodyProps {
+        warp: element.child("prstTxWarp").and_then(|warp| {
+            let preset = warp.attr("prst")?.parse().ok()?;
+            let mut adjustments = [None; 2];
+            for guide in warp
+                .child("avLst")
+                .into_iter()
+                .flat_map(|a| a.children_named("gd"))
+            {
+                let index = match guide.attr("name") {
+                    Some("adj" | "adj1") => 0,
+                    Some("adj2") => 1,
+                    _ => continue,
+                };
+                adjustments[index] = guide
+                    .attr("fmla")
+                    .and_then(|f| f.strip_prefix("val "))
+                    .and_then(|v| v.parse().ok());
+            }
+            Some(super::model::TextWarp {
+                preset,
+                adjustments,
+            })
+        }),
         anchor: element.attr("anchor").map(|a| match a {
             "ctr" => Anchor::Middle,
             "b" => Anchor::Bottom,

@@ -26,6 +26,7 @@
 //! # Ok::<(), litchi_pptx::Error>(())
 //! ```
 
+mod chart_part;
 mod model;
 mod reader;
 mod text;
@@ -37,4 +38,7 @@ mod tests;
 
 pub use model::*;
 pub use reader::read;
-pub use writer::write;
+pub use writer::{assemble, write};
+
+/// DrawingML chart data and appearance for native chart frames.
+pub use litchi_drawingml::chart::{authoring as chart, types::LegendPosition};

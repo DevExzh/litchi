@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Binary Word exposes pictures, tracked revisions, legacy form fields, comment anchors and additional formatting through the unified API. Embedded bitmaps can be replaced and tracked insertions and deletions accepted or rejected; embedded-object previews read their `progId` and refuse replacement.
 - DOC paragraph edits retain picture and field anchors, keep the runs of unchanged words, write every change to a paragraph in one update, continue the preceding run’s formatting for typed text and report adjusted proofing and smart-tag ranges with the edit (`Patch::advisory_adjustments`).
+- XLS, XLSX, XLSB and ODS export worksheets as bounded Markdown tables with formatted values, hidden-tab headings and merged-cell spans.
+- Excel cell displays and the `TEXT` function share en-US number formatting. ODS cell displays expose the producer’s stored text, and ODS cells keep one paragraph per line through edits.
 - Conversion output fidelity checks are enabled by default. Use Rust's `ConversionOptions::new().verify_output(false)`, CLI `--no-verify-output` or Python `verify_output=False` to skip them.
   For DOC to DOCX, disabling verification also skips the read-back that can reject unreadable output. PPT shapes are checked before equation edits in both modes.
 - PPT and PPTX presentation nodes expose list styles, paragraph indentation, shape fills and outlines, table cell spans, picture crops, slide transitions and direct backgrounds.
@@ -19,9 +21,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 - XLS supports defined-name and sheet-visibility writes, chart, series, axis, table, pivot and merged-range queries, and worksheet freeze and protection properties.
 
 - `litchi-convert` features `odt`, `rtf`, `ods` and `odp` recognize OpenDocument and RTF
-  sources and targets within their family.
+  sources and targets within their family. With `odt`, DOC and DOCX files convert to OpenDocument Text.
   Pairs awaiting an adapter return `Unsupported::NotImplemented`. `Unsupported::TargetVariant` refuses flat
   and template OpenDocument targets, and `LeafError::{Odf, Rtf}` carry those crates' errors.
+- `litchi_docx::compose::SectionProps::document_grid` (`DocumentGrid`) keeps the document grid type of DOC and DOCX sections, and DOC list levels keep their level placeholders in the composition model.
 - `litchi_odraw` `Meta::file_data`, `File::file_data` and
   `File::file_data_within` restore a metafile BLIP as a standalone file:
   inflated, with a placeable header for WMF and a file header for PICT.
@@ -295,6 +298,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 ### Changed
 
 - DOC reads end a section-marked paragraph before a table on its own and recover table marks from malformed PAPX runs. Some files therefore get different `/body/p[N]` addresses, paragraph counts and table boundaries.
+- PPT to PPTX conversion preserves source application and user-defined properties, print masters, literal and marked footer text, embedded OLE documents and previews, supported Microsoft Graph charts and freeform paths. PPTX slide notes can be read when the notes master contains a picture.
+- `litchi_ppt::Presentation::live_document_ref` and `litchi_ppt::text_metachar::metachars_from_records` expose live presentation records and text field positions. `litchi_ppt::chart::graph_plot` and `litchi_ograph::chart::Ref::graph_plot` return `litchi_ograph::chart::Plot`. `litchi_odraw::image::File::owned_file_data_within` decodes an image within a byte limit, and `litchi_pptx::authoring::assemble` builds an OPC package. **Breaking for PPTX authoring struct literals and exhaustive matches.** Use struct defaults for new optional settings, set `Layout::hide_master_shapes`, construct shapes with `Shape::new`, and handle `ShapeKind::Chart` and `FieldKind::DateTimeFormat`.
 - Legacy Word reads, Markdown exports and conversions share repeated formatting. DOCX-to-DOC conversion applies equations and page setup in a single document edit.
 
 - `litchi_convert::Error::UnknownSource` now says “the source is not a recognized document of a format this build converts”.

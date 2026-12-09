@@ -283,7 +283,7 @@ impl SheetHandle {
         })
     }
 
-    fn drawing_elements(&self) -> Result<Vec<Element>> {
+    pub(super) fn drawing_elements(&self) -> Result<Vec<Element>> {
         Ok(match self {
             Self::Eager { sheet, workbook } => match &workbook.0.owner {
                 XlsxOwner::Eager(package) => package.drawing_elements(sheet.position())?,
