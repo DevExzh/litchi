@@ -249,6 +249,9 @@ pub(in crate::document) struct DocumentState {
         OnceLock<HashMap<u32, crate::parts::pap::LegacyAutoNumbering>>,
     /// The full report when paragraph numbering contributes additional repairs.
     pub(in crate::document) list_label_tolerance: OnceLock<Option<crate::ToleranceReport>>,
+    /// The start CP and decoded-text byte range of each ordinary body
+    /// paragraph, built on the first body edit lookup.
+    pub(in crate::document) body_paragraph_spans: OnceLock<Box<[(u32, std::ops::Range<usize>)]>>,
     /// The LaTeX of each decoded embedded MTEF equation, keyed by its
     /// `ObjectPool` storage name (`_<picture location>`).
     pub(in crate::document) parsed_mtef: HashMap<String, Arc<str>>,

@@ -53,6 +53,13 @@ impl<'a> Iterator for BodyParagraphs<'a> {
 impl<'a> BodyParagraphs<'a> {
     /// The next paragraph's text with the character position it starts at.
     fn next_with_start(&mut self) -> Option<Result<(&'a str, u32)>> {
+        self.next_span()
+            .map(|paragraph| paragraph.map(|(span, start)| (&self.text[span], start)))
+    }
+
+    /// The next paragraph's byte range in the decoded text, with the
+    /// character position it starts at.
+    fn next_span(&mut self) -> Option<Result<(std::ops::Range<usize>, u32)>> {
         if self.finished {
             return None;
         }
@@ -97,7 +104,7 @@ impl<'a> BodyParagraphs<'a> {
                     if in_table {
                         continue;
                     }
-                    return Some(Ok((&self.text[start..byte], start_cp)));
+                    return Some(Ok((start..byte, start_cp)));
                 },
                 '\u{7}' => {
                     // A table-cell marker closes the current cell and never
@@ -205,18 +212,30 @@ impl Document {
         let Some(expected) = blocks.paragraph_text(position) else {
             return Ok(None);
         };
-        let mut paragraphs = self.body_paragraphs();
-        let mut ordinal = 0usize;
-        while let Some(entry) = paragraphs.next_with_start() {
-            let (text, start) = entry?;
-            if start >= range.start() {
-                return Ok(
-                    (start == range.start() && text == expected).then(|| Position::new(ordinal))
-                );
-            }
-            ordinal += 1;
+        let spans = self.body_paragraph_spans()?;
+        let ordinal = spans.partition_point(|(start, _)| *start < range.start());
+        Ok(spans.get(ordinal).and_then(|(start, span)| {
+            (*start == range.start() && self.0.text_extractor.text()[span.clone()] == *expected)
+                .then(|| Position::new(ordinal))
+        }))
+    }
+
+    /// The start CP and text span of every ordinary body paragraph, built
+    /// once so that each edit lookup is a binary search.
+    fn body_paragraph_spans(&self) -> Result<&[(u32, std::ops::Range<usize>)]> {
+        if let Some(spans) = self.0.body_paragraph_spans.get() {
+            return Ok(spans);
         }
-        Ok(None)
+        let mut paragraphs = self.body_paragraphs();
+        let mut spans = Vec::new();
+        while let Some(entry) = paragraphs.next_span() {
+            let (span, start) = entry?;
+            spans.push((start, span));
+        }
+        Ok(self
+            .0
+            .body_paragraph_spans
+            .get_or_init(|| spans.into_boxed_slice()))
     }
 
     /// Stored text in the given document-wide UTF-16 character range.

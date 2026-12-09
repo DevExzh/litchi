@@ -610,6 +610,7 @@ impl Document {
             stylesheet,
             tolerance,
             list_label_tolerance: Default::default(),
+            body_paragraph_spans: Default::default(),
             later_list_descriptors: Default::default(),
             parsed_mtef,
             equation_natives,
