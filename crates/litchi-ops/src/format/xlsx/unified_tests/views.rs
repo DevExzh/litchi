@@ -267,3 +267,18 @@ fn fixture_views() {
         "├── \"ExcelTable\" (8 rows × 9 cols, 6 formula(s), 1 table(s))"
     );
 }
+
+/// Workbook Markdown includes hidden rows and columns, as a CSV export
+/// does: `Data` hides column C and row 7.
+#[cfg(feature = "markdown")]
+#[test]
+fn workbook_markdown_includes_hidden_rows_and_columns() {
+    use litchi_markdown::ToMarkdown as _;
+    let file = crate::open_bytes(kitchen()).expect("opens");
+    let markdown = file.to_markdown().expect("renders");
+    let data = markdown
+        .split_once("# Notes")
+        .map_or(markdown.as_str(), |(data, _)| data);
+    assert!(data.contains("<th>Status</th>"), "{data}");
+    assert!(data.contains("<tr><td>West</td>"), "{data}");
+}

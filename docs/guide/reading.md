@@ -343,10 +343,13 @@ A label with an unsupported number format or language returns
 `unsupported_element`.
 
 XLS, XLSX, XLSB and ODS export each tab under its own heading. Hidden tabs
-carry a `(hidden)` marker. A worksheet uses its first displayed row as the
-table header. Empty outer rows and columns are trimmed. Empty cells inside
-the table retain their positions. Merged cells use HTML with row and column
-spans. Chart sheets, embedded charts and images appear as placeholders.
+carry a `(hidden)` marker. A worksheet uses its first non-empty row as the
+table header. Hidden rows and columns are included. Empty outer rows
+and columns are trimmed. Empty cells inside the table retain their positions.
+Merged cells use HTML with row and column spans. When merged ranges overlap,
+the first in row and column order is kept and the cells of a later
+overlapping range appear unmerged. Chart sheets, embedded charts and images
+appear as placeholders.
 
 Excel displays numeric cells in en-US using their number formats and the
 workbook’s date system. Formula cells show their stored result, an absent

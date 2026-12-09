@@ -14,8 +14,10 @@ impl ToMarkdown for WorkbookView<'_> {
     type Error = Error;
 
     /// Render one section per worksheet. The first non-empty row of the
-    /// trimmed range supplies the table header. Merges select HTML and
-    /// hidden tabs carry a marker. Excel formulas use their stored results.
+    /// trimmed range supplies the table header, and hidden rows and columns
+    /// are included. Merges select HTML; of overlapping merges the first in
+    /// row and column order is kept. Hidden tabs carry a marker. Excel
+    /// formulas use their stored results.
     ///
     /// # Errors
     ///
@@ -191,15 +193,15 @@ impl Book<'_> {
             let tag = if r == bounds.r { "th" } else { "td" };
             active.retain(|_, m| m.end_r >= r);
             while let Some(m) = merges.next_if(|m| m.r == r) {
+                // Overlapping spans cannot form an HTML table. The first
+                // merge in row and column order wins; a later merge that
+                // overlaps it renders its cells unmerged.
                 if active
                     .range(..=m.end_c)
                     .next_back()
                     .is_some_and(|(_, other)| other.end_c >= m.c)
                 {
-                    return Err(Error::new(
-                        Code::UnsupportedElement,
-                        "overlapping worksheet merges cannot form an HTML table",
-                    ));
+                    continue;
                 }
                 active.insert(m.c, m);
             }
@@ -503,6 +505,35 @@ mod tests {
         assert_eq!(
             book.out.text,
             "<table><tr><th colspan=\"2\" rowspan=\"2\">heading</th></tr><tr></tr></table>\n\n"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn overlapping_merges_keep_the_first_and_render_later_ones_unmerged() -> Result<()> {
+        let options = MarkdownOptions::new();
+        let mut book = Book {
+            options: &options,
+            out: Limited::new(512),
+        };
+        let mut grid = book.grid();
+        grid.cell(0, 0, "A")?;
+        grid.cell(1, 1, "hidden")?;
+        grid.cell(1, 2, "B")?;
+        grid.cell(2, 2, "C")?;
+        grid.merge(0, 0, 1, 1)?;
+        // Overlaps the first merge at B2.
+        grid.merge(1, 1, 2, 2)?;
+        // Starts in a row the first merge covers, beside it.
+        grid.merge(1, 2, 1, 3)?;
+        book.table(grid)?;
+        assert_eq!(
+            book.out.text,
+            concat!(
+                "<table><tr><th colspan=\"2\" rowspan=\"2\">A</th><th></th><th></th></tr>",
+                "<tr><td colspan=\"2\">B</td></tr>",
+                "<tr><td></td><td></td><td>C</td><td></td></tr></table>\n\n"
+            )
         );
         Ok(())
     }
