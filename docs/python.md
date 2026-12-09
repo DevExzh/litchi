@@ -25,8 +25,8 @@ The default emits a line feed. Cell line breaks use `<br>` in both modes.
 ```python
 import litchi_py
 
-with litchi_py.open("document.docx") as file:
-    markdown = file.to_markdown(hard_breaks=True)
+with litchi_py.open_bytes(br"{\rtf1 First\line Second}") as file:
+    assert file.to_markdown(hard_breaks=True) == "First\\\nSecond\n\n"
 ```
 
 ## The unified API
