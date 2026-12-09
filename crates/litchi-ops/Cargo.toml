@@ -82,6 +82,7 @@ conversion = [
 # The legacy binary formats remove a compound-file signature after
 # `Signed::unsign` through `litchi-sign`.
 doc     = [
+    "dep:base64",
     "dep:litchi-cfb",
     "dep:litchi-crypto",
     "dep:litchi-doc",

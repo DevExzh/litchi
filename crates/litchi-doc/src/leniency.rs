@@ -1090,7 +1090,7 @@ impl ListLabelDefect {
     }
 }
 
-/// One class of defect repaired while a document was read.
+/// A recognized read repair or advisory range adjusted during an edit.
 ///
 /// This enumeration is closed by design: it is the exhaustive contract of what
 /// a read may change about a document. Every class is repaired under every
@@ -1360,7 +1360,7 @@ pub struct ToleratedDefect {
     pub context: u32,
 }
 
-/// Everything a read repaired, in the order the defects were found.
+/// Repairs recorded during a read or edit, in discovery order.
 ///
 /// An empty report means the document conformed and no substitution was made.
 /// After a [`Leniency::Strict`] read the report lists every Word-compatible

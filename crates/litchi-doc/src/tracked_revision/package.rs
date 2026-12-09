@@ -46,6 +46,7 @@ use std::sync::Arc;
 
 mod advisory;
 mod equation;
+mod pictures;
 mod properties;
 
 pub(crate) use equation::ObjectFieldInsert;
@@ -1489,10 +1490,8 @@ impl RevisionEditor {
         &self.unmodeled_cp_tables
     }
 
-    /// The FIB index of the first modeled CP table (bookmark, smart tag,
-    /// comment range, field, note or proofing PLCF) with a position strictly
-    /// inside `start..end`. Replacing that text would collapse the range
-    /// boundary, so the text replacement refuses it instead.
+    /// The first structural CP table with a boundary strictly inside the
+    /// replacement. Advisory checker and smart-tag ranges follow the splice.
     #[must_use]
     pub(crate) fn interior_range_boundary(&self, start: u32, end: u32) -> Option<usize> {
         self.cp_tables
@@ -1505,8 +1504,7 @@ impl RevisionEditor {
     }
 
     /// Whether all character runs in a non-empty range have byte-identical
-    /// direct formatting. Length-changing replacement can preserve only this
-    /// unambiguous dependency closure.
+    /// direct formatting, so a text-only inverse can restore their format.
     pub(crate) fn has_uniform_character_format(&self, start: u32, end: u32) -> Result<bool> {
         let groups = self.character_groups(start, end)?;
         Ok(groups.windows(2).all(|pair| pair[0] == pair[1]))
@@ -3506,6 +3504,28 @@ impl RevisionEditor {
 
     pub(crate) fn protection_state(&self) -> EditProtection {
         self.protection
+    }
+
+    pub(crate) fn revision_text(&self, revision: &Revision) -> Result<String> {
+        self.decode_text_range(revision.start_cp, revision.end_cp)
+    }
+
+    pub(crate) fn delete_revision_before_final_mark(&mut self, revision: &Revision) -> Result<()> {
+        let mut candidate = self.clone();
+        let mark = revision
+            .end_cp
+            .checked_sub(1)
+            .ok_or_else(|| corrupted("revision has no final mark"))?;
+        candidate.mutate_mark(mark, revision.end_cp, revision.kind, None)?;
+        if revision.start_cp < mark {
+            let mut removed = revision.clone();
+            removed.end_cp = mark;
+            candidate.delete_revision_text(&removed)?;
+        } else {
+            candidate.commit()?;
+        }
+        *self = candidate;
+        Ok(())
     }
 
     fn delete_revision_text(&mut self, revision: &Revision) -> Result<()> {

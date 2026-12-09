@@ -38,6 +38,7 @@ pub(super) fn with_displayed_text(raw: &str, new: &str) -> Result<String> {
     let mut spans = Vec::new();
     let mut visible = String::new();
     let mut fields = Vec::new();
+    let mut empty_results = Vec::new();
     let mut instructions = 0usize;
     let mut start = 0;
     for (i, ch) in raw
@@ -49,6 +50,9 @@ pub(super) fn with_displayed_text(raw: &str, new: &str) -> Result<String> {
             let offset = visible.len();
             visible.push_str(&raw[start..i]);
             spans.push((offset..visible.len(), start));
+        }
+        if ch == '\x15' && instructions == 0 && i == start && raw[..start].ends_with('\x14') {
+            empty_results.push(i);
         }
         match ch {
             '\u{13}' => {
@@ -78,7 +82,15 @@ pub(super) fn with_displayed_text(raw: &str, new: &str) -> Result<String> {
         return Ok(raw.to_owned());
     }
     if visible.is_empty() {
-        return Ok(format!("{raw}{new}"));
+        return match empty_results.as_slice() {
+            [] => Ok(format!("{raw}{new}")),
+            [at] => {
+                let mut result = raw.to_owned();
+                result.insert_str(*at, new);
+                Ok(result)
+            },
+            _ => Err(crossing(raw)),
+        };
     }
     let (left, right) = common_edges(&visible, new);
     let end = visible.len() - right;
@@ -115,7 +127,8 @@ pub(super) fn splices<'a>(cp: u32, old: &str, new: &'a str) -> Result<Vec<Splice
     let mut changes = Vec::new();
     let mut cp = cp;
     for (before, after) in old.split(anchor).zip(new.split(anchor)) {
-        let units = |s: &str| u32::try_from(s.encode_utf16().count()).map_err(|_| cp_overflow());
+        let units =
+            |s: &str| u32::try_from(s.encode_utf16().count()).map_err(|_overflow| cp_overflow());
         if before != after {
             let (left, right) = common_edges(before, after);
             if let Some(dependency) = drawing_dependency(&before[left..before.len() - right]) {

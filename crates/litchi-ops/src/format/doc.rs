@@ -23,6 +23,8 @@ use crate::{IntoProps, OpenOptions, Result, TargetArg};
 // these nodes leaf-backed means the generic path/query/view surfaces never
 // manufacture a Pending value for an element that the binary reader already
 // knows how to answer.
+#[cfg(test)]
+mod breadth_tests;
 pub(crate) mod children;
 mod edit;
 mod equations;
@@ -32,6 +34,7 @@ mod marks_write;
 mod metadata;
 mod nav;
 mod node;
+mod objects;
 mod parts;
 pub(crate) mod refresh;
 mod spec;
@@ -377,14 +380,6 @@ impl Doc {
         &self.0.reader
     }
 
-    /// Borrow the ordinary main-story paragraph stream used by the unified
-    /// body axis.  The generic DOC reader's `Document::paragraphs` includes
-    /// headers, footnotes, comments and other subdocuments, so it must never
-    /// be used to resolve `/body/p[N]`.
-    pub(crate) fn body_paragraphs(&self) -> Result<litchi_doc::BodyParagraphs<'_>> {
-        Ok(self.reader()?.body_paragraphs())
-    }
-
     /// Collect the ordinary main-story paragraph text, as Word displays its
     /// special characters, for a whole-document view.  Collection is local to
     /// the view request; the handle retains no second paragraph model or
@@ -401,16 +396,30 @@ impl Doc {
     pub(crate) fn body_paragraph_at(&self, position: Position) -> Result<Option<&str>> {
         let result = (|| -> Result<Option<&str>> {
             let reader = self.reader()?;
-            // The memoized story index answers in constant time; a paragraph
-            // it cannot vouch for (a trailing fragment, an empty story) falls
-            // back to the borrowed body scan.
-            if let Some(text) = reader.body_blocks()?.paragraph_text(position) {
+            let blocks = reader.body_blocks()?;
+            if let Some(text) = blocks.paragraph_text(position) {
                 return Ok(Some(text));
             }
-            Ok(reader.body_paragraph_text(position)?)
+            Ok(blocks
+                .get_kind(litchi_doc::StoryBlockKind::Paragraph, position)
+                .map(|block| {
+                    reader
+                        .text_in_range(block.cp_range())
+                        .trim_end_matches(['\r', '\x0c', '\x07'])
+                }))
         })();
         self.check_source()?;
         result
+    }
+
+    fn edit_position(&self, position: Position) -> Result<Position> {
+        self.reader()?.body_edit_position(position)?.ok_or_else(|| {
+            crate::Error::new(
+                crate::Code::UnsupportedCapability,
+                "the DOC paragraph has no ordinary editable text slot",
+            )
+            .with_format(FileFormat::Doc)
+        })
     }
 
     /// The DOCX-style identifier of every style slot, by `istd`.
@@ -430,17 +439,14 @@ impl Doc {
 
     /// The body's children: its ordinary paragraphs and top-level tables.
     pub(crate) fn body_child_count(&self) -> Result<usize> {
-        let tables = self
-            .reader()?
-            .body_blocks()?
-            .count(litchi_doc::StoryBlockKind::Table);
-        Ok(self.body_paragraph_count()?.saturating_add(tables))
+        Ok(self.reader()?.body_blocks()?.len())
     }
 
     pub(crate) fn body_paragraph_count(&self) -> Result<usize> {
-        let result = (|| -> Result<usize> { Ok(self.reader()?.body_paragraph_count()?) })();
-        self.check_source()?;
-        result
+        Ok(self
+            .reader()?
+            .body_blocks()?
+            .count(litchi_doc::StoryBlockKind::Paragraph))
     }
 
     /// Builds the source-backed main-story editor over the retained source,

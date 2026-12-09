@@ -1,0 +1,488 @@
+use crate::view::Mode;
+use crate::{File, Key, open_bytes, props};
+use base64::Engine as _;
+use litchi_core::Position;
+use litchi_doc::writer::{
+    CharacterFormatting, FloatingPosition, ParagraphFormatting, Picture, TextRevision,
+};
+use litchi_doc::{Builder, Document};
+use std::io::Cursor;
+use std::path::Path;
+
+fn fixture(path: &str) -> Vec<u8> {
+    std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data")
+            .join(path),
+    )
+    .unwrap()
+}
+
+fn bytes(mut writer: Builder) -> Vec<u8> {
+    let mut out = Cursor::new(Vec::new());
+    writer.build().unwrap().write_to(&mut out).unwrap();
+    out.into_inner()
+}
+
+fn prop(file: &File, path: &str, key: &str) -> Option<String> {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .find(|v| v.key() == key)
+        .map(|v| v.to_string())
+}
+
+fn paragraph_contents(doc: &Document) -> Vec<(String, String, Vec<(String, String)>)> {
+    doc.paragraphs()
+        .unwrap()
+        .iter()
+        .map(|p| {
+            let runs = p
+                .runs()
+                .unwrap()
+                .iter()
+                .map(|r| {
+                    (
+                        r.text().unwrap().to_owned(),
+                        format!("{:?}", r.properties()),
+                    )
+                })
+                .collect();
+            (
+                p.text().unwrap().to_owned(),
+                format!("{:?}", p.properties()),
+                runs,
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn paragraph_assignment_preserves_other_stories_and_formats() {
+    for path in [
+        "ole/doc/pictures_escher.doc",
+        "govdocs1/doc/798311.doc",
+        "govdocs1/doc/168065.doc",
+        "ole/doc/ThreeColHead.doc",
+        "ole/doc/tdf71749_with_footnote.doc",
+        "ole/doc/ThreeColFoot.doc",
+        "govdocs1/doc/102760.doc",
+        "govdocs1/doc/500883.doc",
+    ] {
+        let source = fixture(path);
+        let before = litchi_doc::Package::from_bytes(&source).unwrap().document();
+        let target = before
+            .body_paragraph(Position::new(0))
+            .unwrap()
+            .unwrap()
+            .cp_range()
+            .unwrap()
+            .start();
+        let paragraphs = before.paragraphs().unwrap();
+        let at = paragraphs
+            .iter()
+            .position(|p| p.cp_range().is_some_and(|r| r.start() == target))
+            .unwrap();
+        let mut expected = paragraph_contents(&before);
+        let raw = expected.remove(at).0;
+        let file = open_bytes(source.clone()).unwrap();
+        assert_eq!(file.to_bytes().unwrap(), source);
+        let edited = file
+            .set("/body/p[1]", props! {Key::wire("text")=>"Edited text"})
+            .unwrap_or_else(|e| panic!("{path}: {e}"));
+        let after = litchi_doc::Package::from_bytes(&edited.to_bytes().unwrap())
+            .unwrap()
+            .document();
+        let mut actual = paragraph_contents(&after);
+        let changed = actual.remove(at).0;
+        assert!(changed.contains("Edited text"), "{path}");
+        let marks = |text: &str| {
+            text.chars()
+                .filter(|ch| matches!(ch, '\x01' | '\x08' | '\x13'..='\x15'))
+                .collect::<String>()
+        };
+        assert_eq!(marks(&raw), marks(&changed), "{path}");
+        assert_eq!(actual, expected, "{path}");
+        assert_eq!(
+            before.fields().unwrap().len(),
+            after.fields().unwrap().len(),
+            "{path}"
+        );
+        assert_eq!(
+            before.shape_positions().len(),
+            after.shape_positions().len(),
+            "{path}"
+        );
+    }
+}
+
+#[test]
+fn form_fields_are_addressable_by_name_and_in_both_views() {
+    let file = open_bytes(fixture("microsoft-office/word/word-legacy-form.doc")).unwrap();
+    assert_eq!(file.query("formfield").unwrap().count(), 3);
+    assert_eq!(
+        prop(&file, "/formfield[@name=FixtureText010]", "value").as_deref(),
+        Some("FORM_VALUE_010")
+    );
+    assert_eq!(
+        prop(&file, "/formfield[2]", "type").as_deref(),
+        Some("checkbox")
+    );
+    assert_eq!(
+        prop(&file, "/formfield[3]", "type").as_deref(),
+        Some("dropdown")
+    );
+    let forms = serde_json::to_value(file.view_json(Mode::Forms).unwrap()).unwrap();
+    assert_eq!(forms["forms"].as_array().unwrap().len(), 3);
+    assert!(file.view(Mode::Forms).unwrap().contains("FixtureText010"));
+}
+
+#[test]
+fn accept_and_reject_text_revisions_match_the_native_ranges() {
+    let mut writer = Builder::new();
+    writer
+        .add_paragraph_runs(
+            vec![
+                ("left".into(), CharacterFormatting::default()),
+                (
+                    "inserted".into(),
+                    CharacterFormatting {
+                        insertion_revision: Some(TextRevision::new("Editor")),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "deleted".into(),
+                    CharacterFormatting {
+                        deletion_revision: Some(TextRevision::new("Reviewer")),
+                        ..Default::default()
+                    },
+                ),
+                ("right".into(), CharacterFormatting::default()),
+            ],
+            ParagraphFormatting::default(),
+        )
+        .unwrap();
+    let source = bytes(writer);
+    for (kind, text, action, keeps) in [
+        ("ins", "inserted", "accept", true),
+        ("ins", "inserted", "reject", false),
+        ("del", "deleted", "accept", false),
+        ("del", "deleted", "reject", true),
+    ] {
+        let file = open_bytes(source.clone()).unwrap();
+        let path = format!("/revision[@type={kind}]");
+        assert_eq!(
+            file.get(path.as_str())
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some(text)
+        );
+        let edited = file
+            .set(path.as_str(), props! {Key::wire("action")=>action})
+            .unwrap();
+        let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
+        assert_eq!(reopened.query("revision").unwrap().count(), 1);
+        assert_eq!(reopened.text().unwrap().contains(text), keeps);
+    }
+}
+
+#[test]
+fn replace_inline_and_floating_bitmaps_and_refuse_incompatible_payloads() {
+    const RED: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AP8AAAMBAQCNHeWCAAAAAElFTkSuQmCC";
+    const GREEN: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAAD0lEQVR4AQEEAPv/AAD/AAICAQBBFd1CAAAAAElFTkSuQmCC";
+    let decode = |s| base64::engine::general_purpose::STANDARD.decode(s).unwrap();
+    let mut writer = Builder::new();
+    writer
+        .insert_picture(Picture::new(decode(RED)).unwrap())
+        .unwrap();
+    writer
+        .insert_floating_picture(
+            Picture::new(decode(RED)).unwrap(),
+            FloatingPosition::new(120, 720),
+        )
+        .unwrap();
+    let file = open_bytes(bytes(writer)).unwrap();
+    assert_eq!(file.query("picture").unwrap().count(), 2);
+    for (i, floating) in [(1, false), (2, true)] {
+        let path = format!("/body/p[{i}]/picture[1]");
+        assert_eq!(
+            prop(&file, &path, "floating").as_deref(),
+            Some(if floating { "true" } else { "false" })
+        );
+        let src = format!("data:image/png;base64,{GREEN}");
+        let edited = file
+            .set(path.as_str(), props! {Key::wire("src")=>src.as_str()})
+            .unwrap();
+        let doc = litchi_doc::Package::from_bytes(&edited.to_bytes().unwrap())
+            .unwrap()
+            .document();
+        for (index, para) in doc.paragraphs().unwrap().iter().enumerate() {
+            let runs = para.runs().unwrap();
+            let image = runs[0].image().unwrap();
+            assert_eq!(
+                doc.image_data(image).unwrap().data().unwrap(),
+                decode(if index + 1 == i { GREEN } else { RED })
+            );
+        }
+        let invalid = file
+            .set(
+                path.as_str(),
+                props! {Key::wire("src")=>"data:image/png;base64,Zm9v"},
+            )
+            .unwrap_err();
+        assert_eq!(invalid.code(), crate::Code::UnsupportedCapability);
+    }
+}
+
+#[test]
+fn mixed_formatting_crosses_fkp_pages_and_inherits_the_starting_run() {
+    let mut writer = Builder::new();
+    let first = CharacterFormatting {
+        bold: Some(true),
+        highlight: Some(litchi_doc::parts::chp::HighlightColor::Yellow),
+        hidden: Some(true),
+        double_strike: Some(true),
+        ..Default::default()
+    };
+    let second = CharacterFormatting {
+        italic: Some(true),
+        ..Default::default()
+    };
+    let runs = (0..180)
+        .map(|i| {
+            (
+                "x".to_owned(),
+                if i % 2 == 0 {
+                    first.clone()
+                } else {
+                    second.clone()
+                },
+            )
+        })
+        .collect();
+    writer
+        .add_paragraph_runs(runs, ParagraphFormatting::default())
+        .unwrap();
+    writer.add_paragraph("untouched").unwrap();
+    let original = bytes(writer);
+    let pages = |bytes: &[u8]| {
+        let document = litchi_doc::Package::from_bytes(bytes).unwrap().document();
+        let (_, len) = document.fib().get_table_pointer(12).unwrap();
+        (len - 4) / 8
+    };
+    assert!(pages(&original) > 1);
+    let file = open_bytes(original).unwrap();
+    let edited = file
+        .set("/body/p[1]", props! {Key::wire("text")=>"replacement"})
+        .unwrap();
+    let result = edited.to_bytes().unwrap();
+    assert!(pages(&result) > 1);
+    let reopened = open_bytes(result).unwrap();
+    for (key, value) in [
+        ("bold", "true"),
+        ("highlight", "yellow"),
+        ("hidden", "true"),
+        ("dstrike", "true"),
+    ] {
+        assert_eq!(
+            prop(&file, "/body/p[1]/r[1]", key).as_deref(),
+            Some(value),
+            "source {key}"
+        );
+        assert_eq!(
+            prop(&reopened, "/body/p[1]/r[1]", key).as_deref(),
+            Some(value),
+            "edited {key}"
+        );
+        assert_eq!(
+            prop(&file, "/body/p[2]/r[1]", key),
+            prop(&reopened, "/body/p[2]/r[1]", key)
+        );
+    }
+}
+
+#[test]
+fn a_section_mark_and_the_following_empty_paragraph_have_distinct_targets() {
+    let file = open_bytes(fixture("govdocs1/doc/828223.doc")).unwrap();
+    assert_eq!(
+        file.set("/body/p[1]", props! {Key::wire("text")=>"marker"})
+            .unwrap_err()
+            .code(),
+        crate::Code::UnsupportedCapability
+    );
+    let edited = file
+        .set("/body/p[2]", props! {Key::wire("text")=>"marker"})
+        .unwrap();
+    let reopened = open_bytes(edited.to_bytes().unwrap()).unwrap();
+    for (path, text) in [("/body/p[1]", ""), ("/body/p[2]", "marker")] {
+        assert_eq!(
+            reopened
+                .get(path)
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some(text)
+        );
+    }
+}
+
+#[test]
+fn comment_ranges_and_direct_paragraph_and_cell_geometry_are_projected() {
+    use litchi_doc::parts::pap::{Border, BorderStyle, Borders};
+    use litchi_doc::parts::tap::{CellShading, ShadingPattern};
+    let file = open_bytes(fixture(
+        "microsoft-office/word/word-document-protection.doc",
+    ))
+    .unwrap();
+    let comment = "/comments/comment[1]";
+    assert_eq!(prop(&file, comment, "rangeStart").as_deref(), Some("118"));
+    assert_eq!(prop(&file, comment, "rangeEnd").as_deref(), Some("136"));
+    assert_eq!(
+        prop(&file, comment, "date").as_deref(),
+        Some("2026-10-15T16:20:00")
+    );
+    let mut writer = Builder::new();
+    writer
+        .add_paragraph_runs(
+            vec![("layout".into(), CharacterFormatting::default())],
+            ParagraphFormatting {
+                line_spacing: Some(litchi_doc::writer::LineSpacing {
+                    dya_line: 360,
+                    is_multiple: true,
+                }),
+                borders: Borders {
+                    top: Some(Border {
+                        style: BorderStyle::Double,
+                        width: 8,
+                        color: Some((0xff, 0, 0)),
+                        spacing: 2,
+                        shadow: false,
+                        frame: false,
+                    }),
+                    ..Default::default()
+                },
+                shading: Some(CellShading {
+                    foreground_color: None,
+                    background_color: Some((0, 255, 0)),
+                    pattern: ShadingPattern::Auto,
+                }),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let file = open_bytes(bytes(writer)).unwrap();
+    assert_eq!(
+        prop(&file, "/body/p[1]", "lineSpacing").as_deref(),
+        Some("1.5x")
+    );
+    assert_eq!(
+        prop(&file, "/body/p[1]", "border.top").as_deref(),
+        Some("double;8;FF0000;2")
+    );
+    assert!(
+        prop(&file, "/body/p[1]", "shading")
+            .unwrap()
+            .contains("00FF00")
+    );
+    let table = open_bytes(fixture("ole/doc/table-merged-cells.doc")).unwrap();
+    assert!(prop(&table, "/body/tbl[1]/tr[1]/tc[1]", "width").is_some());
+    assert!(table.query("tc").unwrap().map(|n| n.unwrap()).any(|n| {
+        n.view()
+            .format()
+            .unwrap()
+            .any(|p| matches!(p.key(), "vmerge" | "hmerge") && p.to_string() == "restart")
+    }));
+}
+
+#[test]
+fn field_results_keep_the_instruction_and_ambiguous_object_splices_are_atomic() {
+    let bytes = fixture("ole/doc/hyperlink.doc");
+    let before = litchi_doc::Package::from_bytes(&bytes).unwrap();
+    let doc = before.document();
+    let fields = doc.fields().unwrap();
+    let old = doc.body_paragraph_text(Position::new(0)).unwrap().unwrap();
+    let replacement = old.replace("Hyperlink text", "New link title");
+    let after = open_bytes(bytes.clone())
+        .unwrap()
+        .set(
+            "/body/p[1]",
+            props! {Key::wire("text")=>replacement.as_str()},
+        )
+        .unwrap();
+    let reopened = litchi_doc::Package::from_bytes(&after.to_bytes().unwrap())
+        .unwrap()
+        .document();
+    let updated = reopened.fields().unwrap();
+    assert_eq!(updated.len(), fields.len());
+    assert_eq!(updated[0].instruction, fields[0].instruction);
+    assert_eq!(updated[0].field.start_cp, fields[0].field.start_cp);
+    assert_eq!(updated[0].field.separator_cp, fields[0].field.separator_cp);
+    assert_eq!(updated[0].field.end_cp, fields[0].field.end_cp);
+    assert_eq!(
+        reopened.body_paragraph_text(Position::new(0)).unwrap(),
+        Some(replacement.as_str())
+    );
+    let mut raw = before.edit().unwrap();
+    assert!(
+        raw.replace_paragraph(Position::new(0), "delete the anchors")
+            .is_err()
+    );
+    assert_eq!(raw.commit().unwrap().package().to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn proofing_rechecks_the_new_text_and_preserves_surrounding_status() {
+    use litchi_doc::{
+        Defect, ProofingEntry, ProofingFeature, ProofingState, ProofingStateTable, ProofingStatus,
+        ProofingTables,
+    };
+    let status = |state, error| {
+        ProofingStatus::try_new(ProofingFeature::Spelling, state, error, false, false).unwrap()
+    };
+    let clean = status(ProofingState::Clean, false);
+    let error = status(ProofingState::UnknownWord, true);
+    let mut writer = Builder::new();
+    writer.add_paragraph("teh cat").unwrap();
+    writer.add_paragraph("untouched").unwrap();
+    let checking = ProofingStateTable::try_new(
+        ProofingFeature::Spelling,
+        vec![ProofingEntry::new(0, error), ProofingEntry::new(3, clean)],
+        17,
+    )
+    .unwrap();
+    writer.set_proofing_tables(ProofingTables::try_new(Some(checking), None).unwrap());
+    let source = litchi_doc::Package::from_bytes(&bytes(writer)).unwrap();
+    let mut edit = source.edit().unwrap();
+    edit.replace_paragraph(Position::new(0), "new").unwrap();
+    let commit = edit.commit().unwrap();
+    let finding = |report: &litchi_doc::ToleranceReport| {
+        report
+            .defects()
+            .iter()
+            .any(|d| d.defect == Defect::EditedAdvisoryRange && d.context == 55)
+    };
+    assert!(finding(commit.patch().tolerance_report()));
+    assert!(finding(commit.package().document().tolerance_report()));
+    let reopened = litchi_doc::Package::from_bytes(&commit.package().to_bytes().unwrap())
+        .unwrap()
+        .document();
+    let spelling = reopened.proofing_tables().unwrap().spelling().unwrap();
+    let first = spelling.range(0).unwrap();
+    assert_eq!(
+        (first.start_cp(), first.end_cp(), first.status().state()),
+        (0, 3, ProofingState::Dirty)
+    );
+    assert!(
+        spelling
+            .ranges()
+            .any(|r| r.start_cp() == 3 && r.status() == clean)
+    );
+}

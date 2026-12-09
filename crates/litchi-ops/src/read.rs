@@ -551,9 +551,9 @@ impl File {
     /// Every format renders the text, annotated, outline and stats views.
     /// The `issues` view renders for every format with a structural
     /// validator (OOXML, the legacy binary formats, RTF and OpenDocument)
-    /// and is refused for iWork. The `forms`, `html`, `svg`, `screenshot`
-    /// and `pdf` views are refused for every format; [`Self::capabilities`]
-    /// reports each refusal as a view gap.
+    /// and is refused for iWork. DOC also renders the `forms` view of its
+    /// legacy text, checkbox and drop-down fields. [`Self::capabilities`]
+    /// reports the available views for each format.
     ///
     /// # Errors
     /// Returns typed read/protection errors, and `unsupported_capability`

@@ -654,7 +654,7 @@ impl Doc {
                 if let Some(text) = &assignment.text {
                     match target {
                         Target::Paragraph { position, .. } => {
-                            edit.replace_displayed_paragraph(*position, text)?;
+                            edit.replace_displayed_paragraph(self.edit_position(*position)?, text)?;
                             operations += 1;
                         },
                         Target::Run { run, .. } => {

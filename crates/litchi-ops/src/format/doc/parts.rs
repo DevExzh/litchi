@@ -272,7 +272,7 @@ fn character_value<'a>(
         CharacterKey::DoubleStrike => character.is_double_strikethrough.map(Value::Bool),
         CharacterKey::Caps => character.is_all_caps.map(Value::Bool),
         CharacterKey::SmallCaps => character.is_small_caps.map(Value::Bool),
-        CharacterKey::Vanish => character.is_hidden.map(Value::Bool),
+        CharacterKey::Vanish => character.is_vanish.or(character.is_hidden).map(Value::Bool),
         CharacterKey::Highlight => character
             .highlight
             .map(|color| Value::Token(highlight(color))),
@@ -691,4 +691,97 @@ pub(super) fn run_style<'a>(doc: &'a Doc, run: &litchi_doc::Run) -> Option<Value
         .style_index
         .filter(|istd| *istd != DEFAULT_CHARACTER_STYLE)?;
     style_id(doc, istd)
+}
+
+pub(super) fn width_value(width: litchi_doc::parts::tap::TableWidth) -> Value<'static> {
+    use litchi_doc::parts::tap::WidthType;
+    Value::Text(Cow::Owned(match width.width_type {
+        WidthType::Auto => "auto".into(),
+        WidthType::Twips => format!("{}dxa", width.value),
+        WidthType::Percentage => format!("{}%", f64::from(width.value) / 50.0),
+    }))
+}
+
+pub(super) fn paragraph_layout(p: &ParagraphProperties, index: usize) -> Option<Value<'static>> {
+    use litchi_doc::parts::pap::LineSpacingType;
+    let rule = match p.line_spacing_type {
+        LineSpacingType::AtLeast => "atLeast",
+        LineSpacingType::Exactly => "exact",
+        _ => "auto",
+    };
+    match index {
+        23 => {
+            let line = f64::from(p.line_spacing?).abs();
+            let text = if rule == "auto" {
+                let spacing = format!("{:.4}", line / 240.0);
+                format!("{}x", spacing.trim_end_matches('0').trim_end_matches('.'))
+            } else {
+                format!("{}pt", line / 20.0)
+            };
+            Some(Value::Text(Cow::Owned(text)))
+        },
+        24 => p.line_spacing.map(|_| Value::Text(Cow::Borrowed(rule))),
+        32 => p
+            .shading?
+            .foreground_color
+            .map(|(r, g, b)| Value::Color(Color::rgb(r, g, b))),
+        33 => Some(Value::Int(i64::from(p.shading?.pattern as u8))),
+        31 => p
+            .shading?
+            .background_color
+            .map(|(r, g, b)| Value::Color(Color::rgb(r, g, b))),
+        25..=30 => {
+            let border = match index {
+                25 => p.borders.top,
+                26 => p.borders.left,
+                27 => p.borders.bottom,
+                28 => p.borders.right,
+                29 => p.borders.between,
+                _ => p.borders.bar,
+            }?;
+            let style = match border.style {
+                litchi_doc::parts::pap::BorderStyle::None => "nil",
+                litchi_doc::parts::pap::BorderStyle::Single => "single",
+                litchi_doc::parts::pap::BorderStyle::Thick => "thick",
+                litchi_doc::parts::pap::BorderStyle::Double => "double",
+                litchi_doc::parts::pap::BorderStyle::Dotted => "dotted",
+                litchi_doc::parts::pap::BorderStyle::Dashed => "dashed",
+                litchi_doc::parts::pap::BorderStyle::DotDash => "dotDash",
+                litchi_doc::parts::pap::BorderStyle::DotDotDash => "dotDotDash",
+                litchi_doc::parts::pap::BorderStyle::Triple => "triple",
+                litchi_doc::parts::pap::BorderStyle::ThinThickSmallGap => "thinThickSmallGap",
+                litchi_doc::parts::pap::BorderStyle::ThickThinSmallGap => "thickThinSmallGap",
+                litchi_doc::parts::pap::BorderStyle::ThinThickThinSmallGap => {
+                    "thinThickThinSmallGap"
+                },
+                litchi_doc::parts::pap::BorderStyle::ThinThickMediumGap => "thinThickMediumGap",
+                litchi_doc::parts::pap::BorderStyle::ThickThinMediumGap => "thickThinMediumGap",
+                litchi_doc::parts::pap::BorderStyle::ThinThickThinMediumGap => {
+                    "thinThickThinMediumGap"
+                },
+                litchi_doc::parts::pap::BorderStyle::ThinThickLargeGap => "thinThickLargeGap",
+                litchi_doc::parts::pap::BorderStyle::ThickThinLargeGap => "thickThinLargeGap",
+                litchi_doc::parts::pap::BorderStyle::ThinThickThinLargeGap => {
+                    "thinThickThinLargeGap"
+                },
+                litchi_doc::parts::pap::BorderStyle::Wave => "wave",
+                litchi_doc::parts::pap::BorderStyle::DoubleWave => "doubleWave",
+                litchi_doc::parts::pap::BorderStyle::DashSmallGap => "dashSmallGap",
+                litchi_doc::parts::pap::BorderStyle::DashDotStroked => "dashDotStroked",
+                litchi_doc::parts::pap::BorderStyle::ThreeDEmboss => "threeDEmboss",
+                litchi_doc::parts::pap::BorderStyle::ThreeDEngrave => "threeDEngrave",
+                litchi_doc::parts::pap::BorderStyle::Outset => "outset",
+                litchi_doc::parts::pap::BorderStyle::Inset => "inset",
+            };
+            let color = border
+                .color
+                .map(|(r, g, b)| format!("{r:02X}{g:02X}{b:02X}"))
+                .unwrap_or_default();
+            Some(Value::Text(Cow::Owned(format!(
+                "{style};{};{color};{}",
+                border.width, border.spacing
+            ))))
+        },
+        _ => None,
+    }
 }

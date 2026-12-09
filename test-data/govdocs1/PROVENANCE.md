@@ -167,3 +167,33 @@
 - Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
 - Upstream path: `by_type/xls.zip`, member `719/719570.xls`.
 - License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`doc/798311.doc` is an Education Department document with an inline picture.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/doc.zip`, member `798/798311.doc`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`doc/168065.doc` is a Nuclear Regulatory Commission inspection attachment with a field.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/doc.zip`, member `168/168065.doc`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`doc/102760.doc` is a Minnesota steel sheet piling specification with language-detection ranges.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/doc.zip`, member `102/102760.doc`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`doc/500883.doc` is a Veterans Affairs geriatric research center directory with smart tags.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/doc.zip`, member `500/500883.doc`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.
+
+`doc/828223.doc` is a Word document with adjacent section and paragraph marks following a table.
+
+- Source project: Digital Corpora GovDocs1 (<https://digitalcorpora.org/corpora/file-corpora/files/>).
+- Upstream path: `by_type/doc.zip`, member `828/828223.doc`.
+- License: works of the United States federal government are public domain in the United States; individual documents may carry their own notices.

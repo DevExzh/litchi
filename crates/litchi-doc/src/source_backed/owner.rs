@@ -3291,8 +3291,8 @@ mod tests {
         // three, the GovDocs1 Word for MS-DOS set four, the GovDocs1 Word for
         // Macintosh 4/5 set three, the GovDocs1 fast-saved paragraph-mark
         // set two and the GovDocs1 special-character and table-layout set
-        // two.
-        assert_eq!(files.len(), 95);
+        // two, and the anchored-text and advisory edit fixtures five.
+        assert_eq!(files.len(), 100);
         let mut compared = 0;
         for path in &files {
             let bytes = std::fs::read(path).expect("DOC fixture");
@@ -3314,7 +3314,7 @@ mod tests {
         // fixture and the GovDocs1 fast-saved Word 97 fixture are
         // plaintext; the password specimen is refused before protection
         // metadata is read, as the older ones are.
-        assert_eq!(compared, 69);
+        assert_eq!(compared, 74);
     }
 
     /// Crafted DOP mutations: every `DopBase` lock, the password hash, their

@@ -3,8 +3,8 @@
 //!
 //! Length-changing replacements append Unicode text, rebuild the CLX and CHPX
 //! FKPs, shift modeled main-story PLCFs, and update the FIB story length. The
-//! transaction refuses structural text, tracked ranges, non-uniform character
-//! formatting, interior position boundaries, and unmodeled dependencies before
+//! transaction retains anchored objects and fields, gives inserted text its
+//! starting character formatting, and checks structural dependencies before
 //! publication. Text, direct formatting, revision marks, and managed embedded
 //! resources share one immutable multi-operation transaction.
 
@@ -2394,7 +2394,11 @@ impl Edit {
                 TextTarget::StoryParagraph {
                     story: Story::Main,
                     ..
-                }
+                } | TextTarget::FieldResult(_)
+                    | TextTarget::Field {
+                        part: FieldPart::Result,
+                        ..
+                    }
             )
         {
             return Err(Error::Refused(Refusal::EmptyParagraph));
@@ -3070,9 +3074,47 @@ impl Edit {
         Ok(())
     }
 
-    /// Accepts an insertion/move-to mark or rejects a deletion/move-from mark
-    /// while retaining the stored text. Destructive dispositions and property
-    /// revision restoration are explicitly refused.
+    pub(crate) fn dispose_revision_range(
+        &mut self,
+        expected: &Revision,
+        action: RevisionDisposition,
+    ) -> Result<()> {
+        let revisions = self.editor.revisions().map_err(Error::Invalid)?;
+        let index = revisions
+            .iter()
+            .position(|r| {
+                r.kind == expected.kind
+                    && r.start_cp == expected.start_cp
+                    && r.end_cp == expected.end_cp
+                    && r.author_index == expected.author_index
+            })
+            .ok_or(Error::Refused(Refusal::TargetNotFound))?;
+        self.dispose_revision(Position::new(index), action)
+    }
+
+    pub(crate) fn replace_bitmap(
+        &mut self,
+        cp: u32,
+        shape: Option<u32>,
+        bytes: &[u8],
+    ) -> Result<()> {
+        self.ensure_operation_capacity()?;
+        let changed = self
+            .editor
+            .replace_bitmap(cp, shape, bytes)
+            .map_err(Error::Invalid)?
+            .ok_or(Error::Refused(Refusal::DrawingDependency {
+                dependency: DrawingDependency::UnsupportedPictureGraph,
+            }))?;
+        if changed {
+            self.auxiliary_operations += 1;
+            self.auxiliary_changed = true;
+        }
+        Ok(())
+    }
+
+    /// Accepts or rejects ordinary tracked text. Moving, structural and
+    /// overlapping deletions require a larger dependency closure.
     pub(crate) fn dispose_revision(
         &mut self,
         position: Position,
@@ -3093,14 +3135,65 @@ impl Edit {
                 RevisionKind::Deletion | RevisionKind::MoveFrom
             )
         );
-        if !safe {
+        self.ensure_operation_capacity()?;
+        let before = RevisionSpec::from_revision(&revision);
+        if safe {
+            self.editor.remove(position.get()).map_err(Error::Invalid)?;
+        } else if matches!(
+            revision.kind,
+            RevisionKind::Insertion | RevisionKind::Deletion
+        ) {
+            if revisions.iter().enumerate().any(|(i, other)| {
+                i != position.get()
+                    && other.start_cp < revision.end_cp
+                    && revision.start_cp < other.end_cp
+            }) {
+                return Err(Error::Refused(Refusal::TrackedText));
+            }
+            if let Some(fib_index) = self
+                .editor
+                .interior_range_boundary(revision.start_cp, revision.end_cp)
+            {
+                return Err(Error::Refused(Refusal::RangeBoundary { fib_index }));
+            }
+            if let Some(&fib_index) = self.editor.unmodeled_length_dependencies().first() {
+                return Err(Error::Refused(Refusal::PositionDependency { fib_index }));
+            }
+            let text = self
+                .editor
+                .revision_text(&revision)
+                .map_err(Error::Invalid)?;
+            if let Some(dependency) = drawing_dependency(&text) {
+                return Err(Error::Refused(Refusal::DrawingDependency { dependency }));
+            }
+            let retained_mark =
+                revision.end_cp == self.editor.main_story_cp_len() && text.ends_with('\r');
+            let removed = if retained_mark {
+                text.strip_suffix('\r').unwrap_or(&text)
+            } else {
+                &text
+            };
+            if has_structural_content(removed) {
+                return Err(Error::Refused(Refusal::StructuralContent));
+            }
+            if retained_mark {
+                self.editor
+                    .delete_revision_before_final_mark(&revision)
+                    .map_err(Error::Invalid)?;
+            } else {
+                match disposition {
+                    RevisionDisposition::Accept => self.editor.accept(position.get()),
+                    RevisionDisposition::Reject => self.editor.reject(position.get()),
+                }
+                .map_err(Error::Invalid)?;
+            }
+            // The exact patch retains the deleted characters and their CHPX.
+            self.auxiliary_changed = true;
+        } else {
             return Err(Error::Refused(Refusal::DestructiveRevisionDisposition {
                 kind: revision.kind,
             }));
         }
-        self.ensure_operation_capacity()?;
-        let before = RevisionSpec::from_revision(&revision);
-        self.editor.remove(position.get()).map_err(Error::Invalid)?;
         self.changes.push(Change::RevisionMark {
             identity: before.identity(),
             before: Some(before),
@@ -3239,12 +3332,16 @@ impl Edit {
             self.editor
                 .authorize_rendered(&bytes)
                 .map_err(map_protection_error)?;
-            let validated = validate_edited_package(
+            let mut validated = validate_edited_package(
                 bytes.clone(),
                 self.source.limits,
                 self.source.protection_policy.clone(),
                 self.source.source_limits,
             )?;
+            validated
+                .document
+                .record_edit_tolerance(&self.editor.edit_tolerance)
+                .map_err(Error::Invalid)?;
             let snapshot = Snapshot {
                 source: Arc::from(bytes.into_boxed_slice()),
                 candidate_source: None,
@@ -8556,12 +8653,19 @@ mod tests {
             .expect("deletion revision");
 
         let mut destructive = source.edit().expect("destructive edit");
-        assert!(matches!(
-            destructive.dispose_revision(position, RevisionDisposition::Accept),
-            Err(Error::Refused(
-                Refusal::DestructiveRevisionDisposition { .. }
-            ))
-        ));
+        destructive
+            .dispose_revision(position, RevisionDisposition::Accept)
+            .unwrap();
+        let removed = destructive.commit().unwrap();
+        assert!(removed.package().revisions().unwrap().is_empty());
+        assert_eq!(
+            removed.package().paragraphs(Projection::All).unwrap()[0].text(),
+            ""
+        );
+        assert_eq!(
+            removed.patch().inverse().apply(removed.package()).unwrap(),
+            source
+        );
 
         let mut edit = source.edit().expect("revision edit");
         edit.dispose_revision(position, RevisionDisposition::Reject)

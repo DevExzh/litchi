@@ -193,6 +193,40 @@ impl Document {
         })
     }
 
+    /// Locate an indexed body paragraph in the CR-terminated paragraph
+    /// sequence used by the binary text editor. A section-mark paragraph or
+    /// unterminated fragment has no ordinary edit slot.
+    pub fn body_edit_position(&self, position: Position) -> Result<Option<Position>> {
+        let blocks = self.body_blocks()?;
+        let Some(block) = blocks.get_kind(crate::StoryBlockKind::Paragraph, position) else {
+            return Ok(None);
+        };
+        let range = block.cp_range();
+        let Some(expected) = blocks.paragraph_text(position) else {
+            return Ok(None);
+        };
+        let mut paragraphs = self.body_paragraphs();
+        let mut ordinal = 0usize;
+        while let Some(entry) = paragraphs.next_with_start() {
+            let (text, start) = entry?;
+            if start >= range.start() {
+                return Ok(
+                    (start == range.start() && text == expected).then(|| Position::new(ordinal))
+                );
+            }
+            ordinal += 1;
+        }
+        Ok(None)
+    }
+
+    /// Stored text in the given document-wide UTF-16 character range.
+    #[must_use]
+    pub fn text_in_range(&self, range: crate::CpRange) -> &str {
+        self.0
+            .text_extractor
+            .text_at_range(range.start(), range.end())
+    }
+
     /// Return one ordinary main-story paragraph by its zero-based position.
     ///
     /// The returned string is a slice of the decoded document text owned by

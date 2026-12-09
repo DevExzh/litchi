@@ -71,6 +71,12 @@ pub enum Kind {
     /// A MathType or Equation Editor object shown inline in a paragraph
     /// (`/body/p[N]/equation[M]`).
     Equation,
+    /// An inline or floating picture of a paragraph.
+    Picture,
+    /// A main-story tracked text or formatting range.
+    Revision,
+    /// A stored legacy text, check box or drop-down form field.
+    FormField,
 }
 
 impl Kind {
@@ -111,6 +117,9 @@ impl Kind {
             Self::TextBox => "textbox",
             Self::Shape => "shape",
             Self::Equation => "equation",
+            Self::Picture => "picture",
+            Self::Revision => "revision",
+            Self::FormField => "formfield",
         }
     }
 
@@ -156,6 +165,9 @@ impl ElementKind for Kind {
             "tab" => Some(Self::Tab),
             "textbox" => Some(Self::TextBox),
             "shape" => Some(Self::Shape),
+            "picture" | "img" | "image" => Some(Self::Picture),
+            "revision" => Some(Self::Revision),
+            "formfield" => Some(Self::FormField),
             "equation" | "math" | "omath" | "oMath" => Some(Self::Equation),
             _ => None,
         }
@@ -191,6 +203,9 @@ impl ElementKind for Kind {
             Self::TextBox => "textbox",
             Self::Shape => "shape",
             Self::Equation => "equation",
+            Self::Picture => "picture",
+            Self::Revision => "revision",
+            Self::FormField => "formfield",
         }
     }
 
@@ -329,6 +344,17 @@ pub(crate) const PARAGRAPH_PROPS: &[PropSpec] = &[
     prop("listStyle", ValueType::Token(&LIST_STYLE), Access::READ),
     prop("start", ValueType::Int, Access::READ),
     prop("numLevel", ValueType::Int, Access::READ),
+    read("lineSpacing", ValueType::Text),
+    read("lineRule", ValueType::Text),
+    read("border.top", ValueType::Text),
+    read("border.left", ValueType::Text),
+    read("border.bottom", ValueType::Text),
+    read("border.right", ValueType::Text),
+    read("border.between", ValueType::Text),
+    read("border.bar", ValueType::Text),
+    read("shading", ValueType::Color(ColorContext::Word)),
+    read("shading.foreground", ValueType::Color(ColorContext::Word)),
+    read("shading.pattern", ValueType::Int),
 ];
 
 /// A paragraph's list kind, as DOCX reports it.
@@ -351,12 +377,17 @@ pub(crate) const RUN_PROPS: &[PropSpec] = &[
     prop("subscript", ValueType::Bool, Access::READ),
     // The run's character style (`sprmCIstd`).
     prop("rStyle", ValueType::Text, READ_SET),
+    read("highlight", ValueType::Token(&HIGHLIGHT)),
+    read("vanish", ValueType::Bool),
+    read("hidden", ValueType::Bool),
+    read("dstrike", ValueType::Bool),
 ];
 
 /// Table properties, in [`super::node::NodeProps`] index order.
 pub(crate) const TABLE_PROPS: &[PropSpec] = &[
     prop("rows", ValueType::Int, Access::READ),
     prop("cols", ValueType::Int, Access::READ),
+    read("width", ValueType::Text),
 ];
 
 /// Row properties, in [`super::node::NodeProps`] index order.
@@ -366,6 +397,9 @@ pub(crate) const ROW_PROPS: &[PropSpec] = &[prop("header", ValueType::Bool, Acce
 pub(crate) const CELL_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, Access::READ),
     prop("fill", ValueType::Color(ColorContext::Word), Access::READ),
+    read("width", ValueType::Text),
+    read("vmerge", ValueType::Text),
+    read("hmerge", ValueType::Text),
 ];
 
 /// Header and footer properties, in [`super::node::NodeProps`] index order.
@@ -385,6 +419,9 @@ pub(crate) const COMMENT_PROPS: &[PropSpec] = &[
     prop("text", ValueType::Text, Access::READ),
     prop("author", ValueType::Text, Access::READ),
     prop("initials", ValueType::Text, Access::READ),
+    read("date", ValueType::Text),
+    read("rangeStart", ValueType::Int),
+    read("rangeEnd", ValueType::Int),
 ];
 
 /// A style's `type` (`StdfBase.stk`), under the `ST_StyleType` spelling.
@@ -743,6 +780,8 @@ const DOCUMENT: ElementSpec<Kind> = ElementSpec {
         Kind::Field,
         Kind::Toc,
         Kind::Section,
+        Kind::FormField,
+        Kind::Revision,
     ],
     identities: &[],
     paths: &["/"],
@@ -775,7 +814,13 @@ const PARAGRAPH: ElementSpec<Kind> = ElementSpec {
         Kind::Endnote,
         Kind::Comment,
     ],
-    children: &[Kind::Run, Kind::Hyperlink, Kind::Tab, Kind::Equation],
+    children: &[
+        Kind::Run,
+        Kind::Hyperlink,
+        Kind::Tab,
+        Kind::Equation,
+        Kind::Picture,
+    ],
     identities: &[],
     paths: &[
         "/body/p[N]",
@@ -1010,6 +1055,68 @@ const HYPERLINK: ElementSpec<Kind> = element(
     HYPERLINK_PROPS,
 );
 
+pub(crate) const PICTURE_PROPS: &[PropSpec] = &[
+    read("width", ValueType::Length(LengthSpec::EXTENT)),
+    read("height", ValueType::Length(LengthSpec::EXTENT)),
+    read("alt", ValueType::Text),
+    read("format", ValueType::Text),
+    read("floating", ValueType::Bool),
+    read("position", ValueType::Int),
+    prop("src", ValueType::Text, SET_ONLY),
+];
+pub(crate) const FORM_PROPS: &[PropSpec] = &[
+    read("type", ValueType::Text),
+    read("name", ValueType::Text),
+    read("value", ValueType::Text),
+    read("checked", ValueType::Bool),
+    read("start", ValueType::Int),
+    read("end", ValueType::Int),
+    read("text", ValueType::Text),
+    read("hasFormFieldData", ValueType::Bool),
+];
+pub(crate) const REVISION_PROPS: &[PropSpec] = &[
+    read("type", ValueType::Text),
+    read("author", ValueType::Text),
+    read("date", ValueType::Text),
+    read("start", ValueType::Int),
+    read("end", ValueType::Int),
+    read("id", ValueType::Int),
+    prop("action", ValueType::Token(&REVISION_ACTION), SET_ONLY),
+    read("text", ValueType::Text),
+];
+pub(super) static REVISION_ACTION: Tokens =
+    Tokens::new("revision action", &["accept", "reject"], &[]);
+const PICTURE: ElementSpec<Kind> = element(
+    Kind::Picture,
+    "picture",
+    &["image", "img", "picture"],
+    &[Kind::Paragraph],
+    &[],
+    &[],
+    &["/body/p[N]/picture[M]"],
+    PICTURE_PROPS,
+);
+const FORM_FIELD: ElementSpec<Kind> = element(
+    Kind::FormField,
+    "formfield",
+    &["formfield"],
+    &[Kind::Document],
+    &[],
+    &["name"],
+    &["/formfield[N]", "/formfield[@name=X]"],
+    FORM_PROPS,
+);
+const REVISION: ElementSpec<Kind> = element(
+    Kind::Revision,
+    "revision",
+    &["revision"],
+    &[Kind::Document],
+    &[],
+    &["id", "type"],
+    &["/revision[N]"],
+    REVISION_PROPS,
+);
+
 const EQUATION: ElementSpec<Kind> = element(
     Kind::Equation,
     "equation",
@@ -1131,6 +1238,9 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
         TEXT_BOX,
         SHAPE,
         EQUATION,
+        PICTURE,
+        REVISION,
+        FORM_FIELD,
     ],
     // Concepts the native `litchi-doc` reader models but the unified adapter
     // does not yet project, under their OfficeCLI DOCX type names.
@@ -1146,16 +1256,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             follow_up: "DOC EQ fields as `equation` nodes",
             reason: "legacy EQ field equations are read as fields, not projected as equation nodes",
         },
-        element_gap(
-            "formfield",
-            "DOC FORMTEXT, FORMCHECKBOX and FORMDROPDOWN nodes and writes",
-        ),
-        element_gap(
-            "picture",
-            "DOC inline and floating pictures as `picture` nodes",
-        ),
         element_gap("ole", "DOC embedded objects as `ole` nodes"),
-        element_gap("revision", "DOC revision nodes and accept/reject"),
         element_gap("watermark", "the DOC header WordArt watermark"),
         GapSpec {
             subject: Subject::ElementWire("sdt"),
@@ -1228,6 +1329,8 @@ const _: () = assert!(
 /// Elements the unified DOC writer sets (including hyperlinks,
 /// bookmarks, tab stops and sections).
 pub(crate) const SETTABLE: &[&str] = &[
+    "picture",
+    "revision",
     "p",
     "r",
     "hyperlink",

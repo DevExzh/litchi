@@ -1,0 +1,212 @@
+//! Pictures, legacy form fields and tracked revisions in the DOC node tree.
+use super::node::{Item, Node};
+use super::spec::Kind;
+use crate::error::Result;
+use crate::node::Value;
+use crate::value::Length;
+use litchi_core::Position;
+use litchi_doc::{DateTime, LegacyFormField, LegacyFormFieldKind, Revision};
+use std::borrow::Cow;
+use std::sync::Arc;
+
+#[derive(Debug)]
+pub(crate) struct Picture {
+    pub(super) cp: u32,
+    pub(super) image: litchi_doc::Image,
+    extension: &'static str,
+    alt: Option<String>,
+    extent: Option<(i32, i32)>,
+}
+
+pub(super) fn pictures<'f>(
+    parent: &Node<'f>,
+    paragraph: &litchi_doc::Paragraph,
+) -> Result<Vec<Node<'f>>> {
+    let doc = parent.doc.reader()?;
+    let mut nodes = Vec::new();
+    for run in paragraph.runs()? {
+        let Some(range) = run.cp_range() else {
+            continue;
+        };
+        let text = run.text()?;
+        if !text.contains(['\x01', '\x08']) {
+            continue;
+        }
+        for (index, unit) in text.encode_utf16().enumerate() {
+            let Some(cp) = u32::try_from(index)
+                .ok()
+                .and_then(|offset| range.start().checked_add(offset))
+            else {
+                continue;
+            };
+            let images = match unit {
+                1 => run.image().copied().into_iter().collect(),
+                8 => doc.floating_images_at(cp)?,
+                _ => continue,
+            };
+            for image in images {
+                let file = doc
+                    .image_data(&image)
+                    .map_err(|e| litchi_doc::Error::InvalidFormat(e.to_string()))?;
+                let alt = doc
+                    .image_description(&image)
+                    .map_err(|e| litchi_doc::Error::InvalidFormat(e.to_string()))?;
+                let extent = match image.drawing_shape_id() {
+                    Some(id) => doc
+                        .shape_positions()
+                        .iter()
+                        .find(|a| a.spa.shape_id == id && a.cp == cp)
+                        .map(|a| (a.spa.width(), a.spa.height())),
+                    None => doc
+                        .data_stream()
+                        .and_then(|data| {
+                            litchi_doc::image::PictureFields::try_parse(
+                                data,
+                                image.pic_offset() as usize,
+                            )
+                        })
+                        .map(|p| {
+                            (
+                                i32::from(p.dxa_goal) * i32::from(p.mx) / 1000,
+                                i32::from(p.dya_goal) * i32::from(p.my) / 1000,
+                            )
+                        }),
+                };
+                let picture = Picture {
+                    cp,
+                    image,
+                    extension: file.extension(),
+                    alt,
+                    extent,
+                };
+                nodes.push(parent.child(
+                    Kind::Picture,
+                    Item::Picture(Arc::new(picture)),
+                    Position::new(nodes.len()),
+                ));
+            }
+        }
+    }
+    Ok(nodes)
+}
+
+pub(super) fn picture_value(pic: &Picture, index: usize) -> Option<Value<'_>> {
+    match index {
+        0 => pic.extent.map(|v| Value::Length(Length::from_twips(v.0))),
+        1 => pic.extent.map(|v| Value::Length(Length::from_twips(v.1))),
+        2 => pic.alt.as_deref().map(|s| Value::Text(Cow::Borrowed(s))),
+        3 => Some(Value::Text(Cow::Borrowed(pic.extension))),
+        4 => Some(Value::Bool(pic.image.drawing_shape_id().is_some())),
+        5 => Some(Value::Int(i64::from(pic.cp))),
+        _ => None,
+    }
+}
+
+pub(super) fn form_kind(field: &LegacyFormField) -> &'static str {
+    match field.kind() {
+        LegacyFormFieldKind::Text => "text",
+        LegacyFormFieldKind::CheckBox => "checkbox",
+        LegacyFormFieldKind::DropDown => "dropdown",
+    }
+}
+
+pub(super) fn form_value(form: &LegacyFormField, index: usize) -> Option<Value<'_>> {
+    use litchi_doc::parts::form_fields::CheckBoxState;
+    match index {
+        0 => Some(Value::Text(Cow::Borrowed(form_kind(form)))),
+        1 => Some(Value::Text(Cow::Borrowed(form.form_data()?.name()))),
+        2 => form.cached_result().map(|v| Value::Text(Cow::Borrowed(v))),
+        3 => match form.form_data()?.checkbox_state()? {
+            CheckBoxState::Checked => Some(Value::Bool(true)),
+            CheckBoxState::Unchecked => Some(Value::Bool(false)),
+            CheckBoxState::Undefined => None,
+        },
+        4 => Some(Value::Int(i64::from(form.field().start_cp))),
+        5 => Some(Value::Int(i64::from(form.field().end_cp))),
+        7 => Some(Value::Bool(form.form_data().is_some())),
+        _ => None,
+    }
+}
+
+pub(super) fn date(time: DateTime) -> String {
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:00",
+        time.year, time.month, time.day, time.hour, time.minute
+    )
+}
+
+pub(super) fn revision_kind(revision: &Revision) -> &'static str {
+    use litchi_doc::tracked_revision::RevisionKind as R;
+    match revision.kind {
+        R::Insertion => "ins",
+        R::Deletion => "del",
+        R::MoveFrom => "moveFrom",
+        R::MoveTo => "moveTo",
+        R::CharacterFormatting | R::ParagraphFormatting | R::TableRowFormatting => "format",
+    }
+}
+
+pub(super) fn revision_value(revision: &Revision, index: usize) -> Option<Value<'_>> {
+    match index {
+        0 => Some(Value::Text(Cow::Borrowed(revision_kind(revision)))),
+        1 => Some(Value::Text(Cow::Borrowed(&revision.author))),
+        2 => revision
+            .timestamp
+            .map(|time| Value::Text(Cow::Owned(date(time)))),
+        3 => Some(Value::Int(i64::from(revision.start_cp))),
+        4 => Some(Value::Int(i64::from(revision.end_cp))),
+        5 => revision.move_pair_id.map(|id| Value::Int(i64::from(id))),
+        _ => None,
+    }
+}
+
+pub(super) fn source(src: &str, maximum: usize) -> Result<Vec<u8>> {
+    use base64::Engine as _;
+    use std::io::Read as _;
+    let bound = |observed| -> Result<()> {
+        if observed > maximum {
+            return Err(crate::transaction::Error::Limit {
+                kind: crate::transaction::LimitKind::StagedBytes,
+                maximum,
+                observed,
+            }
+            .into());
+        }
+        Ok(())
+    };
+    if let Some(uri) = src.strip_prefix("data:") {
+        let (_, payload) = uri
+            .split_once(',')
+            .filter(|(h, _)| h.ends_with(";base64"))
+            .ok_or_else(|| {
+                crate::Error::new(
+                    crate::Code::InvalidValue,
+                    "expected a base64 picture data URI",
+                )
+            })?;
+        bound(
+            (payload.len() / 4).saturating_mul(3).saturating_sub(
+                payload
+                    .bytes()
+                    .rev()
+                    .take(2)
+                    .take_while(|b| *b == b'=')
+                    .count(),
+            ),
+        )?;
+        let data = base64::engine::general_purpose::STANDARD
+            .decode(payload)
+            .map_err(|_| {
+                crate::Error::new(crate::Code::InvalidValue, "invalid base64 picture data")
+            })?;
+        bound(data.len())?;
+        return Ok(data);
+    }
+    let file = std::fs::File::open(src)?;
+    bound(usize::try_from(file.metadata()?.len()).unwrap_or(usize::MAX))?;
+    let mut data = Vec::new();
+    file.take(u64::try_from(maximum).unwrap_or(u64::MAX).saturating_add(1))
+        .read_to_end(&mut data)?;
+    bound(data.len())?;
+    Ok(data)
+}
