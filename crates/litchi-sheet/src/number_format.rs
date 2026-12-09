@@ -87,7 +87,7 @@ impl fmt::Display for Display<'_> {
         }
         let general = self.code.is_empty() || self.code.eq_ignore_ascii_case("General");
         let number = match value {
-            CellValue::Int(n) if general => return write!(out, "{n}"),
+            CellValue::Int(n) if general => return numeric::general(out, *n as f64),
             CellValue::Int(n) => *n as f64,
             CellValue::Float(n) | CellValue::DateTime(n) => *n,
             CellValue::Bool(b) => return out.write_str(if *b { "TRUE" } else { "FALSE" }),
@@ -408,6 +408,57 @@ mod tests {
             display(&CellValue::Float(0.0), "yyyy-mm-dd", true).to_string(),
             "1904-01-01"
         );
+        for (value, code, expected) in [
+            (
+                CellValue::Int(1_234_567_890_123_456),
+                "General",
+                "1.23457E+15",
+            ),
+            (
+                CellValue::Float(1_234_567_890_123_456.0),
+                "General",
+                "1.23457E+15",
+            ),
+            (CellValue::Int(12_345_678_901), "General", "12345678901"),
+            (CellValue::Int(123_456_789_012), "General", "1.23457E+11"),
+            (CellValue::Float(999_999_999_999.7), "General", "1E+12"),
+            (CellValue::Int(-42), "General", "-42"),
+            (CellValue::Float(1.234_567_89e-10), "General", "1.23457E-10"),
+            (CellValue::Float(0.1 + 0.2), "General", "0.3"),
+            (
+                CellValue::Float(123_456_789_012_345_000.0),
+                "0",
+                "123456789012345000",
+            ),
+            (
+                CellValue::Float(123_456_789_012_345_678.0),
+                "0",
+                "123456789012346000",
+            ),
+            (
+                CellValue::Float(2f64.powi(60)),
+                "#,##0",
+                "1,152,921,504,606,850,000",
+            ),
+            (
+                CellValue::Int(123_456_789_012_345_678),
+                "#,##0",
+                "123,456,789,012,346,000",
+            ),
+            (
+                CellValue::Float(1_234_567.123_456_789),
+                "0.000000000",
+                "1234567.123456790",
+            ),
+            (CellValue::Float(1e20), "0.00", "100000000000000000000.00"),
+            (CellValue::Float(123_456_789.0), "0", "123456789"),
+        ] {
+            assert_eq!(
+                display(&value, code, false).to_string(),
+                expected,
+                "{value:?} {code}"
+            );
+        }
         assert_eq!(
             display(&CellValue::String("A".into()), r#"0;0;0;"x;"@\;@"#, false).to_string(),
             "x;A;A"

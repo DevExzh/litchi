@@ -7,9 +7,12 @@ pub(super) fn general(out: &mut impl Write, number: f64) -> fmt::Result {
     if !number.is_finite() {
         return write!(out, "{number}");
     }
+    // Excel's General switches to scientific notation for twelve or more
+    // integer digits and then shows at most six significant digits, so the
+    // text fits eleven characters (`1.23457E+15`).
     let exp = number.abs().log10().floor() as i32;
-    if !(-9..15).contains(&exp) {
-        let scientific = format!("{number:.14E}");
+    if !(-9..11).contains(&exp) {
+        let scientific = format!("{number:.5E}");
         if let Some((mantissa, exponent)) = scientific.split_once('E') {
             return write!(
                 out,
@@ -130,10 +133,41 @@ fn rounded(n: f64, precision: usize) -> f64 {
     }
 }
 
+/// `n` with `precision` decimals, keeping at most the 15 significant digits
+/// Excel stores and showing zeros after them.
+fn fixed(n: f64, precision: usize) -> String {
+    let fixed = format!("{:.*}", precision, rounded(n, precision));
+    let significant = fixed
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .skip_while(|digit| *digit == b'0')
+        .count();
+    if significant <= 15 {
+        return fixed;
+    }
+    let scientific = format!("{n:.14e}");
+    let (mantissa, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
+    let digits: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).collect();
+    let exponent: i64 = exponent.parse().unwrap_or(0);
+    // The digit of the 10^place column.
+    let digit = |place: i64| {
+        usize::try_from(exponent - place)
+            .ok()
+            .and_then(|index| digits.get(index))
+            .map_or('0', |digit| char::from(*digit))
+    };
+    let mut text: String = (0..=exponent.max(0)).rev().map(digit).collect();
+    if precision > 0 {
+        text.push('.');
+        text.extend((1..=precision as i64).map(|place| digit(-place)));
+    }
+    text
+}
+
 fn decimal(out: &mut impl Write, n: f64, mask: &[Token<'_>]) -> fmt::Result {
     let (whole, decimal) = split_decimal(mask);
     let precision = decimal.iter().filter(|t| t.digit()).count().min(30);
-    let fixed = format!("{:.*}", precision, rounded(n, precision));
+    let fixed = fixed(n, precision);
     let (digits, decimals) = fixed.split_once('.').unwrap_or((&fixed, ""));
     integer(out, whole, digits, true)?;
     if decimal.len() + whole.len() == mask.len() {

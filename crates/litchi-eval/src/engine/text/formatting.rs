@@ -490,6 +490,18 @@ mod tests {
     }
 
     #[test]
+    fn test_eval_text_limits_large_numbers_to_fifteen_digits() {
+        assert_eq!(
+            text(1_234_567_890_123_456.0, "General"),
+            CellValue::String("1.23457E+15".to_string())
+        );
+        assert_eq!(
+            text(2f64.powi(60), "0"),
+            CellValue::String("1152921504606850000".to_string())
+        );
+    }
+
+    #[test]
     fn test_eval_text_string() {
         let engine = TestEngine::new();
         let ctx = engine.ctx();
