@@ -172,7 +172,7 @@ impl Run {
         self.deferred_text
             .sort_by_key(|(position, _, _)| std::cmp::Reverse(*position));
         for (position, text, _index) in std::mem::take(&mut self.deferred_text) {
-            self.edit.replace_paragraph(position, &text)?;
+            self.edit.replace_displayed_paragraph(position, &text)?;
         }
         Ok(())
     }
@@ -281,7 +281,7 @@ impl Run {
                     self.deferred_text
                         .push((plan.position, text.clone(), index));
                 } else {
-                    self.edit.replace_paragraph(plan.position, text)?;
+                    self.edit.replace_displayed_paragraph(plan.position, text)?;
                 }
                 changed
             },

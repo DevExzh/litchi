@@ -465,42 +465,54 @@ fn genuine_word97_noncanonical_picture_graphs_are_typed_refusals() {
     }
 }
 
-/// `FloatingPictures.doc` tags each style name as a smart tag
-/// (`PlcfBklFactoid`, FIB table 117) whose end lies inside paragraphs 5
-/// onwards. Replacing such a paragraph would collapse the tag's end, so the
-/// text replacement is a typed refusal, not a corrupt file; paragraphs whose
-/// tags end at their own edge stay editable.
+/// The smart tag on the style name ends in the middle of the paragraph.
 #[test]
-fn a_smart_tag_end_inside_the_paragraph_is_a_typed_refusal() {
+fn clamped_smart_tag_ends_reopen_with_their_property_bags_and_depths() {
     let bytes = std::fs::read(fixture("test-data/ole/doc/FloatingPictures.doc")).expect("fixture");
-    let source = Snapshot::open(bytes, Limits::default()).expect("fixture opens");
+    let source = Snapshot::open(bytes.clone(), Limits::default()).expect("fixture opens");
     let paragraphs = source.paragraphs(Projection::All).expect("paragraphs");
-    let interior = paragraphs
+    let at = paragraphs
         .iter()
-        .find(|paragraph| paragraph.text() == "Normal + Courier New, 12pt")
-        .expect("fifth paragraph")
+        .find(|p| p.text() == "Normal + Courier New, 12pt")
+        .expect("tagged paragraph")
         .position();
     let mut edit = source.edit().expect("edit");
-    let error = edit
-        .replace_paragraph(interior, "replacement")
-        .expect_err("the smart tag end is inside the paragraph");
+    edit.replace_paragraph(at, "replacement")
+        .expect("clamp tag");
+    let commit = edit.commit().expect("commit");
+    let result = commit
+        .package()
+        .paragraphs(Projection::All)
+        .expect("edited paragraphs");
+    assert_eq!(result.len(), paragraphs.len());
+    for (i, paragraph) in paragraphs.iter().enumerate() {
+        assert_eq!(
+            result[i].text(),
+            if i == at.get() {
+                "replacement"
+            } else {
+                paragraph.text()
+            }
+        );
+    }
+    let mut before = Reader::from_reader(Cursor::new(bytes)).unwrap();
+    let mut after = Reader::from_reader(Cursor::new(commit.package().finish())).unwrap();
+    let before = before.document().unwrap();
+    let after = after.document().unwrap();
+    let old = &before.smart_tags().expect("source tags").tags;
+    let new = &after.smart_tags().expect("edited tags").tags;
+    assert_eq!(old.len(), new.len());
     assert!(
-        matches!(
-            error,
-            Error::Refused(Refusal::RangeBoundary { fib_index: 117 })
-        ),
-        "{error:?}"
+        old.iter()
+            .zip(new)
+            .all(|(a, b)| a.property_bag == b.property_bag)
     );
-    assert!(error.to_string().contains("smart tag"), "{error}");
-    // The same text is still an exact no-op.
-    edit.replace_paragraph(interior, "Normal + Courier New, 12pt")
-        .expect("no-op");
-    let edge = paragraphs
-        .iter()
-        .find(|paragraph| paragraph.text() == "Normal")
-        .expect("first paragraph")
-        .position();
-    edit.replace_paragraph(edge, "Plain")
-        .expect("a tag that ends at the paragraph's edge is kept");
-    let _commit = edit.commit().expect("commit");
+    assert!(
+        commit
+            .patch()
+            .edit_tolerance
+            .defects()
+            .iter()
+            .any(|d| d.defect == litchi_doc::Defect::EditedAdvisoryRange && d.context == 117)
+    );
 }

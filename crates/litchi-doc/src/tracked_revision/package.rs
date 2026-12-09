@@ -44,6 +44,7 @@ use std::collections::HashSet;
 use std::io::Cursor;
 use std::sync::Arc;
 
+mod advisory;
 mod equation;
 mod properties;
 
@@ -978,6 +979,7 @@ pub(crate) struct RevisionEditor {
     papx: Vec<PapxRun>,
     authors: Vec<String>,
     cp_tables: Vec<CpTable>,
+    pub(crate) edit_tolerance: crate::ToleranceReport,
     unmodeled_cp_tables: Vec<usize>,
     /// The source's `PlcfTch` is invalid and is left out of `cp_tables`.
     stale_table_char_cache: bool,
@@ -1197,6 +1199,7 @@ impl RevisionEditor {
             papx,
             authors,
             cp_tables,
+            edit_tolerance: crate::ToleranceReport::default(),
             unmodeled_cp_tables,
             stale_table_char_cache,
             main_ccp,
@@ -1494,7 +1497,10 @@ impl RevisionEditor {
     pub(crate) fn interior_range_boundary(&self, start: u32, end: u32) -> Option<usize> {
         self.cp_tables
             .iter()
-            .find(|table| table.cps.iter().any(|cp| *cp > start && *cp < end))
+            .find(|table| {
+                !advisory::is_advisory(table.index)
+                    && table.cps.iter().any(|cp| *cp > start && *cp < end)
+            })
             .map(|table| table.index)
     }
 
@@ -1587,12 +1593,48 @@ impl RevisionEditor {
         Ok(uniform)
     }
 
-    /// Replaces a main-story range by appending one Unicode piece, shifting
-    /// modeled CP tables, rebuilding CHPX FKPs, and publishing a new CLX.
-    /// Callers must first prove a uniform character-format closure. A zero
-    /// width range is accepted only as an insertion immediately before a
-    /// character (the body facade uses this for an empty paragraph and copies
-    /// the paragraph mark's character formatting).
+    /// Character whose direct formatting new text inherits. At a zero-width
+    /// insertion before a drawing or field control, take the preceding plain
+    /// character, or the paragraph mark if the insertion leads the paragraph.
+    pub(crate) fn insertion_format_cp(&self, start: u32, end: u32) -> Result<u32> {
+        if start != end {
+            return Ok(start);
+        }
+        let next = start
+            .checked_add(1)
+            .ok_or_else(|| corrupted("insertion CP overflow"))?;
+        let special = |cp, end| -> Result<bool> {
+            Ok(read_units(&self.word, &self.pieces, cp, end)?
+                .first()
+                .is_some_and(|u| matches!(u, 1 | 8 | 0x13..=0x15)))
+        };
+        if !special(start, next)? {
+            return Ok(start);
+        }
+        if start > 0
+            && !special(start - 1, start)?
+            && !self.ends_paragraph(
+                start - 1,
+                read_units(&self.word, &self.pieces, start - 1, start)?[0],
+            )
+        {
+            return Ok(start - 1);
+        }
+        let mut cp = start;
+        while cp < self.main_ccp {
+            let end = cp.saturating_add(4096).min(self.main_ccp);
+            for unit in read_units(&self.word, &self.pieces, cp, end)? {
+                if self.ends_paragraph(cp, unit) {
+                    return Ok(cp);
+                }
+                cp += 1;
+            }
+        }
+        Err(corrupted("insertion has no paragraph formatting"))
+    }
+
+    /// Replaces a main-story range with a Unicode piece carrying the
+    /// direct character properties of the first replaced character.
     pub(crate) fn replace_plain_text(
         &mut self,
         start: u32,
@@ -1604,40 +1646,8 @@ impl RevisionEditor {
                 "body replacement range is empty or exceeds the main story",
             ));
         }
-        if start == end {
-            let next = start
-                .checked_add(1)
-                .ok_or_else(|| corrupted("body insertion CP overflows"))?;
-            if read_units(&self.word, &self.pieces, start, next)?.as_slice() != [0x000D] {
-                return Err(corrupted(
-                    "zero-width body replacement is not before a paragraph mark",
-                ));
-            }
-            if !self.unmodeled_cp_tables.is_empty() {
-                return Err(corrupted(
-                    "zero-width body replacement has unmodeled CP-indexed dependencies",
-                ));
-            }
-        }
         self.reject_destructive_interactions(start, end)?;
-        let formatting_end = if start == end {
-            start
-                .checked_add(1)
-                .filter(|value| *value <= self.main_ccp)
-                .ok_or_else(|| corrupted("body insertion has no following character"))?
-        } else {
-            end
-        };
-        if !self.has_uniform_character_format(start, formatting_end)? {
-            return Err(corrupted(
-                "length-changing body replacement crosses character formatting runs",
-            ));
-        }
-        let groups = self.character_groups(start, formatting_end)?;
-        let formatting = groups
-            .first()
-            .ok_or_else(|| corrupted("body replacement has no character formatting"))?
-            .to_vec();
+        let formatting = self.character_grpprl_at(self.insertion_format_cp(start, end)?)?;
         let units = replacement.encode_utf16().collect::<Vec<_>>();
         if start == end && units.is_empty() {
             return Err(corrupted("body insertion text is empty"));
@@ -3529,14 +3539,10 @@ impl RevisionEditor {
         if text.iter().any(|u| matches!(*u, 0x13..=0x15)) {
             return Err(corrupted("accept/reject would delete a field boundary"));
         }
-        for table in &self.cp_tables {
-            for cp in &table.cps {
-                if *cp > start && *cp < end {
-                    return Err(corrupted(
-                        "accept/reject would split a field, bookmark, or comment range",
-                    ));
-                }
-            }
+        if self.interior_range_boundary(start, end).is_some() {
+            return Err(corrupted(
+                "accept/reject would split a field, bookmark, or comment range",
+            ));
         }
         Ok(())
     }
@@ -3799,8 +3805,31 @@ impl RevisionEditor {
         let end = start
             .checked_add(removed)
             .ok_or_else(|| corrupted("CP range overflow"))?;
+        let mut tag_depths_changed = false;
         for table in &mut self.cp_tables {
+            if matches!(table.index, 55 | 90 | 98 | 132)
+                && (table.cps.iter().any(|cp| start < *cp && *cp < end)
+                    || table.cps.windows(2).zip(table.records.chunks_exact(2)).any(
+                        |(range, state)| range[0] < end && start < range[1] && state[0] & 0x10 != 0,
+                    ))
+            {
+                advisory::splice_checking_ranges(
+                    table,
+                    start,
+                    end,
+                    added,
+                    &mut self.edit_tolerance,
+                )?;
+                continue;
+            }
             for cp in &mut table.cps {
+                if matches!(table.index, 115 | 117) && *cp >= start && *cp <= end {
+                    tag_depths_changed = true;
+                    if *cp > start && *cp < end {
+                        self.edit_tolerance
+                            .record_wide(crate::Defect::EditedAdvisoryRange, table.index as u32);
+                    }
+                }
                 *cp = if removed == 0 {
                     if *cp >= start {
                         cp.checked_add(added)
@@ -3823,6 +3852,9 @@ impl RevisionEditor {
             if table.cps.windows(2).any(|v| v[0] > v[1]) {
                 return Err(corrupted("PLCF CPs became non-monotonic"));
             }
+        }
+        if tag_depths_changed {
+            advisory::refresh_bookmark_depths(&mut self.cp_tables)?;
         }
         if self.stale_table_char_cache && removed != added {
             let new_ccp = self

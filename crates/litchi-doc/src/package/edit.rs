@@ -336,6 +336,13 @@ impl fmt::Debug for Patch {
 }
 
 impl Patch {
+    /// Advisory proofing and smart-tag ranges adjusted by the edit. Saving
+    /// and reopening the resulting file does not replay the edit.
+    #[must_use]
+    pub fn tolerance_report(&self) -> &crate::ToleranceReport {
+        &self.inner.edit_tolerance
+    }
+
     fn from_body(inner: body_text::Patch) -> Self {
         Self { inner }
     }
@@ -631,6 +638,15 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
     pub fn replace_paragraph(&mut self, position: Position, replacement: &str) -> Result<()> {
         self.inner_mut()?
             .replace_paragraph(position, replacement)
+            .map_err(Error::from)
+    }
+
+    /// Set the visible text of a main-story paragraph. Retain picture and
+    /// drawing anchors and field instructions. A replacement spanning an
+    /// anchor requires explicit matching anchor characters in the new text.
+    pub fn replace_displayed_paragraph(&mut self, position: Position, text: &str) -> Result<()> {
+        self.inner_mut()?
+            .replace_displayed_paragraph(position, text)
             .map_err(Error::from)
     }
 

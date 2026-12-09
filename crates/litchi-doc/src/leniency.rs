@@ -1098,6 +1098,10 @@ impl ListLabelDefect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Defect {
+    /// A text splice invalidated a proofing or smart-tag range
+    /// ([MS-DOC] 2.8). The context is the FIB table index. Proofing is
+    /// marked dirty over inserted text and smart-tag boundaries are clamped.
+    EditedAdvisoryRange,
     /// A style-name defect repaired the way Word and LibreOffice read past it.
     Stylesheet(StylesheetDefect),
     /// A table SPRM defect repaired the way Word repairs it.
@@ -1164,6 +1168,7 @@ impl Defect {
     #[must_use]
     pub const fn repair(self) -> &'static str {
         match self {
+            Self::EditedAdvisoryRange => "adjusted an advisory range intersecting edited text",
             Self::Stylesheet(defect) => defect.repair(),
             Self::Sprm(defect) => defect.repair(),
             Self::Stshif(defect) => defect.repair(),
