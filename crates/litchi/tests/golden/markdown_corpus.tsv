@@ -253,12 +253,12 @@ odf/odt/table-cell-column-span.odt	190:6179ead85811231e	=	=	=	539:d819281b7948df
 odfdo/tests/samples/forms.odt	33:83a24e705c2c0edf	=	=	=	194:e116cc4d64961086	=
 odfdo/tests/samples/variable.odt	192:33a8126e6538e27b	=	=	=	462:49aaaac840a45084	=
 odfpy/tests/examples/simpletable.odt	84:964204b84fabb128	=	=	=	411:d7e46d968eb8c2ad	=
-office-interop/libreoffice-resaved/45543-transition-litchi.ppt	2477:b45e39a6d37d0795	=	=	=	2697:f1abb5389c4f171e	=
+office-interop/libreoffice-resaved/45543-transition-litchi.ppt	2512:8f854d97a420c1ae	=	=	=	2732:6e2210633c0b7da7	=
 office-interop/libreoffice-resaved/document-properties-litchi.docx	35:03e5b3f62a9abab4	=	=	=	268:c0d874b302d82e12	=
 office-interop/libreoffice-resaved/noheadfoot-litchi.doc	146:96fb4451663c70e0	=	=	=	320:00634532f16297f4	=
 office-interop/libreoffice-resaved/relsize-litchi.rtf	59:4c445d466211ecd1	=	=	=	183:3a1125dcbfcf3f36	=
 office-interop/libreoffice-resaved/shapes-litchi.pptx	452:a037dddb11eb96bf	=	=	=	829:58d681d6de595ff3	=
-office-interop/litchi-changed/45543-transition-litchi.ppt	2477:b45e39a6d37d0795	=	=	=	2829:49f82ad603dd1301	=
+office-interop/litchi-changed/45543-transition-litchi.ppt	2512:8f854d97a420c1ae	=	=	=	2864:7ba02eb6041dbeaa	=
 office-interop/litchi-changed/document-properties-litchi.docx	35:03e5b3f62a9abab4	=	=	=	252:9a6715a16884501a	=
 office-interop/litchi-changed/noheadfoot-litchi.doc	152:4aed94c5b6f3cd75	=	148:041663968f671a51	=	472:e9b0e60cbf927934	=
 office-interop/litchi-changed/relsize-litchi.rtf	59:4c445d466211ecd1	=	=	=	=	=
@@ -301,7 +301,7 @@ ole/doc/tdf71749_with_footnote.doc	709:990eb709109740c3	=	=	=	1169:2abd7b144e26d
 ole/doc/testPictures.doc	385552:184b4f473be44677	=	=	=	385888:d77e9cd3df281525	=
 ole/doc/watermark.doc	1514:d5f5cded37977da5	=	1447:e2aaf6e393339040	=	1635:947aa6bbba040aeb	=
 ole/doc/word6-no-table-stream.doc	45:4967a4ca96141a2c	=	=	=	327:431ce6965a773b4f	=
-ole/ppt/SampleShow.ppt	268:6e0c01377b7d2437	=	=	=	635:0d1e2b682bada2d5	=
+ole/ppt/SampleShow.ppt	272:d7c80a530db4667b	=	=	=	639:fde3596c8a9cd0c9	=
 ole/ppt/empty.ppt	0:cbf29ce484222325	=	=	=	211:3585cd9c3f3a3930	=
 ole/ppt/empty_textbox.ppt	76:3f7b50fe63db0546	=	=	=	327:808606b21f07a759	=
 ole/ppt/ppt_with_png.ppt	32:e3f5d66e7b78df77	=	=	=	270:721722e5d242d0b0	=
@@ -416,10 +416,10 @@ poi/test-data/openxml4j/OPCCompliance_CoreProperties_OnlyOneCorePropertiesPartFA
 poi/test-data/openxml4j/OPCCompliance_CoreProperties_SUCCESS.docx	2:08547e07b5084555	=	=	=	240:a41f64bfd0c7916b	=
 poi/test-data/openxml4j/OPCCompliance_CoreProperties_UnauthorizedXMLLangAttributeFAIL.docx	2:08547e07b5084555	=	=	=	240:a41f64bfd0c7916b	=
 poi/test-data/openxml4j/OPCCompliance_DerivedPartNameFAIL.docx	!Other	!NotOfficeFile	!Other	!NotOfficeFile	!Other	!NotOfficeFile
-poi/test-data/slideshow/41246-1.ppt	9653:dae13e6e39a22589	=	=	=	9796:5c52c1cab1c3872d	=
-poi/test-data/slideshow/45543.ppt	2477:b45e39a6d37d0795	=	=	=	2829:49f82ad603dd1301	=
+poi/test-data/slideshow/41246-1.ppt	9798:5ecd80599e7036ac	=	=	=	9941:c6c3a5b496798bb0	=
+poi/test-data/slideshow/45543.ppt	2512:8f854d97a420c1ae	=	=	=	2864:7ba02eb6041dbeaa	=
 poi/test-data/slideshow/45545_Comment.pptx	2502:ea9e9e4bf33e1ab2	=	=	=	2845:4032d2e6ab4de340	=
-poi/test-data/slideshow/54880_chinese.ppt	100:fd16c8d6cc983e99	=	=	=	328:e1fc68e4c68ab9ac	=
+poi/test-data/slideshow/54880_chinese.ppt	100:074af2d816f6b599	=	=	=	328:14b0125102b7bf1c	=
 poi/test-data/slideshow/ArtisticEffectSample.pptx	155:84bfa4b0fbab4d7e	=	=	=	381:6bdd249a2cbddbe5	=
 poi/test-data/slideshow/EmbeddedAudio.pptx	11:519e87d1cc6f685c	=	=	=	258:3822f05c84eb8b1b	=
 poi/test-data/slideshow/EmbeddedVideo.pptx	11:519e87d1cc6f685c	=	=	=	274:420e6c3a99a32e74	=
@@ -427,8 +427,8 @@ poi/test-data/slideshow/Password_Protected-56-hello.ppt	!InvalidFormat	=	=	=	=	=
 poi/test-data/slideshow/Password_Protected-hello.ppt	!InvalidFormat	=	=	=	=	=
 poi/test-data/slideshow/Password_Protected-np-hello.ppt	!InvalidFormat	=	=	=	=	=
 poi/test-data/slideshow/WithComments.ppt	44:79dea249328e92c1	=	=	=	294:f67d57b7e44351eb	=
-poi/test-data/slideshow/WithLinks.ppt	227:bc0c1371a25d8d9d	=	=	=	=	=
-poi/test-data/slideshow/basic_test_ppt_file.ppt	198:dd224b682cc19d94	=	=	=	455:50150e6a763b9170	=
+poi/test-data/slideshow/WithLinks.ppt	233:6b7b4f1a548f7601	=	=	=	=	=
+poi/test-data/slideshow/basic_test_ppt_file.ppt	201:bfa99366d4c048f9	=	=	=	458:d968de1bb9696de5	=
 poi/test-data/slideshow/bug58144-headers-footers-2003.ppt	16:7d11cfbe8dea6ce0	=	=	=	226:f57b2410c1ac7149	=
 poi/test-data/slideshow/bug58144-headers-footers-2007.ppt	76:d6603941646488c6	=	=	=	312:2d28b683cd1cd971	=
 poi/test-data/slideshow/bug62513.pptx	4650:dc12b8e94fac7486	=	=	=	4906:c99d3393c8cfd5ef	=
@@ -436,7 +436,7 @@ poi/test-data/slideshow/bug65551.pptx	11:519e87d1cc6f685c	=	=	=	257:c1479e5bd612
 poi/test-data/slideshow/cryptoapi-proc2356.ppt	!InvalidFormat	=	=	=	=	=
 poi/test-data/slideshow/datetime.ppt	51:0aa2fc8655340a3c	=	=	=	301:bd9ef7dade0e5cd4	=
 poi/test-data/slideshow/headers_footers.ppt	67:c416567c4b29b335	=	=	=	288:da0a20063acac731	=
-poi/test-data/slideshow/headers_footers_2007.ppt	328:8ac612e2c23250d3	=	=	=	586:e7472bb767e291e3	=
+poi/test-data/slideshow/headers_footers_2007.ppt	332:59b1c8153de8a113	=	=	=	590:f0c4f66b40d1b6e3	=
 poi/test-data/slideshow/incorrect_slide_order.ppt	135:0f05792e26b08b21	=	=	=	375:74430acb07257250	=
 poi/test-data/slideshow/ole2-embedding-2003.ppt	25:a9af8c70b085bc83	=	=	=	264:8ae0eac48f97cadf	=
 poi/test-data/slideshow/placeholder-layout-color.pptx	21:cac6f640cc945142	=	=	=	246:a7937ad5d1eeb251	=

@@ -149,44 +149,43 @@ fn marked_slide_text(text: &str, breaks: &[std::ops::Range<usize>], title_only: 
     marked
 }
 
-/// The binary reader can put several CR-separated paragraphs in its first
-/// text object. Only its first physical line is part of the ATX heading.
+/// The first text object supplies the title, including all its native paragraphs.
 fn write_slide_heading(out: &mut String, number: usize, first: &str, options: &MarkdownOptions) {
     out.push_str(&format!("# Slide {number}"));
-    if first.is_empty() {
-        return;
-    }
-    if !first.contains(['\x0b', '\u{2028}']) {
-        out.push(' ');
-        out.push_str(&escape::text(first));
-        return;
-    }
-    let (title, rest) = first
-        .split_once('\r')
-        .map_or((first, None), |(a, b)| (a, Some(b)));
-    let title = escape::trim_block_breaks(title);
+    let title = escape::trim_block_breaks(first);
     if !title.is_empty() {
+        let normalized;
+        let title = if title.contains('\r') {
+            normalized = title.replace('\r', " ");
+            &normalized
+        } else {
+            title
+        };
         out.push(' ');
         out.push_str(&escape::heading(title, options.line_break_style));
     }
-    if let Some(body) = rest {
-        out.push('\r');
-        write_slide_text(out, body, options);
-    }
 }
 
-/// Escape literal slide text. PowerPoint uses a vertical tab for a manual break.
+/// PowerPoint uses CR between paragraphs and VT for a manual break within one.
 pub(super) fn write_slide_text(out: &mut String, text: &str, options: &MarkdownOptions) {
-    if !text.contains(['\x0b', '\u{2028}']) {
-        out.push_str(&escape::text(text));
-        return;
-    }
-    // Native paragraph/run separators stay separate from manual breaks.
-    // In particular a manual break before a paragraph boundary is terminal.
-    for part in text.split_inclusive(['\r', '\n']) {
-        let body = part.strip_suffix(['\r', '\n']).unwrap_or(part);
-        out.push_str(&escape::paragraph(body, options.line_break_style));
-        out.push_str(&part[body.len()..]);
+    for (index, paragraph) in text.split('\r').enumerate() {
+        let paragraph = if index > 0 {
+            out.push_str("\n\n");
+            paragraph.strip_prefix('\n').unwrap_or(paragraph)
+        } else {
+            paragraph
+        };
+        if !paragraph.contains(['\x0b', '\u{2028}']) {
+            out.push_str(&escape::text(paragraph));
+            continue;
+        }
+        // LF separates text runs and shapes. A manual break at either edge
+        // of such a block has no following or preceding inline content.
+        for part in paragraph.split_inclusive('\n') {
+            let body = part.strip_suffix('\n').unwrap_or(part);
+            out.push_str(&escape::paragraph(body, options.line_break_style));
+            out.push_str(&part[body.len()..]);
+        }
     }
 }
 
@@ -214,16 +213,18 @@ fn split_title_and_body(text: &str) -> (&str, &str) {
 mod tests {
     use super::*;
     #[test]
-    fn a_manual_break_after_a_native_paragraph_mark_is_in_the_slide_body() {
-        for (style, br) in [(LineBreakStyle::Soft, "\n"), (LineBreakStyle::Hard, "\\\n")] {
+    fn native_paragraphs_stay_in_titles_and_separate_body_paragraphs() {
+        for (style, title_br, body_br) in [
+            (LineBreakStyle::Soft, " ", "\n"),
+            (LineBreakStyle::Hard, "<br>", "\\\n"),
+        ] {
             let mut out = String::new();
-            write_slide_heading(
-                &mut out,
-                1,
-                "Title\rbody\x0bcontinues\x0b",
-                &MarkdownOptions::new().with_line_break_style(style),
-            );
-            assert_eq!(out, format!("# Slide 1 Title\rbody{br}continues"));
+            let options = MarkdownOptions::new().with_line_break_style(style);
+            write_slide_heading(&mut out, 1, "Title\rbody\x0bcontinues\x0b", &options);
+            assert_eq!(out, format!("# Slide 1 Title body{title_br}continues"));
+            out.clear();
+            write_slide_text(&mut out, "One\x0b\rTwo\x0bthree\r\nFour", &options);
+            assert_eq!(out, format!("One\n\nTwo{body_br}three\n\nFour"));
         }
     }
 }

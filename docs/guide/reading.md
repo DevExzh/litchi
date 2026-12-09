@@ -341,7 +341,9 @@ between text runs and emits no extra characters for `a:br`. In slide headings,
 the same break becomes a space. Hard marks explicit DrawingML breaks,
 including repeated breaks between the same two runs. Binary PowerPoint manual
 breaks become LF in body text and a space in slide headings. Hard writes a
-backslash followed by LF in the body and `<br>` in headings. For ODP, a whole-file
+backslash followed by LF in the body and `<br>` in headings. A binary PowerPoint
+paragraph mark (CR) becomes a blank line in the body and a space in the title
+in either style. For ODP, a whole-file
 export reads each stored paragraph. A detached ODP slide supplies flattened
 title, body and shape text, so hard mode treats embedded line feeds within
 each of those strings as line breaks.

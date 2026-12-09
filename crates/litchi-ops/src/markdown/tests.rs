@@ -996,6 +996,25 @@ fn rtf_manual_breaks_in_field_results_and_notes_keep_their_positions() {
 
 #[cfg(feature = "ppt")]
 #[test]
+fn binary_slide_carriage_returns_stay_in_titles_and_split_body_paragraphs() {
+    let file = crate::open(test_data("govdocs1/ppt/123307.ppt")).unwrap();
+    for style in [
+        litchi_markdown::LineBreakStyle::Soft,
+        litchi_markdown::LineBreakStyle::Hard,
+    ] {
+        let md = file
+            .to_markdown_with_options(&MarkdownOptions::new().with_line_break_style(style))
+            .unwrap();
+        let heading = md.lines().next().unwrap();
+        assert!(heading.starts_with("# Slide 1 Keshia Guinn"));
+        assert!(heading.contains("David McKay") && heading.contains("Bryan Parson"));
+        assert!(md.contains("Tom Baugh, Manager\n\nMary L. Kincaid"));
+        assert!(!md.contains('\r'));
+    }
+}
+
+#[cfg(feature = "ppt")]
+#[test]
 fn binary_slide_breaks_use_the_heading_or_body_spelling() {
     for (path, soft, hard) in [
         (
