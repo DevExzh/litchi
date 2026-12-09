@@ -106,17 +106,105 @@ pub(super) fn master_flags(
     }
 }
 
+/// Source metacharacter sites in one drawing. The same layout can feed
+/// slides with different footer strings, so keep the sites after resolving
+/// the master's display text. Literal asterisks have no entry here.
+pub(super) type Fields = std::collections::HashMap<u32, Vec<FieldSite>>;
+
+pub(super) struct FieldSite {
+    pub paragraph: usize,
+    pub run: usize,
+    pub marker: Marker,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Marker {
+    Number,
+    Header,
+    Footer,
+    GenericDate,
+    Date(u8),
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct Context<'a> {
+    pub source: Option<&'a Source>,
+    pub number: Option<u32>,
+}
+
+pub(super) fn resolve(body: &mut TextBody, sites: &[FieldSite], context: Context<'_>) {
+    let Context { source, number } = context;
+    for site in sites {
+        let Some(run) = body
+            .paragraphs
+            .get_mut(site.paragraph)
+            .and_then(|p| p.runs.get_mut(site.run))
+        else {
+            continue;
+        };
+        let (kind, text) = match site.marker {
+            Marker::Number => (
+                Some(FieldKind::SlideNumber),
+                number.map_or_else(|| "‹#›".to_owned(), |n| n.to_string()),
+            ),
+            Marker::Header => (
+                None,
+                source
+                    .and_then(Source::display_header)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+            Marker::Footer => (
+                None,
+                source
+                    .and_then(Source::display_footer)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+            Marker::GenericDate if source.is_some_and(|s| !s.options.use_current_datetime) => (
+                None,
+                source
+                    .and_then(Source::display_user_date)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
+            Marker::GenericDate | Marker::Date(_) => {
+                let format = match site.marker {
+                    Marker::Date(n) => n,
+                    _ => source.map_or(1, |s| (s.options.datetime_format.get() + 1).min(13)),
+                };
+                (
+                    Some(FieldKind::DateTimeFormat(format)),
+                    source
+                        .and_then(Source::display_user_date)
+                        .unwrap_or_default()
+                        .to_owned(),
+                )
+            },
+        };
+        run.field = kind;
+        run.text = text;
+    }
+}
+
 pub(super) enum Page<'a> {
     Slide {
         number: u32,
         local: bool,
         layout: &'a [Shape],
+        fields: &'a Fields,
     },
     SlideMaster,
     PrintMaster,
 }
 
-pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, omit: bool) {
+pub(super) fn apply(
+    shapes: &mut Vec<Shape>,
+    fields: &Fields,
+    source: &Source,
+    page: Page<'_>,
+    omit: bool,
+) {
     let (page_number, inherited): (_, &[Shape]) = match page {
         Page::Slide { number, layout, .. } => (Some(number), layout),
         _ => (None, &[]),
@@ -151,11 +239,30 @@ pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, om
         let template = inherited
             .iter()
             .find(|s| matches(s) && !(s.id == 0 && s.hidden && s.xfrm.is_none()));
+        let marked = existing.map_or_else(
+            || matches!(page, Page::Slide { fields, .. } if template.is_some_and(|s| fields.contains_key(&s.id))),
+            |i| fields.contains_key(&shapes[i].id),
+        );
         let shape = match existing {
             Some(index) => &mut shapes[index],
             None => {
                 let mut shape = if let Some(template) = template {
-                    template.clone()
+                    let mut shape = template.clone();
+                    if let Page::Slide { fields, number, .. } = page {
+                        if let (Some(body), Some(sites)) =
+                            (&mut shape.text, fields.get(&template.id))
+                        {
+                            resolve(
+                                body,
+                                sites,
+                                Context {
+                                    source: Some(source),
+                                    number: Some(number),
+                                },
+                            );
+                        }
+                    }
+                    shape
                 } else {
                     // The display bit alone cannot draw a field: PowerPoint
                     // places it at the matching placeholder. Preserve dormant
@@ -178,6 +285,9 @@ pub(super) fn apply(shapes: &mut Vec<Shape>, source: &Source, page: Page<'_>, om
         };
         if !visible && !matches!(page, Page::SlideMaster) {
             shape.hidden = true;
+        }
+        if marked {
+            continue;
         }
         // Recent PowerPoint versions store the slide's actual text on the
         // shape. The CString supplies it for older decks or empty placeholders.

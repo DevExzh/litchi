@@ -211,6 +211,32 @@ fn print_masters_and_slide_specific_footer_text_and_fields_are_reachable() {
 }
 
 #[test]
+fn marked_master_text_resolves_at_its_position_for_each_slide() {
+    let (pkg, _) = reopen(include_bytes!(
+        "../../../test-data/ole/ppt/marked-footer.ppt"
+    ));
+    let opc = pkg.opc().unwrap();
+    for (part, prefix) in [
+        ("/ppt/slideMasters/slideMaster1.xml", "Global Slide Footer"),
+        ("/ppt/slideLayouts/slideLayout1.xml", "Global Slide Footer"),
+        ("/ppt/slides/slide1.xml", "Global Slide Footer"),
+        ("/ppt/slides/slide2.xml", "per-slide footer"),
+    ] {
+        let text = xml(opc, part);
+        for value in [
+            prefix,
+            "Naval Research Laboratory",
+            "Martin Marcus",
+            "May 17, 2001",
+        ] {
+            assert!(text.contains(value), "{part}: {value}");
+        }
+        assert!(!text.contains("*Naval") && !text.contains("*May") && !text.contains(">*<"));
+    }
+    assert!(xml(opc, "/ppt/slides/slide1.xml").contains("type=\"datetime1\""));
+}
+
+#[test]
 fn embedded_graph_with_an_ole_presentation_stream_preserves_the_plotted_data() {
     let input = include_bytes!("../../../test-data/poi/test-data/slideshow/bug61881.ppt");
     let (package, report) = reopen(input);

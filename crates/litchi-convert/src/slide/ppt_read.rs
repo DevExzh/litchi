@@ -232,7 +232,7 @@ struct Reader<'p, 'r, 'o> {
     objects: HashMap<u32, litchi_ppt::embedded::object::Definition>,
     retained_media_bytes: usize,
     compact_paths: bool,
-    first_slide_number: u32,
+    drawing_fields: super::headers::Fields,
     hyperlinks: Option<litchi_ppt::Hyperlinks>,
     /// The color scheme in effect for the drawing being read.
     scheme: [RGBColor; 8],
@@ -276,7 +276,7 @@ pub(crate) fn read(
         objects: HashMap::new(),
         retained_media_bytes: 0,
         compact_paths: false,
-        first_slide_number: 1,
+        drawing_fields: Default::default(),
         hyperlinks,
         scheme: default_scheme(),
     };
@@ -430,7 +430,6 @@ impl Reader<'_, '_, '_> {
             self.recorder.converted(Category::SlideSize, 1);
         }
 
-        self.first_slide_number = first;
         let mut deck = Deck {
             width: if width > 0 { width } else { 9_144_000 },
             height: if height > 0 { height } else { 6_858_000 },
@@ -477,7 +476,23 @@ impl Reader<'_, '_, '_> {
             let record = main.record();
             let scheme = scheme_from_record(record).unwrap_or_else(default_scheme);
             self.scheme = scheme;
-            let mut shapes = self.drawing(record, Host::Master(index), &[])?;
+            let defaults = super::headers::local(
+                record,
+                litchi_ppt::HeaderFooterParent::MainMaster,
+                index,
+                slide_defaults.as_ref(),
+                self.recorder,
+                Location::Master { index },
+            )?;
+            let (mut shapes, fields) = self.drawing(
+                record,
+                Host::Master(index),
+                &[],
+                super::headers::Context {
+                    source: defaults.as_ref(),
+                    number: None,
+                },
+            )?;
             let (title_style, body_style, other_style) = self.master_styles(record);
             let theme = Theme {
                 name: None,
@@ -494,18 +509,16 @@ impl Reader<'_, '_, '_> {
                 minor_east_asian: None,
             };
             let background = self.background(record, Host::Master(index))?;
-            let defaults = super::headers::local(
-                record,
-                litchi_ppt::HeaderFooterParent::MainMaster,
-                index,
-                slide_defaults.as_ref(),
-                self.recorder,
-                Location::Master { index },
-            )?;
             if !modern_master(record)
                 && let Some(hf) = &defaults
             {
-                super::headers::apply(&mut shapes, hf, super::headers::Page::SlideMaster, false);
+                super::headers::apply(
+                    &mut shapes,
+                    &fields,
+                    hf,
+                    super::headers::Page::SlideMaster,
+                    false,
+                );
             }
             deck.masters.push(Master {
                 header_footer: super::headers::master_flags(
@@ -524,14 +537,14 @@ impl Reader<'_, '_, '_> {
                 other_style,
                 layouts: Vec::new(),
             });
-            master_headers.push(defaults);
+            master_headers.push((defaults, fields));
             master_ids.push(main.identity().master_id());
             self.recorder.converted(Category::MastersLayouts, 1);
         }
         if deck.masters.is_empty() {
             deck.masters.push(Master::default());
             master_ids.push(0);
-            master_headers.push(slide_defaults);
+            master_headers.push((slide_defaults, Default::default()));
         }
         deck.theme = deck.masters[0].theme.clone();
         self.recorder.converted(Category::Themes, 1);
@@ -547,9 +560,25 @@ impl Reader<'_, '_, '_> {
                 .unwrap_or(0);
             let record = title.record();
             self.scheme = scheme_from_record(record).unwrap_or_else(default_scheme);
-            let shapes = self.drawing(record, Host::Master(master), &[])?;
-            let background = self.background(record, Host::Master(master))?;
             let layout = deck.masters[master].layouts.len();
+            let defaults = super::headers::local(
+                record,
+                litchi_ppt::HeaderFooterParent::Slide,
+                layout,
+                master_headers[master].0.as_ref(),
+                self.recorder,
+                Location::Layout { index: layout },
+            )?;
+            let (shapes, fields) = self.drawing(
+                record,
+                Host::Master(master),
+                &[],
+                super::headers::Context {
+                    source: defaults.as_ref(),
+                    number: None,
+                },
+            )?;
+            let background = self.background(record, Host::Master(master))?;
             deck.masters[master].layouts.push(Layout {
                 name: Some(role_name(LayoutRole::Title).to_owned()),
                 role: LayoutRole::Title,
@@ -557,15 +586,10 @@ impl Reader<'_, '_, '_> {
                 background,
                 hide_master_shapes: !slide_atom(record).follow_master_objects,
             });
-            let defaults = super::headers::local(
-                record,
-                litchi_ppt::HeaderFooterParent::Slide,
-                layout,
-                master_headers[master].as_ref(),
-                self.recorder,
-                Location::Layout { index: layout },
-            )?;
-            title_masters.insert(title.identity().master_id(), (master, layout, defaults));
+            title_masters.insert(
+                title.identity().master_id(),
+                (master, layout, defaults, fields),
+            );
             self.recorder.converted(Category::MastersLayouts, 1);
         }
 
@@ -581,10 +605,19 @@ impl Reader<'_, '_, '_> {
         ] {
             if let Some(record) = record {
                 self.scheme = scheme_from_record(record).unwrap_or_else(default_scheme);
-                let mut shapes = self.drawing(record, Host::PrintMaster, &[])?;
+                let (mut shapes, fields) = self.drawing(
+                    record,
+                    Host::PrintMaster,
+                    &[],
+                    super::headers::Context {
+                        source: print_defaults.as_ref(),
+                        number: None,
+                    },
+                )?;
                 if !modern_print && let Some(hf) = &print_defaults {
                     super::headers::apply(
                         &mut shapes,
+                        &fields,
                         hf,
                         super::headers::Page::PrintMaster,
                         false,
@@ -644,7 +677,7 @@ impl Reader<'_, '_, '_> {
             );
             let defaults = title
                 .and_then(|t| t.2.as_ref())
-                .or(master_headers[master].as_ref());
+                .or(master_headers[master].0.as_ref());
             let role = if title.is_some() {
                 LayoutRole::Title
             } else {
@@ -682,12 +715,24 @@ impl Reader<'_, '_, '_> {
             } else {
                 scheme_from_record(slide.record()).unwrap_or_else(default_scheme)
             };
-            let shapes = self.drawing(
+            let hf = super::headers::local(
+                slide.record(),
+                litchi_ppt::HeaderFooterParent::Slide,
+                index,
+                defaults,
+                self.recorder,
+                Location::Slide { slide: index },
+            )?;
+            let number = deck.first_slide_number.saturating_add(index as u32);
+            let (mut shapes, fields) = self.drawing(
                 slide.record(),
                 Host::Slide(index),
                 slide.outline_text_bodies(),
+                super::headers::Context {
+                    source: hf.as_ref(),
+                    number: Some(number),
+                },
             )?;
-            let mut shapes = shapes;
             while let Some(equation) = equations.next_if(|equation| equation.slide() == index) {
                 let native = match equation.equation_native() {
                     Ok(native) => native,
@@ -724,20 +769,16 @@ impl Reader<'_, '_, '_> {
                 .record()
                 .find_child(RecordType::RoundTripContentMasterId12Atom)
                 .is_some();
-            if let Some(hf) = super::headers::local(
-                slide.record(),
-                litchi_ppt::HeaderFooterParent::Slide,
-                index,
-                defaults,
-                self.recorder,
-                Location::Slide { slide: index },
-            )? && !modern_fields
+            if let Some(hf) = hf
+                && !modern_fields
             {
                 super::headers::apply(
                     &mut shapes,
+                    &fields,
                     &hf,
                     super::headers::Page::Slide {
-                        number: deck.first_slide_number.saturating_add(index as u32),
+                        number,
+                        fields: title.map_or(&master_headers[master].1, |t| &t.3),
                         local: slide
                             .record()
                             .find_child(RecordType::HeadersFooters)
@@ -949,9 +990,10 @@ impl Reader<'_, '_, '_> {
         record: &Record,
         host: Host,
         outline: &[litchi_ppt::OutlineTextBody],
-    ) -> Result<Vec<Shape>> {
+        context: super::headers::Context<'_>,
+    ) -> Result<(Vec<Shape>, super::headers::Fields)> {
         let Some(drawing) = record.find_child(RecordType::PPDrawing) else {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         };
         let parsed = match odraw::parse(drawing.data.as_slice(), &odraw::Limits::default()) {
             Ok(parsed) => parsed,
@@ -961,17 +1003,17 @@ impl Reader<'_, '_, '_> {
                     host.location(),
                     Reason::UnreadableSource,
                 )?;
-                return Ok(Vec::new());
+                return Ok(Default::default());
             },
         };
         self.compact_paths = super::geometry::dense(&parsed);
         let mut shapes = Vec::with_capacity(parsed.len());
         for (index, shape) in parsed.iter().enumerate() {
-            if let Some(converted) = self.shape(shape, host, index, outline, 0)? {
+            if let Some(converted) = self.shape(shape, host, index, outline, 0, context)? {
                 shapes.push(converted);
             }
         }
-        Ok(shapes)
+        Ok((shapes, std::mem::take(&mut self.drawing_fields)))
     }
 
     /// The background fill of a slide or master drawing.
@@ -1031,6 +1073,7 @@ impl Reader<'_, '_, '_> {
         index: usize,
         outline: &[litchi_ppt::OutlineTextBody],
         depth: usize,
+        context: super::headers::Context<'_>,
     ) -> Result<Option<Shape>> {
         let location = Location::Shape {
             container: host.container(),
@@ -1103,7 +1146,7 @@ impl Reader<'_, '_, '_> {
             Kind::Group | Kind::Table => {
                 let bounds = shape.group_bounds().copied();
                 if kind == Kind::Table {
-                    if let Some(table) = self.table(shape, host, outline)? {
+                    if let Some(table) = self.table(shape, host, outline, context)? {
                         let mut table_shape = Shape::new(shape.id(), ShapeKind::Table(table));
                         table_shape.xfrm = xfrm;
                         table_shape.name = name;
@@ -1114,7 +1157,7 @@ impl Reader<'_, '_, '_> {
                 let mut children = Vec::new();
                 for (child_index, child) in shape.children().iter().enumerate() {
                     if let Some(converted) =
-                        self.shape(child, host, child_index, outline, depth + 1)?
+                        self.shape(child, host, child_index, outline, depth + 1, context)?
                     {
                         children.push(converted);
                     }
@@ -1203,23 +1246,7 @@ impl Reader<'_, '_, '_> {
                 self.fill(shape, host)?
             };
             converted.line = self.line(shape, spt);
-            converted.text = self.text(shape, outline, host, location)?;
-            // The `*` a slide-number placeholder holds is the slide-number
-            // field ([MS-PPT] 2.13.27 SlideNumberMCAtom).
-            if matches!(
-                placeholder.map(|p| p.kind),
-                Some(PlaceholderKind::SlideNumber)
-            ) && let Some(text) = &mut converted.text
-            {
-                let number = match host {
-                    Host::Slide(index) => self
-                        .first_slide_number
-                        .saturating_add(index as u32)
-                        .to_string(),
-                    Host::Master(_) | Host::PrintMaster => "‹#›".to_owned(),
-                };
-                super::headers::update_field(text, super::model::FieldKind::SlideNumber, &number);
-            }
+            converted.text = self.text(shape, outline, location, context)?;
             if let Some(text) = &mut converted.text {
                 text.props = body_props(props);
             }
@@ -1704,8 +1731,8 @@ impl Reader<'_, '_, '_> {
         &mut self,
         shape: &odraw::Shape<'_>,
         outline: &[litchi_ppt::OutlineTextBody],
-        host: Host,
         location: Location,
+        context: super::headers::Context<'_>,
     ) -> Result<Option<TextBody>> {
         let Some(textbox) = shape.textbox() else {
             return Ok(None);
@@ -1742,19 +1769,21 @@ impl Reader<'_, '_, '_> {
                 for mark in marks {
                     use litchi_ppt::MetacharKind as K;
                     let kind = match mark.kind() {
-                        K::SlideNumber => super::model::FieldKind::SlideNumber,
-                        K::DateTime => super::model::FieldKind::DateTimeFormat(
+                        K::SlideNumber => super::headers::Marker::Number,
+                        K::Footer => super::headers::Marker::Footer,
+                        K::Header => super::headers::Marker::Header,
+                        K::GenericDate => super::headers::Marker::GenericDate,
+                        K::DateTime => super::headers::Marker::Date(
                             mark.datetime_format().map_or(1, |f| f.get() + 1),
                         ),
                         K::RtfDateTime => {
                             self.recorder.degraded(
                                 Category::Fields,
                                 location,
-                                Reason::CachedValueOnly,
+                                Reason::Approximated,
                             )?;
-                            continue;
+                            super::headers::Marker::Date(1)
                         },
-                        _ => continue,
                     };
                     if let std::collections::hash_map::Entry::Vacant(entry) =
                         fields.entry(mark.position() as usize)
@@ -1774,18 +1803,17 @@ impl Reader<'_, '_, '_> {
                     .degraded(Category::Fields, location, Reason::UnreadableSource)?
             },
         }
-        let number = match host {
-            Host::Slide(index) => Some(self.first_slide_number.saturating_add(index as u32)),
-            _ => None,
-        };
-        let body = self.paragraphs(
+        let (mut body, sites) = self.paragraphs(
             extractor.text(),
             extractor.runs(),
             extractor.paragraph_runs(),
             &interactions,
             &mut fields,
-            number,
         );
+        if !sites.is_empty() {
+            super::headers::resolve(&mut body, &sites, context);
+            self.drawing_fields.insert(shape.id(), sites);
+        }
         if !fields.is_empty() {
             self.recorder
                 .degraded(Category::Fields, location, Reason::CachedValueOnly)?;
@@ -1800,9 +1828,9 @@ impl Reader<'_, '_, '_> {
         runs: &[litchi_ppt::text_run::TextRun],
         paragraph_runs: &[litchi_ppt::text_run::ParagraphRun],
         links: &[(usize, usize, Link)],
-        fields: &mut HashMap<usize, super::model::FieldKind>,
-        number: Option<u32>,
-    ) -> TextBody {
+        fields: &mut HashMap<usize, super::headers::Marker>,
+    ) -> (TextBody, Vec<super::headers::FieldSite>) {
+        let mut sites = Vec::new();
         let characters: Vec<char> = text.chars().collect();
         let run_at = |position: usize| {
             runs.iter()
@@ -1851,17 +1879,12 @@ impl Reader<'_, '_, '_> {
                         if let Some((props, text)) = current.take() {
                             paragraph.runs.push(text_run(text, props));
                         }
-                        let text = if field == super::model::FieldKind::SlideNumber {
-                            number.map_or_else(|| "‹#›".to_owned(), |n| n.to_string())
-                        } else {
-                            String::new()
-                        };
-                        paragraph.runs.push(Run {
-                            text,
-                            props,
-                            line_break: false,
-                            field: Some(field),
+                        sites.push(super::headers::FieldSite {
+                            paragraph: body.paragraphs.len(),
+                            run: paragraph.runs.len(),
+                            marker: field,
                         });
+                        paragraph.runs.push(text_run(String::new(), props));
                         continue;
                     }
                     if character == '\u{b}' {
@@ -1911,7 +1934,7 @@ impl Reader<'_, '_, '_> {
         if text.ends_with('\r') && body.paragraphs.len() > 1 {
             body.paragraphs.pop();
         }
-        body
+        (body, sites)
     }
 
     fn para_props(&self, formatting: &ParagraphRunFormatting) -> ParaProps {
@@ -2010,6 +2033,7 @@ impl Reader<'_, '_, '_> {
         shape: &odraw::Shape<'_>,
         host: Host,
         outline: &[litchi_ppt::OutlineTextBody],
+        context: super::headers::Context<'_>,
     ) -> Result<Option<Table>> {
         struct CellShape {
             left: i64,
@@ -2039,7 +2063,7 @@ impl Reader<'_, '_, '_> {
                 lines.push((bounds, self.line(child, 20)));
             } else {
                 let text = self
-                    .text(child, outline, host, location)?
+                    .text(child, outline, location, context)?
                     .map(|mut text| {
                         text.props = body_props(child.props());
                         text
