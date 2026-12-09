@@ -589,3 +589,193 @@ fn live_fields_keep_cached_results_and_bookmark_targets() {
     assert!(content.contains("xlink:href=\"#target\""));
     assert!(content.contains("text:ref-name=\"target\""));
 }
+
+/// The value of `name` on the start tag of an element's XML.
+fn start_attribute<'a>(xml: &'a str, name: &str) -> Option<&'a str> {
+    let tag = &xml[..xml.find('>')?];
+    let at = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+    Some(&tag[at..at + tag[at..].find('"')?])
+}
+
+/// `n` in an ODF number format of the `1`, `a`, `A`, `i` and `I` kinds.
+fn odf_number(format: &str, n: u32) -> String {
+    let roman = |n: u32| {
+        let mut n = n;
+        let mut out = String::new();
+        for (value, digits) in [
+            (1000, "m"),
+            (900, "cm"),
+            (500, "d"),
+            (400, "cd"),
+            (100, "c"),
+            (90, "xc"),
+            (50, "l"),
+            (40, "xl"),
+            (10, "x"),
+            (9, "ix"),
+            (5, "v"),
+            (4, "iv"),
+            (1, "i"),
+        ] {
+            while n >= value {
+                out.push_str(digits);
+                n -= value;
+            }
+        }
+        out
+    };
+    let alpha = |n: u32| {
+        let letter = char::from(b'a' + u8::try_from((n - 1) % 26).unwrap());
+        letter
+            .to_string()
+            .repeat(usize::try_from((n - 1) / 26 + 1).unwrap())
+    };
+    match format {
+        "" => String::new(),
+        "a" => alpha(n),
+        "A" => alpha(n).to_uppercase(),
+        "i" => roman(n),
+        "I" => roman(n).to_uppercase(),
+        _ => n.to_string(),
+    }
+}
+
+/// The labels an ODF consumer shows on the body's top-level list items, in
+/// document order: the counters of each list chain (`text:continue-list`)
+/// and the prefix, displayed levels and suffix of the item's level style.
+fn odt_body_list_labels(odt: &[u8]) -> Vec<String> {
+    use litchi_odt::list_style::{Kind as LevelKind, parse};
+    use std::collections::HashMap;
+    let package = litchi_odf_common::core::OwnedPackage::from_bytes(odt.to_vec()).unwrap();
+    let part = |name| String::from_utf8(package.get_file(name).unwrap()).unwrap();
+    let limits = litchi_odf_common::XmlStreamLimits::default();
+    let mut styles = parse(&part("content.xml"), &limits).unwrap().styles;
+    styles.extend(parse(&part("styles.xml"), &limits).unwrap().styles);
+    let doc = litchi_odt::Package::from_bytes(odt)
+        .unwrap()
+        .document()
+        .unwrap();
+    let body = doc.body().unwrap();
+    let mut chains: HashMap<String, Vec<Option<u32>>> = HashMap::new();
+    let mut labels = Vec::new();
+    for item in body.nodes().filter(|n| n.kind() == Kind::ListItem) {
+        let mut lists = Vec::new();
+        let mut outer = item.parent();
+        let mut nested = false;
+        while let Some(node) = outer {
+            match node.kind() {
+                Kind::List => lists.push(node),
+                Kind::Cell | Kind::Frame | Kind::TextBox => nested = true,
+                _ => {},
+            }
+            outer = node.parent();
+        }
+        let Some(&top) = lists.last() else { continue };
+        if nested || item.xml().starts_with("<text:list-header") {
+            continue;
+        }
+        let id = start_attribute(top.xml(), "xml:id").unwrap().to_owned();
+        if !chains.contains_key(&id) {
+            let counters = start_attribute(top.xml(), "text:continue-list")
+                .and_then(|from| chains.get(from).cloned())
+                .unwrap_or_else(|| vec![None; 10]);
+            chains.insert(id.clone(), counters);
+        }
+        let style_name = start_attribute(top.xml(), "text:style-name").unwrap();
+        let style = styles.iter().find(|s| s.name == style_name).unwrap();
+        let depth = lists.len();
+        let number_of = |level: usize| match style.level(u16::try_from(level).unwrap()) {
+            Some(level) => match &level.kind {
+                LevelKind::Number(number) => Some(number.clone()),
+                _ => None,
+            },
+            None => None,
+        };
+        let counters = chains.get_mut(&id).unwrap();
+        let label = match number_of(depth) {
+            Some(number) => {
+                let start: u32 = number
+                    .start_value
+                    .map_or(1, |v| v.as_str().parse().unwrap());
+                let value = counters[depth].map_or(start, |v| v + 1);
+                counters[depth] = Some(value);
+                let shown: usize = number
+                    .display_levels
+                    .map_or(1, |v| v.as_str().parse().unwrap());
+                let mut text = number.prefix.clone().unwrap_or_default();
+                let numbers: Vec<String> = (depth + 1 - shown..=depth)
+                    .map(|level| {
+                        let format = number_of(level)
+                            .and_then(|n| n.format)
+                            .map(|f| f.as_str().to_owned())
+                            .unwrap_or_default();
+                        let value = counters[level].unwrap_or(1);
+                        odf_number(&format, value)
+                    })
+                    .collect();
+                text.push_str(&numbers.join("."));
+                text.push_str(number.suffix.as_deref().unwrap_or_default());
+                text
+            },
+            None => String::from("bullet"),
+        };
+        for deeper in &mut counters[depth + 1..] {
+            *deeper = None;
+        }
+        labels.push(label);
+    }
+    labels
+}
+
+#[test]
+fn doc_list_labels_come_from_level_references() {
+    let path = common::corpus_root().join("word/word-math-navigation.doc");
+    let input = common::read(&path);
+    let source = litchi_doc::Package::from_bytes(&input).unwrap();
+    let expected: Vec<String> = source
+        .document()
+        .elements_with_list_labels()
+        .unwrap()
+        .into_iter()
+        .filter_map(|e| e.label)
+        .map(|label| label.unwrap().text().to_owned())
+        .collect();
+    assert_eq!(expected, ["1.", "1.1.", "2."]);
+    let output = convert(&input, FileFormat::Odt, &Options::new()).unwrap();
+    assert_eq!(output.report.findings_in(Category::Numbering).count(), 0);
+    assert_eq!(odt_body_list_labels(&output.output), expected);
+}
+
+#[test]
+fn no_word_fixture_writes_a_percent_placeholder_into_a_list_label() {
+    let dir = common::corpus_root().join("word");
+    let mut seen = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let stem = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let ext = path.extension().and_then(std::ffi::OsStr::to_str);
+        if !matches!(ext, Some("doc" | "docx")) || stem.contains("encrypted") {
+            continue;
+        }
+        let out = convert(&common::read(&path), FileFormat::Odt, &Options::new()).unwrap();
+        let package = litchi_odf_common::core::OwnedPackage::from_bytes(out.output).unwrap();
+        for part in ["styles.xml", "content.xml"] {
+            let xml = String::from_utf8(package.get_file(part).unwrap()).unwrap();
+            for attribute in ["style:num-prefix=\"", "style:num-suffix=\""] {
+                for (at, _) in xml.match_indices(attribute) {
+                    let value = &xml[at + attribute.len()..];
+                    let value = &value[..value.find('"').unwrap()];
+                    seen += 1;
+                    assert!(
+                        !value
+                            .as_bytes()
+                            .windows(2)
+                            .any(|w| w[0] == b'%' && w[1].is_ascii_digit()),
+                        "{stem}.{ext:?} {part}: {attribute}{value}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(seen > 0);
+}

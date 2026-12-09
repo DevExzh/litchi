@@ -16,6 +16,85 @@ pub(super) fn number_format(n: NumberFormat) -> Option<&'static str> {
     }
 }
 
+/// Writes the numbering attributes of level `index` from its Word level
+/// text: the literals before the first and after the last level
+/// reference become the prefix and suffix, and the references the
+/// displayed levels. Returns whether the label is approximated.
+///
+/// ODF shows the consecutive levels ending at the item's own level, joined
+/// by dots; any other combination is approximated. A level text without
+/// references is a fixed label. A `%` digit sequence left in a literal is
+/// an undefined Word placeholder and is not written.
+fn number_label(
+    a: &mut String,
+    text: &[LevelText],
+    index: usize,
+    format: &str,
+    start: u32,
+) -> bool {
+    let mut approximated = false;
+    let mut literal = |parts: &[LevelText]| {
+        let mut out = String::new();
+        for part in parts {
+            if let LevelText::Literal(s) = part {
+                let mut chars = s.chars().peekable();
+                while let Some(c) = chars.next() {
+                    if c == '%' && chars.peek().is_some_and(char::is_ascii_digit) {
+                        chars.next();
+                        approximated = true;
+                    } else {
+                        out.push(c);
+                    }
+                }
+            }
+        }
+        out
+    };
+    let levels: Vec<usize> = text
+        .iter()
+        .filter_map(|v| match v {
+            LevelText::Level(n) => Some(usize::from(*n)),
+            LevelText::Literal(_) => None,
+        })
+        .collect();
+    let Some(first) = text.iter().position(|v| matches!(v, LevelText::Level(_))) else {
+        attr(a, "style:num-format", "");
+        let label = literal(text);
+        if !label.is_empty() {
+            attr(a, "style:num-prefix", &label);
+        }
+        return approximated;
+    };
+    let last = text
+        .iter()
+        .rposition(|v| matches!(v, LevelText::Level(_)))
+        .unwrap_or(first);
+    attr(a, "style:num-format", format);
+    attr(a, "text:start-value", &start.to_string());
+    for (name, parts) in [
+        ("style:num-prefix", &text[..first]),
+        ("style:num-suffix", &text[last + 1..]),
+    ] {
+        let value = literal(parts);
+        if !value.is_empty() {
+            attr(a, name, &value);
+        }
+    }
+    if levels.len() > 1 {
+        attr(a, "text:display-levels", &levels.len().to_string());
+    }
+    let chain = levels
+        .iter()
+        .copied()
+        .eq((index + 1).saturating_sub(levels.len())..=index);
+    let separators = text[first..=last].windows(2).all(|w| match w {
+        [LevelText::Level(_), LevelText::Literal(s)] => s == ".",
+        [LevelText::Literal(_), LevelText::Level(_)] => true,
+        _ => false,
+    });
+    approximated || !chain || !separators
+}
+
 impl Writer<'_, '_, '_> {
     pub(super) fn list_styles(&mut self, out: &mut String) -> Result<()> {
         // Heading level and list membership are independent in Word. Prevent
@@ -92,59 +171,11 @@ impl Writer<'_, '_, '_> {
                         "1"
                     },
                 };
-                attr(&mut a, "style:num-format", format);
                 let start = overrides
                     .iter()
                     .find(|(n, _)| usize::from(*n) == i)
                     .map_or(level.start, |(_, v)| *v);
-                attr(&mut a, "text:start-value", &start.to_string());
-                let levels: Vec<_> = level
-                    .text
-                    .iter()
-                    .filter_map(|v| match v {
-                        LevelText::Level(n) => Some(usize::from(*n)),
-                        _ => None,
-                    })
-                    .collect();
-                let prefix = level
-                    .text
-                    .iter()
-                    .take_while(|v| matches!(v, LevelText::Literal(_)))
-                    .filter_map(|v| {
-                        if let LevelText::Literal(s) = v {
-                            Some(s.as_str())
-                        } else {
-                            None
-                        }
-                    })
-                    .collect::<String>();
-                attr(&mut a, "style:num-prefix", &prefix);
-                if !levels.is_empty() {
-                    let suffix = level
-                        .text
-                        .iter()
-                        .rev()
-                        .take_while(|v| matches!(v, LevelText::Literal(_)))
-                        .collect::<Vec<_>>();
-                    let suffix = suffix
-                        .into_iter()
-                        .rev()
-                        .filter_map(|v| {
-                            if let LevelText::Literal(s) = v {
-                                Some(s.as_str())
-                            } else {
-                                None
-                            }
-                        })
-                        .collect::<String>();
-                    attr(&mut a, "style:num-suffix", &suffix);
-                    attr(&mut a, "text:display-levels", &levels.len().to_string());
-                    let chain = levels
-                        .iter()
-                        .copied()
-                        .eq((i + 1).saturating_sub(levels.len())..=i);
-                    if !chain || level.text.windows(3).any(|w|matches!(w,[LevelText::Level(_),LevelText::Literal(s),LevelText::Level(_)] if s!=".")) {self.loss(Category::Numbering,loc)?;}
-                } else if !format.is_empty() {
+                if number_label(&mut a, &level.text, i, format, start) {
                     self.loss(Category::Numbering, loc)?;
                 }
                 "text:list-level-style-number"
