@@ -71,19 +71,14 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
         }
 
         let (first_line, body) = split_title_and_body(text);
-        // An ATX heading occupies one Markdown source line. A multiline
-        // title belongs below the numbered heading so its breaks can render.
-        let (first_line, body) = if options.line_break_style == LineBreakStyle::Hard
-            && first_line.contains(['\x0b', '\u{2028}'])
-        {
-            ("", text.as_str())
-        } else {
-            (first_line, body)
-        };
         let header_text = if first_line.is_empty() {
             format!("# Slide {}", slide_num)
         } else {
-            format!("# Slide {} {}", slide_num, escape::text(first_line))
+            format!(
+                "# Slide {} {}",
+                slide_num,
+                escape::heading(first_line, options.line_break_style)
+            )
         };
 
         content_md.push_str(&header_text);
@@ -104,14 +99,17 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
 
 /// Text for a slide, with explicit breaks distinguished from run and shape separators.
 pub(super) fn slide_text(slide: &Slide, options: &MarkdownOptions) -> Result<String> {
+    #[cfg(any(feature = "pptx", feature = "odp"))]
     let hard = options.line_break_style == LineBreakStyle::Hard;
+    #[cfg(not(any(feature = "pptx", feature = "odp")))]
+    let _ = options;
     match slide {
         #[cfg(feature = "pptx")]
         Slide::Pptx(data) if hard && !data.line_breaks.is_empty() => {
             Ok(marked_slide_text(&data.text, &data.line_breaks))
         },
         #[cfg(feature = "ppt")]
-        Slide::Ppt(data) if hard && !data.line_breaks.is_empty() => {
+        Slide::Ppt(data) if !data.line_breaks.is_empty() => {
             Ok(marked_slide_text(&data.text, &data.line_breaks))
         },
         #[cfg(feature = "odp")]
@@ -210,15 +208,15 @@ fn odp_text(page: &litchi_odp::scene::Page) -> Option<String> {
 
 /// Escape literal slide text. PowerPoint uses a vertical tab for a manual break.
 pub(super) fn write_slide_text(out: &mut String, text: &str, options: &MarkdownOptions) {
-    if options.line_break_style == LineBreakStyle::Hard {
-        for (i, part) in text.split(['\x0b', '\u{2028}']).enumerate() {
-            if i > 0 {
-                out.push_str("\\\n");
-            }
-            out.push_str(&escape::text(part));
+    let separator = match options.line_break_style {
+        LineBreakStyle::Soft => "\n",
+        LineBreakStyle::Hard => "\\\n",
+    };
+    for (i, part) in text.split(['\x0b', '\u{2028}']).enumerate() {
+        if i > 0 {
+            out.push_str(separator);
         }
-    } else {
-        out.push_str(&escape::text(text));
+        out.push_str(&escape::text(part));
     }
 }
 

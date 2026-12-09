@@ -742,6 +742,40 @@ fn rtf_manual_breaks_in_field_results_and_notes_keep_their_positions() {
     assert!(markdown.contains("X\\\n    Y\n    Z"), "{markdown:?}");
 }
 
+#[cfg(feature = "ppt")]
+#[test]
+fn binary_slide_breaks_use_the_heading_or_body_spelling() {
+    for (path, soft, hard) in [
+        (
+            "govdocs1/ppt/213579.ppt",
+            "ramps to solve",
+            "ramps<br>to solve",
+        ),
+        (
+            "poi/test-data/slideshow/41246-1.ppt",
+            "stupidity. \n\\-\\- Prof.",
+            "stupidity. \\\n\\-\\- Prof.",
+        ),
+        (
+            "poi/test-data/slideshow/bug61881.ppt",
+            "Liver Injury  FDA",
+            "Liver Injury<br><br>FDA",
+        ),
+    ] {
+        let file = crate::open(test_data(path)).unwrap();
+        for (style, expected) in [
+            (litchi_markdown::LineBreakStyle::Soft, soft),
+            (litchi_markdown::LineBreakStyle::Hard, hard),
+        ] {
+            let markdown = file
+                .to_markdown_with_options(&MarkdownOptions::new().with_line_break_style(style))
+                .unwrap();
+            assert!(markdown.contains(expected), "{path}: {expected:?}");
+            assert!(!markdown.contains('\x0b'), "{path}");
+        }
+    }
+}
+
 #[cfg(feature = "odp")]
 #[test]
 fn odp_hard_breaks_distinguish_lines_from_separate_paragraphs() {

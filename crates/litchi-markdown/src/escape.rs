@@ -61,6 +61,34 @@ pub fn paragraph(input: &str, style: crate::LineBreakStyle) -> Cow<'_, str> {
     Cow::Owned(output)
 }
 
+/// Escape the literal text of an ATX heading. A manual break is a space in
+/// soft mode and an inline HTML break in hard mode.
+#[must_use]
+pub fn heading(input: &str, style: crate::LineBreakStyle) -> Cow<'_, str> {
+    let Some(first) = input.find(['\r', '\n', '\x0b', '\u{2028}']) else {
+        return text(input);
+    };
+    let mut output = text(&input[..first]).into_owned();
+    let mut chars = input[first..].chars().peekable();
+    while let Some(c) = chars.next() {
+        if matches!(c, '\r' | '\n' | '\x0b' | '\u{2028}') {
+            if c == '\r' {
+                chars.next_if_eq(&'\n');
+            }
+            output.push_str(match style {
+                crate::LineBreakStyle::Soft => " ",
+                crate::LineBreakStyle::Hard => "<br>",
+            });
+        } else {
+            if is_markup(c) {
+                output.push('\\');
+            }
+            output.push(c);
+        }
+    }
+    Cow::Owned(output)
+}
+
 /// Encode a URI for use in an angle-bracket Markdown link destination.
 ///
 /// `CommonMark` permits balanced parentheses in this form, but whitespace,
@@ -133,7 +161,12 @@ pub fn link_title(input: &str) -> Cow<'_, str> {
 }
 
 fn needs_backslash(input: &str, line_start: usize, index: usize, character: char) -> bool {
-    if matches!(
+    is_markup(character)
+        || (matches!(character, '.' | ')') && is_ordered_list_delimiter(input, line_start, index))
+}
+
+fn is_markup(character: char) -> bool {
+    matches!(
         character,
         '\\' | '`'
             | '*'
@@ -153,10 +186,7 @@ fn needs_backslash(input: &str, line_start: usize, index: usize, character: char
             | '~'
             | '='
             | '$'
-    ) {
-        return true;
-    }
-    matches!(character, '.' | ')') && is_ordered_list_delimiter(input, line_start, index)
+    )
 }
 
 fn is_ordered_list_delimiter(input: &str, line_start: usize, index: usize) -> bool {
