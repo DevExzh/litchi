@@ -480,6 +480,53 @@ mod docx {
     }
 
     #[test]
+    fn heading_breaks_do_not_leave_emphasis_open_at_style_changes() {
+        let bytes = styled_docx(concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:rPr><w:b/></w:rPr><w:t>Bold</w:t><w:br/></w:r><w:r><w:t>plain</w:t></w:r></w:p>"#,
+            r#"<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>plain</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:br/><w:t>Bold</w:t><w:br/></w:r></w:p></w:body></w:document>"#
+        ));
+        let file = crate::open_bytes(bytes).unwrap();
+        for (style, br) in [
+            (litchi_markdown::LineBreakStyle::Soft, " "),
+            (litchi_markdown::LineBreakStyle::Hard, "<br>"),
+        ] {
+            let md = file
+                .to_markdown_with_options(&MarkdownOptions::new().with_line_break_style(style))
+                .unwrap();
+            assert_eq!(
+                md,
+                format!("# **Bold**{br}plain\n\n# plain{br}**Bold**\n\n")
+            );
+        }
+    }
+
+    #[test]
+    fn docx_terminal_and_break_only_runs_emit_no_break_marker() {
+        let bytes = styled_docx(concat!(
+            r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>"#,
+            "<w:p><w:r><w:t>End</w:t><w:br/></w:r></w:p>",
+            "<w:p><w:r><w:br/></w:r></w:p>",
+            "<w:p><w:r><w:rPr><w:b/></w:rPr><w:br/></w:r><w:r><w:t>Next</w:t></w:r></w:p></w:body></w:document>"
+        ));
+        let file = crate::open_bytes(bytes).unwrap();
+        for style in [
+            litchi_markdown::LineBreakStyle::Soft,
+            litchi_markdown::LineBreakStyle::Hard,
+        ] {
+            for styled in [false, true] {
+                let options = MarkdownOptions::new()
+                    .with_line_break_style(style)
+                    .with_styles(styled);
+                assert_eq!(
+                    file.to_markdown_with_options(&options).unwrap(),
+                    "End\n\n\n\nNext\n\n"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn docx_heading_manual_break_uses_atx_inline_syntax() {
         let bytes = styled_docx(
             r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Title</w:t><w:br/><w:t>Subtitle</w:t></w:r></w:p></w:body></w:document>"#,
@@ -762,6 +809,47 @@ mod docx {
         assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
         assert_eq!(error.suggestion(), Some("enable the `yaml` cargo feature"));
     }
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn a_manual_note_break_before_a_link_is_internal_to_the_note() {
+    let file = crate::open_bytes(br#"{\rtf1 Body{\footnote One\line {\field{\*\fldinst HYPERLINK "http://x.y/"}{\fldrslt Two}}\line}\par}"#.to_vec()).unwrap();
+    let hard = MarkdownOptions::new().with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+    let md = file.to_markdown_with_options(&hard).unwrap();
+    assert!(md.contains("One\\\n    [Two](<http://x.y/>)\n"), "{md:?}");
+}
+
+#[cfg(feature = "rtf")]
+#[test]
+fn rtf_drops_a_manual_break_immediately_before_a_paragraph_mark() {
+    let file = crate::open_bytes(br"{\rtf1 End\line\par Next\par}".to_vec()).unwrap();
+    for style in [
+        litchi_markdown::LineBreakStyle::Soft,
+        litchi_markdown::LineBreakStyle::Hard,
+    ] {
+        let md = file
+            .to_markdown_with_options(&MarkdownOptions::new().with_line_break_style(style))
+            .unwrap();
+        assert_eq!(md, "End\n\nNext\n\n");
+    }
+}
+
+#[cfg(all(feature = "ppt", feature = "pptx"))]
+#[test]
+fn slide_block_edges_keep_the_title_and_drop_terminal_manual_breaks() {
+    let hard = MarkdownOptions::new().with_line_break_style(litchi_markdown::LineBreakStyle::Hard);
+    let ppt = crate::open(test_data("govdocs1/ppt/164517.ppt"))
+        .unwrap()
+        .to_markdown_with_options(&hard)
+        .unwrap();
+    assert!(ppt.starts_with("# Slide 1 What Does an End User Want?\n\n"));
+    assert!(!ppt.contains("\\\n\n"));
+    let pptx = crate::open(test_data("ooxml/pptx/smartart-simple.pptx"))
+        .unwrap()
+        .to_markdown_with_options(&hard)
+        .unwrap();
+    assert!(pptx.starts_with("# Slide 1 This file contains a SmartArt diagram\n\nTesting:"));
 }
 
 #[cfg(feature = "rtf")]

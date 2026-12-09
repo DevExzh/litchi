@@ -41,23 +41,53 @@ pub fn text(input: &str) -> Cow<'_, str> {
     Cow::Owned(output)
 }
 
-/// Escape literal paragraph text and render its manual line breaks in the
-/// requested style. Renderer-owned block separators are written separately.
+/// Remove manual breaks outside the visible content of a complete block.
+/// Horizontal whitespace on a content line is retained.
+#[must_use]
+pub fn trim_block_breaks(input: &str) -> &str {
+    let is_break = |c| matches!(c, '\r' | '\n' | '\x0b' | '\u{2028}');
+    let leading = input.len() - input.trim_start().len();
+    let trailing = input.trim_end().len();
+    if leading > trailing {
+        return if input.contains(is_break) { "" } else { input };
+    }
+    let start = input[..leading]
+        .rmatch_indices(is_break)
+        .next()
+        .map_or(0, |(at, c)| at + c.len());
+    let end = input[trailing..]
+        .find(is_break)
+        .map_or(input.len(), |at| trailing + at);
+    &input[start..end]
+}
+
+/// Escape a complete literal paragraph. Only manual breaks between its
+/// contents receive the selected Markdown spelling.
 #[must_use]
 pub fn paragraph(input: &str, style: crate::LineBreakStyle) -> Cow<'_, str> {
-    let escaped = text(input);
-    if style == crate::LineBreakStyle::Soft || !escaped.contains('\n') {
-        return escaped;
+    let input = trim_block_breaks(input);
+    let marks = ['\r', '\n', '\x0b', '\u{2028}'];
+    if !input.contains(marks) {
+        return text(input);
     }
-    let mut output = String::with_capacity(escaped.len());
-    for line in escaped.split_inclusive('\n') {
-        if let Some(line) = line.strip_suffix('\n') {
-            output.push_str(line.strip_suffix('\r').unwrap_or(line));
-            output.push_str("\\\n");
-        } else {
-            output.push_str(line);
+    let separator = match style {
+        crate::LineBreakStyle::Soft => "\n",
+        crate::LineBreakStyle::Hard => "\\\n",
+    };
+    let mut output = String::with_capacity(input.len());
+    let mut start = 0;
+    for (at, c) in input.match_indices(marks) {
+        if at < start {
+            continue;
+        }
+        output.push_str(&text(&input[start..at]));
+        output.push_str(separator);
+        start = at + c.len();
+        if c == "\r" && input.as_bytes().get(start) == Some(&b'\n') {
+            start += 1;
         }
     }
+    output.push_str(&text(&input[start..]));
     Cow::Owned(output)
 }
 
@@ -208,6 +238,15 @@ fn is_ordered_list_delimiter(input: &str, line_start: usize, index: usize) -> bo
 mod tests {
     use super::{link_destination, link_title, text};
     use std::borrow::Cow;
+
+    #[test]
+    fn hard_breaks_have_text_on_both_sides() {
+        let hard = crate::LineBreakStyle::Hard;
+        assert_eq!(super::paragraph("End\n", hard), "End");
+        assert_eq!(super::paragraph("\n", hard), "");
+        assert_eq!(super::paragraph("\r\nA\nB\n \t", hard), "A\\\nB");
+        assert_eq!(super::paragraph("End\\\n", hard), r"End\\");
+    }
 
     #[test]
     fn borrows_plain_text() {

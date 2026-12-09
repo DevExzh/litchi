@@ -3,7 +3,9 @@
 
 #[cfg(feature = "yaml")]
 use litchi_core::Metadata;
-use litchi_markdown::{LineBreakStyle, MarkdownOptions, escape};
+#[cfg(any(test, feature = "pptx", feature = "odp"))]
+use litchi_markdown::LineBreakStyle;
+use litchi_markdown::{MarkdownOptions, escape};
 
 #[cfg(any(feature = "yaml", feature = "odp"))]
 use crate::view::presentation::Inner;
@@ -71,17 +73,7 @@ fn convert_in_format(view: &PresentationView<'_>, options: &MarkdownOptions) -> 
         }
 
         let (first_line, body) = split_title_and_body(text);
-        let header_text = if first_line.is_empty() {
-            format!("# Slide {}", slide_num)
-        } else {
-            format!(
-                "# Slide {} {}",
-                slide_num,
-                escape::heading(first_line, options.line_break_style)
-            )
-        };
-
-        content_md.push_str(&header_text);
+        write_slide_heading(&mut content_md, *slide_num, first_line, options);
         content_md.push_str("\n\n");
 
         if !body.is_empty() {
@@ -210,17 +202,44 @@ fn odp_text(page: &litchi_odp::scene::Page) -> Option<String> {
     })
 }
 
+/// The binary reader can put several CR-separated paragraphs in its first
+/// text object. Only its first physical line is part of the ATX heading.
+fn write_slide_heading(out: &mut String, number: usize, first: &str, options: &MarkdownOptions) {
+    out.push_str(&format!("# Slide {number}"));
+    if first.is_empty() {
+        return;
+    }
+    if !first.contains(['\x0b', '\u{2028}']) {
+        out.push(' ');
+        out.push_str(&escape::text(first));
+        return;
+    }
+    let (title, rest) = first
+        .split_once('\r')
+        .map_or((first, None), |(a, b)| (a, Some(b)));
+    let title = escape::trim_block_breaks(title);
+    if !title.is_empty() {
+        out.push(' ');
+        out.push_str(&escape::heading(title, options.line_break_style));
+    }
+    if let Some(body) = rest {
+        out.push('\r');
+        write_slide_text(out, body, options);
+    }
+}
+
 /// Escape literal slide text. PowerPoint uses a vertical tab for a manual break.
 pub(super) fn write_slide_text(out: &mut String, text: &str, options: &MarkdownOptions) {
-    let separator = match options.line_break_style {
-        LineBreakStyle::Soft => "\n",
-        LineBreakStyle::Hard => "\\\n",
-    };
-    for (i, part) in text.split(['\x0b', '\u{2028}']).enumerate() {
-        if i > 0 {
-            out.push_str(separator);
-        }
-        out.push_str(&escape::text(part));
+    if !text.contains(['\x0b', '\u{2028}']) {
+        out.push_str(&escape::text(text));
+        return;
+    }
+    // Native paragraph/run separators stay separate from manual breaks.
+    // In particular a manual break before a paragraph boundary is terminal.
+    for part in text.split_inclusive(['\r', '\n']) {
+        let body = part.strip_suffix(['\r', '\n']).unwrap_or(part);
+        out.push_str(&escape::paragraph(body, options.line_break_style));
+        out.push_str(&part[body.len()..]);
     }
 }
 
@@ -242,4 +261,22 @@ fn metadata(view: &PresentationView<'_>) -> Result<Option<Metadata>> {
 
 fn split_title_and_body(text: &str) -> (&str, &str) {
     text.split_once('\n').unwrap_or((text, ""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_manual_break_after_a_native_paragraph_mark_is_in_the_slide_body() {
+        for (style, br) in [(LineBreakStyle::Soft, "\n"), (LineBreakStyle::Hard, "\\\n")] {
+            let mut out = String::new();
+            write_slide_heading(
+                &mut out,
+                1,
+                "Title\rbody\x0bcontinues\x0b",
+                &MarkdownOptions::new().with_line_break_style(style),
+            );
+            assert_eq!(out, format!("# Slide 1 Title\rbody{br}continues"));
+        }
+    }
 }

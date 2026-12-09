@@ -207,7 +207,7 @@ impl RtfContext {
                     results,
                     document.note_line_breaks(index),
                     style,
-                )?,
+                ),
             ));
         }
         if !in_notes.is_empty() {
@@ -373,26 +373,7 @@ impl RtfContext {
     /// The Markdown of the field results after the document's last
     /// paragraph mark, as paragraphs, or an empty string.
     pub(super) fn trailing_markdown(&self, style: LineBreakStyle) -> String {
-        let mut markdown = String::new();
-        for segment in &self.trailing {
-            match segment {
-                Segment::Text(text) => markdown.push_str(&escape::paragraph(text, style)),
-                Segment::Break => {
-                    let kept = markdown.trim_end().len();
-                    markdown.truncate(kept);
-                    markdown.push_str("\n\n");
-                },
-                Segment::Link {
-                    text,
-                    destination,
-                    title,
-                } => {
-                    markdown.push('[');
-                    markdown.push_str(&escape::paragraph(text, style));
-                    super::writer::write_link_end(&mut markdown, destination, title.as_deref());
-                },
-            }
-        }
+        let mut markdown = render_segments(&self.trailing, style, "\n\n");
         let kept = markdown.trim_end().len();
         markdown.truncate(kept);
         if !markdown.is_empty() {
@@ -546,78 +527,51 @@ fn note_markdown(
     mut results: Vec<(usize, Vec<Segment>)>,
     manual: &[usize],
     style: LineBreakStyle,
-) -> Result<String> {
-    if results.is_empty() && (style == LineBreakStyle::Soft || manual.is_empty()) {
-        return Ok(content
-            .trim()
-            .lines()
-            .map(|line| escape::text(line.trim_end()).into_owned())
-            .collect::<Vec<_>>()
-            .join("\n"));
-    }
-    results.sort_by_key(|(position, _)| *position);
-    // Each line as text to escape and Markdown to keep.
-    let mut lines: Vec<Vec<(bool, String)>> = vec![Vec::new()];
-    let push_text = |lines: &mut Vec<Vec<(bool, String)>>, text: &str, offset: usize| {
-        let mut start = 0;
-        for (at, _) in text.match_indices('\n') {
-            if style == LineBreakStyle::Hard && manual.binary_search(&(offset + at)).is_ok() {
-                continue;
-            }
-            if let Some(line) = lines.last_mut() {
-                line.push((false, text[start..at].trim_end_matches('\r').to_owned()));
-            }
-            lines.push(Vec::new());
-            start = at + 1;
-        }
-        if let Some(line) = lines.last_mut() {
-            line.push((false, text[start..].trim_end_matches('\r').to_owned()));
-        }
+) -> String {
+    let manual = if style == LineBreakStyle::Hard {
+        manual
+    } else {
+        &[]
     };
-    let mut at = 0usize;
-    for (position, segments) in results {
+    results.sort_by_key(|(position, _)| *position);
+    let mut segments = Vec::new();
+    let mut at = 0;
+    for (position, fields) in results {
         let position = floor_boundary(content, position.clamp(at, content.len()));
-        push_text(&mut lines, &content[at..position], at);
+        push_lines(&mut segments, &content[at..position], at, manual);
         at = position;
-        for segment in segments {
+        segments.extend(fields);
+    }
+    push_lines(&mut segments, &content[at..], at, manual);
+    render_segments(&segments, style, "\n").trim().to_owned()
+}
+
+/// Keep manual breaks pending across field and link boundaries, just as in a body paragraph.
+fn render_segments(segments: &[Segment], style: LineBreakStyle, separator: &str) -> String {
+    let mut output = String::new();
+    let options = litchi_markdown::MarkdownOptions::new().with_line_break_style(style);
+    for (index, block) in segments
+        .split(|segment| matches!(segment, Segment::Break))
+        .enumerate()
+    {
+        if index > 0 {
+            output.push_str(separator);
+        }
+        let mut writer = super::writer::MarkdownWriter::new(options);
+        for segment in block {
             match segment {
-                Segment::Text(text) => {
-                    if let Some(line) = lines.last_mut() {
-                        line.push((false, text));
-                    }
-                },
-                Segment::Break => lines.push(Vec::new()),
+                Segment::Text(text) => writer.write_literal(text),
                 Segment::Link {
                     text,
                     destination,
                     title,
-                } => {
-                    let mut link = String::from("[");
-                    link.push_str(&escape::paragraph(&text, style));
-                    super::writer::write_link_end(&mut link, &destination, title.as_deref());
-                    if let Some(current) = lines.last_mut() {
-                        current.push((true, link));
-                    }
-                },
+                } => writer.write_plain_link(text, destination, title.as_deref()),
+                Segment::Break => {},
             }
         }
+        output.push_str(writer.finish().trim_end());
     }
-    push_text(&mut lines, &content[at..], at);
-    let rendered: Vec<String> = lines
-        .into_iter()
-        .map(|line| {
-            let mut out = String::new();
-            for (markdown, piece) in line {
-                if markdown {
-                    out.push_str(&piece);
-                } else {
-                    out.push_str(&escape::paragraph(&piece, style));
-                }
-            }
-            out.trim_end().to_owned()
-        })
-        .collect();
-    Ok(rendered.join("\n").trim().to_owned())
+    output
 }
 
 /// The deepest nesting of field results the export reads.

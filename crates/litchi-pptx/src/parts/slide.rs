@@ -1018,6 +1018,8 @@ struct SemanticTextParser<'a> {
     paragraph_separator: &'a str,
     line_breaks: Option<&'a mut Vec<std::ops::Range<usize>>>,
     after_line_break: bool,
+    /// First break in this paragraph, until its first text node begins.
+    leading_breaks: Option<usize>,
     /// Depth of the foreign `*:t` element (not DrawingML `a:t`) whose
     /// subtree is being skipped, if any.
     foreign_text_depth: Option<usize>,
@@ -1047,6 +1049,7 @@ impl<'a> SemanticTextParser<'a> {
             paragraph_separator,
             line_breaks: None,
             after_line_break: false,
+            leading_breaks: None,
             foreign_text_depth: None,
             tolerance: ToleranceReport::default(),
             raw_validated: false,
@@ -1151,12 +1154,21 @@ impl<'a> SemanticTextParser<'a> {
     }
 
     fn begin_text(&mut self) -> Result<()> {
+        let leading = self.leading_breaks.take();
         if !self.output.is_empty() {
             self.append_output(self.paragraph_separator)?;
             if self.after_line_break
-                && let Some(last) = self.line_breaks.as_deref_mut().and_then(|v| v.last_mut())
+                && let Some(breaks) = self.line_breaks.as_deref_mut()
             {
-                last.end = self.output.len();
+                let end = self.output.len();
+                if let Some(first) = leading {
+                    // Leading breaks follow the synthetic paragraph separator.
+                    for mark in &mut breaks[first..] {
+                        *mark = end..end;
+                    }
+                } else if let Some(last) = breaks.last_mut() {
+                    last.end = end;
+                }
             }
         }
         self.after_line_break = false;
@@ -1208,6 +1220,10 @@ impl<'a> SemanticTextParser<'a> {
             )?;
             self.active_text_depth = Some(self.budget.depth);
             self.text_has_payload = false;
+        } else if self.line_breaks.is_some()
+            && is_drawingml_element(namespace, element.name(), b"p")
+        {
+            self.leading_breaks = self.line_breaks.as_ref().map(|breaks| breaks.len());
         } else if self.line_breaks.is_some()
             && is_drawingml_element(namespace, element.name(), b"br")
         {
@@ -1280,8 +1296,11 @@ impl<'a> SemanticTextParser<'a> {
                 return Err(invalid("unbalanced DrawingML text element"));
             }
             self.finish_text()?
-        } else if self.after_line_break && is_drawingml_element(namespace, element.name(), b"p") {
+        } else if self.line_breaks.is_some()
+            && is_drawingml_element(namespace, element.name(), b"p")
+        {
             self.after_line_break = false;
+            self.leading_breaks = None;
         }
         Ok(())
     }

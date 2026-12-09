@@ -321,6 +321,7 @@ a line feed. Both styles separate paragraphs with a blank line and use
 values. Separate DOC and RTF cell paragraphs use a space in a pipe table
 and `<br>` in an HTML table. Fenced code blocks keep literal newlines. ATX headings keep
 one source line. Inside a heading, Soft uses a space and Hard uses `<br>`.
+Only breaks between a block’s contents produce line-break markup.
 
 In binary Word text extraction, a manual line break becomes LF. A page,
 section or column break becomes CR, the paragraph separator used by DOC.

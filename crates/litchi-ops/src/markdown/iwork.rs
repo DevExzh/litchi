@@ -89,7 +89,7 @@ fn keynote(file: &File, markdown: &mut String, options: &MarkdownOptions) -> Res
             Some(title) => {
                 markdown.push_str(&format!(
                     "# Slide {index} {}\n\n",
-                    escape::heading(title, options.line_break_style)
+                    escape::heading(escape::trim_block_breaks(title), options.line_break_style)
                 ));
             },
             None => markdown.push_str(&format!("# Slide {index}\n\n")),
@@ -104,17 +104,15 @@ fn keynote(file: &File, markdown: &mut String, options: &MarkdownOptions) -> Res
 
 /// Embedded line separators in text storage are distinct from paragraph marks.
 fn iwork_text<'a>(text: &'a str, options: &MarkdownOptions) -> Cow<'a, str> {
-    if options.line_break_style == litchi_markdown::LineBreakStyle::Hard
-        && text.contains(['\x0b', '\u{2028}'])
-    {
-        return Cow::Owned(
-            text.split(['\x0b', '\u{2028}'])
-                .map(escape::text)
-                .collect::<Vec<_>>()
-                .join("\\\n"),
-        );
+    if !text.contains(['\x0b', '\u{2028}']) {
+        return escape::text(text);
     }
-    escape::text(text)
+    Cow::Owned(
+        text.split('\n')
+            .map(|paragraph| escape::paragraph(paragraph, options.line_break_style))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    )
 }
 
 /// The text of a slide's title or body placeholder; a slide without one

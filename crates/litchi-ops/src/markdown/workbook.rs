@@ -132,7 +132,7 @@ impl Book<'_> {
         self.out.write_str("# ").map_err(byte_limit)?;
         self.out
             .write_str(&litchi_markdown::escape::heading(
-                name,
+                litchi_markdown::escape::trim_block_breaks(name),
                 self.options.line_break_style,
             ))
             .map_err(byte_limit)?;

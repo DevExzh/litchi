@@ -27,6 +27,8 @@ use super::{invariant, unrepresentable};
 use crate::Result;
 use crate::view::document::{Paragraph, Run, Table};
 
+const MANUAL_LINE_BREAKS: [char; 3] = ['\n', '\x0b', '\u{2028}'];
+
 /// Information about a detected list item.
 #[derive(Debug, Clone)]
 pub(crate) struct ListItemInfo {
@@ -186,6 +188,9 @@ pub(super) struct MarkdownWriter {
     options: MarkdownOptions,
     /// Whether the current physical block is an ATX heading.
     in_heading: bool,
+    has_inline_content: bool,
+    /// Manual breaks and intervening horizontal whitespace awaiting the next inline.
+    pending_breaks: String,
     /// Current formatting state to avoid duplicate markers
     current_bold: bool,
     current_italic: bool,
@@ -585,6 +590,8 @@ impl MarkdownWriter {
             buffer: String::with_capacity(4096), // Pre-allocate reasonable size
             options,
             in_heading: false,
+            has_inline_content: false,
+            pending_breaks: String::new(),
             current_bold: false,
             current_italic: false,
             current_strikethrough: false,
@@ -757,17 +764,100 @@ impl MarkdownWriter {
     }
 
     fn end_block(&mut self) {
-        self.buffer.push_str("\n\n");
+        self.pending_breaks.clear();
+        self.has_inline_content = false;
         self.in_heading = false;
+        self.buffer.push_str("\n\n");
     }
 
-    fn write_literal(&mut self, text: &str) {
-        let escaped = if self.in_heading {
-            escape::heading(text, self.options.line_break_style)
-        } else {
-            escape::paragraph(text, self.options.line_break_style)
-        };
-        self.buffer.push_str(&escaped);
+    fn flush_breaks(&mut self) {
+        self.buffer.push_str(&self.pending_breaks);
+        self.pending_breaks.clear();
+    }
+
+    fn begin_inline(&mut self) {
+        self.flush_breaks();
+        self.has_inline_content = true;
+    }
+
+    fn begin_text(&mut self, text: &str) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+        if text
+            .chars()
+            .any(|c| !c.is_whitespace() && !c.is_ascii_control())
+        {
+            self.begin_inline();
+        } else if !self.pending_breaks.is_empty() {
+            self.pending_breaks.push_str(text);
+            return false;
+        }
+        true
+    }
+
+    fn defer_heading_space(&mut self, whitespace: &str) {
+        self.pending_breaks.extend(whitespace.chars().map(|c| {
+            if MANUAL_LINE_BREAKS.contains(&c) {
+                ' '
+            } else {
+                c
+            }
+        }));
+    }
+
+    fn manual_break(&mut self) {
+        if self.has_inline_content {
+            self.pending_breaks
+                .push_str(match (self.in_heading, self.options.line_break_style) {
+                    (true, litchi_markdown::LineBreakStyle::Soft) => " ",
+                    (true, litchi_markdown::LineBreakStyle::Hard) => "<br>",
+                    (false, litchi_markdown::LineBreakStyle::Soft) => "\n",
+                    (false, litchi_markdown::LineBreakStyle::Hard) => "\\\n",
+                });
+        }
+    }
+
+    pub(super) fn write_literal(&mut self, text: &str) {
+        if self.in_heading && self.options.line_break_style == litchi_markdown::LineBreakStyle::Soft
+        {
+            // Defer terminal breaks even in an inline style. A following run
+            // may close its emphasis before the space, or the block may end.
+            let content_end = text.trim_end().len();
+            let at = text[content_end..]
+                .find(MANUAL_LINE_BREAKS)
+                .map_or(text.len(), |n| content_end + n);
+            let (shown, trailing) = text.split_at(at);
+            if self.begin_text(shown) {
+                self.buffer
+                    .push_str(&escape::heading(shown, self.options.line_break_style));
+            }
+            if self.has_inline_content {
+                self.defer_heading_space(trailing);
+            }
+            return;
+        }
+        for part in text.split_inclusive(MANUAL_LINE_BREAKS) {
+            let line = part.strip_suffix(MANUAL_LINE_BREAKS);
+            let literal = match line {
+                Some(line) => line.strip_suffix('\r').unwrap_or(line),
+                None => part,
+            };
+            if self.begin_text(literal) {
+                self.buffer.push_str(&escape::text(literal));
+            }
+            if line.is_some() {
+                self.manual_break();
+            }
+        }
+    }
+
+    #[cfg(feature = "rtf")]
+    pub(super) fn write_plain_link(&mut self, text: &str, destination: &str, title: Option<&str>) {
+        self.flush_breaks();
+        self.buffer.push('[');
+        self.write_literal(text);
+        write_link_end(&mut self.buffer, destination, title);
     }
 
     fn write_html_literal(&mut self, text: &str) {
@@ -793,7 +883,7 @@ impl MarkdownWriter {
     fn write_list_prefix(&mut self, list_info: &ListItemInfo) -> Result<()> {
         #[cfg(feature = "doc")]
         if list_info.list_type == ListType::Label {
-            self.write_literal(&list_info.marker);
+            self.buffer.push_str(&escape::text(&list_info.marker));
             return Ok(());
         }
         let spaces = match list_info.indent {
@@ -1157,6 +1247,7 @@ impl MarkdownWriter {
             crate::Error::new(crate::Code::CorruptFile, "an ODT hyperlink has no target")
         })?;
         self.close_formatting();
+        self.flush_breaks();
         self.buffer.push('[');
         self.write_literal(&link_text);
         self.buffer.push_str("](<");
@@ -1198,6 +1289,7 @@ impl MarkdownWriter {
                 && link.start_run == run_index
             {
                 self.close_formatting();
+                self.flush_breaks();
                 self.buffer.push('[');
             }
             while let Some(equation) =
@@ -1250,11 +1342,13 @@ impl MarkdownWriter {
                     for image in images {
                         // An embedded object whose preview could not be
                         // resolved degrades to its alt-text placeholder.
+                        self.begin_inline();
                         image.write(&mut self.buffer);
                     }
                 },
                 RunProjection::Note(key) => {
                     self.close_formatting();
+                    self.begin_inline();
                     key.write_reference(&mut self.buffer);
                 },
             }
@@ -1339,6 +1433,7 @@ impl MarkdownWriter {
                 },
                 Piece::LinkStart => {
                     self.close_formatting();
+                    self.flush_breaks();
                     self.buffer.push('[');
                 },
                 Piece::LinkEnd { destination, title } => {
@@ -1348,11 +1443,13 @@ impl MarkdownWriter {
                 Piece::Note(key) => {
                     self.close_formatting();
                     self.note_referenced(key);
+                    self.begin_inline();
                     key.write_reference(&mut self.buffer);
                 },
                 #[cfg(feature = "doc")]
                 Piece::Image(image) => {
                     self.close_formatting();
+                    self.begin_inline();
                     image.write(&mut self.buffer);
                 },
             }
@@ -1369,6 +1466,7 @@ impl MarkdownWriter {
         let latex = equation_latex(omml)?;
         self.close_formatting();
         let equation = self.format_equation(&latex, true);
+        self.begin_inline();
         self.buffer.push_str(&equation);
         Ok(())
     }
@@ -1456,6 +1554,19 @@ impl MarkdownWriter {
         if self.current_bold {
             self.buffer.push_str("**");
             self.current_bold = false;
+        }
+    }
+
+    fn close_before_break(&mut self) {
+        if (self.current_bold || self.current_italic || self.current_strikethrough)
+            && self.buffer.ends_with([' ', '\t'])
+        {
+            let end = self.buffer.trim_end_matches([' ', '\t']).len();
+            let whitespace = self.buffer.split_off(end);
+            self.close_formatting();
+            self.buffer.push_str(&whitespace);
+        } else {
+            self.close_formatting();
         }
     }
 
@@ -1558,6 +1669,7 @@ impl MarkdownWriter {
         // First check if this run contains an equation
         if let Some(equation_markdown) = self.extract_equation_from_run(run)? {
             self.close_formatting();
+            self.begin_inline();
             self.buffer.push_str(&equation_markdown);
             return Ok(());
         }
@@ -1660,19 +1772,22 @@ impl MarkdownWriter {
             #[cfg(any(feature = "doc", feature = "docx"))]
             vertical_pos,
         };
-        if self.in_heading || !text.contains('\n') {
+        if !text.contains(MANUAL_LINE_BREAKS)
+            || (self.in_heading
+                && self.options.line_break_style == litchi_markdown::LineBreakStyle::Soft)
+        {
             self.write_styled_text(&text, formatting);
         } else {
-            for part in text.split_inclusive('\n') {
-                if let Some(line) = part.strip_suffix('\n') {
+            for part in text.split_inclusive(MANUAL_LINE_BREAKS) {
+                if let Some(line) = part.strip_suffix(MANUAL_LINE_BREAKS) {
                     let line = line.strip_suffix('\r').unwrap_or(line);
                     let visible = line.trim_end_matches([' ', '\t']);
                     if !visible.is_empty() {
                         self.write_styled_text(visible, formatting);
                     }
-                    self.close_formatting();
+                    self.close_before_break();
                     self.buffer.push_str(&line[visible.len()..]);
-                    self.write_literal("\n");
+                    self.manual_break();
                 } else {
                     self.write_styled_text(part, formatting);
                 }
@@ -1682,6 +1797,43 @@ impl MarkdownWriter {
     }
 
     fn write_styled_text(&mut self, text: &str, formatting: RunFormatting) {
+        let mut text = text;
+        if self.in_heading && self.options.line_break_style == litchi_markdown::LineBreakStyle::Soft
+        {
+            if text.trim().is_empty() && text.contains(MANUAL_LINE_BREAKS) {
+                self.write_literal(text);
+                return;
+            }
+            let changes_style = (
+                self.current_bold,
+                self.current_italic,
+                self.current_strikethrough,
+            ) != (formatting.bold, formatting.italic, formatting.strikethrough)
+                || formatting.underline;
+            if self.has_inline_content && changes_style {
+                let leading = &text[..text.len() - text.trim_start().len()];
+                let after_break = leading
+                    .rmatch_indices(MANUAL_LINE_BREAKS)
+                    .next()
+                    .map_or(0, |(i, c)| i + c.len());
+                if after_break > 0 || !self.pending_breaks.is_empty() {
+                    self.close_before_break();
+                    self.defer_heading_space(&text[..after_break]);
+                    text = &text[after_break..];
+                }
+            }
+        }
+        let text = if !self.pending_breaks.is_empty() {
+            let visible = text.trim_start_matches([' ', '\t']);
+            self.pending_breaks
+                .push_str(&text[..text.len() - visible.len()]);
+            visible
+        } else {
+            text
+        };
+        if !self.begin_text(text) {
+            return;
+        }
         let RunFormatting {
             bold,
             italic,
