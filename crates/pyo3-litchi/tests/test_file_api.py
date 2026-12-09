@@ -426,7 +426,8 @@ class NodeViewTests(ErrorAssertions):
                 "text": "test",
                 "preview": "A1",
                 "childCount": 0,
-                "format": {"type": "SharedString"},
+                # The formatted display follows the value and number format.
+                "format": {"type": "SharedString", "display": "test"},
                 "children": [],
             },
         )
