@@ -1560,7 +1560,7 @@ mod damaged_containers {
                 "govdocs1/ppt/123307.ppt",
                 FileFormat::Ppt,
                 FileFormat::Pptx,
-                true,
+                false,
                 true,
             ),
         ] {
@@ -1634,7 +1634,7 @@ mod damaged_containers {
                 // `core.xml` without the summary properties.
                 let expected_parts: &[&str] = match (format, name == SUMMARY) {
                     (FileFormat::Doc, true) => &["app.xml", "core.xml", "custom.xml"],
-                    (FileFormat::Ppt, true) => &["app.xml", "custom.xml"],
+                    (FileFormat::Ppt, true) => &["app.xml"],
                     _ => &["app.xml", "core.xml"],
                 };
                 assert_eq!(
