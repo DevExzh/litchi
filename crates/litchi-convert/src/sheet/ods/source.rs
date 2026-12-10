@@ -55,9 +55,7 @@ pub(in crate::sheet) fn opc(
             categories.insert(category);
         }
     }
-    if source == FileFormat::Xlsx && has_xlsx_sparklines(pkg, rec)? {
-        categories.insert(Category::Sparklines);
-    }
+
     // The writer reports these IR features at the workbook or sheet that
     // owns them. Keep a relationship-only finding for otherwise unseen data.
     if !workbook.external_books.is_empty() {
@@ -70,35 +68,4 @@ pub(in crate::sheet) fn opc(
         rec.dropped_fallback(category)?;
     }
     Ok(())
-}
-
-/// Inspect the worksheets linked to the workbook. The cell reader has
-/// already decoded these parts. Detached worksheet members stay compressed.
-fn has_xlsx_sparklines(pkg: &litchi_opc::OpcPackage, rec: &mut Recorder<'_>) -> Result<bool> {
-    use litchi_opc::constants::relationship_type::{STRICT_WORKSHEET, WORKSHEET};
-    let read = |e| Error::read(FileFormat::Xlsx, litchi_xlsx::Error::from(e));
-    let main = pkg.main_document_part().map_err(read)?;
-    let mut found = false;
-    for rel in main
-        .rels()
-        .iter()
-        .filter(|rel| !rel.is_external() && matches!(rel.reltype(), WORKSHEET | STRICT_WORKSHEET))
-    {
-        let uri = rel.target_partname().map_err(read)?;
-        let bytes = pkg.get_part(&uri).map_err(read)?.blob();
-        if let Ok(xml) = std::str::from_utf8(bytes)
-            && xml.contains("sparklineGroups")
-        {
-            match litchi_xlsx::sheet::sparklines::parse_groups(xml) {
-                Ok(groups) if !groups.is_empty() => found = true,
-                Err(_) => rec.degraded(
-                    Category::Sparklines,
-                    Location::Document,
-                    Reason::UnreadableSource,
-                )?,
-                _ => {},
-            }
-        }
-    }
-    Ok(found)
 }

@@ -58,6 +58,16 @@ impl Slide<'_> {
         &self,
     ) -> Result<(Vec<ShapeEnum<'static>>, crate::leniency::ToleranceReport)> {
         let mut report = crate::leniency::ToleranceReport::default();
+        if let Err(super::NoteReferenceError::MissingId(id)) = self.notes_descriptor {
+            report.record_at(
+                crate::SlideListDefect::MissingNotesId,
+                id,
+                crate::leniency::DefectLocation {
+                    persist_id: Some(self.persist_id),
+                    shape_id: None,
+                },
+            );
+        }
         // Find PPDrawing record
         let Some(ppdrawing) = self.record.find_child(RecordType::PPDrawing) else {
             return Ok((Vec::new(), report));
@@ -95,10 +105,12 @@ impl Slide<'_> {
         report: &mut crate::leniency::ToleranceReport,
     ) -> Result<Vec<ShapeEnum<'static>>> {
         // Extract Escher shapes from PPDrawing data
-        let escher_shapes = crate::odraw::parse(
+        let drawing = crate::odraw::parse_drawing(
             ppdrawing_data,
             &crate::odraw::limits_for_source(source_limits),
         )?;
+        report.append(drawing.tolerance_report());
+        let escher_shapes = drawing.into_shapes();
 
         // Convert Escher shapes to ShapeEnum with full property extraction
         let mut shapes = Vec::with_capacity(escher_shapes.len());

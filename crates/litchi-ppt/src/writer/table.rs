@@ -25,7 +25,9 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
+use super::text_format::Paragraph;
 use litchi_core::unit::{EMUS_PER_INCH, EMUS_PER_PT, PPT_MASTER_UNITS_PER_INCH, pt_to_emu_i32};
+use std::collections::BTreeMap;
 use zerocopy::IntoBytes;
 
 use super::core::WriteError;
@@ -103,6 +105,8 @@ pub struct Table {
     row_heights: Vec<i32>,
     /// Cell texts in row-major order (`rows * columns` entries).
     cells: Vec<String>,
+    paragraphs: BTreeMap<usize, Vec<Paragraph>>,
+    spans: Vec<(usize, usize)>,
     /// Cell fills and borders in row-major order.
     styles: Vec<CellStyle>,
 }
@@ -131,6 +135,8 @@ impl Table {
             column_widths: vec![pt_to_emu_i32(DEFAULT_COLUMN_WIDTH_PT); columns],
             row_heights: vec![pt_to_emu_i32(DEFAULT_ROW_HEIGHT_PT); rows],
             cells: vec![String::new(); rows * columns],
+            paragraphs: BTreeMap::new(),
+            spans: vec![(1, 1); rows * columns],
             styles: vec![CellStyle::default(); rows * columns],
         })
     }
@@ -174,7 +180,67 @@ impl Table {
                 self.rows, self.columns
             )));
         }
+        self.paragraphs.remove(&(row * self.columns + column));
         self.cells[row * self.columns + column] = text.into();
+        Ok(())
+    }
+
+    /// Set the cell's formatted paragraphs in reading order.
+    pub fn set_cell_paragraphs(
+        &mut self,
+        row: usize,
+        column: usize,
+        paragraphs: Vec<Paragraph>,
+    ) -> Result<(), WriteError> {
+        if row >= self.rows || column >= self.columns {
+            return Err(invalid("table cell is outside the grid"));
+        }
+        let index = row * self.columns + column;
+        let mut text = String::new();
+        for (n, p) in paragraphs.iter().enumerate() {
+            if n > 0 {
+                text.push('\r');
+            }
+            for run in &p.runs {
+                text.push_str(&run.text);
+            }
+        }
+        self.cells[index] = text;
+        self.paragraphs.insert(index, paragraphs);
+        Ok(())
+    }
+
+    /// Merge a rectangle of previously unmerged cells at its upper-left cell.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the rectangle overlaps a merge or extends outside the grid.
+    pub fn merge_cells(
+        &mut self,
+        row: usize,
+        column: usize,
+        rows: usize,
+        columns: usize,
+    ) -> Result<(), WriteError> {
+        if rows == 0
+            || columns == 0
+            || rows > self.rows.saturating_sub(row)
+            || columns > self.columns.saturating_sub(column)
+        {
+            return Err(invalid("table merge is outside the grid"));
+        }
+        for r in row..row + rows {
+            if self.spans[r * self.columns + column..r * self.columns + column + columns]
+                .iter()
+                .any(|span| *span != (1, 1))
+            {
+                return Err(invalid("table merges overlap"));
+            }
+        }
+        for r in row..row + rows {
+            self.spans[r * self.columns + column..r * self.columns + column + columns].fill((0, 0));
+        }
+        self.spans[row * self.columns + column] = (rows, columns);
         Ok(())
     }
 
@@ -190,9 +256,7 @@ impl Table {
         Ok(())
     }
 
-    /// Set one cell border. PPT's table cell is one OfficeArt shape, so all
-    /// sides are retained in the model and emitted as the closest native
-    /// line style. Equal side styles therefore round-trip without findings.
+    /// Set the line on one edge of a cell.
     pub fn set_cell_border(
         &mut self,
         row: usize,
@@ -291,7 +355,19 @@ impl Table {
     /// Number of `OfficeArt` shapes this table occupies in its drawing:
     /// one group shape plus one shape per cell.
     pub(crate) fn shape_count(&self) -> u32 {
-        1 + (self.rows * self.columns) as u32
+        1 + self
+            .spans
+            .iter()
+            .zip(&self.styles)
+            .filter(|((rows, _), _)| *rows != 0)
+            .map(|(_, style)| {
+                1 + if style.uniform() {
+                    0
+                } else {
+                    style.borders.iter().flatten().count() as u32
+                }
+            })
+            .sum::<u32>()
     }
 }
 
@@ -435,29 +511,46 @@ pub(crate) fn build_table_spgr_container(
 
     group.add_data(&header.build()?);
 
-    // Cell SpContainers in row-major order.
-    let mut cell_spid = group_spid + 1;
-    let mut cell_top = 0i32;
-    for row in 0..table.rows {
-        let row_height = emu_to_master_i32(table.row_heights[row]);
-        let mut cell_left = 0i32;
-        for column in 0..table.columns {
-            let cell_width = emu_to_master_i32(table.column_widths[column]);
-            let cell_index = row * table.columns + column;
-            let text = &table.cells[cell_index];
-            group.add_data(&build_cell_container(
-                cell_spid,
-                text,
-                cell_left,
-                cell_top,
-                cell_width,
-                row_height,
-                table.styles[cell_index],
-            )?);
-            cell_spid += 1;
-            cell_left += cell_width;
+    let coordinates = |sizes: &[i32]| {
+        let mut total = 0;
+        std::iter::once(0)
+            .chain(sizes.iter().map(|size| {
+                total += *size;
+                emu_to_master_i32(total)
+            }))
+            .collect::<Vec<_>>()
+    };
+    let x = coordinates(&table.column_widths);
+    let y = coordinates(&table.row_heights);
+    let mut spid = group_spid + 1;
+    for (index, &(rows, cols)) in table.spans.iter().enumerate() {
+        if rows == 0 {
+            continue;
         }
-        cell_top += row_height;
+        let (row, col) = (index / table.columns, index % table.columns);
+        let bounds = ChildAnchor {
+            left: x[col],
+            top: y[row],
+            right: x[col + cols],
+            bottom: y[row + rows],
+        };
+        let style = table.styles[index];
+        group.add_data(&build_cell_container(
+            spid,
+            &table.cells[index],
+            table.paragraphs.get(&index).map(Vec::as_slice),
+            bounds,
+            style,
+        )?);
+        spid += 1;
+        if !style.uniform() {
+            for (side, border) in style.borders.iter().enumerate() {
+                if let Some(border) = border {
+                    group.add_data(&border_line(spid, bounds, side, *border)?);
+                    spid += 1;
+                }
+            }
+        }
     }
 
     group.build()
@@ -502,12 +595,10 @@ fn build_table_properties(row_heights_emu: &[i32]) -> Result<Vec<u8>, Error> {
 
 /// Build one cell `SpContainer` (rectangle shape + anchor + text).
 fn build_cell_container(
-    cell_spid: u32,
+    spid: u32,
     text: &str,
-    left: i32,
-    top: i32,
-    width: i32,
-    height: i32,
+    paragraphs: Option<&[Paragraph]>,
+    bounds: ChildAnchor,
     style: CellStyle,
 ) -> Result<Vec<u8>, Error> {
     let mut cell = EscherBuilder::new(header_version::CONTAINER, 0, record_type::SP_CONTAINER);
@@ -515,7 +606,7 @@ fn build_cell_container(
     let mut sp = EscherBuilder::new(header_version::SP, shape_type::RECTANGLE, record_type::SP);
     sp.add_data(
         EscherSpData::with_flags(
-            cell_spid,
+            spid,
             ShapeFlags::CHILD | ShapeFlags::HAVE_ANCHOR | ShapeFlags::HAVE_SPT,
         )
         .as_bytes(),
@@ -523,15 +614,7 @@ fn build_cell_container(
     cell.add_data(&sp.build()?);
 
     let mut anchor = EscherBuilder::new(header_version::SIMPLE, 0, RECORD_TYPE_CHILD_ANCHOR);
-    anchor.add_data(
-        ChildAnchor {
-            left,
-            top,
-            right: left + width,
-            bottom: top + height,
-        }
-        .as_bytes(),
-    );
+    anchor.add_data(bounds.as_bytes());
     cell.add_data(&anchor.build()?);
 
     let mut properties = Vec::new();
@@ -540,7 +623,7 @@ fn build_cell_container(
         properties.push(EscherProperty::new(0x0181, color));
         properties.push(EscherProperty::new(0x01BF, 0x0018_0018));
     }
-    let border = style.borders.into_iter().flatten().next();
+    let border = style.borders[0].filter(|_| style.uniform());
     if let Some(border) = border {
         properties.push(EscherProperty::new(0x01C0, border.color));
         properties.push(EscherProperty::new(
@@ -548,6 +631,9 @@ fn build_cell_container(
             u32::try_from(i64::from(border.width_pt) * EMUS_PER_PT).unwrap_or(u32::MAX),
         ));
         properties.push(EscherProperty::new(0x01FF, 0x0018_0018));
+    }
+    if border.is_none() {
+        properties.push(EscherProperty::new(0x01ff, 0x0008_0000));
     }
     if !properties.is_empty() {
         let mut opt = EscherBuilder::new(
@@ -561,9 +647,60 @@ fn build_cell_container(
         cell.add_data(&opt.build()?);
     }
 
-    cell.add_data(&build_client_textbox(text, CELL_TEXT_TYPE)?);
+    let body = match paragraphs {
+        Some(paragraphs) => {
+            super::escher::build_client_textbox_formatted(paragraphs, CELL_TEXT_TYPE)?
+        },
+        None => build_client_textbox(text, CELL_TEXT_TYPE)?,
+    };
+    cell.add_data(&body);
 
     cell.build()
+}
+
+impl CellStyle {
+    fn uniform(&self) -> bool {
+        self.borders.iter().all(|b| *b == self.borders[0])
+    }
+}
+
+fn border_line(
+    spid: u32,
+    mut bounds: ChildAnchor,
+    side: usize,
+    border: CellBorder,
+) -> Result<Vec<u8>, Error> {
+    match side {
+        0 => bounds.right = bounds.left,
+        1 => bounds.bottom = bounds.top,
+        2 => bounds.left = bounds.right,
+        _ => bounds.top = bounds.bottom,
+    }
+    let mut line = EscherBuilder::new(header_version::CONTAINER, 0, record_type::SP_CONTAINER);
+    let mut sp = EscherBuilder::new(header_version::SP, 20, record_type::SP);
+    sp.add_data(
+        EscherSpData::with_flags(
+            spid,
+            ShapeFlags::CHILD | ShapeFlags::HAVE_ANCHOR | ShapeFlags::HAVE_SPT,
+        )
+        .as_bytes(),
+    );
+    line.add_data(&sp.build()?);
+    let mut opt = EscherBuilder::new(header_version::OPT, 3, record_type::OPT);
+    let width = u32::try_from(i64::from(border.width_pt) * EMUS_PER_PT).unwrap_or(u32::MAX);
+    opt.add_data(
+        [
+            EscherProperty::new(0x01c0, border.color),
+            EscherProperty::new(0x01cb, width),
+            EscherProperty::new(0x01ff, 0x0008_0008),
+        ]
+        .as_bytes(),
+    );
+    line.add_data(&opt.build()?);
+    let mut anchor = EscherBuilder::new(0, 0, RECORD_TYPE_CHILD_ANCHOR);
+    anchor.add_data(bounds.as_bytes());
+    line.add_data(&anchor.build()?);
+    line.build()
 }
 
 impl CellBorderSide {

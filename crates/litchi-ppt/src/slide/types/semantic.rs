@@ -443,12 +443,14 @@ impl Slide<'_> {
     pub fn speaker_notes(&self) -> Result<Option<&SpeakerNotes>> {
         self.speaker_notes
             .get_or_try_init(|| match &self.notes_descriptor {
-                Ok(None) => Ok(None),
+                Ok(None) | Err(super::NoteReferenceError::MissingId(_)) => Ok(None),
                 Ok(Some(descriptor)) => {
                     SpeakerNotes::parse_with_limits(*descriptor, self.source, self.source_limits)
                         .map(Some)
                 },
-                Err(error) => Err(Error::Corrupted(error.clone())),
+                Err(super::NoteReferenceError::Invalid(error)) => {
+                    Err(Error::Corrupted(error.clone()))
+                },
             })
             .map(Option::as_ref)
     }

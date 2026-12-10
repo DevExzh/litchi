@@ -35,13 +35,14 @@ pub(crate) const fn family(format: FileFormat) -> Option<Family> {
 }
 
 /// The canonical document extensions and their formats.
-const EXTENSIONS: [(&str, FileFormat); 11] = [
+const EXTENSIONS: [(&str, FileFormat); 12] = [
     ("doc", FileFormat::Doc),
     ("docx", FileFormat::Docx),
     ("odt", FileFormat::Odt),
     ("rtf", FileFormat::Rtf),
     ("xls", FileFormat::Xls),
     ("xlsx", FileFormat::Xlsx),
+    ("xlsm", FileFormat::Xlsx),
     ("xlsb", FileFormat::Xlsb),
     ("ods", FileFormat::Ods),
     ("ppt", FileFormat::Ppt),
@@ -70,11 +71,13 @@ fn lookup(table: &[(&str, FileFormat)], extension: &str) -> Option<FileFormat> {
 
 /// The format a file extension names, compared case-insensitively.
 ///
-/// Only the canonical document extensions of the formats this build
-/// converts are recognized: `doc`, `docx`, `xls`, `xlsx`, `xlsb`, `ppt` and
-/// `pptx`, plus `odt`, `rtf`, `ods` and `odp` when their Cargo features are
-/// enabled. Template, macro-enabled and flat XML variants are not, because
-/// the converters write ordinary documents.
+/// Recognizes the canonical document extensions and `xlsm`, which selects
+/// the XLSX family with macro-enabled publication in [`convert_file`].
+///
+/// ```
+/// use litchi_convert::{format_for_extension, FileFormat};
+/// assert_eq!(format_for_extension("xlsm"), Some(FileFormat::Xlsx));
+/// ```
 #[must_use]
 pub fn format_for_extension(extension: &str) -> Option<FileFormat> {
     lookup(&EXTENSIONS, extension)
@@ -210,6 +213,14 @@ pub fn convert_file(
     check_limit(LimitKind::InputBytes, size, options)?;
     let input = std::fs::read(source).map_err(io(source))?;
     let format = format.map_err(|packaged| refuse_variant(&input, packaged, options))?;
+    let macro_options;
+    let xlsm = extension.is_some_and(|ext| ext.eq_ignore_ascii_case("xlsm"));
+    let options = if format == FileFormat::Xlsx && options.xlsm != xlsm {
+        macro_options = options.clone().xlsm(xlsm);
+        &macro_options
+    } else {
+        options
+    };
     let converted = convert(&input, format, options)?;
     atomic::save::<(), Publish, _, _>(
         target,

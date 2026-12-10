@@ -278,8 +278,8 @@ pub fn create_slide_container(_slide_id: u32, text: &str) -> Result<Vec<u8>, Err
     let mut slide_atom = RecordBuilder::new(0x02, 0, record_type::SLIDE_ATOM);
     let mut atom_data = Vec::with_capacity(24);
     // Embedded SSlideLayoutAtom (12 bytes): geometry + 8 bytes placeholder IDs
-    // SL_Blank = 0x000D per MS-PPT section 2.13.27 SSlideLayoutType
-    let geometry_blank: u32 = 0x000D;
+    // [MS-PPT] 2.13.25, SL_Blank.
+    let geometry_blank = SlideLayoutType::Blank as u32;
     atom_data.extend_from_slice(&geometry_blank.to_le_bytes());
     atom_data.extend_from_slice(&[0u8; 8]);
     // masterID (USES_MASTER_SLIDE_ID = 0x80000000), notesID=0

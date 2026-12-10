@@ -20,6 +20,7 @@ from typing import Dict, Tuple, Type, TypeVar
 __all__ = [
     "BatchMode",
     "Category",
+    "ChartFeature",
     "Comparison",
     "CsvEncoding",
     "ErrorCode",
@@ -131,6 +132,7 @@ class Category(enum.Enum):
     SheetViews = "sheet_views"
     PrintSettings = "print_settings"
     ExternalLinks = "external_links"
+    Scenarios = "scenarios"
     Sparklines = "sparklines"
     Slicers = "slicers"
     SheetKinds = "sheet_kinds"
@@ -259,9 +261,22 @@ class TargetLimit(enum.Enum):
     Unknown = "unknown"
 
 
+class ChartFeature(enum.Enum):
+    """Chart content identified by a conversion finding."""
+
+    Formatting = "formatting"
+    Labels = "labels"
+    Records = "records"
+    DataOrLayout = "data_or_layout"
+    Unknown = "unknown"
+
+
 class ReasonKind(enum.Enum):
     """The reason a conversion finding was emitted."""
 
+    RequiresXlsm = "requires_xlsm"
+    ChartFeature = "chart_feature"
+    ThreadedConversation = "threaded_conversation"
     OmittedCompoundEntry = "omitted_compound_entry"
 
     NotRepresentable = "not_representable"
@@ -623,6 +638,7 @@ class RefreshStatus(enum.Enum):
 ENUMS: Tuple[Type[enum.Enum], ...] = (
     BatchMode,
     Category,
+    ChartFeature,
     Comparison,
     CsvEncoding,
     ErrorCode,

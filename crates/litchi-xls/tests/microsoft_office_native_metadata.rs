@@ -790,7 +790,7 @@ fn native_conditional_formats_keep_legacy_links_priorities_and_visual_parameters
     );
     assert_eq!(
         (bar.min_length, bar.max_length, bar.show_value),
-        (0, 100, false)
+        (0, 100, true)
     );
     let scale = formats[1]
         .rule

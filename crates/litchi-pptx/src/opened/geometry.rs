@@ -75,9 +75,9 @@ struct ElementFrame {
 }
 
 #[derive(Debug)]
-struct Replacement {
-    span: Range<usize>,
-    value: Vec<u8>,
+pub(super) struct Replacement {
+    pub(super) span: Range<usize>,
+    pub(super) value: Vec<u8>,
 }
 
 /// Rewrite complete local bounds of one pre-order ordinary shape.
@@ -427,7 +427,7 @@ fn append_replacements(
     Ok(())
 }
 
-fn emit_replacements(
+pub(super) fn emit_replacements(
     xml: &[u8],
     edits: &[Replacement],
     max_output_bytes: usize,
@@ -778,7 +778,7 @@ fn parse_coordinate(
     Ok((parsed, absolute))
 }
 
-fn raw_attribute_value_span(element: &[u8], selected: &[u8]) -> Result<Range<usize>> {
+pub(super) fn raw_attribute_value_span(element: &[u8], selected: &[u8]) -> Result<Range<usize>> {
     if element.first() != Some(&b'<') {
         return Err(Error::Invalid(
             "opened-presentation geometry start tag is malformed".into(),
@@ -922,7 +922,7 @@ fn is_pml(namespace: &ResolveResult<'_>) -> bool {
     matches!(namespace, ResolveResult::Bound(Namespace(value)) if *value == PML_NAMESPACE || *value == STRICT_PML_NAMESPACE)
 }
 
-fn is_dml(namespace: &ResolveResult<'_>) -> bool {
+pub(super) fn is_dml(namespace: &ResolveResult<'_>) -> bool {
     matches!(namespace, ResolveResult::Bound(Namespace(value)) if *value == DML_NAMESPACE || *value == STRICT_DML_NAMESPACE)
 }
 

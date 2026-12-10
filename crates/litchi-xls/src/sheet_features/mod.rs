@@ -26,6 +26,8 @@ mod drawing;
 pub mod edit;
 mod encode;
 mod equation;
+mod pictures;
+pub use pictures::Pictures;
 mod read;
 mod stream;
 
@@ -34,8 +36,9 @@ use crate::Package;
 pub use equation::{Equation, EquationKind, MAX_EQUATION_NATIVE_BYTES};
 
 pub use read::{
-    AutoFilter, ColorScale, ConditionalFormat, DataBar, Drawing, DrawingKind, Features, Fill,
-    IconSet, Line, Note, Rule, RuleType, SheetSettings, Style, Threshold, Validation,
+    AutoFilter, ChartAnchor, ColorScale, ConditionalFormat, CustomGeometry, DataBar, Drawing,
+    DrawingContent, DrawingKind, DrawingObject, Features, Fill, FormatColor, IconSet, Line, Note,
+    Rule, RuleType, SheetSettings, Style, Threshold, Validation, VisualDetails,
 };
 
 /// A zero-based inclusive cell rectangle of the BIFF8 grid.
@@ -128,7 +131,8 @@ impl FeatureSet {
     pub const AUTO_FILTER: Self = Self(1 << 5);
     /// Manual page breaks.
     pub const PAGE_BREAKS: Self = Self(1 << 6);
-    /// Every kind.
+    /// Every feature returned in [`Features`]. Use [`WorksheetRecords::drawing_content`]
+    /// for publishing geometry and picture references.
     pub const ALL: Self = Self(0x7f);
 
     /// Whether every kind of `other` is selected.
@@ -186,22 +190,23 @@ impl Package {
         sheet: usize,
         select: FeatureSet,
     ) -> crate::package::Result<Features> {
-        let stream = self.workbook_stream()?;
-        let limits = self.raw_record_limits()?;
-        let mut features = read::features(&stream, sheet, select, &limits)
-            .map_err(crate::package::Error::Reader)?;
-        if select.contains(FeatureSet::NOTES)
-            && let Some(notes) = self.legacy_notes(sheet)
-        {
-            features.notes.try_reserve(notes.len()).map_err(|source| {
-                crate::package::Error::Allocation {
-                    resource: "legacy notes",
-                    source,
-                }
-            })?;
-            features.notes.extend_from_slice(notes);
-        }
-        Ok(features)
+        self.sheet_feature_reader()?.read(sheet, select)
+    }
+
+    /// Capture the workbook globals once for a sequence of worksheet feature reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the workbook stream or its globals are unreadable.
+    pub fn sheet_feature_reader(&self) -> crate::package::Result<Reader<'_>> {
+        let bytes = self.workbook_stream()?;
+        let globals = stream::Globals::parse(&bytes)?;
+        Ok(Reader {
+            package: self,
+            bytes,
+            globals,
+            limits: self.raw_record_limits()?,
+        })
     }
 
     /// The workbook palette (`Palette`, or the default one), the colors a
@@ -238,5 +243,86 @@ impl Package {
     pub fn apply_sheet_features(&self, patch: &edit::Patch) -> edit::Result<edit::Commit> {
         self.refuse_read_only("apply a sheet-feature patch")?;
         edit::apply(self, patch)
+    }
+}
+
+/// A read-only view of worksheet feature records sharing the workbook stream and tab catalog.
+#[non_exhaustive]
+pub struct Reader<'a> {
+    package: &'a Package,
+    bytes: std::sync::Arc<[u8]>,
+    globals: stream::Globals,
+    limits: crate::SourceLimits,
+}
+
+/// The record layout of one worksheet within a feature reader.
+#[non_exhaustive]
+pub struct WorksheetRecords<'a> {
+    reader: &'a Reader<'a>,
+    index: usize,
+    layout: stream::Sheet,
+}
+
+impl Reader<'_> {
+    /// Locate a worksheet once for multiple independent projections.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid sheet or malformed record framing.
+    pub fn worksheet(&self, index: usize) -> crate::package::Result<WorksheetRecords<'_>> {
+        let start = self.globals.worksheet(index)?;
+        Ok(WorksheetRecords {
+            reader: self,
+            index,
+            layout: stream::Sheet::parse(&self.bytes, start)?,
+        })
+    }
+    /// Read selected worksheet features at the given catalog position.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid sheet or unreadable selected records.
+    pub fn read(&self, sheet: usize, select: FeatureSet) -> crate::package::Result<Features> {
+        self.worksheet(sheet)?.features(select)
+    }
+}
+
+impl WorksheetRecords<'_> {
+    /// Whether the worksheet contains an embedded chart substream.
+    pub fn has_chart(&self) -> bool {
+        self.layout.records.iter().skip(1).any(|r| {
+            r.kind == stream::BOF && stream::u16_at(r.payload(&self.reader.bytes), 2) == 0x0020
+        })
+    }
+    /// Project geometry, picture references and chart anchors without decoding image bytes.
+    pub fn drawing_content(&self) -> DrawingContent {
+        read::drawing_content(&self.reader.bytes, &self.layout)
+    }
+    /// Read the requested worksheet features.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a selected record is invalid.
+    pub fn features(&self, select: FeatureSet) -> crate::package::Result<Features> {
+        let mut features = read::read(
+            &self.reader.bytes,
+            &self.reader.globals,
+            &self.layout,
+            self.index,
+            select,
+            &self.reader.limits,
+        )?;
+        if select.contains(FeatureSet::NOTES)
+            && let Some(notes) = self.reader.package.legacy_notes(self.index)
+        {
+            features.notes.try_reserve(notes.len()).map_err(|source| {
+                crate::package::Error::Allocation {
+                    resource: "legacy notes",
+                    source,
+                }
+            })?;
+            features.notes.extend_from_slice(notes);
+        }
+        Ok(features)
     }
 }

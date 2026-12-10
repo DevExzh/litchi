@@ -123,6 +123,8 @@ pub(super) enum Item {
     Reply(ReplyItem),
     /// The presentation theme.
     Theme(super::theme::ThemeItem),
+    Animation(Box<AnimationItem>),
+    Section(Box<SectionItem>),
     /// A table grid column. Boxed, as are hyperlinks and
     /// equations, so the item stays as large as a text item and
     /// every query that never names them moves no more bytes per node.
@@ -131,6 +133,22 @@ pub(super) enum Item {
     Hyperlink(Box<super::links::LinkItem>),
     /// An Office Math equation.
     Equation(Box<super::equations::EquationItem>),
+}
+
+#[derive(Clone)]
+pub(super) struct SectionItem {
+    pub(super) index: u32,
+    pub(super) name: Option<String>,
+    pub(super) id: Option<String>,
+    pub(super) count: usize,
+}
+#[derive(Clone)]
+pub(super) struct AnimationItem {
+    pub(super) slide: u32,
+    pub(super) shape: Option<TreeItem>,
+    pub(super) index: u32,
+    pub(super) effects: Arc<[litchi_pptx::animations::EffectInstance]>,
+    pub(super) effect: usize,
 }
 
 /// A slide: its position, and its scene and facts once a read needed them.
@@ -261,6 +279,7 @@ impl LayoutItem {
 /// Semantic facts shared by eager and source-backed master reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct MasterFacts {
+    pub(super) flags: Option<litchi_pptx::authoring::HeaderFooter>,
     pub(super) name: Option<String>,
     pub(super) preserved: bool,
 }
@@ -268,6 +287,7 @@ pub(super) struct MasterFacts {
 /// Semantic facts shared by eager and source-backed layout reads.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct LayoutFacts {
+    pub(super) flags: Option<litchi_pptx::authoring::HeaderFooter>,
     pub(super) name: Option<String>,
     pub(super) kind: Option<SlideLayoutKind>,
 }
@@ -781,7 +801,12 @@ impl<'f> Node<'f> {
     #[must_use]
     pub fn slide(&self) -> Option<usize> {
         match &self.item {
-            Item::Presentation | Item::Master(_) | Item::Layout(_) | Item::Theme(_) => None,
+            Item::Presentation
+            | Item::Master(_)
+            | Item::Layout(_)
+            | Item::Theme(_)
+            | Item::Section(_) => None,
+            Item::Animation(a) => Some(a.slide as usize),
             Item::Slide(slide) => Some(slide.position as usize),
             Item::Tree(tree) => tree.slide_position().map(|position| position as usize),
             Item::Paragraph(text) | Item::Run(text) | Item::LineBreak(text) => text
@@ -874,6 +899,8 @@ impl<'f> Node<'f> {
             Item::ModernComment(_) => Kind::ModernComment,
             Item::Reply(_) => Kind::Reply,
             Item::Theme(_) => Kind::Theme,
+            Item::Section(_) => Kind::Section,
+            Item::Animation(_) => Kind::Animation,
             Item::Column(_) => Kind::Col,
             Item::Hyperlink(_) => Kind::Hyperlink,
             Item::Equation(_) => Kind::Equation,
@@ -927,6 +954,8 @@ impl<'f> Node<'f> {
             Item::ModernComment(_) => ElementKind::ModernComment,
             Item::Reply(_) => ElementKind::Reply,
             Item::Theme(_) => ElementKind::Theme,
+            Item::Section(_) => ElementKind::Section,
+            Item::Animation(_) => ElementKind::Animation,
             Item::Column(_) => ElementKind::Col,
             Item::Hyperlink(_) => ElementKind::Hyperlink,
             Item::Equation(_) => ElementKind::Equation,
@@ -1034,6 +1063,22 @@ impl<'f> Node<'f> {
                 out.push(at("reply", reply.index));
                 out
             },
+            Item::Section(s) => {
+                let mut out = Builder::new();
+                out.push(at("section", s.index));
+                out
+            },
+            Item::Animation(a) => {
+                let mut out = if let Some(tree) = &a.shape {
+                    tree.steps(canonical)
+                } else {
+                    let mut path = Builder::new();
+                    path.push(steps::slide(a.slide));
+                    path
+                };
+                out.push(at("animation", a.index));
+                out
+            },
             Item::Theme(_) => {
                 let mut out = Builder::new();
                 out.push(PathStep::new("theme"));
@@ -1083,6 +1128,8 @@ impl<'f> Node<'f> {
             | Item::Series(_)
             | Item::Axis(_)
             | Item::Theme(_)
+            | Item::Animation(_)
+            | Item::Section(_)
             | Item::Column(_) => None,
             Item::Hyperlink(item) => Some(super::links::link_text(&item.link)),
             Item::Equation(item) => item.text(),
@@ -1207,6 +1254,8 @@ impl<'f> Node<'f> {
             | Item::Comment(_)
             | Item::Reply(_)
             | Item::Theme(_)
+            | Item::Animation(_)
+            | Item::Section(_)
             | Item::Column(_)
             | Item::Hyperlink(_)
             | Item::Equation(_) => 0,
@@ -1454,6 +1503,11 @@ impl<'f> Node<'f> {
                 ),
                 None => (Kind::Reply.spec().props, PropKind::Empty),
             },
+            Item::Section(item) => (super::spec::SECTION_PROPS, PropKind::Section(item)),
+            Item::Animation(item) => (
+                super::spec::ANIMATION_PROPS,
+                PropKind::Animation(&item.effects[item.effect]),
+            ),
             Item::Theme(item) => (THEME_PROPS, PropKind::Theme(&item.theme)),
             Item::Column(item) => (COLUMN_PROPS, PropKind::Column(item)),
             Item::Hyperlink(item) => (HYPERLINK_PROPS, PropKind::Hyperlink(item)),
@@ -1606,6 +1660,8 @@ pub(crate) struct Props<'a> {
 }
 
 enum PropKind<'a> {
+    Section(&'a SectionItem),
+    Animation(&'a litchi_pptx::animations::EffectInstance),
     Root {
         size: (i64, i64),
         metadata: Option<&'a Metadata>,
@@ -2300,6 +2356,43 @@ impl<'a> Props<'a> {
             PropKind::Layout(facts) => layout_value(facts, index),
             PropKind::ModernComment(comment) => modern_comment_value(comment, index),
             PropKind::Reply(reply, slide, comment) => reply_value(reply, *slide, *comment, index),
+            PropKind::Section(section) => match super::spec::SECTION_PROPS.get(index)?.name {
+                "name" => section
+                    .name
+                    .as_deref()
+                    .map(|s| Value::Text(Cow::Borrowed(s))),
+                "id" => section.id.as_deref().map(|s| Value::Text(Cow::Borrowed(s))),
+                "slideCount" => Some(Value::Int(section.count as i64)),
+                _ => None,
+            },
+            PropKind::Animation(effect) => {
+                use litchi_pptx::animations::{Duration, Trigger};
+                match super::spec::ANIMATION_PROPS.get(index)?.name {
+                    "effect" => Some(Value::Text(Cow::Borrowed(animation_name(&effect.effect)))),
+                    "class" => Some(Value::Text(Cow::Borrowed(
+                        match effect.effect.preset_class() {
+                            "entr" => "entrance",
+                            "emph" => "emphasis",
+                            "path" => "motion",
+                            other => other,
+                        },
+                    ))),
+                    "presetId" => Some(Value::Int(i64::from(effect.effect.preset_id()))),
+                    "trigger" => Some(Value::Text(Cow::Borrowed(match effect.trigger {
+                        Trigger::OnClick => "onClick",
+                        Trigger::AfterPrevious => "afterPrevious",
+                        Trigger::WithPrevious => "withPrevious",
+                    }))),
+                    "order" => Some(Value::Int(effect.order.into())),
+                    "shapeId" => Some(Value::Int(effect.shape_id.into())),
+                    "delay" => Some(Value::Int(effect.delay.into())),
+                    "duration" => match effect.duration {
+                        Duration::Finite(ms) => Some(Value::Int(ms.into())),
+                        Duration::Indefinite => None,
+                    },
+                    _ => None,
+                }
+            },
             PropKind::Theme(theme) => super::theme::value(theme, index),
             PropKind::Column(item) => super::columns::value(item, index),
             PropKind::Hyperlink(item) => super::links::value(item, index),
@@ -2311,6 +2404,32 @@ impl<'a> Props<'a> {
             },
             PropKind::Empty => None,
         }
+    }
+}
+
+fn animation_name(effect: &litchi_pptx::animations::Effect) -> &str {
+    use litchi_pptx::animations::Effect;
+    match effect {
+        Effect::Appear => "appear",
+        Effect::Fade => "fade",
+        Effect::FlyIn => "fly",
+        Effect::FloatIn => "float",
+        Effect::Split => "split",
+        Effect::Wipe => "wipe",
+        Effect::Zoom => "zoom",
+        Effect::Bounce => "bounce",
+        Effect::Spin => "spin",
+        Effect::GrowShrink => "growShrink",
+        Effect::Custom(token) => match (effect.preset_class(), effect.preset_id()) {
+            ("exit", 1) => "disappear",
+            ("exit", 2) => "fly",
+            ("exit", 10) => "fade",
+            ("exit", 22) => "wipe",
+            ("entr" | "exit", 3) => "blinds",
+            ("entr" | "exit", 5) => "checkerboard",
+            ("entr" | "exit", 9) => "dissolve",
+            _ => token,
+        },
     }
 }
 
@@ -2426,6 +2545,10 @@ fn master_value(facts: &MasterFacts, index: usize) -> Option<Value<'_>> {
             .filter(|name| !name.is_empty())
             .map(|name| Value::Text(Cow::Borrowed(name))),
         "preserved" | "isPreserved" => facts.preserved.then_some(Value::Bool(true)),
+        "showDate" => facts.flags.map(|f| Value::Bool(f.date)),
+        "showHeader" => facts.flags.map(|f| Value::Bool(f.header)),
+        "showFooter" => facts.flags.map(|f| Value::Bool(f.footer)),
+        "showSlideNumber" => facts.flags.map(|f| Value::Bool(f.number)),
         _ => None,
     }
 }
@@ -2439,6 +2562,10 @@ fn layout_value(facts: &LayoutFacts, index: usize) -> Option<Value<'_>> {
             .filter(|name| !name.is_empty())
             .map(|name| Value::Text(Cow::Borrowed(name))),
         "type" | "layoutType" => facts.kind.map(|kind| Value::Token(kind.as_str())),
+        "showDate" => facts.flags.map(|f| Value::Bool(f.date)),
+        "showHeader" => facts.flags.map(|f| Value::Bool(f.header)),
+        "showFooter" => facts.flags.map(|f| Value::Bool(f.footer)),
+        "showSlideNumber" => facts.flags.map(|f| Value::Bool(f.number)),
         _ => None,
     }
 }

@@ -148,6 +148,7 @@ impl Pptx {
         // The native text target counts every shape in pre-order; the new
         // box is appended after all of them.
         let scene_index = Position::new(scene.len());
+        let preset = format.take_geometry();
         let properties = format.properties();
         let body = [litchi_pptx::opened::TextAssignment::new(
             litchi_pptx::opened::TextTarget::Shape { shape: scene_index },
@@ -165,8 +166,16 @@ impl Pptx {
                 // The source editor returns the native non-visual shape ID.
                 // The unified path is ordinal, so the detached scene above
                 // supplies the stable direct-shape position independently.
-                let _ =
+                if let Some(preset) = preset {
+                    edit.add_auto_shape(
+                        Position::new(slide),
+                        preset,
+                        text.as_deref().unwrap_or(""),
+                        bounds,
+                    )?;
+                } else {
                     edit.add_text_box(Position::new(slide), text.as_deref().unwrap_or(""), bounds)?;
+                }
                 if !body.is_empty() {
                     let _ = edit.set_text_properties(Position::new(slide), body)?;
                 }
@@ -179,8 +188,16 @@ impl Pptx {
                 let mut edit = package
                     .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
                     .map_err(super::write::native_error)?;
-                let _ =
+                if let Some(preset) = preset {
+                    edit.add_auto_shape(
+                        Position::new(slide),
+                        preset,
+                        text.as_deref().unwrap_or(""),
+                        bounds,
+                    )?;
+                } else {
                     edit.add_text_box(Position::new(slide), text.as_deref().unwrap_or(""), bounds)?;
+                }
                 if !body.is_empty() {
                     let _ = edit.set_text_properties(Position::new(slide), body)?;
                 }

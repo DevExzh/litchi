@@ -81,7 +81,7 @@ fn read(
                 pptx_open_options(recorder.options())?,
             )
             .map_err(|error| Error::read(source, error))?;
-            pptx::read(&package, recorder).map(Into::into)
+            pptx::read(&package, target, recorder).map(Into::into)
         },
         _ => Err(Error::not_implemented(source, target)),
     }

@@ -13,18 +13,19 @@ use crate::writer::records::{RecordBuilder, record_type};
 
 impl Builder {
     pub(in crate::writer::core) fn plan_media_objects(
-        &mut self,
+        slides: &mut [super::WritableSlide],
+        hyperlink_seed: u32,
         chart_count: usize,
         ole_plans: &[OlePlan],
         sound_ids: &std::collections::HashMap<u32, u32>,
     ) -> Result<Vec<MediaPlan>, WriteError> {
-        let mut next_id = self.hyperlinks.id_seed();
-        next_id = next_id.saturating_add(u32::try_from(chart_count).unwrap_or(u32::MAX));
+        let mut next_id =
+            hyperlink_seed.saturating_add(u32::try_from(chart_count).unwrap_or(u32::MAX));
         if let Some(plan) = ole_plans.last() {
             next_id = plan.ex_obj_id;
         }
         let mut plans = Vec::new();
-        for (slide_index, slide) in self.slides.iter_mut().enumerate() {
+        for (slide_index, slide) in slides.iter_mut().enumerate() {
             for (object_index, positioned) in slide.media_objects.iter_mut().enumerate() {
                 next_id = next_id.checked_add(1).ok_or_else(|| {
                     WriteError::InvalidData("external-object ID space exhausted".into())

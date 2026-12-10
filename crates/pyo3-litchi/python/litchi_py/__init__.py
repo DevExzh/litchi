@@ -26,6 +26,7 @@ from __future__ import annotations
 from ._enums import (
     BatchMode,
     Category,
+    ChartFeature,
     Comparison,
     CsvEncoding,
     ErrorCode,
@@ -107,6 +108,7 @@ __all__ = [
     "AddedPart",
     "BatchMode",
     "Category",
+    "ChartFeature",
     "Commit",
     "Converted",
     "ConversionFinding",

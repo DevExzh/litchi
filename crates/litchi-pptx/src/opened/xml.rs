@@ -968,6 +968,28 @@ where
             "empty source slide catalog proof has an unexpected binding shape",
         ));
     };
+    // Removing existing bindings keeps the producer's spelling, comments and
+    // whitespace. Compare the gaps between their checked spans directly.
+    let entries = if before_elements.is_empty() {
+        after_elements
+    } else {
+        before_elements
+    };
+    let mut cursor = 0;
+    let mut remaining = empty;
+    let exact = entries.iter().all(|entry| {
+        let gap = &populated[cursor..entry.span.start];
+        cursor = entry.span.end;
+        if let Some(rest) = remaining.strip_prefix(gap) {
+            remaining = rest;
+            true
+        } else {
+            false
+        }
+    });
+    if exact && populated.get(cursor..) == Some(remaining) {
+        return Ok(());
+    }
     let replayed = replay_empty_slide_insertions(empty, populated_bindings, context)?;
     if replayed != populated {
         return Err(invalid(
@@ -2138,24 +2160,7 @@ pub(crate) fn strip_appended_text_boxes_with_limits(
         if id != next_id || shape.placeholder().is_some() {
             return Ok(None);
         }
-        let Some(bounds) = shape.bounds() else {
-            return Ok(None);
-        };
-        let Some(text) = shape.text() else {
-            return Ok(None);
-        };
-        let expected_name = format!("Text Box {id}");
-        if shape.name() != Some(expected_name.as_str()) {
-            return Ok(None);
-        }
-        let expected = super::text_box_fragment(
-            text,
-            (bounds.x(), bounds.y(), bounds.width(), bounds.height()),
-            id,
-            conformance,
-            super::Limits::default(),
-        )?;
-        if shape.xml()? != expected.as_bytes() {
+        if !super::removal_proof::canonical_text_box(shape, conformance)? {
             return Ok(None);
         }
         if index + 1 < added.len() {
@@ -2353,16 +2358,7 @@ pub(super) fn shape_removal_plan_in(
     key: crate::shape::Key<'_>,
 ) -> Result<(Range<usize>, BTreeSet<u32>, usize)> {
     let selected = scene.shape(key)?;
-    let selected_index = selected.common().index();
-    let root = scene
-        .roots()
-        .find(|shape| shape.common().index() == selected_index)
-        .ok_or(Error::refused(
-            litchi_core::edit::RefusalKind::UnsupportedTarget,
-            "remove_shape",
-            "shape removal requires a direct top-level shape",
-        ))?;
-    let root_span = root.common().span()?.range(xml.len())?;
+    let root_span = selected.common().span()?.range(xml.len())?;
     let mut identities = BTreeSet::new();
     let mut removed_identities = BTreeSet::new();
     for shape in scene.iter() {
@@ -2398,34 +2394,30 @@ pub(crate) fn shape_removal_span_with_limits(
     shape_removal_plan_with_limits(xml, key, shape_limits).map(|(span, _, _)| span)
 }
 
-pub(crate) fn stage_shape_removal_with_limits(
+pub(crate) fn stage_shape_removal_from(
     xml: &[u8],
     key: crate::shape::Key<'_>,
     max_output_bytes: usize,
     shape_limits: crate::shape::Limits,
+    reference: Option<&[u8]>,
 ) -> Result<(Option<Vec<u8>>, usize)> {
-    let (span, removed_identities, shape_count) =
-        shape_removal_plan_with_limits(xml, key, shape_limits)?;
-    let retained = xml
-        .len()
-        .checked_sub(span.len())
-        .ok_or_else(|| invalid("opened-presentation removed shape span underflows"))?;
-    if retained > max_output_bytes {
-        return Err(Error::Limit {
-            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
-            observed: retained,
-            maximum: max_output_bytes,
-        });
+    let original = crate::shape::Scene::read(xml, shape_limits)?;
+    if original.is_rewritten() {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "remove_shape",
+            "the selected shape has no direct span in the source XML",
+        ));
     }
-    let mut candidate = Vec::new();
-    candidate
-        .try_reserve_exact(retained)
-        .map_err(|source| Error::Allocation {
-            resource: "opened-presentation removed shape XML",
-            source,
-        })?;
-    candidate.extend_from_slice(span_bytes(xml, 0..span.start)?);
-    candidate.extend_from_slice(span_bytes(xml, span.end..xml.len())?);
+    let (span, removed_identities, shape_count) = shape_removal_plan_in(&original, xml, key)?;
+    let candidate = super::group_bounds::remove_from(
+        xml,
+        &original,
+        &[span],
+        &removed_identities,
+        max_output_bytes,
+        reference.map(|bytes| (bytes, shape_limits)),
+    )?;
     validate_shape_removal_dependencies(&candidate, &removed_identities)?;
 
     let published = crate::shape::Scene::read(&candidate, shape_limits)?;
@@ -2436,7 +2428,6 @@ pub(crate) fn stage_shape_removal_with_limits(
             "opened-presentation shape removal changed the semantic shape graph",
         ));
     }
-    let original = crate::shape::Scene::read(xml, shape_limits)?;
     let mut retained_shapes = original.iter().filter(|shape| {
         shape
             .id()

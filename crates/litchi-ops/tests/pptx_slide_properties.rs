@@ -326,3 +326,45 @@ fn pptx_slide_properties_are_exposed_by_the_pptx_file_facade() {
     assert!(properties.iter().any(|key| key == "name"));
     assert!(properties.iter().any(|key| key == "hidden"));
 }
+
+#[test]
+fn ordered_effects_sections_and_explicit_master_flags_are_read_on_both_owners() {
+    let bytes = include_bytes!("../../../test-data/ooxml/pptx/legacy-conversion/results.pptx");
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file =
+            litchi_ops::open_bytes_with(bytes.to_vec(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        assert_eq!(
+            property(&file, "/section[1]", "name").as_deref(),
+            Some("Results")
+        );
+        assert_eq!(
+            property(&file, "/section[1]", "slideCount").as_deref(),
+            Some("2")
+        );
+        assert_eq!(
+            property(&file, "/slide[1]/animation[2]", "effect").as_deref(),
+            Some("spin")
+        );
+        assert_eq!(
+            property(&file, "/slide[1]/shape[1]/animation[3]", "order").as_deref(),
+            Some("3")
+        );
+        assert_eq!(
+            property(&file, "/slidemaster[1]", "showFooter").as_deref(),
+            Some("true")
+        );
+        assert_eq!(
+            property(&file, "/slidemaster[1]", "showHeader").as_deref(),
+            Some("false")
+        );
+        assert_eq!(
+            file.query("animation")
+                .unwrap()
+                .collect::<litchi_ops::Result<Vec<_>>>()
+                .unwrap()
+                .len(),
+            3
+        );
+    }
+}

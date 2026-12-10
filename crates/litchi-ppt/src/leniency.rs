@@ -376,6 +376,9 @@ impl TextPropDefect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum ShapeDefect {
+    /// The first entry of a repeated OfficeArt property identifier supplies
+    /// the value ([MS-ODRAW] 2.2.9). The context is the repeated identifier.
+    DuplicateProperty,
     /// One shape could not be converted and was dropped; its siblings, and
     /// the rest of the slide, are still read.
     ///
@@ -445,6 +448,7 @@ impl ShapeDefect {
     #[must_use]
     pub const fn repair(self) -> &'static str {
         match self {
+            Self::DuplicateProperty => "kept the first value of a repeated OfficeArt property",
             Self::UnreadableShape => {
                 "dropped one unreadable shape and kept every other shape on the slide"
             },
@@ -481,6 +485,9 @@ impl ShapeDefect {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SlideListDefect {
+    /// A slide names no entry in the notes list ([MS-PPT] 2.5.2).
+    /// Its notes are absent. The context is the missing notes identifier.
+    MissingNotesId,
     /// A presentation `SlidePersistAtom`'s record header deviated from
     /// recVer 0 / recInstance 0 / recLen 0x14, but the atom still holds the
     /// four fields the reader uses; they are read by offset, as POI
@@ -545,6 +552,9 @@ impl SlideListDefect {
     #[must_use]
     pub const fn repair(self) -> &'static str {
         match self {
+            Self::MissingNotesId => {
+                "left notes absent for a slide whose notes identifier is missing"
+            },
             Self::SlidePersistAtomHeader => {
                 "read a SlidePersistAtom with a nonconforming record header by field offset"
             },

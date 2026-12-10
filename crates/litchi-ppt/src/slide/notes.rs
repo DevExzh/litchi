@@ -23,6 +23,18 @@ pub(crate) struct NoteDescriptor {
     pub expected_slide_id: Option<u32>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) enum NoteReferenceError {
+    MissingId(u32),
+    Invalid(String),
+}
+
+impl From<String> for NoteReferenceError {
+    fn from(value: String) -> Self {
+        Self::Invalid(value)
+    }
+}
+
 /// The presentation's notes pages by `NotesId`, read once per presentation
 /// from the `NotesListWithTextContainer`.
 ///
@@ -123,15 +135,18 @@ impl NotesIndex {
         slide: &Record,
         slide_id: u32,
         persist_mapping: &PersistMapping,
-    ) -> std::result::Result<Option<NoteDescriptor>, String> {
+    ) -> std::result::Result<Option<NoteDescriptor>, NoteReferenceError> {
         let Some(slide_atom) = slide.find_child(RecordType::SlideAtom) else {
-            return Err("SlideContainer is missing SlideAtom".to_string());
+            return Err(NoteReferenceError::Invalid(
+                "SlideContainer is missing SlideAtom".into(),
+            ));
         };
         if slide_atom.data.len() != SLIDE_ATOM_SIZE {
             return Err(format!(
                 "invalid SlideAtom length {}; expected {SLIDE_ATOM_SIZE}",
                 slide_atom.data.len()
-            ));
+            )
+            .into());
         }
         let notes_id = u32::from_le_bytes([
             slide_atom.data[16],
@@ -143,11 +158,13 @@ impl NotesIndex {
             return Ok(None);
         }
         if let Some(error) = &self.error {
-            return Err(error.clone());
+            return Err(error.clone().into());
         }
-        let persist_id = self.notes.get(&notes_id).copied().ok_or_else(|| {
-            format!("notesIdRef {notes_id:#010x} is not present in the notes list")
-        })?;
+        let persist_id = self
+            .notes
+            .get(&notes_id)
+            .copied()
+            .ok_or(NoteReferenceError::MissingId(notes_id))?;
         let offset = persist_mapping
             .get_offset(persist_id)
             .ok_or_else(|| format!("notes persist ID {persist_id} has no directory entry"))?;
@@ -356,10 +373,12 @@ impl SpeakerNotes {
         let Some(drawing) = self.record.find_child(RecordType::PPDrawing) else {
             return Ok((Vec::new(), report));
         };
-        let parsed = crate::odraw::parse(
+        let drawing = crate::odraw::parse_drawing(
             &drawing.data,
             &crate::odraw::limits_for_source(self.source_limits),
         )?;
+        report.append(drawing.tolerance_report());
+        let parsed = drawing.into_shapes();
         let mut shapes = Vec::with_capacity(parsed.len());
         for (index, shape) in parsed.iter().enumerate() {
             if let Some(mut converted_shape) = Slide::<'static>::convert_odraw_to_shape_enum(
@@ -535,6 +554,40 @@ mod tests {
     }
 
     #[test]
+    fn notes_repeats_report_the_persist_shape_and_property() {
+        let drawing = include_bytes!("../../../../test-data/ole/officeart/repeated-fill.bin");
+        let mut children = record(1, 0, 0x03f1, &[0, 1, 0, 0, 0, 0, 0, 0]);
+        children.extend(record(15, 0, 0x040c, drawing));
+        let notes = record(15, 0, 0x03f0, &children);
+        let notes = SpeakerNotes::parse_with_limits(
+            NoteDescriptor {
+                notes_id: 257,
+                persist_id: 3,
+                offset: 0,
+                expected_slide_id: Some(256),
+            },
+            PayloadStore::Owned(&notes),
+            Default::default(),
+        )
+        .unwrap();
+        let report = notes.tolerance_report().unwrap();
+        let d = report.defects();
+        assert_eq!(d.len(), 1);
+        assert_eq!(
+            d[0].defect,
+            crate::Defect::Shape(crate::ShapeDefect::DuplicateProperty)
+        );
+        assert_eq!(
+            (
+                d[0].location.persist_id,
+                d[0].location.shape_id,
+                d[0].context
+            ),
+            (Some(3), Some(1026), 0x181)
+        );
+    }
+
+    #[test]
     fn notes_index_uses_ids_not_list_order() {
         let index =
             build(&document_with_notes(&[(9, 0x345), (7, 0x123)])).expect("valid notes index");
@@ -586,7 +639,14 @@ mod tests {
         let error = index
             .descriptor(&slide, 4, &PersistMapping::new())
             .expect_err("dangling persist reference must fail");
-        assert!(error.contains("no directory entry"));
+        assert!(
+            matches!(error, NoteReferenceError::Invalid(message) if message.contains("no directory entry"))
+        );
+        let missing = build(&document_with_notes(&[])).unwrap();
+        assert!(matches!(
+            missing.descriptor(&slide, 4, &PersistMapping::new()),
+            Err(NoteReferenceError::MissingId(0x345))
+        ));
     }
 
     #[test]

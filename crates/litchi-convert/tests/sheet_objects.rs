@@ -1,0 +1,712 @@
+//! SpreadsheetML object parts and relationships converted from BIFF.
+#![cfg(feature = "sheet")]
+
+use litchi_convert::{Category, FileFormat, Options, Reason, convert};
+use litchi_opc::{OpcPackage, PackURI};
+use std::{
+    io::Cursor,
+    path::{Path, PathBuf},
+};
+
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data")
+        .join(name)
+}
+
+fn part<'a>(package: &'a OpcPackage, name: &str) -> &'a [u8] {
+    package
+        .get_part(&PackURI::new(name).unwrap())
+        .unwrap()
+        .blob()
+}
+
+fn xml<'a>(package: &'a OpcPackage, name: &str) -> &'a str {
+    std::str::from_utf8(part(package, name)).unwrap()
+}
+
+fn open(bytes: &[u8]) -> OpcPackage {
+    litchi_xlsx::Package::from_bytes(bytes)
+        .unwrap()
+        .into_plain_opc()
+}
+
+#[test]
+fn xlsm_paths_and_bytes_keep_the_vba_streams() {
+    let path = fixture("microsoft-office/excel/excel-recorded-macro.xls");
+    let input = std::fs::read(&path).unwrap();
+    let plain = convert(&input, FileFormat::Xlsx, &Options::new()).unwrap();
+    assert!(
+        plain
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Macros
+                && matches!(f.reason, Reason::RequiresXlsm { extension: ".xlsm" }))
+    );
+    assert!(
+        open(&plain.output)
+            .get_part(&PackURI::new("/xl/vbaProject.bin").unwrap())
+            .is_err()
+    );
+    let target = tempfile::tempdir().unwrap();
+    let xlsx = target.path().join("macros.XLSX");
+    let result = litchi_convert::convert_file(&path, &xlsx, &Options::new().xlsm(true)).unwrap();
+    assert_eq!(std::fs::read(&xlsx).unwrap(), plain.output);
+    assert_eq!(result.report.findings(), plain.report.findings());
+    let xlsm = target.path().join("macros.XLSM");
+    litchi_convert::convert_file(&path, &xlsm, &Options::new()).unwrap();
+    let file_bytes = std::fs::read(xlsm).unwrap();
+    let converted = convert(&input, FileFormat::Xlsx, &Options::new().xlsm(true)).unwrap();
+    assert_eq!(file_bytes, converted.output);
+    let output = open(&converted.output);
+    let workbook = output
+        .get_part(&PackURI::new("/xl/workbook.xml").unwrap())
+        .unwrap();
+    assert_eq!(
+        workbook.content_type(),
+        litchi_opc::constants::content_type::SML_SHEET_MACRO_MAIN
+    );
+    assert!(
+        workbook
+            .rels()
+            .iter()
+            .any(|rel| rel.reltype() == litchi_opc::constants::relationship_type::VBA_PROJECT)
+    );
+    let mut source = litchi_cfb::OleFile::open(Cursor::new(&input), Default::default()).unwrap();
+    let mut project = litchi_cfb::OleFile::open(
+        Cursor::new(part(&output, "/xl/vbaProject.bin")),
+        Default::default(),
+    )
+    .unwrap();
+    let paths = project.list_streams();
+    assert!(paths.iter().any(|p| p == &["VBA", "dir"]));
+    for path in paths {
+        let relative: Vec<_> = path.iter().map(String::as_str).collect();
+        let mut original = vec!["_VBA_PROJECT_CUR"];
+        original.extend_from_slice(&relative);
+        assert_eq!(
+            project.open_stream(&relative).unwrap(),
+            source.open_stream(&original).unwrap()
+        );
+    }
+}
+
+#[test]
+fn visual_formats_keep_ranges_thresholds_and_colors() {
+    let input = std::fs::read(fixture(
+        "microsoft-office/excel/excel-conditional-drawings.xls",
+    ))
+    .unwrap();
+    let converted = convert(&input, FileFormat::Xlsx, &Options::new()).unwrap();
+    let output = open(&converted.output);
+    let sheet = xml(&output, "/xl/worksheets/sheet1.xml");
+    for kind in ["dataBar", "iconSet", "colorScale"] {
+        assert!(sheet.contains(&format!("type=\"{kind}\"")), "{kind}");
+    }
+    assert!(sheet.contains("<x14:conditionalFormattings"));
+    let formats =
+        litchi_xlsx::conditional_formatting::parse_conditional_formattings(sheet.as_bytes(), 4096)
+            .unwrap();
+    assert!(!formats.is_empty());
+}
+
+#[test]
+fn a_chart_sheet_keeps_its_part_series_and_caches() {
+    let bytes = std::fs::read(fixture(
+        "microsoft-office/excel/excel-values-formulas-chart.xls",
+    ))
+    .unwrap();
+    let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    let p = open(&result.output);
+    assert!(
+        !result
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::SheetKinds),
+        "{:?}",
+        result.report.findings()
+    );
+    assert!(xml(&p, "/xl/chartsheets/sheet1.xml").contains("<drawing r:id="));
+    assert!(xml(&p, "/xl/drawings/drawing1.xml").contains("absoluteAnchor"));
+    let c = xml(&p, "/xl/charts/chart1.xml");
+    assert!(c.contains("<c:barDir val=\"col\""));
+    assert_eq!(c.matches("<c:ser>").count(), 3);
+    assert!(c.contains("$B$2:$B$5"), "{c}");
+    assert!(c.contains("<c:numCache>") && c.contains("<c:v>1.25</c:v>"));
+    assert!(c.contains("<c:catAx>") && c.contains("<c:valAx>"));
+}
+
+#[test]
+fn embedded_charts_have_distinct_parts_and_cell_anchors() {
+    let bytes = std::fs::read(fixture("ole/xls/WithThreeCharts.xls")).unwrap();
+    let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    let p = open(&result.output);
+    assert_eq!(
+        result.report.converted(Category::Charts),
+        3,
+        "{:?}",
+        result.report.findings()
+    );
+    for n in 1..=3 {
+        assert!(xml(&p, &format!("/xl/charts/chart{n}.xml")).contains("<c:ser>"));
+    }
+}
+
+#[test]
+fn a_freeform_keeps_its_cubic_path_text_and_picture() {
+    let path = fixture("spreadsheet-drawings/freeform.xls");
+    let bytes = std::fs::read(path).unwrap();
+    let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    let package = open(&result.output);
+    let drawing = xml(&package, "/xl/drawings/drawing1.xml");
+    assert!(drawing.contains("<a:path w=\"100\" h=\"100\""));
+    assert!(drawing.contains("<a:cubicBezTo><a:pt x=\"60\" y=\"20\"/><a:pt x=\"90\" y=\"30\"/><a:pt x=\"100\" y=\"100\"/>"));
+    assert!(drawing.contains("<a:t>Quarterly forecast</a:t>"));
+    assert!(drawing.contains("<xdr:pic>") && drawing.contains("<xdr:twoCellAnchor"));
+    assert!(part(&package, "/xl/media/image1.png").starts_with(b"\x89PNG"));
+    assert_eq!(result.report.converted(Category::Shapes), 1);
+    assert!(
+        !result
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Shapes)
+    );
+}
+
+#[test]
+fn an_embedded_column_chart_carries_its_host_data() {
+    let bytes = std::fs::read(fixture(
+        "libreoffice-core/sc/qa/unit/data/xls/embedded-chart.xls",
+    ))
+    .unwrap();
+    let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    let p = open(&result.output);
+    let chart = xml(&p, "/xl/charts/chart1.xml");
+    assert!(chart.contains("<c:barDir val=\"col\""));
+    assert!(chart.contains("<c:f>") && chart.contains("<c:numCache>"));
+    assert!(xml(&p, "/xl/drawings/drawing2.xml").contains("<xdr:twoCellAnchor"));
+}
+
+#[test]
+fn omitted_scenarios_and_sparklines_have_findings() {
+    let mut writer = litchi_xls::Builder::new();
+    let sheet = writer.add_worksheet("Budget").unwrap();
+    writer
+        .set_scenario_manager(
+            sheet,
+            litchi_xls::ScenarioManager::new(vec![litchi_xls::Scenario::new(
+                "Forecast",
+                vec![litchi_xls::ScenarioCell::new(0, 0, "42")],
+            )]),
+        )
+        .unwrap();
+    let book = writer.build().unwrap();
+    let result = litchi_convert::sheet::xls_to_xlsx(&book, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Scenarios)
+    );
+    let bytes = std::fs::read(fixture("ooxml/xlsx/Sparklines.xlsx")).unwrap();
+    let result = convert(&bytes, FileFormat::Xls, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Sparklines)
+    );
+}
+
+#[test]
+fn threaded_conversations_have_a_loss_even_with_a_legacy_note() {
+    let source = std::fs::read(fixture("poi/test-data/spreadsheet/right-to-left.xlsx")).unwrap();
+    let converted = convert(&source, FileFormat::Xls, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Comments && f.reason == Reason::ThreadedConversation)
+    );
+}
+
+#[test]
+fn data_bar_value_visibility_matches_excel_twins() {
+    use litchi_xlsx::conditional_formatting::{
+        Direction, Payload, Source, parse_conditional_formattings,
+    };
+    use std::collections::BTreeMap;
+    for (stem, xls_sheet, xlsx_sheet, count) in [
+        ("microsoft-office/excel/excel-conditional-drawings", 1, 1, 1),
+        (
+            "poi/test-data/spreadsheet/ConditionalFormattingSamples",
+            11,
+            13,
+            5,
+        ),
+    ] {
+        let bars = |package: &OpcPackage, sheet: usize| {
+            let mut values = BTreeMap::new();
+            let name = format!("/xl/worksheets/sheet{sheet}.xml");
+            for group in parse_conditional_formattings(part(package, &name), 4096).unwrap() {
+                for rule in group.rules {
+                    if let Some(Payload::DataBar(bar)) = rule.payload {
+                        for range in &group.ranges {
+                            let entry = values
+                                .entry(range.as_str().to_owned())
+                                .or_insert((true, false));
+                            if rule.source == Source::Core {
+                                entry.0 = bar.show_value;
+                            }
+                            if bar.direction == Direction::RightToLeft {
+                                entry.1 = true;
+                            }
+                        }
+                    }
+                }
+            }
+            values
+        };
+        let source = std::fs::read(fixture(&format!("{stem}.xls"))).unwrap();
+        let twin = open(&std::fs::read(fixture(&format!("{stem}.xlsx"))).unwrap());
+        let result = convert(&source, FileFormat::Xlsx, &Options::new()).unwrap();
+        let expected = bars(&twin, xlsx_sheet);
+        assert_eq!(expected.len(), count);
+        assert_eq!(bars(&open(&result.output), xls_sheet), expected);
+    }
+}
+
+#[test]
+fn an_unreadable_project_does_not_hide_the_worksheet() {
+    let source = std::fs::read(fixture("microsoft-office/excel/excel-recorded-macro.xls")).unwrap();
+    let mut original = litchi_cfb::OleFile::open(Cursor::new(source), Default::default()).unwrap();
+    let mut writer = litchi_cfb::writer::OleWriter::new();
+    writer
+        .create_stream_owned(&["Workbook"], original.open_stream(&["Workbook"]).unwrap())
+        .unwrap();
+    writer
+        .create_stream(&["_VBA_PROJECT_CUR"], b"not a storage")
+        .unwrap();
+    let mut input = Cursor::new(Vec::new());
+    writer.write_to(&mut input).unwrap();
+    let result = convert(
+        input.get_ref(),
+        FileFormat::Xlsx,
+        &Options::new().xlsm(true),
+    )
+    .unwrap();
+    assert!(
+        result
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Macros
+                && f.severity == litchi_convert::Severity::Dropped
+                && f.reason == Reason::UnreadableSource)
+    );
+    let output = open(&result.output);
+    assert!(xml(&output, "/xl/worksheets/sheet1.xml").contains("<sheetData>"));
+    assert!(
+        output
+            .get_part(&PackURI::new("/xl/vbaProject.bin").unwrap())
+            .is_err()
+    );
+}
+
+/// Edit equal-length BIFF record payloads, retaining the worksheet offsets.
+fn edited_records(source: &[u8], mut edit: impl FnMut(u16, &mut [u8])) -> Vec<u8> {
+    let mut original = litchi_cfb::OleFile::open(Cursor::new(source), Default::default()).unwrap();
+    let mut stream = original.open_stream(&["Workbook"]).unwrap();
+    let mut remaining = stream.as_mut_slice();
+    while remaining.len() >= 4 {
+        let kind = u16::from_le_bytes([remaining[0], remaining[1]]);
+        let len = usize::from(u16::from_le_bytes([remaining[2], remaining[3]]));
+        let (body, tail) = remaining[4..].split_at_mut(len);
+        edit(kind, body);
+        remaining = tail;
+    }
+    let mut writer = litchi_cfb::writer::OleWriter::new();
+    writer.create_stream_owned(&["Workbook"], stream).unwrap();
+    let mut out = Cursor::new(Vec::new());
+    writer.write_to(&mut out).unwrap();
+    out.into_inner()
+}
+
+#[test]
+fn crossings_use_the_other_axis_and_log_coordinates_are_linearized() {
+    let input = std::fs::read(fixture(
+        "microsoft-office/excel/excel-values-formulas-chart.xls",
+    ))
+    .unwrap();
+    for maximum in [false, true] {
+        let bytes = edited_records(&input, |k, b| match k {
+            0x101f => {
+                for (slot, value) in [-1.0_f64, 3.0, 1.0, 0.1, 2.0].iter().enumerate() {
+                    b[slot * 8..slot * 8 + 8].copy_from_slice(&value.to_le_bytes());
+                }
+                b[40..42]
+                    .copy_from_slice(&(0x20u16 | if maximum { 0x80 } else { 0 }).to_le_bytes());
+            },
+            0x1020 => b.copy_from_slice(&[3, 0, 2, 0, 3, 0, 4, 0]),
+            _ => {},
+        });
+        let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+        let p = open(&result.output);
+        let chart = xml(&p, "/xl/charts/chart1.xml");
+        let axis = |tag: &str| {
+            chart
+                .split_once(&format!("<c:{tag}>"))
+                .unwrap()
+                .1
+                .split_once(&format!("</c:{tag}>"))
+                .unwrap()
+                .0
+        };
+        let cat = axis("catAx");
+        let val = axis("valAx");
+        assert!(cat.contains(if maximum {
+            "<c:crosses val=\"max\""
+        } else {
+            "<c:crossesAt val=\"100\""
+        }));
+        assert!(cat.contains("<c:orientation val=\"maxMin\""));
+        assert!(
+            val.contains("<c:crossesAt val=\"3\"")
+                && val.contains("<c:crossBetween val=\"midCat\"")
+        );
+        assert!(val.contains("<c:min val=\"0.1\"") && val.contains("<c:max val=\"1000\""));
+    }
+}
+
+#[test]
+fn non_solid_officeart_paint_is_reported_only_on_the_affected_shape() {
+    let input = std::fs::read(fixture(
+        "microsoft-office/excel/excel-conditional-drawings.xls",
+    ))
+    .unwrap();
+    for (property, value, replacement) in [
+        (0x0181_u16, 0x826015_u32, 0x0180_u16),
+        (0x01c0, 0x332404, 0x01ce),
+    ] {
+        let mut patched = false;
+        let bytes = edited_records(&input, |k, b| {
+            if k != 0x00ec {
+                return;
+            }
+            let old = [property.to_le_bytes().as_slice(), &value.to_le_bytes()].concat();
+            if let Some(at) = b.windows(6).position(|w| w == old) {
+                b[at..at + 2].copy_from_slice(&replacement.to_le_bytes());
+                b[at + 2..at + 6].copy_from_slice(&1_u32.to_le_bytes());
+                patched = true;
+            }
+        });
+        assert!(patched);
+        let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+        assert_eq!(
+            result
+                .report
+                .findings()
+                .iter()
+                .filter(|f| f.category == Category::Shapes && f.reason == Reason::Approximated)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn automatic_and_ninched_bar_colors_have_distinct_outcomes() {
+    let input = std::fs::read(fixture(
+        "microsoft-office/excel/excel-conditional-drawings.xls",
+    ))
+    .unwrap();
+    for kind in [0_u32, 4] {
+        let bytes = edited_records(&input, |k, b| {
+            if k == 0x087a && b[12] == 4 {
+                let offset = b.len() - 22;
+                assert_eq!(&b[offset..offset + 4], &2_u32.to_le_bytes());
+                b[offset..offset + 4].copy_from_slice(&kind.to_le_bytes());
+            }
+        });
+        let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+        let p = open(&result.output);
+        let s = xml(&p, "/xl/worksheets/sheet1.xml");
+        if kind == 0 {
+            assert!(s.contains("<color auto=\"1\"/>") && s.contains("<x14:fillColor auto=\"1\"/>"));
+        } else {
+            assert!(!s.contains("type=\"dataBar\""));
+            assert!(
+                result
+                    .report
+                    .findings()
+                    .iter()
+                    .any(|f| f.category == Category::ConditionalFormatting
+                        && f.reason == Reason::NotRepresentable)
+            );
+        }
+    }
+}
+
+#[test]
+fn the_biff_target_reports_each_unwritten_visual_rule_at_its_range() {
+    let input = std::fs::read(fixture(
+        "microsoft-office/excel/excel-conditional-drawings.xlsx",
+    ))
+    .unwrap();
+    let result = convert(&input, FileFormat::Xls, &Options::new()).unwrap();
+    let bars = result
+        .report
+        .findings()
+        .iter()
+        .filter(|f| {
+            f.category == Category::ConditionalFormatting
+                && matches!(
+                    f.location,
+                    litchi_convert::Location::Range {
+                        sheet: 0,
+                        first_row: 2,
+                        last_row: 7,
+                        first_column: 1,
+                        last_column: 1
+                    }
+                )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(bars.len(), 1);
+    assert_eq!(bars[0].severity, litchi_convert::Severity::Dropped);
+    assert_eq!(bars[0].reason, Reason::NotYetSupported);
+}
+
+#[test]
+fn multiple_chart_sheets_have_one_document_loss_for_a_non_chart_target() {
+    let input = std::fs::read(fixture("ole/xls/WithThreeCharts.xls")).unwrap();
+    let result = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
+    let charts: Vec<_> = result
+        .report
+        .findings()
+        .iter()
+        .filter(|f| f.category == Category::Charts)
+        .collect();
+    assert_eq!(charts.len(), 1);
+    assert_eq!(charts[0].location, litchi_convert::Location::Document);
+}
+
+#[test]
+fn deep_bar_charts_keep_negative_elevation_and_the_series_axis() {
+    let input = std::fs::read(fixture("microsoft-office/excel/excel-chart-families.xls")).unwrap();
+    let bytes = edited_records(&input, |kind, data| {
+        if kind == 0x103a {
+            data[2..4].copy_from_slice(&(-30_i16).to_le_bytes());
+            data[12] &= !2;
+        }
+    });
+    let out = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    let opc = open(&out.output);
+    let bar = opc
+        .iter_parts()
+        .filter(|p| p.content_type().ends_with(".chart+xml"))
+        .map(|p| opc.get_part(p.partname()).unwrap())
+        .find(|p| {
+            std::str::from_utf8(p.blob())
+                .unwrap()
+                .contains("<c:bar3DChart>")
+        })
+        .unwrap();
+    let xml = std::str::from_utf8(bar.blob()).unwrap();
+    let group = xml
+        .split_once("<c:bar3DChart>")
+        .unwrap()
+        .1
+        .split_once("</c:bar3DChart>")
+        .unwrap()
+        .0;
+    assert!(group.contains("<c:grouping val=\"standard\""));
+    assert_eq!(group.matches("<c:axId").count(), 3);
+    assert!(xml.contains("<c:serAx>") && xml.contains("<c:rotX val=\"-30\""));
+    use litchi_xlsx::authoring::chart::{Limits, reader};
+    assert_eq!(
+        reader::read(bar.blob(), &Limits::DEFAULT)
+            .unwrap()
+            .view_3d
+            .unwrap()
+            .elevation(),
+        Some(-30)
+    );
+}
+
+#[test]
+fn cfvo_formulas_resolve_workbook_and_relative_cell_references() {
+    use litchi_xls::sheet_features::{
+        Area,
+        edit::{Format, FormatRule, Threshold},
+    };
+    let input = std::fs::read(fixture(
+        "microsoft-office/excel/excel-values-formulas-chart.xls",
+    ))
+    .unwrap();
+    let source = litchi_xls::Package::from_bytes(&input).unwrap();
+    let mut edit = source.edit_sheet_features().unwrap();
+    let formula = |tokens: Vec<u8>| Threshold {
+        kind: 7,
+        formula: Some(tokens),
+        number: None,
+    };
+    edit.add_format(
+        1,
+        &Format {
+            ranges: vec![Area::new(4, 4, 5, 4)],
+            rule: FormatRule::DataBar {
+                min: formula(vec![0x2c, 0xff, 0xff, 0xff, 0xc0]),
+                max: formula(vec![0x3a, 0, 0, 1, 0, 1, 0]),
+                color: 0x559944,
+                min_length: 0,
+                max_length: 100,
+                show_value: true,
+            },
+            style: Default::default(),
+            stop_if_true: false,
+        },
+    )
+    .unwrap();
+    let book = edit.commit().unwrap().into_package();
+    let out = litchi_convert::sheet::xls_to_xlsx(&book, &Options::new()).unwrap();
+    let opc = out.output.into_plain_opc();
+    let xml = xml(&opc, "/xl/worksheets/sheet2.xml");
+    for value in ["D4", "'Sheet1'!$B$2"] {
+        assert!(
+            xml.contains(&format!("<cfvo type=\"formula\" val=\"{value}\"/>")),
+            "{value}"
+        );
+        assert!(xml.contains(&format!("<xm:f>{value}</xm:f>")));
+    }
+}
+
+#[test]
+fn equal_marker_coordinates_survive_in_two_cell_anchors() {
+    let source = std::fs::read(fixture(
+        "microsoft-office/excel/excel-conditional-drawings.xls",
+    ))
+    .unwrap();
+    for vertical in [false, true] {
+        let mut count = 0;
+        let bytes = edited_records(&source, |kind, body| {
+            if kind != 0xec {
+                return;
+            }
+            let header = [0, 0, 0x10, 0xf0, 18, 0, 0, 0];
+            let positions: Vec<_> = body
+                .windows(header.len())
+                .enumerate()
+                .filter(|(_, w)| *w == header)
+                .map(|(i, _)| i + 8)
+                .collect();
+            for at in positions {
+                let start = at + if vertical { 2 } else { 6 };
+                body.copy_within(start..start + 4, start + 8);
+                count += 1;
+            }
+        });
+        assert_eq!(count, 2);
+        let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+        assert_eq!(
+            (
+                result.report.converted(Category::Shapes),
+                result.report.converted(Category::Images)
+            ),
+            (1, 1)
+        );
+        let opc = open(&result.output);
+        for anchor in xml(&opc, "/xl/drawings/drawing1.xml")
+            .split("<xdr:twoCellAnchor")
+            .skip(1)
+        {
+            let fields = |marker: &str| {
+                let s = anchor.split_once(&format!("<xdr:{marker}>")).unwrap().1;
+                let tag = if vertical { "col" } else { "row" };
+                let coord = s
+                    .split_once(&format!("<xdr:{tag}>"))
+                    .unwrap()
+                    .1
+                    .split('<')
+                    .next()
+                    .unwrap();
+                let offset = s
+                    .split_once(&format!("<xdr:{tag}Off>"))
+                    .unwrap()
+                    .1
+                    .split('<')
+                    .next()
+                    .unwrap();
+                (coord, offset)
+            };
+            assert_eq!(fields("from"), fields("to"));
+        }
+    }
+}
+
+#[test]
+fn chart_sheet_properties_without_the_reserved_tail_retain_the_chart() {
+    let bytes = std::fs::read(fixture(
+        "microsoft-office/excel/excel-values-formulas-chart.xls",
+    ))
+    .unwrap();
+    let mut ole = litchi_cfb::OleFile::open(Cursor::new(bytes), Default::default()).unwrap();
+    let stream = ole.open_stream(&["Workbook"]).unwrap();
+    let mut bounds = Vec::new();
+    let mut props = None;
+    let mut at = 0;
+    while at + 4 <= stream.len() {
+        let kind = u16::from_le_bytes([stream[at], stream[at + 1]]);
+        let len = u16::from_le_bytes([stream[at + 2], stream[at + 3]]);
+        if kind == 0x0085 {
+            bounds.push(at + 4);
+        }
+        if kind == 0x1044 {
+            assert_eq!(len, 4);
+            props = Some(at);
+        }
+        at += 4 + usize::from(len);
+    }
+    let pos = props.unwrap();
+    for len in [3u16, 2] {
+        let n = 4 - usize::from(len);
+        let mut data = stream.clone();
+        for &i in &bounds {
+            let start = u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
+            if start as usize > pos {
+                data[i..i + 4].copy_from_slice(&(start - n as u32).to_le_bytes());
+            }
+        }
+        data[pos + 2..pos + 4].copy_from_slice(&len.to_le_bytes());
+        data.drain(pos + 8 - n..pos + 8);
+        let mut writer = litchi_cfb::writer::OleWriter::new();
+        writer.create_stream_owned(&["Workbook"], data).unwrap();
+        let mut input = Cursor::new(Vec::new());
+        writer.write_to(&mut input).unwrap();
+        let book = litchi_xls::Package::from_bytes(input.get_ref()).unwrap();
+        if len == 2 {
+            assert!(book.sheet_charts(0).is_err());
+            continue;
+        }
+        let defect = litchi_xls::WorkbookDefect::ChartPropertiesPadding;
+        assert_eq!(book.workbook().tolerance_report().unwrap().count(defect), 0);
+        assert_eq!(book.sheet_charts(0).unwrap().len(), 1);
+        let result = litchi_convert::sheet::xls_to_xlsx(&book, &Options::new()).unwrap();
+        assert_eq!(result.report.converted(Category::Charts), 1);
+        assert!(
+            result
+                .report
+                .findings()
+                .iter()
+                .all(|f| f.category != Category::SheetKinds)
+        );
+        assert_eq!(book.workbook().tolerance_report().unwrap().count(defect), 1);
+        assert_eq!(book.to_bytes().unwrap(), *input.get_ref());
+    }
+}

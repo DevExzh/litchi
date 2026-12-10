@@ -219,6 +219,7 @@ pub fn parse_drawing<'data>(
     data: &'data [u8],
     limits: &litchi_odraw::Limits,
 ) -> Result<Drawing<'data>> {
+    let mut report = crate::ToleranceReport::default();
     let mut roots = Vec::new();
     let mut shapes = Vec::new();
     let mut offset = 0usize;
@@ -227,11 +228,24 @@ pub fn parse_drawing<'data>(
         visit_host_record(&mut visited, limits.max_records)?;
         let (record, consumed) = Record::parse(data, offset, *limits)?;
         let end = advance(offset, consumed, "PowerPoint OfficeArt drawing stream")?;
-        shapes.extend(litchi_odraw::shape::parse(&data[offset..end], *limits)?);
+        shapes.extend(litchi_odraw::shape::parse_with_duplicate_ids(
+            &data[offset..end],
+            *limits,
+            &mut |shape, id| {
+                report.record_at(
+                    crate::ShapeDefect::DuplicateProperty,
+                    u32::from(id),
+                    crate::DefectLocation {
+                        persist_id: None,
+                        shape_id: Some(shape),
+                    },
+                );
+            },
+        )?);
         roots.push(record);
         offset = end;
     }
-    Ok(Drawing::new(roots, shapes))
+    Ok(Drawing::new(roots, shapes, report))
 }
 
 /// Project a shape's group-relative or PPT client anchor into checked bounds.

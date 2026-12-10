@@ -772,7 +772,7 @@ fn test_slide_layout_types() {
     assert_eq!(SlideLayoutType::TitleBody as u32, 1);
     assert_eq!(SlideLayoutType::MasterTitle as u32, 2);
     assert_eq!(SlideLayoutType::TitleOnly as u32, 7);
-    assert_eq!(SlideLayoutType::Blank as u32, 13);
+    assert_eq!(SlideLayoutType::Blank as u32, 16);
 }
 
 #[test]
@@ -1296,4 +1296,23 @@ fn shape_interaction_setters_enforce_explicit_limits_atomically() {
             )
             .is_err()
     );
+}
+
+#[test]
+fn published_shape_id_survives_master_addition_and_slide_reordering() {
+    let mut writer = Builder::new();
+    let first = writer.add_slide().unwrap();
+    writer.add_textbox(first, 0, 0, 72, 36, "pinned").unwrap();
+    let id = writer.slide_shape_id(first, 0).unwrap();
+    let master = writer.add_master().unwrap();
+    writer.set_slide_master(first, master).unwrap();
+    let second = writer.add_slide().unwrap();
+    writer.move_slide(first, second).unwrap();
+    assert_eq!(writer.slide_shape_id(1, 0).unwrap(), id);
+    writer.delete_slide(0).unwrap();
+    assert_eq!(writer.slide_shape_id(0, 0).unwrap(), id);
+    let package = writer.build().unwrap();
+    let presentation = package.presentation().unwrap();
+    let slide = presentation.slide_at(0).unwrap().unwrap();
+    assert!(slide.shape_by_id(id).unwrap().is_some());
 }

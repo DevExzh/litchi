@@ -381,3 +381,37 @@ fn authored_text_preserves_escaping_whitespace_and_unicode() {
         }
     }
 }
+
+#[test]
+fn preset_shapes_are_ordinary_shapes_on_source_and_eager_slides() {
+    let bytes = slide().to_bytes().unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let file =
+            litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+        let added = file
+            .add(
+                "/slide[1]",
+                shape().prop(litchi_ops::Key::wire("geometry"), "ellipse"),
+            )
+            .unwrap();
+        let xml = added.get("/slide[1]/shape[1]").unwrap();
+        let mut formats = xml.view().format().unwrap();
+        assert_eq!(
+            formats
+                .find(|p| p.key() == "geometry")
+                .unwrap()
+                .value()
+                .to_string(),
+            "ellipse"
+        );
+        let saved = added.to_bytes().unwrap();
+        let reopened = litchi_pptx::Package::from_bytes(&saved).unwrap();
+        let presentation = reopened.presentation().unwrap();
+        let slide = presentation.slide(0).unwrap().unwrap();
+        let scene = slide.scene().unwrap();
+        let shape = scene.roots().next().unwrap();
+        let bytes = shape.view().xml().unwrap();
+        assert!(!bytes.windows(6).any(|b| b == b"txBox="));
+    }
+}

@@ -1240,6 +1240,31 @@ impl Edit {
         text: impl AsRef<str>,
         bounds: (i64, i64, i64, i64),
     ) -> Result<u32> {
+        self.add_text_shape(slide, None, text, bounds)
+    }
+
+    /// Append a preset DrawingML shape and its text to the selected slide.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid text, bounds, or an unavailable slide.
+    pub fn add_auto_shape<'s>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        preset: litchi_drawingml::geom::Preset,
+        text: impl AsRef<str>,
+        bounds: (i64, i64, i64, i64),
+    ) -> Result<u32> {
+        self.add_text_shape(slide, Some(preset), text, bounds)
+    }
+
+    fn add_text_shape<'s>(
+        &mut self,
+        slide: impl Into<crate::slide::Selector<'s>>,
+        preset: Option<litchi_drawingml::geom::Preset>,
+        text: impl AsRef<str>,
+        bounds: (i64, i64, i64, i64),
+    ) -> Result<u32> {
         let selected = self.resolve_slide(slide.into())?;
         let owner = self.working.get_part(&selected.part_name)?;
         let shape_limits = self.semantic_limits().shape();
@@ -1251,7 +1276,8 @@ impl Edit {
                 .media_parts()
                 .constrained_by_source(self.working.read_limits()),
         )?;
-        let fragment = text_box_fragment(
+        let fragment = text_shape_fragment(
+            preset,
             text.as_ref(),
             bounds,
             shape_id,
@@ -1379,7 +1405,8 @@ impl Edit {
         Ok(shape_id)
     }
 
-    /// Remove one top-level shape and any relationship closure made unreachable.
+    /// Remove one shape and its unshared relationships. Removing a grouped child
+    /// refits its ancestors. Remove the group to delete its last child.
     ///
     /// Relationships still referenced elsewhere on the slide and parts shared
     /// from any package owner are retained.
@@ -1408,11 +1435,16 @@ impl Edit {
             .filter_map(|id| smartart::drawing_relationship(&self.working, &selected.part_name, id))
             .collect();
         removed_relationships.extend(drawings);
-        let (xml, _) = super::xml::stage_shape_removal_with_limits(
+        let (xml, _) = super::xml::stage_shape_removal_from(
             blob,
             key,
             self.semantic_limits().shape().output_bytes(),
             shape_limits,
+            self.source_ref()?
+                .package
+                .get_part(&selected.part_name)
+                .ok()
+                .map(|p| p.blob()),
         )?;
         let xml =
             xml.ok_or_else(|| invalid("opened-presentation shape removal produced no candidate"))?;
@@ -3458,6 +3490,7 @@ pub(crate) fn text_box_output_bound(
 /// scene readback checks.
 pub(crate) fn stage_text_box(
     xml: &[u8],
+    preset: Option<litchi_drawingml::geom::Preset>,
     text: &str,
     bounds: (i64, i64, i64, i64),
     max_output_bytes: usize,
@@ -3474,7 +3507,8 @@ pub(crate) fn stage_text_box(
     let scene = crate::shape::Scene::read(xml, shape_limits)?;
     let shape_id = next_shape_id(&scene, "text box")?;
     let conformance = crate::media_parts::document_conformance(xml)?;
-    let fragment = text_box_fragment(
+    let fragment = text_shape_fragment(
+        preset,
         text,
         bounds,
         shape_id,
@@ -3685,7 +3719,19 @@ fn conformance_image_relationship(conformance: crate::media_parts::Conformance) 
     }
 }
 
+#[cfg(test)]
 pub(crate) fn text_box_fragment(
+    text: &str,
+    bounds: (i64, i64, i64, i64),
+    shape_id: u32,
+    conformance: crate::media_parts::Conformance,
+    limits: super::Limits,
+) -> Result<String> {
+    text_shape_fragment(None, text, bounds, shape_id, conformance, limits)
+}
+
+pub(crate) fn text_shape_fragment(
+    preset: Option<litchi_drawingml::geom::Preset>,
     text: &str,
     bounds: (i64, i64, i64, i64),
     shape_id: u32,
@@ -3696,8 +3742,17 @@ pub(crate) fn text_box_fragment(
     validate_shape_text(text, limits, "text box")?;
     let (pml, dml, _) = conformance_namespaces(conformance);
     let (x, y, width, height) = bounds;
+    let (label, box_attr, geom, fill) = match preset {
+        Some(preset) => (
+            "Shape",
+            "",
+            preset.token(),
+            "<a:solidFill><a:schemeClr val=\"accent1\"/></a:solidFill>",
+        ),
+        None => ("Text Box", " txBox=\"1\"", "rect", "<a:noFill/>"),
+    };
     Ok(format!(
-        "<p:sp xmlns:p=\"{pml}\" xmlns:a=\"{dml}\"><p:nvSpPr><p:cNvPr id=\"{shape_id}\" name=\"Text Box {shape_id}\"/><p:cNvSpPr txBox=\"1\"/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap=\"square\"/><a:lstStyle/><a:p><a:r><a:t xml:space=\"preserve\">{}</a:t></a:r><a:endParaRPr/></a:p></p:txBody></p:sp>",
+        "<p:sp xmlns:p=\"{pml}\" xmlns:a=\"{dml}\"><p:nvSpPr><p:cNvPr id=\"{shape_id}\" name=\"{label} {shape_id}\"/><p:cNvSpPr{box_attr}/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm><a:off x=\"{x}\" y=\"{y}\"/><a:ext cx=\"{width}\" cy=\"{height}\"/></a:xfrm><a:prstGeom prst=\"{geom}\"><a:avLst/></a:prstGeom>{fill}</p:spPr><p:txBody><a:bodyPr wrap=\"square\"/><a:lstStyle/><a:p><a:r><a:t xml:space=\"preserve\">{}</a:t></a:r><a:endParaRPr/></a:p></p:txBody></p:sp>",
         super::xml::escape_character_data(text, limits.max_patch_bytes())?
     ))
 }

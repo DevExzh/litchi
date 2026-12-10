@@ -621,6 +621,32 @@ pub struct View3D {
 }
 
 impl View3D {
+    /// Set the signed X elevation of the view in degrees.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error outside the DrawingML range of −90 through 90 degrees.
+    pub fn set_elevation(&mut self, degrees: i16) -> Result<()> {
+        if !(-90..=90).contains(&degrees) {
+            return Err(Error::Invalid(
+                "chart X rotation must be between -90 and 90".into(),
+            ));
+        }
+        self.rot_x = Some(u32::from(degrees.rem_euclid(360) as u16));
+        Ok(())
+    }
+
+    /// Signed DrawingML elevation of the stored rotation around X.
+    pub fn elevation(&self) -> Option<i64> {
+        self.rot_x.map(|angle| {
+            if (270..360).contains(&angle) {
+                i64::from(angle) - 360
+            } else {
+                i64::from(angle)
+            }
+        })
+    }
+
     /// Create a new 3D view with default settings.
     #[inline]
     #[must_use]

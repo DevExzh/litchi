@@ -440,9 +440,8 @@ pub(super) fn parse_processed_timing(
         let decoder = reader.decoder();
         let event = reader
             .read_event()
-            .map_err(|error| Error::Xml(error.to_string()))?
-            .into_owned();
-        let resolver = reader.resolver().clone();
+            .map_err(|error| Error::Xml(error.to_string()))?;
+        let resolver = reader.resolver();
         let (namespace, event) = resolver.resolve_event(event);
         let event_end = origin
             .offset(reader.buffer_position())

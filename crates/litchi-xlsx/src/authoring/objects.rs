@@ -1,0 +1,109 @@
+//! SpreadsheetML object parts published alongside an authored workbook.
+
+use super::{
+    drawing::Drawing,
+    model::{ConditionalFormat, Range, Sheet},
+};
+use crate::conditional_formatting::{ColorScale, DataBar, IconSet, Icons};
+use std::{collections::BTreeMap, sync::Arc};
+
+/// Visual comparison applied to a cell range.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum VisualRule {
+    /// Color ramp and its thresholds.
+    ColorScale(ColorScale),
+    /// Data-bar limits, direction and color.
+    DataBar(DataBar),
+    /// Icon family and its thresholds.
+    IconSet(Icons<IconSet>),
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct VisualFormat {
+    pub(super) ranges: Vec<Range>,
+    pub(super) rule: VisualRule,
+    pub(super) stop_if_true: bool,
+}
+
+#[derive(Default)]
+pub(super) struct SheetObjects {
+    pub(super) drawings: Vec<Drawing>,
+    pub(super) code_name: Option<String>,
+    pub(super) visuals: BTreeMap<usize, Vec<VisualFormat>>,
+}
+
+pub(super) enum Format<'a> {
+    Classic(&'a ConditionalFormat),
+    Visual(&'a VisualFormat),
+}
+
+impl SheetObjects {
+    pub(super) fn formats<'a>(&'a self, sheet: &'a Sheet) -> impl Iterator<Item = Format<'a>> {
+        (0..=sheet.conditional_formats.len()).flat_map(move |index| {
+            self.visuals
+                .get(&index)
+                .into_iter()
+                .flatten()
+                .map(Format::Visual)
+                .chain(sheet.conditional_formats.get(index).map(Format::Classic))
+        })
+    }
+}
+
+/// Drawings, visual conditional formats and optional VBA content for
+/// [`super::write_to_with_parts`]. Sheet positions are zero-based.
+#[derive(Default)]
+#[non_exhaustive]
+pub struct ObjectParts {
+    pub(super) sheets: BTreeMap<usize, SheetObjects>,
+    pub(super) macro_enabled: bool,
+    pub(super) workbook_code_name: Option<String>,
+    pub(super) vba_project: Option<Arc<Vec<u8>>>,
+}
+
+impl ObjectParts {
+    /// Select the macro-enabled SpreadsheetML main part even for an empty project.
+    pub fn set_macro_enabled(&mut self, enabled: bool) {
+        self.macro_enabled = enabled;
+    }
+    /// Set the original VBA streams, packaged as a standalone compound file.
+    pub fn set_vba_project(&mut self, bytes: Vec<u8>) {
+        self.vba_project = Some(Arc::new(bytes));
+        self.macro_enabled = true;
+    }
+    /// Bind the workbook to its VBA document module.
+    pub fn set_workbook_code_name(&mut self, name: impl Into<String>) {
+        self.workbook_code_name = Some(name.into());
+    }
+    /// Bind the worksheet or chart sheet to its VBA document module.
+    pub fn set_sheet_code_name(&mut self, sheet: usize, name: impl Into<String>) {
+        self.sheets.entry(sheet).or_default().code_name = Some(name.into());
+    }
+    /// Append a drawing object in stacking order.
+    pub fn add_drawing(&mut self, sheet: usize, drawing: Drawing) {
+        self.sheets.entry(sheet).or_default().drawings.push(drawing);
+    }
+    /// Insert a visual rule after the specified number of classic rules.
+    /// Visual rules at the same position retain insertion order.
+    pub fn add_visual_rule(
+        &mut self,
+        sheet: usize,
+        preceding_classic: usize,
+        ranges: Vec<Range>,
+        rule: VisualRule,
+        stop_if_true: bool,
+    ) {
+        self.sheets
+            .entry(sheet)
+            .or_default()
+            .visuals
+            .entry(preceding_classic)
+            .or_default()
+            .push(VisualFormat {
+                ranges,
+                rule,
+                stop_if_true,
+            });
+    }
+}

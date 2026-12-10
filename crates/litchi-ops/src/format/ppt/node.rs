@@ -111,6 +111,15 @@ impl<'f> Node<'f> {
     }
 
     /// Construct a shape under `parent_steps`.
+    pub(crate) fn legacy_shape(file: &'f Ppt, slide: usize, index: usize) -> Self {
+        Self::element_node(
+            file,
+            &[PathStep::at(Kind::Slide.name(), Position::new(slide))],
+            PathStep::at(Kind::Shape.name(), Position::new(index)),
+            Element::LegacyShape { slide, index },
+        )
+    }
+
     pub(crate) fn shape_node(
         file: &'f Ppt,
         parent_steps: &[PathStep<'static>],
@@ -396,6 +405,10 @@ impl<'f> Node<'f> {
     /// leaf provides it.
     pub(crate) fn text_member(&self) -> Result<Option<Cow<'_, str>>> {
         match &self.item {
+            Item::Slide(slide) if let Some(legacy) = self.file.powerpoint95() => Ok(legacy
+                .slides()
+                .get(slide.position)
+                .map(|s| Cow::Owned(s.text()))),
             Item::Notes(notes) => Ok(Some(Cow::Borrowed(&notes.text))),
             Item::Paragraph(paragraph) => {
                 let Some(shape) = self.shape() else {
@@ -440,7 +453,13 @@ impl<'f> Node<'f> {
 
     fn child_count_member(&self) -> Result<Option<u32>> {
         let count = match &self.item {
-            Item::Presentation => self.file.reader()?.slide_count(),
+            Item::Presentation => self.file.slide_count()?,
+            Item::Slide(slide) if let Some(legacy) = self.file.powerpoint95() => legacy
+                .slides()
+                .get(slide.position)
+                .ok_or_else(|| missing_slide(slide.position))?
+                .texts()
+                .len(),
             Item::Slide(slide) => self
                 .file
                 .reader()?
@@ -534,6 +553,7 @@ enum PropKind<'a> {
     Text(Cow<'a, str>),
     /// A paragraph, whose text is its node text, not a property.
     Paragraph(visual::ParagraphStyle),
+    LegacySlide(usize),
     Slide {
         number: usize,
         slide_id: u32,
@@ -558,7 +578,10 @@ impl<'a> Props<'a> {
     fn new(node: &'a Node<'_>) -> Result<Self> {
         let kind = match &node.item {
             Item::Presentation => PropKind::Root {
-                slide_count: node.file.reader()?.slide_count(),
+                slide_count: node.file.slide_count()?,
+            },
+            Item::Slide(slide) if node.file.powerpoint95().is_some() => {
+                PropKind::LegacySlide(slide.position + 1)
             },
             Item::Slide(slide) => {
                 let selected = node
@@ -623,6 +646,9 @@ impl<'a> Props<'a> {
     /// Read one property by its static table index.
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match &self.kind {
+            PropKind::LegacySlide(number) => {
+                (Kind::Slide.spec().props.get(index)?.name == "slideNumber").then(|| count(*number))
+            },
             PropKind::Root { slide_count } => {
                 match Kind::Presentation.spec().props.get(index)?.name {
                     "slideCount" => {
@@ -1052,6 +1078,15 @@ fn shape_preview<'a>(shape: &'a ShapeItem) -> Result<Option<Preview<'a>>> {
 }
 
 fn slide_title(file: &Ppt, position: usize) -> Result<String> {
+    if let Some(legacy) = file.powerpoint95() {
+        return Ok(legacy
+            .slides()
+            .get(position)
+            .ok_or_else(|| missing_slide(position))?
+            .title()
+            .unwrap_or(UNTITLED)
+            .to_owned());
+    }
     let slide = file
         .reader()?
         .slide_at(position)?

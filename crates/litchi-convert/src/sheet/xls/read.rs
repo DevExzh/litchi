@@ -33,11 +33,12 @@ pub(crate) fn read(
     package: &Package,
     target: FileFormat,
     recorder: &mut Recorder<'_>,
-) -> Result<Workbook> {
+) -> Result<(Workbook, litchi_xlsx::authoring::ObjectParts)> {
     let reader = package
         .reader_ref()
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
     let mut workbook = Workbook::default();
+    let mut parts = litchi_xlsx::authoring::ObjectParts::default();
     let tabs = reader.sheets();
     let sheet_names: Vec<String> = tabs.iter().map(|tab| tab.name().to_owned()).collect();
     let context = Context::new(reader, &sheet_names);
@@ -93,7 +94,9 @@ pub(crate) fn read(
         let worksheet = tab
             .parsed_worksheet_index()
             .and_then(|index| reader.xls_worksheet(index).ok());
-        if sheet_kind_finding(sheet.kind, target, worksheet.is_some()) {
+        if sheet_kind_finding(sheet.kind, target, worksheet.is_some())
+            && !(target == FileFormat::Xlsx && sheet.kind == SheetKind::Chart)
+        {
             recorder.dropped(
                 Category::SheetKinds,
                 Location::Sheet { sheet: tab_index },
@@ -119,53 +122,152 @@ pub(crate) fn read(
         workbook.active_sheet = 0;
     }
     read_names(reader, &context, &mut workbook, recorder)?;
-    for (index, _) in tabs.iter().enumerate() {
-        if let Ok(features) =
-            package.sheet_features(index, litchi_xls::sheet_features::FeatureSet::ALL)
+    use litchi_xls::sheet_features::FeatureSet as F;
+    let features_reader = tabs
+        .iter()
+        .any(|t| t.parsed_worksheet_index().is_some())
+        .then(|| package.sheet_feature_reader().ok())
+        .flatten();
+    let mut unconverted_charts = false;
+    let mut images = super::drawings::Images::default();
+    let digit = super::drawings::digit_width(&workbook.styles);
+    for (index, tab) in tabs.iter().enumerate() {
+        let sheet = &mut workbook.sheets[index];
+        let chart_sheet = sheet.kind == SheetKind::Chart;
+        let mut has_chart = chart_sheet;
+        let mut anchors = Vec::new();
+        let mut objects = Vec::new();
+        if let Some(reader_view) = &features_reader
+            && let Some(ws) = tab
+                .parsed_worksheet_index()
+                .and_then(|i| reader.xls_worksheet(i).ok())
+            && let Ok(records) = reader_view.worksheet(index)
         {
-            if !features.drawings.is_empty() {
-                recorder.dropped(
-                    Category::Shapes,
-                    Location::Sheet { sheet: index },
-                    Reason::NotYetSupported,
+            has_chart |= records.has_chart();
+            let selection = if target == FileFormat::Xlsx {
+                F::NOTES | F::HYPERLINKS | F::VALIDATIONS | F::AUTO_FILTER | F::PAGE_BREAKS
+            } else {
+                F::ALL
+            };
+            let mut features = records.features(selection).unwrap_or_default();
+            let formats = if target == FileFormat::Xlsx {
+                let mut drawing = records.drawing_content();
+                anchors = std::mem::take(&mut drawing.chart_anchors);
+                objects = super::drawings::add(
+                    reader_view,
+                    sheet,
+                    &mut drawing,
+                    &mut images,
+                    index,
+                    digit,
+                    recorder,
                 )?;
+                ws.visual_rules(reader)
+            } else {
+                if !features.drawings.is_empty() {
+                    recorder.dropped(
+                        Category::Shapes,
+                        Location::Sheet { sheet: index },
+                        Reason::NotYetSupported,
+                    )?;
+                }
+                std::mem::take(&mut features.formats)
+                    .into_iter()
+                    .map(|f| (f, Default::default()))
+                    .collect()
+            };
+            read_features(
+                features, formats, target, index, sheet, &mut parts, recorder,
+            )?;
+        }
+        if has_chart {
+            if target == FileFormat::Xlsx {
+                let charts =
+                    super::charts::read(package, index, &workbook, &anchors, &context, recorder)?;
+                if chart_sheet && charts.is_empty() {
+                    recorder.dropped(
+                        Category::SheetKinds,
+                        Location::Sheet { sheet: index },
+                        Reason::UnreadableSource,
+                    )?;
+                }
+                objects.extend(charts);
+            } else {
+                unconverted_charts = true;
             }
-            read_features(features, index, &mut workbook.sheets[index], recorder)?;
+        }
+        objects.sort_by_key(|(order, _)| *order);
+        for (_, drawing) in objects {
+            parts.add_drawing(index, drawing);
         }
     }
-    if let Ok(mut charts) = package.edit_charts()
-        && charts.charts().map(|charts| charts.len()).unwrap_or(0) > 0
-    {
+    if unconverted_charts {
         recorder.dropped(
             Category::Charts,
             Location::Document,
             Reason::NotYetSupported,
         )?;
     }
-    // An eager BIFF8 reader already owns the exact input. Earlier BIFF
-    // versions have a lowered reader image, so inspect their original file.
-    let source_bytes = if package.legacy_version().is_none() && !package.is_source_backed() {
-        Some(std::borrow::Cow::Borrowed(
-            reader.get_ref().get_ref().as_slice(),
-        ))
+    if target == FileFormat::Xlsx && recorder.options().xlsm {
+        match package.vba_project_bin() {
+            Ok(Some(project)) => {
+                parts.set_vba_project(project);
+                if let Some(name) = reader.vba_metadata().workbook_code_name() {
+                    parts.set_workbook_code_name(name);
+                }
+                for (sheet, tab) in tabs.iter().enumerate() {
+                    if let Some(name) = tab
+                        .parsed_worksheet_index()
+                        .and_then(|i| reader.xls_worksheet(i).ok())
+                        .and_then(|ws| ws.vba_code_name())
+                    {
+                        parts.set_sheet_code_name(sheet, name);
+                    }
+                }
+                recorder.converted(Category::Macros, 1);
+            },
+            Ok(None) => {},
+            Err(error) => unreadable_vba(error, recorder)?,
+        }
     } else {
-        package.source_bytes().ok().map(std::borrow::Cow::Owned)
-    };
-    if source_bytes.is_some_and(|bytes| {
-        litchi_cfb::OleFile::open(
-            std::io::Cursor::new(bytes.as_ref()),
-            litchi_cfb::OleFileLimits::default(),
-        )
-        .is_ok_and(|file| file.exists(&["_VBA_PROJECT_CUR"]))
-    }) {
-        recorder.dropped(
-            Category::Macros,
-            Location::Document,
-            Reason::NotYetSupported,
-        )?;
+        match package.has_vba_project() {
+            Ok(true) => recorder.dropped(
+                Category::Macros,
+                Location::Document,
+                if target == FileFormat::Xlsx {
+                    Reason::RequiresXlsm { extension: ".xlsm" }
+                } else {
+                    Reason::NotYetSupported
+                },
+            )?,
+            Ok(false) => {},
+            Err(error) => unreadable_vba(error, recorder)?,
+        }
     }
     workbook.external_books = context.books.clone();
-    Ok(workbook)
+    Ok((workbook, parts))
+}
+
+fn unreadable_vba(error: litchi_xls::package::Error, recorder: &mut Recorder<'_>) -> Result<()> {
+    use litchi_cfb::OleError;
+    use litchi_xls::package::Error as Source;
+    match error {
+        Source::InvalidData(_)
+        | Source::Cfb(
+            OleError::InvalidFormat(_)
+            | OleError::InvalidData(_)
+            | OleError::CorruptedFile(_)
+            | OleError::StreamNotFound
+            | OleError::NotOleFile
+            | OleError::Io(_),
+        ) => recorder.dropped(
+            Category::Macros,
+            Location::Document,
+            Reason::UnreadableSource,
+        ),
+        // Allocation limits and source-version failures still apply to the whole conversion.
+        other => Err(Error::read(FileFormat::Xls, other)),
+    }
 }
 
 /// A supporting workbook formulas refer through.
@@ -951,6 +1053,12 @@ fn read_sheet(
         sheet.view = read_view(view);
     }
     let location = Location::Sheet { sheet: sheet_index };
+    if worksheet
+        .scenario_manager()
+        .is_some_and(|manager| !manager.scenarios().is_empty())
+    {
+        recorder.dropped(Category::Scenarios, location, Reason::NotYetSupported)?;
+    }
     if target == FileFormat::Xlsb && !worksheet.pivot_tables().is_empty() {
         recorder.dropped(Category::Pivots, location, Reason::NotYetSupported)?;
     }
@@ -1222,8 +1330,14 @@ fn rendered(text: Option<&str>) -> Option<crate::sheet::formula::Expr> {
 /// and page breaks of one sheet.
 fn read_features(
     features: litchi_xls::sheet_features::Features,
+    formats: Vec<(
+        litchi_xls::sheet_features::ConditionalFormat,
+        litchi_xls::sheet_features::VisualDetails,
+    )>,
+    target: FileFormat,
     index: usize,
     sheet: &mut Sheet,
+    parts: &mut litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
     use crate::sheet::model::{CfRule, CompareOp, ConditionalFormat, DvKind, Dxf, Validation};
@@ -1285,7 +1399,7 @@ fn read_features(
             formula2: rendered(validation.formula2.as_deref()),
         });
     }
-    for format in features.formats {
+    for (format, details) in formats {
         let Some(rule) = format.rule else {
             recorder.dropped(
                 Category::ConditionalFormatting,
@@ -1312,6 +1426,25 @@ fn read_features(
                     .next()
                     .unwrap_or(crate::sheet::formula::Expr::Missing),
             ),
+            RuleType::ColorScale | RuleType::DataBar | RuleType::IconSet
+                if target == FileFormat::Xlsx =>
+            {
+                let visual = match super::visual::rule(&rule, &details) {
+                    Ok(visual) => visual,
+                    Err(reason) => {
+                        recorder.dropped(Category::ConditionalFormatting, location, reason)?;
+                        continue;
+                    },
+                };
+                parts.add_visual_rule(
+                    index,
+                    sheet.conditional_formats.len(),
+                    format.ranges.iter().map(area).collect(),
+                    visual,
+                    rule.stop_if_true,
+                );
+                continue;
+            },
             RuleType::TopN => CfRule::Top {
                 top: !rule.bottom,
                 percent: rule.percent,
@@ -1466,6 +1599,21 @@ fn any_overlap(merges: &[Range]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vba_resource_limits_remain_hard_errors() {
+        let options = crate::Options::new();
+        let mut recorder = Recorder::new(&options);
+        let error = litchi_xls::package::Error::Cfb(litchi_cfb::OleError::LimitExceeded {
+            resource: "project stream",
+            observed: 2,
+            maximum: 1,
+        });
+        assert!(matches!(
+            unreadable_vba(error, &mut recorder),
+            Err(Error::Read { .. })
+        ));
+    }
 
     #[test]
     fn a_parsed_macro_grid_still_loses_its_kind_in_ods() {
