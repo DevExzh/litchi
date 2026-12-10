@@ -873,12 +873,18 @@ pub(crate) fn write_ir(
         #[cfg(feature = "rtf")]
         FileFormat::Rtf => rtf::write::write(&document, recorder),
         FileFormat::Docx => {
+            let options = recorder.options();
             let output = write_docx(document, recorder)?;
-            write_limited(
-                recorder.options(),
+            let bytes = write_limited(
+                options,
                 |sink| output.write_to(sink),
                 |e| Error::write(target, e),
-            )
+            )?;
+            if options.reopen_limits != crate::ReopenLimits::default() {
+                litchi_docx::Package::from_bytes_with_options(&bytes, docx_open_options(options)?)
+                    .map_err(|e| Error::write(target, e))?;
+            }
+            Ok(bytes)
         },
         FileFormat::Doc => {
             let output = write_doc(document, recorder)?;

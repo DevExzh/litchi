@@ -13,6 +13,15 @@ from _support import fixture
 
 
 class ConversionExportTests(unittest.TestCase):
+    def test_rtf_and_odt_conversion_preserves_unicode(self) -> None:
+        source = L.open_bytes(br"{\rtf1\ansi from RTF \u937?}")
+        odt = source.convert_to(L.FileFormat.Odt)
+        self.assertIs(odt.target, L.FileFormat.Odt)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "result.rtf")
+            L.open_bytes(odt.output).export(path)
+            self.assertIn("from RTF Ω", L.open(path).text())
+
     def test_spreadsheet_finding_vocabulary(self) -> None:
         def findings(path: str, target: L.FileFormat):
             return L.open(fixture(path)).convert_to(target).report.findings

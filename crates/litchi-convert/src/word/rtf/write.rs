@@ -299,6 +299,39 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                 self.raw("}")?;
             }
         }
+        for (key, v) in [
+            ("creatim", m.created),
+            ("revtim", m.modified),
+            ("printim", m.last_printed),
+            ("buptim", m.last_backup),
+        ] {
+            if let Some(t) = v {
+                if t.utc().is_some() {
+                    self.rec.degraded(
+                        Category::Metadata,
+                        Location::Document,
+                        Reason::Approximated,
+                    )?;
+                }
+                put!(
+                    self,
+                    "{{\\{key}{}",
+                    t.naive().format("\\yr%Y\\mo%m\\dy%d\\hr%H\\min%M\\sec%S")
+                );
+                self.raw("}")?;
+            }
+        }
+        for (key, value) in [
+            ("edmins", m.editing_time_minutes),
+            ("nofpages", m.page_count),
+            ("nofwords", m.word_count),
+            ("nofchars", m.character_count),
+            ("nofcharsws", m.character_count_with_spaces),
+        ] {
+            if let Some(v) = value {
+                put!(self, "{{\\{key}{v}}}");
+            }
+        }
         if !m.keywords.is_empty() {
             self.raw("{\\keywords ")?;
             self.text(&m.keywords.join(";"))?;
@@ -314,8 +347,13 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
         if let Some(tab) = doc.settings.default_tab_stop {
             put!(self, "\\deftab{tab}");
         }
-        if doc.settings.protection.is_some() {
-            self.loss(Category::Protection)?;
+        if let Some(v) = doc.settings.protection {
+            self.raw(match v {
+                Protection::Forms => "\\formprot",
+                Protection::Comments => "\\annotprot",
+                Protection::ReadOnly => "\\readprot",
+                Protection::TrackedChanges => "\\revprot",
+            })?;
         }
         if doc.custom_props.is_some() {
             self.loss(Category::Metadata)?;
@@ -363,7 +401,7 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             let control = match s.kind {
                 StyleKind::Paragraph => "s",
                 StyleKind::Character => "*\\cs",
-                StyleKind::Table => "ts",
+                StyleKind::Table => "*\\ts",
                 StyleKind::Numbering => {
                     self.loss(Category::Styles)?;
                     continue;
@@ -396,6 +434,12 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
             }
             if let Some(priority) = s.priority {
                 put!(self, "\\spriority{priority}");
+            }
+            if s.table
+                .as_ref()
+                .is_some_and(|t| *t != TableProps::default())
+            {
+                self.loss(Category::Tables)?;
             }
             self.para_props(&s.paragraph)?;
             self.run_props(&s.run)?;
@@ -852,7 +896,7 @@ impl Writer<'_, '_, '_> {
                 self.raw("}")?;
             }
         }
-        self.raw(" ")
+        Ok(())
     }
 
     fn blocks(&mut self, blocks: &[Block], cell: bool) -> Result<()> {
@@ -967,7 +1011,22 @@ impl Writer<'_, '_, '_> {
         }
         self.raw("{\\uc1")?;
         if let Some(p) = inline_props(i) {
-            self.run_props(p)?;
+            if p.revision.is_some()
+                && matches!(
+                    i,
+                    Inline::NoteReference { .. }
+                        | Inline::Picture(_)
+                        | Inline::CommentReference { .. }
+                        | Inline::TextBox { .. }
+                )
+            {
+                self.loss(Category::TrackedChanges)?;
+                let mut props = p.clone();
+                props.revision = None;
+                self.run_props(&props)?;
+            } else {
+                self.run_props(p)?;
+            }
         }
         self.raw(" ")?;
         match i {
@@ -1055,17 +1114,33 @@ impl Writer<'_, '_, '_> {
         let Some(img) = self.doc.images.get(p.image) else {
             return self.loss(Category::Images);
         };
-        let ty = match img.kind {
+        let loc = Location::Image { index: p.image };
+        let Some(image) = crate::shared::image::prepare(
+            &img.bytes,
+            crate::word::bridge::report_kind(img.kind),
+            FileFormat::Rtf,
+            loc,
+            self.rec,
+        )?
+        else {
+            return Ok(());
+        };
+        let mut data = image.bytes.as_ref();
+        let ty = match crate::word::bridge::model_kind(image.kind) {
             ImageKind::Png => "pngblip",
             ImageKind::Jpeg => "jpegblip",
-            ImageKind::Emf => "emfblip",
             ImageKind::Wmf => "wmetafile8",
+            ImageKind::Emf => "emfblip",
             ImageKind::Pict => "macpict",
+            ImageKind::Bmp if data.starts_with(b"BM") && data.len() >= 14 => {
+                data = &data[14..];
+                "dibitmap0"
+            },
             _ => {
                 return self.rec.dropped(
                     Category::Images,
-                    Location::Image { index: p.image },
-                    Reason::NotRepresentable,
+                    loc,
+                    Reason::ImageConversionFailed { from: image.kind },
                 );
             },
         };
@@ -1078,23 +1153,45 @@ impl Writer<'_, '_, '_> {
             p.width / 635,
             p.height / 635
         );
-        const DIGITS: &[u8; 16] = b"0123456789abcdef";
-        let mut hex = [0; 8192];
-        for slice in img.bytes.chunks(hex.len() / 2) {
-            for (&b, d) in slice.iter().zip(hex.chunks_exact_mut(2)) {
-                d[0] = DIGITS[usize::from(b >> 4)];
-                d[1] = DIGITS[usize::from(b & 15)];
-            }
-            self.out
-                .write_all(&hex[..slice.len() * 2])
-                .map_err(io_error)?;
-        }
+        put!(self, "\\bin{} ", data.len());
+        self.out.write_all(data).map_err(io_error)?;
         self.raw("}")
     }
 
     fn table(&mut self, t: &Table) -> Result<()> {
         for row in &t.rows {
             self.raw("\\trowd")?;
+            if let Some(i) = t.props.style {
+                put!(self, "\\ts{}", i + 1);
+            }
+            if let Some(left) = t.props.indent {
+                put!(self, "\\trleft{left}");
+            }
+            if let Some(v) = t.props.alignment {
+                self.raw(match v {
+                    TableAlignment::Left => "\\trql",
+                    TableAlignment::Right => "\\trqr",
+                    TableAlignment::Center => "\\trqc",
+                })?;
+            }
+            if let Some(v) = t.props.width {
+                let (unit, w) = match v {
+                    Width::Auto => (1, 0),
+                    Width::Twips(v) => (3, v),
+                    Width::Percent(v) => (2, v),
+                };
+                put!(self, "\\trftsWidth{unit}\\trwWidth{w}");
+            }
+            if t.props.bidi_visual {
+                self.raw("\\taprtl")?;
+            }
+            if !t.props.borders.is_empty()
+                || !t.props.cell_margins.is_empty()
+                || t.props.shading.is_some()
+                || t.props.cell_spacing.is_some()
+            {
+                self.loss(Category::Tables)?;
+            }
             if row.props.header {
                 self.raw("\\trhdr")?;
             }
@@ -1108,9 +1205,18 @@ impl Writer<'_, '_, '_> {
                 };
                 put!(self, "\\trrh{h}");
             }
-            let mut right = 0i32;
+            let mut right = t.props.indent.unwrap_or(0);
             let mut col = 0usize;
             for c in &row.cells {
+                if c.props.fit_text {
+                    self.raw("\\clFitText")?;
+                }
+                if c.props.no_wrap {
+                    self.raw("\\clNoWrap")?;
+                }
+                if !c.props.margins.is_empty() || c.props.text_direction.is_some() {
+                    self.loss(Category::Tables)?;
+                }
                 let span = usize::from(c.props.grid_span.max(1));
                 for i in 0..span {
                     if span > 1 {

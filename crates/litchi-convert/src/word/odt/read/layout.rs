@@ -184,21 +184,45 @@ impl<'a> Reader<'a, '_, '_> {
                     .find(|m| m.attribute((STYLENS, "name")) == Some(s))
             });
         if let Some(m) = master {
-            self.section_starts.push((
+            self.section_start(
                 at,
-                m,
+                Some(m),
                 n.ancestors().find(|a| a.has_tag_name((TEXTNS, "section"))),
-            ));
+            );
+        }
+    }
+
+    pub(super) fn region(&mut self, at: usize, region: Option<Element<'a>>) {
+        let master = self
+            .section_starts
+            .last()
+            .and_then(|v| v.1)
+            .or_else(|| self.masters.first().copied());
+        self.section_start(at, master, region);
+    }
+
+    fn section_start(
+        &mut self,
+        at: usize,
+        master: Option<Element<'a>>,
+        region: Option<Element<'a>>,
+    ) {
+        if let Some(last) = self.section_starts.last_mut()
+            && last.0 == at
+        {
+            *last = (at, master, region);
+        } else {
+            self.section_starts.push((at, master, region));
         }
     }
 
     pub(super) fn sections(&mut self) -> Result<()> {
-        let Some(first) = self.masters.first().copied() else {
-            return Ok(());
-        };
         let mut starts = std::mem::take(&mut self.section_starts);
+        if !self.doc.body.is_empty() && starts.last().is_some_and(|v| v.0 == self.doc.body.len()) {
+            starts.pop();
+        }
         if starts.first().is_none_or(|v| v.0 > 0) {
-            starts.insert(0, (0, first, None));
+            starts.insert(0, (0, self.masters.first().copied(), None));
         }
         for (i, (_, master, region)) in starts.iter().copied().enumerate() {
             let mut s = Section {
@@ -208,7 +232,7 @@ impl<'a> Reader<'a, '_, '_> {
                 footers: Default::default(),
             };
             let layout = master
-                .attribute((STYLENS, "page-layout-name"))
+                .and_then(|m| m.attribute((STYLENS, "page-layout-name")))
                 .and_then(|name| self.layouts.get(name))
                 .copied();
             if let Some(p) = layout.and_then(|l| child(l, STYLENS, "page-layout-properties")) {
@@ -251,7 +275,14 @@ impl<'a> Reader<'a, '_, '_> {
             {
                 s.props.columns = self.columns(c)?;
             }
-            for n in master.children().filter(Node::is_element) {
+            if i > 0 && starts[i - 1].1 == master {
+                s.props.start = SectionStart::Continuous;
+            }
+            for n in master
+                .into_iter()
+                .flat_map(|m| m.children())
+                .filter(Node::is_element)
+            {
                 let (slot, story) = match tag(n) {
                     (STYLENS, "header") => (&mut s.headers.default, Story::Header),
                     (STYLENS, "footer") => (&mut s.footers.default, Story::Footer),

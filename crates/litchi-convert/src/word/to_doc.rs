@@ -914,7 +914,7 @@ impl Writer<'_, '_, '_> {
                     } else {
                         self.loss_once(Category::Equations, location, Reason::NotYetSupported)?;
                     }
-                    paragraph_offset = paragraph_offset.saturating_add(1);
+                    // Deferred equations are inserted in reverse order into this text.
                     continue;
                 },
             };

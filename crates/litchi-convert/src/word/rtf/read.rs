@@ -56,7 +56,13 @@ fn plain(s: &str, p: &RunProps) -> Vec<Block> {
         .collect()
 }
 
-fn field(f: &r::Field<'_>, p: &RunProps) -> Vec<Inline> {
+fn field(
+    f: &r::Field<'_>,
+    fields: &[r::Field<'_>],
+    p: &RunProps,
+    rec: &mut Recorder<'_>,
+    depth: usize,
+) -> Result<Vec<Inline>> {
     let mut items = vec![
         Inline::FieldBegin(p.clone()),
         Inline::FieldCode {
@@ -65,9 +71,44 @@ fn field(f: &r::Field<'_>, p: &RunProps) -> Vec<Inline> {
         },
         Inline::FieldSeparator(p.clone()),
     ];
-    text_items(&mut items, &f.result, p);
+    if depth >= 32 {
+        unsupported(rec, Category::Fields)?;
+        text_items(&mut items, &f.result, p);
+    } else {
+        let mut cursor = 0;
+        for event in &f.result_events {
+            let (position, inlines) = match event {
+                r::StoryEvent::Field(nested) => {
+                    let Some(child) = fields.get(nested.field_index) else {
+                        unsupported(rec, Category::Fields)?;
+                        continue;
+                    };
+                    (nested.position, field(child, fields, p, rec, depth + 1)?)
+                },
+                r::StoryEvent::PageBreak(b) => (
+                    b.position,
+                    vec![Inline::Break {
+                        kind: BreakKind::Page,
+                        props: p.clone(),
+                    }],
+                ),
+                r::StoryEvent::Drawing(_) => {
+                    unsupported(rec, Category::Shapes)?;
+                    continue;
+                },
+            };
+            if let Some(s) = f.result.get(cursor..position) {
+                text_items(&mut items, s, p);
+                cursor = position;
+            } else {
+                unsupported(rec, Category::Fields)?;
+            }
+            items.extend(inlines);
+        }
+        text_items(&mut items, &f.result[cursor..], p);
+    }
     items.push(Inline::FieldEnd(p.clone()));
-    items
+    Ok(items)
 }
 
 fn unsupported(rec: &mut Recorder<'_>, category: Category) -> Result<()> {
@@ -76,6 +117,23 @@ fn unsupported(rec: &mut Recorder<'_>, category: Category) -> Result<()> {
 
 pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<Document> {
     let raw = source.raw();
+    let estimate = raw
+        .blocks()
+        .len()
+        .saturating_mul(size_of::<Inline>())
+        .saturating_add(source.paragraph_count().saturating_mul(size_of::<Block>()))
+        .saturating_add(source.body().len());
+    let maximum = litchi_rtf::read::SourceLimits::DEFAULT_MAX_DECOMPRESSED_BYTES;
+    if estimate > maximum {
+        return Err(crate::Error::read(
+            crate::FileFormat::Rtf,
+            litchi_rtf::Error::LimitExceeded {
+                resource: "Word composition bytes",
+                observed: estimate,
+                limit: maximum,
+            },
+        ));
+    }
     let info = source.info();
     let metadata = Metadata {
         title: info.title.as_deref().map(str::to_owned),
@@ -92,6 +150,15 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             .map(|s| s.split(';').map(|v| v.trim().to_owned()).collect())
             .unwrap_or_default(),
         revision: info.revision.map(|v| v.to_string()),
+        created: info.creation_timestamp.as_ref().and_then(timestamp),
+        modified: info.revision_timestamp.as_ref().and_then(timestamp),
+        last_printed: info.print_timestamp.as_ref().and_then(timestamp),
+        last_backup: info.backup_timestamp.as_ref().and_then(timestamp),
+        page_count: info.pages,
+        word_count: info.words,
+        character_count: info.characters,
+        character_count_with_spaces: info.characters_with_spaces,
+        hyperlink_base: info.hyperlink_base.as_deref().map(str::to_owned),
         editing_time_minutes: info.editing_time,
         ..Default::default()
     };
@@ -99,13 +166,56 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         metadata,
         ..Default::default()
     };
+    doc.settings.default_tab_stop = raw
+        .default_tab_width_twips()
+        .and_then(|v| v.try_into().ok());
+    let security = raw.protection();
+    if security.is_protected() {
+        doc.settings.protection = if security.forms == Some(true) {
+            Some(Protection::Forms)
+        } else if security.annotations == Some(true) {
+            Some(Protection::Comments)
+        } else if security.revisions == Some(true) {
+            Some(Protection::TrackedChanges)
+        } else {
+            Some(Protection::ReadOnly)
+        };
+        if security.password_hash.is_some() || security.password_hash_data.is_some() {
+            unsupported(rec, Category::Protection)?;
+        }
+    }
     let mut styles = Styles::default();
     resources(source, &mut styles, &mut doc, rec)?;
+    let default = raw.default_formatting();
+    let mut formatting = default
+        .character()
+        .map(|c| c.formatting)
+        .unwrap_or_default();
+    if let Some(primary) = default.fonts.primary {
+        formatting.font_ref = primary;
+    }
+    doc.defaults.run = styles.run(&formatting, raw);
+    let font = |id: Option<u16>| raw.font_table().get(id?).map(|f| f.name.to_string());
+    if let Some(c) = default.character() {
+        if let Some(name) = font(c.low_ansi_font) {
+            doc.defaults.run.fonts.ascii = Some(name);
+        }
+        if let Some(name) = font(c.high_ansi_font) {
+            doc.defaults.run.fonts.high_ansi = Some(name);
+        }
+        doc.defaults.run.fonts.east_asia = font(c.double_byte_font);
+    }
+    doc.defaults.run.fonts.complex_script = font(default.fonts.associated);
+    doc.defaults.paragraph = default
+        .paragraph()
+        .map(|p| styles.paragraph(&p.paragraph))
+        .unwrap_or_else(|| styles.paragraph(&r::Paragraph::default()));
     let mut events: Vec<(usize, Event)> = Vec::new();
+    audit_source(source, rec)?;
     let p = RunProps::default();
     for t in source.tables() {
         let at = t.body_offset().unwrap_or(source.body().len());
-        events.push((at, Event::Table(table(t, source, &styles, rec)?)));
+        events.push((at, Event::Table(table(t, source, rec)?)));
     }
     for (i, pic) in source.pictures().iter().enumerate() {
         let at = source.picture_body_offset(i).or_else(|| {
@@ -124,6 +234,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                 r::ImageType::Wmf => ImageKind::Wmf,
                 r::ImageType::Emf => ImageKind::Emf,
                 r::ImageType::Pict => ImageKind::Pict,
+                r::ImageType::Dib => ImageKind::Bmp,
                 _ => kind,
             }
         } else {
@@ -145,7 +256,11 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         };
         doc.images.push(ImageData {
             kind: k,
-            bytes: pic.data.to_vec(),
+            bytes: if k == ImageKind::Bmp && !pic.data.starts_with(b"BM") {
+                bridge::bitmap_file(&pic.data)
+            } else {
+                pic.data.to_vec()
+            },
         });
         events.push((at, Event::Inline(Inline::Picture(picture))));
     }
@@ -225,11 +340,8 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         .iter()
         .filter(|f| f.owner == r::FieldOwner::Body)
     {
-        for i in field(f, &p) {
+        for i in field(f, source.fields(), &p, rec, 0)? {
             events.push((f.position, Event::Inline(i)));
-        }
-        if !f.result_events.is_empty() {
-            unsupported(rec, Category::Fields)?;
         }
     }
     for shape in source.shapes() {
@@ -332,7 +444,9 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
     let mut current_section = Some(0);
     for para in raw.paragraphs_with_content() {
         let mut paragraph = Paragraph {
-            props: styles.paragraph(&para.properties),
+            props: styles
+                .paragraph(&para.properties)
+                .minus(&doc.defaults.paragraph),
             ..Default::default()
         };
         let mut separated = false;
@@ -341,7 +455,12 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         for run in para.runs.iter().map(Some).chain(std::iter::once(None)) {
             let (s, mut props) = run.map_or_else(
                 || ("", RunProps::default()),
-                |r| (r.text(), styles.run(&r.formatting, raw)),
+                |r| {
+                    (
+                        r.text(),
+                        styles.run(&r.formatting, raw).minus(&doc.defaults.run),
+                    )
+                },
             );
             let end = position + s.len();
             let mut from = 0;
@@ -373,6 +492,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                                 .push(Block::Paragraph(std::mem::take(&mut paragraph)));
                         }
                         sections.push((doc.body.len(), current_section));
+
                         current_section = next.or(current_section);
                         separated = true;
                     },
@@ -401,6 +521,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
             },
             Event::Section(next) => {
                 sections.push((doc.body.len(), current_section));
+
                 current_section = next.or(current_section);
             },
             Event::Revision(_) => unsupported(rec, Category::TrackedChanges)?,
@@ -410,6 +531,17 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         doc.body.push(Block::Paragraph(tail));
     }
     sections.push((doc.body.len(), current_section));
+    let mut preceding = 0;
+    let mut nonempty = Vec::new();
+    for (end, section) in sections {
+        if end > preceding || doc.body.is_empty() && nonempty.is_empty() {
+            nonempty.push((end, section));
+            preceding = end;
+        } else {
+            unsupported(rec, Category::Sections)?;
+        }
+    }
+    let sections = nonempty;
     for (end, index) in sections {
         let mut section = Section {
             end,
@@ -606,7 +738,6 @@ fn resources(
 fn table(
     t: &litchi_rtf::table::Table<'_>,
     source: &litchi_rtf::Package,
-    styles: &Styles,
     rec: &mut Recorder<'_>,
 ) -> Result<Table> {
     use litchi_rtf::table::{CellStoryEvent, TableCellMergeRole as Merge};
@@ -615,6 +746,11 @@ fn table(
     for (idx, row) in t.rows().iter().enumerate() {
         let mut output = Row::default();
         output.props.header = row.layout().header;
+        output.props.height = match row.geometry().height() {
+            r::TableRowHeight::Automatic => None,
+            r::TableRowHeight::Minimum(v) => Some(RowHeight::AtLeast(v)),
+            r::TableRowHeight::Exact(v) => Some(RowHeight::Exact(v)),
+        };
         output.props.cant_split = row.layout().keep_together;
         if let Some(style) = row.table_style() {
             table.props.style = source
@@ -655,6 +791,38 @@ fn table(
                     r::TableCellVerticalAlignment::Center => CellVerticalAlign::Center,
                     r::TableCellVerticalAlignment::Bottom => CellVerticalAlign::Bottom,
                 }),
+                borders: TableBorders {
+                    top: c
+                        .borders()
+                        .top
+                        .as_ref()
+                        .and_then(|v| cell_border(v, source.raw())),
+                    bottom: c
+                        .borders()
+                        .bottom
+                        .as_ref()
+                        .and_then(|v| cell_border(v, source.raw())),
+                    left: c
+                        .borders()
+                        .left
+                        .as_ref()
+                        .and_then(|v| cell_border(v, source.raw())),
+                    right: c
+                        .borders()
+                        .right
+                        .as_ref()
+                        .and_then(|v| cell_border(v, source.raw())),
+                    ..Default::default()
+                },
+                shading: c
+                    .shading()
+                    .background_color
+                    .and_then(|v| rgb(source.raw(), v))
+                    .map(|fill| Shading {
+                        color: None,
+                        fill: Some(fill),
+                        pattern: ShadingPattern(0),
+                    }),
                 fit_text: layout.fit_text,
                 no_wrap: layout.no_wrap,
                 ..Default::default()
@@ -667,13 +835,13 @@ fn table(
                         if let Some(v) = c.nested_tables().get(i) {
                             events.push((
                                 v.text_offset,
-                                Event::Table(self::table(&v.table, source, styles, rec)?),
+                                Event::Table(self::table(&v.table, source, rec)?),
                             ));
                         }
                     },
                     CellStoryEvent::Field(f) => {
                         if let Some(v) = source.fields().get(f.field_index) {
-                            for i in field(v, &RunProps::default()) {
+                            for i in field(v, source.fields(), &RunProps::default(), rec, 0)? {
                                 events.push((f.position, Event::Inline(i)));
                             }
                         }
@@ -804,6 +972,174 @@ fn section_props(
             unsupported(rec, Category::HeadersFooters)?;
         }
         *slot = Some(blocks);
+    }
+    Ok(())
+}
+
+fn rgb(raw: &r::Tree<'_>, id: u16) -> Option<litchi_core::RGBColor> {
+    let t = raw.color_table();
+    if t.is_automatic(id) {
+        return None;
+    }
+    let c = t.colors().get(usize::from(id))?;
+    Some(litchi_core::RGBColor::new(c.red, c.green, c.blue))
+}
+
+fn cell_border(b: &r::Border, raw: &r::Tree<'_>) -> Option<Border> {
+    use r::BorderStyle as B;
+    let style = match b.style {
+        B::None => return None,
+        B::Single => BorderStyle::Single,
+        B::Double => BorderStyle::Double,
+        B::Dotted => BorderStyle::Dotted,
+        B::Dashed => BorderStyle::Dashed,
+        B::DashSmallGap => BorderStyle::DashSmallGap,
+        B::Thick => BorderStyle::Thick,
+        B::DotDash => BorderStyle::DotDash,
+        B::DotDotDash => BorderStyle::DotDotDash,
+        B::Triple => BorderStyle::Triple,
+        B::Hairline => BorderStyle::Hairline,
+        B::Wavy => BorderStyle::Wave,
+        B::WavyDouble => BorderStyle::DoubleWave,
+        B::Outset => BorderStyle::Outset,
+        B::Inset => BorderStyle::Inset,
+        B::ThinThickSmall => BorderStyle::ThinThickSmall,
+        B::ThickThinSmall => BorderStyle::ThickThinSmall,
+        B::ThinThickThinSmall => BorderStyle::ThinThickThinSmall,
+        B::ThinThickMedium => BorderStyle::ThinThickMedium,
+        B::ThickThinMedium => BorderStyle::ThickThinMedium,
+        B::ThinThickThinMedium => BorderStyle::ThinThickThinMedium,
+        B::ThinThickLarge => BorderStyle::ThinThickLarge,
+        B::ThickThinLarge => BorderStyle::ThickThinLarge,
+        B::ThinThickThinLarge => BorderStyle::ThinThickThinLarge,
+        B::Embossed => BorderStyle::ThreeDEmboss,
+        B::Engraved => BorderStyle::ThreeDEngrave,
+        B::Striped => BorderStyle::DashDotStroked,
+    };
+    Some(Border {
+        style,
+        width: ((b.width.max(0).saturating_mul(8) + 10) / 20).min(255) as u8,
+        space: (b.space.max(0) / 20).min(31) as u8,
+        color: rgb(raw, b.color_ref),
+        shadow: b.shadow,
+    })
+}
+
+fn timestamp(t: &litchi_rtf::metadata::Timestamp) -> Option<litchi_core::metadata::Timestamp> {
+    if !t.is_valid() {
+        return None;
+    }
+    litchi_core::metadata::Timestamp::parse(&format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}",
+        t.year?,
+        t.month?,
+        t.day?,
+        t.hour.unwrap_or(0),
+        t.minute.unwrap_or(0),
+        t.second.unwrap_or(0)
+    ))
+    .ok()
+}
+
+// The leaf retains many passive producer settings outside Word composition.
+// Report these even when the surrounding paragraph and its text survive.
+fn audit_source(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Result<()> {
+    let t = source.raw();
+    macro_rules! nondefault {
+        ($category:expr,$($method:ident),+)=>{$(if *t.$method()!=Default::default(){unsupported(rec,$category)?;})+};
+    }
+    nondefault!(
+        Category::Settings,
+        document_view,
+        review_display,
+        kinsoku,
+        save_preferences,
+        file_settings,
+        output_settings,
+        rendering_settings,
+        processing_settings,
+        drawing_grid,
+        print_layout_settings,
+        theme_languages,
+        xml_policies,
+        embedding_policies,
+        revision_policies,
+        style_policies,
+        style_restrictions,
+        booklet_printing,
+        privacy_policies,
+        line_spacing_compatibility,
+        east_asian_compatibility,
+        table_layout_compatibility,
+        legacy_layout_compatibility,
+        asian_grid_compatibility,
+        compatibility_policy,
+        word_2003_compatibility
+    );
+    nondefault!(Category::Protection, write_reservations);
+    nondefault!(Category::ExternalLinks, external_references);
+    for (present, category) in [
+        (t.window_caption().is_some(), Category::Metadata),
+        (t.xsl_transform().is_some(), Category::CustomXml),
+        (t.theme().is_some(), Category::Themes),
+        (t.latent_styles().is_some(), Category::Styles),
+        (t.file_table().is_some(), Category::ExternalLinks),
+        (t.mail_merge().is_some(), Category::Fields),
+        (t.math_properties().is_some(), Category::Equations),
+        (t.data_store().is_some(), Category::CustomXml),
+    ] {
+        if present {
+            unsupported(rec, category)?;
+        }
+    }
+    for font in source.fonts().iter() {
+        if font.embedded().is_some() {
+            unsupported(rec, Category::Fonts)?;
+        }
+    }
+    let base = r::Formatting::default();
+    let para = r::Paragraph::default();
+    macro_rules! differs {($one:expr,$base:expr,$($k:ident),+) => {false $(|| $one.$k!=$base.$k)+};}
+    for b in t.blocks() {
+        let f = &b.formatting;
+        if differs!(
+            f,
+            base,
+            associated,
+            animated_text,
+            fit_text,
+            emphasis_mark,
+            character_border,
+            character_shading,
+            character_grid,
+            character_type,
+            language_no_proof,
+            east_asian_language_no_proof,
+            insert_rsid,
+            delete_rsid,
+            char_style_rsid
+        ) {
+            unsupported(rec, Category::CharacterFormatting)?;
+        }
+        let p = &b.paragraph;
+        if differs!(
+            p,
+            para,
+            logical_indentation,
+            spacing_policy,
+            borders,
+            shading,
+            frame,
+            drop_cap,
+            revision,
+            legacy_numbering,
+            side_by_side,
+            no_auto_tab_indent,
+            line_breaking,
+            paragraph_rsid
+        ) {
+            unsupported(rec, Category::ParagraphFormatting)?;
+        }
     }
     Ok(())
 }

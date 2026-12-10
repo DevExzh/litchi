@@ -7,7 +7,7 @@ use litchi_core::RGBColor;
 #[derive(Default)]
 pub(super) struct Catalog<'a> {
     pub(super) fonts: HashMap<&'a str, &'a str>,
-    entries: HashMap<(&'a str, &'a str, usize), Entry<'a>>,
+    entries: HashMap<(&'a str, &'a str, Part), Entry<'a>>,
     named: Vec<Element<'a>>,
 }
 
@@ -18,8 +18,22 @@ struct Entry<'a> {
     para: ParaProps,
 }
 
-fn scope(n: Element<'_>) -> usize {
-    std::ptr::from_ref(n.document()).addr()
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Part {
+    Common,
+    Content,
+    Styles,
+}
+
+fn scope(n: Element<'_>) -> Part {
+    if n.document()
+        .root_element()
+        .has_tag_name((OFFICENS, "document-styles"))
+    {
+        Part::Styles
+    } else {
+        Part::Content
+    }
 }
 
 fn rgb(value: &str) -> Option<RGBColor> {
@@ -55,7 +69,7 @@ pub(super) fn border(value: &str) -> Option<Border> {
         style,
         width: u8::try_from((width.saturating_mul(8).saturating_add(6350)) / 12700).ok()?,
         space: 0,
-        color: parts.next().and_then(|v| rgb(v)),
+        color: parts.next().and_then(rgb),
         shadow: false,
     })
 }
@@ -145,7 +159,7 @@ impl<'a> Catalog<'a> {
             None
         };
         self.entries.insert(
-            (family, name, if common { 0 } else { scope(n) }),
+            (family, name, if common { Part::Common } else { scope(n) }),
             Entry {
                 node: n,
                 index,
@@ -161,7 +175,7 @@ impl<'a> Catalog<'a> {
             let family = n.attribute((STYLENS, "family")).unwrap_or("");
             let lookup = |attr| {
                 n.attribute((STYLENS, attr))
-                    .and_then(|name| self.entries.get(&(family, name, 0))?.index)
+                    .and_then(|name| self.entries.get(&(family, name, Part::Common))?.index)
             };
             doc.styles[index].based_on = lookup("parent-style-name");
             doc.styles[index].next = lookup("next-style-name");
@@ -190,7 +204,7 @@ impl<'a> Catalog<'a> {
     fn entry(&self, n: Element<'_>, family: &'a str, name: &'a str) -> Option<&Entry<'a>> {
         self.entries
             .get(&(family, name, scope(n)))
-            .or_else(|| self.entries.get(&(family, name, 0)))
+            .or_else(|| self.entries.get(&(family, name, Part::Common)))
     }
 
     pub(super) fn node(
@@ -223,7 +237,7 @@ impl<'a> Catalog<'a> {
             entry = e
                 .node
                 .attribute((STYLENS, "parent-style-name"))
-                .and_then(|v| self.entries.get(&(family, v, 0)));
+                .and_then(|v| self.entries.get(&(family, v, Part::Common)));
         }
         for e in chain.into_iter().rev() {
             // Named style properties are inherited in the target. Automatic

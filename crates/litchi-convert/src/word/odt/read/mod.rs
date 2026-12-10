@@ -3,6 +3,7 @@
 
 mod body;
 mod drawings;
+mod fidelity;
 mod layout;
 mod styles;
 
@@ -90,6 +91,34 @@ pub(in crate::word) fn read(bytes: &[u8], rec: &mut Recorder<'_>) -> Result<Docu
             litchi_odt::Package::from_bytes_with_options(bytes, options).map_err(read_error)?;
         let source = package.document().map_err(read_error)?;
         let part = |name| source.member_data(name).map_err(read_error);
+        for (member, category) in [
+            (
+                "META-INF/documentsignatures.xml",
+                Category::DigitalSignatures,
+            ),
+            ("META-INF/macrosignatures.xml", Category::DigitalSignatures),
+            ("Basic/script-lc.xml", Category::Macros),
+            ("Scripts/script-lc.xml", Category::Macros),
+        ] {
+            if part(member)?.is_some() {
+                rec.dropped(category, Location::Document, Reason::NotRepresentable)?;
+            }
+        }
+        if let Some(meta) = part("meta.xml")?
+            && let Ok(s) = std::str::from_utf8(&meta)
+        {
+            let dom = parse(s)?;
+            for _ in dom
+                .descendants()
+                .filter(|n| n.has_tag_name((METANS, "user-defined")))
+            {
+                rec.dropped(
+                    Category::Metadata,
+                    Location::Document,
+                    Reason::NotYetSupported,
+                )?;
+            }
+        }
         let content = part("content.xml")?.ok_or_else(|| invalid("missing ODT content.xml"))?;
         let styles = part("styles.xml")?;
         let utf8 =
@@ -135,11 +164,12 @@ struct Reader<'a, 'r, 'o> {
     ends: HashSet<&'a str>,
     comments: HashMap<&'a str, usize>,
     changes: HashMap<&'a str, Element<'a>>,
+    expanding_changes: HashSet<&'a str>,
     active_changes: Vec<(&'a str, Revision)>,
     image_ids: HashMap<&'a str, usize>,
     masters: Vec<Element<'a>>,
     layouts: HashMap<&'a str, Element<'a>>,
-    section_starts: Vec<(usize, Element<'a>, Option<Element<'a>>)>,
+    section_starts: Vec<(usize, Option<Element<'a>>, Option<Element<'a>>)>,
     retained: usize,
     story: Story,
     paragraph: usize,
@@ -168,6 +198,7 @@ fn lower<'a>(
         ends: HashSet::new(),
         comments: HashMap::new(),
         changes: HashMap::new(),
+        expanding_changes: HashSet::new(),
         active_changes: Vec::new(),
         image_ids: HashMap::new(),
         masters: Vec::new(),
@@ -186,6 +217,9 @@ fn lower<'a>(
         .ok_or_else(|| invalid("missing office:text"))?;
     reader.doc.body = reader.blocks(body, None)?;
     reader.sections()?;
+    if !reader.bookmark_ids.is_empty() {
+        reader.loss(Category::Bookmarks)?;
+    }
     if !reader.comments.is_empty() {
         reader.loss(Category::Comments)?;
     }
@@ -258,6 +292,7 @@ impl<'a> Reader<'a, '_, '_> {
             }
         }
         for n in root.descendants().filter(Node::is_element) {
+            fidelity::attributes(n, self.rec)?;
             match tag(n) {
                 (OFFICENS, "annotation-end") => {
                     if let Some(name) = n.attribute((OFFICENS, "name")) {

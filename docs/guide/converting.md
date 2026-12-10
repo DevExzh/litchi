@@ -6,7 +6,7 @@ belong to the same family. Word documents can be converted between any two of
 DOC, DOCX, packaged ODT and RTF. Flat OpenDocument text (`.fodt`) and text
 templates (`.ott`) can also be opened as sources. Use `.odt` for OpenDocument
 output. Inspect the report for features that the target could only approximate
-or drop, or select `OnLoss::Fail` to refuse that conversion.
+or drop, or select `ConversionOnLoss::Fail` to refuse that conversion.
 
 ```rust
 #[cfg(feature = "conversion")]

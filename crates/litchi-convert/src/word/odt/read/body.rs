@@ -117,8 +117,26 @@ impl<'a> Reader<'a, '_, '_> {
                     blocks.push(Block::Table(self.table(n)?));
                 },
                 (TEXTNS, "list") => {
-                    let numbering = self.list_instance(n, parent_list)?;
+                    let mut numbering = self.list_instance(n, parent_list)?;
                     for item in n.children().filter(Node::is_element) {
+                        if let Some(start) = item.attribute((TEXTNS, "start-value")) {
+                            if let (Some(i), Ok(start)) = (numbering.instance, start.parse::<u32>())
+                            {
+                                let definition = self.doc.numbering.instances[i].definition;
+                                let id = self.doc.numbering.instances.len();
+                                self.doc.numbering.instances.push(ListInstance {
+                                    definition,
+                                    start_overrides: vec![(numbering.level, start)],
+                                });
+                                self.last_list.insert(definition, id);
+                                if let Some(name) = n.attribute((XMLNS, "id")) {
+                                    self.list_ids.insert(name, id);
+                                }
+                                numbering.instance = Some(id);
+                            } else {
+                                self.loss(Category::Numbering)?;
+                            }
+                        }
                         let num = if item.has_tag_name((TEXTNS, "list-header")) {
                             None
                         } else {
@@ -126,6 +144,16 @@ impl<'a> Reader<'a, '_, '_> {
                         };
                         self.block_children(item, num, blocks, main)?;
                     }
+                },
+                (TEXTNS, "section") if main => {
+                    self.region(blocks.len(), Some(n));
+                    self.block_children(n, list, blocks, main)?;
+                    self.region(
+                        blocks.len(),
+                        parent
+                            .ancestors()
+                            .find(|a| a.has_tag_name((TEXTNS, "section"))),
+                    );
                 },
                 (
                     TEXTNS,
@@ -475,6 +503,10 @@ impl<'a> Reader<'a, '_, '_> {
         self.active_changes.push((id, revision));
         if n.has_tag_name((TEXTNS, "change")) {
             if kind == RevisionKind::Deleted {
+                if self.expanding_changes.len() >= 32 || !self.expanding_changes.insert(id) {
+                    self.active_changes.pop();
+                    return self.loss(Category::TrackedChanges);
+                }
                 for (i, p) in change
                     .children()
                     .filter(|c| c.has_tag_name((TEXTNS, "p")))
@@ -490,6 +522,7 @@ impl<'a> Reader<'a, '_, '_> {
                     self.inlines(p, props, line)?;
                 }
             }
+            self.expanding_changes.remove(id);
             self.active_changes.pop();
         }
         Ok(())

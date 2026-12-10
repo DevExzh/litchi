@@ -1,0 +1,387 @@
+//! Word family interchange at its byte and file entry points.
+
+#![cfg(all(feature = "odt", feature = "rtf"))]
+
+use litchi_convert::{
+    Category, Error, FileFormat as F, Limits, OnLoss, Options, convert, convert_file,
+};
+use litchi_docx::{
+    Package,
+    compose::{self, Block, Document, Inline, VerticalMerge},
+};
+
+const PREFIX: &str = r#"<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+ xmlns:s="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+ xmlns:c="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:f="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"
+ xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:v="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"
+ xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:x="http://www.w3.org/1999/xlink" o:mimetype="application/vnd.oasis.opendocument.text" o:version="1.3">"#;
+
+fn source() -> Vec<u8> {
+    format!(r#"{PREFIX}
+<o:styles><s:style s:name="Base" s:family="paragraph"><s:text-properties f:font-weight="bold"/></s:style>
+<s:style s:name="Letter" s:family="paragraph" s:parent-style-name="Base"/></o:styles>
+<o:automatic-styles><s:style s:name="P1" s:family="paragraph" s:parent-style-name="Letter" s:master-page-name="Default"><s:paragraph-properties f:margin-left="0.5in"/></s:style>
+<s:style s:name="Char" s:family="text"><s:text-properties f:font-style="italic"/></s:style>
+<s:style s:name="W" s:family="table-column"><s:table-column-properties s:column-width="1in"/></s:style>
+<s:page-layout s:name="Page"><s:page-layout-properties f:page-width="11in" f:page-height="8.5in" s:print-orientation="landscape"/></s:page-layout></o:automatic-styles>
+<o:master-styles><s:master-page s:name="Default" s:page-layout-name="Page"><s:header><t:p>Header</t:p></s:header></s:master-page></o:master-styles>
+<o:body><o:text><t:p t:style-name="P1">Opening <o:annotation o:name="review"><dc:creator>Ada</dc:creator><t:p>Comment body</t:p></o:annotation><t:span t:style-name="Char">range</t:span></t:p>
+<t:p>ends<o:annotation-end o:name="review"/> here<t:note t:note-class="footnote"><t:note-citation>1</t:note-citation><t:note-body><t:p>Note body</t:p></t:note-body></t:note>
+<d:frame t:anchor-type="as-char" v:width="1in" v:height="1in"><d:image><o:binary-data>iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aRZkAAAAASUVORK5CYII=</o:binary-data></d:image></d:frame></t:p>
+<c:table><c:table-column c:style-name="W" c:number-columns-repeated="2"/><c:table-row><c:table-cell c:number-columns-spanned="2"><t:p>Wide</t:p></c:table-cell><c:covered-table-cell/></c:table-row><c:table-row><c:table-cell c:number-rows-spanned="2"><t:p>Tall</t:p></c:table-cell><c:table-cell><t:p>Upper</t:p></c:table-cell></c:table-row><c:table-row><c:covered-table-cell/><c:table-cell><t:p>Lower</t:p></c:table-cell></c:table-row></c:table>
+<t:p>Last</t:p></o:text></o:body></o:document>"#).into_bytes()
+}
+
+fn convert_as(bytes: &[u8], target: F) -> Vec<u8> {
+    convert(bytes, target, &Options::new())
+        .unwrap_or_else(|e| panic!("{target:?}: {e:?}"))
+        .output
+}
+fn reopen(bytes: &[u8]) -> Document {
+    compose::read(&Package::from_bytes(bytes).unwrap())
+        .unwrap()
+        .0
+}
+fn texts(blocks: &[Block]) -> Vec<String> {
+    let mut out = Vec::new();
+    for b in blocks {
+        match b {
+            Block::Paragraph(p) => out.push(
+                p.inlines
+                    .iter()
+                    .filter_map(|v| match v {
+                        Inline::Text { text, .. } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect(),
+            ),
+            Block::Table(t) => {
+                for row in &t.rows {
+                    for cell in &row.cells {
+                        out.extend(texts(&cell.blocks));
+                    }
+                }
+            },
+        }
+    }
+    out
+}
+
+#[test]
+fn flat_odt_preserves_style_inheritance_ranges_and_grid() {
+    let d = reopen(&convert_as(&source(), F::Docx));
+    let Block::Paragraph(first) = &d.body[0] else {
+        panic!("first body paragraph");
+    };
+    let style = &d.styles[first.props.style.unwrap()];
+    assert_eq!(style.name, "Letter");
+    assert_eq!(d.styles[style.based_on.unwrap()].run.bold, Some(true));
+    assert_eq!(first.props.indent_left, Some(720));
+    assert!(first.inlines.iter().any(
+        |v| matches!(v,Inline::Text{text,props} if text=="range" && props.italic==Some(true))
+    ));
+    assert!(
+        first
+            .inlines
+            .iter()
+            .any(|v| matches!(v, Inline::CommentStart { index: 0 }))
+    );
+    let Block::Paragraph(second) = &d.body[1] else {
+        panic!("second body paragraph");
+    };
+    let end = second
+        .inlines
+        .iter()
+        .position(|v| matches!(v, Inline::CommentEnd { index: 0 }))
+        .unwrap();
+    assert!(matches!(
+        second.inlines[end + 1],
+        Inline::CommentReference { index: 0, .. }
+    ));
+    assert_eq!(d.comments[0].author, "Ada");
+    assert_eq!(texts(&d.comments[0].blocks), ["Comment body"]);
+    assert_eq!(texts(&d.footnotes[0].blocks), ["Note body"]);
+    let Block::Table(table) = &d.body[2] else {
+        panic!("body table");
+    };
+    assert_eq!(table.grid, [1440, 1440]);
+    assert_eq!(table.rows[0].cells.len(), 1);
+    assert_eq!(table.rows[0].cells[0].props.grid_span, 2);
+    assert_eq!(
+        table.rows[1].cells[0].props.vertical_merge,
+        Some(VerticalMerge::Restart)
+    );
+    assert_eq!(
+        table.rows[2].cells[0].props.vertical_merge,
+        Some(VerticalMerge::Continue)
+    );
+    assert_eq!(d.images.len(), 1);
+    assert_eq!(d.sections[0].props.page_width, 15840);
+    assert_eq!(
+        texts(d.sections[0].headers.default.as_ref().unwrap()),
+        ["Header"]
+    );
+}
+
+#[test]
+fn word_interchange_reopens_and_compares_stories() {
+    let original = convert_as(&source(), F::Docx);
+    let expected = reopen(&original);
+    for target in [F::Odt, F::Rtf, F::Doc] {
+        let encoded = convert_as(&original, target);
+        let result = reopen(&convert_as(&encoded, F::Docx));
+        // Binary Word represents a boundary after this merged table with an
+        // extra empty paragraph. Allow exactly that boundary on the DOC path.
+        let normalized = |mut body: Vec<Block>| {
+            if target == F::Doc
+                && matches!(body.get(2), Some(Block::Table(_)))
+                && let Some(Block::Paragraph(p)) = body.get(3)
+                && p.inlines.is_empty()
+            {
+                body.remove(3);
+            }
+            body
+        };
+        let body = normalized(result.body.clone());
+        assert_eq!(texts(&body), texts(&expected.body), "{target:?}");
+        assert_eq!(body.len(), expected.body.len(), "{target:?}");
+        assert_eq!(result.images.len(), 1, "{target:?}");
+        assert_eq!(
+            texts(&result.footnotes[0].blocks),
+            texts(&expected.footnotes[0].blocks),
+            "{target:?}"
+        );
+        assert_eq!(
+            texts(&result.comments[0].blocks),
+            texts(&expected.comments[0].blocks),
+            "{target:?}"
+        );
+        // Style identifiers are format-local. A writer can introduce built-in
+        // styles. Compare the referenced paragraph's display name.
+        let Block::Paragraph(p) = &result.body[0] else {
+            panic!("opening paragraph");
+        };
+        assert_eq!(
+            result.styles[p.props.style.unwrap()].name,
+            "Letter",
+            "{target:?}"
+        );
+        let by_odt = if target == F::Odt {
+            encoded
+        } else {
+            convert_as(&encoded, F::Odt)
+        };
+        let again = reopen(&convert_as(&by_odt, F::Docx));
+        assert_eq!(
+            texts(&normalized(again.body)),
+            texts(&expected.body),
+            "{target:?} through ODT"
+        );
+    }
+}
+
+#[test]
+fn strict_conversion_refuses_each_new_pair_before_publication() {
+    let temp = tempfile::tempdir().unwrap();
+    let flat = format!(
+        "{PREFIX}<o:body><o:text><t:p><t:ruby><t:ruby-base>ruby</t:ruby-base><t:ruby-text>reading</t:ruby-text></t:ruby></t:p></o:text></o:body></o:document>"
+    );
+    let docx = compose::write(&Document {
+        body: vec![Block::Paragraph(compose::Paragraph {
+            inlines: vec![Inline::Equation {
+                latex: "x".into(),
+                props: Default::default(),
+            }],
+            ..Default::default()
+        })],
+        ..Default::default()
+    })
+    .unwrap()
+    .package
+    .to_bytes()
+    .unwrap();
+    let binary = include_bytes!("../../../test-data/microsoft-office/word/word-visual-objects.doc");
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    for (name, input, targets) in [
+        ("input.fodt", flat.as_bytes(), &["doc", "docx", "rtf"][..]),
+        (
+            "input.rtf",
+            br"{\rtf1\ansi alpha{\*\unknownabc payload}omega}",
+            &["doc", "docx", "odt"][..],
+        ),
+        ("input.docx", &docx[..], &["rtf"][..]),
+        ("input.doc", &binary[..], &["rtf"][..]),
+    ] {
+        let src = temp.path().join(name);
+        std::fs::write(&src, input).unwrap();
+        for to in targets {
+            let dest = temp.path().join(format!("output.{to}"));
+            let result = convert_file(&src, &dest, &strict);
+            assert!(
+                matches!(result, Err(Error::LossRefused { .. })),
+                "{name} to {to}: {result:?}"
+            );
+            assert!(!dest.exists());
+        }
+    }
+}
+
+#[test]
+fn tables_and_explicit_spaces_use_bounded_expansion() {
+    let xml = format!(
+        r#"{PREFIX}<o:body><o:text><t:p>a<t:s t:c="1000000000"/>b</t:p></o:text></o:body></o:document>"#
+    );
+    assert!(matches!(
+        convert(xml.as_bytes(), F::Docx, &Options::new()),
+        Err(Error::Read { .. })
+    ));
+    let docx = convert_as(&source(), F::Docx);
+    assert!(matches!(
+        convert(
+            &docx,
+            F::Rtf,
+            &Options::new().limits(Limits::new().max_output_bytes(32))
+        ),
+        Err(Error::LimitExceeded { .. })
+    ));
+    let output = convert(&source(), F::Docx, &Options::new()).unwrap();
+    assert_eq!(output.report.findings_in(Category::Comments).count(), 0);
+}
+
+#[test]
+fn office_word_documents_publish_reopenable_rtf() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/word");
+    let mut failures = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if !matches!(
+            path.extension().and_then(|v| v.to_str()),
+            Some("doc" | "docx")
+        ) || path.file_stem().unwrap() == "word-encrypted"
+        {
+            continue;
+        }
+        let input = std::fs::read(&path).unwrap();
+        match convert(&input, F::Rtf, &Options::new()) {
+            Ok(output) => {
+                litchi_rtf::Package::from_bytes(&output.output).unwrap();
+            },
+            Err(e) => failures.push((path.file_name().unwrap().to_owned(), format!("{e:?}"))),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+#[test]
+fn nested_rtf_fields_keep_their_cached_results() {
+    let bytes=br#"{\rtf1\ansi {\field{\*\fldinst TOC}{\fldrslt Chapter {\field{\*\fldinst PAGEREF here}{\fldrslt 7}}}}}"#;
+    let d = reopen(&convert_as(bytes, F::Docx));
+    assert_eq!(texts(&d.body), ["Chapter 7"]);
+}
+
+#[test]
+fn templates_use_the_content_mime_type_and_preserve_the_body() {
+    use litchi_odf_common::core::writer::PackageWriter;
+    let mut pkg = PackageWriter::new(Default::default());
+    pkg.set_mimetype("application/vnd.oasis.opendocument.text-template")
+        .unwrap();
+    pkg.add_file("content.xml", br#"<o:document-content xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0" o:version="1.3"><o:body><o:text><t:p>Template</t:p></o:text></o:body></o:document-content>"#).unwrap();
+    let result = reopen(&convert_as(&pkg.finish_to_bytes().unwrap(), F::Docx));
+    assert_eq!(texts(&result.body), ["Template"]);
+}
+
+#[test]
+fn lists_fields_revisions_bookmarks_and_math_keep_their_positions() {
+    use compose::{LevelText, RevisionKind};
+    let xml = format!(
+        r##"{PREFIX}<o:styles><t:list-style s:name="Number"><t:list-level-style-number t:level="1" s:num-format="i" s:num-prefix="(" s:num-suffix=")"/></t:list-style></o:styles>
+<o:body><o:text><t:tracked-changes><t:changed-region t:id="edit"><t:insertion><o:change-info><dc:creator>Ada</dc:creator></o:change-info></t:insertion></t:changed-region></t:tracked-changes>
+<t:list t:style-name="Number"><t:list-item><t:p><t:bookmark-start t:name="anchor"/><t:change-start t:change-id="edit"/>Inserted<t:change-end t:change-id="edit"/><t:bookmark-end t:name="anchor"/></t:p></t:list-item></t:list>
+<t:p><t:a x:href="#anchor">jump</t:a><t:s/><t:page-number>7</t:page-number><d:frame t:anchor-type="as-char"><d:object><math xmlns="http://www.w3.org/1998/Math/MathML"><mfrac><mi>x</mi><mn>2</mn></mfrac></math></d:object></d:frame></t:p></o:text></o:body></o:document>"##
+    );
+    let d = reopen(&convert_as(xml.as_bytes(), F::Docx));
+    let Block::Paragraph(p) = &d.body[0] else {
+        panic!("list paragraph");
+    };
+    let numbering = p.props.numbering.unwrap();
+    let definition = d.numbering.instances[numbering.instance.unwrap()].definition;
+    let level = &d.numbering.definitions[definition].levels[0];
+    assert_eq!(level.format.0, 2);
+    assert_eq!(
+        level.text,
+        [
+            LevelText::Literal("(".into()),
+            LevelText::Level(0),
+            LevelText::Literal(")".into())
+        ]
+    );
+    assert!(p.inlines.iter().any(|v|matches!(v,Inline::Text{text,props} if text=="Inserted" && props.revision.as_ref().is_some_and(|r|r.kind==RevisionKind::Inserted && r.author=="Ada"))));
+    assert!(
+        p.inlines
+            .iter()
+            .any(|v| matches!(v,Inline::BookmarkStart{name,..} if name=="anchor"))
+    );
+    let Block::Paragraph(p) = &d.body[1] else {
+        panic!("fields and equation paragraph");
+    };
+    let codes: Vec<_> = p
+        .inlines
+        .iter()
+        .filter_map(|v| {
+            if let Inline::FieldCode { code, .. } = v {
+                Some(code.as_str())
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert!(
+        codes
+            .iter()
+            .any(|s| s.contains("HYPERLINK") && s.contains("anchor"))
+    );
+    assert!(codes.iter().any(|s| s.trim() == "PAGE"));
+    assert!(
+        p.inlines
+            .iter()
+            .any(|v| matches!(v,Inline::Text{text,..} if text=="7"))
+    );
+    assert!(p.inlines.iter().any(
+        |v| matches!(v,Inline::Equation{latex,..} if latex.contains('x') && latex.contains('2'))
+    ));
+}
+
+#[test]
+fn doc_equation_after_a_table_is_inserted_in_its_own_paragraph() {
+    let source = include_bytes!("../../../test-data/unified-ops/acceptance-fixtures/parts.odt");
+    let binary = convert_as(source, F::Doc);
+    let pkg = litchi_doc::Package::from_bytes(&binary).unwrap();
+    let doc = pkg.document();
+    let paragraphs: Vec<_> = doc
+        .body_blocks()
+        .unwrap()
+        .elements()
+        .unwrap()
+        .into_iter()
+        .filter_map(|el| {
+            let litchi_doc::Element::Paragraph(p) = el else {
+                return None;
+            };
+            Some((
+                p.text().unwrap().to_owned(),
+                p.runs()
+                    .unwrap()
+                    .iter()
+                    .filter(|r| r.has_mtef_equation())
+                    .count(),
+            ))
+        })
+        .collect();
+    assert!(
+        paragraphs
+            .iter()
+            .any(|(text, n)| text.contains("Formula") && *n == 2),
+        "{paragraphs:?}"
+    );
+}
