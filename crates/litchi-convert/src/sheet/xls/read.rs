@@ -1017,15 +1017,15 @@ fn read_view(view: &litchi_xls::view::View) -> SheetView {
     if let Some(pane) = view.pane() {
         model.pane = Some(if view.has_frozen_panes() {
             Pane::Frozen {
-                rows: u32::from(pane.horizontal_split()),
-                columns: u32::from(pane.vertical_split()),
+                rows: u32::from(pane.vertical_split()),
+                columns: u32::from(pane.horizontal_split()),
                 top_row: u32::from(pane.bottom_pane_top_row()),
                 left_column: u32::from(pane.right_pane_left_column()),
             }
         } else {
             Pane::Split {
-                x: f64::from(pane.vertical_split()),
-                y: f64::from(pane.horizontal_split()),
+                x: f64::from(pane.horizontal_split()),
+                y: f64::from(pane.vertical_split()),
                 top_row: u32::from(pane.bottom_pane_top_row()),
                 left_column: u32::from(pane.right_pane_left_column()),
             }

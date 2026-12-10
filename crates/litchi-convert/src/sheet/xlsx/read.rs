@@ -833,8 +833,8 @@ pub(crate) fn read_view(view: &litchi_sheet::view::View) -> SheetView {
     };
     if let Some(pane) = &view.pane {
         let (top_row, left_column) = cell_at(pane.top_left);
-        let x = pane.vertical.map_or(0.0, |split| split.get());
-        let y = pane.horizontal.map_or(0.0, |split| split.get());
+        let x = pane.horizontal.map_or(0.0, |split| split.get());
+        let y = pane.vertical.map_or(0.0, |split| split.get());
         model.pane = Some(match pane.state {
             litchi_sheet::view::State::Frozen => Pane::Frozen {
                 rows: y as u32,

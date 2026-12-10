@@ -7,8 +7,93 @@ mod common;
 
 use common::sheet::book;
 use litchi_convert::{Category, Error, FileFormat, OnLoss, Options, Reason, TargetLimit, convert};
+use litchi_sheet::view::{Pane, Split, State};
 
 const FORMATS: [FileFormat; 3] = [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb];
+
+fn assert_frozen_at_c2(pane: &Pane) {
+    assert_eq!(pane.state, State::Frozen);
+    assert_eq!(pane.horizontal.unwrap().get(), 2.0);
+    assert_eq!(pane.vertical.unwrap().get(), 1.0);
+    assert_eq!(pane.top_left.to_string(), "C2");
+}
+
+fn xlsx_pane(package: &litchi_xlsx::Package, sheet: &str) -> Pane {
+    let sheet = package.workbook_ref().sheet(sheet).unwrap().unwrap();
+    let views = sheet.views().unwrap().unwrap();
+    views.entries()[0].view().pane.unwrap()
+}
+
+#[test]
+fn xlsx_to_xlsb_keeps_frozen_pane_axes() {
+    let path = common::corpus_root().join("excel/excel-date1904-breaks.xlsx");
+    let source = litchi_xlsx::Package::open(path).unwrap();
+    let mut edit = source.edit_worksheet_settings(Default::default()).unwrap();
+    let change = litchi_xlsx::sheet::settings::Change {
+        freeze: Some(Some(litchi_sheet::Cell::from_a1("C2").unwrap())),
+        ..Default::default()
+    };
+    edit.set(0, &change).unwrap();
+    let source = edit.commit().unwrap().into_package().to_bytes().unwrap();
+
+    let converted = convert(&source, FileFormat::Xlsb, &Options::new()).unwrap();
+    let binary =
+        litchi_xlsb::SourceBackedWorkbook::from_reader(converted.output.as_slice()).unwrap();
+    let sheet = binary.worksheet_by_name("Sheet1").unwrap().unwrap();
+    let features = sheet
+        .features(litchi_xlsb::sheet::FeatureSet::VIEW)
+        .unwrap();
+    assert_frozen_at_c2(&features.view.unwrap().pane.unwrap());
+}
+
+#[test]
+fn xlsb_to_xlsx_keeps_frozen_pane_axes() {
+    let path = common::corpus_root().join("excel/excel-date1904-breaks.xlsb");
+    let source = litchi_xlsb::Package::open(path).unwrap();
+    let mut edit = source
+        .edit_worksheet_settings_with_options(Default::default())
+        .unwrap();
+    let change = litchi_xlsb::sheet::settings::Change {
+        freeze: Some(Some(litchi_sheet::Cell::from_a1("C2").unwrap())),
+        ..Default::default()
+    };
+    edit.set(0, &change).unwrap();
+    let source = edit.commit().unwrap().into_package().to_bytes().unwrap();
+
+    let converted = convert(&source, FileFormat::Xlsx, &Options::new()).unwrap();
+    let xml = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
+    assert_frozen_at_c2(&xlsx_pane(&xml, "Sheet1"));
+}
+
+#[test]
+fn xls_to_xlsx_keeps_frozen_pane_axes() {
+    let source = common::read(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/poi/test-data/spreadsheet/54016.xls"),
+    );
+    let converted = convert(&source, FileFormat::Xlsx, &Options::new()).unwrap();
+    let xml = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
+    assert_frozen_at_c2(&xlsx_pane(&xml, "Sheet1"));
+}
+
+#[test]
+fn xls_to_xlsx_keeps_split_pane_axes() {
+    let source = common::read(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/ole/xls/FormulaEvalTestData.xls"),
+    );
+    let converted = convert(&source, FileFormat::Xlsx, &Options::new()).unwrap();
+    let xml = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
+    for (sheet, x, y) in [
+        ("EverythingTests", None, Some(4635.0)),
+        ("FinanceLibTests", Some(12540.0), None),
+    ] {
+        let pane = xlsx_pane(&xml, sheet);
+        assert_eq!(pane.state, State::Split, "{sheet}");
+        assert_eq!(pane.horizontal.map(Split::get), x, "{sheet}");
+        assert_eq!(pane.vertical.map(Split::get), y, "{sheet}");
+    }
+}
 
 /// Native fixtures of `format` (one per stem).
 fn fixtures(format: FileFormat) -> Vec<common::Pair> {
