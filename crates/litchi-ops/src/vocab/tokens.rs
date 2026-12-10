@@ -63,6 +63,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `autoFit`.
+    AutoFit {
+        /// `none`
+        None => "none",
+        /// `normal`
+        Normal => "normal",
+        /// `shape`
+        Shape => "shape",
+    }
+}
+token_enum! {
     /// The values of `border`, `border.all`, `border.bottom`, `border.diagonal`, `border.left`, `border.right`, `border.top`.
     BorderStyle {
         /// `thin`
@@ -126,6 +137,36 @@ token_enum! {
         Footnote => "footnote",
         /// `endnote`
         Endnote => "endnote",
+    }
+}
+token_enum! {
+    /// The values of `cmpd`.
+    Cmpd {
+        /// `sng`
+        Sng => "sng",
+        /// `dbl`
+        Dbl => "dbl",
+        /// `thickThin`
+        ThickThin => "thickThin",
+        /// `thinThick`
+        ThinThick => "thinThick",
+        /// `tri`
+        Tri => "tri",
+    }
+}
+token_enum! {
+    /// The values of `compressionState`.
+    CompressionState {
+        /// `email`
+        Email => "email",
+        /// `screen`
+        Screen => "screen",
+        /// `print`
+        Print => "print",
+        /// `hqprint`
+        Hqprint => "hqprint",
+        /// `none`
+        None => "none",
     }
 }
 token_enum! {
@@ -208,6 +249,23 @@ token_enum! {
         Page => "page",
         /// `column`
         Column => "column",
+    }
+}
+token_enum! {
+    /// The values of `headEnd`, `tailEnd`.
+    HeadEnd {
+        /// `none`
+        None => "none",
+        /// `triangle`
+        Triangle => "triangle",
+        /// `stealth`
+        Stealth => "stealth",
+        /// `diamond`
+        Diamond => "diamond",
+        /// `oval`
+        Oval => "oval",
+        /// `arrow`
+        Arrow => "arrow",
     }
 }
 token_enum! {
@@ -322,6 +380,53 @@ token_enum! {
         MiddleDot => "middleDot",
         /// `equal`
         Equal => "equal",
+    }
+}
+token_enum! {
+    /// The values of `lineAlign`.
+    LineAlign {
+        /// `ctr`
+        Ctr => "ctr",
+        /// `in`
+        In => "in",
+    }
+}
+token_enum! {
+    /// The values of `lineCap`.
+    LineCap {
+        /// `flat`
+        Flat => "flat",
+        /// `round`
+        Round => "round",
+        /// `square`
+        Square => "square",
+    }
+}
+token_enum! {
+    /// The values of `lineDash`.
+    LineDash {
+        /// `solid`
+        Solid => "solid",
+        /// `dot`
+        Dot => "dot",
+        /// `dash`
+        Dash => "dash",
+        /// `lgDash`
+        LgDash => "lgDash",
+        /// `dashDot`
+        DashDot => "dashDot",
+        /// `lgDashDot`
+        LgDashDot => "lgDashDot",
+        /// `lgDashDotDot`
+        LgDashDotDot => "lgDashDotDot",
+        /// `sysDash`
+        SysDash => "sysDash",
+        /// `sysDot`
+        SysDot => "sysDot",
+        /// `sysDashDot`
+        SysDashDot => "sysDashDot",
+        /// `sysDashDotDot`
+        SysDashDotDot => "sysDashDotDot",
     }
 }
 token_enum! {
@@ -587,6 +692,20 @@ token_enum! {
         TbRl => "tbRl",
         /// `tbRlV`
         TbRlV => "tbRlV",
+        /// `horizontal`
+        Horizontal => "horizontal",
+        /// `vertical90`
+        Vertical90 => "vertical90",
+        /// `vertical270`
+        Vertical270 => "vertical270",
+        /// `eaVert`
+        EaVert => "eaVert",
+        /// `stacked`
+        Stacked => "stacked",
+        /// `mongolianVert`
+        MongolianVert => "mongolianVert",
+        /// `wordArtVertRtl`
+        WordArtVertRtl => "wordArtVertRtl",
     }
 }
 token_enum! {
@@ -974,6 +1093,11 @@ pub mod comment {
     pub use super::Direction;
 }
 
+pub mod connector {
+    pub use super::HeadEnd;
+    pub use super::LineDash;
+}
+
 pub mod endnote {
     pub use super::Class;
 }
@@ -1044,16 +1168,25 @@ pub mod paragraph {
 }
 
 pub mod picture {
+    pub use super::CompressionState;
     pub use super::Type;
 }
 
 pub mod placeholder {
     pub use super::Align;
+    pub use super::AutoFit;
     pub use super::Cap;
+    pub use super::Cmpd;
     pub use super::Direction;
+    pub use super::HeadEnd;
+    pub use super::LineAlign;
+    pub use super::LineCap;
+    pub use super::LineDash;
     pub use super::PhType;
     pub use super::Strike;
+    pub use super::TextDirection;
     pub use super::Underline;
+    pub use super::VAlign;
 }
 
 pub mod presentation {
@@ -1109,12 +1242,20 @@ pub mod section {
 pub mod shape {
     pub use super::Align;
     pub use super::Anchor;
+    pub use super::AutoFit;
     pub use super::Cap;
+    pub use super::Cmpd;
     pub use super::Direction;
     pub use super::HRelative;
+    pub use super::HeadEnd;
+    pub use super::LineAlign;
+    pub use super::LineCap;
+    pub use super::LineDash;
     pub use super::PhType;
     pub use super::Strike;
+    pub use super::TextDirection;
     pub use super::Underline;
+    pub use super::VAlign;
     pub use super::VRelative;
     pub use super::Wrap;
 }
@@ -1150,6 +1291,7 @@ pub mod table {
 
 pub mod tc {
     pub use super::Align;
+    pub use super::Direction;
     pub use super::Strike;
     pub use super::Underline;
     pub use super::VAlign;

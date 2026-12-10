@@ -913,7 +913,87 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
 #[cfg(feature = "pptx")]
 /// Rich text setters, and the shape fill, geometry and slide transition.
 fn pptx_text_format_set(element: &str, property: &str) -> bool {
+    let paragraph = matches!(
+        property,
+        "direction"
+            | "level"
+            | "indent"
+            | "marginLeft"
+            | "marginRight"
+            | "lineSpacing"
+            | "spaceBefore"
+            | "spaceAfter"
+            | "list"
+    );
+    let character = matches!(
+        property,
+        "font.ea" | "font.cs" | "highlight" | "cap" | "spacing" | "kern" | "lang"
+    );
+    let transform = matches!(property, "rotation" | "flipH" | "flipV");
+    let frame = matches!(property, "name" | "alt" | "x" | "y" | "width" | "height");
+    let outline = matches!(
+        property,
+        "lineWidth" | "lineDash" | "lineJoin" | "miterLimit" | "headEnd" | "tailEnd"
+    );
     match element {
+        "shape" | "placeholder"
+            if character
+                || (paragraph && property != "level")
+                || transform
+                || outline
+                || matches!(
+                    property,
+                    "name"
+                        | "alt"
+                        | "valign"
+                        | "wrap"
+                        | "textDirection"
+                        | "columns"
+                        | "margin"
+                        | "autoFit"
+                        | "fontScale"
+                        | "lnSpcReduction"
+                        | "line"
+                        | "lineCap"
+                        | "lineAlign"
+                        | "cmpd"
+                ) =>
+        {
+            true
+        },
+        "run" if character || property == "baseline" => true,
+        "paragraph" if paragraph || property == "lang" => true,
+        "tc" if matches!(
+            property,
+            "wrap" | "direction" | "lineSpacing" | "spaceBefore" | "spaceAfter"
+        ) =>
+        {
+            true
+        },
+        "ole" if frame => true,
+        "group" if frame || transform => true,
+        "connector" if frame || transform || outline || property == "color" => true,
+        "table" if property == "style" || matches!(property, "x" | "y" | "width" | "height") => {
+            true
+        },
+        "picture"
+            if transform
+                || matches!(
+                    property,
+                    "name"
+                        | "crop"
+                        | "cropLeft"
+                        | "cropRight"
+                        | "cropTop"
+                        | "cropBottom"
+                        | "opacity"
+                        | "compressionState"
+                        | "brightness"
+                        | "contrast"
+                ) =>
+        {
+            true
+        },
         "shape" | "placeholder" => matches!(
             property,
             "bold"
@@ -1012,7 +1092,7 @@ fn pptx_text_add(element: &str, property: &str) -> bool {
         || (element == "table"
             && matches!(
                 property,
-                "name" | "rows" | "cols" | "x" | "y" | "width" | "height" | "data"
+                "name" | "rows" | "cols" | "x" | "y" | "width" | "height" | "data" | "style"
             ))
 }
 
@@ -1031,7 +1111,7 @@ fn pptx_row_add(property: &str) -> bool {
 /// Text-box formatting a shape takes on `add`.
 fn pptx_shape_add(property: &str) -> bool {
     matches!(property, "text" | "x" | "y" | "width" | "height")
-        || pptx_text_format_set("shape", property)
+        || (pptx_text_format_set("shape", property) && !matches!(property, "name" | "alt"))
 }
 
 #[cfg(feature = "pptx")]
@@ -1054,6 +1134,11 @@ fn pptx_write_only(element: &str, property: &str) -> bool {
                 | "rowspan"
                 | "colspan"
                 | "hmerge"
+                | "wrap"
+                | "direction"
+                | "lineSpacing"
+                | "spaceBefore"
+                | "spaceAfter"
                 | "vmerge"
         ),
         "slide" => matches!(property, "notes" | "title" | "text"),
@@ -1150,11 +1235,8 @@ fn pptx_reports_selection_and_structural_writes() {
             let placeholder_add =
                 element.name() == "placeholder" && matches!(property.name(), "phType" | "text");
             let shape_add = element.name() == "shape" && pptx_shape_add(property.name());
-            let picture_add = element.name() == "picture"
-                && matches!(
-                    property.name(),
-                    "src" | "name" | "alt" | "x" | "y" | "width" | "height" | "link" | "tooltip"
-                );
+            let picture_add =
+                element.name() == "picture" && pptx_text_format_set("picture", property.name());
             let comment_add = element.name() == "comment"
                 && matches!(
                     property.name(),
@@ -1197,7 +1279,10 @@ fn pptx_reports_selection_and_structural_writes() {
         // their name and style switches.
         assert_eq!(
             operations.set,
-            matches!(kind, "chart" | "smartart" | "picture" | "group" | "table"),
+            matches!(
+                kind,
+                "chart" | "smartart" | "picture" | "group" | "table" | "connector" | "ole"
+            ),
             "{kind}"
         );
     }

@@ -360,7 +360,12 @@ fn base(ty: &str) -> &str {
 /// maps to its Rust type; integers and numbers widen to `f64`; scalars and
 /// strings stay scalars; a type that is free text elsewhere becomes
 /// `OrText`; every other mixture is `AnyValue`.
-fn key_type(property: &Property, enum_name: Option<&String>) -> KeyType {
+fn key_type(name: &str, property: &Property, enum_name: Option<&String>) -> KeyType {
+    // Keep the published text key when a numeric picture opacity joins
+    // formats that still accept free text. The format-scoped key is numeric.
+    if name == "opacity" && property.types.contains("string") {
+        return KeyType::Plain("Text");
+    }
     let types: BTreeSet<&str> = property.types.iter().map(|t| base(t)).collect();
     let mut types: Vec<&str> = types.into_iter().collect();
     let or_text = types.len() > 1 && types.contains(&"string") && !types.contains(&"scalar");
@@ -390,6 +395,10 @@ fn scoped_key_type(
     property: &Property,
     enum_name: Option<&String>,
 ) -> KeyType {
+    // The shared shape key accepts the free-text alignment of spreadsheet drawings.
+    if element == "shape" && name == "valign" && property.types.contains("string") {
+        return KeyType::Plain("Text");
+    }
     let terminal = name.rsplit('.').next().unwrap_or(name);
     if (matches!(terminal, "x" | "y" | "width" | "height")
         && matches!(
@@ -408,7 +417,7 @@ fn scoped_key_type(
     {
         return KeyType::Plain("Length");
     }
-    key_type(property, enum_name)
+    key_type(name, property, enum_name)
 }
 
 fn scoped_rust_type(element: &str, key_type: KeyType) -> String {
@@ -575,7 +584,7 @@ fn render_keys(registry: &Registry) -> String {
     let (_, property_enum) = token_enums(registry);
     let mut root = Namespace::default();
     for (name, property) in &registry.properties {
-        let flat_type = key_type(property, property_enum.get(name));
+        let flat_type = key_type(name, property, property_enum.get(name));
         if matches!(
             flat_type,
             KeyType::Plain("AnyValue") | KeyType::Plain("AnyScalar") | KeyType::Tokens(_)
@@ -775,7 +784,7 @@ fn dynamic_keys_are_explicitly_accounted_for() {
     ];
     for (name, property) in &registry.properties {
         let dynamic = matches!(
-            key_type(property, property_enum.get(name)),
+            key_type(name, property, property_enum.get(name)),
             KeyType::Plain("AnyValue") | KeyType::Plain("AnyScalar")
         );
         if dynamic {
