@@ -387,8 +387,7 @@ fn paragraph_character_and_frame_properties_survive_reopen() {
             };
             let error = file
                 .set(target, wire_entries(bad))
-                .err()
-                .expect("invalid assignment");
+                .expect_err("invalid assignment");
             assert_eq!(error.code(), Code::InvalidValue, "{bad:?} {error}");
             assert_eq!(file.to_bytes().unwrap(), before);
         }
