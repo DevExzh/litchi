@@ -64,7 +64,7 @@ fn rank(local: &[u8]) -> u8 {
     }
 }
 
-pub(super) fn rewrite(element: &[u8], format: &TextFrameFormat) -> Result<Vec<u8>> {
+pub(super) fn rewrite(element: &[u8], format: &TextFrameFormat, strict: bool) -> Result<Vec<u8>> {
     let node = root(element)?;
     let kids = children(element, &node)?;
     let prefix = node.prefix(element);
@@ -119,7 +119,12 @@ pub(super) fn rewrite(element: &[u8], format: &TextFrameFormat) -> Result<Vec<u8
                     (b"fontScale".as_slice(), format.font_scale),
                     (b"lnSpcReduction", format.line_reduction),
                 ]
-                .map(|(key, v)| (key, v.map(|v| v.map(|n| n.to_string()))));
+                .map(|(key, v)| {
+                    (
+                        key,
+                        v.map(|v| v.map(|n| super::percent_lexical(i64::from(n), strict))),
+                    )
+                });
                 if fit == Autofit::Normal {
                     for (key, value) in &scales {
                         if let Some(value) = value {

@@ -323,6 +323,18 @@ pub(crate) fn stage_text_structure_with_limits(
     max_output_bytes: usize,
     shape_limits: crate::shape::Limits,
 ) -> Result<Vec<u8>> {
+    let mut strict_change;
+    let change = if super::strict_part(xml)? {
+        strict_change = *change;
+        if let Change::InsertParagraph { properties, .. } | Change::InsertRun { properties, .. } =
+            &mut strict_change
+        {
+            properties.strict = true;
+        }
+        &strict_change
+    } else {
+        change
+    };
     let operation = operation(change);
     validate(change, max_text_bytes)?;
     let original = crate::shape::Scene::read(xml, shape_limits)?;

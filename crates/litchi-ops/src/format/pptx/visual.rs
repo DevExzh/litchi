@@ -202,7 +202,16 @@ impl Visual {
                         }),
                     ));
                     if join == b"miter"
-                        && let Some(n) = attr(&tag, b"lim")?.and_then(|v| v.parse().ok())
+                        && let Some(n) = attr(&tag, b"lim")?.and_then(|v| {
+                            if let Some(pct) = v.strip_suffix('%') {
+                                let n = pct.parse::<f64>().ok()? * 1000.0;
+                                (0.0..=f64::from(i32::MAX))
+                                    .contains(&n)
+                                    .then(|| n.round() as i64)
+                            } else {
+                                v.parse().ok()
+                            }
+                        })
                     {
                         result.extra.push(("miterLimit", Value::Int(n)));
                     }

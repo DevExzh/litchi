@@ -201,6 +201,7 @@ pub enum ShapeFill {
 /// remove the local property, and `Some(Some(value))` to set it.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct TextProperties<'a> {
+    strict: bool,
     text: Option<&'a str>,
     bold: Option<Option<bool>>,
     italic: Option<Option<bool>>,
@@ -589,8 +590,17 @@ fn stage_admitted_text_edits(
     // edited paragraphs.
     let mut bodies: std::collections::HashMap<usize, ShapeParagraphs> =
         std::collections::HashMap::new();
+    let strict = strict_part(xml)?;
     let mut changed = 0;
-    for edit in edits {
+    for original_edit in edits {
+        let mut strict_edit;
+        let edit = if strict {
+            strict_edit = *original_edit;
+            strict_edit.properties.strict = true;
+            &strict_edit
+        } else {
+            original_edit
+        };
         if let Some(changes) = changes.as_deref_mut() {
             changes.push(false);
         }
@@ -961,6 +971,38 @@ impl Node {
     }
     fn content(&self) -> Range<usize> {
         self.open_end..self.close_start
+    }
+}
+
+/// Strict DrawingML percentages carry the percent sign. Transitional
+/// PowerPoint stores the integer number of thousandths.
+fn percent_lexical(n: i64, strict: bool) -> String {
+    if strict {
+        format!("{}%", n as f64 / 1000.0)
+    } else {
+        n.to_string()
+    }
+}
+
+fn strict_part(xml: &[u8]) -> Result<bool> {
+    use quick_xml::name::{Namespace, ResolveResult};
+    let mut reader = quick_xml::reader::NsReader::from_reader(xml);
+    loop {
+        let (ns, event) = reader
+            .read_resolved_event()
+            .map_err(|_| invalid("invalid presentation part root"))?;
+        match event {
+            Event::Start(_) | Event::Empty(_) => {
+                return Ok(matches!(
+                    ns,
+                    ResolveResult::Bound(Namespace(
+                        b"http://purl.oclc.org/ooxml/presentationml/main"
+                    ))
+                ));
+            },
+            Event::Eof => return Err(invalid("missing presentation part root")),
+            _ => {},
+        }
     }
 }
 
@@ -1434,7 +1476,9 @@ fn rewrite_rpr(element: &[u8], prefix: &[u8], properties: &TextProperties<'_>) -
         (b"kern", extra.kerning.map(|v| v.map(|n| n.to_string()))),
         (
             b"baseline",
-            extra.baseline.map(|v| v.map(|n| n.to_string())),
+            extra
+                .baseline
+                .map(|v| v.map(|n| percent_lexical(i64::from(n), properties.strict))),
         ),
     ];
     for (name, value) in &numbers {
@@ -1760,8 +1804,13 @@ fn rewrite_paragraph(
         let name = qualified(&prefix, "pPr");
         let empty = [b"<", name.as_slice(), b"/>"].concat();
         let before = ppr.map_or(empty.as_slice(), |p| &paragraph[p.span.clone()]);
-        let after =
-            paragraph_format::rewrite(before, &prefix, properties.align, &properties.paragraph)?;
+        let after = paragraph_format::rewrite(
+            before,
+            &prefix,
+            properties.align,
+            &properties.paragraph,
+            properties.strict,
+        )?;
         if before != after {
             if let Some(ppr) = ppr {
                 splices.replace(ppr.span.clone(), after);
@@ -1908,7 +1957,7 @@ fn rewrite_body(
         let node = child(body, &kids, b"bodyPr")
             .ok_or_else(|| invalid("the selected text body has no bodyPr"))?;
         let before = &body[node.span.clone()];
-        let after = body_format::rewrite(before, &properties.frame)?;
+        let after = body_format::rewrite(before, &properties.frame, properties.strict)?;
         if after != before {
             splices.replace(node.span.clone(), after);
         }
@@ -1972,6 +2021,7 @@ fn rewrite_sppr(
         &sppr_kids,
         &prefix,
         &properties.drawing,
+        properties.strict,
         &mut changes,
     )?;
     if let Some(preset) = properties.geometry {
@@ -2047,7 +2097,13 @@ fn rewrite_shape(
     let kids = children(shape, &node)?;
     let mut splices = Splices::new();
     if properties.drawing.crop.iter().any(Option::is_some) {
-        drawing_format::crop(shape, &kids, &properties.drawing.crop, &mut splices)?;
+        drawing_format::crop(
+            shape,
+            &kids,
+            &properties.drawing.crop,
+            properties.strict,
+            &mut splices,
+        )?;
     }
     let drawing = &properties.drawing;
     if drawing.opacity.is_some()
@@ -2055,7 +2111,7 @@ fn rewrite_shape(
         || drawing.contrast.is_some()
         || drawing.compression.is_some()
     {
-        drawing_format::image(shape, &kids, drawing, &mut splices)?;
+        drawing_format::image(shape, &kids, drawing, properties.strict, &mut splices)?;
     }
     if properties.geometry.is_some()
         || properties.shape_fill.is_some()
@@ -2477,7 +2533,7 @@ fn rewrite_body_text(
         let node = child(body, &kids, b"bodyPr")
             .ok_or_else(|| invalid("the selected text body has no bodyPr"))?;
         let before = &body[node.span.clone()];
-        let after = body_format::rewrite(before, &properties.frame)?;
+        let after = body_format::rewrite(before, &properties.frame, properties.strict)?;
         if after != before {
             splices.replace(node.span.clone(), after);
         }

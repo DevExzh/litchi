@@ -1005,3 +1005,89 @@ fn a_litchi_table_frame_is_indexed_in_one_pass() -> Result<()> {
     assert_eq!(index.paragraph_count(1, 1), Some(1));
     Ok(())
 }
+
+#[test]
+fn strict_percentages_keep_their_units_in_text_frames_and_picture_effects() -> Result<()> {
+    use super::{CharacterFormat, DrawingFormat, ParagraphFormat, TextFrameFormat};
+    use litchi_drawingml::text::{Autofit, body::Spacing};
+    let mut edit = deck()?.edit()?;
+    let image = crate::media_parts::Resource::new(
+        "/ppt/media/image1.png",
+        "image/png",
+        vec![137, 80, 78, 71],
+    );
+    edit.add_picture(0usize, "Picture", &image, (0, 0, 914400, 914400))?;
+    let slide = slide_xml(&edit.commit()?.into_package())?;
+    let strict = String::from_utf8(slide)
+        .unwrap()
+        .replace(
+            "http://schemas.openxmlformats.org/presentationml/2006/main",
+            "http://purl.oclc.org/ooxml/presentationml/main",
+        )
+        .replace(
+            "http://schemas.openxmlformats.org/drawingml/2006/main",
+            "http://purl.oclc.org/ooxml/drawingml/main",
+        )
+        .replace(
+            "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+            "http://purl.oclc.org/ooxml/officeDocument/relationships",
+        );
+    let format = TextProperties::default()
+        .with_character_format(CharacterFormat {
+            baseline: Some(Some(-12_345)),
+            ..Default::default()
+        })
+        .with_paragraph_format(ParagraphFormat {
+            line_spacing: Some(Some(Spacing::Percent(125_000))),
+            ..Default::default()
+        })
+        .with_text_frame(TextFrameFormat {
+            autofit: Some(Some(Autofit::Normal)),
+            font_scale: Some(Some(80_000)),
+            line_reduction: Some(Some(15_500)),
+            ..Default::default()
+        })
+        .with_drawing_format(DrawingFormat {
+            miter_limit: Some(800_000),
+            ..Default::default()
+        });
+    let image = TextProperties::default().with_drawing_format(DrawingFormat {
+        crop: [Some(10_500), None, None, None],
+        opacity: Some(60_000),
+        brightness: Some(-15_000),
+        contrast: Some(10_000),
+        ..Default::default()
+    });
+    let (output, changes) = super::stage_text_properties_with_limits(
+        strict.as_bytes(),
+        &[
+            TextAssignment::new(TextTarget::Shape { shape: at(0) }, format),
+            TextAssignment::new(TextTarget::Shape { shape: at(2) }, image),
+        ],
+        1 << 20,
+        1 << 20,
+        crate::shape::Limits::DEFAULT,
+    )?;
+    assert_eq!(changes, 2);
+    let output = output.unwrap();
+    for wire in [
+        "baseline=\"-12.345%\"",
+        "val=\"125%\"",
+        "fontScale=\"80%\"",
+        "lnSpcReduction=\"15.5%\"",
+        "lim=\"800%\"",
+        "l=\"10.5%\"",
+        "amt=\"60%\"",
+        "bright=\"-15%\"",
+        "contrast=\"10%\"",
+    ] {
+        assert!(contains(&output, wire), "{wire}");
+    }
+    let scene = crate::shape::Scene::read(&output, crate::shape::Limits::DEFAULT)?;
+    let body = scene.at(0)?.common().text_body()?.unwrap();
+    assert_eq!(
+        body.paragraphs[0].runs[0].properties.baseline,
+        Some(-12_345)
+    );
+    Ok(())
+}

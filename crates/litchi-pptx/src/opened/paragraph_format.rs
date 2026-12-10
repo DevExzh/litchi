@@ -103,10 +103,10 @@ fn rank(local: &[u8]) -> u8 {
     }
 }
 
-fn spacing_xml(prefix: &str, name: &str, value: Spacing) -> Result<Vec<u8>> {
+fn spacing_xml(prefix: &str, name: &str, value: Spacing, strict: bool) -> Result<Vec<u8>> {
     let (unit, n) = match value {
-        Spacing::Percent(n) => ("spcPct", n),
-        Spacing::Points(n) => ("spcPts", n),
+        Spacing::Percent(n) => ("spcPct", super::percent_lexical(i64::from(n), strict)),
+        Spacing::Points(n) => ("spcPts", n.to_string()),
         _ => return Err(invalid("unsupported paragraph spacing")),
     };
     Ok(format!(r#"<{prefix}{name}><{prefix}{unit} val="{n}"/></{prefix}{name}>"#).into_bytes())
@@ -117,6 +117,7 @@ pub(super) fn rewrite(
     prefix: &[u8],
     align: Option<Option<Alignment>>,
     format: &ParagraphFormat,
+    strict: bool,
 ) -> Result<Vec<u8>> {
     let prefix = qualified(prefix, "");
     let prefix = std::str::from_utf8(&prefix).map_err(|_| invalid("invalid paragraph prefix"))?;
@@ -149,7 +150,9 @@ pub(super) fn rewrite(
         if let Some(value) = value {
             changes.push(ChildChange {
                 rank: rank(name.as_bytes()),
-                bytes: value.map(|v| spacing_xml(prefix, name, v)).transpose()?,
+                bytes: value
+                    .map(|v| spacing_xml(prefix, name, v, strict))
+                    .transpose()?,
             });
         }
     }

@@ -143,7 +143,12 @@ fn line_rank(local: &[u8]) -> u8 {
     }
 }
 
-fn rewrite_line(element: &[u8], prefix: &[u8], format: &DrawingFormat) -> Result<Vec<u8>> {
+fn rewrite_line(
+    element: &[u8],
+    prefix: &[u8],
+    format: &DrawingFormat,
+    strict: bool,
+) -> Result<Vec<u8>> {
     let node = root(element)?;
     let kids = children(element, &node)?;
     let width = format.line_width.map(|v| v.to_string());
@@ -169,7 +174,9 @@ fn rewrite_line(element: &[u8], prefix: &[u8], format: &DrawingFormat) -> Result
             bytes: Some(bytes),
         });
     }
-    let miter = format.miter_limit.map(|v| v.to_string());
+    let miter = format
+        .miter_limit
+        .map(|v| super::percent_lexical(i64::from(v), strict));
     for (name, attr) in [
         (
             format.dash.map(|_| "prstDash"),
@@ -215,6 +222,7 @@ pub(super) fn shape_properties(
     kids: &[Node],
     prefix: &[u8],
     format: &DrawingFormat,
+    strict: bool,
     changes: &mut Vec<ChildChange>,
 ) -> Result<()> {
     let rot = format.rotation.map(|v| v.to_string());
@@ -252,7 +260,7 @@ pub(super) fn shape_properties(
             child(element, kids, b"ln").map_or(empty.as_slice(), |ln| &element[ln.span.clone()]);
         changes.push(ChildChange {
             rank: sppr_rank(b"ln"),
-            bytes: Some(rewrite_line(line, prefix, format)?),
+            bytes: Some(rewrite_line(line, prefix, format, strict)?),
         });
     }
     Ok(())
@@ -262,6 +270,7 @@ pub(super) fn crop(
     shape: &[u8],
     kids: &[Node],
     sides: &[Option<i32>; 4],
+    strict: bool,
     splices: &mut Splices,
 ) -> Result<()> {
     let fill = child(shape, kids, b"blipFill").ok_or_else(|| {
@@ -320,7 +329,7 @@ pub(super) fn crop(
             "opposite crop edges must leave some of the picture visible",
         ));
     }
-    let values = sides.map(|v| v.map(|n| n.to_string()));
+    let values = sides.map(|v| v.map(|n| super::percent_lexical(i64::from(n), strict)));
     let attrs: Vec<_> = keys
         .into_iter()
         .zip(&values)
@@ -341,6 +350,7 @@ pub(super) fn image(
     shape: &[u8],
     kids: &[Node],
     format: &DrawingFormat,
+    strict: bool,
     splices: &mut Splices,
 ) -> Result<()> {
     let fill = child(shape, kids, b"blipFill").ok_or_else(|| {
@@ -359,9 +369,15 @@ pub(super) fn image(
     let mut updated = Splices::new();
     let mut new_effects = Vec::new();
     let amounts = [
-        format.opacity.map(|v| v.to_string()),
-        format.brightness.map(|v| v.to_string()),
-        format.contrast.map(|v| v.to_string()),
+        format
+            .opacity
+            .map(|v| super::percent_lexical(i64::from(v), strict)),
+        format
+            .brightness
+            .map(|v| super::percent_lexical(i64::from(v), strict)),
+        format
+            .contrast
+            .map(|v| super::percent_lexical(i64::from(v), strict)),
     ];
     let mut lum = Vec::new();
     for (key, v) in [
