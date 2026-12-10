@@ -1125,6 +1125,8 @@ impl Capabilities {
                 Some(
                     FileFormat::Doc
                         | FileFormat::Docx
+                        | FileFormat::Odt
+                        | FileFormat::Rtf
                         | FileFormat::Xls
                         | FileFormat::Xlsx
                         | FileFormat::Xlsb

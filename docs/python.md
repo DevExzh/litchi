@@ -333,6 +333,7 @@ with open("presentation.pptx", "rb") as f:
   conversion methods accept `verify_output=False` to skip the output fidelity
   check. For DOC to DOCX, it also skips the read-back that can reject unreadable
   generated DOCX content.
+- Word sources can target `FileFormat.Doc`, `FileFormat.Docx`, `FileFormat.Odt` or `FileFormat.Rtf`. For example, `open("draft.rtf").convert_to(FileFormat.Odt)` returns the packaged OpenDocument text bytes in `output`.
 - Pass `upgrade_biff8=True` to `File.convert_to(FileFormat.Xls, ...)` or
   `File.export("editable.xls", ...)` to upgrade an Excel 4.0 worksheet or Excel
   5.0/95 workbook. The export requires a new path. Inspect `report.findings`

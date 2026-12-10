@@ -50,6 +50,8 @@ default = []
 conversion = [
     "doc",
     "docx",
+    "odt",
+    "rtf",
     "ppt",
     "pptx",
     "xls",

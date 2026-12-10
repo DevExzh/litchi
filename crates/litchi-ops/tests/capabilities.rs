@@ -65,6 +65,8 @@ fn capability_goldens_follow_enabled_formats() {
                 format,
                 FileFormat::Doc
                     | FileFormat::Docx
+                    | FileFormat::Odt
+                    | FileFormat::Rtf
                     | FileFormat::Xls
                     | FileFormat::Xlsx
                     | FileFormat::Xlsb
@@ -101,6 +103,8 @@ fn conversion_enabled_formats_advertise_export() {
     for format in [
         FileFormat::Doc,
         FileFormat::Docx,
+        FileFormat::Odt,
+        FileFormat::Rtf,
         FileFormat::Xls,
         FileFormat::Xlsx,
         FileFormat::Xlsb,
