@@ -378,6 +378,28 @@ pub(super) fn parse_with_details(
                     return invalid(AXIS_PARENT, "AxisParent index must be primary or secondary");
                 }
             },
+            CAT_SER_RANGE => {
+                if let (Some(d), Some(index)) = (details.as_deref_mut(), current_axis)
+                    && data.len() == 8
+                {
+                    let flags = u16_at(data, 6)?;
+                    d.category_ranges.insert(
+                        index,
+                        super::CategoryRange {
+                            crossing: u16_at(data, 0)?,
+                            label_interval: u16_at(data, 2)?,
+                            tick_interval: u16_at(data, 4)?,
+                            between: flags & 1 != 0,
+                            maximum: flags & 2 != 0,
+                            reversed: flags & 4 != 0,
+                        },
+                    );
+                }
+                chart.unknown_records.push(Raw {
+                    record_type: CAT_SER_RANGE,
+                    data: data.to_vec(),
+                });
+            },
             VALUE_RANGE => {
                 exact(data, 42, VALUE_RANGE)?;
                 let axis = current_axis
@@ -576,7 +598,7 @@ pub(super) fn parse_with_details(
                     data: data.to_vec(),
                 });
             },
-            CONTINUE | SERIES_LIST | CAT_SER_RANGE | DEFAULT_TEXT | FONT_X | PLOT_GROWTH => {
+            CONTINUE | SERIES_LIST | DEFAULT_TEXT | FONT_X | PLOT_GROWTH => {
                 chart.unknown_records.push(Raw {
                     record_type: value.kind,
                     data: data.to_vec(),

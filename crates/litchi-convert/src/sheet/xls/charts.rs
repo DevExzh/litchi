@@ -168,63 +168,113 @@ impl Cache {
     }
 }
 
+fn scale_value(value: f64, log: bool, lost: &mut bool) -> Option<f64> {
+    if !log {
+        return Some(value);
+    }
+    let v = 10f64.powf(value);
+    if v.is_finite() && v > 0.0 {
+        Some(v)
+    } else {
+        *lost = true;
+        None
+    }
+}
+
 fn axes(
     chart: &mut dst::Chart,
     axes: &[src::Axis],
+    details: &src::ChartDetails,
     horizontal: bool,
     scatter: bool,
     lost: &mut bool,
 ) {
-    for (index, role) in [
+    let roles = [
         src::AxisKind::CategoryOrHorizontal,
         src::AxisKind::ValueOrVertical,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let src = axes.iter().find(|a| a.kind == role);
+    ];
+    let sources = roles.map(|role| axes.iter().position(|a| a.kind == role));
+    for index in 0..2 {
+        let axis = sources[index].map(|i| &axes[i]);
+        let other = sources[1 - index];
+        let category_range = sources[index].and_then(|i| details.category_ranges.get(&i));
+        let other_range = other.and_then(|i| details.category_ranges.get(&i));
         let id = index as u32 + 1;
         let pos = if (index == 0) ^ horizontal {
             t::AxisPosition::Bottom
         } else {
             t::AxisPosition::Left
         };
-        let mut axis = if index == 0 && !scatter {
-            dst::Axis::Category(dst::CategoryAxis::new(id, pos, 3 - id))
+        let mut out = if index == 0 && !scatter {
+            let mut cat = dst::CategoryAxis::new(id, pos, 3 - id);
+            if let Some(r) = category_range {
+                if r.reversed {
+                    cat.common.orientation = t::AxisOrientation::MaxMin;
+                }
+                cat.tick_label_skip = (1..=31999)
+                    .contains(&r.label_interval)
+                    .then_some(u32::from(r.label_interval));
+                cat.tick_mark_skip = (1..=31999)
+                    .contains(&r.tick_interval)
+                    .then_some(u32::from(r.tick_interval));
+            }
+            dst::Axis::Category(cat)
         } else {
-            let mut a = dst::ValueAxis::new(id, pos, 3 - id);
-            if let Some(s) = src.and_then(|a| a.scale.as_ref()) {
-                a.min = (s.flags & 1 == 0).then_some(s.minimum);
-                a.max = (s.flags & 2 == 0).then_some(s.maximum);
-                a.major_unit = (s.flags & 4 == 0 && s.major > 0.0).then_some(s.major);
-                a.minor_unit = (s.flags & 8 == 0 && s.minor > 0.0).then_some(s.minor);
-                if s.flags & 0x20 != 0 {
-                    a.log_base = Some(10.0);
+            let mut val = dst::ValueAxis::new(id, pos, 3 - id);
+            if let Some(s) = axis.and_then(|a| a.scale.as_ref()) {
+                let log = s.flags & 0x20 != 0;
+                val.log_base = log.then_some(10.0);
+                if s.flags & 1 == 0 {
+                    val.min = scale_value(s.minimum, log, lost);
                 }
+                if s.flags & 2 == 0 {
+                    val.max = scale_value(s.maximum, log, lost);
+                }
+                val.major_unit = (s.flags & 4 == 0 && s.major > 0.0).then_some(s.major);
+                val.minor_unit = (s.flags & 8 == 0 && s.minor > 0.0).then_some(s.minor);
                 if s.flags & 0x40 != 0 {
-                    a.common.orientation = t::AxisOrientation::MaxMin;
-                }
-                if s.flags & 0x80 != 0 {
-                    a.common.cross_mode = dst::axis::AxisCrossMode::Max;
-                } else if s.flags & 0x10 == 0 {
-                    a.common.crosses_at = Some(s.crossing);
+                    val.common.orientation = t::AxisOrientation::MaxMin;
                 }
             }
-            dst::Axis::Value(a)
+            if let Some(r) = other_range {
+                val.cross_between = if r.between {
+                    dst::axis::AxisCrossBetween::Between
+                } else {
+                    dst::axis::AxisCrossBetween::MidCategory
+                };
+            }
+            dst::Axis::Value(val)
         };
-        if let Some(a) = src {
-            let c = axis.common_mut();
-            c.show_major_gridlines = a
+        // BIFF attaches the crossing coordinate to the scale that supplies
+        // its units. DrawingML places it on the axis that crosses that scale.
+        let common = out.common_mut();
+        if let Some(s) = other.and_then(|i| axes[i].scale.as_ref()) {
+            if s.flags & 0x80 != 0 {
+                common.cross_mode = dst::axis::AxisCrossMode::Max;
+            } else if s.flags & 0x10 == 0 {
+                common.crosses_at = scale_value(s.crossing, s.flags & 0x20 != 0, lost);
+            }
+        } else if let Some(r) = other_range {
+            if r.maximum {
+                common.cross_mode = dst::axis::AxisCrossMode::Max;
+            } else if (1..=31999).contains(&r.crossing) {
+                common.crosses_at = Some(f64::from(r.crossing));
+            } else {
+                *lost = true;
+            }
+        }
+        if let Some(a) = axis {
+            common.show_major_gridlines = a
                 .lines
                 .iter()
-                .any(|line| line.kind == src::AxisLineKind::MajorGridlines);
-            c.show_minor_gridlines = a
+                .any(|l| l.kind == src::AxisLineKind::MajorGridlines);
+            common.show_minor_gridlines = a
                 .lines
                 .iter()
-                .any(|line| line.kind == src::AxisLineKind::MinorGridlines);
+                .any(|l| l.kind == src::AxisLineKind::MinorGridlines);
             *lost |= a.tick.is_some() || !a.lines.is_empty();
         }
-        chart.plot_area.axes.push(axis);
+        chart.plot_area.axes.push(out);
     }
     *lost |= axes.len() > 2;
 }
@@ -495,6 +545,7 @@ fn encode(
         axes(
             &mut chart,
             &source.axes,
+            &details,
             horizontal,
             scatter_axes,
             &mut lost,

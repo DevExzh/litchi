@@ -276,9 +276,9 @@ fn data_bar_value_visibility_matches_excel_twins() {
         let source = std::fs::read(fixture(&format!("{stem}.xls"))).unwrap();
         let twin = open(&std::fs::read(fixture(&format!("{stem}.xlsx"))).unwrap());
         let result = convert(&source, FileFormat::Xlsx, &Options::new()).unwrap();
-        let expected = bars(&twin,xlsx_sheet);
+        let expected = bars(&twin, xlsx_sheet);
         assert_eq!(expected.len(), count);
-        assert_eq!(bars(&open(&result.output),xls_sheet), expected);
+        assert_eq!(bars(&open(&result.output), xls_sheet), expected);
     }
 }
 
@@ -317,4 +317,69 @@ fn an_unreadable_project_does_not_hide_the_worksheet() {
             .get_part(&PackURI::new("/xl/vbaProject.bin").unwrap())
             .is_err()
     );
+}
+
+/// Edit equal-length BIFF record payloads, retaining the worksheet offsets.
+fn edited_records(source: &[u8], mut edit: impl FnMut(u16, &mut [u8])) -> Vec<u8> {
+    let mut original = litchi_cfb::OleFile::open(Cursor::new(source), Default::default()).unwrap();
+    let mut stream = original.open_stream(&["Workbook"]).unwrap();
+    let mut remaining = stream.as_mut_slice();
+    while remaining.len() >= 4 {
+        let kind = u16::from_le_bytes([remaining[0], remaining[1]]);
+        let len = usize::from(u16::from_le_bytes([remaining[2], remaining[3]]));
+        let (body, tail) = remaining[4..].split_at_mut(len);
+        edit(kind, body);
+        remaining = tail;
+    }
+    let mut writer = litchi_cfb::writer::OleWriter::new();
+    writer.create_stream_owned(&["Workbook"], stream).unwrap();
+    let mut out = Cursor::new(Vec::new());
+    writer.write_to(&mut out).unwrap();
+    out.into_inner()
+}
+
+#[test]
+fn crossings_use_the_other_axis_and_log_coordinates_are_linearized() {
+    let input = std::fs::read(fixture(
+        "microsoft-office/excel/excel-values-formulas-chart.xls",
+    ))
+    .unwrap();
+    for maximum in [false, true] {
+        let bytes = edited_records(&input, |k, b| match k {
+            0x101f => {
+                for (slot, value) in [-1.0_f64, 3.0, 1.0, 0.1, 2.0].iter().enumerate() {
+                    b[slot * 8..slot * 8 + 8].copy_from_slice(&value.to_le_bytes());
+                }
+                b[40..42]
+                    .copy_from_slice(&(0x20u16 | if maximum { 0x80 } else { 0 }).to_le_bytes());
+            },
+            0x1020 => b.copy_from_slice(&[3, 0, 2, 0, 3, 0, 4, 0]),
+            _ => {},
+        });
+        let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+        let p = open(&result.output);
+        let chart = xml(&p, "/xl/charts/chart1.xml");
+        let axis = |tag: &str| {
+            chart
+                .split_once(&format!("<c:{tag}>"))
+                .unwrap()
+                .1
+                .split_once(&format!("</c:{tag}>"))
+                .unwrap()
+                .0
+        };
+        let cat = axis("catAx");
+        let val = axis("valAx");
+        assert!(cat.contains(if maximum {
+            "<c:crosses val=\"max\""
+        } else {
+            "<c:crossesAt val=\"100\""
+        }));
+        assert!(cat.contains("<c:orientation val=\"maxMin\""));
+        assert!(
+            val.contains("<c:crossesAt val=\"3\"")
+                && val.contains("<c:crossBetween val=\"midCat\"")
+        );
+        assert!(val.contains("<c:min val=\"0.1\"") && val.contains("<c:max val=\"1000\""));
+    }
 }

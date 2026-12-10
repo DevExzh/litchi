@@ -902,10 +902,30 @@ pub struct Chart {
     pub unknown_records: Vec<Raw>,
 }
 
+/// Crossing and tick settings of a BIFF category or series axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CategoryRange {
+    /// One-based crossing category (ignored for a maximum crossing).
+    pub crossing: u16,
+    /// Interval between displayed labels.
+    pub label_interval: u16,
+    /// Interval between tick marks.
+    pub tick_interval: u16,
+    /// Crossing falls between categories.
+    pub between: bool,
+    /// The other axis crosses at the maximum category.
+    pub maximum: bool,
+    /// Category order is reversed.
+    pub reversed: bool,
+}
+
 /// Additional BIFF chart properties used when translating the chart to another format.
 #[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct ChartDetails {
+    /// CatSerRange settings keyed by index in the chart axis collection.
+    pub category_ranges: std::collections::BTreeMap<usize, CategoryRange>,
     /// Category, value and series axis titles from chart ObjectLink targets.
     pub axis_titles: [Option<String>; 3],
     /// Office 2007 layout attached to the legend.
