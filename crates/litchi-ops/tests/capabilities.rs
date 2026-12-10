@@ -45,6 +45,7 @@ fn capability_goldens_follow_enabled_formats() {
         let golden_name = match (name, cfg!(feature = "encryption")) {
             ("docx", true) => "docx-encryption",
             ("xlsx", true) => "xlsx-encryption",
+            ("xlsb", true) => "xlsb-encryption",
             _ => name,
         };
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -900,8 +901,8 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             let cell_add = element.name() == "cell"
                 && cell_write
                 && !matches!(property.name(), "clear" | "merge");
-            let sheet_add = element.name() == "sheet"
-                && matches!(property.name(), "tabColor" | "autoFilter");
+            let sheet_add =
+                element.name() == "sheet" && matches!(property.name(), "tabColor" | "autoFilter");
             assert_eq!(
                 property.add(),
                 sheet_write || cell_add || sheet_add,
@@ -947,8 +948,15 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
         let element = caps.element(kind).unwrap();
         let operations = element.operations();
         assert!(operations.get && operations.query, "{kind:?}");
-        assert!(!operations.set && !operations.add && !operations.remove, "{kind:?}");
-        assert!(element.properties().all(|property| property.get() && !property.set()));
+        assert!(
+            !operations.set && !operations.add && !operations.remove,
+            "{kind:?}"
+        );
+        assert!(
+            element
+                .properties()
+                .all(|property| property.get() && !property.set())
+        );
     }
 }
 
@@ -2080,7 +2088,6 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             "table",
             "chart",
             "axis",
-            "series",
             "run",
             "mergeCell",
             "pivottable",
@@ -2153,7 +2160,6 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
         ),
         (litchi_ops::ElementKind::Chart, &["title", "legend"][..]),
         (litchi_ops::ElementKind::Axis, &["title", "min", "max"][..]),
-        (litchi_ops::ElementKind::Series, &["name"][..]),
     ] {
         let element = caps.element(kind).unwrap();
         assert!(element.operations().set, "{kind:?}");
@@ -2166,7 +2172,12 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
     let run = caps.element(litchi_ops::ElementKind::Run).unwrap();
     assert!(run.operations().get && run.operations().set && !run.operations().add);
     for property in run.properties() {
-        assert_eq!(property.set(), property.name() == "text", "run.{}", property.name());
+        assert_eq!(
+            property.set(),
+            property.name() == "text",
+            "run.{}",
+            property.name()
+        );
     }
     // Merged ranges, pivot tables, sparklines and slicers are read-only nodes.
     for kind in [
@@ -2178,8 +2189,15 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
         let element = caps.element(kind).unwrap();
         let operations = element.operations();
         assert!(operations.get && operations.query, "{kind:?}");
-        assert!(!operations.set && !operations.add && !operations.remove, "{kind:?}");
-        assert!(element.properties().all(|property| property.get() && !property.set()));
+        assert!(
+            !operations.set && !operations.add && !operations.remove,
+            "{kind:?}"
+        );
+        assert!(
+            element
+                .properties()
+                .all(|property| property.get() && !property.set())
+        );
     }
 }
 

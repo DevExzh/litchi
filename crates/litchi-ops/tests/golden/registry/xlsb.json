@@ -1923,7 +1923,7 @@
       "parent": "chart",
       "operations": {
         "add": false,
-        "set": true,
+        "set": false,
         "get": true,
         "query": true,
         "remove": false
@@ -1936,9 +1936,8 @@
       "properties": {
         "name": {
           "type": "string",
-          "clearable": true,
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
         "values": {

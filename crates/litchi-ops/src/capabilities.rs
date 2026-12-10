@@ -2301,6 +2301,42 @@ static XLSX_SECURITY_OPTION_GAPS: [GapSpec; 4] = [
     },
 ];
 
+/// A decrypted XLSB keeps its encryption profile: edits are refused, and
+/// publication needs explicit re-encryption. These gaps only exist in builds
+/// that expose encryption.
+#[cfg(all(feature = "xlsb", feature = "encryption"))]
+static XLSB_SECURITY_OPTION_GAPS: [GapSpec; 6] = [
+    encrypted_xlsb_edit_gap(Verb::Set),
+    encrypted_xlsb_edit_gap(Verb::Add),
+    encrypted_xlsb_edit_gap(Verb::Remove),
+    encrypted_xlsb_edit_gap(Verb::Edit),
+    encrypted_xlsb_edit_gap(Verb::Batch),
+    GapSpec {
+        subject: Subject::Operation {
+            verb: Verb::Save,
+            element: ElementKind::Workbook,
+            context: "encrypted-without-reencrypt",
+        },
+        code: Code::DocumentProtected,
+        follow_up: "SaveOptions::reencrypt",
+        reason: "an encrypted XLSB requires explicit re-encryption for publication; ordinary output never silently emits plaintext",
+    },
+];
+
+#[cfg(all(feature = "xlsb", feature = "encryption"))]
+const fn encrypted_xlsb_edit_gap(verb: Verb) -> GapSpec {
+    GapSpec {
+        subject: Subject::Operation {
+            verb,
+            element: ElementKind::Workbook,
+            context: "unlocked-encrypted-owner",
+        },
+        code: Code::DocumentProtected,
+        follow_up: "XLSB encryption-profile-preserving native edits",
+        reason: "the XLSB adapter refuses edits of decrypted packages because its edit publication cannot preserve the encryption profile",
+    }
+}
+
 #[cfg(all(feature = "xlsx", feature = "encryption"))]
 const fn encrypted_xlsx_edit_gap(verb: Verb) -> GapSpec {
     GapSpec {
@@ -3235,15 +3271,7 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "cell"
-                        | "range"
-                        | "sheet"
-                        | "namedrange"
-                        | "table"
-                        | "chart"
-                        | "series"
-                        | "axis"
-                        | "run"
+                    "cell" | "range" | "sheet" | "namedrange" | "table" | "chart" | "axis" | "run"
                 ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "xls")]
@@ -3904,9 +3932,16 @@ fn option_gap(adapter: Adapter, index: usize) -> Option<Option<&'static GapSpec>
         if let Some(gap) = XLSB_CREATION_OPTION_GAPS.get(index) {
             return Some(Some(gap));
         }
-        return XLSB_WRITE_GAPS
-            .get(index.saturating_sub(XLSB_CREATION_OPTION_GAPS.len()))
+        let index = index.saturating_sub(XLSB_CREATION_OPTION_GAPS.len());
+        if let Some(gap) = XLSB_WRITE_GAPS.get(index) {
+            return Some(Some(gap));
+        }
+        #[cfg(feature = "encryption")]
+        return XLSB_SECURITY_OPTION_GAPS
+            .get(index - XLSB_WRITE_GAPS.len())
             .map(Some);
+        #[cfg(not(feature = "encryption"))]
+        return None;
     }
     #[cfg(feature = "xls")]
     if adapter == Adapter::Xls {

@@ -2089,6 +2089,9 @@ impl Classify for litchi_xlsb::package::PackageError {
             Self::Refused(refusal) => refusal.classify(),
             Self::PatchConflict { .. } => Class::of(Code::InvalidInput),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
+            // A refused chart change is caller input; malformed chart XML
+            // stays a corrupt file.
+            Self::Drawing(error) => error.classify(),
             Self::Signed => Class::suggest(Code::DocumentProtected, SIGNED_SUGGESTION),
             #[cfg(feature = "encryption")]
             Self::Encryption(error) => error.classify(),

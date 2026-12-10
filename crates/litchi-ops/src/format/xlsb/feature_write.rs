@@ -439,7 +439,7 @@ impl Xlsb {
             .path()
             .steps()
             .last()
-            .is_some_and(|v| matches!(v.name(), "chart" | "series" | "axis"))
+            .is_some_and(|v| matches!(v.name(), "chart" | "axis"))
         {
             return Ok(None);
         }
@@ -447,7 +447,6 @@ impl Xlsb {
         let (item, kind) = match node.item() {
             Item::Chart(c) => (c, Kind::Chart),
             Item::Axis(c) => (c, Kind::Axis),
-            Item::Series(c) => (c, Kind::Series),
             _ => return Ok(None),
         };
         let mut title = None;
@@ -466,7 +465,7 @@ impl Xlsb {
                 }
             };
             match (kind, k.as_str()) {
-                (Kind::Chart | Kind::Axis, "title") | (Kind::Series, "name") => {
+                (Kind::Chart | Kind::Axis, "title") => {
                     if title.replace(text()?).is_some() {
                         return Err(invalid("title", "duplicate label"));
                     }
@@ -518,18 +517,12 @@ impl Xlsb {
             limits.max_snapshot_bytes()
         ))?;
         let axis = summary.axes.get(item.child as usize);
-        let series = summary.series.get(item.child as usize);
         edit.update_chart(node.sheet_position(), item.chart as usize, |edit| {
             if let Some(title) = title {
                 let title = title.map(TitleText::from_string);
                 match kind {
                     Kind::Chart => {
                         edit.set_title(title)?;
-                    },
-                    Kind::Series => {
-                        if let Some(s) = series {
-                            edit.set_series_title(s.index, title)?;
-                        }
                     },
                     Kind::Axis => {
                         if let Some(a) = axis {

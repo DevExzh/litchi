@@ -120,6 +120,9 @@ const SPECS: &[Spec] = &[
             "ooxml/xlsx/named-ranges-global.xlsx",
             "ooxml/xlsx/SimpleScatterChart.xlsx",
             "libreoffice-core/chart2/qa/extras/data/xlsx/boxWhisker.xlsx",
+            // Pivot tables, slicers and sparklines; merged ranges.
+            "microsoft-office/excel/excel-pivot-controls.xlsx",
+            "microsoft-office/excel/excel-values-formulas-chart.xlsx",
         ],
     },
     Spec {
@@ -160,6 +163,11 @@ const SPECS: &[Spec] = &[
             "poi/test-data/spreadsheet/testVarious.xlsb",
             // A generated fixture (test-data/unified-ops/acceptance-fixtures).
             "unified-ops/acceptance-fixtures/table.xlsb",
+            // Pivot tables, slicers and sparklines; merged ranges; shared
+            // rich strings.
+            "microsoft-office/excel/excel-pivot-controls.xlsb",
+            "microsoft-office/excel/excel-values-formulas-chart.xlsb",
+            "microsoft-office/excel/excel-metadata.xlsb",
         ],
     },
     Spec {
@@ -1058,6 +1066,15 @@ const RECIPES: &[Recipe] = &[
             ("text", "Check"),
             ("created", "2026-10-19T09:30:00Z"),
         ],
+        start: false,
+    },
+    // A defined name needs its name and a sheet-qualified reference.
+    Recipe {
+        format: "xlsx",
+        element: "namedrange",
+        fixture: "create()",
+        parent: "/",
+        props: &[("name", "Totals"), ("ref", "Sheet1!$A$1:$B$2")],
         start: false,
     },
     Recipe {

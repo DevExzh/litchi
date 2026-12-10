@@ -79,7 +79,7 @@ const _: () = assert!(CHART_KEYS.len() == CHART_PROPS.len());
 
 /// A chart series (`/Sheet1/chart[N]/series[K]`).
 pub(crate) const SERIES_PROPS: &[PropSpec] = &[
-    writable("name", ValueType::Text),
+    PropSpec::new("name", ValueType::Text),
     PropSpec::new("values", ValueType::Text),
     PropSpec::new("categories", ValueType::Text),
     PropSpec::new("color", ValueType::Text),

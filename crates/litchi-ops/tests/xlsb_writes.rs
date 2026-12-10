@@ -649,10 +649,10 @@ fn unsupported_sheet_properties_are_rejected_before_editor_admission() {
         let original = open_owner(&bytes, eager);
         let before = original.to_bytes().expect("publish original XLSB");
         let error = original
-            .set(FIRST, props! { litchi_ops::Key::wire("zoom") => 125 })
+            .set(FIRST, props! { litchi_ops::Key::wire("outlineLevel") => 1 })
             .expect_err("unsupported XLSB sheet property");
         assert_eq!(error.code(), Code::UnsupportedProperty);
-        assert_eq!(error.property_wire(), Some("zoom"));
+        assert_eq!(error.property_wire(), Some("outlineLevel"));
         assert_eq!(original.to_bytes().unwrap(), before);
     }
 }
@@ -758,6 +758,84 @@ fn retained_source_policy_refuses_xlsb_writes_without_changing_reads() {
         assert_eq!(error.code(), Code::UnsupportedCapability);
         assert!(error.suggestion().is_some());
         assert_eq!(file.to_bytes().unwrap(), before);
+    }
+}
+
+#[cfg(feature = "encryption")]
+#[test]
+fn encrypted_xlsb_refuses_edits_and_publishes_only_reencrypted() {
+    use litchi_ops::NewNode;
+
+    let password = "xlsb-save-password";
+    let encrypted = litchi_xlsb::Package::from_bytes(&fixture())
+        .expect("open clear XLSB through the native package")
+        .to_encrypted(password, litchi_xlsb::encryption::Mode::AgileSha512)
+        .expect("encrypt XLSB fixture");
+    let directory = tempfile::tempdir().unwrap();
+    let origin = directory.path().join("encrypted-origin.xlsb");
+    std::fs::write(&origin, &encrypted).unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let File::Locked(locked) =
+            litchi_ops::open_with(&origin, &OpenOptions::new().source_mode(mode)).unwrap()
+        else {
+            panic!("expected a locked XLSB");
+        };
+        let unlocked = locked
+            .unlock(litchi_ops::Password::new(password.to_owned()))
+            .expect("unlock XLSB");
+        // Edits cannot keep the encryption profile, so they are refused.
+        let refused = [
+            unlocked
+                .set(
+                    "/Data/A1",
+                    props! { litchi_ops::Key::wire("value") => "edited" },
+                )
+                .map(drop),
+            unlocked
+                .add(
+                    "/",
+                    NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
+                )
+                .map(drop),
+            unlocked.remove("/sheet[2]").map(drop),
+        ];
+        for result in refused {
+            assert_eq!(
+                result.expect_err("edit refused").code(),
+                Code::DocumentProtected,
+                "{mode:?}"
+            );
+        }
+        // Plaintext publication of an encrypted input is refused.
+        assert_eq!(
+            unlocked.to_bytes().expect_err("plaintext refused").code(),
+            Code::DocumentProtected
+        );
+        let target = directory.path().join(format!("reencrypted-{mode:?}.xlsb"));
+        unlocked
+            .save_with(
+                SaveTo::Path(&target),
+                &SaveOptions::new().reencrypt(litchi_ops::Password::new(password.to_owned())),
+            )
+            .expect("re-encrypt the workbook");
+        let File::Locked(again) = litchi_ops::open(&target).unwrap() else {
+            panic!("the re-encrypted XLSB must stay locked");
+        };
+        let reopened = again
+            .unlock(litchi_ops::Password::new(password.to_owned()))
+            .expect("unlock the re-encrypted XLSB");
+        assert_eq!(
+            reopened
+                .get("/Data/A1")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap()
+                .into_owned(),
+            "source",
+            "{mode:?}"
+        );
     }
 }
 
