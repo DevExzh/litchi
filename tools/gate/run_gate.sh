@@ -1,5 +1,5 @@
 #!/bin/bash
-# Coordinator gate: the 52 rows, run serially, one summary file.
+# Coordinator gate: the 54 rows, run serially, one summary file.
 #
 # Usage: tools/gate/run_gate.sh <name> [row ...]
 #   <name>   result directory name.
@@ -11,6 +11,8 @@
 #   GATE_OUT       result directory (default: $GATE_DIR/target/gate-results/<name>).
 #   GATE_EXTRA     extra clippy `-p` arguments for row 1.
 #   GATE_OFFLINE   set to 1 to forbid network access (CARGO_NET_OFFLINE).
+#   GATE_PY_VENV   virtual environment holding maturin, mypy and pyright for
+#                  the python-typecheck row; without one that row is SKIP.
 #   GATE_LOCK_SEED Cargo.lock to copy into a checkout that has none (this
 #                  library workspace does not track its root lock).
 #   CARGO_HOME, RUSTUP_HOME, HOME  toolchain location (defaults derived from
@@ -18,9 +20,11 @@
 #                  environment works the same as a login shell).
 #
 # Results: $GATE_OUT/summary.txt has one `NN name=status` line per row and a
-# final `DONE failed=N` line; $GATE_OUT/NN-name.out holds each row's output.
+# final `DONE failed=N skipped=N` line; $GATE_OUT/NN-name.out holds each row's
+# output. A row that exits 77 lacks a prerequisite: its status is SKIP.
 # Every cargo call goes through tools/gate/bin/cargo (per-command systemd
-# memory scope). Exit status is 0 only when every selected row passes.
+# memory scope). Exit status is 0 only when every selected row passes; a
+# skipped row has not passed.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 NAME=${1:?usage: run_gate.sh <name> [row ...] | --list}
@@ -53,6 +57,44 @@ for m in crates/*/fuzz/Cargo.toml; do echo "+ check $m"; cargo check -q --locked
 cargo check -q --locked --manifest-path crates/litchi-ops/fuzz/Cargo.toml --bins --features apply
 cargo run -q --locked --release --manifest-path crates/litchi-ops/fuzz/Cargo.toml --bin smoke_batch_payload
 cargo run -q --locked --release --manifest-path crates/litchi-ops/fuzz/Cargo.toml --features apply --bin smoke_batch_payload'
+# The Python steps of the CI job "repository policy checks" that the fmt,
+# tooling-unit, crate-boundaries and corpus-dispositions rows do not run.
+POLICY='set -e
+python3 tools/check_example_targets.py
+python3 -m unittest tools/test_check_example_targets.py
+python3 -m unittest tools.test_chunked_cargo_tests
+python3 -m unittest tools/test_check_numbers_public_dependencies.py
+python3 tools/check_numbers_public_dependencies.py
+python3 -m unittest tools.test_native_odf_resave
+python3 -m unittest tools.test_native_office_corpus
+python3 -m unittest tools.test_publish_crates
+python3 tools/publish_crates.py order
+python3 tools/publish_crates.py check --ci'
+# The type checks of the Python binding CI workflow, against a wheel built
+# into the result directory and installed into a throwaway environment that
+# also sees the tools of $GATE_PY_VENV.
+PYTYPES='set -e
+tools=${GATE_PY_VENV:-}
+for t in python maturin mypy pyright; do
+    if [ -z "$tools" ] || [ ! -x "$tools/bin/$t" ]; then
+        echo "SKIP: set GATE_PY_VENV to a virtual environment with maturin, mypy and pyright (missing: ${tools:-GATE_PY_VENV}/bin/$t)"
+        exit 77
+    fi
+done
+wheels="$GATE_RESULTS/wheel" env="$TMPDIR/python-typecheck"
+rm -rf "$wheels" "$env"
+"$tools/bin/maturin" build --manifest-path crates/pyo3-litchi/Cargo.toml --out "$wheels"
+"$tools/bin/python" -m venv "$env"
+purelib() { "$1" -c "import sysconfig; print(sysconfig.get_paths()[\"purelib\"])"; }
+purelib "$tools/bin/python" > "$(purelib "$env/bin/python")/gate-tools.pth"
+"$env/bin/python" -m pip install -q --no-index --no-deps "$wheels"/*.whl
+export PATH="$env/bin:$PATH" VIRTUAL_ENV="$env"
+(cd crates/pyo3-litchi && python -m mypy && python -m pyright && python -m mypy.stubtest litchi_py --allowlist stubtest-allowlist.txt --mypy-config-file pyproject.toml)
+python crates/pyo3-litchi/scripts/generate_vocabulary.py --check
+mkdir "$env/client" && cp crates/pyo3-litchi/tests/typing/client.py "$env/client/" && cd "$env/client"
+python -m mypy --strict --python-version 3.10 client.py
+python -m pyright --pythonpath "$(command -v python)" --pythonversion 3.10 client.py
+python client.py'
 
 ROWS=()   # "name<TAB>command" (command is run with bash -c)
 row() { ROWS+=("$1"$'\t'"$2"); }
@@ -89,8 +131,10 @@ row crate-boundaries "python3 tools/check_crate_boundaries.py"
 row non-iwork-gate "python3 tools/non_iwork_gate.py verify"
 row corpus-dispositions "python3 tools/officecli_capability_delta.py --check && python3 tools/officecli_corpus.py --check"
 row rustdoc-ops-no-default-features "RUSTDOCFLAGS=-Dwarnings cargo doc -q --no-deps --no-default-features -p litchi-ops"
+row repository-policy "$POLICY"
+row python-typecheck "$PYTYPES"
 
-if [ "${#ROWS[@]}" -ne 52 ]; then echo "gate defines ${#ROWS[@]} rows, expected 52" >&2; exit 2; fi
+if [ "${#ROWS[@]}" -ne 54 ]; then echo "gate defines ${#ROWS[@]} rows, expected 54" >&2; exit 2; fi
 if [ "$NAME" = --list ]; then
     for i in "${!ROWS[@]}"; do printf '%02d %s\n' "$i" "${ROWS[$i]%%$'\t'*}"; done
     exit 0
@@ -107,6 +151,7 @@ selected() {  # selected <index> <name>
 }
 SELECT=("$@")
 G=${GATE_OUT:-$GATE_DIR/target/gate-results/$NAME}
+export GATE_RESULTS=$G
 mkdir -p "$TMPDIR" "$G" "$CARGO_TARGET_DIR"
 
 {
@@ -142,7 +187,7 @@ fi
 echo "lock_sha256=$(sha256sum Cargo.lock | cut -d' ' -f1)" >> "$G/environment.txt"
 
 : > "$G/summary.txt"
-failed=0
+failed=0 skipped=0
 for i in "${!ROWS[@]}"; do
     name=${ROWS[$i]%%$'\t'*}
     command=${ROWS[$i]#*$'\t'}
@@ -157,8 +202,12 @@ for i in "${!ROWS[@]}"; do
         status=$?
         echo "[row $i $name: exit $status after $(( $(date +%s) - start ))s]" >> "$out"
     fi
+    if [ "$status" -eq 77 ]; then
+        status=SKIP skipped=$((skipped + 1))
+    elif [ "$status" -ne 0 ]; then
+        failed=$((failed + 1))
+    fi
     printf '%02d %s=%s\n' "$i" "$name" "$status" >> "$G/summary.txt"
-    [ "$status" -eq 0 ] || failed=$((failed + 1))
 done
-echo "DONE failed=$failed finished=$(date -u +%FT%TZ)" >> "$G/summary.txt"
-[ "$failed" -eq 0 ]
+echo "DONE failed=$failed skipped=$skipped finished=$(date -u +%FT%TZ)" >> "$G/summary.txt"
+[ "$failed" -eq 0 ] && [ "$skipped" -eq 0 ]
