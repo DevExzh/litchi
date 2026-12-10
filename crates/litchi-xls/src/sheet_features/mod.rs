@@ -36,9 +36,9 @@ use crate::Package;
 pub use equation::{Equation, EquationKind, MAX_EQUATION_NATIVE_BYTES};
 
 pub use read::{
-    AutoFilter, ColorScale, ConditionalFormat, CustomGeometry, DataBar, Drawing, DrawingKind,
-    Features, Fill, FormatColor, IconSet, Line, Note, Rule, RuleType, SheetSettings, Style,
-    Threshold, Validation,
+    AutoFilter, ChartAnchor, ColorScale, ConditionalFormat, CustomGeometry, DataBar, Drawing,
+    DrawingKind, Features, Fill, FormatColor, IconSet, Line, Note, Rule, RuleType, SheetSettings,
+    Style, Threshold, Validation,
 };
 
 /// A zero-based inclusive cell rectangle of the BIFF8 grid.
@@ -191,22 +191,23 @@ impl Package {
         sheet: usize,
         select: FeatureSet,
     ) -> crate::package::Result<Features> {
-        let stream = self.workbook_stream()?;
-        let limits = self.raw_record_limits()?;
-        let mut features = read::features(&stream, sheet, select, &limits)
-            .map_err(crate::package::Error::Reader)?;
-        if select.contains(FeatureSet::NOTES)
-            && let Some(notes) = self.legacy_notes(sheet)
-        {
-            features.notes.try_reserve(notes.len()).map_err(|source| {
-                crate::package::Error::Allocation {
-                    resource: "legacy notes",
-                    source,
-                }
-            })?;
-            features.notes.extend_from_slice(notes);
-        }
-        Ok(features)
+        self.sheet_feature_reader()?.read(sheet, select)
+    }
+
+    /// Capture the workbook globals once for a sequence of worksheet feature reads.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the workbook stream or its globals are unreadable.
+    pub fn sheet_feature_reader(&self) -> crate::package::Result<Reader<'_>> {
+        let bytes = self.workbook_stream()?;
+        let globals = stream::Globals::parse(&bytes)?;
+        Ok(Reader {
+            package: self,
+            bytes,
+            globals,
+            limits: self.raw_record_limits()?,
+        })
     }
 
     /// The workbook palette (`Palette`, or the default one), the colors a
@@ -243,5 +244,45 @@ impl Package {
     pub fn apply_sheet_features(&self, patch: &edit::Patch) -> edit::Result<edit::Commit> {
         self.refuse_read_only("apply a sheet-feature patch")?;
         edit::apply(self, patch)
+    }
+}
+
+/// A read-only view of worksheet feature records sharing the workbook stream and tab catalog.
+pub struct Reader<'a> {
+    package: &'a Package,
+    bytes: std::sync::Arc<[u8]>,
+    globals: stream::Globals,
+    limits: crate::SourceLimits,
+}
+
+impl Reader<'_> {
+    /// Read selected records of one worksheet in the captured workbook.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a tab without a worksheet grid or an invalid selected record.
+    pub fn read(&self, sheet: usize, select: FeatureSet) -> crate::package::Result<Features> {
+        let start = self.globals.worksheet(sheet)?;
+        let layout = stream::Sheet::parse(&self.bytes, start)?;
+        let mut features = read::read(
+            &self.bytes,
+            &self.globals,
+            &layout,
+            sheet,
+            select,
+            &self.limits,
+        )?;
+        if select.contains(FeatureSet::NOTES)
+            && let Some(notes) = self.package.legacy_notes(sheet)
+        {
+            features.notes.try_reserve(notes.len()).map_err(|source| {
+                crate::package::Error::Allocation {
+                    resource: "legacy notes",
+                    source,
+                }
+            })?;
+            features.notes.extend_from_slice(notes);
+        }
+        Ok(features)
     }
 }

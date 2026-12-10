@@ -78,6 +78,11 @@ The CLI accepts `--no-verify-output` and `--fail-on-loss` on
 
 ## Upgrading legacy XLS workbooks
 
+To preserve an XLS workbook's VBA project, export to a path ending in `.xlsm`.
+For an in-memory conversion, select `FileFormat::Xlsx` with
+`ConversionOptions::new().xlsm(true)`. An ordinary `.xlsx` export records a
+`Macros` finding when the source contains a VBA project.
+
 Excel 4.0 worksheets and Excel 5.0/95 workbooks open read-only. To edit a
 BIFF8 copy, select the XLS target with `upgrade_biff8(true)`. An export
 requires a new destination path.

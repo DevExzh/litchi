@@ -19,9 +19,11 @@ pub struct Features {
     /// Pictures and shapes, in drawing order.
     pub drawings: Vec<Drawing>,
     /// Embedded chart object IDs and their worksheet anchors in drawing order.
-    pub chart_anchors: Vec<(u16, Option<crate::SheetAnchor>)>,
+    pub chart_anchors: Vec<ChartAnchor>,
     /// Whether the worksheet contains a chart BOF.
     pub has_chart: bool,
+    /// Whether a drawing exists but its OfficeArt structure could not be projected.
+    pub drawing_unreadable: bool,
     /// Number of OfficeArt groups omitted from the top-level shape projection.
     pub drawing_groups: usize,
     /// Conditional formats (`CondFmt` and `CondFmt12`), in record order.
@@ -34,6 +36,19 @@ pub struct Features {
     pub row_breaks: Vec<PageBreak>,
     /// Manual column breaks (`VerticalPageBreaks`).
     pub column_breaks: Vec<PageBreak>,
+}
+
+/// Host object and placement of an embedded chart in OfficeArt stacking order.
+#[derive(Debug, Clone)]
+pub struct ChartAnchor {
+    /// BIFF chart object identifier.
+    pub object_id: u16,
+    /// Index in the worksheet drawing.
+    pub order: usize,
+    /// The shape's name, if present.
+    pub name: Option<String>,
+    /// Source cell markers and movement behavior.
+    pub anchor: Option<crate::SheetAnchor>,
 }
 
 /// One legacy note (`Note` with its comment shape and `TXO`).
@@ -151,6 +166,8 @@ fn custom_geometry(object: &Object) -> Option<CustomGeometry> {
 /// A picture or shape of a worksheet drawing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawing {
+    /// Index in the worksheet drawing, including other object types.
+    pub order: usize,
     /// One-based blip store entry, when this picture has one.
     pub picture_id: Option<u32>,
     /// The decoded custom path when drawing content was requested.
@@ -477,18 +494,6 @@ pub(super) fn settings(bytes: &[u8], sheet: usize) -> Result<SheetSettings> {
 }
 
 /// Every feature `select` names on the worksheet at catalog position `sheet`.
-pub(super) fn features(
-    stream_bytes: &[u8],
-    sheet: usize,
-    select: FeatureSet,
-    limits: &SourceLimits,
-) -> Result<Features> {
-    let globals = Globals::parse(stream_bytes)?;
-    let start = globals.worksheet(sheet)?;
-    let layout = Sheet::parse(stream_bytes, start)?;
-    read(stream_bytes, &globals, &layout, sheet, select, limits)
-}
-
 pub(super) fn read(
     stream_bytes: &[u8],
     globals: &Globals,
@@ -547,26 +552,39 @@ pub(super) fn read(
             .skip(1)
             .any(|r| r.kind == stream::BOF && u16_at(r.payload(stream_bytes), 2) == 0x0020);
     }
-    if (content || select.contains(FeatureSet::DRAWINGS))
-        && let Some(block) = Block::parse(stream_bytes, layout)?
-    {
-        let store = if content {
-            Vec::new()
-        } else {
-            drawing_store(stream_bytes, globals)?
+    if content || select.contains(FeatureSet::DRAWINGS) {
+        let block = match Block::parse(stream_bytes, layout) {
+            Ok(block) => block,
+            Err(_) if content => {
+                out.drawing_unreadable = true;
+                None
+            },
+            Err(e) => return Err(e),
         };
-        for object in &block.objects {
-            if let Some(mut drawing) = drawing_of(object, &store) {
-                if content && object.prop(0x0145).is_some() {
-                    drawing.geometry = custom_geometry(object);
-                }
-                out.drawings.push(drawing);
-            } else if content {
-                if let Some((5, id)) = object.obj {
-                    out.chart_anchors
-                        .push((id, object.anchor.as_ref().and_then(sheet_anchor)));
-                } else if object.group {
-                    out.drawing_groups += 1;
+        if let Some(block) = block {
+            let store = if content {
+                Vec::new()
+            } else {
+                drawing_store(stream_bytes, globals)?
+            };
+            for (order, object) in block.objects.iter().enumerate() {
+                if let Some(mut drawing) = drawing_of(object, &store) {
+                    if content && object.prop(0x0145).is_some() {
+                        drawing.geometry = custom_geometry(object);
+                    }
+                    drawing.order = order;
+                    out.drawings.push(drawing);
+                } else if content {
+                    if let Some((5, id)) = object.obj {
+                        out.chart_anchors.push(ChartAnchor {
+                            object_id: id,
+                            order,
+                            name: object.complex_text(0x0380),
+                            anchor: object.anchor.as_ref().and_then(sheet_anchor),
+                        });
+                    } else if object.group {
+                        out.drawing_groups += 1;
+                    }
                 }
             }
         }
@@ -813,6 +831,7 @@ pub(super) fn drawing_of(object: &Object, store: &[(u8, u32)]) -> Option<Drawing
         .and_then(|prop| store.get((prop.value as usize).checked_sub(1)?))
         .map(|(win, size)| (drawing::content_type(*win), *size));
     Some(Drawing {
+        order: 0,
         picture_id: object.prop(0x0104).map(|p| p.value),
         geometry: None,
         kind,

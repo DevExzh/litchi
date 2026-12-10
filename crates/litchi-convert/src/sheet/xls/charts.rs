@@ -1,5 +1,7 @@
 //! Conversion of the parsed BIFF chart graph into DrawingML.
 
+mod cache;
+
 use crate::sheet::formula::SheetScope;
 use crate::sheet::formula::{biff8, text};
 use crate::sheet::model::{SheetKind, Value, Workbook};
@@ -120,37 +122,45 @@ struct Cache {
 }
 
 impl Cache {
-    fn numbers(self, lost: &mut bool) -> dst::NumericData {
+    fn numbers(
+        self,
+        tag: &'static str,
+        count: u16,
+        cache: &mut cache::Series,
+        lost: &mut bool,
+    ) -> dst::NumericData {
         let mut values = Vec::with_capacity(self.points.len());
+        let mut indexes = Vec::with_capacity(self.points.len());
         for p in self.points {
-            if usize::from(p.point) != values.len() {
-                *lost = true;
-                break;
-            }
             match p.value {
-                src::Value::Number(value) => values.push(value),
-                _ => {
-                    *lost = true;
-                    break;
+                src::Value::Number(value) => {
+                    indexes.push(p.point);
+                    values.push(value)
                 },
+                src::Value::Blank => {},
+                _ => *lost = true,
             }
         }
+        cache.field(tag, count, indexes, false);
         dst::NumericData {
             source_ref: self.source_ref,
             values,
             format_code: None,
         }
     }
-    fn labels(self) -> dst::StringData {
-        let mut values = Vec::new();
+    fn labels(self, count: u16, numeric: bool, cache: &mut cache::Series) -> dst::StringData {
+        let mut values = Vec::with_capacity(self.points.len());
+        let mut indexes = Vec::with_capacity(self.points.len());
         for p in self.points {
-            values.resize(usize::from(p.point) + 1, String::new());
-            values[usize::from(p.point)] = match p.value {
+            let value = match p.value {
                 src::Value::Text(s) => s,
                 src::Value::Number(n) => n.to_string(),
-                src::Value::Blank => String::new(),
+                src::Value::Blank => continue,
             };
+            values.push(value);
+            indexes.push(p.point);
         }
+        cache.field("cat", count, indexes, numeric);
         dst::StringData {
             source_ref: self.source_ref,
             values,
@@ -308,14 +318,20 @@ fn encode(
         chart = chart.with_title(title);
     }
     if let Some(legend) = source.legend {
-        chart.legend = Some(dst::Legend::new(match source.legend_layout.as_ref().map_or(legend.position, |v|v.auto_layout_type()) {
-            0 => t::LegendPosition::Bottom,
-            1 => t::LegendPosition::TopRight,
-            2 => t::LegendPosition::Top,
-            3 => t::LegendPosition::Right,
-            4 => t::LegendPosition::Left,
-            _ => t::LegendPosition::Right,
-        }));
+        chart.legend = Some(dst::Legend::new(
+            match source
+                .legend_layout
+                .as_ref()
+                .map_or(legend.position, |v| v.auto_layout_type())
+            {
+                0 => t::LegendPosition::Bottom,
+                1 => t::LegendPosition::TopRight,
+                2 => t::LegendPosition::Top,
+                3 => t::LegendPosition::Right,
+                4 => t::LegendPosition::Left,
+                _ => t::LegendPosition::Right,
+            },
+        ));
         lost |= legend.flags & 1 == 0;
     }
     let mut caches: HashMap<(usize, src::CacheKind), Vec<src::Cache>> = HashMap::new();
@@ -328,6 +344,7 @@ fn encode(
     for v in caches.values_mut() {
         v.sort_by_key(|p| p.point);
     }
+    let mut series_caches = Vec::new();
     let mut cache_budget = src::Limits::default().max_cached_values;
     let view = source
         .unknown_records
@@ -433,21 +450,40 @@ fn encode(
                 continue;
             }
             let has_categories = categories.source_ref.is_some() || !categories.points.is_empty();
-            let mut values = values.numbers(&mut lost);
+            let mut cache = cache::Series::default();
+            if matches!(s.title, Some(dst::TitleText::Reference(_))) {
+                cache.name = series.name.clone();
+            }
+            let mut values = values.numbers(
+                if scatter { "yVal" } else { "val" },
+                series.value_count,
+                &mut cache,
+                &mut lost,
+            );
             if let Some(link) = series.link(src::Role::Values) {
                 values.format_code = book.styles.number_format_code(link.number_format);
             }
             if scatter {
-                s.x_values = has_categories.then(|| categories.numbers(&mut lost));
+                s.x_values = has_categories.then(|| {
+                    categories.numbers("xVal", series.category_count, &mut cache, &mut lost)
+                });
                 s.y_values = Some(values);
             } else {
-                s.categories = has_categories.then(|| categories.labels());
+                s.categories = has_categories.then(|| {
+                    categories.labels(
+                        series.category_count,
+                        series.category_kind == src::DataKind::Numeric,
+                        &mut cache,
+                    )
+                });
                 s.values = Some(values);
             }
             if let Some(b) = bubbles {
-                s.bubble_sizes = Some(b.numbers(&mut lost));
+                s.bubble_sizes =
+                    Some(b.numbers("bubbleSize", series.bubble_count, &mut cache, &mut lost));
             }
             g.common_mut().series.push(s);
+            series_caches.push(cache);
         }
         chart.plot_area.type_groups.push(g);
     }
@@ -478,17 +514,17 @@ fn encode(
     }
     let mut bytes = Vec::new();
     dst::writer::write(&mut bytes, &chart, &dst::Limits::DEFAULT).ok()?;
-    Some((bytes, lost))
+    Some((cache::finish(bytes, &series_caches)?, lost))
 }
 
 pub(super) fn read(
     source: &litchi_xls::Package,
     index: usize,
     book: &Workbook,
-    anchors: &[(u16, Option<litchi_xls::SheetAnchor>)],
+    anchors: &[litchi_xls::sheet_features::ChartAnchor],
     context: &impl biff8::DecodeContext,
     rec: &mut Recorder<'_>,
-) -> Result<Vec<draw::Drawing>> {
+) -> Result<Vec<(usize, draw::Drawing)>> {
     let sheet = &book.sheets[index];
     let mut drawings = Vec::new();
     let loc = Location::Sheet { sheet: index };
@@ -514,30 +550,25 @@ pub(super) fn read(
             width: width.max(1),
             height: height.max(1),
         };
-        let placement = match entry.location {
-            src::Location::ChartSheet { .. } => absolute,
+        let host = match entry.location {
             src::Location::Embedded { object_id, .. } => {
-                if let Some(anchor) = anchors
-                    .iter()
-                    .find(|(id, _)| *id == object_id)
-                    .and_then(|(_, a)| *a)
-                {
-                    super::drawings::anchor(
-                        sheet,
-                        anchor,
-                        super::drawings::digit_width(&book.styles),
-                    )
-                } else {
-                    rec.degraded(Category::Charts, loc, Reason::Approximated)?;
-                    absolute
-                }
+                anchors.iter().find(|a| a.object_id == object_id)
             },
+            src::Location::ChartSheet { .. } => None,
         };
-        let name = entry
-            .chart
-            .title
-            .clone()
-            .unwrap_or_else(|| format!("Chart {}", sheet.drawings.len() + 1));
+        let placement = if let Some(anchor) = host.and_then(|h| h.anchor) {
+            super::drawings::anchor(sheet, anchor, super::drawings::digit_width(&book.styles))
+        } else {
+            if matches!(entry.location, src::Location::Embedded { .. }) {
+                rec.degraded(Category::Charts, loc, Reason::Approximated)?;
+            }
+            absolute
+        };
+        let order = host.map_or(usize::MAX, |h| h.order);
+        let name = host
+            .and_then(|h| h.name.clone())
+            .or_else(|| entry.chart.title.clone())
+            .unwrap_or_else(|| format!("Chart {}", drawings.len() + 1));
         let Some((xml, lost)) = encode(entry, context, book) else {
             rec.dropped(Category::Charts, loc, Reason::NotYetSupported)?;
             continue;
@@ -551,15 +582,18 @@ pub(super) fn read(
             }
         }
         rec.converted(Category::Charts, 1);
-        drawings.push(draw::Drawing {
-            anchor: placement,
-            name,
-            description: None,
-            rotation: 0,
-            flip_h: false,
-            flip_v: false,
-            object: draw::Object::Chart(xml.into()),
-        });
+        drawings.push((
+            order,
+            draw::Drawing {
+                anchor: placement,
+                name,
+                description: None,
+                rotation: 0,
+                flip_h: false,
+                flip_v: false,
+                object: draw::Object::Chart(xml.into()),
+            },
+        ));
     }
     if sheet.kind == SheetKind::Chart && !drawings.is_empty() {
         rec.converted(Category::SheetKinds, 1);

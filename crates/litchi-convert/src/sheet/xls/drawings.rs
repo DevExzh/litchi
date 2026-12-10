@@ -80,7 +80,7 @@ pub(super) struct Images {
 impl Images {
     fn picture(
         &mut self,
-        package: &litchi_xls::Package,
+        package: &src::Reader<'_>,
         id: u32,
         location: Location,
         rec: &mut Recorder<'_>,
@@ -91,13 +91,32 @@ impl Images {
         }
         let store = self
             .store
-            .get_or_insert_with(|| package.drawing_pictures().ok().flatten());
+            .get_or_insert_with(|| package.pictures().ok().flatten());
         let Some(file) = store.as_ref().and_then(|s| s.get(id).ok().flatten()) else {
             rec.dropped(Category::Images, location, Reason::UnreadableSource)?;
             return Ok(None);
         };
         let limits = rec.options().image_limits;
         let (ext, ct, bytes) = match file.extension() {
+            "dib"
+                if let Some(bmp) = file.data().ok().and_then(|data| {
+                    let dib_limits = litchi_imgconv::dib::DibLimits {
+                        max_input_bytes: limits.max_encoded_bytes,
+                        max_width: limits.max_width,
+                        max_height: limits.max_height,
+                        max_pixels: limits.max_pixels,
+                        max_decoded_bytes: limits.max_uncompressed_bytes,
+                        max_output_bytes: limits.max_output_bytes,
+                        ..Default::default()
+                    };
+                    litchi_imgconv::dib::Dib::parse(data, dib_limits)
+                        .ok()?
+                        .to_bmp()
+                        .ok()
+                }) =>
+            {
+                ("bmp", "image/bmp", bmp.into_bytes())
+            },
             "pict" | "dib" => {
                 let from = if file.extension() == "dib" {
                     ImageKind::Bmp
@@ -268,15 +287,19 @@ fn custom(g: &src::CustomGeometry) -> Option<out::Geometry> {
 }
 
 pub(super) fn add(
-    package: &litchi_xls::Package,
+    package: &src::Reader<'_>,
     sheet: &mut Sheet,
     features: &mut src::Features,
     images: &mut Images,
     index: usize,
     digit: f64,
     rec: &mut Recorder<'_>,
-) -> Result<()> {
+) -> Result<Vec<(usize, out::Drawing)>> {
+    let mut objects = Vec::new();
     let location = Location::Sheet { sheet: index };
+    if features.drawing_unreadable {
+        rec.dropped(Category::Shapes, location, Reason::UnreadableSource)?;
+    }
     for _ in 0..features.drawing_groups {
         rec.dropped(Category::Shapes, location, Reason::NotYetSupported)?;
     }
@@ -333,15 +356,18 @@ pub(super) fn add(
                 }
             },
         };
-        sheet.drawings.push(out::Drawing {
-            anchor: anchor(sheet, source_anchor, digit),
-            name: d.name.unwrap_or_else(|| format!("Object {}", d.object_id)),
-            description: d.description,
-            rotation: (d.rotation * 60000.0).round() as i32,
-            flip_h: d.flip_h,
-            flip_v: d.flip_v,
-            object,
-        });
+        objects.push((
+            d.order,
+            out::Drawing {
+                anchor: anchor(sheet, source_anchor, digit),
+                name: d.name.unwrap_or_else(|| format!("Object {}", d.object_id)),
+                description: d.description,
+                rotation: (d.rotation * 60000.0).round() as i32,
+                flip_h: d.flip_h,
+                flip_v: d.flip_v,
+                object,
+            },
+        ));
     }
-    Ok(())
+    Ok(objects)
 }

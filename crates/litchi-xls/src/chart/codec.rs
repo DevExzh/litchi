@@ -153,7 +153,9 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                         _ => {},
                     }
                 }
-                if legend_depth==Some(depth) {legend_depth=None;}
+                if legend_depth == Some(depth) {
+                    legend_depth = None;
+                }
                 if axis_depth == Some(depth) {
                     current_axis = None;
                     axis_depth = None;
@@ -483,10 +485,13 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
             },
             0x089d if legend_depth.is_some() => {
                 chart.legend_layout = crate::CrtLayout12::parse(data).ok();
-                chart.unknown_records.push(Raw{record_type:value.kind,data:data.to_vec()});
+                chart.unknown_records.push(Raw {
+                    record_type: value.kind,
+                    data: data.to_vec(),
+                });
             },
             LEGEND => {
-                legend_depth=Some(depth+1);
+                legend_depth = Some(depth + 1);
                 exact(data, 20, LEGEND)?;
                 chart.legend = Some(Legend {
                     x: i32_at(data, 0)?,

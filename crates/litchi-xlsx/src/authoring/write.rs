@@ -70,15 +70,6 @@ impl Options {
     }
 }
 
-struct Recorder;
-
-impl Recorder {
-    fn converted(&mut self, _category: (), _count: u64) {}
-    fn degraded(&mut self, _category: (), _location: (), _reason: ()) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 /// Writes `workbook` as XLSX package bytes.
 pub fn write(workbook: &Workbook, options: &Options) -> std::io::Result<Vec<u8>> {
     let mut output = Vec::new();
@@ -115,20 +106,13 @@ pub fn write_to_with_pivots<W: Write>(
                 maximum: u64::try_from(error.ceiling()).unwrap_or(u64::MAX),
             })
         })?;
-    let mut recorder = Recorder;
     let mut parts = Vec::new();
     let mut strings = SharedStrings::default();
     let mut workbook_rels = Vec::new();
     let mut dxfs = workbook.styles.dxfs.clone();
     let mut drawings = super::drawing::Parts::default();
     for (index, sheet) in workbook.sheets.iter().enumerate() {
-        if sheet.kind != SheetKind::Worksheet {
-            recorder.degraded((), (), ())?;
-        }
         let number = index + 1;
-        recorder.converted((), sheet.cells.len() as u64);
-        recorder.converted((), sheet.hyperlinks.len() as u64);
-        recorder.converted((), sheet.comments.len() as u64);
         let mut sheet_rels = Vec::new();
         drawings.append(sheet, number, &mut parts);
         let chart_sheet = sheet.kind == SheetKind::Chart && !sheet.drawings.is_empty();
@@ -155,8 +139,6 @@ pub fn write_to_with_pivots<W: Write>(
                 &mut dxfs,
             )
         };
-        recorder.converted((), sheet.validations.len() as u64);
-        recorder.converted((), sheet.conditional_formats.len() as u64);
         if !sheet.comments.is_empty() {
             let (comments, vml) = comments_xml(sheet);
             parts.push(PartSpec {

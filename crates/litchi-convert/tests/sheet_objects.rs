@@ -41,7 +41,8 @@ fn xlsm_paths_and_bytes_keep_the_vba_streams() {
             .report
             .findings()
             .iter()
-            .any(|f| f.category == Category::Macros && f.reason == Reason::RequiresXlsm)
+            .any(|f| f.category == Category::Macros
+                && matches!(f.reason, Reason::RequiresXlsm { extension: ".xlsm" }))
     );
     assert!(
         open(&plain.output)
@@ -215,5 +216,18 @@ fn omitted_scenarios_and_sparklines_have_findings() {
             .findings()
             .iter()
             .any(|f| f.category == Category::Sparklines)
+    );
+}
+
+#[test]
+fn threaded_conversations_have_a_loss_even_with_a_legacy_note() {
+    let source = std::fs::read(fixture("poi/test-data/spreadsheet/right-to-left.xlsx")).unwrap();
+    let converted = convert(&source, FileFormat::Xls, &Options::new()).unwrap();
+    assert!(
+        converted
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Comments && f.reason == Reason::ThreadedConversation)
     );
 }

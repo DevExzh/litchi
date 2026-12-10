@@ -122,6 +122,11 @@ pub(crate) fn read(
     }
     read_names(reader, &context, &mut workbook, recorder)?;
     use litchi_xls::sheet_features::FeatureSet as F;
+    let features_reader = tabs
+        .iter()
+        .any(|t| t.parsed_worksheet_index().is_some())
+        .then(|| package.sheet_feature_reader().ok())
+        .flatten();
     let mut images = super::drawings::Images::default();
     let digit = super::drawings::digit_width(&workbook.styles);
     for (index, tab) in tabs.iter().enumerate() {
@@ -129,6 +134,7 @@ pub(crate) fn read(
         let chart_sheet = sheet.kind == SheetKind::Chart;
         let mut has_chart = chart_sheet;
         let mut anchors = Vec::new();
+        let mut objects = Vec::new();
         if tab.parsed_worksheet_index().is_some() {
             let selection = if target == FileFormat::Xlsx {
                 F::NOTES
@@ -140,12 +146,22 @@ pub(crate) fn read(
             } else {
                 F::ALL
             };
-            if let Ok(mut features) = package.sheet_features(index, selection) {
+            if let Some(reader_view) = &features_reader {
+                let mut features = reader_view
+                    .read(index, selection)
+                    .or_else(|e| {
+                        if target == FileFormat::Xlsx {
+                            reader_view.read(index, F::DRAWING_CONTENT)
+                        } else {
+                            Err(e)
+                        }
+                    })
+                    .unwrap_or_default();
                 has_chart |= features.has_chart;
                 anchors = std::mem::take(&mut features.chart_anchors);
                 if target == FileFormat::Xlsx {
-                    super::drawings::add(
-                        package,
+                    objects = super::drawings::add(
+                        reader_view,
                         sheet,
                         &mut features,
                         &mut images,
@@ -180,7 +196,7 @@ pub(crate) fn read(
                         Reason::UnreadableSource,
                     )?;
                 }
-                workbook.sheets[index].drawings.extend(charts);
+                objects.extend(charts);
             } else {
                 recorder.dropped(
                     Category::Charts,
@@ -189,6 +205,10 @@ pub(crate) fn read(
                 )?;
             }
         }
+        objects.sort_by_key(|(order, _)| *order);
+        workbook.sheets[index]
+            .drawings
+            .extend(objects.into_iter().map(|(_, d)| d));
     }
     let read_error = |error| Error::read(FileFormat::Xls, error);
     if package.has_vba_project().map_err(read_error)? {
@@ -216,7 +236,7 @@ pub(crate) fn read(
                 Category::Macros,
                 Location::Document,
                 if target == FileFormat::Xlsx {
-                    Reason::RequiresXlsm
+                    Reason::RequiresXlsm { extension: ".xlsm" }
                 } else {
                     Reason::NotYetSupported
                 },

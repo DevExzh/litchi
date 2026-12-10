@@ -494,7 +494,10 @@ pub enum Reason {
     /// The target format has no equivalent construct.
     NotRepresentable,
     /// Select the `.xlsm` extension or [`Options::xlsm`](crate::Options::xlsm) to preserve this VBA project.
-    RequiresXlsm,
+    RequiresXlsm {
+        /// Filename extension that preserves the project.
+        extension: &'static str,
+    },
     /// A chart contains unmapped fields in this feature.
     ChartFeature {
         /// The affected chart feature.

@@ -1,6 +1,6 @@
 //! On-demand access to one workbook drawing group's native picture files.
 
-use super::{drawing::Group, stream::Globals};
+use super::drawing::Group;
 use litchi_odraw::{Record, image};
 
 /// Indexed OfficeArt picture store. The files share the reassembled drawing
@@ -33,9 +33,18 @@ impl crate::Package {
     ///
     /// Returns an error if the globals or the drawing group are unreadable.
     pub fn drawing_pictures(&self) -> crate::package::Result<Option<Pictures>> {
-        let bytes = self.workbook_stream()?;
-        let globals = Globals::parse(&bytes)?;
-        let Some(group) = Group::parse(&bytes, &globals)? else {
+        self.sheet_feature_reader()?.pictures()
+    }
+}
+
+impl super::Reader<'_> {
+    /// Index the picture store in the captured workbook without decoding its BLIPs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when its OfficeArt drawing group is unreadable.
+    pub fn pictures(&self) -> crate::package::Result<Option<Pictures>> {
+        let Some(group) = Group::parse(&self.bytes, &self.globals)? else {
             return Ok(None);
         };
         let Some((_, entries)) = group.store()? else {
