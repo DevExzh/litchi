@@ -166,6 +166,17 @@ fn nested_group_maps_compose_from_the_innermost_group_out() {
         geometry(&file, "/slide[5]/group[1]/group[1]/shape[1]"),
         [2_400_300, 4_800_600, 685_800, 228_600]
     );
+    let selection = litchi_core::selector::Query::parse("group")
+        .unwrap()
+        .with_scope(litchi_core::selector::Scope::Path(Box::new(
+            litchi_core::selector::Path::parse("/slide[5]").unwrap(),
+        )));
+    assert_eq!(
+        file.set(selection, props! {Key::wire("x")=>"1in"})
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
 }
 
 #[test]

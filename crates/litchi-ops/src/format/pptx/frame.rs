@@ -223,6 +223,12 @@ impl Pptx {
         }
         let mut targets = Vec::new();
         let mut selected = std::collections::HashSet::new();
+        let independent_transforms = matches!(kind, Kind::Group)
+            && (axes.iter().any(Option::is_some)
+                || drawing.rotation.is_some()
+                || drawing.flip_h.is_some()
+                || drawing.flip_v.is_some());
+        let mut ancestors = std::collections::HashSet::new();
         let mut collect = |node: super::Node<'_>| -> Result<()> {
             let Item::Tree(tree) = node.item() else {
                 return Err(error(
@@ -250,6 +256,28 @@ impl Pptx {
                 None
             };
             if selected.insert((slide, shape.get())) {
+                if independent_transforms {
+                    if ancestors.contains(&(slide, shape.get())) {
+                        return Err(error(
+                            Code::InvalidValue,
+                            "a selection cannot transform both a group and its ancestor",
+                        ));
+                    }
+                    let mut parent = tree.handle.parent();
+                    while let Some(group) = parent {
+                        let identity = (slide, group.position().get());
+                        if selected.contains(&identity) {
+                            return Err(error(
+                                Code::InvalidValue,
+                                "a selection cannot transform both a group and its ancestor",
+                            ));
+                        }
+                        if !ancestors.insert(identity) {
+                            break;
+                        }
+                        parent = group.parent();
+                    }
+                }
                 let count = targets.len() + 1;
                 bound(
                     LimitKind::ExpandedTargets,
