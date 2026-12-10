@@ -43,9 +43,25 @@ pub(crate) struct TextProvenance {
     pub(crate) note_lines: std::collections::BTreeMap<usize, Vec<usize>>,
     /// Body text offset of each picture opened directly in the main story.
     pictures: Vec<(usize, usize)>,
+    /// Main-story UTF-8 offsets of top-level tables, in table order.
+    table_starts: Vec<usize>,
 }
 
 impl TextProvenance {
+    pub(crate) fn set_table_start(&mut self, index: usize, offset: usize) {
+        // An empty provisional table has no semantic table record. Reuse
+        // its slot when the next table begins at the same index.
+        if let Some(start) = self.table_starts.get_mut(index) {
+            *start = offset;
+        } else if index == self.table_starts.len() {
+            self.table_starts.push(offset);
+        }
+    }
+
+    pub(crate) fn table_start(&self, index: usize) -> Option<usize> {
+        self.table_starts.get(index).copied()
+    }
+
     pub(crate) fn push_cell(&mut self, key: CellKey, source: StorySource) {
         if self.cells.last().is_none_or(|(last, _)| *last < key) {
             self.cells.push((key, source));

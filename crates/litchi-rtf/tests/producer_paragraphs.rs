@@ -218,6 +218,12 @@ mod grouped_paragraph_moves {
         let changed = moved(&source, 2, 1);
         assert_eq!(texts(&changed), ["One", "Three", "Two"]);
         assert_eq!(changed.tables().len(), 1);
+        assert_eq!(source.table_body_offset(0), source.text().find("Two"));
+        assert_eq!(
+            changed.document().table_body_offset(0),
+            changed.text().find("Two")
+        );
+        assert_eq!(changed.table_body_offset(1), None);
         let bytes = String::from_utf8(changed.to_bytes().unwrap()).unwrap();
         // The row stays after One and before Two; Three moved before it.
         let table = bytes.find("\\trowd").unwrap();

@@ -7,10 +7,12 @@ impl<'a> Parser<'a> {
     /// Start a table if not already started.
     pub(super) fn start_table_if_needed(&mut self) {
         if self.current_table.is_none() {
-            let mut table = super::super::super::table::Table::new();
-            // A paragraph mark can still be in the text buffer when the row starts.
-            table.body_offset = Some(self.body_text_len.max(self.body_after_last_paragraph_break));
-            self.current_table = Some(table);
+            // A paragraph mark can still be buffered when the row starts.
+            self.text_provenance.set_table_start(
+                self.tables.len(),
+                self.body_text_len.max(self.body_after_last_paragraph_break),
+            );
+            self.current_table = Some(super::super::super::table::Table::new());
         }
         if self.current_row.is_none() {
             self.current_row = Some(super::super::super::table::Row::new());

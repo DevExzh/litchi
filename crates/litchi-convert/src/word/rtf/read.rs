@@ -71,7 +71,11 @@ fn field(
 ) -> Result<Vec<Inline>> {
     let xml_character = |c: char| matches!(c,'\t'|'\r'|'\n'|' '..='\u{d7ff}'|'\u{e000}'..='\u{fffd}'|'\u{10000}'..='\u{10ffff}');
     if f.shape_field().is_some() {
-        rec.degraded(Category::Shapes, Location::Document, Reason::CachedValueOnly)?;
+        rec.degraded(
+            Category::Shapes,
+            Location::Document,
+            Reason::CachedValueOnly,
+        )?;
     }
     if !f.instruction.chars().all(xml_character) {
         // Removing characters from an address could select another
@@ -237,8 +241,8 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
     let mut events: Vec<(usize, Event)> = Vec::new();
     audit_source(source, rec)?;
     let p = RunProps::default();
-    for t in source.tables() {
-        let at = t.body_offset().unwrap_or(source.body().len());
+    for (i, t) in source.tables().iter().enumerate() {
+        let at = source.table_body_offset(i).unwrap_or(source.body().len());
         events.push((at, Event::Table(table(t, source, rec)?)));
     }
     for (i, pic) in source.pictures().iter().enumerate() {

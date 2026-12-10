@@ -283,6 +283,13 @@ impl Package {
         self.inner.model.tables()
     }
 
+    /// UTF-8 offset in the main text story where the parsed top-level table begins.
+    #[must_use]
+    pub fn table_body_offset(&self, index: usize) -> Option<usize> {
+        self.tables().get(index)?;
+        self.inner.model.text_provenance().table_start(index)
+    }
+
     /// Borrow pictures in source order.
     #[must_use]
     pub fn pictures(&self) -> &[crate::picture::Picture<'_>] {
@@ -736,6 +743,12 @@ impl Document {
     #[must_use]
     pub fn tables(&self) -> &[crate::table::Table<'_>] {
         self.owner.tables()
+    }
+
+    /// UTF-8 offset in the main text story where the parsed top-level table begins.
+    #[must_use]
+    pub fn table_body_offset(&self, index: usize) -> Option<usize> {
+        self.owner.table_body_offset(index)
     }
 
     /// Borrow pictures in source order.
