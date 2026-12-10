@@ -1,9 +1,10 @@
 //! Office 2007 conditional-format visual rules.
 
+use crate::Reason;
 use litchi_xls::sheet_features as src;
 use litchi_xlsx::{authoring::VisualRule, color::Rgb, conditional_formatting as cf};
 
-fn color(source: src::FormatColor) -> Option<cf::Color> {
+fn color(source: src::FormatColor) -> Result<cf::Color, Reason> {
     let mut out = cf::Color {
         rgb: None,
         theme: None,
@@ -12,21 +13,23 @@ fn color(source: src::FormatColor) -> Option<cf::Color> {
         tint: (source.tint != 0.0).then_some(source.tint),
     };
     if !(-1.0..=1.0).contains(&source.tint) {
-        return None;
+        return Err(Reason::UnreadableSource);
     }
     match source.kind {
+        0 => out.automatic = Some(true),
         1 => out.indexed = Some(source.value),
         2 => {
             let [r, g, b, _] = source.value.to_le_bytes();
             out.rgb = Some(Rgb::new(r, g, b));
         },
         3 => out.theme = Some(source.value),
-        _ => return None,
+        4 => return Err(Reason::NotRepresentable),
+        _ => return Err(Reason::NotYetSupported),
     }
-    Some(out)
+    Ok(out)
 }
 
-fn threshold(t: &src::Threshold) -> Option<cf::Value> {
+fn threshold(t: &src::Threshold) -> Result<cf::Value, Reason> {
     use cf::ValueKind::*;
     let kind = match t.kind {
         1 => Number,
@@ -35,12 +38,16 @@ fn threshold(t: &src::Threshold) -> Option<cf::Value> {
         4 => Percent,
         5 => Percentile,
         7 => Formula,
-        _ => return None,
+        _ => return Err(Reason::NotYetSupported),
     };
     if !matches!(kind, Min | Max) && t.value.is_none() {
-        return None;
+        return Err(if t.kind == 7 {
+            Reason::FormulaNotTranslatable
+        } else {
+            Reason::UnreadableSource
+        });
     }
-    Some(cf::Value {
+    Ok(cf::Value {
         kind,
         value: t.value.clone(),
         formula: None,
@@ -48,7 +55,7 @@ fn threshold(t: &src::Threshold) -> Option<cf::Value> {
     })
 }
 
-pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Option<VisualRule> {
+pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Result<VisualRule, Reason> {
     use cf::IconSet::*;
     const SETS: [cf::IconSet; 17] = [
         ThreeArrows,
@@ -71,12 +78,12 @@ pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Option<V
     ];
     match source.rule_type {
         src::RuleType::DataBar => {
-            let bar = source.data_bar.as_ref()?;
-            Some(VisualRule::DataBar(cf::DataBar {
+            let bar = source.data_bar.as_ref().ok_or(Reason::UnreadableSource)?;
+            Ok(VisualRule::DataBar(cf::DataBar {
                 thresholds: vec![threshold(&bar.min)?, threshold(&bar.max)?],
                 colors: vec![cf::NamedColor {
                     role: cf::ColorRole::Color,
-                    color: color(*details.colors.first()?)?,
+                    color: color(*details.colors.first().ok_or(Reason::UnreadableSource)?)?,
                 }],
                 min_length: bar.min_length.into(),
                 max_length: bar.max_length.into(),
@@ -92,29 +99,34 @@ pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Option<V
             }))
         },
         src::RuleType::ColorScale => {
-            let scale = source.color_scale.as_ref()?;
+            let scale = source
+                .color_scale
+                .as_ref()
+                .ok_or(Reason::UnreadableSource)?;
             if !(2..=3).contains(&scale.points.len()) {
-                return None;
+                return Err(Reason::UnreadableSource);
             }
-            Some(VisualRule::ColorScale(cf::ColorScale {
+            Ok(VisualRule::ColorScale(cf::ColorScale {
                 thresholds: scale
                     .points
                     .iter()
                     .map(|(t, _)| threshold(t))
-                    .collect::<Option<_>>()?,
+                    .collect::<Result<_, Reason>>()?,
                 colors: details
                     .colors
                     .iter()
                     .copied()
                     .map(color)
-                    .collect::<Option<_>>()?,
+                    .collect::<Result<_, Reason>>()?,
             }))
         },
         src::RuleType::IconSet => {
-            let icons = source.icon_set.as_ref()?;
-            let set = *SETS.get(usize::from(icons.icon_set))?;
+            let icons = source.icon_set.as_ref().ok_or(Reason::UnreadableSource)?;
+            let set = *SETS
+                .get(usize::from(icons.icon_set))
+                .ok_or(Reason::NotYetSupported)?;
             if usize::from(set.len()) != icons.thresholds.len() {
-                return None;
+                return Err(Reason::UnreadableSource);
             }
             let thresholds = icons
                 .thresholds
@@ -123,10 +135,10 @@ pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Option<V
                 .map(|(t, inclusive)| {
                     let mut value = threshold(t)?;
                     value.greater_than_or_equal = *inclusive;
-                    Some(value)
+                    Ok(value)
                 })
-                .collect::<Option<_>>()?;
-            Some(VisualRule::IconSet(cf::Icons {
+                .collect::<Result<_, Reason>>()?;
+            Ok(VisualRule::IconSet(cf::Icons {
                 set,
                 thresholds,
                 show_value: icons.show_value,
@@ -134,6 +146,6 @@ pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Option<V
                 reverse: icons.reverse,
             }))
         },
-        _ => None,
+        _ => Err(Reason::NotYetSupported),
     }
 }

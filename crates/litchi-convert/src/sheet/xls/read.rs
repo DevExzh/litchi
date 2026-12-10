@@ -1425,13 +1425,12 @@ fn read_features(
             RuleType::ColorScale | RuleType::DataBar | RuleType::IconSet
                 if target == FileFormat::Xlsx =>
             {
-                let Some(visual) = super::visual::rule(&rule, &details) else {
-                    recorder.dropped(
-                        Category::ConditionalFormatting,
-                        location,
-                        Reason::UnreadableSource,
-                    )?;
-                    continue;
+                let visual = match super::visual::rule(&rule, &details) {
+                    Ok(visual) => visual,
+                    Err(reason) => {
+                        recorder.dropped(Category::ConditionalFormatting, location, reason)?;
+                        continue;
+                    },
                 };
                 parts.add_visual_rule(
                     index,

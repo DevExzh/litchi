@@ -320,6 +320,9 @@ pub(super) fn add(
                 object
             },
             src::DrawingKind::Shape => {
+                if content.approximated_paint {
+                    rec.degraded(category, location, Reason::Approximated)?;
+                }
                 let preset = match d.shape_type {
                     202 | 75 => Some("rect"),
                     code => crate::shared::presets::MAP

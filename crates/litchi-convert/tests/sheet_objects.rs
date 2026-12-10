@@ -383,3 +383,72 @@ fn crossings_use_the_other_axis_and_log_coordinates_are_linearized() {
         assert!(val.contains("<c:min val=\"0.1\"") && val.contains("<c:max val=\"1000\""));
     }
 }
+
+#[test]
+fn non_solid_officeart_paint_is_reported_only_on_the_affected_shape() {
+    let input = std::fs::read(fixture(
+        "microsoft-office/excel/excel-conditional-drawings.xls",
+    ))
+    .unwrap();
+    for (property, value, replacement) in [
+        (0x0181_u16, 0x826015_u32, 0x0180_u16),
+        (0x01c0, 0x332404, 0x01ce),
+    ] {
+        let mut patched = false;
+        let bytes = edited_records(&input, |k, b| {
+            if k != 0x00ec {
+                return;
+            }
+            let old = [property.to_le_bytes().as_slice(), &value.to_le_bytes()].concat();
+            if let Some(at) = b.windows(6).position(|w| w == old) {
+                b[at..at + 2].copy_from_slice(&replacement.to_le_bytes());
+                b[at + 2..at + 6].copy_from_slice(&1_u32.to_le_bytes());
+                patched = true;
+            }
+        });
+        assert!(patched);
+        let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+        assert_eq!(
+            result
+                .report
+                .findings()
+                .iter()
+                .filter(|f| f.category == Category::Shapes && f.reason == Reason::Approximated)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
+fn automatic_and_ninched_bar_colors_have_distinct_outcomes() {
+    let input = std::fs::read(fixture(
+        "microsoft-office/excel/excel-conditional-drawings.xls",
+    ))
+    .unwrap();
+    for kind in [0_u32, 4] {
+        let bytes = edited_records(&input, |k, b| {
+            if k == 0x087a && b[12] == 4 {
+                let offset = b.len() - 22;
+                assert_eq!(&b[offset..offset + 4], &2_u32.to_le_bytes());
+                b[offset..offset + 4].copy_from_slice(&kind.to_le_bytes());
+            }
+        });
+        let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+        let p = open(&result.output);
+        let s = xml(&p, "/xl/worksheets/sheet1.xml");
+        if kind == 0 {
+            assert!(s.contains("<color auto=\"1\"/>") && s.contains("<x14:fillColor auto=\"1\"/>"));
+        } else {
+            assert!(!s.contains("type=\"dataBar\""));
+            assert!(
+                result
+                    .report
+                    .findings()
+                    .iter()
+                    .any(|f| f.category == Category::ConditionalFormatting
+                        && f.reason == Reason::NotRepresentable)
+            );
+        }
+    }
+}

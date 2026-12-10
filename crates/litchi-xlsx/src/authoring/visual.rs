@@ -8,6 +8,9 @@ use std::fmt::Write as _;
 
 fn color(xml: &mut String, tag: &str, color: &Color) {
     let _ = write!(xml, "<{tag}");
+    if let Some(auto) = color.automatic {
+        let _ = write!(xml, " auto=\"{}\"", u8::from(auto));
+    }
     if let Some(rgb) = color.rgb {
         let _ = write!(xml, " rgb=\"{rgb}\"");
     }

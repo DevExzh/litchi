@@ -34,6 +34,8 @@ pub struct Features {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct DrawingObject {
+    /// A visible fill or stroke has paint or dashing beyond the solid-color projection.
+    pub approximated_paint: bool,
     /// Shape metadata, text and appearance.
     pub drawing: Drawing,
     /// Index in the source drawing.
@@ -612,7 +614,15 @@ pub(super) fn drawing_content(stream: &[u8], layout: &Sheet) -> DrawingContent {
     };
     for (order, object) in block.objects.iter().enumerate() {
         if let Some(drawing) = drawing_of(object, &[]) {
+            let non_default = |id| object.prop(id).is_some_and(|p| p.value != 0);
+            let approximated_paint = (matches!(drawing.fill, Some(Fill::Solid(_)))
+                && non_default(0x0180))
+                || (matches!(drawing.line, Some(Line::Solid { .. }))
+                    && [0x01c4, 0x01cd, 0x01ce, 0x01cf]
+                        .into_iter()
+                        .any(non_default));
             out.drawings.push(DrawingObject {
+                approximated_paint,
                 drawing,
                 order,
                 picture_id: object.prop(0x0104).map(|p| p.value),
