@@ -1207,6 +1207,16 @@ fn inspect_element(
         }
     }
 
+    // A `w:sectPrChange` records the previous properties as a nested
+    // `w:sectPr` (ECMA-376 §17.13.5.32); it belongs to the captured section.
+    if word
+        && local == b"sectPr"
+        && capture
+            .as_ref()
+            .is_some_and(|selected| child_depth > selected.depth)
+    {
+        return Ok(());
+    }
     if word && local == b"sectPr" {
         if body_depth.is_some_and(|body| child_depth == body + 1) {
             state.body_final = true;
