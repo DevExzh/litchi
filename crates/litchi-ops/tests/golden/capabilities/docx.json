@@ -667,6 +667,126 @@
           "set": true,
           "get": true
         },
+        "border.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.between": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bar": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.top": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.left": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.bottom": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.right": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.between": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.bar": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.foreground": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shd": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fill": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.pattern": {
+          "type": "int",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.val": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.fill": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.color": {
+          "type": "color",
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "text": {
           "type": "string",
           "add": true,
@@ -984,126 +1104,6 @@
           "add": true,
           "set": false,
           "get": false
-        },
-        "border.top": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "border.left": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "border.bottom": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "border.right": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "border.between": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "border.bar": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "pbdr.top": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "pbdr.left": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "pbdr.bottom": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "pbdr.right": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "pbdr.between": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "pbdr.bar": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "shading": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "color"
-        },
-        "shading.foreground": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "color"
-        },
-        "shd": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "fill": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "color"
-        },
-        "shading.pattern": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "int"
-        },
-        "shading.val": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "string"
-        },
-        "shading.fill": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "color"
-        },
-        "shading.color": {
-          "add": true,
-          "get": true,
-          "set": true,
-          "type": "color"
         }
       },
       "predicates": {
@@ -2223,6 +2223,24 @@
         }
       ],
       "properties": {
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "lock": {
+          "type": "enum",
+          "values": [
+            "unlocked",
+            "sdtLocked",
+            "contentLocked",
+            "sdtContentLocked"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "alias": {
           "type": "string",
           "add": false,
@@ -2234,24 +2252,6 @@
           "add": false,
           "set": false,
           "get": true
-        },
-        "type": {
-          "add": false,
-          "get": true,
-          "set": false,
-          "type": "string"
-        },
-        "lock": {
-          "add": false,
-          "get": true,
-          "set": true,
-          "type": "enum",
-          "values": [
-            "unlocked",
-            "sdtLocked",
-            "contentLocked",
-            "sdtContentLocked"
-          ]
         }
       },
       "predicates": {
@@ -2348,6 +2348,10 @@
         "body",
         "document"
       ],
+      "elementAliases": [
+        "sectionbreak",
+        "sectpr"
+      ],
       "operations": {
         "add": false,
         "set": true,
@@ -2363,9 +2367,6 @@
       },
       "properties": {
         "type": {
-          "add": false,
-          "get": true,
-          "set": true,
           "type": "enum",
           "values": [
             "continuous",
@@ -2373,95 +2374,98 @@
             "nextPage",
             "evenPage",
             "oddPage"
-          ]
+          ],
+          "add": false,
+          "set": true,
+          "get": true
         },
         "pageWidth": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": true,
-          "type": "length"
+          "get": true
         },
         "pageHeight": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": true,
-          "type": "length"
+          "get": true
         },
         "orientation": {
-          "add": false,
-          "get": true,
-          "set": true,
           "type": "enum",
           "values": [
             "portrait",
             "landscape"
-          ]
+          ],
+          "add": false,
+          "set": true,
+          "get": true
         },
         "marginTop": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": true,
-          "type": "length"
+          "get": true
         },
         "marginBottom": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": true,
-          "type": "length"
+          "get": true
         },
         "marginLeft": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": true,
-          "type": "length"
+          "get": true
         },
         "marginRight": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": true,
-          "type": "length"
+          "get": true
         },
         "marginHeader": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": true,
-          "type": "length"
+          "get": true
         },
         "marginFooter": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": true,
-          "type": "length"
+          "get": true
         },
         "marginGutter": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": true,
-          "type": "length"
+          "get": true
         },
         "columns": {
+          "type": "int",
           "add": false,
-          "get": true,
           "set": true,
-          "type": "int"
+          "get": true
         },
         "columnSpace": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": true,
-          "type": "length"
+          "get": true
         },
         "columns.separator": {
+          "type": "bool",
           "add": false,
-          "get": true,
           "set": true,
-          "type": "bool"
+          "get": true
         },
         "columns.equalWidth": {
+          "type": "bool",
           "add": false,
-          "get": true,
           "set": true,
-          "type": "bool"
+          "get": true
         }
       },
       "predicates": {
@@ -2470,11 +2474,7 @@
           "text",
           "type"
         ]
-      },
-      "elementAliases": [
-        "sectionbreak",
-        "sectpr"
-      ]
+      }
     },
     {
       "format": "docx",
@@ -5884,82 +5884,82 @@
           "get": false
         },
         "floating": {
+          "type": "bool",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "bool"
+          "get": true
         },
         "wrap": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "hPosition": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "length"
+          "get": true
         },
         "vPosition": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "length"
+          "get": true
         },
         "anchor.x": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "length"
+          "get": true
         },
         "anchor.y": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "length"
+          "get": true
         },
         "hRelative": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "vRelative": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "hAlign": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "vAlign": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "behindText": {
+          "type": "bool",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "bool"
+          "get": true
         },
         "relativeHeight": {
+          "type": "int",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "int"
+          "get": true
         },
         "crop": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         }
       },
       "predicates": {
@@ -6802,28 +6802,28 @@
       },
       "properties": {
         "objectType": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "display": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "progId": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "relId": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         }
       },
       "predicates": {
@@ -6905,38 +6905,38 @@
       },
       "properties": {
         "type": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "author": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "date": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "text": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "action": {
-          "add": false,
-          "get": false,
-          "set": true,
           "type": "enum",
           "values": [
             "accept",
             "reject"
-          ]
+          ],
+          "add": false,
+          "set": true,
+          "get": false
         }
       },
       "predicates": {
@@ -7065,112 +7065,112 @@
       },
       "properties": {
         "name": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "alt": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "geometry": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "width": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "length"
+          "get": true
         },
         "height": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "length"
+          "get": true
         },
         "floating": {
+          "type": "bool",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "bool"
+          "get": true
         },
         "wrap": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "hPosition": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "length"
+          "get": true
         },
         "vPosition": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "length"
+          "get": true
         },
         "anchor.x": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "length"
+          "get": true
         },
         "anchor.y": {
+          "type": "length",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "length"
+          "get": true
         },
         "hRelative": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "vRelative": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "hAlign": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "vAlign": {
+          "type": "string",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "string"
+          "get": true
         },
         "behindText": {
+          "type": "bool",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "bool"
+          "get": true
         },
         "behindDoc": {
+          "type": "bool",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "bool"
+          "get": true
         },
         "relativeHeight": {
+          "type": "int",
           "add": false,
-          "get": true,
           "set": false,
-          "type": "int"
+          "get": true
         }
       },
       "predicates": {
