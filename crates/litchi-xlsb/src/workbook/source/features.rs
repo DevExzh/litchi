@@ -36,15 +36,18 @@ impl SourceBackedWorksheet {
     pub fn features(&self, select: FeatureSet) -> Result<Features> {
         self.fenced(|| {
             let partname = self.physical_partname()?.clone();
-            let mut formula_context = self.inner.formula_context.clone();
-            formula_context.external_books = self.inner.external_books()?;
-            formula_context.tables = self.inner.tables()?;
+            let mut context = std::borrow::Cow::Borrowed(&self.inner.formula_context);
+            if select.intersects(FeatureSet::VALIDATIONS | FeatureSet::FORMATS) {
+                let context = context.to_mut();
+                context.external_books = self.inner.external_books()?;
+                context.tables = self.inner.tables()?;
+            }
             let part = self.inner.package.part(&partname)?;
             let data = part.data()?;
             crate::sheet::features::read(
                 data.as_bytes(),
                 part.rels(),
-                &formula_context,
+                &context,
                 self.metadata().workbook_position,
                 self.inner.leniency,
                 select,

@@ -1390,7 +1390,7 @@ impl SourceBackedWorkbook {
                     catalog_position,
                 };
                 let worksheet = sheet
-                    .materialize()
+                    .cached_worksheet()
                     .map_err(|source| writer.document_error(source))?;
                 write_text_worksheet(&self.inner, &worksheet, &mut writer, options, &mut cells)?;
                 drop(worksheet);
