@@ -10,6 +10,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX section nodes expose page setup. Revision nodes support accept and reject, including paired moves and previous formatting. Floating shapes, picture placement and crop, embedded OLE descriptors, and content-control type and lock are available through the unified API.
+- DOCX edits support paragraph borders and shading, content-control locks, text in empty paragraphs, and individual runs in smart tags, insertions and custom XML.
 - Markdown export supports CommonMark hard breaks with `LineBreakStyle::Hard`, `litchi markdown FILE --hard-breaks` and Python’s `File.to_markdown(hard_breaks=True)`. LF and CRLF in a cell each produce one `<br>` in both pipe and HTML tables. Break-aware APIs include `litchi_doc::parts::text::{plain_text_breaks, display_text_breaks}`, `litchi_markdown::escape::{paragraph, heading, trim_block_breaks}`, `litchi_pptx::parts::SlideText` and the slide readers’ `text_with_line_breaks`, `litchi_odp::codec::slide_texts_with_line_breaks`, and RTF `Tree::field_line_breaks` and `Tree::note_line_breaks`.
 - Excel 4.0 worksheets and Excel 5.0/95 workbooks can be upgraded to a new, editable BIFF8 XLS with a typed fidelity report in Rust, the CLI and Python.
 - Binary Word exposes pictures, tracked revisions, legacy form fields, comment anchors and additional formatting through the unified API. Embedded bitmaps can be replaced and tracked insertions and deletions accepted or rejected; embedded-object previews read their `progId` and refuse replacement.
@@ -556,6 +558,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- DOCX visible text and Markdown no longer emit a tab for each paragraph tab-stop definition; tab characters in runs are kept.
 - DOC and DOCX to ODT writes Word's implied 10pt text size when the document sets no default, instead of leaving LibreOffice's 12pt. PPT to PPTX leaves a footer, date or slide number that a slide switches off out of that slide instead of writing a hidden copy, and the PPT random bars transition reads as `randomBar`, the token PPTX accepts.
 - PPTX shape text edits preserve paragraph formatting and soft breaks. Edits to a shape inside alternate content return a typed refusal. Slide reads include compatibility-wrapped transitions, and malformed optional drawing attributes leave other properties readable.
 - PPT shape text edits support empty placeholders, remove text actions whose ranges collapse or lie strictly inside the replaced text, and report removal of the PowerPoint 95 copy from dual-format files. Straight lines and straight connectors refuse text edits.
