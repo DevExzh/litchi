@@ -539,8 +539,15 @@ impl Writer<'_, '_, '_> {
                     .builder
                     .slide_shape_count(number)
                     .map_err(write_error)?;
-                if slide.timing.is_some() && after == before + 1 {
-                    targets.insert(shape.id, before);
+                if slide.timing.is_some() {
+                    super::animation::index_target(
+                        &mut targets,
+                        shape,
+                        super::animation::Target {
+                            location,
+                            shape_index: (after == before + 1).then_some(before),
+                        },
+                    );
                 }
             }
             if let Some(sequence) = &slide.timing {

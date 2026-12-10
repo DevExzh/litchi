@@ -273,17 +273,48 @@ fn effect(animation: &EffectInstance, target: u32) -> Option<ppt::ExtendedTimeNo
     Some(group)
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Target {
+    pub location: Location,
+    pub shape_index: Option<usize>,
+}
+
+pub(super) fn index_target(
+    targets: &mut HashMap<u32, Target>,
+    shape: &super::model::Shape,
+    target: Target,
+) {
+    targets.insert(shape.id, target);
+    if let super::model::ShapeKind::Group { children, .. } = &shape.kind {
+        for child in children {
+            index_target(
+                targets,
+                child,
+                Target {
+                    shape_index: None,
+                    ..target
+                },
+            );
+        }
+    }
+}
+
 pub(super) fn write(
     builder: &mut Builder,
     slide: usize,
     sequence: &Sequence,
-    targets: &HashMap<u32, usize>,
+    targets: &HashMap<u32, Target>,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
     use ppt::{
         TimeConditionType as C, TimeEffectNodeType as R, TimeNodeKind as N, TimeTriggerEvent as E,
     };
-    let location = Location::Slide { slide };
+    let target_for = |id: &u32| {
+        targets.get(id).copied().unwrap_or(Target {
+            location: Location::Slide { slide },
+            shape_index: None,
+        })
+    };
     let mut main = node(N::Sequential, R::MainSequence);
     main.atom.duration_ms = Some(-1);
     main.sequence_data = Some(ppt::TimeSequenceData {
@@ -300,7 +331,11 @@ pub(super) fn write(
     let mut group_start = Some(0_i32);
     let mut click_end = Some(0_i32);
     for animation in &sequence.animations {
-        let Some(&index) = targets.get(&animation.shape_id) else {
+        let Target {
+            location,
+            shape_index,
+        } = target_for(&animation.shape_id);
+        let Some(index) = shape_index else {
             recorder.dropped(Category::Animations, location, Reason::NotRepresentable)?;
             continue;
         };
@@ -390,7 +425,11 @@ pub(super) fn write(
     let mut builds = ppt::BuildList::new();
     for build in &sequence.paragraph_builds {
         use litchi_pptx::animations::ParagraphBuildType as X;
-        let Some(&index) = targets.get(&build.shape_id) else {
+        let Target {
+            location,
+            shape_index,
+        } = target_for(&build.shape_id);
+        let Some(index) = shape_index else {
             recorder.dropped(Category::Animations, location, Reason::NotRepresentable)?;
             continue;
         };
@@ -430,11 +469,18 @@ pub(super) fn write(
             .set_animation_builds(slide, &builds)
             .map_err(write_error)?;
     }
-    if !sequence.diagram_builds.is_empty()
-        || !sequence.graphic_builds.is_empty()
-        || !sequence.ole_chart_builds.is_empty()
+    for id in sequence
+        .diagram_builds
+        .iter()
+        .map(|b| b.shape_id)
+        .chain(sequence.graphic_builds.iter().map(|b| b.shape_id))
+        .chain(sequence.ole_chart_builds.iter().map(|b| b.shape_id))
     {
-        recorder.degraded(Category::Animations, location, Reason::Approximated)?;
+        recorder.degraded(
+            Category::Animations,
+            target_for(&id).location,
+            Reason::Approximated,
+        )?;
     }
     Ok(())
 }
@@ -443,6 +489,51 @@ pub(super) fn write(
 mod tests {
     use super::*;
     use ppt::TimeNodeKind;
+
+    #[test]
+    fn omitted_and_unsupported_targets_name_their_source_shapes() {
+        let mut builder = Builder::new();
+        let slide = builder.add_slide().unwrap();
+        builder.add_textbox(slide, 0, 0, 100, 30, "target").unwrap();
+        let location = |index| Location::Shape {
+            container: crate::report::ShapeContainer::Slide(slide),
+            index,
+        };
+        let targets = HashMap::from([
+            (
+                20,
+                Target {
+                    location: location(3),
+                    shape_index: None,
+                },
+            ),
+            (
+                30,
+                Target {
+                    location: location(7),
+                    shape_index: Some(0),
+                },
+            ),
+        ]);
+        let mut sequence = Sequence::new();
+        for id in [20, 30] {
+            sequence.add(EffectInstance::new(
+                id,
+                litchi_pptx::animations::Effect::Custom("path:2".into()),
+            ));
+        }
+        let options = crate::Options::new();
+        let mut recorder = Recorder::new(&options);
+        write(&mut builder, slide, &sequence, &targets, &mut recorder).unwrap();
+        let report = recorder.finish(()).report;
+        assert_eq!(
+            report
+                .findings_in(Category::Animations)
+                .map(|f| f.location)
+                .collect::<Vec<_>>(),
+            [location(3), location(7)]
+        );
+    }
 
     #[test]
     fn click_groups_are_parallel_and_overlapping_effects_delay_the_next_group() {
@@ -466,7 +557,16 @@ mod tests {
             &mut builder,
             slide,
             &seq,
-            &HashMap::from([(6, 0)]),
+            &HashMap::from([(
+                6,
+                Target {
+                    location: Location::Shape {
+                        container: crate::report::ShapeContainer::Slide(0),
+                        index: 0,
+                    },
+                    shape_index: Some(0),
+                },
+            )]),
             &mut Recorder::new(&crate::Options::new()),
         )
         .unwrap();
