@@ -210,7 +210,20 @@ impl PreparedTopology {
                 self.package.limits.max_part_bytes(),
             )?;
             let physical = self.package.part(partname)?;
-            let original = physical.data()?;
+            // This route is unmanaged. The retained physical audit, when
+            // present, owns the exact CRC-checked bytes for this Part and
+            // source version, even when the ordinary payload cache is too
+            // small to retain the Part.
+            let original = match self.package.retained_xml_audit_proof(physical.index) {
+                Some(verified) => PartData {
+                    payload: CachedPayload {
+                        bytes: Arc::clone(verified.bytes()),
+                        reservation: None,
+                        object_reservation: None,
+                    },
+                },
+                None => physical.data()?,
+            };
             // The effective revision's own proof, when it keeps one: the
             // replacement edits those bytes, not the physical
             // original's.
@@ -242,7 +255,13 @@ impl PreparedTopology {
                 }
                 self.package.clone().prepare_topology(plan)
             } else {
-                self.replace_effective_payload(part.index, replacement, None, proof)
+                self.replace_effective_payload(
+                    part.index,
+                    original.as_bytes(),
+                    replacement,
+                    None,
+                    proof,
+                )
             }
         })();
         self.check_source()?;
@@ -263,12 +282,19 @@ impl PreparedTopology {
             original.as_bytes(),
             self.package.limits,
         )?;
-        self.replace_effective_payload(index, result.payload_arc(), Some(result), None)
+        self.replace_effective_payload(
+            index,
+            original.as_bytes(),
+            result.payload_arc(),
+            Some(result),
+            None,
+        )
     }
 
     fn replace_effective_payload(
         &self,
         index: usize,
+        original: &[u8],
         payload: Arc<Vec<u8>>,
         proof: Option<SourceXmlPart>,
         xml_proof: Option<xml_minifier::audit::VerifiedSource>,
@@ -278,11 +304,10 @@ impl PreparedTopology {
         let target = old_part
             .source_index
             .expect("edit resolved a physical Part");
-        let original = self.package.read_part(target)?;
         let old_bytes = old_part
             .replacement
             .as_ref()
-            .map_or(original.as_bytes().len(), |bytes| bytes.len()) as u64;
+            .map_or(original.len(), |bytes| bytes.len()) as u64;
         let new_bytes = payload.as_slice().len() as u64;
         self.package.limits.check(
             SourceLimitKind::EntryBytes,
@@ -326,7 +351,7 @@ impl PreparedTopology {
                     .then_some(overlay.replacement.len() as u64)
             })
             .unwrap_or(0);
-        let new_output = if payload.as_slice() == original.as_bytes() {
+        let new_output = if payload.as_slice() == original {
             0
         } else {
             new_bytes
@@ -410,7 +435,7 @@ impl PreparedTopology {
         changed.extend(self.state.changed.iter().filter(|overlay| {
             !matches!(overlay.target, ChangedOverlayTarget::Part(part) if part == target)
         }).cloned());
-        if payload.as_slice() != original.as_bytes() {
+        if payload.as_slice() != original {
             changed.push(ChangedOverlay {
                 target: ChangedOverlayTarget::Part(target),
                 replacement: ChangedOverlayPayload::Shared(Arc::clone(&payload)),
