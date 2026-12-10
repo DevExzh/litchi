@@ -82,11 +82,34 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+On a PowerPoint 97 or later binary slide with a timing record,
+`advanceTime` sets the automatic delay in milliseconds and `advanceClick`
+controls manual advance. You can set both in one edit. Text shapes and
+paragraphs accept `bold`, `italic`, `underline`, `color` and whole-point
+`size`. Top-level drawing frames with a native anchor accept `x`, `y`,
+`width` and `height`.
+
 PowerPoint 95 and 4.0 presentations expose their slides, text-bearing shapes
 and notes through these paths. Shape ordinals follow the stored text objects.
 These versions support read-only navigation.
 
 ## PPTX specifics
+
+Set `rotation` in clockwise degrees and `flipH` or `flipV` with a boolean.
+A picture's `crop` takes percentages in left, top, right, bottom order.
+A single value crops all four sides. Two values give the vertical and
+horizontal crop. Opposing edges must leave some of the image visible.
+
+Use `spaceBefore=6pt` for paragraph spacing and `lineSpacing=1.25x` for a
+multiple of the line height. A negative `indent` sets a hanging indent.
+Setting a character property on a shape applies it to its text. Use a
+paragraph or run path to limit the edit. For a text frame, `margin` takes
+one length or four comma-separated lengths in left, top, right, bottom order.
+`autoFit=normal` can be combined with `fontScale=80%`.
+
+Edit theme colors and typefaces on `/theme` or use root properties such as
+`theme.color.accent1` and `theme.font.major.latin`. Set a table's `style`
+to a built-in name such as `medium2` or `medium2-accent1`.
 
 A PPTX slide's effects are listed in build order at `/slide[N]/animation[K]`.
 A shape's effects are also available at `/slide[N]/shape[M]/animation[K]`.
