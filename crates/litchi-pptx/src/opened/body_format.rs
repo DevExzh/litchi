@@ -1,0 +1,137 @@
+//! Source-preserving changes to the properties of a DrawingML text body.
+
+use super::{ChildChange, Result, child, children, invalid, qualified, rewrite_properties, root};
+use litchi_drawingml::text::{Anchor, Autofit, Columns, Direction, Wrap};
+
+/// Local text frame edits. An absent field preserves its source value.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TextFrameFormat {
+    /// Vertical anchor. Assigning `None` clears the override.
+    pub anchor: Option<Option<Anchor>>,
+    /// Orientation of the text in its frame.
+    pub direction: Option<Option<Direction>>,
+    /// Wrapping inside the frame.
+    pub wrap: Option<Option<Wrap>>,
+    /// Number of text columns.
+    pub columns: Option<Option<Columns>>,
+    /// Left, top, right and bottom text insets, in EMU.
+    pub insets: Option<Option<[i32; 4]>>,
+    /// Autofit choice. Selecting normal autofit preserves existing scale attributes.
+    pub autofit: Option<Option<Autofit>>,
+    /// Normal-autofit font scale, in thousandths of a percent.
+    pub font_scale: Option<Option<u32>>,
+    /// Normal-autofit line space reduction, in thousandths of a percent.
+    pub line_reduction: Option<Option<u32>>,
+}
+
+impl TextFrameFormat {
+    /// Check the scale ranges and the compatibility of an explicit autofit choice.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid scale or conflicting autofit settings.
+    pub fn validate(&self) -> Result<()> {
+        if self.font_scale.flatten().is_some_and(|n| n > 100_000)
+            || self.line_reduction.flatten().is_some_and(|n| n > 100_000)
+        {
+            return Err(invalid(
+                "autofit percentages must be between zero and one hundred",
+            ));
+        }
+        if (self.font_scale.flatten().is_some() || self.line_reduction.flatten().is_some())
+            && self
+                .autofit
+                .is_some_and(|value| value != Some(Autofit::Normal))
+        {
+            return Err(invalid(
+                "font scale and line space reduction require normal autofit",
+            ));
+        }
+        Ok(())
+    }
+}
+
+fn rank(local: &[u8]) -> u8 {
+    match local {
+        b"prstTxWarp" => 0,
+        b"noAutofit" | b"spAutoFit" | b"normAutofit" => 1,
+        b"scene3d" => 2,
+        b"sp3d" | b"flatTx" => 3,
+        _ => 4,
+    }
+}
+
+pub(super) fn rewrite(element: &[u8], format: &TextFrameFormat) -> Result<Vec<u8>> {
+    let node = root(element)?;
+    let kids = children(element, &node)?;
+    let prefix = node.prefix(element);
+    let mut attrs: Vec<(&[u8], Option<&[u8]>)> = Vec::new();
+    let cols = format.columns.map(|v| v.map(|v| v.get().to_string()));
+    if let Some(ref value) = cols {
+        attrs.push((b"numCol", value.as_deref().map(str::as_bytes)));
+    }
+    let insets = format
+        .insets
+        .map(|v| v.map(|sides| sides.map(|v| v.to_string())));
+    if let Some(ref values) = insets {
+        for (i, key) in [b"lIns", b"tIns", b"rIns", b"bIns"].into_iter().enumerate() {
+            attrs.push((key, values.as_ref().map(|sides| sides[i].as_bytes())));
+        }
+    }
+    for (key, value) in [
+        (
+            b"anchor".as_slice(),
+            format.anchor.map(|v| v.map(Anchor::token)),
+        ),
+        (b"vert", format.direction.map(|v| v.map(Direction::token))),
+        (b"wrap", format.wrap.map(|v| v.map(Wrap::token))),
+    ] {
+        if let Some(value) = value {
+            attrs.push((key, value.map(str::as_bytes)));
+        }
+    }
+    let mut changes = Vec::new();
+    let normal = child(element, &kids, b"normAutofit");
+    let scaling =
+        format.font_scale.flatten().is_some() || format.line_reduction.flatten().is_some();
+    let has_scale_edit = format.font_scale.is_some() || format.line_reduction.is_some();
+    let choice = format.autofit.or_else(|| {
+        (scaling || (normal.is_some() && has_scale_edit)).then_some(Some(Autofit::Normal))
+    });
+    if let Some(choice) = choice {
+        let bytes = match choice {
+            None => None,
+            Some(fit) => {
+                let local = match fit {
+                    Autofit::None => "noAutofit",
+                    Autofit::Shape => "spAutoFit",
+                    Autofit::Normal => "normAutofit",
+                };
+                let name = qualified(prefix, local);
+                let empty = [b"<", name.as_slice(), b"/>"].concat();
+                let current = child(element, &kids, local.as_bytes())
+                    .map_or(empty.as_slice(), |n| &element[n.span.clone()]);
+                let mut attributes = Vec::new();
+                let scales = [
+                    (b"fontScale".as_slice(), format.font_scale),
+                    (b"lnSpcReduction", format.line_reduction),
+                ]
+                .map(|(key, v)| (key, v.map(|v| v.map(|n| n.to_string()))));
+                if fit == Autofit::Normal {
+                    for (key, value) in &scales {
+                        if let Some(value) = value {
+                            attributes.push((*key, value.as_deref().map(str::as_bytes)));
+                        }
+                    }
+                }
+                Some(if attributes.is_empty() {
+                    current.to_vec()
+                } else {
+                    rewrite_properties(current, &attributes, &[], |_| 0)?
+                })
+            },
+        };
+        changes.push(ChildChange { rank: 1, bytes });
+    }
+    rewrite_properties(element, &attrs, &changes, rank)
+}

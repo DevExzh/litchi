@@ -30,6 +30,7 @@ pub(super) struct Visual {
     pub(super) line: Option<String>,
     pub(super) width: Option<i64>,
     pub(super) geometry: Option<String>,
+    extra: Vec<(&'static str, Value<'static>)>,
     crop: Option<[Option<f64>; 4]>,
 }
 
@@ -44,6 +45,8 @@ enum Part {
     Fill,
     LineFill,
     PictureFill,
+    TextBody,
+    TextFrame,
     Other,
 }
 
@@ -78,6 +81,79 @@ impl Visual {
             let dml = matches!(&ns, ResolveResult::Bound(Namespace(uri)) if *uri == DRAWINGML_NAMESPACE || *uri == STRICT_DRAWINGML_NAMESPACE);
             let child = match (stack.last().copied(), local.as_ref()) {
                 (None, _) => Part::Root,
+                (Some(Part::Root), b"txBody") if pml => Part::TextBody,
+                (Some(Part::TextBody), b"bodyPr") if dml => {
+                    let props = &mut result.extra;
+                    for (name, key) in
+                        [(b"anchor".as_slice(), "valign"), (b"vert", "textDirection")]
+                    {
+                        if let Some(v) = attr(&tag, name)? {
+                            let token = match v.as_str() {
+                                "t" => "top",
+                                "ctr" => "center",
+                                "b" => "bottom",
+                                "horz" => "horizontal",
+                                "vert" => "vertical90",
+                                "vert270" => "vertical270",
+                                "eaVert" => "eaVert",
+                                "wordArtVert" => "stacked",
+                                "mongolianVert" => "mongolianVert",
+                                "wordArtVertRtl" => "wordArtVertRtl",
+                                _ => continue,
+                            };
+                            props.push((key, Value::Token(token)));
+                        }
+                    }
+                    if let Some(v) = attr(&tag, b"wrap")? {
+                        props.push(("wrap", Value::Bool(v == "square")));
+                    }
+                    if let Some(n) = attr(&tag, b"numCol")?.and_then(|v| v.parse().ok()) {
+                        props.push(("columns", Value::Int(n)));
+                    }
+                    let mut insets = [91_440, 45_720, 91_440, 45_720];
+                    let mut stated = false;
+                    for (slot, key) in insets.iter_mut().zip([b"lIns", b"tIns", b"rIns", b"bIns"]) {
+                        if let Some(v) = attr(&tag, key)? {
+                            *slot = Length::parse(&v).map_err(malformed)?.emu();
+                            stated = true;
+                        }
+                    }
+                    if stated {
+                        let values = insets.map(|n| Length::from_emu(n).to_string());
+                        let margin = if insets.iter().all(|n| *n == insets[0]) {
+                            values[0].clone()
+                        } else {
+                            values.join(",")
+                        };
+                        props.push(("margin", Value::Text(Cow::Owned(margin))));
+                    }
+                    Part::TextFrame
+                },
+                (Some(Part::TextFrame), kind @ (b"noAutofit" | b"spAutoFit" | b"normAutofit"))
+                    if dml =>
+                {
+                    let token = match kind {
+                        b"noAutofit" => "none",
+                        b"spAutoFit" => "shape",
+                        _ => "normal",
+                    };
+                    result.extra.push(("autoFit", Value::Token(token)));
+                    for (name, key) in [
+                        (b"fontScale".as_slice(), "fontScale"),
+                        (b"lnSpcReduction", "lnSpcReduction"),
+                    ] {
+                        if let Some(v) = attr(&tag, name)? {
+                            let pct = match v.strip_suffix('%') {
+                                Some(n) => n.parse::<f64>().map_err(malformed)?,
+                                None => f64::from(v.parse::<i32>().map_err(malformed)?) / 1000.0,
+                            };
+                            result
+                                .extra
+                                .push((key, Value::Text(Cow::Owned(format!("{pct}%")))));
+                        }
+                    }
+                    Part::Other
+                },
                 (Some(Part::Root), b"spPr") if pml => Part::ShapeProps,
                 (Some(Part::Root), b"blipFill") if pml => Part::PictureFill,
                 (Some(Part::Root), b"cSld") if pml => Part::SlideData,
@@ -94,10 +170,53 @@ impl Visual {
                     Part::Other
                 },
                 (Some(Part::ShapeProps), b"ln") if dml => {
+                    for (attr_key, prop) in [
+                        (b"cap".as_slice(), "lineCap"),
+                        (b"cmpd", "cmpd"),
+                        (b"algn", "lineAlign"),
+                    ] {
+                        if let Some(value) = attr(&tag, attr_key)? {
+                            let value = match value.as_str() {
+                                "rnd" => "round",
+                                "sq" => "square",
+                                _ => &value,
+                            };
+                            result
+                                .extra
+                                .push((prop, Value::Text(Cow::Owned(value.to_owned()))));
+                        }
+                    }
                     result.width = attr(&tag, b"w")?
                         .and_then(|value| value.parse::<i64>().ok())
                         .filter(|width| (0..=20_116_800).contains(width));
                     Part::Line
+                },
+                (Some(Part::Line), join @ (b"round" | b"bevel" | b"miter")) if dml => {
+                    result.extra.push((
+                        "lineJoin",
+                        Value::Token(match join {
+                            b"miter" => "miter",
+                            b"bevel" => "bevel",
+                            _ => "round",
+                        }),
+                    ));
+                    if join == b"miter"
+                        && let Some(n) = attr(&tag, b"lim")?.and_then(|v| v.parse().ok())
+                    {
+                        result.extra.push(("miterLimit", Value::Int(n)));
+                    }
+                    Part::Other
+                },
+                (Some(Part::Line), n @ (b"headEnd" | b"tailEnd" | b"prstDash")) if dml => {
+                    let (key, prop) = match n {
+                        b"headEnd" => (b"type".as_slice(), "headEnd"),
+                        b"tailEnd" => (b"type".as_slice(), "tailEnd"),
+                        _ => (b"val".as_slice(), "lineDash"),
+                    };
+                    if let Some(value) = attr(&tag, key)? {
+                        result.extra.push((prop, Value::Text(Cow::Owned(value))));
+                    }
+                    Part::Other
                 },
                 (Some(Part::ShapeProps), b"prstGeom") if dml => {
                     result.geometry = attr(&tag, b"prst")?;
@@ -174,7 +293,11 @@ impl Visual {
             "cropTop" => Value::number(self.crop?[1]?),
             "cropRight" => Value::number(self.crop?[2]?),
             "cropBottom" => Value::number(self.crop?[3]?),
-            _ => None,
+            _ => self
+                .extra
+                .iter()
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| value.clone()),
         }
     }
 }

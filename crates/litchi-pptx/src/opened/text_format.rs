@@ -25,6 +25,19 @@ use quick_xml::events::Event;
 
 use crate::{Error, Result};
 
+#[path = "drawing_format.rs"]
+mod drawing_format;
+pub use drawing_format::DrawingFormat;
+#[path = "body_format.rs"]
+mod body_format;
+pub use body_format::TextFrameFormat;
+#[path = "character_format.rs"]
+mod character_format;
+#[path = "paragraph_format.rs"]
+mod paragraph_format;
+pub use character_format::CharacterFormat;
+pub use paragraph_format::{ListStyle, ParagraphFormat};
+
 /// The largest accepted font size, in hundredths of a point (`ST_TextFontSize`).
 pub const MAX_FONT_SIZE: u32 = 400_000;
 /// The smallest accepted font size, in hundredths of a point (`ST_TextFontSize`).
@@ -195,6 +208,10 @@ pub struct TextProperties<'a> {
     color: Option<Option<Rgb>>,
     font: Option<Option<&'a str>>,
     latin: Option<Option<&'a str>>,
+    character: CharacterFormat<'a>,
+    paragraph: ParagraphFormat,
+    frame: TextFrameFormat,
+    drawing: DrawingFormat,
     align: Option<Option<Alignment>>,
     underline: Option<Option<Underline>>,
     strike: Option<Option<Strike>>,
@@ -251,6 +268,30 @@ impl<'a> TextProperties<'a> {
     #[must_use]
     pub const fn with_latin(mut self, value: Option<&'a str>) -> Self {
         self.latin = Some(value);
+        self
+    }
+    /// Apply local character formatting, including script-specific typefaces.
+    #[must_use]
+    pub const fn with_character_format(mut self, value: CharacterFormat<'a>) -> Self {
+        self.character = value;
+        self
+    }
+    /// Apply transform, outline or picture crop assignments to a drawing.
+    #[must_use]
+    pub const fn with_drawing_format(mut self, format: DrawingFormat) -> Self {
+        self.drawing = format;
+        self
+    }
+    /// Apply local text frame settings to a shape or table cell.
+    #[must_use]
+    pub const fn with_text_frame(mut self, value: TextFrameFormat) -> Self {
+        self.frame = value;
+        self
+    }
+    /// Apply local paragraph formatting to every addressed paragraph.
+    #[must_use]
+    pub const fn with_paragraph_format(mut self, value: ParagraphFormat) -> Self {
+        self.paragraph = value;
         self
     }
     /// Set or remove `a:pPr@algn` on every addressed paragraph.
@@ -314,7 +355,8 @@ impl<'a> TextProperties<'a> {
         self.text
     }
     fn has_run_properties(&self) -> bool {
-        self.bold.is_some()
+        self.character != CharacterFormat::default()
+            || self.bold.is_some()
             || self.italic.is_some()
             || self.size.is_some()
             || self.color.is_some()
@@ -324,10 +366,18 @@ impl<'a> TextProperties<'a> {
             || self.strike.is_some()
     }
     fn has_shape_properties(&self) -> bool {
-        self.shape_fill.is_some() || self.geometry.is_some()
+        self.shape_fill.is_some()
+            || self.geometry.is_some()
+            || self.drawing != DrawingFormat::default()
+    }
+    fn has_paragraph_properties(&self) -> bool {
+        self.align.is_some() || self.paragraph != ParagraphFormat::default()
     }
     fn has_body_properties(&self) -> bool {
-        self.text.is_some() || self.has_run_properties() || self.align.is_some()
+        self.text.is_some()
+            || self.has_run_properties()
+            || self.has_paragraph_properties()
+            || self.frame != TextFrameFormat::default()
     }
     /// Whether a cell-only property (fill, anchor, insets) is assigned.
     fn has_cell_properties(&self) -> bool {
@@ -778,6 +828,31 @@ const fn shape_position(target: TextTarget) -> Position {
 
 fn validate(edit: &TextAssignment<'_>) -> Result<()> {
     let properties = &edit.properties;
+    properties.drawing.validate()?;
+    properties.frame.validate()?;
+    if properties.frame != TextFrameFormat::default()
+        && !matches!(
+            edit.target,
+            TextTarget::Shape { .. } | TextTarget::Cell { .. }
+        )
+    {
+        return Err(invalid("text frame settings require a shape or cell"));
+    }
+    properties.character.validate()?;
+    properties.paragraph.validate()?;
+    if properties.paragraph != ParagraphFormat::default()
+        && matches!(
+            edit.target,
+            TextTarget::Run { .. }
+                | TextTarget::CellRun { .. }
+                | TextTarget::RunSpan { .. }
+                | TextTarget::CellRunSpan { .. }
+        )
+    {
+        return Err(invalid(
+            "paragraph properties cannot be assigned to an individual run",
+        ));
+    }
     if properties.is_empty() {
         return Err(Error::Invalid(
             "a text property edit assigns nothing".into(),
@@ -1127,7 +1202,11 @@ fn qualified(prefix: &[u8], local: &str) -> Vec<u8> {
 }
 
 fn srgb_fill(prefix: &[u8], color: Rgb) -> Vec<u8> {
-    let fill = qualified(prefix, "solidFill");
+    rgb_element(prefix, "solidFill", color)
+}
+
+fn rgb_element(prefix: &[u8], name: &str, color: Rgb) -> Vec<u8> {
+    let fill = qualified(prefix, name);
     let clr = qualified(prefix, "srgbClr");
     let mut output = Vec::with_capacity(64);
     output.push(b'<');
@@ -1331,22 +1410,47 @@ fn rewrite_rpr(element: &[u8], prefix: &[u8], properties: &TextProperties<'_>) -
             bytes: color.map(|color| srgb_fill(prefix, color)),
         });
     }
-    let latin = properties.latin.or(properties.font);
-    if let Some(face) = latin {
+    let extra = &properties.character;
+    if let Some(value) = extra.caps {
+        attributes.push((b"cap", value.map(|v| v.token().as_bytes())));
+    }
+    let lang = extra.language.map(|v| v.map(escape_attribute));
+    if let Some(value) = &lang {
+        attributes.push((b"lang", value.as_deref()));
+    }
+    let numbers = [
+        (
+            b"spc".as_slice(),
+            extra.spacing.map(|v| v.map(|n| n.get().to_string())),
+        ),
+        (b"kern", extra.kerning.map(|v| v.map(|n| n.to_string()))),
+        (
+            b"baseline",
+            extra.baseline.map(|v| v.map(|n| n.to_string())),
+        ),
+    ];
+    for (name, value) in &numbers {
+        if let Some(value) = value {
+            attributes.push((name, value.as_deref().map(str::as_bytes)));
+        }
+    }
+    if let Some(value) = extra.highlight {
         changes.push(ChildChange {
-            rank: 6,
-            bytes: face.map(|face| typeface(prefix, "latin", face)),
+            rank: 3,
+            bytes: value.map(|v| rgb_element(prefix, "highlight", v)),
         });
     }
-    if let Some(face) = properties.font {
-        changes.push(ChildChange {
-            rank: 7,
-            bytes: face.map(|face| typeface(prefix, "ea", face)),
-        });
-        changes.push(ChildChange {
-            rank: 8,
-            bytes: face.map(|face| typeface(prefix, "cs", face)),
-        });
+    for (name, face) in [
+        ("latin", properties.latin),
+        ("ea", extra.east_asian),
+        ("cs", extra.complex_script),
+    ] {
+        if let Some(value) = face.or(properties.font) {
+            changes.push(ChildChange {
+                rank: rpr_rank(name.as_bytes()),
+                bytes: value.map(|face| typeface(prefix, name, face)),
+            });
+        }
     }
     rewrite_properties(element, &attributes, &changes, rpr_rank)
 }
@@ -1620,22 +1724,19 @@ fn rewrite_paragraph(
         splices.replace(target.span.clone(), replaced);
         return splices.apply(paragraph);
     }
-    if let Some(align) = properties.align {
-        let token = align.map(alignment_token);
-        let changes = [(b"algn".as_slice(), token)];
-        match child(paragraph, &kids, b"pPr") {
-            Some(ppr) => {
-                let element = &paragraph[ppr.span.clone()];
-                let rewritten = rewrite_properties(element, &changes, &[], |_| 0)?;
-                splices.replace(ppr.span.clone(), rewritten);
-            },
-            None if token.is_some() => {
-                let mut empty = b"<".to_vec();
-                empty.extend_from_slice(&qualified(&prefix, "pPr"));
-                empty.extend_from_slice(b"/>");
-                splices.insert(node.open_end, rewrite_start_tag(&empty, &changes, true)?);
-            },
-            None => {},
+    if properties.has_paragraph_properties() {
+        let ppr = child(paragraph, &kids, b"pPr");
+        let name = qualified(&prefix, "pPr");
+        let empty = [b"<", name.as_slice(), b"/>"].concat();
+        let before = ppr.map_or(empty.as_slice(), |p| &paragraph[p.span.clone()]);
+        let after =
+            paragraph_format::rewrite(before, &prefix, properties.align, &properties.paragraph)?;
+        if before != after {
+            if let Some(ppr) = ppr {
+                splices.replace(ppr.span.clone(), after);
+            } else {
+                splices.insert(node.open_end, after);
+            }
         }
     }
     if let Some(text) = properties.text {
@@ -1692,10 +1793,32 @@ fn rewrite_paragraph(
             },
         }
     } else if properties.has_run_properties() {
-        for kid in kids.iter().filter(|kid| is_run(kid.local(paragraph))) {
-            let replaced = rewrite_run(&paragraph[kid.span.clone()], properties, None)?;
-            splices.replace(kid.span.clone(), replaced);
+        let runs: Vec<_> = kids
+            .iter()
+            .filter(|kid| is_run(kid.local(paragraph)))
+            .collect();
+        if runs.is_empty() {
+            let name = qualified(&prefix, "endParaRPr");
+            let empty = [b"<", name.as_slice(), b"/>"].concat();
+            let mark = child(paragraph, &kids, b"endParaRPr");
+            let before = mark.map_or(empty.as_slice(), |m| &paragraph[m.span.clone()]);
+            let after = rewrite_rpr(before, &prefix, properties)?;
+            if before != after {
+                if let Some(mark) = mark {
+                    splices.replace(mark.span.clone(), after);
+                } else {
+                    splices.insert(node.close_start, after);
+                }
+            }
+        } else {
+            for kid in runs {
+                let replaced = rewrite_run(&paragraph[kid.span.clone()], properties, None)?;
+                splices.replace(kid.span.clone(), replaced);
+            }
         }
+    }
+    if node.empty && !splices.0.is_empty() {
+        return expand_and_insert(paragraph, &node, &splices, Vec::new());
     }
     splices.apply(paragraph)
 }
@@ -1750,6 +1873,15 @@ fn rewrite_body(
             }
         },
     }
+    if properties.frame != TextFrameFormat::default() {
+        let node = child(body, &kids, b"bodyPr")
+            .ok_or_else(|| invalid("the selected text body has no bodyPr"))?;
+        let before = &body[node.span.clone()];
+        let after = body_format::rewrite(before, &properties.frame)?;
+        if after != before {
+            splices.replace(node.span.clone(), after);
+        }
+    }
     splices.apply(body)
 }
 
@@ -1802,6 +1934,13 @@ fn rewrite_sppr(
     let sppr_kids = children(shape, sppr)?;
     let prefix = drawing_prefix(shape, kids, &sppr_kids)?;
     let mut changes = Vec::new();
+    drawing_format::shape_properties(
+        shape,
+        &sppr_kids,
+        &prefix,
+        &properties.drawing,
+        &mut changes,
+    )?;
     if let Some(preset) = properties.geometry {
         let current = child(shape, &sppr_kids, b"prstGeom")
             .and_then(|geometry| preset_token(&shape[geometry.span.start..geometry.open_end]));
@@ -1874,6 +2013,9 @@ fn rewrite_shape(
     let node = root(shape)?;
     let kids = children(shape, &node)?;
     let mut splices = Splices::new();
+    if properties.drawing.crop.iter().any(Option::is_some) {
+        drawing_format::crop(shape, &kids, &properties.drawing.crop, &mut splices)?;
+    }
     if properties.has_shape_properties() {
         rewrite_sppr(shape, &kids, properties, &mut splices)?;
     }
@@ -2143,7 +2285,7 @@ fn rewrite_cell(cell: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u8>>
     let kids = children(cell, &node)?;
     let mut splices = Splices::new();
     let body = child(cell, &kids, b"txBody");
-    let formatting = properties.has_run_properties() || properties.align.is_some();
+    let formatting = properties.has_body_properties();
     if properties.text.is_some() || formatting {
         let body = body.ok_or(Error::refused(
             litchi_core::edit::RefusalKind::UnsupportedTarget,
@@ -2262,7 +2404,8 @@ fn rewrite_body_text(
         paragraph.extend_from_slice(b"</");
         paragraph.extend_from_slice(&p);
         paragraph.push(b'>');
-        let paragraph = if properties.has_run_properties() || properties.align.is_some() {
+        let paragraph = if properties.has_run_properties() || properties.has_paragraph_properties()
+        {
             let formatting = TextProperties {
                 text: None,
                 fill: None,
@@ -2285,6 +2428,15 @@ fn rewrite_body_text(
             }
             splices.insert(node.close_start, generated);
         },
+    }
+    if properties.frame != TextFrameFormat::default() {
+        let node = child(body, &kids, b"bodyPr")
+            .ok_or_else(|| invalid("the selected text body has no bodyPr"))?;
+        let before = &body[node.span.clone()];
+        let after = body_format::rewrite(before, &properties.frame)?;
+        if after != before {
+            splices.replace(node.span.clone(), after);
+        }
     }
     splices.apply(body)
 }

@@ -18,7 +18,7 @@ use litchi_core::Position;
 
 use super::{
     Node, Splices, TextProperties, child, children, invalid, is_run, qualified, rewrite_cell_frame,
-    rewrite_paragraph, rewrite_rpr, rewrite_run, root,
+    rewrite_paragraph, rewrite_run, root,
 };
 use crate::{Error, Result};
 
@@ -93,10 +93,10 @@ fn validate(change: &Change<'_>, max_text_bytes: usize) -> Result<()> {
         Change::InsertRun { properties, .. } => (properties, true),
         Change::RemoveParagraph { .. } | Change::RemoveRun { .. } => return Ok(()),
     };
-    if properties.has_cell_properties()
-        || properties.shape_fill.is_some()
-        || properties.geometry.is_some()
-        || (run && properties.align.is_some())
+    if properties.frame != super::TextFrameFormat::default()
+        || properties.has_cell_properties()
+        || properties.has_shape_properties()
+        || (run && properties.has_paragraph_properties())
     {
         return Err(Error::Invalid(
             if run {
@@ -162,20 +162,11 @@ fn new_paragraph(prefix: &[u8], properties: &TextProperties<'_>) -> Result<Vec<u
         text,
         ..*properties
     };
-    let mut paragraph = if formatting.is_empty() {
-        empty
+    if formatting.is_empty() {
+        Ok(empty)
     } else {
-        rewrite_paragraph(&empty, None, None, &formatting)?
-    };
-    if text.is_none() && properties.has_run_properties() {
-        let mut end = b"<".to_vec();
-        end.extend_from_slice(&qualified(prefix, "endParaRPr"));
-        end.extend_from_slice(b"/>");
-        let end = rewrite_rpr(&end, prefix, properties)?;
-        let close = paragraph.len() - (p.len() + 3);
-        paragraph.splice(close..close, end);
+        rewrite_paragraph(&empty, None, None, &formatting)
     }
-    Ok(paragraph)
 }
 
 /// The markup of a new text run.

@@ -36,13 +36,17 @@ pub(super) struct ThemeItem {
 
 impl Pptx {
     /// The presentation theme, or `None` when the deck has none.
-    pub(super) fn presentation_theme(&self) -> Result<Option<Theme>> {
-        self.finish(|| match &self.0.owner {
-            PptxOwner::Source(presentation) => {
-                self.check_owner()?;
-                Ok(presentation.theme()?)
-            },
-            PptxOwner::Eager(package) => Ok(package.theme()?),
+    pub(super) fn presentation_theme(&self) -> Result<Option<&Arc<Theme>>> {
+        self.finish(|| {
+            self.check_owner()?;
+            if self.0.theme.get().is_none() {
+                let theme = match &self.0.owner {
+                    PptxOwner::Source(presentation) => presentation.theme()?,
+                    PptxOwner::Eager(package) => package.theme()?,
+                };
+                let _ = self.0.theme.set(theme.map(Arc::new));
+            }
+            Ok(self.0.theme.get().and_then(Option::as_ref))
         })
     }
 }
@@ -162,6 +166,61 @@ fn leaf_error(error: impl std::fmt::Display) -> crate::Error {
 }
 
 impl Pptx {
+    /// Project the root theme vocabulary onto the same native theme transaction.
+    pub(super) fn try_set_root_theme(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Commit>> {
+        if !crate::format::metadata::is_root(target) {
+            return Ok(None);
+        }
+        let mut theme = Props::new();
+        let mut rest = Props::new();
+        for (key, value) in props.iter() {
+            if let Some((_, slot)) = super::spec::ROOT_THEME
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(key.as_str()))
+            {
+                theme.push(
+                    crate::Key::wire(super::spec::THEME_PROPS[*slot as usize].name),
+                    value.reborrow(),
+                );
+            } else {
+                rest.push(key.reborrow(), value.reborrow());
+            }
+        }
+        if theme.is_empty() {
+            return Ok(None);
+        }
+        let first = if rest.is_empty() {
+            None
+        } else {
+            Some(self.set_with_limits(target.clone(), rest, limits)?)
+        };
+        let file = first.as_ref().map_or(self, |c| &c.after);
+        let remaining = limits.with_snapshot_budget(
+            limits
+                .max_snapshot_bytes()
+                .saturating_sub(first.as_ref().map_or(0, Commit::snapshot_bytes)),
+        );
+        let theme_path = TargetArg::parse("/theme")?;
+        let next = file
+            .try_set_theme(&theme_path, &theme, &remaining)?
+            .ok_or_else(|| error(Code::PathNotFound, "the presentation has no theme"))?;
+        Ok(Some(match first {
+            Some(first) => Commit::new(
+                next.after,
+                first.source,
+                next.target,
+                Proof::Combined(vec![first.proof, next.proof].into_boxed_slice()),
+                first.operations.saturating_add(next.operations),
+            ),
+            None => next,
+        }))
+    }
+
     /// A `set` on `/theme`; `None` for other targets.
     pub(super) fn try_set_theme(
         &self,

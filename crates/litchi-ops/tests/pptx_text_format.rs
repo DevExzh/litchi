@@ -263,3 +263,133 @@ fn edit_closure_composes_text_writes_atomically() {
         assert_eq!(prop(&file, RUN, "bold"), None);
     }
 }
+
+#[test]
+fn paragraph_character_and_frame_properties_survive_reopen() {
+    use litchi_ops::props::wire_entries;
+
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let updated = file
+            .set(
+                "/slide[1]/shape[1]",
+                wire_entries(
+                    &[
+                        "font.ea=Noto Sans",
+                        "font.cs=Amiri",
+                        "highlight=FFC000",
+                        "cap=small",
+                        "spacing=-0.25",
+                        "kern=1200",
+                        "lang=ar-SA",
+                        "indent=-3pt",
+                        "marginLeft=12pt",
+                        "marginRight=4pt",
+                        "list=numbered",
+                        "direction=rtl",
+                        "lineSpacing=1.25x",
+                        "spaceBefore=6pt",
+                        "spaceAfter=3pt",
+                        "autoFit=normal",
+                        "fontScale=75%",
+                        "lnSpcReduction=20%",
+                        "textDirection=vertical270",
+                        "valign=center",
+                        "wrap=false",
+                        "columns=2",
+                        "margin=1pt,2pt,3pt,4pt",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let updated = updated
+            .set(PARAGRAPH, wire_entries(&["level=4"][..]))
+            .unwrap();
+        let updated = updated
+            .set(RUN, wire_entries(&["baseline=-12.345%"][..]))
+            .unwrap();
+        let updated = updated
+            .set(
+                CELL,
+                wire_entries(&["direction=rtl", "spaceAfter=4pt", "wrap=false"][..]),
+            )
+            .unwrap();
+        let reloaded = reopen(&updated, eager);
+        for f in [&updated, &reloaded] {
+            for (key, expected) in [
+                ("font.ea", "Noto Sans"),
+                ("font.cs", "Amiri"),
+                ("highlight", "#FFC000"),
+                ("cap", "small"),
+                ("spacing", "-0.25"),
+                ("kern", "1200"),
+                ("lang", "ar-SA"),
+                ("baseline", "-12.345%"),
+            ] {
+                assert_eq!(prop(f, RUN, key).as_deref(), Some(expected), "{key}");
+            }
+            for (key, expected) in [
+                ("level", "4"),
+                ("indent", "-3pt"),
+                ("marginLeft", "12pt"),
+                ("marginRight", "4pt"),
+                ("list", "numbered"),
+                ("direction", "rtl"),
+                ("lineSpacing", "1.25x"),
+                ("spaceBefore", "6pt"),
+                ("spaceAfter", "3pt"),
+            ] {
+                assert_eq!(prop(f, PARAGRAPH, key).as_deref(), Some(expected), "{key}");
+            }
+            for (key, expected) in [
+                ("autoFit", "normal"),
+                ("fontScale", "75%"),
+                ("lnSpcReduction", "20%"),
+                ("textDirection", "vertical270"),
+                ("valign", "center"),
+                ("wrap", "false"),
+                ("columns", "2"),
+                ("margin", "1pt,2pt,3pt,4pt"),
+            ] {
+                assert_eq!(
+                    prop(f, "/slide[1]/shape[1]", key).as_deref(),
+                    Some(expected),
+                    "{key}"
+                );
+            }
+            for (key, expected) in [
+                ("direction", "rtl"),
+                ("spaceAfter", "4pt"),
+                ("wrap", "false"),
+            ] {
+                assert_eq!(prop(f, CELL, key).as_deref(), Some(expected), "{key}");
+            }
+        }
+        let before = file.to_bytes().unwrap();
+        for bad in [
+            &["autoFit=shape", "fontScale=70%"][..],
+            &["fontScale=101%"],
+            &["level=9"],
+            &["list=unknown"],
+            &["margin=1pt,2pt,3pt"],
+            &["columns=17"],
+            &["spacing=4001"],
+            &["kern=-1"],
+            &["indent=999in"],
+            &["lineSpacing=133x"],
+            &["font=Arial", "font.ea=Calibri"],
+        ] {
+            let target = if bad == ["level=9"] {
+                PARAGRAPH
+            } else {
+                "/slide[1]/shape[1]"
+            };
+            let error = file
+                .set(target, wire_entries(bad))
+                .err()
+                .expect("invalid assignment");
+            assert_eq!(error.code(), Code::InvalidValue, "{bad:?} {error}");
+            assert_eq!(file.to_bytes().unwrap(), before);
+        }
+    }
+}

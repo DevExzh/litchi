@@ -1,0 +1,172 @@
+//! Paragraph overrides shared by shape, paragraph and cell text edits.
+
+use litchi_drawingml::text::{Alignment, AutoNumber, body::Spacing};
+
+use super::{
+    ChildChange, Result, alignment_token, bool_value, invalid, qualified, rewrite_properties,
+};
+
+/// The local bullet or numbering of a paragraph.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListStyle {
+    /// Explicitly suppress inherited bullets.
+    None,
+    /// Use a single Unicode character as the bullet.
+    Character(char),
+    /// Number paragraphs with this DrawingML numbering scheme.
+    Numbered(AutoNumber),
+}
+
+/// Assignments to local DrawingML paragraph properties. An absent field preserves
+/// its source value. A present field containing `None` clears the local override.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ParagraphFormat {
+    /// Outline level, zero through eight.
+    pub level: Option<Option<u8>>,
+    /// First-line indent in EMU, which can be negative for a hanging indent.
+    pub indent: Option<Option<i32>>,
+    /// Left margin in EMU.
+    pub margin_left: Option<Option<i32>>,
+    /// Right margin in EMU.
+    pub margin_right: Option<Option<i32>>,
+    /// Paragraph reading order, right-to-left when true.
+    pub rtl: Option<Option<bool>>,
+    /// Line height in hundredths of a point or thousandths of a percent.
+    pub line_spacing: Option<Option<Spacing>>,
+    /// Space before the paragraph in hundredths of a point.
+    pub space_before: Option<Option<u32>>,
+    /// Space after the paragraph in hundredths of a point.
+    pub space_after: Option<Option<u32>>,
+    /// Bullet character, numbering scheme or explicit suppression.
+    pub list: Option<Option<ListStyle>>,
+}
+
+impl ParagraphFormat {
+    /// Check the DrawingML bounds of every supplied value.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an out-of-range level, spacing or margin, or an
+    /// invalid bullet character.
+    pub fn validate(&self) -> Result<()> {
+        if self.level.flatten().is_some_and(|v| v > 8)
+            || self
+                .indent
+                .flatten()
+                .is_some_and(|v| !(-51_206_400..=51_206_400).contains(&v))
+            || [self.margin_left, self.margin_right]
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|v| !(0..=51_206_400).contains(&v))
+            || [self.space_before, self.space_after]
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|v| v > 158_400)
+            || self.line_spacing.flatten().is_some_and(|v| {
+                !matches!(
+                    v,
+                    Spacing::Percent(0..=13_200_000) | Spacing::Points(0..=158_400)
+                )
+            })
+        {
+            return Err(invalid(
+                "paragraph level, spacing or margin is outside its DrawingML range",
+            ));
+        }
+        if let Some(ListStyle::Character(ch)) = self.list.flatten() {
+            if ch.is_control() {
+                return Err(invalid("a bullet must be a printable character"));
+            }
+            super::check_characters(ch.encode_utf8(&mut [0; 4]))?;
+        }
+        Ok(())
+    }
+}
+
+fn rank(local: &[u8]) -> u8 {
+    match local {
+        b"lnSpc" => 0,
+        b"spcBef" => 1,
+        b"spcAft" => 2,
+        b"buClrTx" | b"buClr" => 3,
+        b"buSzTx" | b"buSzPct" | b"buSzPts" => 4,
+        b"buFontTx" | b"buFont" => 5,
+        b"buNone" | b"buChar" | b"buAutoNum" | b"buBlip" => 6,
+        b"tabLst" => 7,
+        b"defRPr" => 8,
+        _ => 9,
+    }
+}
+
+fn spacing_xml(prefix: &str, name: &str, value: Spacing) -> Result<Vec<u8>> {
+    let (unit, n) = match value {
+        Spacing::Percent(n) => ("spcPct", n),
+        Spacing::Points(n) => ("spcPts", n),
+        _ => return Err(invalid("unsupported paragraph spacing")),
+    };
+    Ok(format!(r#"<{prefix}{name}><{prefix}{unit} val="{n}"/></{prefix}{name}>"#).into_bytes())
+}
+
+pub(super) fn rewrite(
+    element: &[u8],
+    prefix: &[u8],
+    align: Option<Option<Alignment>>,
+    format: &ParagraphFormat,
+) -> Result<Vec<u8>> {
+    let prefix = qualified(prefix, "");
+    let prefix = std::str::from_utf8(&prefix).map_err(|_| invalid("invalid paragraph prefix"))?;
+    let numeric = [
+        (b"lvl".as_slice(), format.level.map(|v| v.map(i32::from))),
+        (b"indent", format.indent),
+        (b"marL", format.margin_left),
+        (b"marR", format.margin_right),
+    ];
+    let numbers = numeric.map(|(name, v)| (name, v.map(|v| v.map(|n| n.to_string()))));
+    let mut attrs: Vec<_> = numbers
+        .iter()
+        .filter_map(|(name, v)| v.as_ref().map(|v| (*name, v.as_deref().map(str::as_bytes))))
+        .collect();
+    if let Some(align) = align {
+        attrs.push((b"algn", align.map(alignment_token)));
+    }
+    if let Some(rtl) = format.rtl {
+        attrs.push((b"rtl", rtl.map(bool_value)));
+    }
+    let mut changes = Vec::new();
+    for (name, value) in [
+        ("lnSpc", format.line_spacing),
+        (
+            "spcBef",
+            format.space_before.map(|v| v.map(Spacing::Points)),
+        ),
+        ("spcAft", format.space_after.map(|v| v.map(Spacing::Points))),
+    ] {
+        if let Some(value) = value {
+            changes.push(ChildChange {
+                rank: rank(name.as_bytes()),
+                bytes: value.map(|v| spacing_xml(prefix, name, v)).transpose()?,
+            });
+        }
+    }
+    if let Some(list) = format.list {
+        changes.push(ChildChange {
+            rank: 6,
+            bytes: list.map(|list| {
+                match list {
+                    ListStyle::None => format!("<{prefix}buNone/>"),
+                    ListStyle::Character(ch) => format!(
+                        r#"<{prefix}buChar char="{}"/>"#,
+                        quick_xml::escape::escape(ch.to_string())
+                    ),
+                    ListStyle::Numbered(scheme) => {
+                        format!(r#"<{prefix}buAutoNum type="{}"/>"#, scheme.token())
+                    },
+                }
+                .into_bytes()
+            }),
+        });
+    }
+    rewrite_properties(element, &attrs, &changes, rank)
+}

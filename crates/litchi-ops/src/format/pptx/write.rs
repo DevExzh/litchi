@@ -195,17 +195,17 @@ pub(super) fn admit_shape_props(props: &Props<'_>, limits: &SemanticLimits) -> R
         format: text::TextValues::default(),
         click: false,
     };
-    // The PPTX table currently has fewer than 64 canonical entries.  A bit
+    // A bit
     // set keeps duplicate aliases allocation-free on the successful path
     // while still using the table's canonical lookup index.
-    let mut seen_properties = 0_u64;
+    let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
         let (index, entry) = SHAPE_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
             error
                 .with_format(FileFormat::Pptx)
                 .with_property_wire(key.as_str().to_owned())
         })?;
-        let Some(bit) = 1_u64.checked_shl(index as u32) else {
+        let Some(bit) = 1_u128.checked_shl(index as u32) else {
             return Err(error(
                 Code::InternalError,
                 "shape property registry has too many entries",
@@ -341,6 +341,9 @@ impl Pptx {
         props: Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Commit> {
+        if let Some(commit) = self.try_set_root_theme(&target, &props, limits)? {
+            return Ok(commit);
+        }
         if let Some(commit) = self.try_set_metadata(&target, &props, limits)? {
             return Ok(commit);
         }

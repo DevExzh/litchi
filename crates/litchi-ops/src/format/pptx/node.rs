@@ -1285,7 +1285,26 @@ impl<'f> Node<'f> {
                     key == ShapeKey::Tooltip,
                 ),
                 Some(
-                    ShapeKey::Fill | ShapeKey::Line | ShapeKey::LineWidth | ShapeKey::Geometry,
+                    ShapeKey::LineDash
+                    | ShapeKey::LineCap
+                    | ShapeKey::LineJoin
+                    | ShapeKey::MiterLimit
+                    | ShapeKey::Compound
+                    | ShapeKey::LineAlign
+                    | ShapeKey::HeadEnd
+                    | ShapeKey::TailEnd
+                    | ShapeKey::Fill
+                    | ShapeKey::Line
+                    | ShapeKey::LineWidth
+                    | ShapeKey::Geometry
+                    | ShapeKey::BodyAnchor
+                    | ShapeKey::BodyDirection
+                    | ShapeKey::Wrap
+                    | ShapeKey::Columns
+                    | ShapeKey::Insets
+                    | ShapeKey::AutoFit
+                    | ShapeKey::FontScale
+                    | ShapeKey::LineReduction,
                 ) => visual::Visual::read(&tree.handle.view().self_contained_xml()?)?
                     .value(SHAPE_PROPS[index].name),
                 Some(key) => TreeProps::read_for(tree, Needs::shape(tree, key))?.shape(key),
@@ -1359,6 +1378,7 @@ impl<'f> Node<'f> {
                     PRESENTATION_PROPS,
                     PropKind::Root {
                         size: (width, height),
+                        theme: self.file.presentation_theme()?.map(AsRef::as_ref),
                         metadata,
                     },
                 )
@@ -1476,6 +1496,11 @@ impl<'f> Node<'f> {
                             .transpose()?
                             .unwrap_or_default(),
                         merge,
+                        selected
+                            .map(|c| c.text_body())
+                            .transpose()?
+                            .flatten()
+                            .map(Box::new),
                     ),
                 )
             },
@@ -1665,6 +1690,7 @@ enum PropKind<'a> {
     Root {
         size: (i64, i64),
         metadata: Option<&'a Metadata>,
+        theme: Option<&'a litchi_drawingml::theme::Theme>,
     },
     Slide(&'a SlideFacts, visual::Visual),
     Master(&'a MasterFacts),
@@ -1685,7 +1711,11 @@ enum PropKind<'a> {
         Option<Arc<litchi_pptx::hyperlinks::Link>>,
     ),
     Notes(&'a str),
-    Cell(litchi_pptx::table::CellProperties, [Option<i64>; 4]),
+    Cell(
+        litchi_pptx::table::CellProperties,
+        [Option<i64>; 4],
+        Option<Box<Body>>,
+    ),
     /// A table row's height.
     Row(Option<i64>),
     Comment(&'a Comment),
@@ -1766,9 +1796,26 @@ impl Needs {
 
     fn shape(tree: &TreeItem, key: ShapeKey) -> Self {
         match key {
-            ShapeKey::Fill | ShapeKey::Line | ShapeKey::LineWidth | ShapeKey::Geometry => {
-                Self::NONE
-            },
+            ShapeKey::LineDash
+            | ShapeKey::LineCap
+            | ShapeKey::LineJoin
+            | ShapeKey::MiterLimit
+            | ShapeKey::Compound
+            | ShapeKey::LineAlign
+            | ShapeKey::HeadEnd
+            | ShapeKey::TailEnd
+            | ShapeKey::Fill
+            | ShapeKey::Line
+            | ShapeKey::LineWidth
+            | ShapeKey::Geometry
+            | ShapeKey::BodyAnchor
+            | ShapeKey::BodyDirection
+            | ShapeKey::Wrap
+            | ShapeKey::Columns
+            | ShapeKey::Insets
+            | ShapeKey::AutoFit
+            | ShapeKey::FontScale
+            | ShapeKey::LineReduction => Self::NONE,
             ShapeKey::Name
             | ShapeKey::PhType
             | ShapeKey::PhIndex
@@ -1782,6 +1829,8 @@ impl Needs {
             ShapeKey::FlipH | ShapeKey::FlipV | ShapeKey::Rotation => Self::TRANSFORM,
             ShapeKey::Font
             | ShapeKey::FontLatin
+            | ShapeKey::Lang
+            | ShapeKey::Kern
             | ShapeKey::FontEa
             | ShapeKey::FontCs
             | ShapeKey::Size
@@ -1931,21 +1980,17 @@ impl<'a> TreeProps<'a> {
 
     fn rotation(&self) -> Option<Value<'a>> {
         let angle = self.transform()?.authored_rotation()?.value();
-        (angle != 0).then(|| Value::Number(f64::from(angle) / 60_000.0))
+        Some(Value::Number(f64::from(angle) / 60_000.0))
     }
 
     fn flip_h(&self) -> Option<Value<'a>> {
         self.transform()?
             .authored_flip_horizontal()
-            .filter(|flip| *flip)
             .map(Value::Bool)
     }
 
     fn flip_v(&self) -> Option<Value<'a>> {
-        self.transform()?
-            .authored_flip_vertical()
-            .filter(|flip| *flip)
-            .map(Value::Bool)
+        self.transform()?.authored_flip_vertical().map(Value::Bool)
     }
 
     /// The 1-based stacking position among the shape tree's direct content
@@ -1970,9 +2015,26 @@ impl<'a> TreeProps<'a> {
     fn shape(&self, key: ShapeKey) -> Option<Value<'a>> {
         let tree = self.tree;
         match key {
-            ShapeKey::Fill | ShapeKey::Line | ShapeKey::LineWidth | ShapeKey::Geometry => {
-                self.visual.value(SHAPE_PROPS[key as usize].name)
-            },
+            ShapeKey::LineDash
+            | ShapeKey::LineCap
+            | ShapeKey::LineJoin
+            | ShapeKey::MiterLimit
+            | ShapeKey::Compound
+            | ShapeKey::LineAlign
+            | ShapeKey::HeadEnd
+            | ShapeKey::TailEnd
+            | ShapeKey::Fill
+            | ShapeKey::Line
+            | ShapeKey::LineWidth
+            | ShapeKey::Geometry
+            | ShapeKey::BodyAnchor
+            | ShapeKey::BodyDirection
+            | ShapeKey::Wrap
+            | ShapeKey::Columns
+            | ShapeKey::Insets
+            | ShapeKey::AutoFit
+            | ShapeKey::FontScale
+            | ShapeKey::LineReduction => self.visual.value(SHAPE_PROPS[key as usize].name),
             ShapeKey::Name => Some(self.name()),
             ShapeKey::PhType => tree.placeholder_type().map(Value::Token),
             ShapeKey::PhIndex | ShapeKey::Id => None,
@@ -1990,6 +2052,8 @@ impl<'a> TreeProps<'a> {
             ShapeKey::Tooltip => super::links::click_value(self.link.as_deref(), true),
             ShapeKey::Font
             | ShapeKey::FontLatin
+            | ShapeKey::Lang
+            | ShapeKey::Kern
             | ShapeKey::FontEa
             | ShapeKey::FontCs
             | ShapeKey::Size
@@ -2239,7 +2303,14 @@ impl<'a> Props<'a> {
     /// The value of the property at `index` of the node's table, if set.
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match &self.kind {
-            PropKind::Root { size, metadata } => {
+            PropKind::Root {
+                size,
+                metadata,
+                theme,
+            } => {
+                if let Some(key) = super::spec::root_theme_at(index) {
+                    return super::theme::value((*theme)?, key as usize);
+                }
                 let count = |value: Option<u32>| value.map(|value| Value::Int(i64::from(value)));
                 let text = |value: Option<&'a String>| {
                     value
@@ -2322,7 +2393,26 @@ impl<'a> Props<'a> {
                 RunKey::Tooltip => super::links::click_value(link.as_deref(), true),
                 key => text::run_value(properties, key),
             },
-            PropKind::Cell(properties, merge) => match CellKey::at(index)? {
+            PropKind::Cell(properties, merge, body) => match CellKey::at(index)? {
+                CellKey::Wrap => body.as_ref().map(|b| {
+                    Value::Bool(b.properties.wrap == litchi_drawingml::text::Wrap::Square)
+                }),
+                CellKey::Direction => text::paragraph_properties_value(
+                    &body.as_ref()?.paragraphs.first()?.properties,
+                    ParagraphKey::Direction,
+                ),
+                CellKey::LineSpacing => text::paragraph_properties_value(
+                    &body.as_ref()?.paragraphs.first()?.properties,
+                    ParagraphKey::LineSpacing,
+                ),
+                CellKey::SpaceBefore => text::paragraph_properties_value(
+                    &body.as_ref()?.paragraphs.first()?.properties,
+                    ParagraphKey::SpaceBefore,
+                ),
+                CellKey::SpaceAfter => text::paragraph_properties_value(
+                    &body.as_ref()?.paragraphs.first()?.properties,
+                    ParagraphKey::SpaceAfter,
+                ),
                 CellKey::Colspan => merge[0].map(Value::Int),
                 CellKey::Rowspan => merge[1].map(Value::Int),
                 CellKey::Hmerge => merge[2].map(|_| Value::Bool(true)),

@@ -116,6 +116,7 @@ impl Pptx {
         let mut src = None;
         let mut name = None;
         let mut alt = None;
+        let mut drawing = litchi_pptx::opened::DrawingFormat::default();
         let mut geometry = [None; 4];
         let mut assigned = 0_u32;
         let mut click = super::links::ClickInput::default();
@@ -135,6 +136,7 @@ impl Pptx {
             entry.prepare(Operation::Add, value, |setter, scalar| {
                 match (setter, scalar) {
                     (PictureSetter::Click(key), scalar) => click.stage(key, scalar, limits)?,
+                    (PictureSetter::Drawing(key), value) => key.stage(&mut drawing, value)?,
                     (PictureSetter::Src, Some(Scalar::Text(value))) => {
                         src = Some(value.to_owned());
                     },
@@ -152,7 +154,8 @@ impl Pptx {
                             PictureSetter::Y => 1,
                             PictureSetter::Width => 2,
                             PictureSetter::Height => 3,
-                            PictureSetter::Src
+                            PictureSetter::Drawing(_)
+                            | PictureSetter::Src
                             | PictureSetter::Name
                             | PictureSetter::Alt
                             | PictureSetter::Click(_) => {
@@ -209,6 +212,7 @@ impl Pptx {
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
         edit.add_picture(slide, &name, &resource, bounds)?;
+        set_drawing(&mut edit, slide, scene.len(), drawing)?;
         if let Some(alt) = alt.as_deref() {
             // The new picture is the last shape of the slide in pre-order.
             edit.set_shape_description(slide, scene.len(), Some(alt))?;
@@ -274,7 +278,9 @@ impl Pptx {
         let tree = tree.clone();
         drop(node);
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        let mut drawing = litchi_pptx::opened::DrawingFormat::default();
         let mut geometry = [None; 4];
+        let mut name = None;
         let mut alt: Option<Option<String>> = None;
         let mut src = None;
         let mut assigned = 0_u32;
@@ -293,7 +299,15 @@ impl Pptx {
             assigned |= bit;
             entry.prepare(Operation::Set, value, |setter, scalar| {
                 match (setter, scalar) {
+                    (PictureSetter::Drawing(key), value) => key.stage(&mut drawing, value)?,
                     (PictureSetter::Src, Some(Scalar::Text(value))) => src = Some(value.to_owned()),
+                    (PictureSetter::Name, Some(Scalar::Text(value))) => {
+                        if value.is_empty() || value.len() > 65_536 {
+                            return Err(error(Code::InvalidValue, "invalid picture name"));
+                        }
+                        validate_text(value)?;
+                        name = Some(value.to_owned());
+                    },
                     (PictureSetter::Alt, Some(Scalar::Text(value))) => {
                         validate_text(value).map_err(|e| e.with_property_wire("alt"))?;
                         alt = Some(Some(value.to_owned()));
@@ -313,7 +327,12 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        if geometry.iter().all(Option::is_none) && alt.is_none() && src.is_none() {
+        if geometry.iter().all(Option::is_none)
+            && name.is_none()
+            && drawing == Default::default()
+            && alt.is_none()
+            && src.is_none()
+        {
             return Err(error(
                 Code::InvalidArgument,
                 "no picture property was assigned",
@@ -360,7 +379,10 @@ impl Pptx {
         let mut edit = base
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
-        let mut operations = 0;
+        let mut operations = set_drawing(&mut edit, slide, shape, drawing)?;
+        if let Some(name) = name {
+            operations += usize::from(edit.set_shape_name(slide, shape, &name)?);
+        }
         if let Some(bounds) = bounds {
             operations += edit.set_shape_properties(
                 slide,
@@ -391,4 +413,25 @@ impl Pptx {
             operations,
         )))
     }
+}
+
+fn set_drawing(
+    edit: &mut litchi_pptx::opened::Edit,
+    slide: usize,
+    shape: usize,
+    drawing: litchi_pptx::opened::DrawingFormat,
+) -> Result<usize> {
+    use litchi_pptx::opened::{TextAssignment, TextProperties, TextTarget};
+    if drawing == Default::default() {
+        return Ok(0);
+    }
+    Ok(edit.set_text_properties(
+        slide,
+        &[TextAssignment::new(
+            TextTarget::Shape {
+                shape: Position::new(shape),
+            },
+            TextProperties::default().with_drawing_format(drawing),
+        )],
+    )?)
 }

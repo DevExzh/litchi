@@ -1,0 +1,107 @@
+//! Property admission shared by shape outlines and picture transforms.
+
+use super::spec::DrawingKey;
+use crate::{Code, Error, Result, value::Scalar};
+use litchi_pptx::opened::DrawingFormat;
+
+impl DrawingKey {
+    pub(super) fn assigned(self, format: &DrawingFormat) -> bool {
+        match self {
+            Self::Rotation => format.rotation.is_some(),
+            Self::FlipH => format.flip_h.is_some(),
+            Self::FlipV => format.flip_v.is_some(),
+            Self::Crop => format.crop.iter().any(Option::is_some),
+            Self::CropSide(i) => format.crop[i].is_some(),
+            Self::Line => format.line_fill.is_some(),
+            Self::LineWidth => format.line_width.is_some(),
+            Self::LineDash => format.dash.is_some(),
+            Self::LineCap => format.cap.is_some(),
+            Self::LineJoin => format.join.is_some(),
+            Self::MiterLimit => format.miter_limit.is_some(),
+            Self::Compound => format.compound.is_some(),
+            Self::LineAlign => format.alignment.is_some(),
+            Self::HeadEnd => format.ends[0].is_some(),
+            Self::TailEnd => format.ends[1].is_some(),
+        }
+    }
+
+    pub(super) fn stage(self, format: &mut DrawingFormat, v: Option<Scalar<'_>>) -> Result<()> {
+        let invalid = || Error::new(Code::InvalidValue, "invalid drawing property value");
+        if self.assigned(format) {
+            return Err(Error::new(
+                Code::InvalidValue,
+                "overlapping drawing property assignments",
+            ));
+        }
+        match (self, v) {
+            (Self::Rotation, Some(Scalar::Number(n))) => {
+                let native = n * 60_000.0;
+                if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&native) {
+                    return Err(invalid());
+                }
+                format.rotation = Some(native.round() as i32);
+            },
+            (Self::FlipH, Some(Scalar::Bool(v))) => format.flip_h = Some(v),
+            (Self::FlipV, Some(Scalar::Bool(v))) => format.flip_v = Some(v),
+            (Self::Crop, Some(Scalar::Text(s))) => {
+                let mut edges = [0; 4];
+                let mut count = 0;
+                for side in s.split(',') {
+                    let side = side.trim();
+                    let n = side
+                        .strip_suffix('%')
+                        .unwrap_or(side)
+                        .parse()
+                        .map_err(|_| invalid())?;
+                    *edges.get_mut(count).ok_or_else(invalid)? = crop_percent(n)?;
+                    count += 1;
+                }
+                let [l, t, r, b] = edges;
+                format.crop = match count {
+                    1 => [l; 4],
+                    2 => [t, l, t, l],
+                    4 => [l, t, r, b],
+                    _ => return Err(invalid()),
+                }
+                .map(Some);
+            },
+            (Self::CropSide(i), Some(Scalar::Number(n))) => format.crop[i] = Some(crop_percent(n)?),
+            (Self::Line, Some(Scalar::Text(s))) => {
+                format.line_fill = Some(super::write::text::shape_fill(s)?)
+            },
+            (Self::LineWidth, Some(Scalar::Length(n))) => {
+                format.line_width = Some(n.emu().try_into().map_err(|_| invalid())?)
+            },
+            (Self::LineDash, Some(Scalar::Token(s))) => {
+                format.dash = Some(s.parse().map_err(|_| invalid())?)
+            },
+            (Self::LineCap, Some(Scalar::Token(s))) => {
+                format.cap = Some(match s {
+                    "round" => "rnd",
+                    "square" => "sq",
+                    _ => "flat",
+                })
+            },
+            (Self::LineJoin, Some(Scalar::Token(s))) => format.join = Some(s),
+            (Self::MiterLimit, Some(Scalar::Int(n))) => {
+                format.miter_limit = Some(n.try_into().map_err(|_| invalid())?)
+            },
+            (Self::Compound, Some(Scalar::Token(s))) => format.compound = Some(s),
+            (Self::LineAlign, Some(Scalar::Token(s))) => format.alignment = Some(s),
+            (Self::HeadEnd, Some(Scalar::Token(s))) => format.ends[0] = Some(s),
+            (Self::TailEnd, Some(Scalar::Token(s))) => format.ends[1] = Some(s),
+            _ => return Err(invalid()),
+        }
+        format.validate().map_err(Into::into)
+    }
+}
+
+fn crop_percent(n: f64) -> Result<i32> {
+    if !(0.0..=100.0).contains(&n) {
+        return Err(Error::new(
+            Code::InvalidValue,
+            "picture crop must be between zero and one hundred percent",
+        ));
+    }
+    Ok((n * 1000.0).round() as i32)
+}

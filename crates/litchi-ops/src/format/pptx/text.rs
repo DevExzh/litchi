@@ -115,7 +115,15 @@ pub(crate) fn cell_value(
         properties.margins[index].map(|emu| Value::Length(crate::value::Length::from_emu(emu)))
     };
     match key {
-        CellKey::Colspan | CellKey::Rowspan | CellKey::Hmerge | CellKey::Vmerge => None,
+        CellKey::Colspan
+        | CellKey::Rowspan
+        | CellKey::Hmerge
+        | CellKey::Vmerge
+        | CellKey::Direction
+        | CellKey::Wrap
+        | CellKey::LineSpacing
+        | CellKey::SpaceBefore
+        | CellKey::SpaceAfter => None,
         CellKey::Fill => match properties.fill? {
             CellFill::Rgb(rgb) => Some(Value::Color(Color::rgb(rgb.0[0], rgb.0[1], rgb.0[2]))),
             CellFill::Scheme(scheme) => Some(Value::Color(Color::scheme(scheme_of(scheme)))),
@@ -223,6 +231,8 @@ impl<'a> Facts<'a> {
         if let Some(first) = self.first {
             return match key {
                 ShapeKey::Font | ShapeKey::FontLatin => run_value(first, RunKey::FontLatin),
+                ShapeKey::Lang => run_value(first, RunKey::Lang),
+                ShapeKey::Kern => run_value(first, RunKey::Kern),
                 ShapeKey::FontEa => run_value(first, RunKey::FontEa),
                 ShapeKey::FontCs => run_value(first, RunKey::FontCs),
                 ShapeKey::Size if !self.mixed_size => run_value(first, RunKey::Size),
@@ -240,6 +250,10 @@ impl<'a> Facts<'a> {
         let end = self.end?;
         match key {
             ShapeKey::Font | ShapeKey::FontLatin => run_value(end, RunKey::FontLatin),
+            ShapeKey::Lang => run_value(end, RunKey::Lang),
+            ShapeKey::Kern => run_value(end, RunKey::Kern),
+            ShapeKey::Highlight => run_value(end, RunKey::Highlight),
+            ShapeKey::Spacing => run_value(end, RunKey::Spacing),
             ShapeKey::FontEa => run_value(end, RunKey::FontEa),
             ShapeKey::FontCs => run_value(end, RunKey::FontCs),
             ShapeKey::Size => run_value(end, RunKey::Size),
@@ -260,6 +274,15 @@ impl<'a> Facts<'a> {
 
 /// The value of a paragraph key.
 pub(crate) fn paragraph_value(paragraph: &Paragraph, key: ParagraphKey) -> Option<Value<'_>> {
+    if key == ParagraphKey::Lang {
+        let run = paragraph
+            .runs
+            .iter()
+            .find(|r| r.is_text())
+            .map(|r| &r.properties)
+            .or(paragraph.end_properties.as_deref())?;
+        return run_value(run, RunKey::Lang);
+    }
     if key == ParagraphKey::Size {
         // An empty paragraph's mark size: a spacer line's height (OfficeCLI).
         if paragraph.runs.iter().any(Run::is_text) {
@@ -273,7 +296,7 @@ pub(crate) fn paragraph_value(paragraph: &Paragraph, key: ParagraphKey) -> Optio
     paragraph_properties_value(&paragraph.properties, key)
 }
 
-fn paragraph_properties_value(
+pub(super) fn paragraph_properties_value(
     properties: &ParagraphProperties,
     key: ParagraphKey,
 ) -> Option<Value<'static>> {
@@ -335,7 +358,7 @@ fn paragraph_properties_value(
         }),
         ParagraphKey::SpaceBefore => points_spacing(properties.space_before),
         ParagraphKey::SpaceAfter => points_spacing(properties.space_after),
-        ParagraphKey::Size => None,
+        ParagraphKey::Size | ParagraphKey::Lang => None,
     }
 }
 
@@ -375,15 +398,12 @@ pub(crate) fn run_value(properties: &RunProperties, key: RunKey) -> Option<Value
         RunKey::Spacing => properties
             .spacing
             .and_then(|spacing| Value::number(f64::from(spacing.get()) / 100.0)),
-        RunKey::Baseline => properties
-            .baseline
-            .filter(|baseline| *baseline != 0)
-            .map(|baseline| {
-                Value::Text(Cow::Owned(format!(
-                    "{}%",
-                    decimal(f64::from(baseline) / 1_000.0, 2)
-                )))
-            }),
+        RunKey::Baseline => properties.baseline.map(|baseline| {
+            Value::Text(Cow::Owned(format!(
+                "{}%",
+                decimal(f64::from(baseline) / 1_000.0, 3)
+            )))
+        }),
         RunKey::Color => properties.color().and_then(drawing_color).map(Value::Color),
         RunKey::Highlight => properties
             .highlight
@@ -393,7 +413,7 @@ pub(crate) fn run_value(properties: &RunProperties, key: RunKey) -> Option<Value
         RunKey::Cap => properties.caps.and_then(|caps| match caps {
             Caps::All => Some(Value::Token("all")),
             Caps::Small => Some(Value::Token("small")),
-            Caps::None => None,
+            Caps::None => Some(Value::Token("none")),
         }),
         RunKey::Kern => properties
             .kerning

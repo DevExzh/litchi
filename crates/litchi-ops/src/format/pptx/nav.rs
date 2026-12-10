@@ -618,7 +618,7 @@ impl<'f> Nav<'f> {
             Some(theme) => Lookup::Found(Node::new(
                 self.file,
                 Item::Theme(super::theme::ThemeItem {
-                    theme: Arc::new(theme),
+                    theme: Arc::clone(theme),
                 }),
             )),
             None => Lookup::Missing,

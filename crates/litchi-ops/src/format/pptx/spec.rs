@@ -356,6 +356,67 @@ pub(crate) static CAPS: Tokens = Tokens::new("cap", &["all", "small", "none"], &
 
 pub(crate) use super::super::presentation_values::ALIGN;
 
+static LINE_DASH: Tokens = Tokens::new(
+    "stroke dash",
+    &[
+        "solid",
+        "dot",
+        "dash",
+        "lgDash",
+        "dashDot",
+        "lgDashDot",
+        "lgDashDotDot",
+        "sysDash",
+        "sysDot",
+        "sysDashDot",
+        "sysDashDotDot",
+    ],
+    &[("longdash", 3), ("longdashdot", 5)],
+);
+static LINE_CAP: Tokens = Tokens::new(
+    "stroke cap",
+    &["flat", "round", "square"],
+    &[("rnd", 1), ("sq", 2)],
+);
+static LINE_JOIN: Tokens = Tokens::new("stroke join", &["round", "bevel", "miter"], &[]);
+static LINE_COMPOUND: Tokens = Tokens::new(
+    "compound stroke",
+    &["sng", "dbl", "thickThin", "thinThick", "tri"],
+    &[],
+);
+static LINE_ALIGN: Tokens = Tokens::new("stroke alignment", &["ctr", "in"], &[]);
+static LINE_END: Tokens = Tokens::new(
+    "arrowhead",
+    &["none", "triangle", "stealth", "diamond", "oval", "arrow"],
+    &[],
+);
+static AUTO_FIT: Tokens = Tokens::new(
+    "text autofit",
+    &["none", "normal", "shape"],
+    &[
+        ("false", 0),
+        ("noautofit", 0),
+        ("normautofit", 1),
+        ("resize", 2),
+        ("shrink", 1),
+        ("spautofit", 2),
+        ("true", 1),
+    ],
+);
+static TEXT_DIRECTION: Tokens = Tokens::new(
+    "text orientation",
+    &[
+        "horizontal",
+        "vertical90",
+        "vertical270",
+        "eaVert",
+        "stacked",
+        "mongolianVert",
+        "wordArtVertRtl",
+    ],
+    &[("horz", 0), ("vert", 1), ("vert270", 2), ("wordartvert", 4)],
+);
+
 /// Reading direction.
 pub(crate) static DIRECTION: Tokens = Tokens::new("direction", &["ltr", "rtl"], &[]);
 
@@ -513,7 +574,7 @@ macro_rules! pptx_prop {
 
 props! {
     /// The presentation root (`PowerPointHandler.Query.cs` `Get("/")`).
-    PRESENTATION_PROPS, RootKey {
+    ROOT_PROPS, RootKey {
         SlideWidth = "slideWidth": ValueType::Length(SLIDE_LENGTH),
         SlideHeight = "slideHeight": ValueType::Length(SLIDE_LENGTH),
         SlideSize = "slideSize": ValueType::Token(&SLIDE_SIZE),
@@ -600,6 +661,24 @@ props! {
         Line = "line": ValueType::Text,
         LineWidth = "lineWidth": EXTENT,
         Geometry = "geometry": ValueType::Text,
+        Lang = "lang": ValueType::Text,
+        Kern = "kern": ValueType::Int,
+        BodyAnchor = "valign": ValueType::Token(&VALIGN),
+        BodyDirection = "textDirection": ValueType::Token(&TEXT_DIRECTION),
+        Wrap = "wrap": ValueType::Bool,
+        Columns = "columns": ValueType::Int,
+        Insets = "margin": ValueType::Text,
+        AutoFit = "autoFit": ValueType::Token(&AUTO_FIT),
+        FontScale = "fontScale": ValueType::Text,
+        LineReduction = "lnSpcReduction": ValueType::Text,
+        LineDash = "lineDash": ValueType::Token(&LINE_DASH),
+        LineCap = "lineCap": ValueType::Token(&LINE_CAP),
+        LineJoin = "lineJoin": ValueType::Token(&LINE_JOIN),
+        MiterLimit = "miterLimit": ValueType::Int,
+        Compound = "cmpd": ValueType::Token(&LINE_COMPOUND),
+        LineAlign = "lineAlign": ValueType::Token(&LINE_ALIGN),
+        HeadEnd = "headEnd": ValueType::Token(&LINE_END),
+        TailEnd = "tailEnd": ValueType::Token(&LINE_END),
     }
 }
 
@@ -757,6 +836,7 @@ props! {
         SpaceAfter = "spaceAfter": ValueType::Length(SPACING),
         Size = "size": FONT_SIZE,
         List = "list": ValueType::Text,
+        Lang = "lang": ValueType::Text,
     }
 }
 
@@ -804,6 +884,11 @@ props! {
         Rowspan = "rowspan": ValueType::Int,
         Hmerge = "hmerge": ValueType::Bool,
         Vmerge = "vmerge": ValueType::Bool,
+        Direction = "direction": ValueType::Token(&DIRECTION),
+        Wrap = "wrap": ValueType::Bool,
+        LineSpacing = "lineSpacing": ValueType::Text,
+        SpaceBefore = "spaceBefore": ValueType::Length(SPACING),
+        SpaceAfter = "spaceAfter": ValueType::Length(SPACING),
     }
 }
 
@@ -968,6 +1053,50 @@ props! {
     }
 }
 
+/// OfficeCLI root spellings of the presentation theme's colors and typefaces.
+pub(super) const ROOT_THEME: &[(&str, ThemeKey)] = &[
+    ("theme.color.dk1", ThemeKey::Dark1),
+    ("theme.color.lt1", ThemeKey::Light1),
+    ("theme.color.dk2", ThemeKey::Dark2),
+    ("theme.color.lt2", ThemeKey::Light2),
+    ("theme.color.accent1", ThemeKey::Accent1),
+    ("theme.color.accent2", ThemeKey::Accent2),
+    ("theme.color.accent3", ThemeKey::Accent3),
+    ("theme.color.accent4", ThemeKey::Accent4),
+    ("theme.color.accent5", ThemeKey::Accent5),
+    ("theme.color.accent6", ThemeKey::Accent6),
+    ("theme.color.hlink", ThemeKey::Hyperlink),
+    ("theme.color.folHlink", ThemeKey::FollowedHyperlink),
+    ("theme.font.major.latin", ThemeKey::HeadingFont),
+    ("theme.font.minor.latin", ThemeKey::BodyFont),
+    ("theme.font.major.eastAsia", ThemeKey::HeadingFontEastAsian),
+    ("theme.font.minor.eastAsia", ThemeKey::BodyFontEastAsian),
+];
+
+pub(super) const PRESENTATION_PROPS: &[PropSpec] = &{
+    let mut entries = [ROOT_PROPS[0]; ROOT_PROPS.len() + ROOT_THEME.len()];
+    let mut i = 0;
+    while i < ROOT_PROPS.len() {
+        entries[i] = ROOT_PROPS[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < ROOT_THEME.len() {
+        let (name, key) = ROOT_THEME[j];
+        let mut prop = THEME_CAPABILITY_PROPS[key as usize];
+        prop.name = name;
+        entries[i + j] = prop;
+        j += 1;
+    }
+    entries
+};
+
+pub(super) fn root_theme_at(index: usize) -> Option<ThemeKey> {
+    ROOT_THEME
+        .get(index.checked_sub(ROOT_PROPS.len())?)
+        .map(|&(_, key)| key)
+}
+
 // ---------------------------------------------------------------------------
 // Gaps
 // ---------------------------------------------------------------------------
@@ -1025,8 +1154,6 @@ const fn property_gap(
 }
 
 const SHAPE_FILL: &str = "the shape does not project fill opacity";
-const BODY_PROPS: &str =
-    "the text-body reader applies body-property defaults, so local values are unknown";
 
 // ---------------------------------------------------------------------------
 // The table
@@ -1603,11 +1730,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "the slide's notes live in another part; read /slide[N]/notes",
         ),
         property_gap("shape", "opacity", "not supported yet", SHAPE_FILL),
-        property_gap("shape", "valign", "not supported yet", BODY_PROPS),
-        property_gap("shape", "margin", "not supported yet", BODY_PROPS),
-        property_gap("shape", "wrap", "not supported yet", BODY_PROPS),
-        property_gap("shape", "autoFit", "not supported yet", BODY_PROPS),
-        property_gap("shape", "textDirection", "not supported yet", BODY_PROPS),
         property_gap(
             "table",
             "colWidths",
@@ -1646,6 +1768,25 @@ pub(super) enum ClickKey {
     Tooltip,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DrawingKey {
+    Rotation,
+    FlipH,
+    FlipV,
+    Line,
+    LineWidth,
+    LineDash,
+    LineCap,
+    LineJoin,
+    MiterLimit,
+    Compound,
+    LineAlign,
+    HeadEnd,
+    TailEnd,
+    Crop,
+    CropSide(usize),
+}
+
 /// Rich text assignments for shapes, paragraphs, runs and table cells
 /// (`litchi_pptx::opened::TextProperties`).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1657,8 +1798,34 @@ pub(super) enum TextSetter {
     Color,
     Font,
     FontLatin,
+    FontEa,
+    FontCs,
+    Lang,
+    Spacing,
+    Baseline,
+    Kern,
+    Highlight,
+    Cap,
+    BodyAnchor,
+    BodyDirection,
+    Wrap,
+    Columns,
+    Insets,
+    AutoFit,
+    FontScale,
+    LineReduction,
+    Level,
+    Indent,
+    MarginLeft,
+    MarginRight,
+    Direction,
+    LineSpacing,
+    SpaceBefore,
+    SpaceAfter,
+    List,
     Align,
     Fill,
+    Drawing(DrawingKey),
     /// A shape's own fill (`p:spPr`), `none` or a colour.
     ShapeFill,
     /// A shape's preset geometry (`a:prstGeom`).
@@ -1692,7 +1859,14 @@ const fn text_entry(spec: PropSpec, setter: TextSetter) -> crate::registry::Entr
     Entry {
         spec,
         access: Access::Set(setter),
-        constraint: if matches!(setter, TextSetter::Font | TextSetter::FontLatin) {
+        constraint: if matches!(
+            setter,
+            TextSetter::Font
+                | TextSetter::FontLatin
+                | TextSetter::FontEa
+                | TextSetter::FontCs
+                | TextSetter::Lang
+        ) {
             Constraint::NotEmpty
         } else {
             Constraint::None
@@ -1751,6 +1925,22 @@ const fn run_write_entries() -> [crate::registry::Entry<TextSetter>; RUN_WRITE_C
             text_add_entry(spec, TextSetter::Underline)
         } else if index == RunKey::Strike as usize {
             text_add_entry(spec, TextSetter::Strike)
+        } else if index == RunKey::FontEa as usize {
+            text_add_entry(spec, TextSetter::FontEa)
+        } else if index == RunKey::FontCs as usize {
+            text_add_entry(spec, TextSetter::FontCs)
+        } else if index == RunKey::Lang as usize {
+            text_add_entry(spec, TextSetter::Lang)
+        } else if index == RunKey::Spacing as usize {
+            text_add_entry(spec, TextSetter::Spacing)
+        } else if index == RunKey::Kern as usize {
+            text_add_entry(spec, TextSetter::Kern)
+        } else if index == RunKey::Highlight as usize {
+            text_add_entry(spec, TextSetter::Highlight)
+        } else if index == RunKey::Cap as usize {
+            text_add_entry(spec, TextSetter::Cap)
+        } else if index == RunKey::Baseline as usize {
+            text_add_entry(spec, TextSetter::Baseline)
         } else if index == RunKey::Link as usize {
             run_click_entry(spec, TextSetter::Click(ClickKey::Link))
         } else if index == RunKey::Tooltip as usize {
@@ -1798,6 +1988,26 @@ const fn paragraph_write_entries() -> [crate::registry::Entry<TextSetter>; PARAG
         let spec = PARAGRAPH_PROPS[index];
         entries[index] = if index == ParagraphKey::Align as usize {
             text_add_entry(spec, TextSetter::Align)
+        } else if index == ParagraphKey::Indent as usize {
+            text_add_entry(spec, TextSetter::Indent)
+        } else if index == ParagraphKey::MarginLeft as usize {
+            text_add_entry(spec, TextSetter::MarginLeft)
+        } else if index == ParagraphKey::MarginRight as usize {
+            text_add_entry(spec, TextSetter::MarginRight)
+        } else if index == ParagraphKey::Direction as usize {
+            text_add_entry(spec, TextSetter::Direction)
+        } else if index == ParagraphKey::LineSpacing as usize {
+            text_add_entry(spec, TextSetter::LineSpacing)
+        } else if index == ParagraphKey::SpaceBefore as usize {
+            text_add_entry(spec, TextSetter::SpaceBefore)
+        } else if index == ParagraphKey::SpaceAfter as usize {
+            text_add_entry(spec, TextSetter::SpaceAfter)
+        } else if index == ParagraphKey::List as usize {
+            text_add_entry(spec, TextSetter::List)
+        } else if index == ParagraphKey::Level as usize {
+            text_add_entry(spec, TextSetter::Level)
+        } else if index == ParagraphKey::Lang as usize {
+            text_add_entry(spec, TextSetter::Lang)
         } else if index == ParagraphKey::Size as usize {
             text_add_entry(spec, TextSetter::Size)
         } else {
@@ -1866,6 +2076,24 @@ const fn cell_write_entries() -> [crate::registry::Entry<TextSetter>; CELL_WRITE
         entries[i] = crate::registry::Entry::read(CELL_PROPS[i]);
         i += 1;
     }
+    entries[CellKey::Direction as usize] = text_entry(
+        CELL_PROPS[CellKey::Direction as usize],
+        TextSetter::Direction,
+    );
+    entries[CellKey::Wrap as usize] =
+        text_entry(CELL_PROPS[CellKey::Wrap as usize], TextSetter::Wrap);
+    entries[CellKey::LineSpacing as usize] = text_entry(
+        CELL_PROPS[CellKey::LineSpacing as usize],
+        TextSetter::LineSpacing,
+    );
+    entries[CellKey::SpaceBefore as usize] = text_entry(
+        CELL_PROPS[CellKey::SpaceBefore as usize],
+        TextSetter::SpaceBefore,
+    );
+    entries[CellKey::SpaceAfter as usize] = text_entry(
+        CELL_PROPS[CellKey::SpaceAfter as usize],
+        TextSetter::SpaceAfter,
+    );
     let base = CELL_PROPS.len();
     entries[base] = text_entry(write_only("text", ValueType::Text), TextSetter::Text);
     entries[base + 1] = text_entry(write_only("bold", ValueType::Bool), TextSetter::Bold);
@@ -1960,6 +2188,98 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
             Some(ShapeSetter::Format(TextSetter::Underline))
         } else if index == ShapeKey::Strike as usize {
             Some(ShapeSetter::Format(TextSetter::Strike))
+        } else if index == ShapeKey::FontEa as usize {
+            Some(ShapeSetter::Format(TextSetter::FontEa))
+        } else if index == ShapeKey::FontCs as usize {
+            Some(ShapeSetter::Format(TextSetter::FontCs))
+        } else if index == ShapeKey::Lang as usize {
+            Some(ShapeSetter::Format(TextSetter::Lang))
+        } else if index == ShapeKey::Spacing as usize {
+            Some(ShapeSetter::Format(TextSetter::Spacing))
+        } else if index == ShapeKey::Kern as usize {
+            Some(ShapeSetter::Format(TextSetter::Kern))
+        } else if index == ShapeKey::Highlight as usize {
+            Some(ShapeSetter::Format(TextSetter::Highlight))
+        } else if index == ShapeKey::Cap as usize {
+            Some(ShapeSetter::Format(TextSetter::Cap))
+        } else if index == ShapeKey::Indent as usize {
+            Some(ShapeSetter::Format(TextSetter::Indent))
+        } else if index == ShapeKey::MarginLeft as usize {
+            Some(ShapeSetter::Format(TextSetter::MarginLeft))
+        } else if index == ShapeKey::MarginRight as usize {
+            Some(ShapeSetter::Format(TextSetter::MarginRight))
+        } else if index == ShapeKey::Direction as usize {
+            Some(ShapeSetter::Format(TextSetter::Direction))
+        } else if index == ShapeKey::LineSpacing as usize {
+            Some(ShapeSetter::Format(TextSetter::LineSpacing))
+        } else if index == ShapeKey::SpaceBefore as usize {
+            Some(ShapeSetter::Format(TextSetter::SpaceBefore))
+        } else if index == ShapeKey::SpaceAfter as usize {
+            Some(ShapeSetter::Format(TextSetter::SpaceAfter))
+        } else if index == ShapeKey::List as usize {
+            Some(ShapeSetter::Format(TextSetter::List))
+        } else if index == ShapeKey::BodyAnchor as usize {
+            Some(ShapeSetter::Format(TextSetter::BodyAnchor))
+        } else if index == ShapeKey::BodyDirection as usize {
+            Some(ShapeSetter::Format(TextSetter::BodyDirection))
+        } else if index == ShapeKey::Wrap as usize {
+            Some(ShapeSetter::Format(TextSetter::Wrap))
+        } else if index == ShapeKey::Columns as usize {
+            Some(ShapeSetter::Format(TextSetter::Columns))
+        } else if index == ShapeKey::Insets as usize {
+            Some(ShapeSetter::Format(TextSetter::Insets))
+        } else if index == ShapeKey::AutoFit as usize {
+            Some(ShapeSetter::Format(TextSetter::AutoFit))
+        } else if index == ShapeKey::FontScale as usize {
+            Some(ShapeSetter::Format(TextSetter::FontScale))
+        } else if index == ShapeKey::LineReduction as usize {
+            Some(ShapeSetter::Format(TextSetter::LineReduction))
+        } else if index == ShapeKey::Rotation as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::Rotation,
+            )))
+        } else if index == ShapeKey::FlipH as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(DrawingKey::FlipH)))
+        } else if index == ShapeKey::FlipV as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(DrawingKey::FlipV)))
+        } else if index == ShapeKey::Line as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(DrawingKey::Line)))
+        } else if index == ShapeKey::LineWidth as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::LineWidth,
+            )))
+        } else if index == ShapeKey::LineDash as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::LineDash,
+            )))
+        } else if index == ShapeKey::LineCap as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::LineCap,
+            )))
+        } else if index == ShapeKey::LineJoin as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::LineJoin,
+            )))
+        } else if index == ShapeKey::MiterLimit as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::MiterLimit,
+            )))
+        } else if index == ShapeKey::Compound as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::Compound,
+            )))
+        } else if index == ShapeKey::LineAlign as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::LineAlign,
+            )))
+        } else if index == ShapeKey::HeadEnd as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::HeadEnd,
+            )))
+        } else if index == ShapeKey::TailEnd as usize {
+            Some(ShapeSetter::Format(TextSetter::Drawing(
+                DrawingKey::TailEnd,
+            )))
         } else if index == ShapeKey::Link as usize {
             Some(ShapeSetter::Click(ClickKey::Link))
         } else if index == ShapeKey::Tooltip as usize {
@@ -1972,8 +2292,18 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
             // the native add and the body formatting stage in one edit.
             entries[index].access = Access::SetAndAdd(setter);
             if matches!(setter, ShapeSetter::Format(_)) {
-                entries[index].clear = true;
-                if index == ShapeKey::Font as usize || index == ShapeKey::FontLatin as usize {
+                entries[index].clear =
+                    !matches!(setter, ShapeSetter::Format(TextSetter::Drawing(_)));
+                if matches!(
+                    setter,
+                    ShapeSetter::Format(
+                        TextSetter::Font
+                            | TextSetter::FontLatin
+                            | TextSetter::FontEa
+                            | TextSetter::FontCs
+                            | TextSetter::Lang
+                    )
+                ) {
                     entries[index].constraint = Constraint::NotEmpty;
                 }
             }
@@ -2366,6 +2696,7 @@ pub(crate) const REPLY_CAPABILITY_PROPS: &[PropSpec] = &REPLY_WRITE_TABLE.readab
 /// Picture insertion assignments (`add` only).
 #[derive(Clone, Copy)]
 pub(super) enum PictureSetter {
+    Drawing(DrawingKey),
     Src,
     Name,
     /// The alternative text (`cNvPr@descr`).
@@ -2409,6 +2740,18 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
             Some(PictureSetter::Width)
         } else if index == LinkedFrameKey::Height as usize {
             Some(PictureSetter::Height)
+        } else if index == LinkedFrameKey::Rotation as usize {
+            Some(PictureSetter::Drawing(DrawingKey::Rotation))
+        } else if index == LinkedFrameKey::FlipH as usize {
+            Some(PictureSetter::Drawing(DrawingKey::FlipH))
+        } else if index == LinkedFrameKey::FlipV as usize {
+            Some(PictureSetter::Drawing(DrawingKey::FlipV))
+        } else if index == LINKED_FRAME_PROPS.len() {
+            Some(PictureSetter::Drawing(DrawingKey::Crop))
+        } else if index > LINKED_FRAME_PROPS.len() {
+            Some(PictureSetter::Drawing(DrawingKey::CropSide(
+                index - LINKED_FRAME_PROPS.len() - 1,
+            )))
         } else {
             None
         };
@@ -2420,13 +2763,7 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
             match setter {
                 Some(setter) => Entry {
                     spec,
-                    // Pictures are named at creation only, as in OfficeCLI;
-                    // their frame, alternative text and image are also set.
-                    access: if matches!(setter, PictureSetter::Name) {
-                        Access::Add(setter)
-                    } else {
-                        Access::SetAndAdd(setter)
-                    },
+                    access: Access::SetAndAdd(setter),
                     constraint: if matches!(setter, PictureSetter::Width | PictureSetter::Height) {
                         Constraint::Length {
                             min: crate::value::Length::from_emu(1),
