@@ -883,40 +883,8 @@ fn move_anchor(
     placement: &Placement<'_>,
 ) -> Result<BodyAnchor> {
     match placement {
-        Placement::Start => {
-            let body = super::nav::load_body(docx)?;
-            let remaining = body_without_source(&body, source)?;
-            if body_insertion_limit_from(&remaining) == 0 {
-                Ok(BodyAnchor::End)
-            } else {
-                before_block(
-                    remaining
-                        .first()
-                        .ok_or_else(|| refusal("the DOCX move destination is unavailable"))?
-                        .clone(),
-                )
-            }
-        },
-        Placement::Position(position) => {
-            let body = super::nav::load_body(docx)?;
-            let remaining = body_without_source(&body, source)?;
-            let index = position.get();
-            let insertion_limit = body_insertion_limit_from(&remaining);
-            if index == insertion_limit {
-                Ok(BodyAnchor::End)
-            } else if index > insertion_limit {
-                Err(out_of_range(
-                    "the DOCX move destination is outside the body",
-                ))
-            } else {
-                before_block(
-                    remaining
-                        .get(index)
-                        .ok_or_else(|| refusal("the DOCX move destination is unavailable"))?
-                        .clone(),
-                )
-            }
-        },
+        Placement::Start => move_position(docx, source, Position::new(0)),
+        Placement::Position(position) => move_position(docx, source, *position),
         Placement::End => Ok(BodyAnchor::End),
         Placement::Before(path) => {
             let target = resolve_path(docx, path)?;
@@ -935,25 +903,7 @@ fn move_anchor(
             }
             match index {
                 None => Ok(BodyAnchor::End),
-                Some(index) => {
-                    let body = super::nav::load_body(docx)?;
-                    let remaining = body_without_source(&body, source)?;
-                    let insertion_limit = body_insertion_limit_from(&remaining);
-                    if index.get() == insertion_limit {
-                        Ok(BodyAnchor::End)
-                    } else if index.get() > insertion_limit {
-                        Err(out_of_range(
-                            "the DOCX move destination is outside the body",
-                        ))
-                    } else {
-                        before_block(
-                            remaining
-                                .get(index.get())
-                                .ok_or_else(|| refusal("the DOCX move destination is unavailable"))?
-                                .clone(),
-                        )
-                    }
-                },
+                Some(index) => move_position(docx, source, *index),
             }
         },
     }
@@ -968,6 +918,53 @@ fn move_anchor(
     })
 }
 
+/// Address the destination after detaching the source. On the ordinary
+/// paragraph axis the last direct ordinal proves every preceding paragraph
+/// was direct. Wrapped paragraphs or other block kinds use their own proofs.
+fn move_position(docx: &Docx, source: Position, at: Position) -> Result<BodyAnchor> {
+    let body = super::nav::load_body(docx)?;
+    let count = body.count(BlockKind::Paragraph);
+    let last = Position::new(count.saturating_sub(1));
+    if count != 0
+        && body.raw_positions_proven()
+        && body_insertion_limit(&body) == count
+        && body.len() == count + body.count(BlockKind::SectionProperties)
+        && body
+            .nth(BlockKind::Paragraph, last)
+            .and_then(|block| block.direct_position())
+            == Some(last)
+    {
+        if at.get() >= count {
+            return Err(out_of_range(
+                "the DOCX move destination is outside the body",
+            ));
+        }
+        return Ok(if at == last {
+            BodyAnchor::End
+        } else {
+            BodyAnchor::Before(BodyBlock::Paragraph(Position::new(
+                at.get() + usize::from(at >= source),
+            )))
+        });
+    }
+    let remaining = body_without_source(&body, source)?;
+    let limit = body_insertion_limit_from(&remaining);
+    if at.get() == limit {
+        Ok(BodyAnchor::End)
+    } else if at.get() > limit {
+        Err(out_of_range(
+            "the DOCX move destination is outside the body",
+        ))
+    } else {
+        before_block(
+            remaining
+                .get(at.get())
+                .ok_or_else(|| refusal("the DOCX move destination is unavailable"))?
+                .clone(),
+        )
+    }
+}
+
 fn body_without_source(body: &litchi_docx::Blocks, source: Position) -> Result<Vec<IndexedBlock>> {
     let mut remaining = Vec::with_capacity(body.len().saturating_sub(1));
     for block in body.iter() {
@@ -980,9 +977,8 @@ fn body_without_source(body: &litchi_docx::Blocks, source: Position) -> Result<V
 }
 
 fn body_insertion_limit(body: &litchi_docx::Blocks) -> usize {
-    body.iter()
-        .position(|block| block.kind() == BlockKind::SectionProperties)
-        .unwrap_or_else(|| body.len())
+    body.nth(BlockKind::SectionProperties, Position::new(0))
+        .map_or_else(|| body.len(), |section| section.position().get())
 }
 
 fn body_insertion_limit_from(blocks: &[IndexedBlock]) -> usize {
@@ -1074,7 +1070,7 @@ fn admit_remove(nodes: &[Node<'_>]) -> Result<Vec<Selection>> {
     Ok(selections)
 }
 
-fn paragraph_path(position: Position) -> Path<'static> {
+pub(super) fn paragraph_path(position: Position) -> Path<'static> {
     Path::from_steps([
         Step::new("body"),
         Step::new("p").with(Predicate::Index(position)),

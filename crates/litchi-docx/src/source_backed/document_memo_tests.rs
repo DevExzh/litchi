@@ -269,7 +269,15 @@ fn committed_handles_share_one_effective_transaction_snapshot() {
             .unwrap();
         let committed = edit.commit().unwrap().into_package();
         assert!(committed.effective.is_some());
-        assert!(committed.main_snapshot.lock().unwrap().is_none());
+        let published = committed
+            .main_snapshot
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("published layout");
+        if forget {
+            committed.main_snapshot.lock().unwrap().take();
+        }
         let mut edit = committed.edit().unwrap();
         let source = edit.source().unwrap();
         let held = committed
@@ -279,6 +287,7 @@ fn committed_handles_share_one_effective_transaction_snapshot() {
             .clone()
             .expect("the first effective projection memoizes its snapshot");
         assert_eq!(held.xml_bytes(), source.xml_bytes());
+        assert_eq!(held.xml_bytes(), published.xml_bytes());
         let topology = committed.effective.as_ref().unwrap();
         let effective = topology.main_document_part().unwrap().data().unwrap();
         assert_eq!(held.xml_bytes(), effective.as_bytes());

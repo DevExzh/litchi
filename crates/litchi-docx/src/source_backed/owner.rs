@@ -255,8 +255,14 @@ impl Package {
                     .apply_xml_bytes(&name, current.xml_bytes(), bytes)
                     .map_err(Error::from)?
             };
-            self.with_prepared_topology(changed)
-                .map_err(crate::document::Error::from)
+            let package = self.with_prepared_topology(changed)?;
+            // The patch already owns the layout of its published XML. A later
+            // transaction still admits the effective part and checks the source
+            // identity and bytes before taking this memo.
+            if self.execution.is_none() && !target.is_managed() {
+                package.remember_main_snapshot(&target);
+            }
+            Ok(package)
         })();
         self.check_source()?;
         result

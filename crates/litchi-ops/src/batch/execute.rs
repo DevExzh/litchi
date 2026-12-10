@@ -404,6 +404,22 @@ impl File {
                 // pending native run; an item the run declines falls through
                 // to its own isolated dispatch.
                 let joined = match verb {
+                    #[cfg(feature = "docx")]
+                    Verb::Move if coalesce && matches!(self, File::Docx(_)) => {
+                        let BatchOp::Move { path, to } =
+                            admit(verb, &item).map_err(|error| error.with_item(index))?
+                        else {
+                            unreachable!("move admission returned a different command")
+                        };
+                        edit.reorder_docx(&path, Some(&to), index)
+                            .map_err(|error| {
+                                if error.item().is_some() {
+                                    error
+                                } else {
+                                    error.with_item(index)
+                                }
+                            })?
+                    },
                     Verb::Set if coalesce => {
                         let (path, props) = match set_fields(&item) {
                             Ok(fields) => fields,

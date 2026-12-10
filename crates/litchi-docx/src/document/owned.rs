@@ -56,6 +56,33 @@ pub struct Edit<P = Package> {
     compaction: CompactionPolicy,
 }
 
+/// Consecutive direct-body paragraph appends in a package edit. Each push
+/// validates the authored paragraph and returns its projected position. Finish
+/// the run to read or edit its result, or drop it to discard the entire edit.
+pub struct ParagraphAppends<P = Package> {
+    edit: Edit<P>,
+    tail: transaction::ParagraphTail,
+}
+
+impl<P: Clone> ParagraphAppends<P> {
+    /// Append one paragraph immediately before the final section properties.
+    ///
+    /// # Errors
+    /// Returns a typed text, property or resource error without staging the paragraph.
+    pub fn push(&mut self, paragraph: &super::NewParagraph) -> Result<Position> {
+        self.tail.push(self.edit.inner_mut()?, paragraph)
+    }
+
+    /// Complete the XML splice and return the edit with its reversible native operations.
+    ///
+    /// # Errors
+    /// Returns validation, readback or allocation failures without changing the package.
+    pub fn finish(mut self) -> Result<Edit<P>> {
+        self.tail.finish(self.edit.inner_mut()?)?;
+        Ok(self.edit)
+    }
+}
+
 fn deferred_error(operation: &'static str) -> transaction::Error {
     transaction::Error::Document(crate::Error::internal(
         operation,
@@ -220,6 +247,16 @@ impl<P: Clone> Edit<P> {
     ) -> Result<&mut Self> {
         self.inner_mut()?.format_paragraph(paragraph, change)?;
         Ok(self)
+    }
+
+    /// Start appending paragraphs to the body. The run retains the insertions
+    /// as separate native operations and materializes the main XML once.
+    ///
+    /// # Errors
+    /// Returns the source, XML or managed-owner refusals of a formatted insertion.
+    pub fn append_paragraphs(mut self) -> Result<ParagraphAppends<P>> {
+        let tail = transaction::ParagraphTail::new(self.inner_mut()?)?;
+        Ok(ParagraphAppends { edit: self, tail })
     }
 
     /// Insert a paragraph with typed direct properties at a body anchor.

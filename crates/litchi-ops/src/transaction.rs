@@ -341,6 +341,10 @@ enum RunState {
     Doc(crate::format::doc::write::Run),
     #[cfg(feature = "docx")]
     DocxFormatting(crate::format::docx::write::coalesce::Run),
+    #[cfg(feature = "docx")]
+    DocxAppends(crate::format::docx::append::Run),
+    #[cfg(feature = "docx")]
+    DocxReorder(crate::format::docx::reorder::Run),
     #[cfg(feature = "rtf")]
     Rtf(crate::format::rtf::write::coalesce::Run),
     /// Direct RTF picture removals published as one native removal.
@@ -404,6 +408,18 @@ impl RunState {
                 run.first_index(),
                 run.commit()
                     .and_then(|commit| wrap_doc(&commit.before.clone(), commit, ())),
+            ),
+            #[cfg(feature = "docx")]
+            Self::DocxReorder(run) => published(
+                Some(run.first),
+                run.commit()
+                    .and_then(|(base, commit)| wrap(&base, commit, ())),
+            ),
+            #[cfg(feature = "docx")]
+            Self::DocxAppends(run) => published(
+                Some(run.first),
+                run.commit()
+                    .and_then(|(base, commit)| wrap(&base, commit, ())),
             ),
             #[cfg(feature = "docx")]
             Self::DocxFormatting(run) => published(
@@ -977,6 +993,10 @@ impl Edit {
         _parent: impl IntoPath<'p>,
         _node: impl IntoNode<'n>,
     ) -> Result<Path<'static>> {
+        #[cfg(feature = "docx")]
+        if matches!(self.current, File::Docx(_)) {
+            return self.add_docx(_parent, _node, false);
+        }
         #[cfg(feature = "keynote")]
         if matches!(self.current, File::Keynote(_)) {
             return self.add_keynote(_parent, _node);
@@ -1140,6 +1160,10 @@ impl Edit {
         _parent: impl IntoPath<'p>,
         _node: impl IntoNode<'n>,
     ) -> Result<Path<'static>> {
+        #[cfg(feature = "docx")]
+        if matches!(self.current, File::Docx(_)) {
+            return self.add_docx(_parent, _node, true);
+        }
         #[cfg(feature = "keynote")]
         if matches!(self.current, File::Keynote(_)) {
             return self.add_keynote(_parent, _node);
@@ -1310,6 +1334,16 @@ impl Edit {
         parent: impl IntoPath<'p>,
         node: impl IntoNode<'n>,
     ) -> Result<Option<Path<'static>>> {
+        #[cfg(feature = "docx")]
+        if matches!(self.current, File::Docx(_)) {
+            let parent = parent.into_path()?;
+            let node = node.into_node()?;
+            return if crate::format::docx::append::Run::accepts(&parent, &node, true) {
+                self.add_docx(parent, node, true).map(Some)
+            } else {
+                Ok(None)
+            };
+        }
         #[cfg(feature = "keynote")]
         if matches!(self.current, File::Keynote(_)) {
             return self.add_keynote(parent, node).map(Some);
@@ -1320,6 +1354,10 @@ impl Edit {
 
     /// Whether this edit currently owns a format with an add coalescer.
     pub(crate) fn supports_coalesced_add(&self) -> bool {
+        #[cfg(feature = "docx")]
+        if matches!(self.current, File::Docx(_)) {
+            return true;
+        }
         #[cfg(feature = "keynote")]
         if matches!(self.current, File::Keynote(_)) {
             return true;
@@ -1489,6 +1527,12 @@ impl Edit {
         target: &crate::TargetArg<'_>,
         index: usize,
     ) -> Result<Option<bool>> {
+        #[cfg(feature = "docx")]
+        if matches!(self.current, File::Docx(_))
+            && let Some(path) = target.path()
+        {
+            return self.reorder_docx(path, None, index);
+        }
         #[cfg(feature = "xlsb")]
         if let File::Xlsb(_) = &self.current {
             if matches!(self.pending, RunState::XlsbSheets(_)) {
@@ -1674,6 +1718,30 @@ impl Edit {
         _to: impl IntoPlacement<'q>,
     ) -> Result<()> {
         self.check()?;
+        #[cfg(feature = "docx")]
+        if matches!(self.current, File::Docx(_)) {
+            let index = self.operations;
+            let result = (|| {
+                let path = _path.into_path()?;
+                let to = _to.into_placement()?;
+                if self.reorder_docx(&path, Some(&to), index)?.is_some() {
+                    return Ok(());
+                }
+                self.flush_pending()?;
+                let limits = self.limits.with_snapshot_budget(
+                    self.limits
+                        .max_snapshot_bytes()
+                        .saturating_sub(self.snapshot_bytes),
+                );
+                self.execute(|file| {
+                    let File::Docx(handle) = file else {
+                        return Err(pending());
+                    };
+                    wrap(handle, handle.move_to_with_limits(path, to, &limits)?, ())
+                })
+            })();
+            return result.map_err(|error| self.poison(error, index));
+        }
         self.flush_pending()?;
         #[cfg(any(
             feature = "doc",
@@ -2085,6 +2153,13 @@ impl Edit {
             }
             self.operations += 1;
             return Ok(Some(changed));
+        }
+        #[cfg(feature = "docx")]
+        if matches!(
+            self.pending,
+            RunState::DocxAppends(_) | RunState::DocxReorder(_)
+        ) {
+            self.flush_pending()?;
         }
         #[cfg(feature = "docx")]
         if let File::Docx(handle) = &self.current {
@@ -3306,6 +3381,137 @@ impl Edit {
             },
             _ => Err(crate::find::unsupported(file)),
         })
+    }
+
+    #[cfg(feature = "docx")]
+    pub(crate) fn reorder_docx(
+        &mut self,
+        path: &crate::PathArg<'_>,
+        to: Option<&crate::Placement<'_>>,
+        index: usize,
+    ) -> Result<Option<bool>> {
+        use crate::format::docx::reorder::{Run, ordinal};
+        let Some(position) = ordinal(path) else {
+            return Ok(None);
+        };
+        if !matches!(
+            to,
+            None | Some(
+                crate::Placement::Position(_) | crate::Placement::Start | crate::Placement::End
+            )
+        ) {
+            return Ok(None);
+        }
+        if self.operations >= self.limits.max_operations() {
+            self.flush_pending()?;
+            return Err(Error::Limit {
+                kind: LimitKind::Operations,
+                observed: self.operations.saturating_add(1),
+                maximum: self.limits.max_operations(),
+            }
+            .into());
+        }
+        let changed = if let RunState::DocxReorder(run) = &mut self.pending {
+            run.stage(position, to)?
+        } else {
+            self.flush_pending()?;
+            let File::Docx(handle) = &self.current else {
+                return Ok(None);
+            };
+            let budget = self
+                .limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes);
+            let Some(mut run) = Run::new(handle, path, budget, index)? else {
+                return Ok(None);
+            };
+            let changed = run.stage(position, to)?;
+            if changed.is_some() {
+                self.begin(RunState::DocxReorder(run));
+            }
+            changed
+        };
+        if changed.is_some() {
+            self.operations += 1;
+        } else {
+            self.flush_pending()?;
+        }
+        Ok(changed)
+    }
+
+    #[cfg(feature = "docx")]
+    fn add_docx<'p, 'n>(
+        &mut self,
+        parent: impl IntoPath<'p>,
+        node: impl IntoNode<'n>,
+        command: bool,
+    ) -> Result<Path<'static>> {
+        use crate::format::docx::append::Run;
+        self.check()?;
+        let index = self.operations;
+        let result = (|| {
+            let parent = parent.into_path()?;
+            let node = node.into_node()?;
+            let isolated = |edit: &mut Self, parent, node| {
+                let limits = edit.limits.with_snapshot_budget(
+                    edit.limits
+                        .max_snapshot_bytes()
+                        .saturating_sub(edit.snapshot_bytes),
+                );
+                edit.execute(|file| {
+                    let File::Docx(handle) = file else {
+                        return Err(pending());
+                    };
+                    let (commit, path) = if command {
+                        handle.add_command_with_limits(parent, node, &limits)?
+                    } else {
+                        handle.add_with_limits(parent, node, &limits)?
+                    };
+                    wrap(handle, commit, path)
+                })
+            };
+            if !Run::accepts(&parent, &node, command) {
+                self.flush_pending()?;
+                return isolated(self, parent, node);
+            }
+            if index >= self.limits.max_operations() {
+                self.flush_pending()?;
+                return Err(Error::Limit {
+                    kind: LimitKind::Operations,
+                    observed: index.saturating_add(1),
+                    maximum: self.limits.max_operations(),
+                }
+                .into());
+            }
+            if !matches!(self.pending, RunState::DocxAppends(_)) {
+                self.flush_pending()?;
+                let File::Docx(handle) = &self.current else {
+                    return Err(pending());
+                };
+                let budget = self
+                    .limits
+                    .max_snapshot_bytes()
+                    .saturating_sub(self.snapshot_bytes);
+                let Some(run) = Run::new(handle, budget, index)? else {
+                    return isolated(self, parent, node);
+                };
+                self.begin(RunState::DocxAppends(run));
+            }
+            let RunState::DocxAppends(run) = &mut self.pending else {
+                return Err(pending());
+            };
+            match run.push(&node, index)? {
+                Some(path) => {
+                    self.operations += 1;
+                    Ok(path)
+                },
+                None => {
+                    self.flush_pending()?;
+                    self.add_docx(parent, node, command)
+                },
+            }
+        })();
+        result.map_err(|error| self.poison(error, index))
     }
 
     /// Add to a Keynote presentation: a new slide, text box, shape or

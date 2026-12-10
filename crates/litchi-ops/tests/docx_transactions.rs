@@ -1080,3 +1080,96 @@ fn native_paragraph_text_controls_preserve_slots_and_inverse() {
         assert_eq!(file.to_bytes().unwrap(), bytes());
     }
 }
+
+#[test]
+fn paragraph_appends_publish_at_reads_and_match_separate_edits() {
+    for eager in [true, false] {
+        let base = open(eager);
+        let node = |value| NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), value);
+        let mut reference = base.clone();
+        for text in ["one", "two", "three"] {
+            reference = reference.add("/body", node(text)).unwrap().file;
+        }
+        let commit = base
+            .edit(|tx| {
+                assert_eq!(tx.add("/body", node("one"))?.to_string(), "/body/p[3]");
+                assert_eq!(tx.add("/body", node("two"))?.to_string(), "/body/p[4]");
+                assert_eq!(tx.get("/body/p[4]")?.view().text()?.as_deref(), Some("two"));
+                tx.add("/body", node("three"))?;
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(
+            commit.file().to_bytes().unwrap(),
+            reference.to_bytes().unwrap()
+        );
+        assert_eq!(
+            commit
+                .patch()
+                .inverse()
+                .apply(commit.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            base.to_bytes().unwrap()
+        );
+        let failure = base
+            .edit(|tx| {
+                tx.add("/body", node("valid"))?;
+                let _ = tx.add("/body", node("invalid\0text"));
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(failure.item(), Some(1));
+        assert_eq!(base.to_bytes().unwrap(), bytes());
+    }
+}
+
+#[test]
+fn ordinal_moves_and_removals_resolve_against_each_staged_paragraph() {
+    for eager in [true, false] {
+        let base = open(eager)
+            .add(
+                "/body",
+                NewNode::wire("paragraph").prop(litchi_ops::Key::wire("text"), "third"),
+            )
+            .unwrap()
+            .file;
+        let oracle = base
+            .move_to("/body/p[1]", Placement::End)
+            .unwrap()
+            .remove("/body/p[2]")
+            .unwrap()
+            .move_to("/body/p[2]", Placement::Start)
+            .unwrap();
+        let actual = base
+            .edit(|tx| {
+                tx.move_to("/body/p[1]", Placement::End)?;
+                tx.remove("/body/p[2]")?;
+                tx.move_to("/body/p[2]", Placement::Start)
+            })
+            .unwrap();
+        assert_eq!(
+            actual.file().to_bytes().unwrap(),
+            oracle.to_bytes().unwrap()
+        );
+        assert_eq!(
+            actual
+                .patch()
+                .inverse()
+                .apply(actual.file())
+                .unwrap()
+                .to_bytes()
+                .unwrap(),
+            base.to_bytes().unwrap()
+        );
+        let error = base
+            .edit(|tx| {
+                tx.remove("/body/p[1]")?;
+                tx.remove("/body/p[3]")
+            })
+            .unwrap_err();
+        assert_eq!(error.item(), Some(1));
+        assert_eq!(error.code(), Code::PathNotFound);
+    }
+}

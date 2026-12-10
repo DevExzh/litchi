@@ -26,6 +26,7 @@
 //! only when the raw and visible views provably agree on it.
 
 mod control;
+mod edited;
 mod scan;
 #[cfg(test)]
 mod tests;
@@ -359,14 +360,43 @@ fn self_contained(fragment: &[u8], namespaces: &NamespaceBindings) -> Result<Vec
 #[derive(Clone)]
 pub struct Blocks {
     source: Arc<Vec<u8>>,
-    index: Arc<BlockIndex>,
+    index: Index,
+}
+
+#[derive(Clone)]
+enum Index {
+    Full(Arc<BlockIndex>),
+    Paragraphs(Arc<edited::ParagraphBody>),
+}
+
+impl Index {
+    fn positions(&self) -> RawPositions {
+        match self {
+            Self::Full(index) => index.positions,
+            Self::Paragraphs(_) => RawPositions::Preserved,
+        }
+    }
+
+    fn para_ids(&self) -> &OnceLock<Box<[(u32, u32)]>> {
+        match self {
+            Self::Full(index) => &index.para_ids,
+            Self::Paragraphs(body) => &body.para_ids,
+        }
+    }
+
+    fn entry(&self, position: usize) -> Option<BlockEntry> {
+        match self {
+            Self::Full(index) => index.entries.get(position).cloned(),
+            Self::Paragraphs(body) => body.get(position),
+        }
+    }
 }
 
 impl fmt::Debug for Blocks {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("Blocks")
-            .field("len", &self.index.entries.len())
+            .field("len", &self.len())
             .field("raw_positions_proven", &self.raw_positions_proven())
             .finish_non_exhaustive()
     }
@@ -374,7 +404,10 @@ impl fmt::Debug for Blocks {
 
 impl Blocks {
     pub(crate) const fn new(source: Arc<Vec<u8>>, index: Arc<BlockIndex>) -> Self {
-        Self { source, index }
+        Self {
+            source,
+            index: Index::Full(index),
+        }
     }
 
     /// Index the container element at `origin..origin + length` of `part`,
@@ -397,51 +430,69 @@ impl Blocks {
     /// The number of blocks.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.index.entries.len()
+        match &self.index {
+            Index::Full(index) => index.entries.len(),
+            Index::Paragraphs(body) => {
+                body.snapshot.paragraph_count() + usize::from(body.section.is_some())
+            },
+        }
     }
 
     /// Whether the container holds no blocks.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.index.entries.is_empty()
+        self.len() == 0
     }
 
     /// The block at `position` in document order, counting every kind.
     #[must_use]
     pub fn get(&self, position: Position) -> Option<IndexedBlock> {
         let position = position.get();
-        self.index.entries.get(position).map(|entry| IndexedBlock {
+        self.index.entry(position).map(|entry| IndexedBlock {
             blocks: self.clone(),
             position,
-            entry: entry.clone(),
+            entry,
         })
     }
 
     /// Every block in document order.
     pub fn iter(&self) -> impl ExactSizeIterator<Item = IndexedBlock> + '_ {
-        self.index
-            .entries
-            .iter()
-            .enumerate()
-            .map(|(position, entry)| IndexedBlock {
-                blocks: self.clone(),
-                position,
-                entry: entry.clone(),
-            })
+        (0..self.len()).map(|index| {
+            self.get(Position::new(index))
+                .expect("position within the body index")
+        })
     }
 
     /// The number of blocks of `kind`.
     #[must_use]
     pub fn count(&self, kind: BlockKind) -> usize {
-        self.index.of_kind(kind).len()
+        match &self.index {
+            Index::Full(index) => index.of_kind(kind).len(),
+            Index::Paragraphs(body) => match kind {
+                BlockKind::Paragraph => body.snapshot.paragraph_count(),
+                BlockKind::SectionProperties => usize::from(body.section.is_some()),
+                _ => 0,
+            },
+        }
     }
 
     /// The block of `kind` at zero-based `ordinal` among the blocks of that
     /// kind, as a path step such as `p[ordinal + 1]` counts them.
     #[must_use]
     pub fn nth(&self, kind: BlockKind, ordinal: Position) -> Option<IndexedBlock> {
-        let position = self.index.of_kind(kind).get(ordinal.get())?;
-        self.get(Position::new(usize::try_from(*position).ok()?))
+        let position = match &self.index {
+            Index::Full(index) => usize::try_from(*index.of_kind(kind).get(ordinal.get())?).ok()?,
+            Index::Paragraphs(body) => match kind {
+                BlockKind::Paragraph if ordinal.get() < body.snapshot.paragraph_count() => {
+                    ordinal.get()
+                },
+                BlockKind::SectionProperties if ordinal.get() == 0 => {
+                    body.snapshot.paragraph_count()
+                },
+                _ => return None,
+            },
+        };
+        self.get(Position::new(position))
     }
 
     /// The paragraph at zero-based `ordinal` among the container's
@@ -489,11 +540,12 @@ impl Blocks {
     }
 
     fn para_id_table(&self) -> Result<&[(u32, u32)]> {
-        if let Some(table) = self.index.para_ids.get() {
+        if let Some(table) = self.index.para_ids().get() {
             return Ok(table);
         }
         let mut table = Vec::new();
-        for (position, entry) in self.index.entries.iter().enumerate() {
+        for (position, block) in self.iter().enumerate() {
+            let entry = &block.entry;
             if entry.element != Element::Paragraph {
                 continue;
             }
@@ -514,7 +566,10 @@ impl Blocks {
             ));
         }
         table.sort_unstable();
-        Ok(self.index.para_ids.get_or_init(|| table.into_boxed_slice()))
+        Ok(self
+            .index
+            .para_ids()
+            .get_or_init(|| table.into_boxed_slice()))
     }
 
     /// Whether the raw part the document transaction edits keeps every
@@ -531,12 +586,16 @@ impl Blocks {
     /// main document.
     #[must_use]
     pub fn raw_positions_proven(&self) -> bool {
-        self.index.positions.is_preserved()
+        self.index.positions().is_preserved()
     }
 
     #[cfg(test)]
     pub(crate) fn shares_index_with(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.index, &other.index)
+        match (&self.index, &other.index) {
+            (Index::Full(left), Index::Full(right)) => Arc::ptr_eq(left, right),
+            (Index::Paragraphs(left), Index::Paragraphs(right)) => Arc::ptr_eq(left, right),
+            _ => false,
+        }
     }
 }
 
@@ -691,7 +750,7 @@ impl IndexedBlock {
                 self.entry.start,
                 self.entry.length,
                 Arc::clone(&self.entry.namespaces),
-                self.blocks.index.positions,
+                self.blocks.index.positions(),
             )
         })
     }
@@ -725,7 +784,7 @@ impl IndexedBlock {
                 self.entry.start,
                 self.entry.length,
                 Arc::clone(&self.entry.namespaces),
-                self.blocks.index.positions,
+                self.blocks.index.positions(),
             ))),
             Element::AltChunk => Block::Alt(Box::new(crate::alt::parse_element(
                 self.xml_bytes(),

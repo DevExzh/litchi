@@ -1446,16 +1446,7 @@ impl WorkEdit {
 
     /// Commit and adopt the published package, dropping the patch.
     pub(super) fn commit_file(self, source: &Docx) -> Result<Docx> {
-        match self {
-            Self::Eager(edit) => {
-                let package = edit.commit().map_err(Error::from)?.into_package();
-                Ok(source.adopt_eager_package(package))
-            },
-            Self::Source(edit) => {
-                let package = edit.commit().map_err(Error::from)?.into_package();
-                Ok(source.adopt_source_package(package))
-            },
-        }
+        Ok(self.commit(source)?.into_file())
     }
 
     /// Commit and keep only the main-document patch and diagnostics.
@@ -1480,30 +1471,27 @@ impl WorkEdit {
     }
 
     pub(super) fn commit(self, source: &Docx) -> Result<Commit> {
-        match self {
+        let (file, patch, diagnostics) = match self {
             Self::Eager(edit) => {
                 let commit = edit.commit().map_err(Error::from)?;
                 let diagnostics = commit.diagnostics();
-                let operations = diagnostics.operations();
                 let (package, patch) = commit.into_parts();
-                Ok(Commit {
-                    file: source.adopt_eager_package(package),
-                    patch: StepPatch::Native(patch, diagnostics),
-                    operations,
-                })
+                (source.adopt_eager_package(package), patch, diagnostics)
             },
             Self::Source(edit) => {
                 let commit = edit.commit().map_err(Error::from)?;
                 let diagnostics = commit.diagnostics();
-                let operations = diagnostics.operations();
                 let (package, patch) = commit.into_parts();
-                Ok(Commit {
-                    file: source.adopt_source_package(package),
-                    patch: StepPatch::Native(patch, diagnostics),
-                    operations,
-                })
+                (source.adopt_source_package(package), patch, diagnostics)
             },
+        };
+        if let Some(blocks) = source
+            .cached_body()
+            .and_then(|body| body.after_paragraph_edit(&patch))
+        {
+            file.cache_body(blocks);
         }
+        Ok(Commit::from_parts(file, patch, diagnostics))
     }
 }
 
