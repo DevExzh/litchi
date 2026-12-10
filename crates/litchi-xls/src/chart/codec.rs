@@ -79,6 +79,7 @@ pub(super) fn parse_with_details(
     let mut pending_line = None;
     let mut pending_drop: Option<PendingDrop> = None;
     let mut pending_text: Option<(usize, Option<String>, Option<crate::ObjectLinkTarget>)> = None;
+    let mut mapped_opaque_records = 0usize;
     let mut pending_begin = false;
     for value in records.iter().skip(1).take(records.len() - 2) {
         let data = &input[value.body_start..value.body_end];
@@ -152,6 +153,12 @@ pub(super) fn parse_with_details(
                     && let Some((_, Some(text), target)) = pending_text.take()
                 {
                     use crate::ObjectLinkTarget as T;
+                    if matches!(
+                        target,
+                        Some(T::EntireChart | T::CategoryAxis | T::ValueAxis | T::SeriesAxis)
+                    ) {
+                        mapped_opaque_records += 1;
+                    }
                     match target {
                         Some(T::EntireChart) => chart.title = Some(text),
                         Some(T::CategoryAxis | T::ValueAxis | T::SeriesAxis) => {
@@ -383,6 +390,7 @@ pub(super) fn parse_with_details(
                     && data.len() == 8
                 {
                     let flags = u16_at(data, 6)?;
+                    mapped_opaque_records += 1;
                     d.category_ranges.insert(
                         index,
                         super::CategoryRange {
@@ -523,6 +531,7 @@ pub(super) fn parse_with_details(
             0x089d if legend_depth.is_some() => {
                 if let Some(details) = details.as_deref_mut() {
                     details.legend_layout = crate::CrtLayout12::parse(data).ok();
+                    mapped_opaque_records += usize::from(details.legend_layout.is_some());
                 }
                 chart.unknown_records.push(Raw {
                     record_type: value.kind,
@@ -644,6 +653,9 @@ pub(super) fn parse_with_details(
         );
     }
     chart.validate(limits)?;
+    if let Some(d) = details {
+        d.unmapped_records = chart.unknown_records.len() - mapped_opaque_records;
+    }
     Ok(chart)
 }
 
@@ -1448,5 +1460,42 @@ mod of_pie_tests {
             assert_eq!(records.iter().filter(|r| r.kind == BOP_POP).count(), 1);
             assert!(!records.iter().any(|r| r.kind == LINE));
         }
+    }
+}
+
+#[cfg(test)]
+mod caption_record_tests {
+    use super::*;
+    use crate::chart::{
+        ChartDetails,
+        package::chart_bof,
+        wire::{record, short_text},
+    };
+
+    #[test]
+    fn mapped_caption_and_legend_records_are_still_retained() {
+        let mut bytes = record(BOF, &chart_bof()).unwrap();
+        let mut layout = [0; 60];
+        layout[..2].copy_from_slice(&0x089du16.to_le_bytes());
+        for (kind, body) in [
+            (TEXT, vec![0; 32]),
+            (BEGIN, vec![]),
+            (SERIES_TEXT, short_text("Revenue").unwrap()),
+            (OBJECT_LINK, vec![1, 0, 0, 0, 0, 0]),
+            (END, vec![]),
+            (LEGEND, vec![0; 20]),
+            (BEGIN, vec![]),
+            (0x089d, layout.to_vec()),
+            (END, vec![]),
+            (EOF, vec![]),
+        ] {
+            bytes.extend(record(kind, &body).unwrap());
+        }
+        let mut details = ChartDetails::default();
+        let chart = parse_with_details(&bytes, Limits::default(), Some(&mut details)).unwrap();
+        assert_eq!(chart.title.as_deref(), Some("Revenue"));
+        assert!(details.legend_layout.is_some());
+        assert_eq!(chart.unknown_records.len(), 2);
+        assert_eq!(details.unmapped_records, 0);
     }
 }

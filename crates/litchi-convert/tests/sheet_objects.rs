@@ -482,3 +482,17 @@ fn the_biff_target_reports_each_unwritten_visual_rule_at_its_range() {
     assert_eq!(bars[0].severity, litchi_convert::Severity::Dropped);
     assert_eq!(bars[0].reason, Reason::NotYetSupported);
 }
+
+#[test]
+fn multiple_chart_sheets_have_one_document_loss_for_a_non_chart_target() {
+    let input = std::fs::read(fixture("ole/xls/WithThreeCharts.xls")).unwrap();
+    let result = convert(&input, FileFormat::Xlsb, &Options::new()).unwrap();
+    let charts: Vec<_> = result
+        .report
+        .findings()
+        .iter()
+        .filter(|f| f.category == Category::Charts)
+        .collect();
+    assert_eq!(charts.len(), 1);
+    assert_eq!(charts[0].location, litchi_convert::Location::Document);
+}

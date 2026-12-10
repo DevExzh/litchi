@@ -128,6 +128,7 @@ pub(crate) fn read(
         .any(|t| t.parsed_worksheet_index().is_some())
         .then(|| package.sheet_feature_reader().ok())
         .flatten();
+    let mut unconverted_charts = false;
     let mut images = super::drawings::Images::default();
     let digit = super::drawings::digit_width(&workbook.styles);
     for (index, tab) in tabs.iter().enumerate() {
@@ -192,17 +193,20 @@ pub(crate) fn read(
                 }
                 objects.extend(charts);
             } else {
-                recorder.dropped(
-                    Category::Charts,
-                    Location::Document,
-                    Reason::NotYetSupported,
-                )?;
+                unconverted_charts = true;
             }
         }
         objects.sort_by_key(|(order, _)| *order);
         for (_, drawing) in objects {
             parts.add_drawing(index, drawing);
         }
+    }
+    if unconverted_charts {
+        recorder.dropped(
+            Category::Charts,
+            Location::Document,
+            Reason::NotYetSupported,
+        )?;
     }
     if target == FileFormat::Xlsx && recorder.options().xlsm {
         match package.vba_project_bin() {

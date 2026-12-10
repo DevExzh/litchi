@@ -591,10 +591,7 @@ pub(super) fn read(
         let omissions = [
             (!entry.chart.formatting.is_empty(), ChartFeature::Formatting),
             (!entry.chart.data_labels.is_empty(), ChartFeature::Labels),
-            (
-                !entry.chart.unknown_records.is_empty(),
-                ChartFeature::Records,
-            ),
+            (details.unmapped_records > 0, ChartFeature::Records),
         ];
         let width = i64::from(entry.chart.width) * 12700 / 65536;
         let height = i64::from(entry.chart.height) * 12700 / 65536;
