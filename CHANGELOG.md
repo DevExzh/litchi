@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Excel cell displays and the `TEXT` function share en-US number formatting. ODS cell displays expose the producer’s stored text, and ODS cells keep one paragraph per line through edits.
 - Conversion output fidelity checks are enabled by default. Use Rust's `ConversionOptions::new().verify_output(false)`, CLI `--no-verify-output` or Python `verify_output=False` to skip them.
   For DOC to DOCX, disabling verification also skips the read-back that can reject unreadable output. PPT shapes are checked before equation edits in both modes.
+- PPTX to PPT conversion writes slide masters and layouts as native masters, effects as PowerPoint 2002 timing trees, table styles, merged cells and edge borders, charts as Microsoft Graph objects with a preview picture, and solid, gradient and picture slide backgrounds.
+- PPTX nodes read effects at `/slide[N]/animation[K]`, sections and master and layout header/footer flags, add preset shapes, remove grouped shapes and the final slide. PowerPoint 95 and 4.0 files support read-only slide, shape and notes navigation, and PPT files with repeated OfficeArt properties or dangling notes references open with a recorded defect.
 - PPT and PPTX presentation nodes expose list styles, paragraph indentation, shape fills and outlines, table cell spans, picture crops, slide transitions and direct backgrounds.
 - BIFF8 XLS cell edits replace packed cells, inline strings and independent formulas while retaining shared-string formatting and phonetic data.
 - XLS supports defined-name and sheet-visibility writes, chart, series, axis, table, pivot and merged-range queries, and worksheet freeze and protection properties.
