@@ -73,6 +73,11 @@ fn lookup(table: &[(&str, FileFormat)], extension: &str) -> Option<FileFormat> {
 ///
 /// Recognizes the canonical document extensions and `xlsm`, which selects
 /// the XLSX family with macro-enabled publication in [`convert_file`].
+///
+/// ```
+/// use litchi_convert::{format_for_extension, FileFormat};
+/// assert_eq!(format_for_extension("xlsm"), Some(FileFormat::Xlsx));
+/// ```
 #[must_use]
 pub fn format_for_extension(extension: &str) -> Option<FileFormat> {
     lookup(&EXTENSIONS, extension)
