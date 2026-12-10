@@ -828,14 +828,14 @@ fn fixture(name: &str) -> Vec<u8> {
 
 #[test]
 fn lossy_inputs_report_findings_and_fail_refuses_them() {
-    // A chart has no PPT counterpart the converter writes.
+    // A Graph chart keeps the series, with Graph defaults for visual styling.
     let pptx = fixture("powerpoint-visual-objects.pptx");
     let converted = convert_ok(&pptx, FileFormat::Ppt, "visual-objects");
     let report = &converted.report;
     assert!(
         report
             .findings_in(Category::Charts)
-            .any(|finding| finding.severity == Severity::Dropped),
+            .any(|finding| finding.severity == Severity::Degraded),
         "{report:?}"
     );
     assert!(
@@ -1102,4 +1102,32 @@ fn powerpoint95_text_reaches_pptx_slide_by_slide() {
             .next()
             .is_some()
     );
+}
+
+#[test]
+fn native_master_drawings_animation_builds_tables_charts_and_backgrounds_reopen() {
+    let input = include_bytes!("../../../test-data/ooxml/pptx/legacy-conversion/results.pptx");
+    let converted = convert(input, FileFormat::Ppt, &Options::new()).expect("convert presentation");
+    let package = litchi_ppt::Package::from_bytes(&converted.output).unwrap();
+    let presentation = package.presentation().unwrap();
+    let masters = presentation.masters().unwrap();
+    assert!(masters.main().len() >= 2);
+    assert_eq!(masters.title().len(), 1);
+    assert_eq!(presentation.charts().unwrap().len(), 1);
+    let slides = presentation.slides().unwrap();
+    let slide = &slides[0];
+    assert!(slide.shapes().unwrap().iter().any(|shape| {
+        shape
+            .as_table()
+            .is_some_and(|t| t.cell(0, 0) == Some("North"))
+    }));
+    let tree = slide
+        .animation_extension()
+        .unwrap()
+        .unwrap()
+        .time_node
+        .as_ref()
+        .unwrap();
+    assert_eq!(tree.children[0].children.len(), 3);
+    assert!(converted.report.converted(Category::Backgrounds) > 0);
 }

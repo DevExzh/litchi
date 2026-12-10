@@ -4,6 +4,8 @@
 //! from scratch with the target crate's writer, recording every construct
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
+mod animation;
+mod chart_preview;
 mod geometry;
 mod headers;
 pub(crate) mod ir;

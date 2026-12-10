@@ -1,0 +1,409 @@
+//! Maps shape effects onto the slide's native timing tree and legacy build atoms.
+
+use std::collections::{HashMap, HashSet};
+
+use litchi_ppt::animation as ppt;
+use litchi_ppt::writer::Builder;
+use litchi_pptx::animations::{
+    Direction, Duration, EffectInstance, Sequence, SequenceContext, Trigger,
+};
+
+use super::ppt_write::write_error;
+use crate::error::Result;
+use crate::report::{Category, Location, Reason, Recorder};
+
+fn node(kind: ppt::TimeNodeKind, role: ppt::TimeEffectNodeType) -> ppt::ExtendedTimeNode {
+    ppt::ExtendedTimeNode {
+        atom: ppt::TimeNodeAtom {
+            node_type: Some(kind),
+            fill: Some(ppt::TimeNodeFill::HoldUntilParentEnds),
+            ..Default::default()
+        },
+        properties: Some(ppt::TimeNodePropertyList {
+            properties: vec![ppt::TimeNodeProperty::EffectNodeType(role)],
+        }),
+        ..Default::default()
+    }
+}
+
+fn condition(
+    kind: ppt::TimeConditionType,
+    event: ppt::TimeTriggerEvent,
+    delay_ms: i32,
+) -> ppt::TimeCondition {
+    let page = matches!(
+        kind,
+        ppt::TimeConditionType::Previous | ppt::TimeConditionType::Next
+    );
+    ppt::TimeCondition {
+        condition_type: kind,
+        atom: ppt::TimeConditionAtom {
+            trigger_object: if page {
+                ppt::TimeTriggerObject::VisualElement
+            } else {
+                ppt::TimeTriggerObject::None
+            },
+            trigger_event: event,
+            target_id: 0,
+            delay_ms,
+        },
+        visual_target: page.then_some(ppt::TimeVisualElement::Page),
+    }
+}
+
+fn behavior(target: u32, attribute: Option<&str>) -> ppt::TimeBehavior {
+    ppt::TimeBehavior {
+        atom: ppt::TimeBehaviorAtom {
+            additive: None,
+            attribute_names_used: attribute.is_some(),
+        },
+        attribute_names: attribute.map(|name| vec![name.to_owned()]),
+        properties: None,
+        target: ppt::TimeVisualElement::Shape {
+            kind: ppt::TimeVisualElementKind::Shape,
+            shape_id_ref: target,
+            data1: 0,
+            data2: 0,
+        },
+    }
+}
+
+fn visibility(target: u32, visible: bool) -> ppt::TimeNodeBehavior {
+    ppt::TimeNodeBehavior::Set(ppt::TimeSetBehavior {
+        atom: ppt::TimeSetBehaviorAtom {
+            to_used: true,
+            value_type: Some(ppt::TimeAnimateValueType::Number),
+        },
+        to: Some(if visible { "visible" } else { "hidden" }.into()),
+        behavior: behavior(target, Some("style.visibility")),
+    })
+}
+
+fn leaf(value: ppt::TimeNodeBehavior, duration_ms: i32) -> ppt::ExtendedTimeNode {
+    ppt::ExtendedTimeNode {
+        atom: ppt::TimeNodeAtom {
+            node_type: Some(ppt::TimeNodeKind::Behavior),
+            duration_ms: Some(duration_ms),
+            fill: Some(ppt::TimeNodeFill::HoldUntilParentEnds),
+            ..Default::default()
+        },
+        behavior: Some(value),
+        ..Default::default()
+    }
+}
+
+/// The PowerPoint 97 fallback for a shape's first entrance effect.
+fn legacy(animation: &EffectInstance) -> Option<ppt::AnimationInfo> {
+    use ppt::LegacyAnimationEffect as E;
+    if animation.effect.preset_class() != "entr" {
+        return None;
+    }
+    let (effect, direction) = match animation.effect.preset_id() {
+        1 => (E::Cut, 0),
+        10 => (E::Fade, 0),
+        22 => (
+            E::Wipe,
+            match animation.direction {
+                Some(Direction::Down) => 1,
+                Some(Direction::Left) => 2,
+                Some(Direction::Up) => 3,
+                _ => 0,
+            },
+        ),
+        _ => return None,
+    };
+    let mut info = ppt::AnimationInfo::new();
+    info.legacy_atom = Some(ppt::LegacyAnimationAtom {
+        build_type: ppt::LegacyAnimationBuild::OneBuild,
+        effect,
+        effect_direction: direction,
+        automatic: animation.trigger != Trigger::OnClick,
+        play: true,
+        delay_time_ms: i32::try_from(animation.delay).unwrap_or(i32::MAX),
+        order_id: i16::try_from(animation.order).unwrap_or(i16::MAX),
+        ..Default::default()
+    });
+    Some(info)
+}
+
+fn position(target: u32, axis: &str, outside: &str, entrance: bool) -> ppt::TimeNodeBehavior {
+    let original = if axis == "ppt_x" { "#ppt_x" } else { "#ppt_y" };
+    let (start, end) = if entrance {
+        (outside, original)
+    } else {
+        (original, outside)
+    };
+    let entries = [(0, start), (1000, end)].map(|(time, v)| ppt::TimeAnimationValue {
+        time,
+        value: Some(ppt::TimeVariantValue::String(v.into())),
+        formula: None,
+    });
+    ppt::TimeNodeBehavior::Animate(ppt::TimeAnimateBehavior {
+        atom: ppt::TimeAnimateBehaviorAtom {
+            calculation_mode: Some(ppt::TimeAnimateCalculationMode::Linear),
+            by_used: false,
+            from_used: false,
+            to_used: false,
+            animation_values_used: true,
+            value_type: Some(ppt::TimeAnimateValueType::Number),
+        },
+        values: Some(ppt::TimeAnimationValueList {
+            entries: Vec::from(entries),
+        }),
+        by: None,
+        from: None,
+        to: None,
+        behavior: behavior(target, Some(axis)),
+    })
+}
+
+fn effect(animation: &EffectInstance, target: u32) -> Option<ppt::ExtendedTimeNode> {
+    use ppt::{
+        TimeEffectFilter as F, TimeEffectType as T, TimeNodeBehavior as B, TimeNodeProperty as P,
+    };
+    let class = match animation.effect.preset_class() {
+        "entr" => T::Entrance,
+        "exit" => T::Exit,
+        "emph" => T::Emphasis,
+        _ => return None,
+    };
+    let id = animation.effect.preset_id();
+    let entrance = class == T::Entrance;
+    let role = match animation.trigger {
+        Trigger::OnClick => ppt::TimeEffectNodeType::ClickEffect,
+        Trigger::WithPrevious => ppt::TimeEffectNodeType::WithPrevious,
+        Trigger::AfterPrevious => ppt::TimeEffectNodeType::AfterPrevious,
+    };
+    let mut group = node(ppt::TimeNodeKind::Parallel, role);
+    let properties = &mut group.properties.as_mut()?.properties;
+    properties.extend([P::EffectId(i32::try_from(id).ok()?), P::EffectType(class)]);
+    let duration = match animation.duration {
+        Duration::Finite(ms) => i32::try_from(ms).unwrap_or(i32::MAX),
+        Duration::Indefinite => -1,
+    };
+    let value = match (class, id) {
+        (T::Entrance | T::Exit, 1) => visibility(target, entrance),
+        (T::Entrance | T::Exit, 2) => {
+            use Direction::{Down, DownLeft, DownRight, Left, Right, Up, UpLeft, UpRight};
+            let x = match animation.direction {
+                Some(Left | UpLeft | DownLeft) => "-#ppt_w/2",
+                Some(Right | UpRight | DownRight) => "1+#ppt_w/2",
+                _ => "#ppt_x",
+            };
+            let y = match animation.direction {
+                Some(Up | UpLeft | UpRight) => "-#ppt_h/2",
+                Some(Down | DownLeft | DownRight) | None => "1+#ppt_h/2",
+                _ => "#ppt_y",
+            };
+            if entrance {
+                group.children.push(leaf(visibility(target, true), 1));
+            }
+            group
+                .children
+                .push(leaf(position(target, "ppt_x", x, entrance), duration));
+            position(target, "ppt_y", y, entrance)
+        },
+        (T::Entrance | T::Exit, 9 | 10 | 22) => {
+            let filter = match id {
+                9 => F::Dissolve,
+                10 => F::Fade,
+                _ => match animation.direction {
+                    Some(Direction::Up) => F::WipeUp,
+                    Some(Direction::Left) => F::WipeLeft,
+                    Some(Direction::Down) => F::WipeDown,
+                    _ => F::WipeRight,
+                },
+            };
+            if entrance {
+                group.children.push(leaf(visibility(target, true), 1));
+            }
+            B::Effect(ppt::TimeEffectBehavior {
+                atom: ppt::TimeEffectBehaviorAtom {
+                    transition: Some(if entrance {
+                        ppt::TimeEffectTransition::In
+                    } else {
+                        ppt::TimeEffectTransition::Out
+                    }),
+                    filter_used: true,
+                    progress_used: false,
+                    runtime_context_used: false,
+                },
+                filter: Some(filter),
+                progress: None,
+                runtime_context: None,
+                behavior: behavior(target, None),
+            })
+        },
+        (T::Emphasis, 8) => B::Rotation(ppt::TimeRotationBehavior {
+            atom: ppt::TimeRotationBehaviorAtom {
+                by_degrees: Some(360.0),
+                from_degrees: None,
+                to_degrees: None,
+                direction: None,
+            },
+            behavior: behavior(target, Some("r")),
+        }),
+        (T::Emphasis, 6) => B::Scale(ppt::TimeScaleBehavior {
+            atom: ppt::TimeScaleBehaviorAtom {
+                by_percent: Some((150.0, 150.0)),
+                from_percent: None,
+                to_percent: None,
+                zoom_contents: None,
+            },
+            behavior: behavior(target, None),
+        }),
+        _ => return None,
+    };
+    group.children.push(leaf(value, duration));
+    if let Some(id) = animation
+        .group_id
+        .and_then(|g| i32::try_from(g.value()).ok())
+    {
+        properties.push(P::GroupId(id));
+    }
+    if animation.auto_reverse {
+        group.modifiers.push(ppt::TimeModifier::AutomaticReverse(1));
+    }
+
+    group.begin_conditions.push(condition(
+        ppt::TimeConditionType::Begin,
+        ppt::TimeTriggerEvent::None,
+        i32::try_from(animation.delay).unwrap_or(i32::MAX),
+    ));
+    Some(group)
+}
+
+pub(super) fn write(
+    builder: &mut Builder,
+    slide: usize,
+    sequence: &Sequence,
+    targets: &HashMap<u32, usize>,
+    recorder: &mut Recorder<'_>,
+) -> Result<()> {
+    use ppt::{
+        TimeConditionType as C, TimeEffectNodeType as R, TimeNodeKind as N, TimeTriggerEvent as E,
+    };
+    let location = Location::Slide { slide };
+    let mut main = node(N::Sequential, R::MainSequence);
+    main.atom.duration_ms = Some(-1);
+    main.sequence_data = Some(ppt::TimeSequenceData {
+        concurrent: Some(true),
+        next_action: Some(ppt::TimeSequenceNextAction::SeekToNaturalEnd),
+        previous_action: None,
+    });
+    main.begin_conditions.push(condition(C::Next, E::OnNext, 0));
+    main.end_conditions
+        .push(condition(C::Previous, E::OnPrevious, 0));
+    let mut legacy_targets = HashSet::new();
+    for animation in &sequence.animations {
+        let Some(&index) = targets.get(&animation.shape_id) else {
+            recorder.dropped(Category::Animations, location, Reason::NotRepresentable)?;
+            continue;
+        };
+        let id = builder.slide_shape_id(slide, index).map_err(write_error)?;
+        let Some(effect) =
+            effect(animation, id).filter(|_| animation.sequence_context == SequenceContext::Main)
+        else {
+            recorder.dropped(Category::Animations, location, Reason::NotYetSupported)?;
+            continue;
+        };
+        if legacy_targets.insert(index)
+            && let Some(info) = legacy(animation)
+        {
+            builder
+                .set_shape_animation(slide, index, info)
+                .map_err(write_error)?;
+        }
+        if animation.trigger == Trigger::OnClick || main.children.is_empty() {
+            let mut click = node(N::Sequential, R::ClickParallel);
+            click.begin_conditions.push(condition(
+                C::Begin,
+                E::None,
+                if animation.trigger == Trigger::OnClick {
+                    -1
+                } else {
+                    0
+                },
+            ));
+            main.children.push(click);
+        }
+        let click = main.children.last_mut().expect("click group was added");
+        if animation.trigger != Trigger::WithPrevious || click.children.is_empty() {
+            click.children.push(node(N::Parallel, R::AfterGroup));
+        }
+        click
+            .children
+            .last_mut()
+            .expect("effect group was added")
+            .children
+            .push(effect);
+        recorder.converted(Category::Animations, 1);
+        if animation.effect.preset_class() == "emph"
+            || animation.auto_reverse
+            || animation.repeat.is_some()
+            || animation.speed.is_some()
+            || animation.time_filter.is_some()
+        {
+            recorder.degraded(Category::Animations, location, Reason::Approximated)?;
+        }
+    }
+    if !main.children.is_empty() {
+        let mut root = node(N::Parallel, R::TimingRoot);
+        root.atom.duration_ms = Some(-1);
+        root.atom.restart = Some(ppt::TimeNodeRestart::Never);
+        root.children.push(main);
+        builder
+            .set_animation_tree(slide, &root)
+            .map_err(write_error)?;
+    }
+    let mut builds = ppt::BuildList::new();
+    for build in &sequence.paragraph_builds {
+        use litchi_pptx::animations::ParagraphBuildType as X;
+        let Some(&index) = targets.get(&build.shape_id) else {
+            recorder.dropped(Category::Animations, location, Reason::NotRepresentable)?;
+            continue;
+        };
+        let (automatic, delay) = match build.auto_advance {
+            Duration::Finite(ms) => (true, ms),
+            Duration::Indefinite => (false, 0),
+        };
+        if !build.templates.is_empty() {
+            recorder.degraded(Category::Animations, location, Reason::Approximated)?;
+        }
+        builds.add_build(ppt::BuildListEntry::Paragraph(ppt::ParagraphBuild {
+            atom: ppt::BuildAtom {
+                build_id: build.group_id.value(),
+                shape_id_ref: builder.slide_shape_id(slide, index).map_err(write_error)?,
+                expanded: true,
+                ui_expanded: build.ui_expand,
+            },
+            paragraph: ppt::ParagraphBuildAtom {
+                build_type: match build.build_type {
+                    X::AllAtOnce => ppt::ParagraphBuildType::AllAtOnce,
+                    X::Whole => ppt::ParagraphBuildType::AsAWhole,
+                    X::Paragraph => ppt::ParagraphBuildType::BuildByNthLevel,
+                    X::Custom => ppt::ParagraphBuildType::CustomBuild,
+                },
+                build_level: build.build_level,
+                animate_background: build.animate_background,
+                reverse: build.reverse,
+                user_set_animate_background: !build.auto_update_animate_background,
+                automatic,
+                delay_time_ms: delay,
+            },
+            levels: Vec::new(),
+        }));
+    }
+    if !builds.builds.is_empty() {
+        builder
+            .set_animation_builds(slide, &builds)
+            .map_err(write_error)?;
+    }
+    if !sequence.diagram_builds.is_empty()
+        || !sequence.graphic_builds.is_empty()
+        || !sequence.ole_chart_builds.is_empty()
+    {
+        recorder.degraded(Category::Animations, location, Reason::Approximated)?;
+    }
+    Ok(())
+}

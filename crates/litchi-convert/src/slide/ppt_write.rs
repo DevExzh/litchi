@@ -1,15 +1,9 @@
 //! Writes the neutral model as a PPT presentation with `litchi-ppt`'s
 //! builder.
 //!
-//! PPT has no layout part and the builder writes one default master, so the
-//! decorative shapes of each slide's layout and master are drawn on the
-//! slide itself, behind its own shapes, and inherited text formatting is
-//! already explicit in the model.
+//! Slide masters and layouts are mapped to native master drawings.
 
 use litchi_core::{FileFormat, Position, RGBColor};
-use litchi_ppt::animation::{
-    AnimationInfo, LegacyAnimationAtom, LegacyAnimationBuild, LegacyAnimationEffect,
-};
 use litchi_ppt::odraw::Native;
 use litchi_ppt::writer::shape_style::{
     ArrowSize as PptArrowSize, ArrowStyle, FillType, LineDashStyle,
@@ -22,7 +16,6 @@ use litchi_ppt::writer::{
     SlideTiming, Table as PptTable, TextAlign, TextAnchor, TextColor, TextInsets, TextLayout,
     TextRun as PptTextRun,
 };
-use litchi_pptx::animations::{Direction as PptxDirection, Effect as PptxEffect, Trigger};
 use std::collections::HashMap;
 
 use super::model::Preset;
@@ -35,7 +28,7 @@ use super::presets;
 use crate::error::{Error, Result};
 use crate::report::{Category, ImageKind, Location, Reason, Recorder, ShapeContainer};
 
-fn write_error(error: litchi_ppt::writer::WriteError) -> Error {
+pub(super) fn write_error(error: litchi_ppt::writer::WriteError) -> Error {
     Error::write(
         FileFormat::Ppt,
         litchi_ppt::Error::Corrupted(error.to_string()),
@@ -53,87 +46,8 @@ pub(crate) fn write(deck: &Deck, recorder: &mut Recorder<'_>) -> Result<litchi_p
         fonts: HashMap::new(),
         pictures: HashMap::new(),
     };
-    for _ in 1..deck.masters.len() {
-        writer.builder.add_master().map_err(write_error)?;
-    }
-    let mut omitted_master_content = false;
-    for (master_index, master) in deck.masters.iter().enumerate() {
-        for shape in &master.shapes {
-            if shape.placeholder.is_some() {
-                continue;
-            }
-            if let ShapeKind::Picture { image, crop } = &shape.kind {
-                let Some(xfrm) = shape.xfrm else {
-                    omitted_master_content = true;
-                    continue;
-                };
-                let Some(source) = deck.images.get(image.0) else {
-                    omitted_master_content = true;
-                    continue;
-                };
-                let Some(blip_id) = writer.master_picture(image.0, source, master_index)? else {
-                    continue;
-                };
-                writer
-                    .builder
-                    .add_master_picture_id(
-                        master_index,
-                        emu_to_points(xfrm.x),
-                        emu_to_points(xfrm.y),
-                        emu_to_points(xfrm.cx).max(1),
-                        emu_to_points(xfrm.cy).max(1),
-                        blip_id,
-                    )
-                    .map_err(write_error)?;
-                writer.recorder.converted(Category::Images, 1);
-                if *crop != super::model::Crop::default() {
-                    writer.recorder.degraded(
-                        Category::Images,
-                        Location::Master {
-                            index: master_index,
-                        },
-                        Reason::Approximated,
-                    )?;
-                }
-                continue;
-            }
-            let Some(text) = shape.text.as_ref().map(TextBody::text) else {
-                omitted_master_content = true;
-                continue;
-            };
-            let Some(xfrm) = shape.xfrm else {
-                omitted_master_content = true;
-                continue;
-            };
-            writer
-                .builder
-                .add_master_text_box(
-                    master_index,
-                    emu_to_points(xfrm.x),
-                    emu_to_points(xfrm.y),
-                    emu_to_points(xfrm.cx).max(1),
-                    emu_to_points(xfrm.cy).max(1),
-                    text,
-                )
-                .map_err(write_error)?;
-        }
-        if master.layouts.iter().any(|layout| {
-            layout
-                .shapes
-                .iter()
-                .any(|shape| shape.placeholder.is_none())
-        }) {
-            omitted_master_content = true;
-        }
-    }
-    if omitted_master_content {
-        writer.recorder.dropped(
-            Category::MastersLayouts,
-            Location::Document,
-            Reason::NotRepresentable,
-        )?;
-    }
-    writer.write()?;
+    let masters = writer.masters()?;
+    writer.write(&masters)?;
     let Writer { mut builder, .. } = writer;
     let package = builder
         .build()
@@ -244,6 +158,26 @@ fn collect_equations<'a>(
     }
 }
 
+struct MasterMap {
+    main: usize,
+    layouts: Vec<usize>,
+}
+
+fn layout_geometry(role: super::model::LayoutRole) -> litchi_ppt::writer::spec::SlideLayoutType {
+    use super::model::LayoutRole as R;
+    use litchi_ppt::writer::spec::SlideLayoutType as G;
+    match role {
+        R::Title => G::TitleSlide,
+        R::TitleOnly => G::TitleOnly,
+        R::TwoContent | R::Comparison => G::TwoColumns,
+        R::TitleAndContent | R::SectionHeader | R::ContentWithCaption | R::PictureWithCaption => {
+            G::TitleBody
+        },
+        R::VerticalTitleAndText => G::VerticalTitleBody,
+        _ => G::Blank,
+    }
+}
+
 struct Writer<'d, 'r, 'o> {
     deck: &'d Deck,
     recorder: &'r mut Recorder<'o>,
@@ -281,40 +215,218 @@ impl Space {
 }
 
 impl Writer<'_, '_, '_> {
-    fn write(&mut self) -> Result<()> {
+    fn masters(&mut self) -> Result<Vec<MasterMap>> {
+        let mut maps = Vec::new();
+        for (index, master) in self.deck.masters.iter().enumerate() {
+            let main = if index == 0 {
+                0
+            } else {
+                self.builder.add_master().map_err(write_error)?
+            };
+            let master_location = Location::Master { index };
+            let mut drawing = Vec::new();
+            self.master_drawing(
+                &master.shapes,
+                false,
+                Space::IDENTITY,
+                master_location,
+                &mut drawing,
+            )?;
+            self.builder
+                .set_master_shapes(main, drawing)
+                .map_err(write_error)?;
+            let mut layouts = Vec::new();
+            let mut has_title = false;
+            for (n, layout) in master.layouts.iter().enumerate() {
+                let location = Location::Layout { index: n };
+                if layout.shapes.is_empty() && !layout.hide_master_shapes {
+                    layouts.push(main);
+                    continue;
+                }
+                let title = layout.role == super::model::LayoutRole::Title && !has_title;
+                let layout_master = if title {
+                    has_title = true;
+                    self.builder.add_title_master(main)
+                } else {
+                    self.builder.add_master()
+                }
+                .map_err(write_error)?;
+                let mut drawing = Vec::new();
+                // Put the effective decorations on the selected master. A
+                // title master still links to its main master for text styles.
+                if !layout.hide_master_shapes {
+                    for shape in master.shapes.iter().filter(|s| s.placeholder.is_none()) {
+                        self.master_drawing(
+                            std::slice::from_ref(shape),
+                            false,
+                            Space::IDENTITY,
+                            location,
+                            &mut drawing,
+                        )?;
+                    }
+                }
+                self.master_drawing(
+                    &layout.shapes,
+                    title,
+                    Space::IDENTITY,
+                    location,
+                    &mut drawing,
+                )?;
+                self.builder
+                    .set_master_shapes(layout_master, drawing)
+                    .map_err(write_error)?;
+                layouts.push(layout_master);
+            }
+            maps.push(MasterMap { main, layouts });
+        }
+        Ok(maps)
+    }
+
+    fn master_drawing(
+        &mut self,
+        shapes: &[Shape],
+        title: bool,
+        space: Space,
+        location: Location,
+        out: &mut Vec<(ShapeProperties, ShapeOptions)>,
+    ) -> Result<()> {
+        use litchi_ppt::PlaceholderKind as P;
+        for shape in shapes {
+            let Some(xfrm) = shape.xfrm.map(|x| space.apply(x)) else {
+                if shape.placeholder.is_none() {
+                    self.recorder.dropped(
+                        Category::MastersLayouts,
+                        location,
+                        Reason::UnreadableSource,
+                    )?;
+                }
+                continue;
+            };
+            if let ShapeKind::Group { children, child } = &shape.kind {
+                if child.2 <= 0 || child.3 <= 0 {
+                    self.recorder.dropped(
+                        Category::MastersLayouts,
+                        location,
+                        Reason::UnreadableSource,
+                    )?;
+                    continue;
+                }
+                self.master_drawing(
+                    children,
+                    title,
+                    Space {
+                        offset: (xfrm.x as f64, xfrm.y as f64),
+                        scale: (
+                            xfrm.cx as f64 / child.2 as f64,
+                            xfrm.cy as f64 / child.3 as f64,
+                        ),
+                        child: (child.0 as f64, child.1 as f64),
+                    },
+                    location,
+                    out,
+                )?;
+                self.recorder
+                    .degraded(Category::Shapes, location, Reason::Approximated)?;
+                continue;
+            }
+            let Some((properties, mut options)) = self.drawing_shape(shape, xfrm, location)? else {
+                self.recorder.dropped(
+                    Category::MastersLayouts,
+                    location,
+                    Reason::NotRepresentable,
+                )?;
+                continue;
+            };
+            if let Some(ph) = shape.placeholder {
+                let kind = match ph.kind {
+                    PlaceholderKind::Title
+                    | PlaceholderKind::CenterTitle
+                    | PlaceholderKind::VerticalTitle => {
+                        if title {
+                            P::MasterCenterTitle
+                        } else {
+                            P::MasterTitle
+                        }
+                    },
+                    PlaceholderKind::Date => P::MasterDate,
+                    PlaceholderKind::SlideNumber => P::MasterSlideNumber,
+                    PlaceholderKind::Footer => P::MasterFooter,
+                    PlaceholderKind::Header | PlaceholderKind::SlideImage => {
+                        self.recorder.dropped(
+                            Category::Placeholders,
+                            location,
+                            Reason::NotRepresentable,
+                        )?;
+                        continue;
+                    },
+                    _ => {
+                        if title {
+                            P::MasterSubTitle
+                        } else {
+                            P::MasterBody
+                        }
+                    },
+                };
+                options = options.placeholder(kind);
+            }
+            out.push((properties, options));
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, masters: &[MasterMap]) -> Result<()> {
         let deck = self.deck;
         for (index, slide) in deck.slides.iter().enumerate() {
             let number = self.builder.add_slide().map_err(write_error)?;
+            let chosen = masters.get(slide.master);
+            let selected = chosen.map_or(0, |m| {
+                slide
+                    .layout
+                    .and_then(|n| m.layouts.get(n))
+                    .copied()
+                    .unwrap_or(m.main)
+            });
             self.builder
-                .set_slide_master(index, slide.master)
+                .set_slide_master(index, selected)
                 .map_err(write_error)?;
             let location = Location::Slide { slide: index };
             // The background, then the layout and master decorations.
             let master = deck.masters.get(slide.master);
             let layout = master
                 .and_then(|master| slide.layout.and_then(|layout| master.layouts.get(layout)));
-            let background = slide
-                .background
-                .clone()
-                .or_else(|| layout.and_then(|layout| layout.background.clone()))
-                .or_else(|| master.and_then(|master| master.background.clone()));
-            let white = |fill: &Fill| matches!(fill, Fill::Solid { color, alpha: 100_000 } if color.rgb() == RGBColor::new(0xFF, 0xFF, 0xFF));
-            if let Some(fill) = background
-                .filter(|fill| !matches!(fill, Fill::Inherit | Fill::None) && !white(fill))
-            {
-                let mut shape = Shape::new(0, ShapeKind::Shape { text_box: false });
-                shape.xfrm = Some(Xfrm {
-                    cx: deck.width,
-                    cy: deck.height,
-                    ..Xfrm::default()
-                });
-                shape.fill = fill;
-                shape.line = Line::None;
-                shape.name = Some("Background".to_owned());
-                self.shape(number, &shape, Space::IDENTITY, location)?;
-                self.recorder
-                    .degraded(Category::Backgrounds, location, Reason::Approximated)?;
+            if let Some(layout) = layout {
+                let mut placeholders = [0; 8];
+                for (out, kind) in placeholders.iter_mut().zip(
+                    layout
+                        .shapes
+                        .iter()
+                        .filter_map(|s| s.placeholder.and_then(|p| ppt_placeholder(p.kind))),
+                ) {
+                    *out = kind as u8;
+                }
+                self.builder
+                    .set_slide_layout(
+                        index,
+                        layout_geometry(layout.role),
+                        placeholders,
+                        !slide.hide_master_shapes,
+                    )
+                    .map_err(write_error)?;
             }
+            if let Some(fill) = slide
+                .background
+                .as_ref()
+                .or_else(|| layout.and_then(|layout| layout.background.as_ref()))
+                .or_else(|| master.and_then(|master| master.background.as_ref()))
+                .filter(|fill| !matches!(fill, Fill::Inherit))
+            {
+                let style = self.fill(fill, location, Category::Backgrounds)?;
+                self.builder
+                    .set_slide_background(number, Some(style))
+                    .map_err(write_error)?;
+                self.recorder.converted(Category::Backgrounds, 1);
+            }
+            let mut targets = HashMap::new();
             for (shape_index, shape) in slide.shapes.iter().enumerate() {
                 let location = Location::Shape {
                     container: ShapeContainer::Slide(index),
@@ -329,12 +441,17 @@ impl Writer<'_, '_, '_> {
                     .builder
                     .slide_shape_count(number)
                     .map_err(write_error)?;
-                self.animation(
+                if slide.timing.is_some() && after == before + 1 {
+                    targets.insert(shape.id, before);
+                }
+            }
+            if let Some(sequence) = &slide.timing {
+                super::animation::write(
+                    &mut self.builder,
                     number,
-                    (after == before.saturating_add(1)).then_some(before),
-                    shape,
-                    slide.timing.as_ref(),
-                    location,
+                    sequence,
+                    &targets,
+                    self.recorder,
                 )?;
             }
             if let Some(notes) = &slide.notes {
@@ -413,81 +530,6 @@ impl Writer<'_, '_, '_> {
                     Reason::NotRepresentable,
                 )?,
             }
-        }
-        Ok(())
-    }
-
-    fn animation(
-        &mut self,
-        slide: usize,
-        shape_index: Option<usize>,
-        shape: &Shape,
-        timing: Option<&litchi_pptx::animations::Sequence>,
-        location: Location,
-    ) -> Result<()> {
-        let Some(timing) = timing else {
-            return Ok(());
-        };
-        for animation in timing
-            .animations
-            .iter()
-            .filter(|animation| animation.shape_id == shape.id)
-        {
-            let Some(shape_index) = shape_index else {
-                self.recorder
-                    .dropped(Category::Animations, location, Reason::NotRepresentable)?;
-                continue;
-            };
-            let (effect, direction) = match animation.effect {
-                PptxEffect::Fade => (LegacyAnimationEffect::Fade, 0),
-                PptxEffect::Wipe => {
-                    let direction = match animation.direction {
-                        None | Some(PptxDirection::Right) => 0,
-                        Some(PptxDirection::Down) => 1,
-                        Some(PptxDirection::Left) => 2,
-                        Some(PptxDirection::Up) => 3,
-                        _ => {
-                            self.recorder.dropped(
-                                Category::Animations,
-                                location,
-                                Reason::NotRepresentable,
-                            )?;
-                            continue;
-                        },
-                    };
-                    (LegacyAnimationEffect::Wipe, direction)
-                },
-                _ => {
-                    self.recorder.dropped(
-                        Category::Animations,
-                        location,
-                        Reason::NotYetSupported,
-                    )?;
-                    continue;
-                },
-            };
-            let mut atom = LegacyAnimationAtom {
-                build_type: LegacyAnimationBuild::OneBuild,
-                effect,
-                effect_direction: direction,
-                automatic: matches!(
-                    animation.trigger,
-                    Trigger::AfterPrevious | Trigger::WithPrevious
-                ),
-                play: true,
-                delay_time_ms: i32::try_from(animation.delay).unwrap_or(i32::MAX),
-                order_id: i16::try_from(animation.order).unwrap_or(i16::MAX),
-                ..LegacyAnimationAtom::default()
-            };
-            if atom.delay_time_ms < 0 {
-                atom.delay_time_ms = 0;
-            }
-            let mut info = AnimationInfo::new();
-            info.legacy_atom = Some(atom);
-            self.builder
-                .set_shape_animation(slide, shape_index, info)
-                .map_err(write_error)?;
-            self.recorder.converted(Category::Animations, 1);
         }
         Ok(())
     }
@@ -685,35 +727,102 @@ impl Writer<'_, '_, '_> {
         Ok(Some((bytes, kind)))
     }
 
-    fn master_picture(
+    fn chart(
         &mut self,
-        image: usize,
-        source: &litchi_pptx::authoring::Image,
-        master: usize,
-    ) -> Result<Option<litchi_ppt::writer::PictureId>> {
-        if let Some(known) = self.pictures.get(&image) {
-            return Ok(*known);
-        }
-        let location = Location::Master { index: master };
-        let Some((bytes, kind)) = self.prepare_picture(source, location)? else {
-            self.pictures.insert(image, None);
-            return Ok(None);
+        slide: usize,
+        frame: Option<Xfrm>,
+        spec: &super::model::chart::Spec,
+        location: Location,
+    ) -> Result<()> {
+        use super::model::chart::Kind;
+        use litchi_ppt::builder::{Chart, ChartKind};
+        let Some(frame) = frame else {
+            return self
+                .recorder
+                .dropped(Category::Charts, location, Reason::UnreadableSource);
         };
-        let id = match self.builder.add_picture_data_as(bytes, kind) {
-            Ok(id) => Some(id),
-            Err(_) => {
-                self.recorder.dropped(
-                    Category::Images,
+        let limits = self.recorder.options().image_limits;
+        let preview = super::chart_preview::render(spec, &limits)
+            .and_then(|emf| {
+                litchi_imgconv::convert_metafile(
+                    &emf,
+                    litchi_imgconv::InputFormat::Emf,
+                    litchi_imgconv::OutputFormat::Png,
+                    litchi_imgconv::Options::default().limits(limits),
+                )
+                .ok()
+            })
+            .map(|image| {
+                self.builder
+                    .add_picture_data_as(image.bytes, PictureKind::Png)
+            })
+            .transpose()
+            .map_err(write_error)?;
+        let kind = match spec.variant().kind {
+            Kind::Column | Kind::Bar => Some(ChartKind::Bar),
+            Kind::Line => Some(ChartKind::Line),
+            Kind::Pie => Some(ChartKind::Pie),
+            _ => None,
+        };
+        let embedded = if let Some(kind) = kind {
+            let mut chart = Chart::new(kind);
+            if let Some(picture) = preview {
+                chart.set_preview(picture);
+            }
+            if let Some(title) = spec.title() {
+                chart.set_title(title);
+            }
+            chart.set_categories(spec.categories().iter().cloned());
+            spec.series().iter().all(|series| {
+                chart
+                    .add_series(Some(&series.name), series.values.clone())
+                    .is_ok()
+            }) && self
+                .builder
+                .add_chart(
+                    slide,
+                    emu_to_points(frame.x),
+                    emu_to_points(frame.y),
+                    emu_to_points(frame.cx),
+                    emu_to_points(frame.cy),
+                    chart,
+                )
+                .is_ok()
+        } else {
+            false
+        };
+        if !embedded {
+            if let Some(picture) = preview {
+                self.builder
+                    .add_shape_with(
+                        slide,
+                        ShapeProperties {
+                            shape_type: ShapeType::Picture,
+                            x: clamp32(frame.x),
+                            y: clamp32(frame.y),
+                            width: clamp32(frame.cx.max(0)),
+                            height: clamp32(frame.cy.max(0)),
+                            picture_index: Some(picture),
+                            fill: Some(FillStyle::picture(picture)),
+                            ..Default::default()
+                        },
+                        ShapeOptions::new(),
+                    )
+                    .map_err(write_error)?;
+                return self.recorder.degraded(
+                    Category::Charts,
                     location,
-                    Reason::ImageConversionFailed {
-                        from: super::pptx::image_kind(source.kind),
-                    },
-                )?;
-                None
-            },
-        };
-        self.pictures.insert(image, id);
-        Ok(id)
+                    Reason::ReplacedByPicture,
+                );
+            }
+            return self
+                .recorder
+                .dropped(Category::Charts, location, Reason::NotRepresentable);
+        }
+        self.recorder.converted(Category::Charts, 1);
+        // Graph preserves the cached data and title. Its axes, legend and style use Graph defaults.
+        self.recorder
+            .degraded(Category::Charts, location, Reason::Approximated)
     }
 
     #[allow(
@@ -754,11 +863,7 @@ impl Writer<'_, '_, '_> {
                 }
                 return Ok(());
             },
-            ShapeKind::Chart(_) => {
-                self.recorder
-                    .dropped(Category::Charts, location, Reason::NotYetSupported)?;
-                return Ok(());
-            },
+            ShapeKind::Chart(spec) => return self.chart(slide, xfrm, spec, location),
             ShapeKind::Table(table) => {
                 let Some(xfrm) = xfrm else { return Ok(()) };
                 let rows = table.rows.len();
@@ -785,9 +890,29 @@ impl Writer<'_, '_, '_> {
                 for (row, (height, cells)) in table.rows.iter().enumerate() {
                     let _ = converted.set_row_height(row, emu_to_points(*height).max(1));
                     for (column, cell) in cells.iter().enumerate().take(columns) {
-                        let text = cell.text.text();
-                        if !text.is_empty() {
-                            let _ = converted.set_cell_text(row, column, &text);
+                        if cell.grid_span == 0 || cell.row_span == 0 {
+                            continue;
+                        }
+                        if (cell.grid_span > 1 || cell.row_span > 1)
+                            && converted
+                                .merge_cells(
+                                    row,
+                                    column,
+                                    cell.row_span as usize,
+                                    cell.grid_span as usize,
+                                )
+                                .is_err()
+                        {
+                            lossy = true;
+                        }
+                        if !cell.text.is_empty() {
+                            converted
+                                .set_cell_paragraphs(
+                                    row,
+                                    column,
+                                    self.paragraphs(&cell.text, location)?,
+                                )
+                                .map_err(write_error)?;
                         }
                         if let Some(Fill::Solid { color, alpha }) = cell.fill.as_ref() {
                             if *alpha > 0 {
@@ -800,13 +925,12 @@ impl Writer<'_, '_, '_> {
                             if *alpha != 100_000 {
                                 lossy = true;
                             }
-                        } else if cell.fill.is_some() {
+                        } else if !matches!(cell.fill, None | Some(Fill::None | Fill::Inherit)) {
                             lossy = true;
                         }
-                        let mut border_style = None;
                         for (index, border) in cell.borders.iter().enumerate() {
                             let Some(Line::Solid { color, width, .. }) = border else {
-                                if border.is_some() {
+                                if !matches!(border, None | Some(Line::None | Line::Inherit)) {
                                     lossy = true;
                                 }
                                 continue;
@@ -815,10 +939,6 @@ impl Writer<'_, '_, '_> {
                                 color: shape_color(*color).to_rgbx(),
                                 width_pt: emu_to_points(width.unwrap_or(9_525)).max(1),
                             };
-                            if border_style.is_some_and(|known| known != candidate) {
-                                lossy = true;
-                            }
-                            border_style = Some(candidate);
                             let side = match index {
                                 0 => PptCellBorderSide::Left,
                                 1 => PptCellBorderSide::Top,
@@ -826,9 +946,6 @@ impl Writer<'_, '_, '_> {
                                 _ => PptCellBorderSide::Bottom,
                             };
                             let _ = converted.set_cell_border(row, column, side, candidate);
-                        }
-                        if cell.grid_span != 1 || cell.row_span != 1 {
-                            lossy = true;
                         }
                     }
                 }
@@ -996,7 +1113,7 @@ impl Writer<'_, '_, '_> {
             },
             _ => {},
         }
-        let Some(mut xfrm) = xfrm else {
+        let Some(xfrm) = xfrm else {
             if shape.text.as_ref().is_some_and(|text| !text.is_empty()) {
                 self.recorder
                     .dropped(Category::Text, location, Reason::UnreadableSource)?;
@@ -1020,15 +1137,35 @@ impl Writer<'_, '_, '_> {
             self.recorder.converted(Category::Shapes, 1);
             return Ok(());
         }
+        if let Some((properties, options)) = self.drawing_shape(shape, xfrm, location)? {
+            self.builder
+                .add_shape_with(slide, properties, options)
+                .map_err(write_error)?;
+            self.recorder.converted(Category::Shapes, 1);
+        }
+        Ok(())
+    }
+
+    fn drawing_shape(
+        &mut self,
+        shape: &Shape,
+        mut xfrm: Xfrm,
+        location: Location,
+    ) -> Result<Option<(ShapeProperties, ShapeOptions)>> {
         // OfficeArt stores the bounds of a shape turned by 45 to 135 or 225
         // to 315 degrees with width and height exchanged.
         let degrees = f64::from(xfrm.rotation) / 60000.0;
         let normalized = degrees.rem_euclid(360.0);
         if (45.0..135.0).contains(&normalized) || (225.0..315.0).contains(&normalized) {
-            let (center_x, center_y) = (xfrm.x * 2 + xfrm.cx, xfrm.y * 2 + xfrm.cy);
+            let (center_x, center_y) = (
+                i128::from(xfrm.x) * 2 + i128::from(xfrm.cx),
+                i128::from(xfrm.y) * 2 + i128::from(xfrm.cy),
+            );
             std::mem::swap(&mut xfrm.cx, &mut xfrm.cy);
-            xfrm.x = (center_x - xfrm.cx) / 2;
-            xfrm.y = (center_y - xfrm.cy) / 2;
+            xfrm.x = ((center_x - i128::from(xfrm.cx)) / 2)
+                .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+            xfrm.y = ((center_y - i128::from(xfrm.cy)) / 2)
+                .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
         }
         let clamp = |value: i64| {
             i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX })
@@ -1049,7 +1186,7 @@ impl Writer<'_, '_, '_> {
         match &shape.kind {
             ShapeKind::Picture { image, crop } => {
                 let Some(id) = self.picture(image.0, location)? else {
-                    return Ok(());
+                    return Ok(None);
                 };
                 properties.shape_type = ShapeType::Picture;
                 properties.picture_index = Some(id);
@@ -1075,10 +1212,10 @@ impl Writer<'_, '_, '_> {
                     options = options.officeart_type(Native::from_raw(32));
                 }
             },
-            _ => return Ok(()),
+            _ => return Ok(None),
         }
         if !matches!(shape.kind, ShapeKind::Picture { .. }) {
-            properties.fill = Some(self.fill(&shape.fill, location)?);
+            properties.fill = Some(self.fill(&shape.fill, location, Category::Shapes)?);
             properties.line = Some(self.line(&shape.line, linear));
         } else if let Line::Solid { .. } = shape.line {
             properties.line = Some(self.line(&shape.line, false));
@@ -1122,28 +1259,13 @@ impl Writer<'_, '_, '_> {
                 },
             }
         }
-        let freeform = properties.freeform_geometry.is_some();
-        match self
-            .builder
-            .add_shape_with(slide, properties.clone(), options.clone())
-        {
-            Ok(()) => self.recorder.converted(Category::Shapes, 1),
-            Err(_) if freeform => {
-                // Geometry OfficeArt refuses becomes its bounding rectangle.
-                properties.freeform_geometry = None;
-                properties.shape_type = ShapeType::Rectangle;
-                self.recorder
-                    .degraded(Category::Shapes, location, Reason::Approximated)?;
-                self.builder
-                    .add_shape_with(slide, properties, options)
-                    .map_err(write_error)?;
-            },
-            Err(_) => {
-                self.recorder
-                    .dropped(Category::Shapes, location, Reason::UnreadableSource)?
-            },
+        if properties.freeform_geometry.is_some() && properties.validate().is_err() {
+            properties.freeform_geometry = None;
+            properties.shape_type = ShapeType::Rectangle;
+            self.recorder
+                .degraded(Category::Shapes, location, Reason::Approximated)?;
         }
-        Ok(())
+        Ok(Some((properties, options)))
     }
 
     /// Sets the shape type and geometry; returns whether the shape is a line.
@@ -1255,7 +1377,7 @@ impl Writer<'_, '_, '_> {
         }
     }
 
-    fn fill(&mut self, fill: &Fill, location: Location) -> Result<FillStyle> {
+    fn fill(&mut self, fill: &Fill, location: Location, category: Category) -> Result<FillStyle> {
         Ok(match fill {
             Fill::None | Fill::Inherit => FillStyle::none(),
             Fill::Solid { color, alpha } => {
@@ -1273,7 +1395,7 @@ impl Writer<'_, '_, '_> {
                 let last = stops.last().map_or(first, |stop| stop.1);
                 if stops.len() > 2 {
                     self.recorder
-                        .degraded(Category::Shapes, location, Reason::Approximated)?;
+                        .degraded(category, location, Reason::Approximated)?;
                 }
                 let degrees = (360 - (angle / 60000).rem_euclid(360)).rem_euclid(360);
                 FillStyle::gradient(
@@ -1290,7 +1412,7 @@ impl Writer<'_, '_, '_> {
                 style.fill_type = FillType::Pattern;
                 style.back_color = Some(shape_color(*background));
                 self.recorder
-                    .degraded(Category::Shapes, location, Reason::Approximated)?;
+                    .degraded(category, location, Reason::Approximated)?;
                 style
             },
             Fill::Picture(image) => match self.picture(image.0, location)? {
