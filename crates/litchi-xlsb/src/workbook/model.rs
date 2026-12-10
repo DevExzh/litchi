@@ -34,6 +34,8 @@ pub(crate) enum DrawingLoadPolicy {
 )]
 pub struct Workbook {
     pub(crate) package: OpcPackage,
+    #[cfg(feature = "encryption")]
+    pub(crate) encryption: crate::package::encryption::State,
     /// Owner-scoped bounded retention for parsed worksheet snapshots.
     pub(super) worksheet_cache: WorksheetCache,
     pub(super) worksheets: Vec<Worksheet>,
@@ -460,6 +462,8 @@ impl Workbook {
     pub fn styles(&self) -> &StylesTable {
         &self.styles
     }
+
+
 
     /// Unique strings loaded from `xl/sharedStrings.bin`, including rich-text
     /// and phonetic metadata when present.

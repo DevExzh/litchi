@@ -16,8 +16,7 @@
 //! | `open` (path) on `unix`/`windows`, `open_bytes`, `open_prepared` | source-backed OPC package | `Xlsb::from_source_package` |
 //! | [`SourceMode::Eager`], and paths elsewhere | eager `OpcPackage` | `Xlsb::from_opc_package` |
 //!
-//! XLSB has no decryption support, so `Locked::unlock` does not reach this
-//! handle.
+//! An unlocked encrypted workbook retains its encryption profile in the eager package.
 //!
 //! # Sheet names
 //!
@@ -248,6 +247,11 @@ impl Xlsb {
     /// Check retained source freshness while allowing an exact no-op replay
     /// to preserve the recipient's existing signature disposition.
     pub(crate) fn check_source_for_replay(&self) -> Result<()> {
+        #[cfg(feature = "encryption")]
+        if self.requires_reencryption() {
+            return Err(Error::new(Code::DocumentProtected, "editing requires a plaintext workbook")
+                .with_format(FileFormat::Xlsb));
+        }
         self.0.owner.ensure_current()
     }
 
@@ -427,6 +431,12 @@ impl Xlsb {
     /// Atomically save this immutable snapshot to a filesystem path.
     pub(crate) fn save_to(&self, path: &Path, options: &crate::save::SaveOptions) -> Result<u64> {
         write::save_to(self, path, options)
+    }
+
+    /// Whether ordinary output would discard this workbook's encryption.
+    #[cfg(feature = "encryption")]
+    pub(crate) fn requires_reencryption(&self) -> bool {
+        matches!(&self.0.owner, XlsbOwner::Eager(package) if package.encryption().is_some())
     }
 
     /// Whether this handle retains an edit source, without reading any payload.

@@ -140,13 +140,13 @@ impl Workbook {
     /// Reparse an owned candidate while retaining this workbook's typed
     /// drawing projection boundary.
     pub(crate) fn reparse_candidate(&self, package: OpcPackage) -> Result<Self> {
-        Self::reparse_candidate_with_policy(
-            package,
-            self.external_link_limits,
-            self.drawing_load_policy,
-            self.leniency,
-            self.raw_limits,
-        )
+        let mut candidate = Self::reparse_candidate_with_policy(
+            package, self.external_link_limits, self.drawing_load_policy, self.leniency, self.raw_limits,
+        )?;
+        candidate.set_semantic_limits(self.semantic_limits);
+        #[cfg(feature = "encryption")]
+        { candidate.encryption = self.encryption; }
+        Ok(candidate)
     }
 
     /// Reparse bytes after a caller has selected the projection policies.
@@ -517,8 +517,10 @@ impl Workbook {
         })
     }
 
-    /// Workbook style table loaded from `xl/styles.bin`.
+    /// Write the workbook to an ordinary OPC archive.
     pub fn save<W: Write + Seek>(&self, writer: W) -> Result<()> {
+        #[cfg(feature = "encryption")]
+        self.encryption.provenance.ordinary_output()?;
         self.package.write_to(writer)?;
         Ok(())
     }
@@ -613,6 +615,8 @@ impl Workbook {
         let mut workbook = Workbook {
             package,
             worksheet_cache: super::cache::WorksheetCache::new(),
+            #[cfg(feature = "encryption")]
+            encryption: Default::default(),
             worksheets: Vec::new(),
             worksheet_names: Vec::new(),
             worksheet_positions: Vec::new(),

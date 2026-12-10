@@ -164,6 +164,12 @@ pub enum Error {
         /// Value found
         val: &'static str,
     },
+    /// The outer Office encryption container failed to open or serialize.
+    #[cfg(feature = "encryption")]
+    Encryption(crate::encryption::Error),
+    /// The requested publication conflicts with the retained package encryption.
+    #[cfg(feature = "encryption")]
+    EncryptionPolicy(litchi_ooxml_common::package_encryption::PolicyError),
     /// Workbook is password protected
     PasswordProtected,
     /// A well-formed request this route refuses, classified by its
@@ -437,6 +443,10 @@ impl fmt::Display for Error {
             Error::Unrecognized { typ, val } => {
                 write!(f, "Unrecognized {}: {}", typ, val)
             },
+            #[cfg(feature = "encryption")]
+            Error::Encryption(error) => fmt::Display::fmt(error, f),
+            #[cfg(feature = "encryption")]
+            Error::EncryptionPolicy(error) => fmt::Display::fmt(error, f),
             Error::PasswordProtected => {
                 write!(f, "Workbook is password protected")
             },
@@ -475,6 +485,10 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::SheetNameDependency(error) => Some(error),
+            #[cfg(feature = "encryption")]
+            Error::Encryption(error) => Some(error),
+            #[cfg(feature = "encryption")]
+            Error::EncryptionPolicy(error) => Some(error),
             Error::Io(e) => Some(e),
             Error::Xml(e) => Some(e),
             Error::Wire(e) => Some(e),
@@ -808,6 +822,10 @@ impl From<Error> for litchi_core::sheet::Error {
                 RefusalKind::UnsupportedContent,
                 "the XLSB workbook exceeds a configured limit",
             ),
+            #[cfg(feature = "encryption")]
+            Error::Encryption(_) | Error::EncryptionPolicy(_) => {
+                refused(RefusalKind::Protected, "the workbook requires encrypted publication")
+            },
             Error::PasswordProtected | Error::Signed => {
                 refused(RefusalKind::Protected, "the XLSB workbook is protected")
             },

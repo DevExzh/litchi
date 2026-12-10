@@ -681,6 +681,10 @@ impl Capabilities {
                         File::Signed(signed) => signed.file(),
                         file => file,
                     };
+                    #[cfg(feature = "xlsb")]
+                    if let File::Xlsb(handle) = file {
+                        protected = handle.requires_reencryption();
+                    }
                     #[cfg(feature = "xlsx")]
                     if let File::Xlsx(handle) = file {
                         protected = handle.requires_reencryption();

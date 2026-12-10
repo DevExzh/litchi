@@ -19,6 +19,8 @@ use crate::leniency::{Leniency, ToleranceReport};
 use crate::package::error::Result;
 use crate::workbook::DrawingLoadPolicy;
 
+#[cfg(feature = "encryption")]
+pub(crate) mod encryption;
 pub(crate) mod ingress;
 
 #[path = "../host/cell.rs"]
@@ -125,6 +127,7 @@ pub struct Package(
     crate::SemanticLimits,
     // The raw BIFF12 policy every detached codec reached by this owner uses.
     crate::raw::Limits,
+    #[cfg(feature = "encryption")] encryption::State,
 );
 
 /// The lazily filled, shared workbook projection of a [`Package`].
@@ -178,6 +181,8 @@ impl Package {
         let mut workbook =
             Workbook::reparse_candidate_with_policy(candidate, self.1, self.3, self.4, self.7)?;
         workbook.set_semantic_limits(self.6);
+        #[cfg(feature = "encryption")]
+        { workbook.encryption = self.8; }
         Ok(workbook)
     }
 
@@ -301,6 +306,8 @@ impl Package {
         )?;
         workbook.set_projection_leniency(options.leniency);
         workbook.set_semantic_limits(options.semantic_limits);
+        #[cfg(feature = "encryption")]
+        { workbook.encryption = options.encryption; }
         let tolerance = workbook.tolerance_report().clone();
         Ok(Self(
             Arc::new(package),
@@ -311,6 +318,8 @@ impl Package {
             Projection::filled(workbook),
             options.semantic_limits,
             options.raw_limits,
+            #[cfg(feature = "encryption")]
+            options.encryption,
         ))
     }
 
@@ -324,6 +333,8 @@ impl Package {
             Projection::default(),
             workbook.semantic_limits(),
             workbook.raw_limits_value(),
+            #[cfg(feature = "encryption")]
+            workbook.encryption,
         )
     }
 
@@ -335,6 +346,8 @@ impl Package {
         let drawing_policy = workbook.drawing_load_policy();
         let leniency = workbook.leniency();
         let semantic_limits = workbook.semantic_limits();
+        #[cfg(feature = "encryption")]
+        let encryption = workbook.encryption;
         let raw_limits = workbook.raw_limits_value();
         let package = workbook.package.clone();
         Self(
@@ -346,6 +359,8 @@ impl Package {
             Projection::filled(workbook),
             semantic_limits,
             raw_limits,
+            #[cfg(feature = "encryption")]
+            encryption,
         )
     }
 
@@ -368,6 +383,8 @@ impl Package {
             Projection::filled(workbook),
             self.6,
             self.7,
+            #[cfg(feature = "encryption")]
+            self.8,
         ))
     }
 
@@ -388,6 +405,8 @@ impl Package {
             Projection::default(),
             self.6,
             self.7,
+            #[cfg(feature = "encryption")]
+            self.8,
         )
     }
 
@@ -571,6 +590,8 @@ impl Package {
         )?;
         workbook.set_projection_leniency(self.4);
         workbook.set_semantic_limits(self.6);
+        #[cfg(feature = "encryption")]
+        { workbook.encryption = self.8; }
         Ok(workbook)
     }
 
@@ -586,11 +607,15 @@ impl Package {
 
     /// Serialize the validated package into owned bytes.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        #[cfg(feature = "encryption")]
+        self.8.provenance.ordinary_output()?;
         Ok(PackageWriter::to_bytes(&self.0)?)
     }
 
     /// Stream the validated package into a sequential sink.
     pub fn write_to(&self, writer: impl Write) -> Result<()> {
+        #[cfg(feature = "encryption")]
+        self.8.provenance.ordinary_output()?;
         Ok(PackageWriter::write_to(writer, &self.0)?)
     }
 
@@ -613,6 +638,8 @@ impl Package {
         path: impl AsRef<Path>,
         durability: litchi_core::Durability,
     ) -> Result<()> {
+        #[cfg(feature = "encryption")]
+        self.8.provenance.ordinary_output()?;
         Ok(PackageWriter::write_with_durability(
             path, &self.0, durability,
         )?)
@@ -660,6 +687,8 @@ impl From<OpcPackage> for Package {
             Projection::default(),
             crate::SemanticLimits::new(),
             crate::raw::Limits::DEFAULT,
+            #[cfg(feature = "encryption")]
+            encryption::State::default(),
         )
     }
 }

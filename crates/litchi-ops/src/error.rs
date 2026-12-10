@@ -2090,6 +2090,13 @@ impl Classify for litchi_xlsb::package::PackageError {
             Self::PatchConflict { .. } => Class::of(Code::InvalidInput),
             Self::InvalidLimit { .. } => Class::of(Code::InvalidArgument),
             Self::Signed => Class::suggest(Code::DocumentProtected, SIGNED_SUGGESTION),
+            #[cfg(feature = "encryption")]
+            Self::Encryption(error) => error.classify(),
+            #[cfg(feature = "encryption")]
+            Self::EncryptionPolicy(source) => match source {
+                litchi_ooxml_common::package_encryption::PolicyError::OrdinaryOutputWouldRemoveEncryption { .. } => Class::suggest(Code::DocumentProtected, "use SaveOptions::reencrypt for encrypted publication"),
+                litchi_ooxml_common::package_encryption::PolicyError::NoRetainedMode => Class::of(Code::UnsupportedCapability),
+            },
             Self::PasswordProtected => Class::suggest(Code::DocumentProtected, PASSWORD_SUGGESTION),
             Self::UnsupportedFeature(_) => Class::of(Code::UnsupportedCapability),
             Self::WorksheetNotFound(_) => Class::of(Code::NotFound),
