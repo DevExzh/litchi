@@ -2458,7 +2458,7 @@ pub(crate) fn save_to(file: &Xlsb, path: &FilePath, options: &SaveOptions) -> Re
         },
         (_, Some(_)) => {
             return Err(Error::new(
-                Code::UnsupportedCapability,
+                Code::InvalidArgument,
                 "re-encryption requires an encrypted workbook",
             )
             .with_format(FileFormat::Xlsb));

@@ -569,7 +569,10 @@ fn unsigned_metadata_snapshot_charge_is_enforced() {
 #[cfg(feature = "encryption")]
 #[test]
 fn encrypted_xlsb_stays_locked_and_is_never_republished_as_plaintext() {
-    let plain = fixture();
+    let plain = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    )
+    .to_vec();
     let encrypted = litchi_crypto::ooxml::encrypt(
         plain.clone(),
         "xlsb",
@@ -580,7 +583,7 @@ fn encrypted_xlsb_stays_locked_and_is_never_republished_as_plaintext() {
     let locked = litchi_ops::open_bytes(encrypted.clone()).expect("open encrypted");
     let error = locked
         .set(
-            "/Data/A1",
+            "/Sheet1/A1",
             props! { litchi_ops::Key::wire("font.bold") => true },
         )
         .expect_err("a locked workbook refuses writes");
@@ -591,7 +594,7 @@ fn encrypted_xlsb_stays_locked_and_is_never_republished_as_plaintext() {
     let edited = litchi_ops::open_bytes(plain)
         .unwrap()
         .set(
-            "/Data/A1",
+            "/Sheet1/A1",
             props! { litchi_ops::Key::wire("font.bold") => true },
         )
         .unwrap();
@@ -603,7 +606,7 @@ fn encrypted_xlsb_stays_locked_and_is_never_republished_as_plaintext() {
             &litchi_ops::SaveOptions::new().reencrypt(litchi_ops::Password::new("pw".to_owned())),
         )
         .expect_err("XLSB re-encryption");
-    assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
+    assert_eq!(error.code(), Code::InvalidArgument, "{error:?}");
     assert!(!target.exists());
 }
 

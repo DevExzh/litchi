@@ -841,19 +841,25 @@ fn encrypted_xlsb_refuses_edits_and_publishes_only_reencrypted() {
 
 #[cfg(feature = "encryption")]
 #[test]
-fn unsupported_reencryption_does_not_publish_plaintext() {
-    let file = open_owner(&fixture(), false);
-    let directory = tempfile::tempdir().unwrap();
-    let target = directory.path().join("encrypted.xlsb");
-    std::fs::write(&target, b"existing destination").unwrap();
-    let error = file
-        .save_with(
-            SaveTo::Path(&target),
-            &SaveOptions::new().reencrypt(litchi_ops::Password::new("test password".to_owned())),
-        )
-        .expect_err("XLSB re-encryption remains unsupported");
-    assert_eq!(error.code(), Code::UnsupportedCapability);
-    assert_eq!(std::fs::read(target).unwrap(), b"existing destination");
+fn plain_excel_workbook_rejects_reencryption_without_publishing() {
+    let bytes = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    for eager in [false, true] {
+        let file = open_owner(bytes, eager);
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("encrypted.xlsb");
+        std::fs::write(&target, b"existing destination").unwrap();
+        let error = file
+            .save_with(
+                SaveTo::Path(&target),
+                &SaveOptions::new()
+                    .reencrypt(litchi_ops::Password::new("test password".to_owned())),
+            )
+            .expect_err("re-encrypting plaintext is invalid");
+        assert_eq!(error.code(), Code::InvalidArgument);
+        assert_eq!(std::fs::read(target).unwrap(), b"existing destination");
+    }
 }
 
 #[test]
