@@ -1305,21 +1305,19 @@ impl<'f> Node<'f> {
                     | ShapeKey::AutoFit
                     | ShapeKey::FontScale
                     | ShapeKey::LineReduction,
-                ) => visual::Visual::read(&tree.handle.view().self_contained_xml()?)?
-                    .value(SHAPE_PROPS[index].name),
+                ) => visual::Visual::of_shape(tree.handle.view())?.value(SHAPE_PROPS[index].name),
                 Some(key) => TreeProps::read_for(tree, Needs::shape(tree, key))?.shape(key),
                 None => None,
             },
             Kind::Connector if index >= FRAME_PROPS.len() => {
                 match super::spec::CONNECTOR_PROPS.get(index) {
-                    Some(p) => visual::Visual::read(&tree.handle.view().self_contained_xml()?)?
+                    Some(p) => visual::Visual::of_shape(tree.handle.view())?
                         .value(if p.name == "color" { "line" } else { p.name }),
                     None => None,
                 }
             },
             Kind::Picture if index >= LINKED_FRAME_PROPS.len() => match PICTURE_PROPS.get(index) {
-                Some(prop) => visual::Visual::read(&tree.handle.view().self_contained_xml()?)?
-                    .value(prop.name),
+                Some(prop) => visual::Visual::of_shape(tree.handle.view())?.value(prop.name),
                 None => None,
             },
             Kind::Picture | Kind::Group => match LinkedFrameKey::at(index) {
@@ -1395,9 +1393,7 @@ impl<'f> Node<'f> {
                 SLIDE_PROPS,
                 PropKind::Slide(
                     slide.facts(self.file)?,
-                    visual::Visual::read(litchi_pptx::shape::owned::raw::xml(
-                        slide.scene(self.file)?,
-                    ))?,
+                    visual::Visual::of_scene(slide.scene(self.file)?)?,
                 ),
             ),
             Item::Master(master) if master.listed => {
@@ -1417,7 +1413,7 @@ impl<'f> Node<'f> {
             Item::Tree(tree) => match tree.kind {
                 Kind::Shape => {
                     let mut props = TreeProps::read(tree, true)?;
-                    props.visual = visual::Visual::read(&tree.handle.view().self_contained_xml()?)?;
+                    props.visual = visual::Visual::of_shape(tree.handle.view())?;
                     props.link = super::links::of_shape(self.file, tree)?.map(|item| item.link);
                     (SHAPE_PROPS, PropKind::Shape(Box::new(props)))
                 },
@@ -1425,8 +1421,7 @@ impl<'f> Node<'f> {
                     let mut props = TreeProps::read(tree, false)?;
                     props.link = super::links::of_frame(self.file, tree)?.map(|item| item.link);
                     if tree.kind == Kind::Picture {
-                        props.visual =
-                            visual::Visual::read(&tree.handle.view().self_contained_xml()?)?;
+                        props.visual = visual::Visual::of_shape(tree.handle.view())?;
                         (PICTURE_PROPS, PropKind::LinkedFrame(Box::new(props)))
                     } else {
                         (LINKED_FRAME_PROPS, PropKind::LinkedFrame(Box::new(props)))
@@ -1471,7 +1466,7 @@ impl<'f> Node<'f> {
                 ),
                 Kind::Connector => {
                     let mut props = TreeProps::read(tree, false)?;
-                    props.visual = visual::Visual::read(&tree.handle.view().self_contained_xml()?)?;
+                    props.visual = visual::Visual::of_shape(tree.handle.view())?;
                     (
                         super::spec::CONNECTOR_PROPS,
                         PropKind::Frame(Box::new(props)),

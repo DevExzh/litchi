@@ -24,6 +24,7 @@
 //! # }
 //! ```
 
+pub mod appearance;
 pub mod classification;
 pub mod designer;
 pub mod diagram;

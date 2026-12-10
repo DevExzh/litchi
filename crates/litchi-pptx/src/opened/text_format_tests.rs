@@ -1084,6 +1084,35 @@ fn strict_percentages_keep_their_units_in_text_frames_and_picture_effects() -> R
         assert!(contains(&output, wire), "{wire}");
     }
     let scene = crate::shape::Scene::read(&output, crate::shape::Limits::DEFAULT)?;
+    use crate::shape::appearance::{Appearance, Attribute};
+    let shape_format = Appearance::of_shape(scene.at(0)?)?;
+    assert!(
+        shape_format
+            .attributes
+            .contains(&Attribute::FontScale(80.0))
+    );
+    assert!(
+        shape_format
+            .attributes
+            .contains(&Attribute::LineReduction(15.5))
+    );
+    assert!(
+        shape_format
+            .attributes
+            .contains(&Attribute::MiterLimit(800_000))
+    );
+    let picture = Appearance::of_shape(scene.at(2)?)?;
+    assert_eq!(
+        picture.crop,
+        Some([Some(10.5), Some(0.0), Some(0.0), Some(0.0)])
+    );
+    for adjustment in [
+        Attribute::Opacity(0.6),
+        Attribute::Brightness(-15.0),
+        Attribute::Contrast(10.0),
+    ] {
+        assert!(picture.attributes.contains(&adjustment));
+    }
     let body = scene.at(0)?.common().text_body()?.unwrap();
     assert_eq!(
         body.paragraphs[0].runs[0].properties.baseline,
