@@ -29,8 +29,8 @@ impl Run {
             && node.props().iter().all(|(key, value)| {
                 key.eq_ignore_ascii_case("text")
                     && value.as_text().is_some_and(|text| {
-                        !litchi_ooxml_common::mce::mentions_namespace(text.as_bytes())
-                            && !(command && text.contains(['\r', '\n', '\u{b}']))
+                        !(litchi_ooxml_common::mce::mentions_namespace(text.as_bytes())
+                            || command && text.contains(['\r', '\n', '\u{b}']))
                     })
             })
     }
