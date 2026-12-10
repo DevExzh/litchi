@@ -48,13 +48,15 @@ struct PendingDrop {
 }
 
 pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
-    parse_with_details(input, limits, None)
+    parse_with_details(input, limits, None, 0, &mut Default::default())
 }
 
 pub(super) fn parse_with_details(
     input: &[u8],
     limits: Limits,
     mut details: Option<&mut super::ChartDetails>,
+    workbook_offset: usize,
+    repairs: &mut crate::ToleranceReport,
 ) -> Result<Chart> {
     let records = ranges_with(input, limits.max_records_per_chart)?;
     if records
@@ -195,8 +197,20 @@ pub(super) fn parse_with_details(
                 chart.height = rect.height;
             },
             SHT_PROPS => {
-                exact(data, 4, SHT_PROPS)?;
-                chart.sheet_properties = u32_at(data, 0)?;
+                chart.sheet_properties = match data {
+                    [low, high, blank] => {
+                        repairs.record(
+                            crate::WorkbookDefect::ChartPropertiesPadding,
+                            u32::try_from(workbook_offset + value.start).unwrap_or(u32::MAX),
+                            3,
+                        );
+                        u32::from_le_bytes([*low, *high, *blank, 0])
+                    },
+                    _ => {
+                        exact(data, 4, SHT_PROPS)?;
+                        u32_at(data, 0)?
+                    },
+                };
                 validate_sheet_properties(chart.sheet_properties)?;
             },
             SERIES => {
@@ -1503,7 +1517,14 @@ mod caption_record_tests {
             bytes.extend(record(kind, &body).unwrap());
         }
         let mut details = ChartDetails::default();
-        let chart = parse_with_details(&bytes, Limits::default(), Some(&mut details)).unwrap();
+        let chart = parse_with_details(
+            &bytes,
+            Limits::default(),
+            Some(&mut details),
+            0,
+            &mut Default::default(),
+        )
+        .unwrap();
         assert_eq!(chart.title.as_deref(), Some("Revenue"));
         assert!(details.legend_layout.is_some());
         assert_eq!(chart.unknown_records.len(), 2);

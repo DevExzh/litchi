@@ -649,3 +649,64 @@ fn equal_marker_coordinates_survive_in_two_cell_anchors() {
         }
     }
 }
+
+#[test]
+fn chart_sheet_properties_without_the_reserved_tail_retain_the_chart() {
+    let bytes = std::fs::read(fixture(
+        "microsoft-office/excel/excel-values-formulas-chart.xls",
+    ))
+    .unwrap();
+    let mut ole = litchi_cfb::OleFile::open(Cursor::new(bytes), Default::default()).unwrap();
+    let stream = ole.open_stream(&["Workbook"]).unwrap();
+    let mut bounds = Vec::new();
+    let mut props = None;
+    let mut at = 0;
+    while at + 4 <= stream.len() {
+        let kind = u16::from_le_bytes([stream[at], stream[at + 1]]);
+        let len = u16::from_le_bytes([stream[at + 2], stream[at + 3]]);
+        if kind == 0x0085 {
+            bounds.push(at + 4);
+        }
+        if kind == 0x1044 {
+            assert_eq!(len, 4);
+            props = Some(at);
+        }
+        at += 4 + usize::from(len);
+    }
+    let pos = props.unwrap();
+    for len in [3u16, 2] {
+        let n = 4 - usize::from(len);
+        let mut data = stream.clone();
+        for &i in &bounds {
+            let start = u32::from_le_bytes(data[i..i + 4].try_into().unwrap());
+            if start as usize > pos {
+                data[i..i + 4].copy_from_slice(&(start - n as u32).to_le_bytes());
+            }
+        }
+        data[pos + 2..pos + 4].copy_from_slice(&len.to_le_bytes());
+        data.drain(pos + 8 - n..pos + 8);
+        let mut writer = litchi_cfb::writer::OleWriter::new();
+        writer.create_stream_owned(&["Workbook"], data).unwrap();
+        let mut input = Cursor::new(Vec::new());
+        writer.write_to(&mut input).unwrap();
+        let book = litchi_xls::Package::from_bytes(input.get_ref()).unwrap();
+        if len == 2 {
+            assert!(book.sheet_charts(0).is_err());
+            continue;
+        }
+        let defect = litchi_xls::WorkbookDefect::ChartPropertiesPadding;
+        assert_eq!(book.workbook().tolerance_report().unwrap().count(defect), 0);
+        assert_eq!(book.sheet_charts(0).unwrap().len(), 1);
+        let result = litchi_convert::sheet::xls_to_xlsx(&book, &Options::new()).unwrap();
+        assert_eq!(result.report.converted(Category::Charts), 1);
+        assert!(
+            result
+                .report
+                .findings()
+                .iter()
+                .all(|f| f.category != Category::SheetKinds)
+        );
+        assert_eq!(book.workbook().tolerance_report().unwrap().count(defect), 1);
+        assert_eq!(book.to_bytes().unwrap(), *input.get_ref());
+    }
+}

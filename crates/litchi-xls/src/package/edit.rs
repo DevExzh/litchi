@@ -1292,6 +1292,7 @@ fn package_from_snapshot(source: &Package, snapshot: cell_values::Snapshot) -> R
     let encryption = reader.encryption();
     Ok(Package {
         inner: Arc::new(super::PackageInner {
+            chart_repairs: Default::default(),
             state: PackageState::Eager {
                 reader: Arc::new(reader),
                 encryption,
@@ -1411,6 +1412,7 @@ mod tests {
         let external_link_limits = deferred.retained_external_link_limits();
         let package = Package {
             inner: Arc::new(super::super::PackageInner {
+                chart_repairs: Default::default(),
                 state: PackageState::Source {
                     cfb: target_cfb,
                     workbook: deferred,

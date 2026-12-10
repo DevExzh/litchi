@@ -36,12 +36,26 @@ pub struct Entry {
 
 #[derive(Clone)]
 struct StoredChart {
+    repairs: crate::ToleranceReport,
     entry: Entry,
     details: super::ChartDetails,
     start: usize,
     end: usize,
     #[cfg(test)]
     object: Option<(usize, usize)>,
+}
+
+fn remember_repairs(package: &crate::Package, charts: &[StoredChart]) {
+    let mut sheets = std::collections::BTreeMap::<usize, crate::ToleranceReport>::new();
+    for chart in charts.iter().filter(|chart| !chart.repairs.is_clean()) {
+        sheets
+            .entry(chart.entry.location.sheet_index())
+            .or_default()
+            .absorb(chart.repairs.clone());
+    }
+    for (sheet, report) in sheets {
+        package.record_chart_repairs(sheet, report);
+    }
 }
 
 const UNSUPPORTED_AUTHORING_REASON: &str = "fresh and replacement XLS chart authoring requires the complete Office-compatible BIFF chart grammar";
@@ -112,6 +126,9 @@ impl Edit {
             return invalid(CHART, "Workbook stream exceeds chart editor limit");
         }
         let charts = parse_workbook_charts(&workbook, limits, None, false)?;
+        if let Some(package) = &base {
+            remember_repairs(package, &charts);
+        }
         Ok(Self {
             base,
             package: Some(package),
@@ -998,8 +1015,10 @@ impl crate::Package {
                 maximum: limits.max_workbook_bytes as u64,
             }));
         }
-        parse_workbook_charts(&bytes, limits, Some(sheet), details)
-            .map_err(crate::package::Error::Reader)
+        let charts = parse_workbook_charts(&bytes, limits, Some(sheet), details)
+            .map_err(crate::package::Error::Reader)?;
+        remember_repairs(self, &charts);
+        Ok(charts)
     }
 
     /// Start a chart edit of this package with the default chart bounds.
@@ -1471,12 +1490,16 @@ fn parse_workbook_charts(
                 return invalid(BOF, "chart sheet uses a non-Excel chart grammar");
             }
             let mut details = super::ChartDetails::default();
+            let mut repairs = crate::ToleranceReport::default();
             let chart = parse_with_details(
                 chart_ref.as_bytes(),
                 limits,
                 include_details.then_some(&mut details),
+                sheet.start,
+                &mut repairs,
             )?;
             output.push(StoredChart {
+                repairs,
                 details,
                 entry: Entry {
                     location: Location::ChartSheet {
@@ -1537,12 +1560,16 @@ fn parse_workbook_charts(
                     )
                     .map_err(|error| graph_error(BOF, error))?;
                     let mut details = super::ChartDetails::default();
+                    let mut repairs = crate::ToleranceReport::default();
                     let chart = parse_with_details(
                         chart_ref.as_bytes(),
                         limits,
                         include_details.then_some(&mut details),
+                        sheet.start + start,
+                        &mut repairs,
                     )?;
                     output.push(StoredChart {
+                        repairs,
                         details,
                         entry: Entry {
                             location: Location::Embedded {

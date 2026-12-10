@@ -280,8 +280,15 @@ pub struct Package {
     inner: Arc<PackageInner>,
 }
 
+#[derive(Default)]
+struct ChartReadRepairs {
+    sheets: std::collections::BTreeSet<usize>,
+    report: ToleranceReport,
+}
+
 #[derive(Clone)]
 struct PackageInner {
+    chart_repairs: OnceLock<Arc<std::sync::Mutex<ChartReadRepairs>>>,
     state: PackageState,
     policy: RetainedPolicy,
     signed: bool,
@@ -328,6 +335,22 @@ impl fmt::Debug for Package {
 }
 
 impl Package {
+    /// Merge the bounded report once for each inspected chart-bearing tab.
+    pub(crate) fn record_chart_repairs(&self, sheet: usize, report: ToleranceReport) {
+        if report.is_clean() {
+            return;
+        }
+        let mut all = self
+            .inner
+            .chart_repairs
+            .get_or_init(Default::default)
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if all.sheets.insert(sheet) {
+            all.report.absorb(report);
+        }
+    }
+
     /// Create a minimal BIFF8 workbook containing one empty `Sheet1` worksheet.
     ///
     /// The authored image is admitted under the same strict default policies as
@@ -480,6 +503,7 @@ impl Package {
                 catalog: OnceLock::new(),
                 edit_snapshot: None,
                 workbook_stream: OnceLock::new(),
+                chart_repairs: OnceLock::new(),
                 legacy: None,
             }),
         })
@@ -638,6 +662,7 @@ impl Package {
                 catalog: OnceLock::new(),
                 edit_snapshot: None,
                 workbook_stream: OnceLock::new(),
+                chart_repairs: OnceLock::new(),
                 legacy: Some(Arc::new(crate::legacy::LegacyOrigin {
                     version,
                     bytes,
@@ -733,6 +758,7 @@ impl Package {
                 catalog: OnceLock::new(),
                 edit_snapshot: None,
                 workbook_stream: OnceLock::new(),
+                chart_repairs: OnceLock::new(),
                 legacy: None,
             }),
         })
@@ -1525,7 +1551,7 @@ impl Workbook {
 
     /// Return the source-backed tolerance report or the eager reader report.
     pub fn tolerance_report(&self) -> Result<ToleranceReport> {
-        match &self.package.state {
+        let mut report = match &self.package.state {
             PackageState::Source { cfb, workbook, .. } => {
                 ensure_source_fence(&self.package)?;
                 let result = (|| -> Result<ToleranceReport> {
@@ -1555,7 +1581,17 @@ impl Workbook {
                 },
                 None => Ok(reader.tolerance_report().clone()),
             },
+        }?;
+        if let Some(repairs) = self.package.chart_repairs.get() {
+            report.absorb(
+                repairs
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .report
+                    .clone(),
+            );
         }
+        Ok(report)
     }
 
     /// Extract ordinary worksheet text using the owner route.
