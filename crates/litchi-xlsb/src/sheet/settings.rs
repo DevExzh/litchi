@@ -72,29 +72,38 @@ impl Edit {
             crate::auto_filter::edit::replace(&mut self.staged, sheet, filter)?;
         }
         if let Some(area) = change.print_area {
-            let range = area
-                .map(|r| {
-                    let (end_row, end_col) = r.end();
-                    crate::formula::Range::new(
-                        r.start().row().get(),
-                        end_row - 1,
-                        r.start().column().get(),
-                        end_col - 1,
-                    )
-                })
-                .transpose()?;
-            let book = self.staged.opc().main_document_part()?;
-            let uri = book.partname().clone();
-            if let Some(bytes) = crate::cell_values::names::rewrite(
-                book.blob(),
-                limits,
-                "Print_Area",
-                Some(sheet),
-                range.map(|r| (sheet, r)),
-                true,
-            )? {
-                self.staged.replace_blob(&uri, bytes)?;
-            }
+            self.set_print_areas(sheet, area.as_slice())?;
+        }
+        Ok(())
+    }
+
+    /// Replace the selected sheet's complete print area. An empty slice clears it.
+    pub fn set_print_areas(&mut self, sheet: usize, areas: &[Rect]) -> Result<()> {
+        self.staged.worksheet(sheet)?;
+        let ranges = areas
+            .iter()
+            .map(|r| {
+                let (er, ec) = r.end();
+                crate::formula::Range::new(
+                    r.start().row().get(),
+                    er - 1,
+                    r.start().column().get(),
+                    ec - 1,
+                )
+            })
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let parts = crate::cell_values::names::rewrite(
+            self.staged.opc(),
+            self.staged.raw_limits(),
+            "Print_Area",
+            Some(sheet),
+            (!ranges.is_empty()).then_some((sheet, ranges.as_slice())),
+            true,
+        )?;
+        // Only fixed-width name indices change in worksheets. Their cached
+        // cell values and binary-index record offsets stay identical.
+        for (uri, bytes) in parts {
+            self.staged.replace_blob(&uri, bytes)?;
         }
         Ok(())
     }

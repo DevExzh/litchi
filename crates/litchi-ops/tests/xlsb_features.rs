@@ -1460,6 +1460,152 @@ fn excel_encrypted_workbooks_report_the_same_edit_verbs() {
 
 #[cfg(feature = "xlsx")]
 #[test]
+fn excel_multi_range_print_areas_round_trip_and_clear_before_print_titles() {
+    use litchi_ops::Key;
+    for ext in ["xlsx", "xlsb"] {
+        let fixture = if ext == "xlsb" {
+            "excel-interaction-print.xlsb"
+        } else {
+            "excel-date1904-breaks.xlsx"
+        };
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/microsoft-office/excel")
+            .join(fixture);
+        let book = litchi_ops::open(path).unwrap();
+        let original_names = book
+            .query("namedrange")
+            .unwrap()
+            .map(|n| prop(&book, &n.unwrap().positional_path().to_string(), "name").unwrap())
+            .filter(|s| !s.ends_with("Print_Area"))
+            .collect::<Vec<_>>();
+        let sheet = "/sheet[1]";
+        let edited = book
+            .set(sheet, props! {Key::wire("printArea")=>"A1:B2,D1:E2"})
+            .unwrap();
+        for eager in [false, true] {
+            let read = reopen(&edited, eager);
+            let area = prop(&read, sheet, "printArea").unwrap();
+            assert_eq!(area, "A1:B2,D1:E2", "{ext}");
+            let again = read
+                .set(sheet, props! {Key::wire("printArea")=>area.as_str()})
+                .unwrap();
+            let cleared = again
+                .set(sheet, props! {Key::wire("printArea")=>"none"})
+                .unwrap();
+            let cleared = reopen(&cleared, eager);
+            assert_eq!(prop(&cleared, sheet, "printArea"), None);
+            assert_eq!(
+                cleared.query("namedrange").unwrap().count(),
+                original_names.len()
+            );
+            let names = cleared
+                .query("namedrange")
+                .unwrap()
+                .map(|n| prop(&cleared, &n.unwrap().positional_path().to_string(), "name").unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(names, original_names);
+        }
+    }
+}
+
+#[test]
+fn excel_procedure_names_are_read_and_preserved_when_setting_a_print_area() {
+    use litchi_ops::Key;
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb");
+    for eager in [false, true] {
+        let file = litchi_ops::open_bytes_with(
+            bytes.to_vec(),
+            &OpenOptions::new().source_mode(if eager {
+                SourceMode::Eager
+            } else {
+                SourceMode::Auto
+            }),
+        )
+        .unwrap();
+        let paths = file
+            .query("namedrange")
+            .unwrap()
+            .map(|n| n.unwrap().positional_path().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(paths.len(), 4);
+        for path in &paths {
+            assert!(prop(&file, path, "name").is_some());
+        }
+        let File::Xlsb(handle) = &file else {
+            panic!("expected XLSB")
+        };
+        assert!(
+            handle
+                .tolerance_report()
+                .unwrap()
+                .count(litchi_xlsb::LayoutDefect::NameWithoutShortcut)
+                > 0
+        );
+        let changed = file
+            .set("/sheet[1]", props! {Key::wire("printArea")=>"A1:B4"})
+            .unwrap();
+        let read = reopen(&changed, eager);
+        for path in paths {
+            assert_eq!(prop(&read, &path, "name"), prop(&file, &path, "name"));
+        }
+        assert_eq!(
+            prop(&read, "/sheet[1]", "printArea").as_deref(),
+            Some("A1:B4")
+        );
+    }
+}
+
+#[test]
+fn deleting_a_middle_excel_name_rebases_formula_operands_and_protects_a_used_name() {
+    use litchi_ops::Key;
+    use litchi_xlsb::cell_values::{CellFormula, Reference, StyleIndex, Value};
+    let source =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-interaction-print.xlsb");
+    let package = litchi_xlsb::Package::from_bytes(source).unwrap();
+    let mut edit = package
+        .edit_cell_values(0)
+        .unwrap()
+        .resolve()
+        .unwrap()
+        .unwrap();
+    let reference = Reference::new(1, 25).unwrap();
+    let formula = CellFormula::new(
+        0,
+        vec![0x43, 3, 0, 0, 0, 0x1e, 2, 0, 0x05],
+        vec![],
+        litchi_xlsb::raw::Limits::DEFAULT,
+    )
+    .unwrap();
+    edit.insert_formula(
+        reference,
+        StyleIndex::new(0).unwrap(),
+        Value::FormulaNumberCache(0.0),
+        formula,
+    )
+    .unwrap();
+    let before = edit.commit().unwrap().into_package();
+    let file = litchi_ops::open_bytes(before.to_bytes().unwrap()).unwrap();
+    let changed = file
+        .set("/sheet[1]", props! {Key::wire("printArea")=>"none"})
+        .unwrap();
+    let read = reopen(&changed, false);
+    assert!(
+        prop(&read, "/sheet[1]/Z2", "formula")
+            .unwrap()
+            .contains("Print_Titles")
+    );
+    let error = read.remove("/namedrange[2]").unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    assert!(error.message().contains("Z2"), "{error}");
+    assert!(
+        read.set("/namedrange[2]", props! {Key::wire("ref")=>"SUM(1,"})
+            .is_err()
+    );
+}
+
+#[cfg(feature = "xlsx")]
+#[test]
 fn excel_name_table_chart_axis_and_run_sets_match_batch_and_transaction_reads() {
     use litchi_ops::{BatchItem, BatchMode, Key, Props};
     fn first(file: &File, kind: &str) -> String {

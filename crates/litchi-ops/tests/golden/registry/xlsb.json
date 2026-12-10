@@ -3418,10 +3418,19 @@
       "subject": "operation",
       "verb": "remove",
       "element": "namedrange",
-      "context": "earlier-name",
+      "context": "opaque-name-reference",
       "code": "unsupported_capability",
-      "followUp": "XLSB defined-name index renumbering",
-      "reason": "only the workbook's last defined name can be removed; an earlier one would renumber every formula's name references"
+      "followUp": "XLSB name indices in additional formula carriers",
+      "reason": "removing a name must preserve formula indices. The error identifies the part and record when a binary formula or external name cannot be updated safely"
+    },
+    {
+      "subject": "operation",
+      "verb": "set",
+      "element": "sheet",
+      "context": "print-area-opaque-name-reference",
+      "code": "unsupported_capability",
+      "followUp": "XLSB name indices in additional formula carriers",
+      "reason": "clearing a print area removes its defined name. The error identifies the part and record if a formula could reference a shifted index"
     },
     {
       "subject": "operation",

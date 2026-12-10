@@ -667,7 +667,7 @@ impl Xlsb {
             freeze: c.freeze,
             zoom: c.zoom,
             protect: c.protect,
-            print_area: c.print_area,
+            print_area: None,
             tab_color,
             auto_filter,
         };
@@ -678,6 +678,9 @@ impl Xlsb {
         ))?;
         for pos in positions {
             edit.set(pos.tab, &change).map_err(authored)?;
+            if let Some(areas) = &c.print_area {
+                edit.set_print_areas(pos.tab, areas).map_err(authored)?;
+            }
         }
         let last = middle.publish(
             edit.commit().map_err(native)?,

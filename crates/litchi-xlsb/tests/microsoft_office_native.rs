@@ -1010,3 +1010,37 @@ fn unsupported_agile_cipher_is_a_typed_error() {
         Err(PackageError::Encryption(encryption::Error::Unsupported(_)))
     ));
 }
+
+#[test]
+fn clearing_a_print_area_identifies_an_unmodeled_name_reference_without_publishing() {
+    use litchi_xlsb::{
+        Package,
+        package::PackageError,
+        raw::{Kind, kind},
+    };
+    let future = Kind::try_from(0x3100).unwrap();
+    let bytes = rewrite_sheet_of(INTERACTION, |rs| {
+        let end = rs
+            .iter()
+            .position(|(kind, _)| *kind == kind::END_SHEET)
+            .unwrap();
+        rs.splice(
+            end..end,
+            [
+                (kind::FRT_BEGIN, vec![0; 4]),
+                (future, vec![0x43, 3, 0, 0, 0]),
+                (kind::FRT_END, Vec::new()),
+            ],
+        );
+    });
+    let book = Package::from_bytes(&bytes).unwrap();
+    let mut edit = book
+        .edit_worksheet_settings_with_options(Default::default())
+        .unwrap();
+    let error = edit.set_print_areas(0, &[]).unwrap_err();
+    assert!(
+        matches!(&error,PackageError::OpaqueNameReference{part,record} if part.as_str()=="/xl/worksheets/sheet1.bin" && *record==future)
+    );
+    assert!(error.to_string().contains("0x3100"));
+    assert_eq!(book.to_bytes().unwrap(), bytes);
+}

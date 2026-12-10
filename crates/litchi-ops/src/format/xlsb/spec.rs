@@ -1029,18 +1029,25 @@ static GAPS: &[GapSpec] = &[
         "header-row table detection in queries",
         "OfficeCLI's detectedtable is a header-row block found heuristically in unstructured cells and reported by table queries; Litchi's queries return declared tables only",
     ),
-    // Defined names are added, retargeted and removed, but
-    // only the last name can go: removing an earlier one would renumber the
-    // name index every formula's name references use.
     GapSpec {
         subject: Subject::OperationWire {
             verb: "remove",
             element: "namedrange",
-            context: "earlier-name",
+            context: "opaque-name-reference",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "XLSB defined-name index renumbering",
-        reason: "only the workbook's last defined name can be removed; an earlier one would renumber every formula's name references",
+        follow_up: "XLSB name indices in additional formula carriers",
+        reason: "removing a name must preserve formula indices. The error identifies the part and record when a binary formula or external name cannot be updated safely",
+    },
+    GapSpec {
+        subject: Subject::OperationWire {
+            verb: "set",
+            element: "sheet",
+            context: "print-area-opaque-name-reference",
+        },
+        code: Code::UnsupportedCapability,
+        follow_up: "XLSB name indices in additional formula carriers",
+        reason: "clearing a print area removes its defined name. The error identifies the part and record if a formula could reference a shifted index",
     },
     property_gap(
         "workbook",

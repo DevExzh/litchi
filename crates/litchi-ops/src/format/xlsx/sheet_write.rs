@@ -173,10 +173,14 @@ impl Xlsx {
             zoom: change.zoom,
             tab_color,
             protect: change.protect,
-            print_area: change.print_area,
+            print_area: None,
         };
         for &position in &positions {
             edit.set(position, &settings).map_err(native_error)?;
+            if let Some(areas) = &change.print_area {
+                edit.set_print_areas(position, areas)
+                    .map_err(native_error)?;
+            }
         }
         let committed = edit.commit()?;
         let mut filter_patch_bytes = committed.patch().retained_bytes();

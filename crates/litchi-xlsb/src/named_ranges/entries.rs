@@ -45,6 +45,9 @@ pub struct Entry {
 /// Read every `BrtName` record of a workbook stream in record order.
 pub(crate) fn read(stream: &[u8], context: &Context, limits: Limits) -> Result<Vec<Entry>> {
     let mut entries = Vec::new();
+    // The catalog already retained these repairs. Re-reading a name must not
+    // promote the same producer deviation to a hard error or count it twice.
+    let mut report = crate::ToleranceReport::default();
     for record in Records::new(stream, limits) {
         let record = record?;
         if record.kind() != kind::NAME {
@@ -52,8 +55,8 @@ pub(crate) fn read(stream: &[u8], context: &Context, limits: Limits) -> Result<V
         }
         let (definition, comment, built_in) = super::codec::details(
             record.payload(),
-            0,
-            crate::leniency::Tolerance::refusing(),
+            u32::try_from(entries.len()).unwrap_or(u32::MAX),
+            crate::leniency::Tolerance::recording(&mut report),
             limits,
         )?;
         let scope = definition

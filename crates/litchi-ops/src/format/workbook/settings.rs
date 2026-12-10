@@ -105,7 +105,7 @@ pub(crate) struct Change {
     pub(crate) zoom: Option<Scale>,
     pub(crate) tab_color: Option<Option<Color>>,
     pub(crate) protect: Option<bool>,
-    pub(crate) print_area: Option<Option<Rect>>,
+    pub(crate) print_area: Option<Vec<Rect>>,
     pub(crate) filter: Option<Option<Rect>>,
 }
 
@@ -172,16 +172,26 @@ pub(crate) fn take<'a>(
                         };
                         change.protect = Some(on);
                     },
-                    Setter::PrintArea | Setter::Filter => {
-                        let range = text
-                            .map(|s| Rect::from_a1(&s.replace('$', "")))
-                            .transpose()
-                            .map_err(|_| invalid())?;
-                        if setter == Setter::Filter {
-                            change.filter = Some(range);
-                        } else {
-                            change.print_area = Some(range);
-                        }
+                    Setter::PrintArea => {
+                        let areas = text
+                            .map(|list| {
+                                list.split(',')
+                                    .map(|r| {
+                                        Rect::from_a1(&r.trim().replace('$', ""))
+                                            .map_err(|_| invalid())
+                                    })
+                                    .collect::<Result<Vec<_>>>()
+                            })
+                            .transpose()?
+                            .unwrap_or_default();
+                        change.print_area = Some(areas);
+                    },
+                    Setter::Filter => {
+                        change.filter = Some(
+                            text.map(|r| Rect::from_a1(&r.replace('$', "")))
+                                .transpose()
+                                .map_err(|_| invalid())?,
+                        );
                     },
                 }
                 Ok(())
@@ -192,23 +202,36 @@ pub(crate) fn take<'a>(
 }
 
 pub(crate) fn area(formula: &str) -> String {
-    let mut quoted = false;
-    let mut range_start = 0;
-    let mut result = String::with_capacity(formula.len());
-    for (i, c) in formula.char_indices() {
-        match c {
-            '\'' => quoted = !quoted,
-            '!' if !quoted => range_start = i + 1,
-            ',' if !quoted => {
-                result.extend(formula[range_start..i].chars().filter(|c| *c != '$'));
-                result.push(',');
-                range_start = i + 1;
+    use litchi_sheet::formula::{BinaryOp, Expr, SheetScope, text};
+    fn append(expr: &Expr, out: &mut String) -> bool {
+        match expr {
+            Expr::Reference(r) => {
+                let mut local = r.clone();
+                local.scope = SheetScope::Local;
+                out.extend(
+                    text::print(&Expr::Reference(local))
+                        .chars()
+                        .filter(|c| *c != '$'),
+                );
+                true
             },
-            _ => {},
+            Expr::Paren(inner) => append(inner, out),
+            Expr::Binary(op @ (BinaryOp::Union | BinaryOp::Range), left, right) => {
+                if !append(left, out) {
+                    return false;
+                }
+                out.push_str(op.text());
+                append(right, out)
+            },
+            _ => false,
         }
     }
-    result.extend(formula[range_start..].chars().filter(|c| *c != '$'));
-    result
+    let mut result = String::with_capacity(formula.len());
+    if text::parse(formula).is_ok_and(|expr| append(&expr, &mut result)) {
+        result
+    } else {
+        formula.to_owned()
+    }
 }
 
 pub(crate) fn split_add<'a>(props: &'a Props<'a>) -> (Props<'a>, Props<'a>) {

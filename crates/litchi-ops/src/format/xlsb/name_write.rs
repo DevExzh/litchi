@@ -6,8 +6,7 @@
 //! it. Each stages one native structural edit
 //! ([`litchi_xlsb::cell_values::structure::Edit::set_defined_name`]), which
 //! splices only the workbook stream's `BrtName` and extern-sheet records.
-//! Names are appended and only the last name can be removed, so no name
-//! reference in a formula is renumbered; other removals are typed refusals.
+//! Names are appended, and removal preserves parser-proven name references.
 
 use litchi_core::selector::{CellRange, Path, Predicate, Step};
 use litchi_core::{FileFormat, Position};
@@ -140,12 +139,6 @@ fn name_error(error: litchi_xlsb::package::PackageError) -> Error {
         )
         .with_format(FileFormat::Xlsb)
         .with_property_wire("name"),
-        litchi_xlsb::package::PackageError::UnsupportedFeature(_) => Error::new(
-            Code::UnsupportedCapability,
-            "only the workbook's last defined name can be removed",
-        )
-        .with_format(FileFormat::Xlsb)
-        .with_suggestion("removing an earlier name would renumber every formula's name references"),
         error => native_error(error),
     }
 }

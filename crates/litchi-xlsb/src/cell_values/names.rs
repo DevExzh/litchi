@@ -8,9 +8,8 @@
 //! `BrtName`, so no `PtgName` index in a formula is renumbered. The `Xti` is
 //! reused when the table already has one for the sheet, otherwise appended;
 //! a workbook without an externals block gains `BrtBeginExternals`,
-//! `BrtSupSelf`, `BrtExternSheet` and `BrtEndExternals`. Removing a name is
-//! allowed only for the last `BrtName` record for the same reason; the
-//! complete workbook readback then refuses any formula that still names it.
+//! `BrtSupSelf`, `BrtExternSheet` and `BrtEndExternals`. Removal checks local name operands and updates the
+//! parser-proven indices of surviving definitions before publishing any part.
 
 #![deny(
     clippy::cast_lossless,
@@ -26,6 +25,9 @@
 )]
 
 use std::ops::Range as Span;
+
+mod index;
+use litchi_opc::{OpcPackage, PackURI};
 
 use crate::Workbook;
 use crate::formula::{ParsedFormula, Range};
@@ -246,25 +248,31 @@ fn sheet_xti(
     Ok(ixti)
 }
 
-fn area_formula(ixti: u16, range: Range, raw_limits: crate::raw::Limits) -> Result<Vec<u8>> {
-    let first_column = u16::try_from(range.col_first)
-        .map_err(|_error| Error::InvalidCellReference("column exceeds the PtgArea3d field"))?;
-    let last_column = u16::try_from(range.col_last)
-        .map_err(|_error| Error::InvalidCellReference("column exceeds the PtgArea3d field"))?;
-    let mut rgce = Vec::with_capacity(15);
-    if range.row_first == range.row_last && first_column == last_column {
-        // One cell is a `PtgRef3d`, as Excel stores it.
-        rgce.push(PTG_REF_3D);
-        rgce.extend_from_slice(&ixti.to_le_bytes());
-        rgce.extend_from_slice(&range.row_first.to_le_bytes());
-        rgce.extend_from_slice(&first_column.to_le_bytes());
-    } else {
-        rgce.push(PTG_AREA_3D);
-        rgce.extend_from_slice(&ixti.to_le_bytes());
-        rgce.extend_from_slice(&range.row_first.to_le_bytes());
-        rgce.extend_from_slice(&range.row_last.to_le_bytes());
-        rgce.extend_from_slice(&first_column.to_le_bytes());
-        rgce.extend_from_slice(&last_column.to_le_bytes());
+fn area_formula(ixti: u16, ranges: &[Range], raw_limits: RawLimits) -> Result<Vec<u8>> {
+    let mut rgce = Vec::new();
+    for (index, range) in ranges.iter().enumerate() {
+        let first_column = u16::try_from(range.col_first)
+            .map_err(|_error| Error::InvalidCellReference("column exceeds the PtgArea3d field"))?;
+        let last_column = u16::try_from(range.col_last)
+            .map_err(|_error| Error::InvalidCellReference("column exceeds the PtgArea3d field"))?;
+
+        if range.row_first == range.row_last && first_column == last_column {
+            // One cell is a `PtgRef3d`, as Excel stores it.
+            rgce.push(PTG_REF_3D);
+            rgce.extend_from_slice(&ixti.to_le_bytes());
+            rgce.extend_from_slice(&range.row_first.to_le_bytes());
+            rgce.extend_from_slice(&first_column.to_le_bytes());
+        } else {
+            rgce.push(PTG_AREA_3D);
+            rgce.extend_from_slice(&ixti.to_le_bytes());
+            rgce.extend_from_slice(&range.row_first.to_le_bytes());
+            rgce.extend_from_slice(&range.row_last.to_le_bytes());
+            rgce.extend_from_slice(&first_column.to_le_bytes());
+            rgce.extend_from_slice(&last_column.to_le_bytes());
+        }
+        if index != 0 {
+            rgce.push(crate::formula::ptg_types::PTG_UNION);
+        }
     }
     Ok(ParsedFormula {
         rgce,
@@ -295,27 +303,34 @@ pub(super) fn apply(
     scope: Option<usize>,
     target: Option<(usize, Range)>,
 ) -> Result<bool> {
-    let raw_limits = workbook.raw_limits_value();
-    let part = workbook.package.main_document_part()?;
-    let Some(rewritten) = rewrite(part.blob(), raw_limits, name, scope, target, false)? else {
+    let ranges = target
+        .as_ref()
+        .map(|(sheet, r)| (*sheet, std::slice::from_ref(r)));
+    let changes = rewrite(
+        &workbook.package,
+        workbook.raw_limits_value(),
+        name,
+        scope,
+        ranges,
+        false,
+    )?;
+    if changes.is_empty() {
         return Ok(false);
-    };
-    let uri = part.partname().clone();
-    workbook.edit_opc(|package| {
-        package.get_part_mut(&uri)?.set_blob(rewritten);
-        Ok(())
-    })?;
+    }
+    workbook.edit_opc(|package| Ok(package.replace_part_payloads(changes)?))?;
     Ok(true)
 }
 
 pub(crate) fn rewrite(
-    stream: &[u8],
+    package: &OpcPackage,
     raw_limits: RawLimits,
     name: &str,
     scope: Option<usize>,
-    target: Option<(usize, Range)>,
+    target: Option<(usize, &[Range])>,
     builtin: bool,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Vec<(PackURI, Vec<u8>)>> {
+    let book = package.main_document_part()?;
+    let stream = book.blob();
     let records = records(stream, raw_limits)?;
     let scope_wire = match scope {
         Some(position) => u32::try_from(position)
@@ -329,9 +344,14 @@ pub(crate) fn rewrite(
         .map(|(index, _)| index)
         .collect::<Vec<_>>();
     let mut existing = None;
-    for &index in &names {
-        let definition = crate::named_ranges::Definition::parse(
+    // The workbook catalog recorded any repairs when it admitted these names.
+    // Read the same source records under its documented default repairs.
+    let mut report = crate::ToleranceReport::default();
+    for (ordinal, &index) in names.iter().enumerate() {
+        let definition = crate::named_ranges::Definition::parse_with(
             &stream[records[index].payload.clone()],
+            u32::try_from(ordinal).unwrap_or(u32::MAX),
+            crate::leniency::Tolerance::recording(&mut report),
             raw_limits,
         )?;
         if (!builtin || read_u32(&stream[records[index].payload.clone()], 0)? & 0x20 != 0)
@@ -342,18 +362,26 @@ pub(crate) fn rewrite(
         }
     }
     let mut splices = Vec::new();
+    let mut related = Vec::new();
     match target {
         None => {
             let Some(index) = existing else {
-                return Ok(None);
+                return Ok(Vec::new());
             };
-            if names.last() != Some(&index) {
-                return Err(Error::refused(
-                    litchi_core::edit::RefusalKind::UnsupportedContent,
-                    "edit",
-                    "only the last defined name can be removed without renumbering name references",
-                ));
-            }
+            let ordinal = names
+                .binary_search(&index)
+                .map_err(|_insertion| Error::InvalidFormat("defined-name ordinal is missing"))?;
+            let wire = |n| {
+                u32::try_from(n)
+                    .map_err(|_error| Error::InvalidFormat("defined-name index exceeds u32"))
+            };
+            let removal = index::Removal::new(
+                book.partname(),
+                wire(ordinal + 1)?,
+                wire(names.len())?,
+                raw_limits,
+            );
+            related = removal.dependencies(package, stream, &records, index, &mut splices)?;
             splices.push(Splice {
                 span: records[index].span.clone(),
                 bytes: Vec::new(),
@@ -373,7 +401,7 @@ pub(crate) fn rewrite(
                         .get(start..start + consumed)
                         .ok_or(Error::InvalidFormat("BrtName formula is truncated"))?;
                     if old == formula.as_slice() {
-                        return Ok(None);
+                        return Ok(Vec::new());
                     }
                     let mut rewritten = payload[..start].to_vec();
                     rewritten.extend_from_slice(&formula);
@@ -422,5 +450,6 @@ pub(crate) fn rewrite(
             }
         },
     }
-    apply_splices(stream, splices).map(Some)
+    related.push((book.partname().clone(), apply_splices(stream, splices)?));
+    Ok(related)
 }

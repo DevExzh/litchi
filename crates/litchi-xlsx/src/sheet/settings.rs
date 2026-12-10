@@ -61,45 +61,58 @@ impl Edit {
             self.staged.replace_blob(&uri, after)?;
         }
         if let Some(area) = change.print_area {
-            let workbook = self.staged.opc().main_document_part()?;
-            let catalog =
-                crate::raw::parse_catalog(workbook.blob(), &self.staged.opc().read_limits())?;
-            let sheet_name = &catalog
-                .sheets
-                .get(sheet)
-                .ok_or_else(|| invalid("missing worksheet"))?
-                .name;
-            let scope = u32::try_from(sheet).map_err(malformed)?;
-            let mut names = catalog.defined_names;
-            let index = names.iter().position(|n| {
-                n.local_sheet_id == Some(scope) && n.name.eq_ignore_ascii_case("_xlnm.Print_Area")
-            });
-            match (index, area) {
-                (Some(i), None) => {
-                    names.remove(i);
-                },
-                (index, Some(area)) => {
-                    let absolute =
-                        |cell: Cell| format!("${}${}", cell.column().a1(), cell.row().get() + 1);
-                    let (r, c) = area.end();
-                    let first = absolute(area.start());
-                    let last = absolute(Cell::at(r - 1, c - 1)?);
-                    let reference = format!("'{}'!{first}:{last}", sheet_name.replace('\'', "''"));
-                    if let Some(i) = index {
-                        names[i].reference = reference;
-                    } else {
-                        names.push(crate::raw::DefinedName {
-                            name: "_xlnm.Print_Area".into(),
-                            reference,
-                            local_sheet_id: Some(scope),
-                            ..Default::default()
-                        });
-                    }
-                },
-                (None, None) => return Ok(()),
-            }
-            self.replace_defined_names(&names)?;
+            self.set_print_areas(sheet, area.as_slice())?;
         }
+        Ok(())
+    }
+
+    /// Replace the selected sheet's complete print area. An empty slice clears it.
+    pub fn set_print_areas(&mut self, sheet: usize, areas: &[Rect]) -> Result<()> {
+        self.staged.worksheet(sheet)?;
+        let workbook = self.staged.opc().main_document_part()?;
+        let catalog = crate::raw::parse_catalog(workbook.blob(), &self.staged.opc().read_limits())?;
+        let sheet_name = &catalog
+            .sheets
+            .get(sheet)
+            .ok_or_else(|| invalid("missing worksheet"))?
+            .name;
+        let scope = u32::try_from(sheet).map_err(malformed)?;
+        let mut names = catalog.defined_names;
+        let index = names.iter().position(|n| {
+            n.local_sheet_id == Some(scope) && n.name.eq_ignore_ascii_case("_xlnm.Print_Area")
+        });
+        match (index, areas.is_empty()) {
+            (Some(i), true) => {
+                names.remove(i);
+            },
+            (index, false) => {
+                let absolute =
+                    |cell: Cell| format!("${}${}", cell.column().a1(), cell.row().get() + 1);
+                let sheet = sheet_name.replace('\'', "''");
+                let mut parts = Vec::with_capacity(areas.len());
+                for area in areas {
+                    let (r, c) = area.end();
+                    parts.push(format!(
+                        "'{sheet}'!{}:{}",
+                        absolute(area.start()),
+                        absolute(Cell::at(r - 1, c - 1)?)
+                    ));
+                }
+                let reference = parts.join(",");
+                if let Some(i) = index {
+                    names[i].reference = reference;
+                } else {
+                    names.push(crate::raw::DefinedName {
+                        name: "_xlnm.Print_Area".into(),
+                        reference,
+                        local_sheet_id: Some(scope),
+                        ..Default::default()
+                    });
+                }
+            },
+            (None, true) => return Ok(()),
+        }
+        self.replace_defined_names(&names)?;
         Ok(())
     }
 

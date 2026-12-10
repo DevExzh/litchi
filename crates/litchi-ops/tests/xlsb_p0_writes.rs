@@ -614,14 +614,16 @@ fn encrypted_xlsb_stays_locked_and_is_never_republished_as_plaintext() {
 fn named_ranges_add_set_read_back_and_remove() {
     use litchi_ops::NewNode;
 
-    let bytes = fixture();
-    for file in owners(&bytes) {
+    let bytes = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    for file in owners(bytes) {
         let added = file
             .add(
                 "/",
                 NewNode::wire("namedrange")
                     .prop(litchi_ops::Key::wire("name"), "Totals")
-                    .prop(litchi_ops::Key::wire("ref"), "Data!$A$1:$A$2"),
+                    .prop(litchi_ops::Key::wire("ref"), "Sheet1!$A$1:$A$2"),
             )
             .expect("add a defined name");
         assert_eq!(added.path.to_string(), "/namedrange[1]");
@@ -631,8 +633,8 @@ fn named_ranges_add_set_read_back_and_remove() {
                 "/",
                 NewNode::wire("namedrange")
                     .prop(litchi_ops::Key::wire("name"), "Local")
-                    .prop(litchi_ops::Key::wire("ref"), "'Other'!B2:C3")
-                    .prop(litchi_ops::Key::wire("scope"), "Data"),
+                    .prop(litchi_ops::Key::wire("ref"), "'Sheet2'!B2:C3")
+                    .prop(litchi_ops::Key::wire("scope"), "Sheet1"),
             )
             .expect("add a scoped name");
         assert_eq!(scoped.path.to_string(), "/namedrange[2]");
@@ -643,7 +645,7 @@ fn named_ranges_add_set_read_back_and_remove() {
             );
             assert_eq!(
                 property(file, "/namedrange[1]", "ref").as_deref(),
-                Some("Data!$A$1:$A$2")
+                Some("Sheet1!$A$1:$A$2")
             );
             assert_eq!(
                 property(file, "/namedrange[1]", "scope").as_deref(),
@@ -651,11 +653,11 @@ fn named_ranges_add_set_read_back_and_remove() {
             );
             assert_eq!(
                 property(file, "/namedrange[2]", "ref").as_deref(),
-                Some("Other!$B$2:$C$3")
+                Some("Sheet2!$B$2:$C$3")
             );
             assert_eq!(
                 property(file, "/namedrange[2]", "scope").as_deref(),
-                Some("Data")
+                Some("Sheet1")
             );
         }
 
@@ -663,24 +665,23 @@ fn named_ranges_add_set_read_back_and_remove() {
             .file
             .set(
                 "/namedrange[1]",
-                props! { litchi_ops::Key::wire("ref") => "Data!B1:B2" },
+                props! { litchi_ops::Key::wire("ref") => "Sheet1!B1:B2" },
             )
             .expect("set ref");
         assert_eq!(
             property(&moved, "/namedrange[1]", "ref").as_deref(),
-            Some("Data!$B$1:$B$2")
+            Some("Sheet1!$B$1:$B$2")
         );
         let same = moved
             .set(
                 "/namedrange[1]",
-                props! { litchi_ops::Key::wire("ref") => "Data!$B$1:$B$2" },
+                props! { litchi_ops::Key::wire("ref") => "Sheet1!$B$1:$B$2" },
             )
             .expect("equal ref");
         assert_eq!(same.to_bytes().unwrap(), moved.to_bytes().unwrap());
 
-        // Only the last name can be removed.
-        let error = moved.remove("/namedrange[1]").expect_err("earlier name");
-        assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
+        let earlier = moved.remove("/namedrange[1]").expect("remove earlier name");
+        assert!(earlier.get("/namedrange[2]").is_err());
         let removed = moved.remove("/namedrange[2]").expect("remove last name");
         assert!(removed.get("/namedrange[2]").is_err());
         assert_eq!(

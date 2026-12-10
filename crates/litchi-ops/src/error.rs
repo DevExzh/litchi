@@ -2056,6 +2056,9 @@ impl Classify for litchi_xlsx::Error {
 impl Classify for litchi_xlsb::package::PackageError {
     fn classify(&self) -> Class {
         match self {
+            Self::ReferencedName{..}=>Class::of(Code::InvalidArgument),
+            Self::OpaqueNameReference{..}=>Class::of(Code::UnsupportedCapability),
+
             Self::SheetNameDependency(error) => match error {
                 litchi_ooxml_common::xml::sheet_name::Error::Blocked(_) => {
                     Class::of(Code::UnsupportedCapability)
@@ -3305,7 +3308,13 @@ impl From<litchi_xlsb::package::PackageError> for Error {
     #[inline(never)]
     fn from(error: litchi_xlsb::package::PackageError) -> Self {
         let class = error.classify();
-        let message = class.code.summary();
+        let message = match &error {
+            litchi_xlsb::package::PackageError::ReferencedName { .. }
+            | litchi_xlsb::package::PackageError::OpaqueNameReference { .. } => {
+                Cow::Owned(error.to_string())
+            },
+            _ => Cow::Borrowed(class.code.summary()),
+        };
         Self::from_class(class, message, Some(FileFormat::Xlsb), Source::Xlsb(error))
     }
 }

@@ -9,7 +9,6 @@ use litchi_xlsb::cell_values::TransferLimits;
 use litchi_xlsb::cell_values::structure::Patch;
 use litchi_xlsb::formula::Range;
 use litchi_xlsb::named_ranges::Entry;
-use litchi_xlsb::package::PackageError;
 
 fn fixture(name: &str) -> Package {
     let bytes = std::fs::read(
@@ -111,7 +110,10 @@ fn existing_names_keep_their_records_and_new_names_append() {
 
 #[test]
 fn scoped_names_removal_and_no_ops() {
-    let source = Package::new().unwrap();
+    let source = Package::from_bytes(include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-form-controls.xlsb"
+    ))
+    .unwrap();
     let mut edit = source.edit().unwrap();
     edit.set_defined_name("Local", Some(0.into()), 0, area(1, 2, 1, 2))
         .unwrap()
@@ -132,12 +134,13 @@ fn scoped_names_removal_and_no_ops() {
     let commit = edit.commit().unwrap();
     assert!(!commit.diagnostics().changed());
 
-    // Only the last name can be removed; a missing name is a no-op.
     let mut edit = named.edit().unwrap();
-    assert!(matches!(
-        edit.remove_defined_name("Local", Some(0.into())),
-        Err(PackageError::Refused(_))
-    ));
+    edit.remove_defined_name("Local", Some(0.into()))
+        .unwrap()
+        .unwrap();
+    let earlier = edit.commit().unwrap().into_package();
+    assert_eq!(entries(&earlier)[0].name, "Global");
+    let mut edit = named.edit().unwrap();
     edit.remove_defined_name("Missing", None).unwrap().unwrap();
     edit.remove_defined_name("Global", None).unwrap().unwrap();
     let removed = edit.commit().unwrap().into_package();
