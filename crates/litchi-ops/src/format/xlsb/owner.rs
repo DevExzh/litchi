@@ -171,6 +171,8 @@ impl fmt::Debug for Catalog {
 #[derive(Clone)]
 pub(crate) struct ResolvedStyle {
     pub(crate) xf: CellFormat,
+    pub(crate) font_details: Option<litchi_xlsb::styles::FontDetails>,
+    pub(crate) flags: Option<litchi_xlsb::styles::FormatFlags>,
     pub(crate) font: Option<litchi_xlsb::styles::Font>,
     pub(crate) fill: Option<litchi_xlsb::styles::Fill>,
     pub(crate) border: Option<litchi_xlsb::package::styles::Border>,
@@ -182,7 +184,14 @@ impl ResolvedStyle {
         crate::view::sheet::display::xlsb(self.xf.num_fmt_id, self.number_format.as_deref())
     }
 
-    fn resolve(xf: CellFormat, styles: &litchi_xlsb::package::styles_table::StylesTable) -> Self {
+    fn resolve(
+        xf: CellFormat,
+        styles: &litchi_xlsb::package::styles_table::StylesTable,
+        details: (
+            Option<litchi_xlsb::styles::FontDetails>,
+            Option<litchi_xlsb::styles::FormatFlags>,
+        ),
+    ) -> Self {
         let record = |id: u32| usize::try_from(id).ok().filter(|index| *index != 0);
         let font = record(xf.font_id).and_then(|index| styles.get_font(index).cloned());
         let fill = record(xf.fill_id).and_then(|index| styles.get_fill(index).cloned());
@@ -191,6 +200,8 @@ impl ResolvedStyle {
             .then(|| styles.get_num_fmt(xf.num_fmt_id).map(str::to_owned))
             .flatten();
         Self {
+            font_details: (xf.font_id != 0).then_some(details.0).flatten(),
+            flags: details.1,
             xf,
             font,
             fill,
@@ -355,9 +366,16 @@ impl SheetHandle {
             Self::Eager { file, .. } => match &file.0.owner {
                 XlsbOwner::Eager(package) => {
                     let workbook = super::projection(package)?;
-                    Ok(workbook
-                        .style_for_cell(cell)
-                        .map(|xf| ResolvedStyle::resolve(xf.clone(), workbook.styles())))
+                    Ok(workbook.style_for_cell(cell).map(|xf| {
+                        ResolvedStyle::resolve(
+                            xf.clone(),
+                            workbook.styles(),
+                            (
+                                workbook.style_details().font(xf.font_id as usize),
+                                workbook.style_details().format(cell.style_id() as usize),
+                            ),
+                        )
+                    }))
                 },
                 XlsbOwner::Source(_) => Err(internal("XLSB eager handle lost its owner state")),
             },
@@ -366,7 +384,11 @@ impl SheetHandle {
                     return Ok(None);
                 };
                 let styles = sheet.styles()?;
-                Ok(Some(ResolvedStyle::resolve(xf, &styles)))
+                Ok(Some(ResolvedStyle::resolve(
+                    xf,
+                    &styles,
+                    sheet.style_details_for_cell(cell)?,
+                )))
             },
         }
     }
@@ -489,15 +511,20 @@ impl Xlsb {
 
     /// The workbook's defined names with their scope and formula text, in
     /// record order (the order of [`Self::defined_names`]).
-    pub(crate) fn defined_name_entries(&self) -> Result<Vec<litchi_xlsb::named_ranges::Entry>> {
-        self.0.owner.finish(|| match &self.0.owner {
-            XlsbOwner::Source(workbook) => workbook
-                .workbook()
-                .defined_name_entries()
-                .map_err(Into::into),
-            XlsbOwner::Eager(package) => super::projection(package)?
-                .defined_name_entries()
-                .map_err(Into::into),
+    pub(crate) fn defined_name_entries(&self) -> Result<&[litchi_xlsb::named_ranges::Entry]> {
+        self.0.owner.finish(|| {
+            if let Some(entries) = self.0.name_entries.get() {
+                return Ok(entries.as_ref());
+            }
+            let values = match &self.0.owner {
+                XlsbOwner::Source(w) => w.workbook().defined_name_entries()?,
+                XlsbOwner::Eager(p) => super::projection(p)?.defined_name_entries()?,
+            };
+            Ok(self
+                .0
+                .name_entries
+                .get_or_init(|| values.into_boxed_slice())
+                .as_ref())
         })
     }
 

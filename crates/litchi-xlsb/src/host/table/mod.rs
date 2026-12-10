@@ -29,3 +29,5 @@ pub(crate) use parse::{parse_table_part_recording, parse_table_part_rel_ids_reco
 
 #[cfg(test)]
 mod tests;
+
+pub(crate) use write::style_client_payload;

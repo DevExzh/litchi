@@ -23,9 +23,11 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Checked sparse worksheet reads over the zero-based XLSB grid.
 pub(crate) mod features;
 pub mod read;
+/// Checked sparse worksheet reads over the zero-based XLSB grid.
+/// Part-level worksheet settings edits.
+pub mod settings;
 mod weight;
 
 pub use features::{FeatureSet, Features};

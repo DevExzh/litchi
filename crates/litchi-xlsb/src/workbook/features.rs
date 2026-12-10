@@ -9,6 +9,61 @@ use crate::package::error::Result;
 use crate::sheet::{FeatureSet, Features};
 
 impl Workbook {
+    /// Render a sparkline's data reference in the selected sheet's workbook context.
+    pub fn sparkline_source(
+        &self,
+        sheet: usize,
+        formula: &crate::sparkline::Formula,
+    ) -> Result<String> {
+        sparkline_source(
+            &self.formula_context.for_sheet(sheet),
+            formula,
+            self.raw_limits,
+        )
+    }
+
+    /// The sparkline groups of this worksheet in record order.
+    pub fn worksheet_sparklines(&self, sheet: usize) -> Result<Option<crate::sparkline::Groups>> {
+        let uri = crate::part_edit::worksheet_uri(self, sheet)?;
+        crate::sparkline::worksheet::groups(
+            self.package.get_part(&uri)?.blob(),
+            self.semantic_limits.sparklines_value(),
+        )
+        .map_err(crate::package::PackageError::Sparkline)
+    }
+
+    /// Slicers owned by one worksheet, in relationship and record order.
+    pub fn slicer_views(&self, sheet: usize) -> Result<Vec<crate::slicer::View>> {
+        use crate::slicer::package::{VIEWS_CONTENT_TYPE, VIEWS_RELATIONSHIP_TYPE};
+        let parts = self.related(
+            sheet,
+            &[VIEWS_RELATIONSHIP_TYPE],
+            VIEWS_CONTENT_TYPE,
+            crate::slicer::parse_views,
+        )?;
+        Ok(parts.into_iter().flat_map(|part| part.items).collect())
+    }
+
+    fn related<T>(
+        &self,
+        sheet: usize,
+        types: &[&str],
+        expected: &'static str,
+        parse: fn(&[u8], crate::raw::Limits) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let uri = crate::part_edit::worksheet_uri(self, sheet)?;
+        related_names(self.package.get_part(&uri)?.rels(), types)?
+            .into_iter()
+            .map(|uri| {
+                let part = self.package.get_part(&uri)?;
+                if part.content_type() != expected {
+                    return Err(crate::package::PackageError::InvalidContentType { expected });
+                }
+                parse(part.blob(), self.raw_limits)
+            })
+            .collect()
+    }
+
     /// The `select`ed hyperlinks, auto-filter, classic validations and
     /// conditional formats, and page breaks of the worksheet at
     /// complete-catalog position `sheet`.
@@ -87,4 +142,32 @@ impl Workbook {
             None => Ok(Vec::new()),
         }
     }
+}
+
+/// Targets of the requested worksheet relationship types in stable order.
+pub(super) fn related_names(
+    rels: &litchi_opc::Relationships,
+    types: &[&str],
+) -> Result<Vec<litchi_opc::PackURI>> {
+    let mut targets = Vec::new();
+    for rel in rels.iter().filter(|rel| types.contains(&rel.reltype())) {
+        if rel.is_external() {
+            return Err(crate::package::PackageError::InvalidFormat(
+                "a worksheet object relationship cannot be external",
+            ));
+        }
+        targets.push((rel.r_id(), rel.target_partname()?));
+    }
+    targets.sort_unstable_by_key(|(id, _)| *id);
+    Ok(targets.into_iter().map(|(_, uri)| uri).collect())
+}
+
+pub(super) fn sparkline_source(
+    context: &crate::package::formula::Context,
+    formula: &crate::sparkline::Formula,
+    limits: crate::raw::Limits,
+) -> Result<String> {
+    let tokens = crate::formula::Parser::with_extra(formula.tokens(), formula.ancillary(), limits)
+        .parse()?;
+    Ok(crate::formula::Compiler::try_tokens_to_string_with_resolution(&tokens, context)?)
 }

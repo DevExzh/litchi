@@ -20,7 +20,9 @@ use litchi_core::xml::escape_xml;
 pub(crate) fn replace_defined_names(content: &[u8], names: &[DefinedName]) -> Result<Vec<u8>> {
     let layout = scan(content)?;
     if layout.protected {
-        return Err(invalid(
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::Protected,
+            "edit_defined_names",
             "defined names cannot be replaced in a structure-protected workbook",
         ));
     }

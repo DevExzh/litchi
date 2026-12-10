@@ -41,9 +41,18 @@ pub fn parse(data: &[u8], limits: Limits) -> Result<Definition> {
 pub(crate) fn parse_with(
     data: &[u8],
     ordinal: u32,
-    mut tolerance: Tolerance<'_>,
+    tolerance: Tolerance<'_>,
     limits: Limits,
 ) -> Result<Definition> {
+    details(data, ordinal, tolerance, limits).map(|(definition, _, _)| definition)
+}
+
+pub(super) fn details(
+    data: &[u8],
+    ordinal: u32,
+    mut tolerance: Tolerance<'_>,
+    limits: Limits,
+) -> Result<(Definition, Option<String>, u32)> {
     limits.validate()?;
     if data.len() > MAX_RECORD_BYTES {
         return Err(Error::InvalidLength {
@@ -169,13 +178,17 @@ pub(crate) fn parse_with(
         Error::InvalidFormula("BrtName has trailing bytes")
     })?;
 
-    Ok(Definition {
-        name,
-        formula: Some(parsed_formula.rgce),
-        sheet_id,
-        hidden,
-        function,
-    })
+    Ok((
+        Definition {
+            name,
+            formula: Some(parsed_formula.rgce),
+            sheet_id,
+            hidden,
+            function,
+        },
+        comment,
+        flags,
+    ))
 }
 
 impl Definition {

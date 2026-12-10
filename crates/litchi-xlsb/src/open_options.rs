@@ -39,6 +39,8 @@ use crate::workbook::DrawingLoadPolicy;
 /// validated policy values and perform no I/O.
 #[derive(Debug, Clone, Default)]
 pub struct OpenOptions {
+    #[cfg(feature = "encryption")]
+    pub(crate) encryption: crate::package::encryption::State,
     pub(crate) source_limits: SourceLimits,
     /// Limits for detached BIFF12 record and string codecs reached by this
     /// owner.  The profile is retained so lazy worksheet reads and edits do
@@ -57,6 +59,21 @@ impl OpenOptions {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Set the outer container limits for password opening and encrypted publication.
+    #[cfg(feature = "encryption")]
+    #[must_use]
+    pub const fn encryption_limits(mut self, limits: crate::encryption::Limits) -> Self {
+        self.encryption.limits = limits;
+        self
+    }
+
+    /// The outer container limits used for password opening and encrypted publication.
+    #[cfg(feature = "encryption")]
+    #[must_use]
+    pub const fn encryption_limits_value(&self) -> crate::encryption::Limits {
+        self.encryption.limits
     }
 
     /// Select the validated physical limits for the clear OPC archive.

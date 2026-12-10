@@ -120,6 +120,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `calc.mode`.
+    CalcMode {
+        /// `auto`
+        Auto => "auto",
+        /// `manual`
+        Manual => "manual",
+        /// `autoExceptTables`
+        AutoExceptTables => "autoExceptTables",
+    }
+}
+token_enum! {
     /// The values of `cap`.
     Cap {
         /// `all`
@@ -1295,4 +1306,8 @@ pub mod tc {
     pub use super::Strike;
     pub use super::Underline;
     pub use super::VAlign;
+}
+
+pub mod workbook {
+    pub use super::CalcMode;
 }

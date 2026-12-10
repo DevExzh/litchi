@@ -2504,3 +2504,40 @@ fn conversion_finding_json_keeps_location_and_reason_fields() {
         })
     );
 }
+
+#[test]
+fn excel_binary_links_are_writable_by_set_and_batch() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.xlsb");
+    std::fs::copy(fixture("microsoft-office/excel/excel-metadata.xlsb"), &path).unwrap();
+    let cell = "/sheet[1]/C3";
+    expect(
+        0,
+        [
+            "set",
+            arg(&path),
+            cell,
+            "--prop",
+            "value=Link text",
+            "--prop",
+            "link=https://example.org",
+        ],
+    );
+    expect(
+        0,
+        ["set", arg(&path), cell, "--prop", "screenTip=Read this"],
+    );
+    let commands = r#"[{"op":"set","path":"/sheet[1]/C3","props":{"value":"Updated","url":"https://example.org/report","tooltip":"Report"}}]"#;
+    expect(0, ["batch", arg(&path), "--commands", commands]);
+    let book = litchi_ops::open(&path).unwrap();
+    let link = book.get(cell).unwrap();
+    assert_eq!(link.view().text().unwrap().as_deref(), Some("Updated"));
+    let properties = link
+        .view()
+        .format()
+        .unwrap()
+        .map(|p| (p.key(), p.to_string()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    assert_eq!(properties["link"], "https://example.org/report");
+    assert_eq!(properties["tooltip"], "Report");
+}

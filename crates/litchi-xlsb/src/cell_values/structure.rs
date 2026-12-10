@@ -1203,15 +1203,9 @@ impl Edit {
 
     /// Remove a defined name of one scope (`None` is workbook scope).
     ///
-    /// Only the workbook's last defined name can be removed: removing an
-    /// earlier one would renumber the name references of every formula.
-    /// Removing a name that does not exist is an exact no-op.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error for an invalid name, a name that is not the last
-    /// one, and the refusals of [`Self::commit`], which include a formula
-    /// that still refers to the removed name.
+    /// Surviving cell and defined-name formulas retain their original targets.
+    /// A missing name is a no-op. A referenced name or an opaque formula
+    /// requiring index remapping is refused before publication.
     pub fn remove_defined_name<'a>(
         &mut self,
         name: &str,

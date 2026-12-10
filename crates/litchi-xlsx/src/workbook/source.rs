@@ -391,6 +391,7 @@ pub(crate) struct SourceInner {
     // the historical finite-cache behavior and do not pin this payload.
     _catalog_data: Option<PartData>,
     shared_strings_uri: Option<PackURI>,
+    rich_shared_strings: OnceLock<Box<[usize]>>,
     styles_uri: Option<PackURI>,
     /// Style identity remains part of the owner lineage. The common worksheet
     /// and style caches stay inline so their first reads do not allocate a
@@ -403,6 +404,7 @@ pub(crate) struct SourceInner {
     /// worksheet/style path, so keep their state in a second lazy allocation.
     dependencies: OnceLock<Box<DependencyState>>,
     flavor: Flavor,
+    settings: raw::CatalogSettings,
     date_system: DateSystem,
     pub(crate) active_sheet: Option<usize>,
     pub(crate) sheets: Box<[Arc<SourceSheetData>]>,
@@ -702,7 +704,7 @@ impl SourceBackedWorkbook {
         let mut tolerance = ToleranceReport::default();
         tolerance.append_package(package.tolerance_report());
         let catalog_bytes = workbook.data()?;
-        let catalog = raw::parse_catalog_repairing(
+        let (catalog, settings) = raw::parse_catalog_repairing(
             catalog_bytes.as_bytes(),
             &package.read_limits(),
             leniency,
@@ -798,6 +800,7 @@ impl SourceBackedWorkbook {
                     .and_then(|owner_options| owner_options.facade_execution_context.clone()),
                 _catalog_data: retain_catalog.then_some(catalog_bytes),
                 shared_strings_uri,
+                rich_shared_strings: OnceLock::new(),
                 styles_uri,
                 style_lineage: Arc::new(crate::style::StyleLineage),
                 values: values::ValueCache::new(),
@@ -805,6 +808,7 @@ impl SourceBackedWorkbook {
                 formats: crate::style::cell_format::FormatCache::new(),
                 dependencies: OnceLock::new(),
                 flavor,
+                settings,
                 date_system: if catalog.uses_1904_date_system {
                     DateSystem::Excel1904
                 } else {
@@ -913,6 +917,29 @@ impl SourceBackedWorkbook {
     #[must_use]
     pub fn date_system(&self) -> DateSystem {
         self.current().date_system
+    }
+
+    /// The zero-based leftmost sheet specified by the primary workbook view.
+    pub fn first_sheet(&self) -> Result<Option<u32>> {
+        self.inner
+            .settings
+            .first_sheet
+            .as_deref()
+            .map(|s| {
+                s.parse::<u32>()
+                    .map_err(|_| invalid("invalid firstSheet in the workbook view"))
+            })
+            .transpose()
+    }
+
+    /// The explicit calculation mode from the workbook's calculation properties.
+    pub fn calculation_mode(&self) -> Result<Option<crate::calculation_properties::Mode>> {
+        self.inner
+            .settings
+            .calc_mode
+            .as_deref()
+            .map(crate::calculation_properties::Mode::parse)
+            .transpose()
     }
 
     /// Content-free deferred-Part cache diagnostics.
@@ -1400,6 +1427,35 @@ impl SourceWorksheet {
             };
             let data = self.owner.package.part(uri)?.data()?;
             crate::workbook::model::rich_item(data.as_bytes(), index)
+        })();
+        self.finish_result(result)
+    }
+
+    /// Whether this cell has rich-text runs in its inline or shared string.
+    pub fn has_rich_text<'a>(&self, at: impl Into<At<'a>>) -> Result<bool> {
+        let address = at.into().resolve()?;
+        let result = (|| {
+            let store = self.store()?;
+            let Some(entry) = store.entry(address) else {
+                return Ok(false);
+            };
+            if entry.inline_rich {
+                return Ok(true);
+            }
+            let (Some(index), Some(uri)) =
+                (entry.shared_string, self.owner.shared_strings_uri.as_ref())
+            else {
+                return Ok(false);
+            };
+            let indices = match self.owner.rich_shared_strings.get() {
+                Some(indices) => indices,
+                None => {
+                    let bytes = self.owner.package.part(uri)?.data()?;
+                    let indices = super::model::rich_items(bytes.as_bytes())?;
+                    self.owner.rich_shared_strings.get_or_init(|| indices)
+                },
+            };
+            Ok(indices.binary_search(&index).is_ok())
         })();
         self.finish_result(result)
     }

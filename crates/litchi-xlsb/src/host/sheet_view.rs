@@ -227,7 +227,7 @@ pub fn parse_pane(data: &[u8], limits: crate::raw::Limits) -> Result<Pane> {
     parse_pane_with_tolerance(data, limits, &mut crate::leniency::Tolerance::refusing(), 0)
 }
 
-fn parse_pane_with_tolerance(
+pub(crate) fn parse_pane_with_tolerance(
     data: &[u8],
     limits: crate::raw::Limits,
     tolerance: &mut crate::leniency::Tolerance<'_>,
@@ -239,30 +239,29 @@ fn parse_pane_with_tolerance(
     let vertical = cursor.read_f64()?;
     let top_left = cell(cursor.read_u32()?, cursor.read_u32()?, context)?;
     let position = position_from_u32(cursor.read_u32()?, context)?;
-    let mut flags = cursor.read_u8()?;
+    let flags = cursor.read_u8()?;
     cursor.finish()?;
     debug_assert_eq!(data.len(), PANE_LEN);
 
     if flags & !PANE_FLAG_MASK != 0 {
         return Err(malformed(context, "reserved pane flags are set"));
     }
-    if flags & PANE_FLAG_MASK == PANE_FLAG_MASK {
-        tolerance.tolerate(
-            crate::leniency::LayoutDefect::PaneFreezeFlags,
-            kind::PANE,
-            location,
-            u32::from(flags),
-            || malformed(context, "fFrozen and fFrozenNoSplit are both set"),
-        )?;
-        flags &= !PANE_FLAG_FROZEN;
-    }
-
-    let state = if flags & PANE_FLAG_FROZEN != 0 {
-        State::FrozenSplit
-    } else if flags & PANE_FLAG_FROZEN_NO_SPLIT != 0 {
-        State::Frozen
-    } else {
-        State::Split
+    // [MS-XLSB] BrtPane describes the two freeze bits. Excel sets both
+    // for a frozen pane and only fFrozen for a frozen split.
+    let state = match flags {
+        PANE_FLAG_MASK => State::Frozen,
+        PANE_FLAG_FROZEN => State::FrozenSplit,
+        PANE_FLAG_FROZEN_NO_SPLIT => {
+            tolerance.tolerate(
+                crate::leniency::LayoutDefect::PaneFreezeFlags,
+                kind::PANE,
+                location,
+                u32::from(flags),
+                || malformed(context, "fFrozenNoSplit is set without fFrozen"),
+            )?;
+            State::Frozen
+        },
+        _ => State::Split,
     };
 
     Ok(Pane {
@@ -289,7 +288,7 @@ pub fn write_pane_payload(pane: &Pane, limits: crate::raw::Limits) -> Result<Vec
     writer.write_u32(position_to_u32(pane.position))?;
     writer.write_u8(match pane.state {
         State::Split => 0,
-        State::Frozen => PANE_FLAG_FROZEN_NO_SPLIT,
+        State::Frozen => PANE_FLAG_FROZEN | PANE_FLAG_FROZEN_NO_SPLIT,
         State::FrozenSplit => PANE_FLAG_FROZEN,
     })?;
     debug_assert_eq!(payload.len(), PANE_LEN);

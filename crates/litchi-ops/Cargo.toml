@@ -173,6 +173,7 @@ encryption = [
     "litchi-ooxml-common?/encryption",
     "litchi-ppt?/encryption",
     "litchi-pptx?/encryption",
+    "litchi-xlsb?/encryption",
     "litchi-xlsx?/encryption",
 ]
 

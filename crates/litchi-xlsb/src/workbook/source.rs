@@ -73,6 +73,8 @@ struct SheetMetadata {
     /// Repairs from the scalar-only indexed projection. A later successful
     /// full worksheet read supersedes this report in the aggregate accessor.
     cached_value_tolerance: OnceCell<ToleranceReport>,
+    /// Freeze-pane repairs observed before full worksheet materialization.
+    pane_tolerance: OnceCell<Box<ToleranceReport>>,
     /// Serializes builders for this worksheet only; parsing never holds the
     /// owner-wide cache mutex.
     build: Mutex<()>,
@@ -107,7 +109,7 @@ struct SourceInner {
     incomplete_formula_context: bool,
     is_1904_date_system: bool,
     shared_strings: SemanticCache<Vec<SharedString>>,
-    styles: SemanticCache<StylesTable>,
+    styles: SemanticCache<(Arc<StylesTable>, crate::styles::StyleDetails)>,
     tables: SemanticCache<TableDefinitions>,
     external_books: SemanticCache<ExternalBooks>,
     worksheet_cache: WorksheetCache,
@@ -666,6 +668,7 @@ impl SourceBackedWorkbook {
                     state,
                     tolerance: OnceCell::new(),
                     cached_value_tolerance: OnceCell::new(),
+                    pane_tolerance: OnceCell::new(),
                     build: Mutex::new(()),
                     first_batch: OnceCell::new(),
                 });
@@ -762,6 +765,7 @@ impl SourceBackedWorkbook {
                 state,
                 tolerance: OnceCell::new(),
                 cached_value_tolerance: OnceCell::new(),
+                pane_tolerance: OnceCell::new(),
                 build: Mutex::new(()),
                 first_batch: OnceCell::new(),
             });
@@ -863,12 +867,15 @@ impl SourceBackedWorkbook {
         let _ = preflight_package(&self.inner.package)?;
         let mut report = self.inner.lock_tolerance().clone();
         for sheet in &self.inner.sheets {
-            if let Some(tolerance) = sheet
-                .tolerance
-                .get()
-                .or_else(|| sheet.cached_value_tolerance.get())
-            {
-                report.append(tolerance);
+            if let Some(full) = sheet.tolerance.get() {
+                report.append(full);
+            } else {
+                if let Some(cached) = sheet.cached_value_tolerance.get() {
+                    report.append(cached);
+                }
+                if let Some(pane) = sheet.pane_tolerance.get() {
+                    report.append(pane);
+                }
             }
         }
         postflight_package(&self.inner.package)?;
@@ -1390,7 +1397,7 @@ impl SourceBackedWorkbook {
                     catalog_position,
                 };
                 let worksheet = sheet
-                    .materialize()
+                    .cached_worksheet()
                     .map_err(|source| writer.document_error(source))?;
                 write_text_worksheet(&self.inner, &worksheet, &mut writer, options, &mut cells)?;
                 drop(worksheet);
@@ -1578,6 +1585,28 @@ impl SourceBackedWorksheet {
         let styles = self.inner.styles()?;
         postflight_package(&self.inner.package)?;
         Ok(styles)
+    }
+
+    /// The workbook's shared-string table for resolving a stored cell's rich runs.
+    pub fn shared_strings(&self) -> Result<Arc<Vec<SharedString>>> {
+        self.inner.shared_strings()
+    }
+
+    /// Return the extended font and XF flags for one stored cell.
+    pub fn style_details_for_cell(
+        &self,
+        cell: &crate::Cell,
+    ) -> Result<(
+        Option<crate::styles::FontDetails>,
+        Option<crate::styles::FormatFlags>,
+    )> {
+        let styles = self.inner.styles_with_details()?;
+        let index = cell.style_id() as usize;
+        let font = styles
+            .0
+            .get_cell_format(index)
+            .and_then(|xf| styles.1.font(xf.font_id as usize));
+        Ok((font, styles.1.format(index)))
     }
 
     pub fn style_for_cell(
@@ -2037,12 +2066,17 @@ impl SourceInner {
     }
 
     fn styles(&self) -> Result<Arc<StylesTable>> {
+        Ok(Arc::clone(&self.styles_with_details()?.0))
+    }
+
+    fn styles_with_details(&self) -> Result<Arc<(Arc<StylesTable>, crate::styles::StyleDetails)>> {
         self.package.check_execution()?;
         self.package.source_version()?;
         let styles = self.styles.get_or_try_init(|| {
             let mut report = ToleranceReport::default();
             self.package.check_execution()?;
             self.package.source_version()?;
+            let mut details = crate::styles::StyleDetails::default();
             let styles = if let Some(partname) = self.styles_part.as_ref() {
                 let data = self.package.part(partname)?.data()?;
                 self.package.check_execution()?;
@@ -2051,6 +2085,7 @@ impl SourceInner {
                     data.as_bytes(),
                     self.raw_limits,
                     &mut report,
+                    &mut details,
                 )?;
                 self.package.check_execution()?;
                 self.package.source_version()?;
@@ -2058,7 +2093,7 @@ impl SourceInner {
             } else {
                 StylesTable::default()
             };
-            let styles = Arc::new(styles);
+            let styles = Arc::new((Arc::new(styles), details));
             self.package.check_execution()?;
             self.package.source_version()?;
             // Publish the repairs only once the cache is about to be filled,

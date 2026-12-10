@@ -126,3 +126,58 @@ fn xlsx_to_xlsb_matches_native_twins() {
 fn xlsb_to_xlsx_matches_native_twins() {
     check_direction(FileFormat::Xlsb, FileFormat::Xlsx);
 }
+
+#[test]
+fn excel_let_parameter_is_inline_in_the_xlsx_twin() {
+    use litchi_convert::{Category, Location, Reason};
+    use litchi_xlsx::Cell;
+
+    let root = common::corpus_root().join("excel");
+    let source = litchi_xlsb::Package::open(root.join("excel-formula-owners.xlsb")).unwrap();
+    let names = source.workbook().unwrap().defined_name_entries().unwrap();
+    assert!(
+        names
+            .iter()
+            .any(|n| n.name == "_xlpm.x" && n.formula_binding)
+    );
+
+    let twin = litchi_xlsx::Package::open(root.join("excel-formula-owners.xlsx")).unwrap();
+    assert!(
+        !twin
+            .workbook_ref()
+            .defined_names()
+            .iter()
+            .any(|n| n.name == "_xlpm.x")
+    );
+    let sheet = twin.workbook_ref().sheet("Sheet2").unwrap().unwrap();
+    let Some(Cell::Formula(formula)) = sheet.cell("F4").unwrap().stored() else {
+        panic!("expected Excel's LET formula in Sheet2!F4");
+    };
+    assert_eq!(formula.text(), "_xlfn.LET(_xlpm.x,7,_xlpm.x*_xlpm.x+1)");
+
+    let converted = litchi_convert::sheet::xlsb_to_xlsx(&source, &Options::new()).unwrap();
+    let sheet = converted
+        .output
+        .workbook_ref()
+        .sheet("Sheet2")
+        .unwrap()
+        .unwrap();
+    let output = sheet.cell("F4").unwrap().stored();
+    if let Some(Cell::Formula(formula)) = output {
+        assert!(formula.text().contains("_xlpm.x"));
+    } else {
+        assert!(
+            matches!(output, Some(Cell::Value(litchi_xlsx::Value::Number(n))) if n.as_f64() == Some(50.0))
+        );
+        let cell = Location::Cell {
+            sheet: 1,
+            row: 3,
+            column: 5,
+        };
+        assert!(converted.report.findings().iter().any(|f| {
+            f.category == Category::Formulas
+                && f.location == cell
+                && f.reason == Reason::CachedValueOnly
+        }));
+    }
+}

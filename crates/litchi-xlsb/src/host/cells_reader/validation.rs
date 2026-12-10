@@ -1250,7 +1250,7 @@ where
         }
     }
 
-    pub(super) fn parse_sheet_protection(data: &[u8]) -> Result<SheetProtection> {
+    pub(crate) fn parse_sheet_protection(data: &[u8]) -> Result<SheetProtection> {
         if data.len() != 66 {
             return Err(Error::InvalidLength {
                 expected: 66,
