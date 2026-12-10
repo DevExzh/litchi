@@ -31,7 +31,9 @@ class ConversionExportTests(unittest.TestCase):
         records = [f.location for f in converted.report.findings
                    if f.location.kind is L.LocationKind.BiffRecords]
         self.assertTrue(records)
-        self.assertGreater(records[0].count, 0)
+        count = records[0].count
+        assert count is not None
+        self.assertGreater(count, 0)
         self.assertIsInstance(records[0].offset, int)
         self.assertIn("SPTR S-BAND ANTENNA", L.open_bytes(converted.output).text())
         with tempfile.TemporaryDirectory() as directory:
