@@ -4014,6 +4014,13 @@ pub struct Related {
 impl Iterator for Related {
     type Item = Element;
 
+    #[cfg_attr(
+        not(feature = "ppt"),
+        allow(
+            clippy::never_loop,
+            reason = "only legacy PowerPoint elements skip relations"
+        )
+    )]
     fn next(&mut self) -> Option<Element> {
         let element = self.element;
         loop {
