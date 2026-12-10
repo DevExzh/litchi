@@ -3940,6 +3940,21 @@ impl Document {
         document_elements(Arc::clone(xml))
     }
 
+    /// Read local section properties on the already-selected visible document.
+    /// References remain inert and only the main part is inspected.
+    ///
+    /// # Errors
+    /// Returns XML, section-limit, or execution errors from this read.
+    pub fn visible_sections(&self) -> Result<crate::section::Inventory> {
+        self.check_execution()?;
+        let _parser = self.admit_query_parser(self.xml.as_bytes().len())?;
+        let inventory =
+            crate::section::Inventory::parse(self.xml.as_bytes(), self.limits.sections_value())?;
+        self.merge_tolerance(inventory.tolerance_report());
+        self.check_execution()?;
+        Ok(inventory)
+    }
+
     /// Capture the immutable section inventory from the pinned main document.
     pub fn section_inventory(&self) -> Result<crate::section::Inventory> {
         self.section_inventory_bounded(self.limits.sections_value())

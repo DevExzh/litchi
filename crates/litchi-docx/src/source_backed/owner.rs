@@ -4,6 +4,29 @@ use super::*;
 use litchi_opc::PreparedTopology;
 
 impl Package {
+    /// The current logical OPC topology, including any committed part overlays.
+    ///
+    /// # Errors
+    /// Returns an error if the retained source has changed or its catalog cannot be read.
+    pub fn document_topology(&self) -> Result<PreparedTopology> {
+        self.check_source()?;
+        match &self.effective {
+            Some(graph) => Ok(graph.clone()),
+            None => Ok(self
+                .physical_source()?
+                .clone()
+                .prepare_topology(SourceTopologyPlan::new())?),
+        }
+    }
+
+    /// Check the main-document publication policy against this owner's settings.
+    ///
+    /// # Errors
+    /// Returns the native protection, signature, source or budget error.
+    pub fn check_document_edit_policy(&self) -> Result<()> {
+        document_policy::validate_changed_document(self)
+    }
+
     /// Start a bounded composition tied to this owner's complete artifact.
     /// Reopened equal-content sources may publish it, while an untouched-part
     /// change is refused before document staging.

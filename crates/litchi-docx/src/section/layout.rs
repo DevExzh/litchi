@@ -43,6 +43,14 @@ impl Snapshot {
         Self::from_shared_xml(Arc::new(xml), None, None, None, limits.clone())
     }
 
+    /// Read the layout and retain a shared main-document XML allocation.
+    ///
+    /// # Errors
+    /// Returns a section limit or parse error for an inadmissible document.
+    pub fn from_shared(xml: Arc<Vec<u8>>, limits: &Limits) -> Result<Self> {
+        Self::from_shared_xml(xml, None, None, None, limits.clone())
+    }
+
     /// Parse a source-backed main-document payload without detaching its
     /// immutable allocation.
     pub(crate) fn from_source_xml(
@@ -868,6 +876,14 @@ pub mod raw {
         /// Serialize the current tree with the original unknown XML retained.
         pub fn to_xml(&self) -> Result<Vec<u8>> {
             Ok(self.inner.target()?.xml.as_ref().clone())
+        }
+
+        /// Share the validated XML of the projected document.
+        ///
+        /// # Errors
+        /// Returns the same validation errors as [`Self::to_xml`].
+        pub fn shared_xml(&self) -> Result<std::sync::Arc<Vec<u8>>> {
+            Ok(self.inner.target()?.shared_xml())
         }
 
         /// Create an exact, reversible raw patch without publishing an owner.

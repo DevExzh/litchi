@@ -122,6 +122,14 @@ impl Reader {
         self.limits
     }
 
+    /// Read revisions of a main-document XML part under this reader's limits.
+    ///
+    /// # Errors
+    /// Returns an error for malformed XML, invalid nesting or a resource limit.
+    pub fn main_xml(&self, xml: &[u8]) -> Result<SmallVec<[Revision; 4]>> {
+        parse_revisions_with_limits(xml, &[], self.limits)
+    }
+
     /// The paragraph's revisions in source order; nested annotations keep
     /// their own metadata and affected text.
     ///
@@ -366,6 +374,7 @@ fn revision_scope(
 /// - Enums and smaller types
 #[derive(Debug, Clone)]
 pub struct Revision {
+    offset: Option<usize>,
     /// Author who made the change
     author: Option<String>,
 
@@ -406,6 +415,7 @@ impl Revision {
         id: String,
     ) -> Self {
         Self {
+            offset: None,
             author: Some(author),
             original_numbering: None,
             date,
@@ -414,6 +424,13 @@ impl Revision {
             id,
             revision_type,
         }
+    }
+
+    /// Opening tag offset in the XML supplied to the reader, excluding any leading UTF-8 BOM.
+    /// Programmatically constructed revisions have no source offset.
+    #[must_use]
+    pub const fn source_offset(&self) -> Option<usize> {
+        self.offset
     }
 
     /// Get the revision type.
@@ -917,6 +934,7 @@ pub(crate) fn parse_revisions_tolerant(
             Error::InvalidFormat("tracked revision requires a Word ID attribute".into())
         })?;
         Ok(Revision {
+            offset: usize::try_from(offset).ok(),
             revision_type,
             author,
             original_numbering,

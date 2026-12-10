@@ -292,6 +292,12 @@ impl Descriptor {
         self.columns.clone()
     }
 
+    /// Borrow the local column layout, including the ordered unequal-width columns.
+    #[must_use]
+    pub const fn columns_ref(&self) -> Option<&Columns> {
+        self.columns.as_ref()
+    }
+
     /// Inert header relationship references; targets are not resolved.
     #[must_use]
     pub fn headers(&self) -> &[Reference] {

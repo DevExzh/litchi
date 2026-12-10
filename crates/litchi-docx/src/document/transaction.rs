@@ -1906,7 +1906,11 @@ impl Snapshot {
         self
     }
 
-    pub(crate) fn shared_xml(&self) -> Result<Arc<Vec<u8>>> {
+    /// Share the exact main XML allocation of an unmanaged snapshot.
+    ///
+    /// # Errors
+    /// Managed storage cannot detach its retained allocation.
+    pub fn shared_xml(&self) -> Result<Arc<Vec<u8>>> {
         match &self.xml {
             XmlStorage::Owned(xml) => Ok(Arc::clone(xml)),
             XmlStorage::OwnedWithIdentity { xml, .. } => Ok(Arc::clone(xml)),
@@ -1918,6 +1922,14 @@ impl Snapshot {
                 )))
             },
         }
+    }
+
+    /// The byte range of a physically addressed element in this exact snapshot.
+    ///
+    /// # Errors
+    /// Returns a typed selection or namespace error for an unproven path.
+    pub fn element_range(&self, path: &ElementPath) -> Result<std::ops::Range<usize>> {
+        formatting::locate_element(self, path)
     }
 
     /// Borrow the exact main-document XML bytes.

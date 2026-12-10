@@ -78,6 +78,14 @@ impl Package {
         ))
     }
 
+    /// Check the main-document publication policy against this owner's settings.
+    ///
+    /// # Errors
+    /// Returns the native protection or settings-part error.
+    pub fn check_document_edit_policy(&self) -> crate::Result<()> {
+        crate::source_backed::document_policy::validate_changed_owned_document(&self.opc)
+    }
+
     /// Start a bounded composition tied to this package's complete artifact.
     /// Reopened equal-content packages may publish it; a package with a
     /// different untouched part is refused before document staging.

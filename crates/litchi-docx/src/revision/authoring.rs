@@ -436,6 +436,21 @@ impl Snapshot {
         self.inner.changes.as_slice()
     }
 
+    /// The group and opening byte offset of each tracked content wrapper.
+    /// Both sides of a paired move belong to the same group.
+    pub fn wrapper_positions(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.inner
+            .groups
+            .iter()
+            .enumerate()
+            .flat_map(|(group, change)| {
+                change
+                    .wrappers
+                    .iter()
+                    .map(move |wrapper| (group, wrapper.start.start))
+            })
+    }
+
     /// Return the policy retained by this snapshot.
     #[must_use]
     pub fn limits(&self) -> Limits {
