@@ -70,8 +70,8 @@ xls	xlsb	excel-recorded-macro	5677	f244c358573b6725
 xls	xlsb	excel-revisions	6499	23b447995c59f6ed
 xls	xlsb	excel-values-formulas-chart	8501	a591e65f306894e5
 xls	xlsb	excel-visual-analytics	8075	5c4e6f0419387dc8
-xls	xlsx	excel-chart-families	15978	0d185ff2da4cb7da
-xls	xlsx	excel-conditional-drawings	5289	871a15a49bce8042
+xls	xlsx	excel-chart-families	63664	64fd89a7b5d85ed9
+xls	xlsx	excel-conditional-drawings	7680	595241786ad3d304
 xls	xlsx	excel-connections	5746	2cd6466e8a125281
 xls	xlsx	excel-date1904-breaks	5700	c45540d3c84196ce
 xls	xlsx	excel-encrypted	error	cannot read the Xls source
@@ -79,12 +79,12 @@ xls	xlsx	excel-form-controls	5049	1126c3ba67736bbb
 xls	xlsx	excel-formula-owners	6836	cdbc768a97bbcc2c
 xls	xlsx	excel-interaction-print	7843	40ce0c40594f8458
 xls	xlsx	excel-legacy-sheets	5268	5c4fefba1c9182e3
-xls	xlsx	excel-links-objects	7389	d149f96bf1bc380c
+xls	xlsx	excel-links-objects	41363	dd0457578e41197d
 xls	xlsx	excel-metadata	9154	3fc87340cc74bfa4
-xls	xlsx	excel-pivot-controls	7226	2436fcd0eb108f39
+xls	xlsx	excel-pivot-controls	9179	219e9e6161533d54
 xls	xlsx	excel-recorded-macro	4892	2adab5b0883dce8b
 xls	xlsx	excel-revisions	5395	5a10b3a6b395a3e7
-xls	xlsx	excel-values-formulas-chart	7213	08f84d63ef4e06a0
+xls	xlsx	excel-values-formulas-chart	9325	caaf30579c6baea5
 xls	xlsx	excel-visual-analytics	6778	fe43e472903a678f
 xlsb	xls	excel-chart-families	18944	05b40e3d7b6116d8
 xlsb	xls	excel-conditional-drawings	5120	d7b8be431a3cab3d
