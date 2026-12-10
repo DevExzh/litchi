@@ -45,18 +45,6 @@ const EXCEPTIONS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "word-tables-layout",
-        "read",
-        "footers",
-        "The RTF cached PAGE result has a separating space in the footer.",
-    ),
-    (
-        "word-tables-layout",
-        "write",
-        "footers",
-        "The DOCX cached PAGE result abuts the footer text.",
-    ),
-    (
-        "word-tables-layout",
         "write",
         "body",
         "Nested RTF table cells are flattened inside the outer cell.",
