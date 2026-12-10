@@ -1511,7 +1511,14 @@ fn rewrite_rpr(element: &[u8], prefix: &[u8], properties: &TextProperties<'_>) -
                             let escaped = escape_attribute(face);
                             rewrite_properties(
                                 &element[current.span.clone()],
-                                &[(b"typeface", Some(escaped.as_slice()))],
+                                // The panose, pitch family and charset
+                                // describe the previous typeface.
+                                &[
+                                    (b"typeface", Some(escaped.as_slice())),
+                                    (b"panose", None),
+                                    (b"pitchFamily", None),
+                                    (b"charset", None),
+                                ],
                                 &[],
                                 |_| 0,
                             )
@@ -2596,4 +2603,58 @@ pub(super) fn table_style(frame: &[u8], style: Option<&str>) -> Result<Vec<u8>> 
     let mut splices = Splices::new();
     splices.replace(props.span, changed);
     splices.apply(frame)
+}
+
+#[cfg(test)]
+mod property_rewrite_tests {
+    use super::{CharacterFormat, ListStyle, ParagraphFormat, TextProperties};
+
+    #[test]
+    fn a_new_typeface_drops_the_previous_font_metadata() {
+        let rpr = br#"<a:rPr lang="ja-JP"><a:latin typeface="MS Gothic" panose="020B0609070205080204" pitchFamily="49" charset="-128"/><a:ea typeface="MS Gothic" panose="020B0609070205080204" pitchFamily="49" charset="-128"/></a:rPr>"#;
+        let properties = TextProperties::default()
+            .with_latin(Some("Arial"))
+            .with_character_format(CharacterFormat {
+                east_asian: Some(Some("Noto Sans CJK JP")),
+                ..CharacterFormat::default()
+            });
+        let rewritten = super::rewrite_rpr(rpr, b"a", &properties).unwrap();
+        let text = std::str::from_utf8(&rewritten).unwrap();
+        assert!(text.contains(r#"<a:latin typeface="Arial"/>"#), "{text}");
+        assert!(
+            text.contains(r#"<a:ea typeface="Noto Sans CJK JP"/>"#),
+            "{text}"
+        );
+        for stale in ["panose", "pitchFamily", "charset"] {
+            assert!(!text.contains(stale), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_character_bullet_pins_a_unicode_bullet_font() {
+        let ppr = br#"<a:pPr><a:buFont typeface="Wingdings"/><a:buChar char="&#167;"/></a:pPr>"#;
+        let format = ParagraphFormat {
+            list: Some(Some(ListStyle::Character('\u{2022}'))),
+            ..ParagraphFormat::default()
+        };
+        let rewritten = super::paragraph_format::rewrite(ppr, b"a", None, &format, false).unwrap();
+        let text = std::str::from_utf8(&rewritten).unwrap();
+        assert_eq!(
+            text,
+            "<a:pPr><a:buFont typeface=\"Arial\"/><a:buChar char=\"\u{2022}\"/></a:pPr>"
+        );
+        let numbered = ParagraphFormat {
+            list: Some(Some(ListStyle::Numbered(
+                litchi_drawingml::text::AutoNumber::ArabicPeriod,
+            ))),
+            ..ParagraphFormat::default()
+        };
+        let rewritten =
+            super::paragraph_format::rewrite(ppr, b"a", None, &numbered, false).unwrap();
+        assert!(
+            std::str::from_utf8(&rewritten)
+                .unwrap()
+                .contains("Wingdings")
+        );
+    }
 }

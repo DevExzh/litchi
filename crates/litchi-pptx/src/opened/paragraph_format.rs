@@ -20,6 +20,7 @@ pub enum ListStyle {
 /// Assignments to local DrawingML paragraph properties. An absent field preserves
 /// its source value. A present field containing `None` clears the local override.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ParagraphFormat {
     /// Outline level, zero through eight.
     pub level: Option<Option<u8>>,
@@ -157,6 +158,15 @@ pub(super) fn rewrite(
         }
     }
     if let Some(list) = format.list {
+        if let Some(ListStyle::Character(_)) = list {
+            // A character bullet is a Unicode code point. An inherited or
+            // local symbol font such as Wingdings would draw a different
+            // glyph, so the bullet font is pinned to a Unicode font.
+            changes.push(ChildChange {
+                rank: 5,
+                bytes: Some(format!(r#"<{prefix}buFont typeface="Arial"/>"#).into_bytes()),
+            });
+        }
         changes.push(ChildChange {
             rank: 6,
             bytes: list.map(|list| {
