@@ -2394,11 +2394,12 @@ pub(crate) fn shape_removal_span_with_limits(
     shape_removal_plan_with_limits(xml, key, shape_limits).map(|(span, _, _)| span)
 }
 
-pub(crate) fn stage_shape_removal_with_limits(
+pub(crate) fn stage_shape_removal_from(
     xml: &[u8],
     key: crate::shape::Key<'_>,
     max_output_bytes: usize,
     shape_limits: crate::shape::Limits,
+    reference: Option<&[u8]>,
 ) -> Result<(Option<Vec<u8>>, usize)> {
     let original = crate::shape::Scene::read(xml, shape_limits)?;
     if original.is_rewritten() {
@@ -2409,26 +2410,14 @@ pub(crate) fn stage_shape_removal_with_limits(
         ));
     }
     let (span, removed_identities, shape_count) = shape_removal_plan_in(&original, xml, key)?;
-    let retained = xml
-        .len()
-        .checked_sub(span.len())
-        .ok_or_else(|| invalid("opened-presentation removed shape span underflows"))?;
-    if retained > max_output_bytes {
-        return Err(Error::Limit {
-            kind: crate::opened::LimitKind::Codec(crate::opened::CodecLimitKind::OutputBytes),
-            observed: retained,
-            maximum: max_output_bytes,
-        });
-    }
-    let mut candidate = Vec::new();
-    candidate
-        .try_reserve_exact(retained)
-        .map_err(|source| Error::Allocation {
-            resource: "opened-presentation removed shape XML",
-            source,
-        })?;
-    candidate.extend_from_slice(span_bytes(xml, 0..span.start)?);
-    candidate.extend_from_slice(span_bytes(xml, span.end..xml.len())?);
+    let candidate = super::group_bounds::remove_from(
+        xml,
+        &original,
+        &[span],
+        &removed_identities,
+        max_output_bytes,
+        reference.map(|bytes| (bytes, shape_limits)),
+    )?;
     validate_shape_removal_dependencies(&candidate, &removed_identities)?;
 
     let published = crate::shape::Scene::read(&candidate, shape_limits)?;

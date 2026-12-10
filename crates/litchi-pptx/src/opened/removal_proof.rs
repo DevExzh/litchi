@@ -1,4 +1,4 @@
-//! Lexical proof for reversible top-level removal and canonical text-box additions.
+//! Lexical proof for reversible shape removal and group refitting, and canonical text-box additions.
 use super::xml::{shape_reference_ids, span_bytes, validate_shape_removal_dependencies};
 use crate::{Error, Result};
 use std::collections::BTreeSet;
@@ -160,7 +160,17 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
             retained_max = retained_max.max(id);
         }
     }
-    let normalized_complete = strip_ranges(complete, &spans)?;
+    let normalized_complete = match super::group_bounds::remove(
+        complete,
+        &scene,
+        &spans,
+        &removed_ids,
+        shape_limits.output_bytes(),
+    ) {
+        Ok(xml) => xml,
+        Err(Error::Refused(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
     let mut added = Vec::new();
     added
         .try_reserve_exact(candidate_roots.len().saturating_sub(retained_count))

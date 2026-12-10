@@ -97,7 +97,7 @@ explicit header/footer settings exposes `showDate`, `showHeader`,
 `showFooter` and `showSlideNumber`.
 
 Set `geometry` when adding a shape to create a preset such as `ellipse` or
-`roundRect`. Removing a shape inside a group keeps its siblings. Removing
+`roundRect`. Removing a shape inside a group refits the group bounds and keeps the remaining shapes in place. To remove the last child, remove its group. Removing
 the final slide leaves an empty presentation.
 
 The PPTX handle reports the slide size in EMU (914,400 per inch) and the

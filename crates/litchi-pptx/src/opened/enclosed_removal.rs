@@ -1,23 +1,12 @@
-//! Top-level shape removal on slides whose markup compatibility is enclosed
-//! in shape-tree children.
+//! Remove shapes whose source contains enclosed markup compatibility choices.
 //!
-//! PowerPoint writes an embedded OLE object as a `p:graphicFrame` whose
-//! `a:graphicData` holds an `mc:AlternateContent` (a VML choice and a
-//! picture fallback). The shape reader resolves that markup, so the scene's
-//! spans describe processed bytes, not the source. A whole top-level child
-//! of `p:spTree` that encloses the markup can still be removed exactly:
-//!
-//! 1. the shape is selected and its dependencies are checked on the
-//!    processed scene, as for any removal;
-//! 2. the k-th processed root is the k-th source child of `p:spTree`
-//!    (the two child lists must have the same length, and the processed
-//!    children must be the scene's roots);
-//! 3. the candidate is the source with that child's bytes deleted, and its
-//!    shapes must be the source's shapes without the removed ones, in order
-//!    and by identity, so the deleted child carried exactly them.
-//!
-//! Replay and publication prove a pair of slide images the same way: one is
-//! the other with whole top-level children deleted.
+//! For example, an embedded OLE object's `a:graphicData` can contain an
+//! `mc:AlternateContent` with a VML choice and a picture fallback. The
+//! shape reader resolves the choice, so its spans refer to processed XML.
+//! The processed and source shape trees must match in order before mapping
+//! the selected span back to the source. The candidate drops that subtree
+//! and refits its surviving ancestor groups. Replay verifies the same edits
+//! and the identities and order of the remaining shapes.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -28,7 +17,7 @@ use quick_xml::reader::NsReader;
 
 use super::xml::{
     MAX_XML_DEPTH, is_presentation_namespace, position, shape_removal_plan_in, span_bytes,
-    stage_shape_removal_with_limits, validate_shape_removal_dependencies,
+    validate_shape_removal_dependencies,
 };
 use crate::presentation::transition::{SlideMce, admit_source_with_limits, enclosed_edit_refusal};
 use crate::{Error, Result};
@@ -153,10 +142,17 @@ pub(crate) fn stage_enclosed_shape_removal_with_limits(
     key: crate::shape::Key<'_>,
     max_output_bytes: usize,
     shape_limits: crate::shape::Limits,
+    reference: Option<&[u8]>,
 ) -> Result<(Option<Vec<u8>>, usize)> {
     let scene = crate::shape::Scene::read(xml, shape_limits)?;
     if !scene.is_rewritten() {
-        return stage_shape_removal_with_limits(xml, key, max_output_bytes, shape_limits);
+        return super::xml::stage_shape_removal_from(
+            xml,
+            key,
+            max_output_bytes,
+            shape_limits,
+            reference,
+        );
     }
     let processed = scene.owner_xml();
     let (processed_span, removed, shape_count) = shape_removal_plan_in(&scene, processed, key)?;
@@ -179,7 +175,14 @@ pub(crate) fn stage_enclosed_shape_removal_with_limits(
             maximum: max_output_bytes,
         });
     }
-    let candidate = without(xml, std::slice::from_ref(&span))?;
+    let candidate = super::group_bounds::remove_from(
+        xml,
+        &scene,
+        std::slice::from_ref(&span),
+        &removed,
+        max_output_bytes,
+        reference.map(|bytes| (bytes, shape_limits)),
+    )?;
     validate_shape_removal_dependencies(&candidate, &removed)?;
     // The deleted source child must carry exactly the removed shapes: the
     // candidate's shapes are the source's shapes without them, in order.
@@ -204,7 +207,7 @@ pub(crate) fn stage_enclosed_shape_removal_with_limits(
 }
 
 /// Corresponding whole-child spans in the processed and original trees.
-fn source_spans(
+pub(super) fn source_spans(
     scene: &crate::shape::Scene<'_>,
     xml: &[u8],
     nested: bool,
@@ -267,10 +270,14 @@ pub(crate) fn validate_enclosed_removal_pair_with_limits(
     if before_mce == SlideMce::ShapeTree || after_mce == SlideMce::ShapeTree {
         return Err(enclosed_edit_refusal(operation));
     }
-    let (larger, smaller) = if before.len() >= after.len() {
-        (before, after)
-    } else {
-        (after, before)
+    // Adding an explicit transform to a formerly implicit group can make
+    // the part larger even though it contains fewer shapes.
+    let before_scene = crate::shape::Scene::read(before, shape_limits)?;
+    let after_scene = crate::shape::Scene::read(after, shape_limits)?;
+    let (larger, smaller, complete, remaining) = match before_scene.len().cmp(&after_scene.len()) {
+        std::cmp::Ordering::Greater => (before, after, before_scene, after_scene),
+        std::cmp::Ordering::Less => (after, before, after_scene, before_scene),
+        std::cmp::Ordering::Equal => return Err(enclosed_edit_refusal(operation)),
     };
     let larger_children = shape_tree_children(larger, false)?;
     let smaller_children = shape_tree_children(smaller, false)?;
@@ -287,9 +294,8 @@ pub(crate) fn validate_enclosed_removal_pair_with_limits(
             _ => removed.push(child.clone()),
         }
     }
-    let complete = crate::shape::Scene::read(larger, shape_limits)?;
     let larger_ids = identities(&complete)?;
-    let smaller_ids = identities(&crate::shape::Scene::read(smaller, shape_limits)?)?;
+    let smaller_ids = identities(&remaining)?;
     if retained.next().is_some() || removed.is_empty() || without(larger, &removed)? != smaller {
         let spans = source_spans(&complete, larger, true)?;
         removed.clear();
@@ -300,7 +306,16 @@ pub(crate) fn validate_enclosed_removal_pair_with_limits(
                 removed.push(span);
             }
         }
-        if removed.is_empty() || without(larger, &removed)? != smaller {
+        let gone = larger_ids.difference(&smaller_ids).copied().collect();
+        if removed.is_empty()
+            || super::group_bounds::remove(
+                larger,
+                &complete,
+                &removed,
+                &gone,
+                larger.len().saturating_add(smaller.len()),
+            )? != smaller
+        {
             return Err(enclosed_edit_refusal(operation));
         }
     }

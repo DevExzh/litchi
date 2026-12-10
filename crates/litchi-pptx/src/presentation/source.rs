@@ -1307,8 +1307,7 @@ pub(crate) struct SourceBackedSlideSnapshot {
     laser_limits: crate::laser::Limits,
     /// Lazily cached laser usage for this exact XML under `laser_limits`.
     laser_usage: Arc<OnceLock<crate::laser::Usage>>,
-    /// Markup compatibility enclosed in shape-tree children admits only
-    /// whole top-level shape removal.
+    /// Markup compatibility enclosed in shapes uses source-span removal.
     mce: crate::presentation::transition::SlideMce,
 }
 
@@ -2987,17 +2986,13 @@ impl SourceBackedSlideEdit {
         Ok(self.set_shape_texts(std::slice::from_ref(&replacement))? != 0)
     }
 
-    /// Remove one direct top-level shape from this exact source slide.
-    ///
-    /// A whole top-level group may be removed as one opaque root; selecting a
-    /// grouped descendant is refused. Connector endpoints and animation
-    /// targets that still point at any removed identity are also refused.
-    /// Source-backed removal keeps the slide relationship table and any now
-    /// unreachable Parts intact so the exact source topology remains
-    /// reversible; the eager package editor may prune that closure separately.
+    /// Remove a shape and refit its surviving ancestor groups on this slide.
+    /// The original slide supplies the coordinate map for repeated removals.
+    /// Retained connectors and animations must still have valid targets.
     pub(crate) fn remove_shape<'k>(
         &mut self,
         shape: impl Into<crate::shape::Key<'k>>,
+        reference: Option<&[u8]>,
     ) -> Result<bool> {
         self.check_execution()?;
         if self.source.mce == crate::presentation::transition::SlideMce::ShapeTree {
@@ -3022,11 +3017,12 @@ impl SourceBackedSlideEdit {
         // spliced on its source bytes.
         let (xml, changed) = if self.source.mce == crate::presentation::transition::SlideMce::Plain
         {
-            crate::opened::stage_shape_removal_with_limits(
+            crate::opened::stage_shape_removal_from(
                 self.working.as_bytes(),
                 shape.into(),
                 self.source.max_output_bytes,
                 crate::open_options::selected(self.source.semantic_limits.as_ref()).shape(),
+                reference,
             )?
         } else {
             crate::opened::stage_enclosed_shape_removal_with_limits(
@@ -3034,6 +3030,7 @@ impl SourceBackedSlideEdit {
                 shape.into(),
                 self.source.max_output_bytes,
                 crate::open_options::selected(self.source.semantic_limits.as_ref()).shape(),
+                reference,
             )?
         };
         let Some(xml) = xml else {

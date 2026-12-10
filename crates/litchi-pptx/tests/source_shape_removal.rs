@@ -472,13 +472,16 @@ fn shape_removal_accepts_an_xml_declaration() {
 }
 
 #[test]
-fn shape_removal_removes_a_grouped_child_and_keeps_its_group() {
+fn removing_the_only_group_child_requires_selecting_its_group() {
     let before = with_grouped_first_shape(&fixture(1, 2));
     let source = open_source(&before);
     let mut edit = source.edit().unwrap();
-    assert!(edit.remove_shape(0, 1_usize).unwrap());
+    assert!(edit.remove_shape(0, 1_usize).is_err());
+    assert!(edit.commit().unwrap().patch().is_noop());
+    let mut edit = source.edit().unwrap();
+    assert!(edit.remove_shape(0, 0usize).unwrap());
     let after = edit.commit().unwrap().into_package();
-    assert_eq!(source_texts(&after), ["", "slide 0 shape 1"]);
+    assert_eq!(source_texts(&after), ["slide 0 shape 1"]);
     assert_eq!(source.to_bytes().unwrap(), before);
 }
 
@@ -686,4 +689,77 @@ fn source_removal_envelope_carries_slide_topology_and_shape_changes() {
         .unwrap()
         .into_package();
     assert_eq!(members(&restored.to_bytes().unwrap()), members(&before));
+}
+
+#[test]
+fn repeated_group_removals_round_once_and_replay_from_the_original_coordinates() {
+    let before = rewrite_slide(&fixture(1, 1), |payload| {
+        let scene = Scene::read(&payload, litchi_pptx::shape::Limits::DEFAULT).unwrap();
+        let span = scene.roots().next().unwrap().common().span().unwrap();
+        let mut group = String::from(concat!(
+            r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="42" name="Group"/>"#,
+            r#"<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm>"#,
+            r#"<a:off x="0" y="0"/><a:ext cx="100" cy="100"/>"#,
+            r#"<a:chOff x="0" y="0"/><a:chExt cx="3" cy="3"/></a:xfrm></p:grpSpPr>"#,
+        ));
+        for x in 0..3 {
+            group.push_str(&format!(
+                concat!(
+                    r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="Box"/>"#,
+                    r#"<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr><a:xfrm>"#,
+                    r#"<a:off x="{x}" y="0"/><a:ext cx="1" cy="3"/></a:xfrm></p:spPr></p:sp>"#,
+                ),
+                id = 43 + x,
+                x = x,
+            ));
+        }
+        group.push_str("</p:grpSp>");
+        let mut result = payload;
+        result.splice(
+            span.start() as usize..span.end().unwrap() as usize,
+            group.bytes(),
+        );
+        result
+    });
+    let source = open_source(&before);
+    for order in [[3usize, 2], [2, 2]] {
+        let mut edit = source.edit().unwrap();
+        for index in order {
+            assert!(edit.remove_shape(0, index).unwrap());
+        }
+        let commit = edit.commit().unwrap();
+        let patch = transported(commit.patch());
+        let after = source.apply(&patch).unwrap().into_package();
+        assert_eq!(
+            after.to_bytes().unwrap(),
+            commit.package().to_bytes().unwrap()
+        );
+        assert_eq!(
+            after
+                .apply(&transported(&patch.inverse()))
+                .unwrap()
+                .into_package()
+                .to_bytes()
+                .unwrap(),
+            before
+        );
+        let scene = after
+            .presentation()
+            .unwrap()
+            .slide(0)
+            .unwrap()
+            .scene()
+            .unwrap();
+        assert_eq!(
+            scene
+                .roots()
+                .next()
+                .unwrap()
+                .view()
+                .bounds()
+                .unwrap()
+                .width(),
+            33
+        );
+    }
 }

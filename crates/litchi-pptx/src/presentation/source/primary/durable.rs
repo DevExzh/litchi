@@ -141,7 +141,7 @@ impl Patch {
     /// Decode a bounded source patch. Version 2 retains text/permutation
     /// semantics; version 3 additionally carries guarded topology changes.
     /// Version 4 wraps either format and admits the managed slide name/hidden
-    /// grammar as well as reversible top-level shape removal. Earlier versions
+    /// grammar as well as reversible shape removal. Earlier versions
     /// retain their narrower addition grammar.
     /// Framing, complete root/order
     /// state, stable-key uniqueness, and XML pairs are validated before any
@@ -484,8 +484,7 @@ pub(super) fn validate_pair_with_limits(
                 })
         })
         .transpose()?;
-    // A slide that encloses markup compatibility in shape-tree children
-    // admits only whole top-level shape removal, proven on the source bytes.
+    // Prove removals and the resulting group coordinates on the source XML.
     if shape_removals {
         if let Some(limits) = limits {
             for xml in [before, after] {
@@ -568,7 +567,7 @@ pub(super) fn validate_pair_with_limits(
         return Ok(());
     }
     Err(invalid(
-        "patch changes XML outside editable shape properties or top-level removal",
+        "patch changes XML outside editable shape properties or shape removal",
     ))
 }
 

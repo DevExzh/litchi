@@ -1405,7 +1405,8 @@ impl Edit {
         Ok(shape_id)
     }
 
-    /// Remove one top-level shape and any relationship closure made unreachable.
+    /// Remove one shape and its unshared relationships. Removing a grouped child
+    /// refits its ancestors. Remove the group to delete its last child.
     ///
     /// Relationships still referenced elsewhere on the slide and parts shared
     /// from any package owner are retained.
@@ -1434,11 +1435,16 @@ impl Edit {
             .filter_map(|id| smartart::drawing_relationship(&self.working, &selected.part_name, id))
             .collect();
         removed_relationships.extend(drawings);
-        let (xml, _) = super::xml::stage_shape_removal_with_limits(
+        let (xml, _) = super::xml::stage_shape_removal_from(
             blob,
             key,
             self.semantic_limits().shape().output_bytes(),
             shape_limits,
+            self.source_ref()?
+                .package
+                .get_part(&selected.part_name)
+                .ok()
+                .map(|p| p.blob()),
         )?;
         let xml =
             xml.ok_or_else(|| invalid("opened-presentation shape removal produced no candidate"))?;

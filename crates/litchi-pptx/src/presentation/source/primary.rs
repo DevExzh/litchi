@@ -2011,10 +2011,11 @@ impl Edit {
         Ok(changed)
     }
 
-    /// Remove one top-level slide shape, composing with earlier changes.
+    /// Remove a slide shape, composing with earlier changes.
     ///
-    /// Removing a group removes its entire subtree. Grouped descendants and
-    /// removals leaving connector or animation references are refused. The
+    /// Removing a group removes its entire subtree. Removing a child refits
+    /// surviving groups. To remove the last child, remove the group itself.
+    /// Retained connectors and animations must still have valid targets. The
     /// slide relationships the slide no longer names leave with the shape,
     /// with the Parts only they reach (its image, chart or embedded object);
     /// the slide's relationships image loses just those elements. Two edges
@@ -2044,11 +2045,25 @@ impl Edit {
         let shape = shape.into();
         let slide = slide.into();
         let before = self.working.snapshot_logical(slide.get())?;
+        let mut reference = self
+            .changes
+            .iter()
+            .find(|change| change.before.part_uri == before.part_uri)
+            .map(|change| change.before.xml.clone());
+        if reference.is_none() && self.shape_removals && self.working.topology.is_some() {
+            let key = &self.working.order[slide.get()];
+            if let Some(position) = self.source.order.iter().position(|k| k == key) {
+                reference = Some(self.source.snapshot_logical(position)?.xml);
+            }
+        }
         let saved = (self.working.clone(), self.changes.clone());
         let changed = self.stage_slide_edit_with_marker(
             slide,
             |_package, _snapshot| Ok(None),
-            |edit| edit.remove_shape(shape).map(usize::from),
+            |edit| {
+                edit.remove_shape(shape, reference.as_ref().map(SourcePayload::as_bytes))
+                    .map(usize::from)
+            },
             true,
         )? != 0;
         if changed && let Err(error) = self.release_removed_relationships(slide, &before) {

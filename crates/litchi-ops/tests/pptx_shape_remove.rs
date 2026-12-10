@@ -260,6 +260,40 @@ fn grouped_child_removal_keeps_its_sibling_and_replays_in_both_directions() {
             .edit(|edit| edit.remove("/slide[2]/group[1]/shape[1]"))
             .unwrap();
         assert_eq!(text(commit.file(), "/slide[2]/group[1]/shape[1]"), "West");
+        let saved = commit.file().to_bytes().unwrap();
+        let reopened = litchi_pptx::Package::from_bytes(&saved).unwrap();
+        let pres = reopened.presentation().unwrap();
+        let slide = pres.slide(1).unwrap().unwrap();
+        let scene = slide.scene().unwrap();
+        let group = scene
+            .roots()
+            .find(|s| matches!(s.view(), litchi_pptx::shape::Shape::Group(_)))
+            .unwrap();
+        let t = group.view().transform().unwrap().unwrap();
+        let rect = |off: &litchi_drawingml::transform::Point,
+                    ext: litchi_drawingml::transform::Size| {
+            [
+                off.x().as_emu().unwrap(),
+                off.y().as_emu().unwrap(),
+                ext.width().as_emu(),
+                ext.height().as_emu(),
+            ]
+        };
+        assert_eq!(
+            rect(t.offset().unwrap(), t.extent().unwrap()),
+            [300000, 2300000, 2700000, 700000]
+        );
+        assert_eq!(
+            rect(t.child_offset().unwrap(), t.child_extent().unwrap()),
+            [0, 700000, 2700000, 700000]
+        );
+        assert!(commit.file().remove("/slide[2]/group[1]/shape[1]").is_err());
+        assert_eq!(commit.file().to_bytes().unwrap(), saved);
+        assert!(commit.file().remove("/slide[2]/group[1]").is_ok());
+        assert_eq!(
+            commit.patch().apply(&source).unwrap().to_bytes().unwrap(),
+            saved
+        );
         let restored = commit.patch().inverse().apply(commit.file()).unwrap();
         assert_eq!(restored.to_bytes().unwrap(), source.to_bytes().unwrap());
     }
