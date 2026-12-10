@@ -329,13 +329,13 @@ impl Story {
         self.part.as_deref()
     }
 
-    /// Locate the editable text of a smart-tag, insertion or custom-XML run
-    /// in a scoped paragraph. The run and its text must belong to this same
-    /// source, outside fields and fixed content.
+    /// Locate the exact XML of a smart-tag, insertion or custom-XML run
+    /// in a scoped paragraph. The returned byte range belongs to this story's
+    /// main document and excludes runs in field interiors.
     ///
     /// # Errors
     /// Returns an error for malformed XML or a resource limit.
-    pub fn wrapped_run_text(
+    pub fn wrapped_run_xml(
         &self,
         paragraph: usize,
         position: litchi_core::Position,
@@ -356,29 +356,14 @@ impl Story {
             return Ok(None);
         };
         let absolute = p.element.start + span.start..p.element.start + span.end;
-        let Some(run) = p.runs.iter().position(|run| run.element == absolute) else {
-            return Ok(None);
-        };
-        let mut pieces = p
-            .pieces
-            .iter()
-            .filter(|piece| piece.node.as_ref().is_some_and(|node| node.run == run));
-        let Some(first) = pieces.next() else {
-            return Ok(None);
-        };
-        let end = pieces.last().unwrap_or(first).text.end;
-        let range = first.text.start..end;
         if !p.entry.is_empty()
-            || p.fields.iter().any(|field| {
-                let field = field.range();
-                range.start < field.end && field.start < range.end
-            })
-            || !p.is_text(range.clone())
-            || range.is_empty()
+            || p.fields
+                .iter()
+                .any(|field| absolute.start < field.markup.end && field.markup.start < absolute.end)
         {
             return Ok(None);
         }
-        Ok(Some(range))
+        Ok(Some(absolute))
     }
 
     /// The paragraphs.

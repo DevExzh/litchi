@@ -1178,7 +1178,7 @@ fn capabilities_match_live_paths_queries_and_views() {
         )
         .expect("add an endnote")
         .into_file();
-    let objects = super::unified_tests::breadth::document(false);
+    let objects = breadth::document(false);
     let file_for = |name: &str| {
         if matches!(
             name,

@@ -32,7 +32,7 @@ impl Docx {
                 Ok(())
             })?;
         }
-        self.change_main(editor, budget, nodes.len(), |xml, _, snapshot| {
+        self.change_main(editor, budget, nodes.len(), |xml, _, snapshot, _| {
             let Some(lock) = lock else {
                 return Ok(xml.clone());
             };
@@ -46,7 +46,7 @@ impl Docx {
             if edits.is_empty() {
                 Ok(xml.clone())
             } else {
-                super::review::splice(xml, edits)
+                super::review::splice(xml, edits, budget)
             }
         })
     }
@@ -75,6 +75,7 @@ fn lock_edit(
     let mut depth = 0;
     let mut container = None;
     let mut properties = false;
+    let mut insertion = None;
     let mut has_properties = false;
     let mut existing = None;
     let mut seen_lock = false;
@@ -151,12 +152,21 @@ fn lock_edit(
                         return Err(refusal("the lock value is missing"));
                     }
                 }
+                if depth == 2
+                    && properties
+                    && insertion.is_none()
+                    && !(word.is_some()
+                        && matches!(local.as_ref(), b"rPr" | b"alias" | b"tag" | b"id"))
+                {
+                    insertion = Some(begin);
+                }
                 if !empty {
                     depth += 1;
                 }
             },
             Event::End(_) => {
-                if depth == 2 {
+                if depth == 2 && properties {
+                    insertion.get_or_insert(begin);
                     properties = false;
                 }
                 depth -= 1;
@@ -192,6 +202,7 @@ fn lock_edit(
         opened.push(b'>');
         Ok(Some((at - 2..at, opened)))
     } else {
-        Ok(Some((at..at, child)))
+        let offset = span.start + insertion.unwrap_or(end);
+        Ok(Some((offset..offset, child)))
     }
 }

@@ -61,7 +61,10 @@ const fn property(
         spec: PropSpec::new(name, ty),
         access: crate::registry::Access::Set(key),
         clear: false,
-        constraint: crate::registry::Constraint::None,
+        constraint: match key {
+            SectionKey::Count => crate::registry::Constraint::Int { min: 1, max: 45 },
+            _ => crate::registry::Constraint::None,
+        },
     }
 }
 
@@ -117,7 +120,7 @@ impl Docx {
     ) -> Result<super::write::Commit> {
         use super::{marks::MarkValue, node::Value as V};
         use litchi_docx::section::{Selector, layout};
-        use std::sync::Arc;
+
         let mut selectors = Vec::with_capacity(nodes.len());
         for node in nodes {
             let selector = match &node.value {
@@ -130,18 +133,24 @@ impl Docx {
             };
             selectors.push(selector);
         }
-        self.change_main(editor, budget, selectors.len(), |before, limits, _| {
-            let mut xml = Arc::clone(before);
+        self.change_main(editor, budget, selectors.len(), |before, limits, document, _| {
+            let limits = limits.sections_value();
+            let snapshot = layout::Snapshot::from_document(document, limits)?;
+            let mut replacements = Vec::new();
+            let mut expected = Vec::new();
+            let mut seen = std::collections::BTreeSet::new();
             for selector in selectors {
-                let limits = limits.sections_value();
-                let snapshot = layout::Snapshot::from_shared(Arc::clone(&xml), limits)?;
-                let mut tree = snapshot.raw_tree_at(selector, limits)?;
-                let section = snapshot
-                    .section(selector)
-                    .ok_or_else(|| super::element::refusal("section is missing"))?;
-                let mut size = section.page_size().unwrap_or_default();
-                let mut margins = section.margins().unwrap_or_default();
-                let mut columns = section.columns().unwrap_or_default();
+                let section = snapshot.section(selector).ok_or_else(||super::element::refusal("section is missing"))?;
+                if !seen.insert(section.position().get()) { continue; }
+                let implicit = section.ownership() == litchi_docx::section::Ownership::Implicit;
+                let mut tree = if implicit {
+                    let namespace=document.word_namespace();
+                    let xml=format!(r#"<w:document xmlns:w="{namespace}"><w:body><w:sectPr xmlns:w="{namespace}"/></w:body></w:document>"#);
+                    layout::raw::Tree::from_xml_at(xml.into_bytes(),0, limits)?
+                } else { snapshot.raw_tree_at(selector, limits)? };
+                let mut size = section.page_size();
+                let mut margins = section.margins();
+                let mut columns = section.columns();
                 let mut start = section.start();
                 for (key, input) in props.iter() {
                     let result = SECTION_REGISTRY
@@ -168,25 +177,25 @@ impl Docx {
                                         start = Some(Start::from_xml(v).ok_or_else(invalid)?)
                                     },
                                     (K::Orientation, Some(Scalar::Token(v))) => {
-                                        size.orientation =
+                                        size.get_or_insert_default().orientation =
                                             Orientation::from_xml(v).ok_or_else(invalid)?
                                     },
-                                    (K::Width, _) => size.width = length()?,
-                                    (K::Height, _) => size.height = length()?,
-                                    (K::Top, _) => margins.top = length()?,
-                                    (K::Bottom, _) => margins.bottom = length()?,
-                                    (K::Left, _) => margins.left = length()?,
-                                    (K::Right, _) => margins.right = length()?,
-                                    (K::Footer, _) => margins.footer = length()?,
-                                    (K::Header, _) => margins.header = length()?,
-                                    (K::Gutter, _) => margins.gutter = length()?,
-                                    (K::Space, _) => columns.space = length()?,
+                                    (K::Width, _) => size.get_or_insert_default().width = length()?,
+                                    (K::Height, _) => size.get_or_insert_default().height = length()?,
+                                    (K::Top, _) => margins.get_or_insert_default().top = length()?,
+                                    (K::Bottom, _) => margins.get_or_insert_default().bottom = length()?,
+                                    (K::Left, _) => margins.get_or_insert_default().left = length()?,
+                                    (K::Right, _) => margins.get_or_insert_default().right = length()?,
+                                    (K::Footer, _) => margins.get_or_insert_default().footer = length()?,
+                                    (K::Header, _) => margins.get_or_insert_default().header = length()?,
+                                    (K::Gutter, _) => margins.get_or_insert_default().gutter = length()?,
+                                    (K::Space, _) => columns.get_or_insert_default().space = length()?,
                                     (K::Count, Some(Scalar::Int(v))) => {
-                                        columns.count = u16::try_from(v).map_err(|_| invalid())?
+                                        columns.get_or_insert_default().count = u16::try_from(v).map_err(|_| invalid())?
                                     },
-                                    (K::Separator, Some(Scalar::Bool(v))) => columns.separator = v,
+                                    (K::Separator, Some(Scalar::Bool(v))) => columns.get_or_insert_default().separator = v,
                                     (K::EqualWidth, Some(Scalar::Bool(v))) => {
-                                        columns.equal_width = v
+                                        columns.get_or_insert_default().equal_width = v
                                     },
                                     _ => return Err(invalid()),
                                 }
@@ -199,21 +208,66 @@ impl Docx {
                             .with_format(litchi_core::FileFormat::Docx)
                     })?;
                 }
-                if section.page_size().unwrap_or_default() != size {
-                    tree.set_page_size(Some(size))?;
+                if margins != section.margins() && let Some(local) = margins.as_mut() {
+                    complete_margins(local, &snapshot.inventory().sections()[..section.position().get()]);
                 }
-                if section.margins().unwrap_or_default() != margins {
-                    tree.set_margins(Some(margins))?;
+                if section.page_size() != size { tree.set_page_size(size)?; }
+                if section.margins() != margins { tree.set_margins(margins)?; }
+                if section.columns_ref() != columns.as_ref() { tree.set_columns(columns.clone())?; }
+                if section.start() != start { tree.set_start(start)?; }
+                if let Some(replacement) = tree.section_fragment()? {
+                    if implicit {
+                        let end=document.body_content_end();
+                        if !before.get(end..).is_some_and(|tail| tail.starts_with(b"</")) {
+                            return Err(super::element::refusal("the implicit section has no body end tag"));
+                        }
+                        replacements.push((end..end,replacement.1));
+                    } else { replacements.push(replacement); }
+                    expected.push((selector, size, margins, columns, start));
                 }
-                if section.columns_ref().cloned().unwrap_or_default() != columns {
-                    tree.set_columns(Some(columns))?;
+            }
+            if replacements.is_empty() { return Ok(before.clone()); }
+            let xml = super::review::splice(before,replacements,budget)?;
+            let inventory = Inventory::parse(&xml, limits)?;
+            for (selector,size,margins,columns,start) in expected {
+                if !inventory.section(selector).is_some_and(|s| s.page_size()==size && s.margins()==margins
+                    && s.columns_ref()==columns.as_ref() && s.start()==start) {
+                    return Err(super::element::refusal("section properties differ after rewriting the main part"));
                 }
-                if section.start() != start {
-                    tree.set_start(start)?;
-                }
-                xml = tree.shared_xml()?;
             }
             Ok(xml)
         })
     }
+}
+
+/// CT_PageMar requires all seven distances. Preserve inherited values before
+/// falling back to the page margins used by the DOCX authoring model.
+fn complete_margins(local: &mut litchi_docx::section::Margins, preceding: &[Descriptor]) {
+    use litchi_docx::section::{Emu, Margins};
+    fn inherit(local: &mut Margins, ancestor: Margins) {
+        local.top = local.top.or(ancestor.top);
+        local.bottom = local.bottom.or(ancestor.bottom);
+        local.left = local.left.or(ancestor.left);
+        local.right = local.right.or(ancestor.right);
+        local.header = local.header.or(ancestor.header);
+        local.footer = local.footer.or(ancestor.footer);
+        local.gutter = local.gutter.or(ancestor.gutter);
+    }
+    for ancestor in preceding.iter().rev().filter_map(Descriptor::margins) {
+        inherit(local, ancestor);
+    }
+    let defaults = litchi_docx::builder::SectionProperties::default();
+    let distance = |value| Some(Emu::from_twips(i64::from(value)));
+    inherit(
+        local,
+        Margins {
+            top: distance(defaults.margin_top),
+            bottom: distance(defaults.margin_bottom),
+            left: distance(defaults.margin_left),
+            right: distance(defaults.margin_right),
+            header: distance(defaults.header_distance),
+            footer: distance(defaults.footer_distance),
+            gutter: distance(defaults.gutter),
+        },
+    );
 }

@@ -308,10 +308,14 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
     // its native identifiers (`id`, `ilvl`) are raw-only, as list ids are
     // for RTF.
     if let Props::Mark(_) = &props {
-        return Ok(Format::new(
-            super::marks::table(node.kind),
-            Source::Docx(props),
-        ));
+        let hidden: &'static [&'static str] = if node.kind == Kind::Revision {
+            &["id"]
+        } else {
+            &[]
+        };
+        return Ok(
+            Format::new(super::marks::table(node.kind), Source::Docx(props)).without(hidden),
+        );
     }
     if let Props::Part(_) = &props {
         let hidden: &'static [&'static str] = match node.kind {
@@ -839,7 +843,7 @@ pub(super) fn paragraph_value<'a>(
             },
             "shd" => {
                 let s = props.shading?;
-                let channel = |c: direct::HexColor| match c {
+                let channel = |c: HexColor| match c {
                     HexColor::Rgb([r, g, b]) => format!("{r:02X}{g:02X}{b:02X}"),
                     HexColor::Auto => "auto".to_owned(),
                 };

@@ -20,6 +20,7 @@ impl Docx {
             &Arc<Vec<u8>>,
             &litchi_docx::SemanticLimits,
             &litchi_docx::document::Snapshot,
+            &WorkEdit,
         ) -> Result<Arc<Vec<u8>>>,
     ) -> Result<Commit> {
         let edit = WorkEdit::from(editor)?;
@@ -32,7 +33,7 @@ impl Docx {
             DocxOwner::Source(p) => p.semantic_limits(),
             DocxOwner::Eager(p) => p.semantic_limits(),
         };
-        let after = change(&before, limits, &source)?;
+        let after = change(&before, limits, &source, &edit)?;
         if before == after {
             return edit.commit(self);
         }

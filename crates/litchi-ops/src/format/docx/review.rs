@@ -28,7 +28,11 @@ impl Docx {
     ) -> Result<Commit> {
         let mut accept = None;
         for (key, value) in props.iter() {
-            let (_, entry) = super::objects::REVISION_REGISTRY.resolve(key.as_str())?;
+            let (_, entry) = super::objects::REVISION_REGISTRY.resolve(
+                key.as_str()
+                    .strip_prefix("revision.")
+                    .unwrap_or(key.as_str()),
+            )?;
             accept = entry.prepare(Operation::Set, value, |_, scalar| match scalar {
                 Some(Scalar::Token("accept")) => Ok(Some(true)),
                 Some(Scalar::Token("reject")) => Ok(Some(false)),
@@ -38,7 +42,7 @@ impl Docx {
                 )),
             })?;
         }
-        self.change_main(editor, budget, nodes.len(), |before, limits, _| {
+        self.change_main(editor, budget, nodes.len(), |before, limits, _, _| {
             let Some(accept) = accept else {
                 return Ok(Arc::clone(before));
             };
@@ -92,7 +96,7 @@ impl Docx {
             let xml = if format.is_empty() {
                 Arc::clone(before)
             } else {
-                format_changes(before, &format, accept)?
+                format_changes(before, &format, accept, budget)?
             };
             if content.is_empty() {
                 return Ok(xml);
@@ -318,14 +322,20 @@ fn direct_changes(
 
 struct Frame {
     start: usize,
-    name: Vec<u8>,
+    name: Range<usize>,
     word: bool,
     history: Option<Range<usize>>,
     selected: bool,
-    keep: bool,
+    mark: Option<Range<usize>>,
+    section: Option<Range<usize>>,
 }
 
-fn format_changes(xml: &[u8], selected: &HashSet<usize>, accept: bool) -> Result<Arc<Vec<u8>>> {
+fn format_changes(
+    xml: &[u8],
+    selected: &HashSet<usize>,
+    accept: bool,
+    budget: usize,
+) -> Result<Arc<Vec<u8>>> {
     let mut reader = NsReader::from_reader(xml);
     let origin = litchi_core::xml::ReaderOrigin::of(xml);
     let mut stack: Vec<Frame> = Vec::new();
@@ -346,30 +356,25 @@ fn format_changes(xml: &[u8], selected: &HashSet<usize>, accept: bool) -> Result
                 let is_word = word(ns);
                 let frame = Frame {
                     start: byte,
-                    name: local.as_ref().to_vec(),
+                    name: byte + 1 + e.name().as_ref().len() - local.as_ref().len()
+                        ..byte + 1 + e.name().as_ref().len(),
                     word: is_word,
                     history: None,
                     selected: selected.contains(&byte),
-                    keep: false,
+                    mark: None,
+                    section: None,
                 };
                 if frame.selected
                     && !stack.last().is_some_and(|p| {
                         p.word
                             && frame.word
-                            && frame.name.strip_suffix(b"Change") == Some(p.name.as_slice())
+                            && xml[frame.name.clone()].strip_suffix(b"Change")
+                                == Some(&xml[p.name.clone()])
                     })
                 {
                     return Err(unsupported(
                         "the previous properties have no matching owner",
                     ));
-                }
-                if let Some(parent) = stack.last_mut()
-                    && parent.word
-                    && parent.name == b"pPr"
-                    && is_word
-                    && matches!(local.as_ref(), b"sectPr" | b"rPr")
-                {
-                    parent.keep = true;
                 }
                 if !empty {
                     stack.push(frame);
@@ -387,7 +392,8 @@ fn format_changes(xml: &[u8], selected: &HashSet<usize>, accept: bool) -> Result
             && parent.selected
         {
             if !frame.word
-                || parent.name.strip_suffix(b"Change") != Some(frame.name.as_slice())
+                || xml[parent.name.clone()].strip_suffix(b"Change")
+                    != Some(&xml[frame.name.clone()])
                 || parent.history.is_some()
             {
                 return Err(unsupported(
@@ -395,6 +401,18 @@ fn format_changes(xml: &[u8], selected: &HashSet<usize>, accept: bool) -> Result
                 ));
             }
             parent.history = Some(frame.start..end);
+        }
+        if !accept
+            && frame.word
+            && let Some(parent) = stack.last_mut()
+            && parent.word
+            && &xml[parent.name.clone()] == b"pPr"
+        {
+            match &xml[frame.name.clone()] {
+                b"rPr" => parent.mark = Some(frame.start..end),
+                b"sectPr" => parent.section = Some(frame.start..end),
+                _ => {},
+            }
         }
         if frame.selected {
             let parent = stack
@@ -418,11 +436,36 @@ fn format_changes(xml: &[u8], selected: &HashSet<usize>, accept: bool) -> Result
                 }
             }
         }
-        if let Some(old) = pending.remove(&frame.start) {
-            if frame.keep {
-                return Err(unsupported(
-                    "rejecting these paragraph properties would replace the section or paragraph mark",
-                ));
+        if let Some(mut old) = pending.remove(&frame.start) {
+            // CT_PPrChange holds CT_PPrBase. The current paragraph mark
+            // and section are outside that history and retain their own scope.
+            let mut children = Vec::new();
+            for range in [frame.mark, frame.section].into_iter().flatten() {
+                let child = litchi_ooxml_common::mce::self_contained_fragment(
+                    xml,
+                    range.start,
+                    range.len(),
+                    &Default::default(),
+                )
+                .map_err(litchi_docx::Error::from)?;
+                children.extend_from_slice(&child);
+            }
+            if !children.is_empty() {
+                let mut reader = quick_xml::Reader::from_reader(old.as_slice());
+                if let Event::Empty(root) = reader.read_event().map_err(bad_xml)? {
+                    let name = root.name().as_ref().to_vec();
+                    old.truncate(old.len() - 2);
+                    old.push(b'>');
+                    old.extend(children);
+                    old.extend_from_slice(b"</");
+                    old.extend(name);
+                    old.push(b'>');
+                } else {
+                    let at = old.iter().rposition(|c| *c == b'<').ok_or_else(|| {
+                        unsupported("the previous paragraph properties have no end tag")
+                    })?;
+                    old.splice(at..at, children);
+                }
             }
             replacements.push((frame.start..end, old));
         }
@@ -432,15 +475,41 @@ fn format_changes(xml: &[u8], selected: &HashSet<usize>, accept: bool) -> Result
             "not every formatting revision has a source range",
         ));
     }
-    splice(xml, replacements)
+    splice(xml, replacements, budget)
 }
 
 pub(super) fn splice(
     xml: &[u8],
     mut replacements: Vec<(Range<usize>, Vec<u8>)>,
+    budget: usize,
 ) -> Result<Arc<Vec<u8>>> {
     replacements.sort_unstable_by_key(|r| r.0.start);
-    let mut bytes = Vec::with_capacity(xml.len());
+    let length = replacements
+        .iter()
+        .try_fold(xml.len(), |length, (range, data)| {
+            if range.end < range.start || range.end > xml.len() {
+                return Err(unsupported("invalid document edit range"));
+            }
+            length
+                .checked_sub(range.len())
+                .and_then(|n| n.checked_add(data.len()))
+                .ok_or_else(|| unsupported("the edited main part exceeds the addressable range"))
+        })?;
+    let maximum = budget
+        .saturating_sub(xml.len())
+        .min(litchi_docx::document::raw::Limits::default().max_xml_bytes());
+    if length > maximum {
+        return Err(crate::transaction::Error::Limit {
+            kind: crate::transaction::LimitKind::SnapshotBytes,
+            observed: xml.len().saturating_add(length),
+            maximum: maximum.saturating_add(xml.len()),
+        }
+        .into());
+    }
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(length)
+        .map_err(|source| crate::transaction::Error::Allocation { source })?;
     let mut cursor = 0;
     for (range, new) in replacements {
         let between = xml

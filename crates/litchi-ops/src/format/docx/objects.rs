@@ -9,7 +9,7 @@ use crate::Result;
 use crate::node::{Value as NodeValue, spec::PropSpec};
 use crate::value::{Length, LengthSpec, ValueType};
 use litchi_docx::{
-    RunContent, drawing,
+    drawing,
     revision::{Revision, RevisionType},
 };
 use std::borrow::Cow;
@@ -48,6 +48,7 @@ pub(super) const SHAPE_PROPS: &[PropSpec] = &[
     PropSpec::new("hAlign", ValueType::Text),
     PropSpec::new("vAlign", ValueType::Text),
     PropSpec::new("behindText", ValueType::Bool),
+    PropSpec::new("behindDoc", ValueType::Bool),
     PropSpec::new("relativeHeight", ValueType::Int),
 ];
 pub(super) const OLE_PROPS: &[PropSpec] = &[
@@ -71,26 +72,35 @@ pub(super) fn revision_type(rev: &Revision) -> &'static str {
     }
 }
 
+pub(super) fn revisions(docx: &Docx) -> Result<&[Arc<Revision>]> {
+    let cache = &docx.parts().revisions;
+    if let Some(all) = cache.get() {
+        docx.owner().check_source()?;
+        return Ok(all);
+    }
+    let loaded = source_or(
+        docx,
+        |p| p.document()?.revisions(),
+        |p| p.document()?.revisions(),
+    )?;
+    Ok(cache.get_or_init(|| loaded.into_iter().map(Arc::new).collect()))
+}
+
 pub(super) fn items(docx: &Docx, parent: &Value, kind: Kind) -> Result<Vec<MarkValue>> {
     Ok(match (parent, kind) {
         (Value::Document, Kind::Section) => {
             let sections = super::section::inventory(docx)?;
-            (0..sections.sections().len())
-                .map(|i| MarkValue::Section(sections.clone(), i))
+            // The block iterator already yields the body-final sectPr on its
+            // historical path. The document axis supplies the other boundaries.
+            sections
+                .sections()
+                .iter()
+                .filter(|s| s.ownership() != litchi_docx::section::Ownership::BodyFinal)
+                .map(|s| MarkValue::Section(sections.clone(), s.position().get()))
                 .collect()
         },
         (Value::Document, Kind::Revision) => {
-            let cache = &docx.parts().revisions;
-            let all = if let Some(all) = cache.get() {
-                all
-            } else {
-                let loaded = source_or(
-                    docx,
-                    |p| p.document()?.revisions(),
-                    |p| p.document()?.revisions(),
-                )?;
-                cache.get_or_init(|| loaded.into_iter().map(Arc::new).collect())
-            };
+            let all = revisions(docx)?;
             all.iter()
                 .map(|rev| MarkValue::Revision(Arc::clone(rev)))
                 .collect()
@@ -104,19 +114,11 @@ pub(super) fn items(docx: &Docx, parent: &Value, kind: Kind) -> Result<Vec<MarkV
             })
             .map(MarkValue::Shape)
             .collect(),
-        (Value::Paragraph { paragraph, .. }, Kind::Ole) => {
-            let mut objects = Vec::new();
-            for run in paragraph.addressable_runs()? {
-                for part in run.contents()? {
-                    if let RunContent::EmbeddedObject(object) = part
-                        && (object.ole_r_id().is_some() || object.prog_id().is_some())
-                    {
-                        objects.push(MarkValue::Ole(*object));
-                    }
-                }
-            }
-            objects
-        },
+        (Value::Paragraph { paragraph, .. }, Kind::Ole) => paragraph
+            .embedded_objects()?
+            .into_iter()
+            .map(MarkValue::Ole)
+            .collect(),
         _ => Vec::new(),
     })
 }
@@ -172,7 +174,7 @@ pub(super) fn placement_value(
     let text = |value: &str| NodeValue::Text(Cow::Owned(value.to_owned()));
     let length = |value| NodeValue::Length(Length::from_emu(value));
     match key {
-        "anchor" => Some(NodeValue::Bool(position.is_some())),
+        "anchor" | "floating" => Some(NodeValue::Bool(position.is_some())),
         "wrap" => position?.wrap.map(text),
         "hPosition" | "anchor.x" => position?.horizontal.offset.map(length),
         "vPosition" | "anchor.y" => position?.vertical.offset.map(length),
@@ -183,7 +185,7 @@ pub(super) fn placement_value(
         "relativeHeight" => position?
             .relative_height
             .map(|v| NodeValue::Int(i64::from(v))),
-        "behindText" => position?.behind_text.map(NodeValue::Bool),
+        "behindText" | "behindDoc" => position?.behind_text.map(NodeValue::Bool),
         _ => None,
     }
 }

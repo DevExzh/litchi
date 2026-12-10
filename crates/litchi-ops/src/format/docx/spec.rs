@@ -107,17 +107,17 @@ pub enum Kind {
     Picture,
     /// A chart of a paragraph.
     Chart,
-    /// An embedded OLE object .
+    /// An embedded OLE object.
     Ole,
     /// A table of contents.
     Toc,
-    /// A tracked revision .
+    /// A tracked revision.
     Revision,
     /// The watermark.
     Watermark,
     /// A text box.
     TextBox,
-    /// A drawing shape .
+    /// A drawing shape.
     Shape,
     /// A run break.
     Break,
@@ -927,7 +927,7 @@ crate::registry::registry! {
 /// alternative text and image relationship; `src` (a `data:` URI or a file
 /// path) seeds a new one. Each but `relId` is also set; a
 /// `src` set replaces the image. Aliases follow OfficeCLI's picture schema.
-pub(crate) const PICTURE_REGISTRY: crate::registry::Table<Setter, 19, 5> =
+pub(crate) const PICTURE_REGISTRY: crate::registry::Table<Setter, 20, 5> =
     crate::registry::Table::new(
         [
             writable(
@@ -970,6 +970,7 @@ pub(crate) const PICTURE_REGISTRY: crate::registry::Table<Setter, 19, 5> =
                 }
             },
             crate::registry::Entry::read(PropSpec::new("anchor", ValueType::Bool)),
+            crate::registry::Entry::read(PropSpec::new("floating", ValueType::Bool)),
             crate::registry::Entry::read(PropSpec::new("wrap", ValueType::Text)),
             crate::registry::Entry::read(PropSpec::new(
                 "hPosition",

@@ -12,7 +12,7 @@
 //! - rows and cells use their visible ordinals, which the leaf refuses when
 //!   a row- or cell-level wrapper would make them differ from raw positions;
 //! - a run must be a direct run of its paragraph or a direct run of a direct
-//!   hyperlink, with the addressable set equal to exactly those runs;
+//!   hyperlink. The reader counts physical siblings and excluded runs separately;
 //! - a hyperlink must be resolved, with no unresolved direct hyperlink in its
 //!   paragraph.
 //!

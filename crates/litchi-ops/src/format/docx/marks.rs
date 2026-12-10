@@ -215,33 +215,48 @@ pub(super) fn child<'f>(
     let select = &step.select;
     let address = parent.child_address();
     Ok(match (&parent.value, kind) {
-        (Value::Document, Kind::Revision | Kind::Section)
-        | (Value::Paragraph { .. }, Kind::Ole | Kind::Shape) => {
-            let items = super::objects::items(docx, &parent.value, kind)?;
-            let picked = match select {
-                Select::Identity(ids) if kind == Kind::Revision => {
-                    Some(items.iter().position(|item| {
-                        let MarkValue::Revision(rev) = item else {
-                            return false;
-                        };
-                        ids.iter().all(|(key, value)| match key.key {
-                            "id" => rev.id() == value,
-                            "type" => super::objects::revision_type(rev) == value,
-                            _ => false,
-                        })
-                    }))
-                },
-                _ => pick(items.len(), select),
+        (Value::Document, Kind::Revision) => {
+            let all = super::objects::revisions(docx)?;
+            let selected = match select {
+                Select::Identity(ids) => Some(all.iter().position(|rev| {
+                    ids.iter().all(|(key, value)| match key.key {
+                        "id" => rev.id() == value,
+                        "type" => super::objects::revision_type(rev).eq_ignore_ascii_case(value),
+                        _ => false,
+                    })
+                })),
+                _ => pick(all.len(), select),
             };
-            found(picked.map(|index| {
-                index.and_then(|index| {
-                    items.into_iter().nth(index).map(|item| {
-                        node(
-                            docx,
-                            kind,
-                            item,
-                            address.with(Step::new(kind, ordinal(index))),
-                        )
+            found(selected.map(|index| {
+                index.map(|i| {
+                    node(
+                        docx,
+                        kind,
+                        MarkValue::Revision(Arc::clone(&all[i])),
+                        address.with(Step::new(kind, ordinal(i))),
+                    )
+                })
+            }))
+        },
+        (Value::Document, Kind::Section) => {
+            let all = super::section::inventory(docx)?;
+            found(pick(all.sections().len(), select).map(|index| {
+                index.map(|i| {
+                    node(
+                        docx,
+                        kind,
+                        MarkValue::Section(all.clone(), i),
+                        address.with(Step::new(kind, ordinal(i))),
+                    )
+                })
+            }))
+        },
+        (Value::Paragraph { .. }, Kind::Ole | Kind::Shape) => {
+            let items = super::objects::items(docx, &parent.value, kind)?;
+            found(pick(items.len(), select).map(|index| {
+                index.and_then(|i| {
+                    items.into_iter().nth(i).map(|item| {
+                        node(docx, kind, item, address.with(Step::new(kind, ordinal(i))))
                     })
                 })
             }))

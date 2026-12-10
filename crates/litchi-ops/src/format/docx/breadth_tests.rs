@@ -35,13 +35,24 @@ fn values(file: &File, path: &str) -> BTreeMap<String, String> {
         .view()
         .format()
         .unwrap()
-        .map(|e| (e.key().as_str().to_owned(), e.value().to_string()))
+        .map(|e| (e.key().to_owned(), e.value().to_string()))
         .collect()
 }
 
 fn put(file: &File, path: &str, key: &'static str, value: &str) -> File {
     file.set(path, props! { Key::wire(key) => value })
-        .unwrap_or_else(|e| panic!("{path} {key}: {e:?}"))
+        .unwrap_or_else(|e| panic!("{path} {key}: {e}: {:?}", std::error::Error::source(&e)))
+}
+
+fn doc_xml(file: &File) -> String {
+    use std::io::Read as _;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut xml = String::new();
+    zip.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    xml
 }
 
 fn reopened(file: &File) -> File {
@@ -53,6 +64,10 @@ fn section_geometry_is_scoped_and_survives_publication() {
     let body = r#"<w:p><w:pPr><w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:pPr></w:p><w:p/><w:sectPr><w:pgSz w:w="11900" w:h="16840"/></w:sectPr>"#;
     for eager in [false, true] {
         let original = open(body, eager);
+        assert_eq!(
+            super::query_paths(super::docx(&original), "section"),
+            ["/section[1]", "/body/section[1]"]
+        );
         let final_geometry = values(&original, "/body/section[1]");
         let mut file = original.clone();
         for (key, v) in [
@@ -92,9 +107,11 @@ fn floating_and_embedded_objects_read_without_payloads() {
         assert_eq!(shape["vAlign"], "bottom");
         assert_eq!(shape["hRelative"], "page");
         assert_eq!(shape["behindText"], "true");
+        assert_eq!(shape["behindDoc"], "true");
         let image = values(&file, "/body/p[1]/picture[1]");
         assert_eq!(image["crop"], "12.5,6,18,9");
         assert_eq!(image["anchor"], "true");
+        assert_eq!(image["floating"], "true");
         assert_eq!(image["wrap"], "topAndBottom");
         assert_eq!(image["vRelative"], "paragraph");
         assert_eq!(image["hAlign"], "left");
@@ -123,10 +140,7 @@ fn accept_reject_and_restore_previous_run_properties() {
         assert!(!values(&restored, "/body/p[1]/r[1]").contains_key("bold"));
         for (action, wanted) in [("accept", "basenew"), ("reject", "baseold")] {
             let f = file
-                .set(
-                    crate::query::Query::parse("revision").unwrap(),
-                    props! {Key::wire("action")=>action},
-                )
+                .set("/revision", props! {Key::wire("action")=>action})
                 .unwrap();
             let f = reopened(&f);
             assert!(f.find("/revision[1]").unwrap().is_none());
@@ -140,7 +154,7 @@ fn accept_reject_and_restore_previous_run_properties() {
 
 #[test]
 fn paired_moves_follow_either_selected_wrapper() {
-    let movement = r#"<w:p><w:moveFromRangeStart w:id="2" w:author="Ada" w:name="move"/><w:moveFrom w:id="3" w:author="Ada"><w:r><w:delText>old</w:delText></w:r></w:moveFrom><w:moveFromRangeEnd w:id="2"/><w:moveToRangeStart w:id="0" w:author="Ada" w:name="move"/><w:moveTo w:id="1" w:author="Ada"><w:r><w:t>new</w:t></w:r></w:moveTo><w:moveToRangeEnd w:id="0"/></w:p><w:sectPr/>"#;
+    let movement = r#"<w:p><w:moveFromRangeStart w:id="2" w:author="Ada" w:name="move" w:date="2020-01-01T00:00:00Z"/><w:moveFrom w:id="3" w:author="Ada"><w:r><w:delText>old</w:delText></w:r></w:moveFrom><w:moveFromRangeEnd w:id="2"/><w:moveToRangeStart w:id="0" w:author="Ada" w:name="move" w:date="2020-01-01T00:00:00Z"/><w:moveTo w:id="1" w:author="Ada"><w:r><w:t>new</w:t></w:r></w:moveTo><w:moveToRangeEnd w:id="0"/></w:p><w:sectPr/>"#;
     let file = open(movement, false);
     for (path, action, expected) in [
         ("/revision[1]", "accept", "new"),
@@ -157,7 +171,7 @@ fn paired_moves_follow_either_selected_wrapper() {
 
 #[test]
 fn nested_control_locks_and_wrapped_run_edits_use_the_selected_owner() {
-    let body = r#"<w:p><w:smartTag w:uri="u" w:element="a"><w:customXml w:uri="v" w:element="b"><w:r><w:t>same</w:t></w:r></w:customXml></w:smartTag><w:ins w:id="1" w:author="A"><w:r><w:t>same</w:t></w:r></w:ins><w:r><w:t>same</w:t></w:r></w:p><w:sdt><w:sdtPr><w:text/></w:sdtPr><w:sdtContent><w:sdt><w:sdtPr/><w:sdtContent><w:p/></w:sdtContent></w:sdt></w:sdtContent></w:sdt><w:sectPr/>"#;
+    let body = r#"<w:p><w:smartTag w:uri="u" w:element="a"><w:customXml w:uri="v" w:element="b"><w:r><w:t>same</w:t></w:r></w:customXml></w:smartTag><w:ins w:id="1" w:author="A"><w:r><w:t>same</w:t></w:r></w:ins><w:r><w:t>same</w:t></w:r></w:p><w:sdt><w:sdtPr><w:id w:val="43"/><w:text/></w:sdtPr><w:sdtContent><w:sdt><w:sdtPr/><w:sdtContent><w:p/></w:sdtContent></w:sdt></w:sdtContent></w:sdt><w:sectPr/>"#;
     for eager in [false, true] {
         let file = open(body, eager);
         let file = put(&file, "/body/p[1]/r[1]", "text", "wrapped");
@@ -183,6 +197,9 @@ fn nested_control_locks_and_wrapped_run_edits_use_the_selected_owner() {
             "contentLocked"
         );
         assert_eq!(values(&file, "/body/sdt[1]")["lock"], "sdtLocked");
+        let xml = doc_xml(&file);
+        let id = xml.find(r#"w:id w:val="43""#).unwrap();
+        assert!(xml[id..].find("w:lock").unwrap() < xml[id..].find("w:text").unwrap());
     }
 }
 
@@ -210,4 +227,48 @@ fn read_controls_with_inherited_namespaces() {
     );
     let file = crate::open_bytes(package(&xml, None)).unwrap();
     assert_eq!(values(&file, "/body/sdt[1]")["lock"], "contentLocked");
+}
+
+#[test]
+fn formatting_a_wrapped_run_keeps_its_text_nodes_and_siblings() {
+    let file = open(
+        r#"<w:p><w:smartTag w:uri="u" w:element="n"><w:r> <w:t>same</w:t><w:t>second</w:t> </w:r><w:r><w:t>neighbor</w:t></w:r></w:smartTag></w:p><w:sectPr/>"#,
+        false,
+    );
+    let edited = put(&file, "/body/p[1]/r[1]", "bold", "true");
+    assert_eq!(
+        edited
+            .get("/body/p[1]/r[1]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap(),
+        "samesecond"
+    );
+    assert_eq!(
+        edited
+            .get("/body/p[1]/r[2]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap(),
+        "neighbor"
+    );
+    assert!(edited.find("/body/p[1]/r[3]").unwrap().is_none());
+    assert!(!values(&edited, "/body/p[1]/r[2]").contains_key("bold"));
+}
+
+#[test]
+fn implicit_section_materializes_at_the_end_of_the_body() {
+    for eager in [false, true] {
+        let original = open("<w:p/>", eager);
+        let changed = put(&original, "/section[1]", "orientation", "portrait");
+        assert_eq!(
+            values(&reopened(&changed), "/body/section[1]")["orientation"],
+            "portrait"
+        );
+        assert!(original.find("/body/section[1]").unwrap().is_none());
+    }
 }

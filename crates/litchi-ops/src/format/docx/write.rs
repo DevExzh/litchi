@@ -39,6 +39,7 @@ macro_rules! both {
 }
 
 mod find;
+mod wrapped;
 
 /// Complete result of one DOCX leaf transaction.
 ///
@@ -53,6 +54,10 @@ pub(crate) struct Commit {
 
 /// The main XML endpoints used for transaction accounting and equality.
 /// Native document edits also retain their reversible semantic operations.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "the transaction boxes the complete patch once and keeps the ordinary native patch inline"
+)]
 pub(crate) enum StepPatch {
     Native(
         litchi_docx::document::Patch,
@@ -360,11 +365,31 @@ impl Docx {
             Err(props)
         };
         let editor = self.edit_for_write_with_snapshot_budget(snapshot_budget)?;
-        let nodes = self.resolve_targets(target)?;
+        let all_revisions = target.path().is_some_and(|p|
+            matches!(p.path().steps(), [step] if step.name().eq_ignore_ascii_case("revision") && step.predicates().is_empty())
+        );
+        let nodes = if all_revisions {
+            let root = Node::root(self);
+            let mut nodes = Few::with_capacity(0);
+            for node in super::children::Children::of(
+                &root,
+                crate::path::navigate::KindSet::of(Kind::Revision),
+            )? {
+                nodes.push(node?);
+            }
+            nodes
+        } else {
+            self.resolve_targets(target)?
+        };
         let props = match props {
             Ok(props) => props,
             Err(props) => Props::from_props(props)?,
         };
+        if all_revisions {
+            return self
+                .review(editor, &nodes, &props, snapshot_budget)
+                .map(O::from_commit);
+        }
         if nodes.iter().all(|node| node.kind == Kind::Sdt) {
             return self
                 .set_controls(editor, &nodes, &props, snapshot_budget)
@@ -446,6 +471,20 @@ impl Docx {
         }
         let mut assignments = admit_assignments(targets[0].kind, &props)?;
         self.resolve_style_names(&mut assignments)?;
+        if targets
+            .iter()
+            .any(|target| matches!(target.selection, Selection::Wrapped(..)))
+        {
+            return self
+                .set_wrapped_runs(
+                    editor,
+                    &targets,
+                    &assignments,
+                    command_text,
+                    snapshot_budget,
+                )
+                .map(O::from_commit);
+        }
         let request = list_request(&mut assignments)?;
         self.owner().check_source()?;
         // A hyperlink target change stages a relationship, which only the
@@ -781,17 +820,19 @@ impl WorkEdit {
                 ));
             }
         }
-        let result = match self {
-            Self::Eager(edit) => edit
-                .replace_body_paragraph_texts(&replacements)
-                .map(|_| ())
-                .map_err(Error::from),
-            Self::Source(edit) => edit
-                .replace_body_paragraph_texts(&replacements)
-                .map(|_| ())
-                .map_err(Error::from),
-        };
-        result.map_err(|error| property_error(error, &assignment.key))?;
+        let result = both!(self, |edit| edit
+            .replace_body_paragraph_texts(&replacements)
+            .map(|_| ()));
+        match result {
+            Ok(()) => {},
+            Err(litchi_docx::document::Error::Refused {
+                reason:
+                    litchi_docx::document::Refusal::ComplexContent
+                    | litchi_docx::document::Refusal::ComplexRun,
+                ..
+            }) => return Ok(false),
+            Err(error) => return Err(property_error(error.into(), &assignment.key)),
+        }
         Ok(true)
     }
 
@@ -806,15 +847,10 @@ impl WorkEdit {
         command_text: bool,
     ) -> Result<()> {
         let selection = match &target.selection {
-            Selection::Wrapped(paragraph, run) => {
-                return assignment
-                    .entry
-                    .prepare(Operation::Set, &assignment.value, |setter, value| {
-                        both!(self, |edit| super::paragraph::set_wrapped(
-                            edit, paragraph, *run, setter, value
-                        ))
-                    })
-                    .map_err(|error| property_error(error, &assignment.key));
+            Selection::Wrapped(..) => {
+                return Err(element::refusal(
+                    "wrapped runs require their physical source ranges",
+                ));
             },
             Selection::Body(selection) => *selection,
             Selection::Element(path) => {

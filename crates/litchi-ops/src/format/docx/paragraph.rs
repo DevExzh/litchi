@@ -83,34 +83,6 @@ pub(super) fn replace_text<P: Clone>(
     Ok(())
 }
 
-pub(super) fn set_wrapped<P: Clone>(
-    edit: &mut Edit<P>,
-    paragraph: &ElementPath,
-    position: Position,
-    setter: super::setters::Setter,
-    value: Option<crate::value::Scalar<'_>>,
-) -> Result<()> {
-    let story = edit.story_within(std::slice::from_ref(paragraph))?;
-    let range = story.wrapped_run_text(0, position)?.ok_or_else(|| {
-        super::element::refusal("the wrapped run has no contiguous editable text")
-    })?;
-    if setter.is_text() {
-        let text = super::write::text_value(value)?;
-        edit.substitute(&story, &[Replacement::new(0, range, text)])?;
-    } else {
-        let mut failure = None;
-        edit.substitute_formatted(&story, &[Replacement::keep(0, range).formatted()], |run| {
-            if let Err(error) = setter.apply_run(run, value) {
-                failure = Some(error);
-            }
-        })?;
-        if let Some(error) = failure {
-            return Err(error);
-        }
-    }
-    Ok(())
-}
-
 /// Binary Word shading codes that have an exact ST_Shd spelling.
 pub(super) const SHADING_PATTERNS: &[(i64, &str)] = &[
     (0, "clear"),

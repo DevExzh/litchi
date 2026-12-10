@@ -77,6 +77,33 @@ impl Paragraph {
         parse_inline_images(self.xml_bytes())
     }
 
+    /// Embedded OLE descriptors in addressable runs, in document order.
+    /// Preview and embedded part payloads remain unopened.
+    ///
+    /// # Errors
+    /// Returns an error for malformed object markup or a resource limit.
+    pub fn embedded_objects(&self) -> Result<Vec<crate::object::EmbeddedObject>> {
+        let _parser_admission = self.parser_admission()?;
+        let has_object = |xml: &[u8]| xml.windows(6).any(|name| name == b"object");
+        let mut objects = Vec::new();
+        if has_object(self.xml_bytes()) {
+            for run in self
+                .addressable_runs()?
+                .into_iter()
+                .filter(|run| has_object(run.xml_bytes()))
+            {
+                for content in run.contents()? {
+                    if let crate::RunContent::EmbeddedObject(object) = content
+                        && (object.ole_r_id().is_some() || object.prog_id().is_some())
+                    {
+                        objects.push(*object);
+                    }
+                }
+            }
+        }
+        Ok(objects)
+    }
+
     /// The charts drawn in this paragraph (`w:drawing` elements holding a
     /// `c:chart` or an extended `cx:chart`), in document order.
     ///

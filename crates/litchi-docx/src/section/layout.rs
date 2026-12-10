@@ -43,12 +43,25 @@ impl Snapshot {
         Self::from_shared_xml(Arc::new(xml), None, None, None, limits.clone())
     }
 
-    /// Read the layout and retain a shared main-document XML allocation.
+    /// Read the physical section ranges of an admitted document-edit snapshot.
+    /// Paragraph and run coordinates continue to refer to that exact XML.
     ///
     /// # Errors
-    /// Returns a section limit or parse error for an inadmissible document.
-    pub fn from_shared(xml: Arc<Vec<u8>>, limits: &Limits) -> Result<Self> {
-        Self::from_shared_xml(xml, None, None, None, limits.clone())
+    /// Returns a document storage, XML or section-limit error.
+    pub fn from_document(
+        document: &crate::document::Snapshot,
+        limits: &Limits,
+    ) -> crate::document::Result<Self> {
+        let xml = document.shared_xml()?;
+        let inventory = Inventory::parse(&xml, limits)?;
+        Ok(Self {
+            xml,
+            inventory,
+            source_version: None,
+            lineage: None,
+            artifact_fingerprint: None,
+            limits: limits.clone(),
+        })
     }
 
     /// Parse a source-backed main-document payload without detaching its
@@ -878,12 +891,14 @@ pub mod raw {
             Ok(self.inner.target()?.xml.as_ref().clone())
         }
 
-        /// Share the validated XML of the projected document.
+        /// Read the source range and bounded replacement of the selected section.
+        /// An unchanged section has no replacement.
         ///
         /// # Errors
-        /// Returns the same validation errors as [`Self::to_xml`].
-        pub fn shared_xml(&self) -> Result<std::sync::Arc<Vec<u8>>> {
-            Ok(self.inner.target()?.shared_xml())
+        /// Returns a section limit, ordering or namespace error from the fragment codec.
+        pub fn section_fragment(&self) -> Result<Option<(std::ops::Range<usize>, Vec<u8>)>> {
+            let (start, end) = self.inner.source_span.range();
+            Ok(self.inner.replacement()?.map(|bytes| (start..end, bytes)))
         }
 
         /// Create an exact, reversible raw patch without publishing an owner.

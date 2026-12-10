@@ -59,7 +59,8 @@ impl Docx {
         props: &Props<'_>,
     ) -> Result<Option<Plan>> {
         // A metadata set publishes through its own writer.
-        if target.path().is_none() || props.is_empty() || Self::is_metadata_set(target, props) {
+        if target.path().is_none() || props.is_empty() || Self::is_metadata_set(target, props)
+            || target.path().is_some_and(|p| matches!(p.path().steps(), [step] if step.name().eq_ignore_ascii_case("revision"))) {
             return Ok(None);
         }
         let result = (|| {
@@ -126,6 +127,9 @@ impl Docx {
     }
 }
 fn plan(target: Target, props: &Props<'_>) -> Result<Option<Plan>> {
+    if matches!(target.selection, Selection::Wrapped(..)) {
+        return Ok(None);
+    }
     let assignments = admit_assignments(target.kind, props)?;
     for assignment in &assignments {
         if assignment

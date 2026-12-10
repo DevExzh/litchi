@@ -1924,6 +1924,18 @@ impl Snapshot {
         }
     }
 
+    /// End of ordinary body content, before the final section or the body end tag.
+    #[must_use]
+    pub const fn body_content_end(&self) -> usize {
+        self.content_end as usize
+    }
+
+    /// The WordprocessingML namespace of the main document.
+    #[must_use]
+    pub const fn word_namespace(&self) -> &'static str {
+        self.conformance.namespace()
+    }
+
     /// The byte range of a physically addressed element in this exact snapshot.
     ///
     /// # Errors
