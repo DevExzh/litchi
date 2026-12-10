@@ -10,3 +10,6 @@ pub(crate) mod image;
 #[cfg(any(feature = "odt", feature = "ods", feature = "odp"))]
 pub(crate) mod odf;
 pub(crate) mod units;
+
+#[cfg(any(feature = "slide", feature = "sheet"))]
+pub(crate) mod presets;

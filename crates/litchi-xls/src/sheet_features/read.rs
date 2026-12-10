@@ -30,6 +30,56 @@ pub struct Features {
     pub column_breaks: Vec<PageBreak>,
 }
 
+/// A drawing object and the additional information needed to publish it.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct DrawingObject {
+    /// Ordered source markers, including zero-width or zero-height drawings.
+    pub markers: Option<(
+        crate::AnchorPoint,
+        crate::AnchorPoint,
+        crate::AnchorBehavior,
+    )>,
+    /// A visible fill or stroke has paint or dashing beyond the solid-color projection.
+    pub approximated_paint: bool,
+    /// Shape metadata, text and appearance.
+    pub drawing: Drawing,
+    /// Index in the source drawing.
+    pub order: usize,
+    /// One-based reference into the workbook picture store.
+    pub picture_id: Option<u32>,
+    /// Freeform geometry, if present.
+    pub geometry: Option<CustomGeometry>,
+}
+
+/// Positioned chart frames and OfficeArt objects in one worksheet.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct DrawingContent {
+    /// Shapes and pictures in stacking order.
+    pub drawings: Vec<DrawingObject>,
+    /// Chart frame anchors and object identifiers.
+    pub chart_anchors: Vec<ChartAnchor>,
+    /// A drawing was present but unreadable.
+    pub drawing_unreadable: bool,
+    /// Groups without a top-level shape projection.
+    pub drawing_groups: usize,
+}
+
+/// Host object and placement of an embedded chart in OfficeArt stacking order.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct ChartAnchor {
+    /// BIFF chart object identifier.
+    pub object_id: u16,
+    /// Index in the worksheet drawing.
+    pub order: usize,
+    /// The shape's name, if present.
+    pub name: Option<String>,
+    /// Source cell markers and movement behavior.
+    pub anchor: Option<crate::SheetAnchor>,
+}
+
 /// One legacy note (`Note` with its comment shape and `TXO`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Note {
@@ -81,6 +131,68 @@ pub enum Line {
     },
 }
 
+/// The path coordinate system, vertices and MSOPATHINFO instructions of a freeform.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct CustomGeometry {
+    /// Left, top, right and bottom of the coordinate system.
+    pub bounds: [i32; 4],
+    /// MSOSHAPEPATH value.
+    pub kind: u32,
+    /// Vertices in path coordinates.
+    pub vertices: Vec<(i32, i32)>,
+    /// Encoded path instructions in source order.
+    pub segments: Vec<u16>,
+}
+
+fn custom_geometry(object: &Object) -> Option<CustomGeometry> {
+    use litchi_odraw::prop::Array;
+    let array = |id| Array::new(object.prop(id)?.complex.as_deref()?).ok();
+    let coords = array(0x145)?;
+    let vertices = coords
+        .elements()
+        .map(|data| match data {
+            [a, b, c, d] => Some((
+                i32::from(i16::from_le_bytes([*a, *b])),
+                i32::from(i16::from_le_bytes([*c, *d])),
+            )),
+            [a, b, c, d, e, f, g, h] => Some((
+                i32::from_le_bytes([*a, *b, *c, *d]),
+                i32::from_le_bytes([*e, *f, *g, *h]),
+            )),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let segments = if let Some(array) = array(0x146) {
+        array
+            .elements()
+            .map(|v| Some(u16::from_le_bytes(v.try_into().ok()?)))
+            .collect::<Option<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
+    let coord = |id, fallback| object.prop(id).map_or(fallback, |p| p.value.cast_signed());
+    let mut bounds = [
+        coord(0x140, 0),
+        coord(0x141, 0),
+        coord(0x142, 21600),
+        coord(0x143, 21600),
+    ];
+    // A zero-width or zero-height coordinate space uses the vertices' extent.
+    if bounds[0] == bounds[2] {
+        bounds[2] = vertices.iter().map(|p| p.0).max()?;
+    }
+    if bounds[1] == bounds[3] {
+        bounds[3] = vertices.iter().map(|p| p.1).max()?;
+    }
+    Some(CustomGeometry {
+        bounds,
+        kind: object.prop(0x144).map_or(1, |p| p.value),
+        vertices,
+        segments,
+    })
+}
+
 /// A picture or shape of a worksheet drawing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawing {
@@ -124,6 +236,17 @@ pub struct Threshold {
     pub value: Option<String>,
 }
 
+/// A CFColor retaining the original palette index or theme and tint.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct FormatColor {
+    /// XColorType (indexed, RGB, or theme).
+    pub kind: u32,
+    /// IcvXF, LongRGBA, or ColorTheme according to the type.
+    pub value: u32,
+    /// Tint or shade in the interval from minus one through one.
+    pub tint: f64,
+}
 /// A color scale.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorScale {
@@ -388,18 +511,6 @@ pub(super) fn settings(bytes: &[u8], sheet: usize) -> Result<SheetSettings> {
 }
 
 /// Every feature `select` names on the worksheet at catalog position `sheet`.
-pub(super) fn features(
-    stream_bytes: &[u8],
-    sheet: usize,
-    select: FeatureSet,
-    limits: &SourceLimits,
-) -> Result<Features> {
-    let globals = Globals::parse(stream_bytes)?;
-    let start = globals.worksheet(sheet)?;
-    let layout = Sheet::parse(stream_bytes, start)?;
-    read(stream_bytes, &globals, &layout, sheet, select, limits)
-}
-
 pub(super) fn read(
     stream_bytes: &[u8],
     globals: &Globals,
@@ -409,8 +520,11 @@ pub(super) fn read(
     limits: &SourceLimits,
 ) -> Result<Features> {
     let mut out = Features::default();
-    let needs_context =
-        select.contains(FeatureSet::FORMATS) || select.contains(FeatureSet::VALIDATIONS);
+    let needs_context = layout.tail().any(|(_, record)| match record.kind {
+        DV => select.contains(FeatureSet::VALIDATIONS),
+        COND_FMT | COND_FMT12 => select.contains(FeatureSet::FORMATS),
+        _ => false,
+    });
     let context = needs_context.then(|| formula_context(stream_bytes, globals));
     if select.contains(FeatureSet::NOTES) {
         let mut collector = crate::comments::CommentCollector::new();
@@ -447,15 +561,15 @@ pub(super) fn read(
         }
         out.hyperlinks = collector.finish();
     }
-    if select.contains(FeatureSet::DRAWINGS) {
-        if let Some(block) = Block::parse(stream_bytes, layout)? {
-            let store = drawing_store(stream_bytes, globals)?;
-            out.drawings = block
-                .objects
-                .iter()
-                .filter_map(|object| drawing_of(object, &store))
-                .collect();
-        }
+    if select.contains(FeatureSet::DRAWINGS)
+        && let Some(block) = Block::parse(stream_bytes, layout)?
+    {
+        let store = drawing_store(stream_bytes, globals)?;
+        out.drawings = block
+            .objects
+            .iter()
+            .filter_map(|object| drawing_of(object, &store))
+            .collect();
     }
     if select.contains(FeatureSet::FORMATS) {
         out.formats = formats(stream_bytes, globals, layout, context.as_ref())?;
@@ -492,6 +606,51 @@ pub(super) fn read(
     }
     let _ = DVAL;
     Ok(out)
+}
+
+pub(super) fn drawing_content(stream: &[u8], layout: &Sheet) -> DrawingContent {
+    let mut out = DrawingContent::default();
+    let block = match Block::parse(stream, layout) {
+        Ok(Some(block)) => block,
+        Ok(None) => return out,
+        Err(_) => {
+            out.drawing_unreadable = true;
+            return out;
+        },
+    };
+    for (order, object) in block.objects.iter().enumerate() {
+        if let Some(drawing) = drawing_of(object, &[]) {
+            let non_default = |id| object.prop(id).is_some_and(|p| p.value != 0);
+            let approximated_paint = (matches!(drawing.fill, Some(Fill::Solid(_)))
+                && non_default(0x0180))
+                || (matches!(drawing.line, Some(Line::Solid { .. }))
+                    && [0x01c4, 0x01cd, 0x01ce, 0x01cf]
+                        .into_iter()
+                        .any(non_default));
+            let markers = drawing
+                .anchor
+                .map(|a| (a.top_left(), a.bottom_right(), a.behavior()))
+                .or_else(|| object.anchor.as_ref().and_then(anchor_markers));
+            out.drawings.push(DrawingObject {
+                markers,
+                approximated_paint,
+                drawing,
+                order,
+                picture_id: object.prop(0x0104).map(|p| p.value),
+                geometry: object.prop(0x0145).and_then(|_| custom_geometry(object)),
+            });
+        } else if let Some((5, id)) = object.obj {
+            out.chart_anchors.push(ChartAnchor {
+                object_id: id,
+                order,
+                name: object.complex_text(0x0380),
+                anchor: object.anchor.as_ref().and_then(sheet_anchor),
+            });
+        } else if object.group {
+            out.drawing_groups += 1;
+        }
+    }
+    out
 }
 
 pub(super) fn breaks(payload: &[u8]) -> Vec<PageBreak> {
@@ -616,6 +775,17 @@ pub(super) fn drawing_store(stream_bytes: &[u8], globals: &Globals) -> Result<Ve
 
 /// The cell anchor of an `OfficeArtClientAnchorSheet` payload.
 pub(super) fn sheet_anchor(bytes: &[u8; 18]) -> Option<crate::SheetAnchor> {
+    let (from, to, behavior) = anchor_markers(bytes)?;
+    crate::SheetAnchor::new(from, to, behavior).ok()
+}
+
+fn anchor_markers(
+    bytes: &[u8; 18],
+) -> Option<(
+    crate::AnchorPoint,
+    crate::AnchorPoint,
+    crate::AnchorBehavior,
+)> {
     let point = |at: usize| {
         crate::AnchorPoint::new(
             u16_at(bytes, at),
@@ -630,7 +800,11 @@ pub(super) fn sheet_anchor(bytes: &[u8; 18]) -> Option<crate::SheetAnchor> {
         2 => crate::AnchorBehavior::MoveWithoutResize,
         _ => crate::AnchorBehavior::Absolute,
     };
-    crate::SheetAnchor::new(point(2)?, point(10)?, behavior).ok()
+    let from = point(2)?;
+    let to = point(10)?;
+    ((from.column(), from.x()) <= (to.column(), to.x())
+        && (from.row(), from.y()) <= (to.row(), to.y()))
+        .then_some((from, to, behavior))
 }
 
 /// The drawing an object projects: a picture or a plain shape; comments,
@@ -751,10 +925,14 @@ fn formats(
                 ranges: formatting.ranges().iter().map(area_of).collect(),
                 future: true,
                 rule_count: formatting.rules().len(),
-                rule: formatting
-                    .rules()
-                    .first()
-                    .map(|rule| rule12(rule, &palette)),
+                rule: formatting.rules().first().map(|rule| {
+                    rule12(
+                        rule,
+                        &palette,
+                        None,
+                        FormulaOrigin::new(context, formatting.ranges()),
+                    )
+                }),
             });
         } else {
             let Some(formatting) = legacy.next() else {
@@ -779,6 +957,88 @@ fn formats(
         }
     }
     Ok(out)
+}
+
+/// Additional colors and options for publishing an Office 2007 visual rule.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct VisualDetails {
+    /// BIFF colors with their source kind and tint, in threshold order.
+    pub colors: Vec<FormatColor>,
+    /// Data bars grow from the right edge.
+    pub right_to_left: bool,
+    /// Per-icon equality flags.
+    pub inclusive: Vec<bool>,
+}
+
+impl crate::Worksheet {
+    /// Project every conditional rule from the parsed worksheet, including CF12
+    /// rules attached to a legacy range by CFEx. Rules are in priority order.
+    pub fn visual_rules<R: std::io::Read + std::io::Seek>(
+        &self,
+        workbook: &crate::raw::Reader<R>,
+    ) -> Vec<(ConditionalFormat, VisualDetails)> {
+        let palette = workbook.palette();
+        let extensions = self.conditional_format_extensions();
+        let mut formats = Vec::new();
+        let mut add = |ranges: &[crate::ConditionalFormatRange],
+                       future,
+                       (rule, details): (Rule, VisualDetails)| {
+            formats.push((
+                ConditionalFormat {
+                    ranges: ranges.iter().map(area_of).collect(),
+                    future,
+                    rule_count: 1,
+                    rule: Some(rule),
+                },
+                details,
+            ));
+        };
+        let future_rule = |r: &crate::ConditionalRule12,
+                           ranges: &[crate::ConditionalFormatRange]| {
+            let mut details = VisualDetails::default();
+            let rule = rule12(
+                r,
+                palette,
+                Some(&mut details),
+                FormulaOrigin::new(Some(workbook.cf_formula_context()), ranges),
+            );
+            (rule, details)
+        };
+        let mut ordinal = 0_u16;
+        for group in self.conditional_formattings() {
+            for (index, rule) in group.rules().iter().enumerate() {
+                ordinal = ordinal.saturating_add(1);
+                let extension = extensions.iter().find(|ext| {
+                    ext.identifier() == group.identifier()
+                        && ext.legacy_rule_index().map(usize::from) == Some(index)
+                });
+                let priority = extension.map_or(ordinal, crate::ConditionalExtension::priority);
+                add(
+                    group.ranges(),
+                    false,
+                    (
+                        legacy_rule(rule, priority, extension, palette),
+                        VisualDetails::default(),
+                    ),
+                );
+            }
+            for rule in extensions
+                .iter()
+                .filter(|ext| ext.identifier() == group.identifier())
+                .filter_map(crate::ConditionalExtension::future_rule)
+            {
+                add(group.ranges(), true, future_rule(rule, group.ranges()));
+            }
+        }
+        for group in self.conditional_formattings12() {
+            for rule in group.rules() {
+                add(group.ranges(), true, future_rule(rule, group.ranges()));
+            }
+        }
+        formats.sort_by_key(|(format, _)| format.rule.as_ref().map(|rule| rule.priority));
+        formats
+    }
 }
 
 fn area_of(range: &crate::ConditionalFormatRange) -> Area {
@@ -914,7 +1174,12 @@ fn font_of(raw: &[u8], palette: &crate::Palette, out: &mut Style) {
     }
 }
 
-fn rule12(rule: &crate::ConditionalRule12, palette: &crate::Palette) -> Rule {
+fn rule12(
+    rule: &crate::ConditionalRule12,
+    palette: &crate::Palette,
+    details: Option<&mut VisualDetails>,
+    origin: FormulaOrigin<'_>,
+) -> Rule {
     use crate::ConditionalRule12Kind as K;
     let (rule_type, operator) = match rule.kind() {
         K::CellValue(comparison) => (RuleType::CellIs, Some(comparison_code(comparison))),
@@ -951,9 +1216,9 @@ fn rule12(rule: &crate::ConditionalRule12, palette: &crate::Palette) -> Rule {
     apply_template(&mut out, rule.template_parameters());
     let payload = rule.rule_payload();
     match rule_type {
-        RuleType::ColorScale => out.color_scale = color_scale(payload),
-        RuleType::DataBar => out.data_bar = data_bar(payload),
-        RuleType::IconSet => out.icon_set = icon_set(payload),
+        RuleType::ColorScale => out.color_scale = color_scale(payload, details, origin),
+        RuleType::DataBar => out.data_bar = data_bar(payload, details, origin),
+        RuleType::IconSet => out.icon_set = icon_set(payload, details, origin),
         RuleType::TopN => {
             // CFFilter: cbFilter, reserved, flags, iParam.
             if payload.len() >= 6 {
@@ -1017,15 +1282,36 @@ fn dxfn12(bytes: &[u8], palette: &crate::Palette) -> Style {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FormulaOrigin<'a> {
+    context: Option<&'a FormulaContext>,
+    row: u16,
+    column: u8,
+}
+
+impl<'a> FormulaOrigin<'a> {
+    fn new(context: Option<&'a FormulaContext>, ranges: &[crate::ConditionalFormatRange]) -> Self {
+        let (row, column) = ranges
+            .first()
+            .map_or((0, 0), |range| (range.first_row(), range.first_column()));
+        Self {
+            context,
+            row,
+            column,
+        }
+    }
+}
+
 /// Parse one `CFVO` at `at`; returns it and the offset after it.
-fn cfvo(bytes: &[u8], at: usize) -> Option<(Threshold, usize)> {
+fn cfvo(bytes: &[u8], at: usize, origin: FormulaOrigin<'_>) -> Option<(Threshold, usize)> {
     let kind = *bytes.get(at)?;
     let cce = usize::from(u16_at(bytes, at + 1));
     let mut next = at + 3;
     let tokens = bytes.get(next..next + cce)?;
     next += cce;
     let value = if cce > 0 {
-        crate::formula::render_formula(tokens, None).map(|text| bare(&text).to_owned())
+        crate::formula::render_validation_formula(tokens, origin.context, origin.row, origin.column)
+            .map(|text| bare(&text).to_owned())
     } else if matches!(kind, 2 | 3) {
         None
     } else {
@@ -1053,6 +1339,16 @@ pub(super) fn format_number(number: f64) -> String {
 }
 
 /// A `CFColor` (16 bytes) as RGB, when it is one.
+fn format_color(bytes: &[u8], at: usize) -> Option<FormatColor> {
+    let bytes = bytes.get(at..at + 16)?;
+    let tint = f64::from_le_bytes(bytes[8..16].try_into().ok()?);
+    Some(FormatColor {
+        kind: u32_at(bytes, 0),
+        value: u32_at(bytes, 4),
+        tint,
+    })
+}
+
 fn cf_color(bytes: &[u8], at: usize) -> Option<u32> {
     let kind = u32_at(bytes, at);
     let value = u32_at(bytes, at + 4);
@@ -1064,17 +1360,24 @@ fn cf_color(bytes: &[u8], at: usize) -> Option<u32> {
     }
 }
 
-fn color_scale(bytes: &[u8]) -> Option<ColorScale> {
+fn color_scale(
+    bytes: &[u8],
+    mut details: Option<&mut VisualDetails>,
+    origin: FormulaOrigin<'_>,
+) -> Option<ColorScale> {
     let count = usize::from(*bytes.get(3)?);
     let mut at = 6;
     let mut thresholds = Vec::with_capacity(count);
     for _ in 0..count {
-        let (threshold, next) = cfvo(bytes, at)?;
+        let (threshold, next) = cfvo(bytes, at, origin)?;
         thresholds.push(threshold);
         at = next + 8;
     }
     let mut points = Vec::with_capacity(count);
     for threshold in thresholds {
+        if let Some(d) = details.as_deref_mut() {
+            d.colors.push(format_color(bytes, at + 8)?);
+        }
         let color = cf_color(bytes, at + 8);
         points.push((threshold, color));
         at += 24;
@@ -1082,32 +1385,48 @@ fn color_scale(bytes: &[u8]) -> Option<ColorScale> {
     Some(ColorScale { points })
 }
 
-fn data_bar(bytes: &[u8]) -> Option<DataBar> {
+fn data_bar(
+    bytes: &[u8],
+    details: Option<&mut VisualDetails>,
+    origin: FormulaOrigin<'_>,
+) -> Option<DataBar> {
     let flags = *bytes.get(3)?;
     let min_length = *bytes.get(4)?;
     let max_length = *bytes.get(5)?;
     let color = cf_color(bytes, 6);
-    let (min, next) = cfvo(bytes, 22)?;
-    let (max, _) = cfvo(bytes, next)?;
+    let (min, next) = cfvo(bytes, 22, origin)?;
+    let (max, _) = cfvo(bytes, next, origin)?;
+    if let Some(d) = details {
+        d.colors.push(format_color(bytes, 6)?);
+        d.right_to_left = flags & 1 != 0;
+    }
     Some(DataBar {
         color,
         min,
         max,
         min_length,
         max_length,
-        show_value: flags & 2 != 0,
+        // Excel writes the second CFDatabar option bit for a bar-only cell.
+        show_value: flags & 2 == 0,
     })
 }
 
-fn icon_set(bytes: &[u8]) -> Option<IconSet> {
+fn icon_set(
+    bytes: &[u8],
+    mut details: Option<&mut VisualDetails>,
+    origin: FormulaOrigin<'_>,
+) -> Option<IconSet> {
     let count = usize::from(*bytes.get(3)?);
     let set = *bytes.get(4)?;
     let flags = *bytes.get(5)?;
     let mut at = 6;
     let mut thresholds = Vec::with_capacity(count);
     for _ in 0..count {
-        let (threshold, next) = cfvo(bytes, at)?;
+        let (threshold, next) = cfvo(bytes, at, origin)?;
         thresholds.push(threshold);
+        if let Some(d) = details.as_deref_mut() {
+            d.inclusive.push(*bytes.get(next)? != 0);
+        }
         at = next + 5;
     }
     Some(IconSet {

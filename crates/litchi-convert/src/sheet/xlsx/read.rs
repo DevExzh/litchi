@@ -21,6 +21,93 @@ use crate::sheet::model::{
     Xf,
 };
 
+// Only worksheet members already read for their grids can own these
+// features. Resolve the workbook's sheet relationships before opening them.
+// Thread payloads are unnecessary to report a lost conversation.
+fn audit_extensions(package: &Package, recorder: &mut Recorder<'_>) -> Result<()> {
+    use litchi_opc::constants::relationship_type as rt;
+    let opc = package.clone().into_plain_opc();
+    let read = |e| Error::read(FileFormat::Xlsx, litchi_xlsx::Error::from(e));
+    let main = opc.main_document_part().map_err(read)?;
+    let sheets = || {
+        main.rels().iter().filter(|r| {
+            !r.is_external() && matches!(r.reltype(), rt::WORKSHEET | rt::STRICT_WORKSHEET)
+        })
+    };
+    // Use the admitted catalog to exclude unlisted worksheet relationships.
+    let linked = if sheets().count()
+        > package
+            .workbook_ref()
+            .sheets()
+            .filter(|s| s.kind() == litchi_xlsx::WorksheetKind::Worksheet)
+            .count()
+    {
+        Some(
+            litchi_xlsx::raw::parse_catalog(main.blob(), &package.source_limits())
+                .map_err(|e| Error::read(FileFormat::Xlsx, e))?
+                .sheets
+                .into_iter()
+                .map(|s| s.relationship_id)
+                .collect::<std::collections::HashSet<_>>(),
+        )
+    } else {
+        None
+    };
+    for rel in sheets() {
+        if linked.as_ref().is_some_and(|ids| !ids.contains(rel.r_id())) {
+            continue;
+        }
+        let uri = rel.target_partname().map_err(read)?;
+        let part = opc.get_part(&uri).map_err(read)?;
+        if part
+            .rels()
+            .iter()
+            .any(|r| !r.is_external() && r.reltype() == rt::THREADED_COMMENTS)
+        {
+            recorder.dropped(
+                Category::Comments,
+                Location::Document,
+                Reason::ThreadedConversation,
+            )?;
+        }
+        let bytes = part.blob();
+        let Ok(xml) = std::str::from_utf8(bytes) else {
+            continue;
+        };
+        if xml.contains("sparklineGroups") {
+            match litchi_xlsx::sheet::sparklines::parse_groups(xml) {
+                Ok(groups) if !groups.is_empty() => recorder.dropped(
+                    Category::Sparklines,
+                    Location::Document,
+                    Reason::NotYetSupported,
+                )?,
+                Err(_) => recorder.degraded(
+                    Category::Sparklines,
+                    Location::Document,
+                    Reason::UnreadableSource,
+                )?,
+                _ => {},
+            }
+        }
+        if xml.contains("scenarios") {
+            match litchi_xlsx::scenarios::parse_worksheet_scenarios(bytes) {
+                Ok(Some(s)) if !s.scenarios().is_empty() => recorder.dropped(
+                    Category::Scenarios,
+                    Location::Document,
+                    Reason::NotYetSupported,
+                )?,
+                Err(_) => recorder.degraded(
+                    Category::Scenarios,
+                    Location::Document,
+                    Reason::UnreadableSource,
+                )?,
+                _ => {},
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Reads `package` into a workbook.
 pub(crate) fn read(package: &Package, recorder: &mut Recorder<'_>) -> Result<Workbook> {
     read_workbook(package, recorder, StyleReader::default(), |_| {})
@@ -132,6 +219,7 @@ fn read_workbook(
         workbook.sheets.push(sheet);
     }
     read_names(&source, &mut workbook, recorder)?;
+    audit_extensions(package, recorder)?;
     for index in 0..workbook.sheets.len() {
         let location = Location::Sheet { sheet: index };
         if package.chart_count(index).unwrap_or(0) > 0 {
@@ -766,9 +854,7 @@ fn read_sheet(
         }
     }
     let location = Location::Sheet { sheet: index };
-    if worksheet.threaded_comments().ok().flatten().is_some() {
-        recorder.degraded(Category::Comments, location, Reason::FlattenedToText)?;
-    }
+
     if !worksheet.tables().unwrap_or_default().is_empty() {
         recorder.dropped(Category::WorksheetTables, location, Reason::NotYetSupported)?;
     }
@@ -1054,9 +1140,44 @@ fn read_features(
             });
         }
     }
-    for formatting in worksheet.conditional_formattings().unwrap_or_default() {
+    let formattings = match worksheet.conditional_formattings() {
+        Ok(formattings) => formattings,
+        Err(_) => {
+            recorder.dropped(
+                Category::ConditionalFormatting,
+                location,
+                Reason::UnreadableSource,
+            )?;
+            Vec::new()
+        },
+    };
+    for formatting in formattings {
         let ranges = ranges_of(formatting.ranges.iter().map(|range| range.as_str()));
         for rule in &formatting.rules {
+            if matches!(
+                rule.rule_type,
+                Some(Kind::ColorScale | Kind::DataBar | Kind::IconSet)
+            ) {
+                // x14 may supply additional properties of the same lost core rule.
+                if !matches!(
+                    rule.extension_association,
+                    litchi_xlsx::conditional_formatting::Association::EnhancesCore { .. }
+                ) {
+                    let owner = ranges.first().map_or(location, |r| Location::Range {
+                        sheet: index,
+                        first_row: r.first_row,
+                        last_row: r.last_row,
+                        first_column: r.first_column,
+                        last_column: r.last_column,
+                    });
+                    recorder.dropped(
+                        Category::ConditionalFormatting,
+                        owner,
+                        Reason::NotYetSupported,
+                    )?;
+                }
+                continue;
+            }
             let formulas: Vec<_> = rule
                 .formulas
                 .iter()

@@ -41,6 +41,11 @@ const COUNTER_COUNT: usize = Kind::Connector as usize + 1;
 
 enum State {
     Done,
+    LegacyShapes {
+        slide: usize,
+        next: usize,
+        end: usize,
+    },
     Slides {
         next: usize,
         end: usize,
@@ -143,6 +148,14 @@ impl<'f> Children<'f> {
     /// children, then a slide's notes.
     pub(crate) fn walk(parent: &Node<'f>, kinds: KindSet<Kind>) -> Self {
         let mut children = Self::of(parent, kinds);
+        if parent.file().powerpoint95().is_some() {
+            if let Item::Slide(slide) = parent.item()
+                && kinds.contains(Kind::Notes)
+            {
+                children.notes = u32::try_from(slide.position).ok();
+            }
+            return children;
+        }
         // Elements (comments, rows and cells, hyperlinks, runs)
         // are walked by a query that names them, never by a view or a `*`
         // walk, so existing views and query results keep their shape, as
@@ -411,11 +424,19 @@ impl<'f> Children<'f> {
         let state = match parent.item() {
             Item::Presentation if kinds.contains(Kind::Slide) => State::Slides {
                 next: 0,
-                // Nodes of a presentation without a native reader are
-                // refused before they exist.
-                end: file
-                    .reader()
-                    .map_or(0, litchi_ppt::Presentation::slide_count),
+                end: file.slide_count().unwrap_or(0),
+            },
+            Item::Slide(slide) if let Some(legacy) = file.powerpoint95() => State::LegacyShapes {
+                slide: slide.position,
+                next: 0,
+                end: if kinds.contains(Kind::Shape) {
+                    legacy
+                        .slides()
+                        .get(slide.position)
+                        .map_or(0, |s| s.texts().len())
+                } else {
+                    0
+                },
             },
             Item::Presentation => State::Done,
             Item::Slide(slide) if wants_shapes(kinds) => State::Shapes {
@@ -514,6 +535,17 @@ impl<'f> Children<'f> {
     fn step_state(&mut self, state: State) -> Result<Option<Node<'f>>> {
         match state {
             State::Done => Ok(None),
+            State::LegacyShapes { slide, next, end } => {
+                if next == end {
+                    return Ok(None);
+                }
+                self.state = State::LegacyShapes {
+                    slide,
+                    next: next + 1,
+                    end,
+                };
+                Ok(Some(Node::legacy_shape(self.file, slide, next)))
+            },
             State::Bands(mut bands) => {
                 if bands.next >= bands.end {
                     return Ok(None);

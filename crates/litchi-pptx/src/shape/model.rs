@@ -483,6 +483,10 @@ impl<'a> Common<'a> {
     /// Span of the start tag of the shape's `cNvPr`, when it has one.
     #[inline]
     #[must_use]
+    pub(crate) fn parent_index(self) -> Option<usize> {
+        self.record.parent.map(|index| index as usize)
+    }
+
     pub(crate) const fn non_visual_span(self) -> Option<Span> {
         self.record.non_visual
     }

@@ -59,7 +59,8 @@ impl Docx {
         props: &Props<'_>,
     ) -> Result<Option<Plan>> {
         // A metadata set publishes through its own writer.
-        if target.path().is_none() || props.is_empty() || Self::is_metadata_set(target, props) {
+        if target.path().is_none() || props.is_empty() || Self::is_metadata_set(target, props)
+            || target.path().is_some_and(|p| matches!(p.path().steps(), [step] if step.name().eq_ignore_ascii_case("revision"))) {
             return Ok(None);
         }
         let result = (|| {
@@ -72,7 +73,8 @@ impl Docx {
                 use crate::format::docx::Kind;
                 matches!(
                     node.element_kind(),
-                    Kind::Chart
+                    Kind::Sdt
+                        | Kind::Chart
                         | Kind::Series
                         | Kind::Axis
                         | Kind::Picture
@@ -125,6 +127,9 @@ impl Docx {
     }
 }
 fn plan(target: Target, props: &Props<'_>) -> Result<Option<Plan>> {
+    if matches!(target.selection, Selection::Wrapped(..)) {
+        return Ok(None);
+    }
     let assignments = admit_assignments(target.kind, props)?;
     for assignment in &assignments {
         if assignment
@@ -200,7 +205,7 @@ impl Run {
             Selection::Body(WriteSelection::Run { paragraph, .. }) => {
                 !self.texted.contains(&paragraph.get())
             },
-            Selection::Element(_) => self.texted.is_empty(),
+            Selection::Element(_) | Selection::Wrapped(..) => self.texted.is_empty(),
         }
     }
     /// Formatting cannot change paragraph/run ordinals. Reuse only the last

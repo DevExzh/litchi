@@ -828,14 +828,14 @@ fn fixture(name: &str) -> Vec<u8> {
 
 #[test]
 fn lossy_inputs_report_findings_and_fail_refuses_them() {
-    // A chart has no PPT counterpart the converter writes.
+    // A Graph chart keeps the series, with Graph defaults for visual styling.
     let pptx = fixture("powerpoint-visual-objects.pptx");
     let converted = convert_ok(&pptx, FileFormat::Ppt, "visual-objects");
     let report = &converted.report;
     assert!(
         report
             .findings_in(Category::Charts)
-            .any(|finding| finding.severity == Severity::Dropped),
+            .any(|finding| finding.severity == Severity::Degraded),
         "{report:?}"
     );
     assert!(
@@ -1102,4 +1102,103 @@ fn powerpoint95_text_reaches_pptx_slide_by_slide() {
             .next()
             .is_some()
     );
+}
+
+#[test]
+fn native_master_drawings_animation_builds_tables_charts_and_backgrounds_reopen() {
+    let input = include_bytes!("../../../test-data/ooxml/pptx/legacy-conversion/results.pptx");
+    let converted = convert(input, FileFormat::Ppt, &Options::new()).expect("convert presentation");
+    let package = litchi_ppt::Package::from_bytes(&converted.output).unwrap();
+    let presentation = package.presentation().unwrap();
+    let masters = presentation.masters().unwrap();
+    assert!(masters.main().len() >= 2);
+    assert_eq!(masters.title().len(), 1);
+    let title_atom = masters.title()[0]
+        .record()
+        .find_child(litchi_ppt::RecordType::SlideAtom)
+        .unwrap();
+    assert_eq!(&title_atom.data[4..12], &[3, 4, 7, 9, 8, 0, 0, 0]);
+    assert_eq!(presentation.charts().unwrap().len(), 1);
+    let slides = presentation.slides().unwrap();
+    let slide = &slides[0];
+    assert!(slide.shapes().unwrap().iter().any(|shape| {
+        shape
+            .as_table()
+            .is_some_and(|t| t.cell(0, 0) == Some("North"))
+    }));
+    assert!(
+        slide
+            .animation_extension()
+            .unwrap()
+            .unwrap()
+            .animation_hash
+            .is_some_and(|hash| hash != 0)
+    );
+    let tree = slide
+        .animation_extension()
+        .unwrap()
+        .unwrap()
+        .time_node
+        .as_ref()
+        .unwrap();
+    assert_eq!(tree.children[0].children.len(), 3);
+    assert!(converted.report.converted(Category::Backgrounds) > 0);
+}
+
+#[test]
+fn table_cell_nonbreaking_spaces_survive_rich_text_conversion() {
+    use litchi_pptx::authoring::{Cell, Deck, Shape, ShapeKind, Slide, Table, TextBody, Xfrm};
+    let text = "1\u{a0}000";
+    let cell = Cell {
+        text: TextBody::plain(text),
+        grid_span: 1,
+        row_span: 1,
+        ..Cell::default()
+    };
+    let mut shape = Shape::new(
+        2,
+        ShapeKind::Table(Table {
+            columns: vec![914400],
+            rows: vec![(457200, vec![cell])],
+        }),
+    );
+    shape.xfrm = Some(Xfrm {
+        cx: 914400,
+        cy: 457200,
+        ..Xfrm::default()
+    });
+    let source = litchi_pptx::authoring::write(&Deck {
+        slides: vec![Slide::new(vec![shape])],
+        ..Deck::default()
+    })
+    .unwrap();
+    let converted = litchi_convert::slide::pptx_to_ppt(&source, &Options::new()).unwrap();
+    let presentation = converted.output.presentation().unwrap();
+    let slide = presentation.slide_at(0).unwrap().unwrap();
+    assert_eq!(
+        slide.shapes().unwrap()[0].as_table().unwrap().cell(0, 0),
+        Some(text)
+    );
+}
+
+#[test]
+fn only_layouts_referenced_by_slides_get_additional_ppt_masters() {
+    let bytes = include_bytes!("../../../test-data/ooxml/pptx/legacy-conversion/results.pptx");
+    let source = litchi_pptx::Package::from_bytes(bytes).unwrap();
+    let mut deck = litchi_pptx::authoring::read(&source).unwrap();
+    let unused = deck.masters[0].layouts[0].clone();
+    deck.masters[0].layouts.insert(0, unused);
+    deck.slides[0].layout = Some(1);
+    let source = litchi_pptx::authoring::write(&deck).unwrap();
+    let full = litchi_pptx::authoring::read(&source).unwrap();
+    let selected = litchi_pptx::authoring::read_slide_content(&source).unwrap();
+    assert!(!full.masters[0].layouts[0].shapes.is_empty());
+    assert!(selected.masters[0].layouts[0].shapes.is_empty());
+    assert!(!selected.masters[0].layouts[1].shapes.is_empty());
+    assert_eq!(selected.slides[0].layout, Some(1));
+    let converted = litchi_convert::slide::pptx_to_ppt(&source, &Options::new()).unwrap();
+    let presentation = converted.output.presentation().unwrap();
+    let masters = presentation.masters().unwrap();
+    assert_eq!(masters.main().len(), 3);
+    assert_eq!(masters.title().len(), 1);
 }

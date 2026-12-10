@@ -8,6 +8,7 @@
 use std::io::{self, Write};
 
 use litchi_odraw::image::builder::{BlipBuilder, StoreBuilder};
+#[cfg(test)]
 use litchi_odraw::image::write::digest;
 pub use litchi_odraw::image::{Id, Kind, Uid};
 use litchi_odraw::image::{Point, Rect};
@@ -40,7 +41,7 @@ impl PictureData {
         let blip = make_blip(kind, &data)?;
         blip.wire_len()?;
         Ok(Self {
-            uid: digest(&data),
+            uid: blip.uid(),
             data,
             kind,
         })
@@ -180,7 +181,7 @@ impl Pictures {
         Ok(bytes)
     }
 
-    fn builder(&self) -> io::Result<StoreBuilder<'_>> {
+    pub(super) fn builder(&self) -> io::Result<StoreBuilder<'_>> {
         let mut builder = StoreBuilder::new();
         for picture in &self.pictures {
             builder.add_delayed(make_blip(picture.kind, &picture.data)?)?;

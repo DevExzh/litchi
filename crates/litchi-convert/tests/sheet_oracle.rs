@@ -14,13 +14,8 @@ use litchi_convert::{FileFormat, Options, convert};
 /// difference lines.
 fn expected(stem: &str, from: FileFormat, to: FileFormat) -> &'static [&'static str] {
     match (stem, from, to) {
-        // Data bars, colour scales and icon sets are reported, not
-        // converted.
-        (
-            "excel-conditional-drawings",
-            FileFormat::Xls | FileFormat::Xlsx,
-            FileFormat::Xls | FileFormat::Xlsx,
-        ) => &[
+        // The BIFF8 target writer supports only classic comparison rules.
+        ("excel-conditional-drawings", FileFormat::Xlsx, FileFormat::Xls) => &[
             "cf B3:B8 other",
             "cf C3:C8 other",
             "cf D3:D8 other",

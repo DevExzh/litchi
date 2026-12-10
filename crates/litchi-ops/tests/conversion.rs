@@ -231,3 +231,18 @@ fn edited_snapshot_input_budget_is_single_and_cumulative() {
     assert_eq!(retry.code(), Code::LimitExceeded, "{retry:?}");
     assert_eq!(budget.used(Resource::InputBytes), snapshot_len);
 }
+
+#[test]
+fn spreadsheet_export_extension_selects_the_variant() {
+    let file = open_bytes(fixture("microsoft-office/excel/excel-recorded-macro.xls")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    for (name, enabled) in [("book.XLSX", false), ("book.XLSM", true)] {
+        let path = dir.path().join(name);
+        file.export_with(&path, &Options::new().xlsm(!enabled))
+            .unwrap();
+        let expected = file
+            .convert_to_with(FileFormat::Xlsx, &Options::new().xlsm(enabled))
+            .unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), expected.output);
+    }
+}

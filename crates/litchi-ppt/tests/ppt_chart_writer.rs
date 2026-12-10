@@ -52,7 +52,7 @@ fn valid_chart_requests_write_graph_objects_and_reopen() {
     assert_eq!(inventory.failures().count(), 0);
     for chart in inventory.charts() {
         assert_eq!(chart.kind(), litchi_ppt::chart::Kind::Graph);
-        assert_eq!(chart.info().program(), Some("MSGraph.Chart"));
+        assert_eq!(chart.info().program(), Some("MSGraph.Chart.8"));
         assert!(chart.info().frame().is_some());
         let litchi_ppt::chart::Chart::Graph(graph) = chart else {
             panic!("fresh writer chart must use Graph subtype");

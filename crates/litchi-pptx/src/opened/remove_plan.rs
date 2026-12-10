@@ -261,7 +261,7 @@ impl Plan {
 impl Snapshot {
     /// Plan removal of one slide without mutation.
     ///
-    /// Signed, macro-enabled, protected, MCE-bearing, and final-slide packages
+    /// Signed, macro-enabled, protected, and MCE-bearing packages
     /// are refused. The selected slide must have exactly one registered layout
     /// relationship and no incoming owner except its one presentation
     /// relationship and the Parts it owns. Its notes slide, charts, media and
@@ -282,12 +282,6 @@ impl Snapshot {
             .iter()
             .position(|candidate| candidate.id == selected.id)
             .ok_or_else(|| invalid("slide-removal selection lost its source position"))?;
-        if self.slides.len() == 1 {
-            return refusal(
-                SlideRemovalRefusal::FinalSlide,
-                "a presentation must retain at least one slide",
-            );
-        }
         if self.package.part_count() > self.limits.max_parts() {
             return Err(Error::Limit {
                 kind: crate::opened::LimitKind::Parts,

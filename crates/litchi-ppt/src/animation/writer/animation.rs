@@ -63,9 +63,33 @@ pub fn write_animation_info(info: &AnimationInfo) -> Result<(Vec<u8>, u32)> {
     }
     let mut children: Vec<u8> = Vec::new();
 
-    // AnimationInfoAtom MUST be the first child (per POI)
-    // Extract first build item to determine animation type and sound
-    let atom = if let Some(atom) = &info.legacy_atom {
+    let atom = effective_legacy_atom(info);
+    let sound_ref = atom.sound_id_ref;
+    children.extend(write_animation_info_atom(&atom)?);
+
+    // NOTE: BuildList is omitted for ClientData embedding per POI AnimationInfo constructor
+    // POI AnimationInfo contains ONLY AnimationInfoAtom when embedded in shape ClientData
+    // BuildList would be at slide level for multi-shape animations, not per-shape
+    // if let Some(ref build_list) = info.build_list {
+    //     children.extend(write_build_list(build_list));
+    // }
+
+    for raw_record in &info.raw_records {
+        if raw_record.record_type == RecordType::AnimationInfoAtom {
+            return Err(Error::InvalidFormat(
+                "raw AnimationInfo children cannot contain another AnimationInfoAtom".to_string(),
+            ));
+        }
+        children.extend(serialize_raw_record(raw_record));
+    }
+
+    let data = wrap_record(RecordType::AnimationInfo, 0x0F, 0, children)?;
+
+    Ok((data, sound_ref))
+}
+
+pub(crate) fn effective_legacy_atom(info: &AnimationInfo) -> LegacyAnimationAtom {
+    if let Some(atom) = &info.legacy_atom {
         atom.clone()
     } else {
         let (fly_method, fly_direction, build_sound) = if let Some(ref build_list) = info.build_list
@@ -104,29 +128,7 @@ pub fn write_animation_info(info: &AnimationInfo) -> Result<(Vec<u8>, u32)> {
             },
             ..LegacyAnimationAtom::default()
         }
-    };
-    let sound_ref = atom.sound_id_ref;
-    children.extend(write_animation_info_atom(&atom)?);
-
-    // NOTE: BuildList is omitted for ClientData embedding per POI AnimationInfo constructor
-    // POI AnimationInfo contains ONLY AnimationInfoAtom when embedded in shape ClientData
-    // BuildList would be at slide level for multi-shape animations, not per-shape
-    // if let Some(ref build_list) = info.build_list {
-    //     children.extend(write_build_list(build_list));
-    // }
-
-    for raw_record in &info.raw_records {
-        if raw_record.record_type == RecordType::AnimationInfoAtom {
-            return Err(Error::InvalidFormat(
-                "raw AnimationInfo children cannot contain another AnimationInfoAtom".to_string(),
-            ));
-        }
-        children.extend(serialize_raw_record(raw_record));
     }
-
-    let data = wrap_record(RecordType::AnimationInfo, 0x0F, 0, children)?;
-
-    Ok((data, sound_ref))
 }
 
 /// Serialize an exact `PowerPoint` 97 `AnimationInfoAtom`.

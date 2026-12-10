@@ -229,7 +229,8 @@ fn has_fallback(bytes: &[u8], offset: u64) -> bool {
     };
     let mut depth = 1usize;
     let mut index = 0usize;
-    while index < rest.len() {
+    while let Some(next) = memchr::memchr(b'<', &rest[index..]) {
+        index += next;
         let tail = &rest[index..];
         if tail.starts_with(b"<mc:AlternateContent") {
             depth += 1;

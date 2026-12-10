@@ -8,7 +8,7 @@ mod codec;
 mod model;
 mod validation;
 
-pub use codec::parse;
+pub use codec::{parse, parse_with_duplicate_ids};
 pub use model::{Bounds, Flags, Kind, Native, Shape};
 
 #[cfg(test)]

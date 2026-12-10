@@ -142,7 +142,7 @@ element_kinds! {
     Run => "run",
     /// The `sdt` element (docx).
     Sdt => "sdt",
-    /// The `section` element (doc, docx, odm, odt, oth, pages, rtf).
+    /// The `section` element (doc, docx, odm, odt, oth, pages, pptx, rtf).
     Section => "section",
     /// The `series` element (docx, odc, odp, ods, ppt, pptx, xls, xlsb, xlsx).
     Series => "series",

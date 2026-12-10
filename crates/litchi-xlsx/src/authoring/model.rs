@@ -966,15 +966,21 @@ impl Sheet {
 
     /// Sorts cells into row-major order and keeps the last of duplicates.
     pub fn normalize(&mut self) {
-        self.cells.sort_by_key(|cell| (cell.row, cell.column));
-        let mut kept: Vec<Cell> = Vec::with_capacity(self.cells.len());
-        for cell in self.cells.drain(..) {
-            match kept.last_mut() {
-                Some(last) if last.row == cell.row && last.column == cell.column => *last = cell,
-                _ => kept.push(cell),
-            }
+        let key = |cell: &Cell| (cell.row, cell.column);
+        if self
+            .cells
+            .is_sorted_by(|left, right| key(left) < key(right))
+        {
+            return;
         }
-        self.cells = kept;
+        self.cells.sort_by_key(key);
+        self.cells.dedup_by(|later, earlier| {
+            let duplicate = key(later) == key(earlier);
+            if duplicate {
+                std::mem::swap(later, earlier);
+            }
+            duplicate
+        });
     }
 
     /// The used range of the cells, if any.

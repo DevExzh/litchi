@@ -14,3 +14,5 @@ mod xml;
 mod tests;
 
 pub use codec::{write, write_with_rels};
+
+pub use xml::escaped_text;

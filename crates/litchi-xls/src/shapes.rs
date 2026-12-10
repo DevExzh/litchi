@@ -456,6 +456,14 @@ mod tests {
     }
 
     #[test]
+    fn conflicting_officeart_properties_refuse_xls_drawing_projection() {
+        let drawing = include_bytes!("../../../test-data/ole/officeart/repeated-fill.bin");
+        let err = extract_shapes_from_workbook(&biff(MSO_DRAWING, drawing)).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("duplicate property identifier"));
+    }
+
+    #[test]
     fn test_xls_shape_creation() {
         let shape = create_test_xls_shape(
             Kind::Rectangle,

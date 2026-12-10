@@ -1222,6 +1222,10 @@ const STRING_RECORD: u16 = 0x0207;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WorkbookDefect {
+    /// Excel chart ShtProps ([MS-XLS] 2.4.261) supplied all three meaningful
+    /// bytes and omitted its final reserved zero byte. The ordinal is the
+    /// Workbook stream offset and the observed value is the payload length.
+    ChartPropertiesPadding,
     /// The shared-string table (MS-XLS 2.4.265) declared fewer references
     /// than stored entries. All entries are readable and retain their indices.
     /// The ordinal is zero and the observed value is the declared `cstTotal`.
@@ -1369,6 +1373,7 @@ impl WorkbookDefect {
     #[must_use]
     pub fn record_type(self) -> Option<u16> {
         match self {
+            Self::ChartPropertiesPadding => Some(0x1044),
             WorkbookDefect::SharedStringReferenceCount => Some(SST_RECORD),
             WorkbookDefect::RevisionPasswordMissing => Some(PROT4REV_RECORD),
             WorkbookDefect::RecalcIdHeader => Some(RECALC_ID_RECORD),
@@ -1395,6 +1400,7 @@ impl WorkbookDefect {
     #[must_use]
     pub fn description(self) -> &'static str {
         match self {
+            Self::ChartPropertiesPadding => "chart sheet properties omit the final reserved byte",
             WorkbookDefect::SharedStringReferenceCount => {
                 "SST declares fewer references than stored entries"
             },

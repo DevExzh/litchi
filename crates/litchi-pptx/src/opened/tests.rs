@@ -3024,10 +3024,7 @@ fn slide_removal_plan_removes_owned_parts_and_refuses_shared_owners() -> Result<
 #[test]
 fn slide_removal_plan_refuses_policy_surfaces_bounds_and_stale_graphs() -> Result<()> {
     let sole = opened_plain_slide_package()?;
-    assert_refused_kind!(
-        sole.opened_presentation()?.plan_slide_removal(0_usize),
-        SlideRemovalRefusal::FinalSlide.kind()
-    );
+    sole.opened_presentation()?.plan_slide_removal(0_usize)?;
     assert!(matches!(
         sole.opened_presentation()?.plan_slide_removal(1_usize),
         Err(Error::SlideIndexOutOfBounds { index: 1, len: 1 })

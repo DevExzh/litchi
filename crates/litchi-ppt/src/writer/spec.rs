@@ -28,17 +28,63 @@ pub enum SlideLayoutType {
     /// `SL_TwoRowsColumn` - Two rows with column
     TwoRowsColumn = 0x000B,
     /// `SL_TwoColumnsRow` - Two columns with row
-    TwoColumnsRow = 0x000C,
+    TwoColumnsRow = 0x000D,
     /// `SL_Blank` - Blank slide layout
-    Blank = 0x000D,
+    Blank = 0x0010,
     /// `SL_FourObjects` - Four objects layout
     FourObjects = 0x000E,
     /// `SL_BigObject` - Big object layout
     BigObject = 0x000F,
     /// `SL_VerticalTitleBody` - Vertical title and body
-    VerticalTitleBody = 0x0010,
+    VerticalTitleBody = 0x0011,
     /// `SL_VerticalTwoRows` - Vertical two rows
-    VerticalTwoRows = 0x0011,
+    VerticalTwoRows = 0x0012,
+}
+
+impl SlideLayoutType {
+    /// Whether the eight placeholder hints form a presentation-slide layout
+    /// permitted by [MS-PPT] 2.5.10. Master-only layouts are excluded.
+    #[must_use]
+    pub fn accepts_slide_placeholders(self, hints: &[u8; 8]) -> bool {
+        use crate::PlaceholderKind as P;
+        const T: u8 = P::Title as u8;
+        const B: u8 = P::Body as u8;
+        const O: u8 = P::Object as u8;
+        const G: u8 = P::Graph as u8;
+        const C: u8 = P::ClipArt as u8;
+        const M: u8 = P::Media as u8;
+        const V: u8 = P::VerticalBody as u8;
+        const VT: u8 = P::VerticalTitle as u8;
+        const CT: u8 = P::CenterTitle as u8;
+        const ST: u8 = P::SubTitle as u8;
+        const TABLE: u8 = P::Table as u8;
+        const ORG: u8 = P::OrgChart as u8;
+        const PIC: u8 = P::Picture as u8;
+        let end = hints.iter().rposition(|&p| p != 0).map_or(0, |i| i + 1);
+        let list = &hints[..end];
+        match self {
+            Self::TitleSlide => matches!(list, [CT, ST] | [T, B]),
+            Self::TitleBody => matches!(list, [T, B | TABLE | ORG | G | O | V]),
+            Self::MasterTitle => false,
+            Self::TitleOnly => matches!(list, [T]),
+            Self::TwoColumns => matches!(
+                list,
+                [T, B, B | G | C | O | M] | [T, G | C | O | M, B] | [T, C, V] | [T, O, O]
+            ),
+            Self::TwoRows => matches!(list, [T, B, O] | [T, O, B]),
+            Self::ColumnTwoRows => matches!(list, [T, B | O, O, O]),
+            Self::TwoRowsColumn => matches!(list, [T, O, O, B | O]),
+            Self::TwoColumnsRow => matches!(list, [T, O, O, B]),
+            Self::FourObjects => matches!(list, [T, O, O, O, O]),
+            Self::BigObject => matches!(list, [O]),
+            Self::Blank => matches!(
+                list,
+                [] | [T, B] | [T, B, O, B, O] | [T, O, B] | [T, PIC, B]
+            ),
+            Self::VerticalTitleBody => matches!(list, [VT, V]),
+            Self::VerticalTwoRows => matches!(list, [VT, V, G]),
+        }
+    }
 }
 
 // =============================================================================
@@ -574,12 +620,12 @@ mod tests {
         assert_eq!(SlideLayoutType::TwoRows as u32, 0x0009);
         assert_eq!(SlideLayoutType::ColumnTwoRows as u32, 0x000A);
         assert_eq!(SlideLayoutType::TwoRowsColumn as u32, 0x000B);
-        assert_eq!(SlideLayoutType::TwoColumnsRow as u32, 0x000C);
-        assert_eq!(SlideLayoutType::Blank as u32, 0x000D);
+        assert_eq!(SlideLayoutType::TwoColumnsRow as u32, 0x000D);
+        assert_eq!(SlideLayoutType::Blank as u32, 0x0010);
         assert_eq!(SlideLayoutType::FourObjects as u32, 0x000E);
         assert_eq!(SlideLayoutType::BigObject as u32, 0x000F);
-        assert_eq!(SlideLayoutType::VerticalTitleBody as u32, 0x0010);
-        assert_eq!(SlideLayoutType::VerticalTwoRows as u32, 0x0011);
+        assert_eq!(SlideLayoutType::VerticalTitleBody as u32, 0x0011);
+        assert_eq!(SlideLayoutType::VerticalTwoRows as u32, 0x0012);
     }
 
     // =============================================================================

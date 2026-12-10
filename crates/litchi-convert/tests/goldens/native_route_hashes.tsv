@@ -45,15 +45,15 @@ ppt	pptx	powerpoint-passive-macro	13560	62107850accdfe35
 ppt	pptx	powerpoint-text-table	20967	7e5b5f510fbe9360
 ppt	pptx	powerpoint-visual-objects	172960	ef8a6b23f22fe2dd
 pptx	ppt	powerpoint-encrypted	error	the source is encrypted and requires a password or decryption support
-pptx	ppt	powerpoint-fonts-math-handout	113152	28c698b17824fdad
-pptx	ppt	powerpoint-ink-replay	10240	c548ed459f834736
-pptx	ppt	powerpoint-ink-stroke	10240	70b3ab60549cb572
-pptx	ppt	powerpoint-master-motion	292352	1ef45a52d36e008a
-pptx	ppt	powerpoint-media-objects	28672	3b6547909d0cf427
-pptx	ppt	powerpoint-modern-media	209408	c35b1c7043098bb2
-pptx	ppt	powerpoint-navigation-review	18432	954510b72b711eec
-pptx	ppt	powerpoint-text-table	11776	332eb73463bc5edd
-pptx	ppt	powerpoint-visual-objects	96256	3acccc9aeca1a3a0
+pptx	ppt	powerpoint-fonts-math-handout	117760	adc2ff731a9d7700
+pptx	ppt	powerpoint-ink-replay	12288	a0f235fed7cb5c61
+pptx	ppt	powerpoint-ink-stroke	12288	17ffa7eecc7bb3b9
+pptx	ppt	powerpoint-master-motion	301056	e953d0da33caa1d7
+pptx	ppt	powerpoint-media-objects	33792	062f93786ed29fd9
+pptx	ppt	powerpoint-modern-media	215040	3efb8fa22e276672
+pptx	ppt	powerpoint-navigation-review	24064	001f7351e6eb871c
+pptx	ppt	powerpoint-text-table	19968	aa8cba05b8af2820
+pptx	ppt	powerpoint-visual-objects	121856	93df912378429415
 xls	xlsb	excel-chart-families	22155	1872c91326884941
 xls	xlsb	excel-conditional-drawings	6043	cb0deded00bd0608
 xls	xlsb	excel-connections	6780	524683f7bed24f9a
@@ -70,8 +70,8 @@ xls	xlsb	excel-recorded-macro	5677	f244c358573b6725
 xls	xlsb	excel-revisions	6499	23b447995c59f6ed
 xls	xlsb	excel-values-formulas-chart	8501	1e5366724721ec86
 xls	xlsb	excel-visual-analytics	8075	5c4e6f0419387dc8
-xls	xlsx	excel-chart-families	15978	0d185ff2da4cb7da
-xls	xlsx	excel-conditional-drawings	5289	871a15a49bce8042
+xls	xlsx	excel-chart-families	63829	6a98db238743e26a
+xls	xlsx	excel-conditional-drawings	7678	ff77cb6626074dfd
 xls	xlsx	excel-connections	5746	2cd6466e8a125281
 xls	xlsx	excel-date1904-breaks	5700	c45540d3c84196ce
 xls	xlsx	excel-encrypted	error	cannot read the Xls source
@@ -79,12 +79,12 @@ xls	xlsx	excel-form-controls	5049	1126c3ba67736bbb
 xls	xlsx	excel-formula-owners	6836	cdbc768a97bbcc2c
 xls	xlsx	excel-interaction-print	7843	40ce0c40594f8458
 xls	xlsx	excel-legacy-sheets	5268	5c4fefba1c9182e3
-xls	xlsx	excel-links-objects	7389	d149f96bf1bc380c
+xls	xlsx	excel-links-objects	41363	dd0457578e41197d
 xls	xlsx	excel-metadata	9154	3fc87340cc74bfa4
-xls	xlsx	excel-pivot-controls	7226	2436fcd0eb108f39
+xls	xlsx	excel-pivot-controls	9191	aec098f67b8dfbb4
 xls	xlsx	excel-recorded-macro	4892	2adab5b0883dce8b
 xls	xlsx	excel-revisions	5395	5a10b3a6b395a3e7
-xls	xlsx	excel-values-formulas-chart	7213	08f84d63ef4e06a0
+xls	xlsx	excel-values-formulas-chart	9341	f0b32e3b5d192568
 xls	xlsx	excel-visual-analytics	6778	fe43e472903a678f
 xlsb	xls	excel-chart-families	18944	05b40e3d7b6116d8
 xlsb	xls	excel-conditional-drawings	5120	d7b8be431a3cab3d

@@ -19,6 +19,7 @@ use crate::options::Options;
 use crate::report::{Converted, Recorder};
 
 struct Model {
+    objects: litchi_xlsx::authoring::ObjectParts,
     workbook: Workbook,
     // SpreadsheetML ISO dates occupy string slots in the authoring model.
     #[cfg(feature = "ods")]
@@ -28,6 +29,7 @@ struct Model {
 impl From<Workbook> for Model {
     fn from(workbook: Workbook) -> Self {
         Self {
+            objects: Default::default(),
             workbook,
             #[cfg(feature = "ods")]
             iso_dates: Default::default(),
@@ -92,7 +94,11 @@ fn read(
             if target == FileFormat::Ods {
                 super::ods::source::xls(&package, recorder)?;
             }
-            xls::read::read(&package, target, recorder).map(Model::from)
+            let (workbook, objects) = xls::read::read(&package, target, recorder)?;
+            Ok(Model {
+                objects,
+                ..Model::from(workbook)
+            })
         },
         FileFormat::Xlsx => {
             let package = litchi_xlsx::Package::from_bytes_with_options(
@@ -108,6 +114,7 @@ fn read(
                 })?;
                 super::ods::source::opc(&package.into_plain_opc(), source, &workbook, recorder)?;
                 return Ok(Model {
+                    objects: Default::default(),
                     workbook,
                     iso_dates,
                 });
@@ -149,7 +156,7 @@ fn write(
         },
         FileFormat::Xlsx => {
             let pivots = litchi_xlsx::authoring::PivotParts::default();
-            finish_xlsx(workbook, pivots, recorder)?.try_map(|output| {
+            finish_xlsx(workbook, pivots, model.objects, recorder)?.try_map(|output| {
                 write_limited(
                     options,
                     |sink| output.write_to(sink),

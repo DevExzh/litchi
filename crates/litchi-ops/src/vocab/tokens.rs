@@ -367,6 +367,19 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `lock`.
+    Lock {
+        /// `unlocked`
+        Unlocked => "unlocked",
+        /// `sdtLocked`
+        SdtLocked => "sdtLocked",
+        /// `contentLocked`
+        ContentLocked => "contentLocked",
+        /// `sdtContentLocked`
+        SdtContentLocked => "sdtContentLocked",
+    }
+}
+token_enum! {
     /// The values of `hmerge`, `vmerge`.
     MergeState {
         /// `restart`
@@ -1090,6 +1103,10 @@ pub mod run {
     pub use super::Strike;
     pub use super::ThemeFont;
     pub use super::Underline;
+}
+
+pub mod sdt {
+    pub use super::Lock;
 }
 
 pub mod section {

@@ -228,6 +228,10 @@ impl Default for OpenOptions<'_> {
 }
 
 impl<R: Read + Seek> Reader<R> {
+    pub(crate) fn cf_formula_context(&self) -> &FormulaContext {
+        &self.formula_context
+    }
+
     /// Returns whether this source contained a BIFF `FILEPASS` record.
     ///
     /// A successful open may expose decrypted projections, while edits still

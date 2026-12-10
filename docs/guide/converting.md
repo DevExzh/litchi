@@ -26,6 +26,12 @@ and `File::export_with` accept
 `litchi::ConversionOptions`, including `ConversionOnLoss::Fail` and caller-selected input,
 output, XML attribute, reopen and equation limits.
 
+For XLS exports, a `.xlsm` destination preserves the workbook's VBA project.
+A `.xlsx` destination produces an ordinary workbook and reports a `Macros`
+finding when the source contains a project. For macro-enabled bytes in memory,
+pass `litchi::FileFormat::Xlsx` and `litchi::ConversionOptions::new().xlsm(true)`
+to `File::convert_to_with`.
+
 The default policy records constructs the target cannot preserve exactly.
 Use `ConversionOnLoss::Fail` when a conversion must stop at the first degradation.
 Unsupported family pairs, disabled conversion features, protected inputs and

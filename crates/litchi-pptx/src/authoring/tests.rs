@@ -353,9 +353,10 @@ fn unreadable_constructs_become_issues() {
     let package = crate::Package::from_bytes(&bytes).expect("opens");
     let deck = read(&package).expect("reads");
     assert!(
-        deck.issues
+        deck.slides
             .iter()
-            .any(|issue| issue.subject == Subject::Charts)
+            .flat_map(|slide| &slide.shapes)
+            .any(|s| matches!(s.kind, ShapeKind::Chart(_)))
     );
     assert!(
         deck.issues

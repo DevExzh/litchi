@@ -292,6 +292,12 @@ impl Descriptor {
         self.columns.clone()
     }
 
+    /// Borrow the local column layout, including the ordered unequal-width columns.
+    #[must_use]
+    pub const fn columns_ref(&self) -> Option<&Columns> {
+        self.columns.as_ref()
+    }
+
     /// Inert header relationship references; targets are not resolved.
     #[must_use]
     pub fn headers(&self) -> &[Reference] {
@@ -397,6 +403,27 @@ impl Inventory {
     ) -> Option<PropertyValue<'_>> {
         self.section(selector)
             .map(|section| section.property(property))
+    }
+
+    /// Bind the private source ranges to `raw`, the main-document XML this
+    /// inventory was parsed from.
+    ///
+    /// The descriptors come from the markup-compatibility-processed XML, so
+    /// their ranges are offsets into that processed copy. When processing
+    /// removed ignorable attributes or declarations, those offsets do not
+    /// address `raw`. The raw XML is then scanned on its own: when it yields
+    /// the same descriptors, its ranges are taken; otherwise no section keeps
+    /// a range, and a layout edit is refused rather than splicing at a
+    /// shifted offset.
+    pub(crate) fn bind_source_spans(self, raw: &[u8], limits: &Limits) -> Self {
+        let aligned = scan_visible_document(raw, limits)
+            .ok()
+            .filter(|unprocessed| unprocessed.sections == self.sections);
+        let sources = match aligned {
+            Some(unprocessed) => unprocessed.sources,
+            None => Arc::from(vec![None; self.sections.len()].into_boxed_slice()),
+        };
+        Self { sources, ..self }
     }
 
     /// Whether two inventories share the immutable descriptor allocation.
@@ -1201,6 +1228,16 @@ fn inspect_element(
         }
     }
 
+    // A `w:sectPrChange` records the previous properties as a nested
+    // `w:sectPr` (ECMA-376 §17.13.5.32); it belongs to the captured section.
+    if word
+        && local == b"sectPr"
+        && capture
+            .as_ref()
+            .is_some_and(|selected| child_depth > selected.depth)
+    {
+        return Ok(());
+    }
     if word && local == b"sectPr" {
         if body_depth.is_some_and(|body| child_depth == body + 1) {
             state.body_final = true;

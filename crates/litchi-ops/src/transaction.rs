@@ -175,7 +175,7 @@ enum Leaf {
     #[cfg(feature = "pptx")]
     Pptx(Box<PptxLeaf>),
     #[cfg(feature = "docx")]
-    Docx(Box<litchi_docx::document::Patch>),
+    Docx(Box<crate::format::docx::write::StepPatch>),
     #[cfg(feature = "rtf")]
     Rtf(Box<litchi_rtf::edit::Patch>),
     #[cfg(feature = "odt")]
@@ -3472,12 +3472,8 @@ fn wrap<T>(
     value: T,
 ) -> Result<(Step, T)> {
     let leaf_operations = commit.operations();
-    let (after, main, _diagnostics) = commit.into_parts();
-    let snapshot_bytes = main
-        .source()
-        .xml_bytes()
-        .len()
-        .saturating_add(main.target().xml_bytes().len());
+    let (after, main) = commit.into_step();
+    let snapshot_bytes = main.before().len().saturating_add(main.after().len());
     Ok((
         Step {
             before: File::Docx(before.clone()),
@@ -3884,21 +3880,14 @@ fn changed(steps: &[Step]) -> Result<bool> {
         (Leaf::Docx(first_patch), Leaf::Docx(last_patch)) => {
             // A template merge can change only a header or other story
             // part: a package-graph change is a change.
-            Ok(
-                first_patch.source().xml_bytes() != last_patch.target().xml_bytes()
+            Ok(first_patch.before() != last_patch.after()
                 || steps.iter().any(|step| match &step.leaf {
-                    Leaf::Docx(patch) => patch.operations().iter().any(|operation| {
-                        matches!(
-                            operation,
-                            litchi_docx::document::Operation::ChangeGraph { .. }
-                        )
-                    }),
+                    Leaf::Docx(patch) => patch.changed_graph(),
                     #[allow(unreachable_patterns)]
                     _ => false,
                 })
                 // A metadata step changes only the core-properties part.
-                || docx_metadata_changed(&first.before, &last.after)?,
-            )
+                || docx_metadata_changed(&first.before, &last.after)?)
         },
         #[cfg(feature = "xlsx")]
         (Leaf::Xlsx(first), Leaf::Xlsx(last)) => Ok(!first.source.same_content(&last.target)?),

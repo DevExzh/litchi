@@ -17,7 +17,7 @@ mod tests;
 use crate::animation::{ShapeAnimation, SlideAnimationExtension};
 use crate::records::Record;
 use crate::shapes::ShapeEnum;
-use crate::slide::notes::{NoteDescriptor, SpeakerNotes};
+use crate::slide::notes::{NoteDescriptor, NoteReferenceError, SpeakerNotes};
 use crate::slide_extension::SlideExtension;
 use crate::slide_round_trip::SlideRoundTripMetadata12;
 use crate::slide_sync::Synchronization;
@@ -66,7 +66,7 @@ pub struct Slide<'doc> {
     sync_info: OnceCell<Option<Synchronization>>,
     /// Lazily parsed direct `PowerPoint` 12 slide round-trip metadata.
     round_trip_metadata: OnceCell<SlideRoundTripMetadata12>,
-    notes_descriptor: Result<Option<NoteDescriptor>, String>,
+    notes_descriptor: Result<Option<NoteDescriptor>, NoteReferenceError>,
     speaker_notes: OnceCell<Option<SpeakerNotes>>,
     source_limits: crate::SourceLimits,
 }

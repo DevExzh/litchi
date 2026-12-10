@@ -39,6 +39,29 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
+impl ShapeProperties {
+    /// Check the dimensions and the OfficeArt geometry of this shape.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for negative dimensions or invalid freeform geometry.
+    pub fn validate(&self) -> Result<(), WriteError> {
+        if self.width < 0 || self.height < 0 {
+            return Err(WriteError::InvalidData(
+                "shape dimensions must not be negative".to_string(),
+            ));
+        }
+        if let Some(geometry) = &self.freeform_geometry {
+            geometry.validate()?;
+        } else if self.shape_type == ShapeType::Freeform {
+            return Err(WriteError::InvalidData(
+                "freeform shapes require explicit geometry".to_string(),
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn master_bounds(
     x: i32,
     y: i32,
@@ -98,6 +121,11 @@ impl Builder {
         Self {
             slides: Vec::new(),
             master_count: 1,
+            master_drawings: vec![1],
+            next_drawing: 2,
+            free_drawings: Vec::new(),
+            master_shapes: vec![None],
+            title_parents: vec![None],
             master_header_footers: vec![None],
             master_content: vec![Vec::new()],
             properties: litchi_ole_common::property_set::SummaryProperties::new(),
@@ -338,6 +366,20 @@ impl Builder {
 }
 
 impl Builder {
+    fn allocate_drawing(&mut self) -> Result<u32, WriteError> {
+        if let Some(id) = self.free_drawings.pop() {
+            return Ok(id);
+        }
+        if self.next_drawing > 0x0fff {
+            return Err(WriteError::InvalidData(
+                "OfficeArt drawing identifiers are exhausted".into(),
+            ));
+        }
+        let id = self.next_drawing;
+        self.next_drawing += 1;
+        Ok(id)
+    }
+
     /// Add a new blank slide
     ///
     /// # Returns
@@ -349,8 +391,16 @@ impl Builder {
     /// Returns an error if the operation fails.
     pub fn add_slide(&mut self) -> Result<usize, WriteError> {
         let index = self.slides.len();
+        let drawing_id = self.allocate_drawing()?;
         self.slides.push(WritableSlide {
+            drawing_id,
             master_index: 0,
+            layout: crate::writer::spec::SlideLayoutType::Blank,
+            layout_placeholders: [0; 8],
+            show_master_shapes: true,
+            background: None,
+            animation_tree: Vec::new(),
+            animation_builds: Vec::new(),
             shapes: Vec::new(),
             groups: Vec::new(),
             tables: Vec::new(),
@@ -378,15 +428,81 @@ impl Builder {
             .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))
     }
 
+    /// The OfficeArt identifier of an ordinary top-level shape in the current drawing layout.
+    /// The identifier follows the shape when slides move or masters are added.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown shape or an unrepresentable identifier.
+    pub fn slide_shape_id(&self, slide: usize, shape: usize) -> Result<u32, WriteError> {
+        if shape >= self.slide_shape_count(slide)? {
+            return Err(WriteError::InvalidData(
+                "animation target is outside the slide drawing".into(),
+            ));
+        }
+        u32::try_from(shape)
+            .ok()
+            .and_then(|index| {
+                (self.slides[slide].drawing_id << 10)
+                    .checked_add(2)?
+                    .checked_add(index)
+            })
+            .ok_or_else(|| {
+                WriteError::InvalidData("slide shape identifier exceeds the OfficeArt range".into())
+            })
+    }
+
+    /// Set the PowerPoint 2002 timing tree of a slide ([MS-PPT] 2.8.15).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown slide or invalid timing records.
+    pub fn set_animation_tree(
+        &mut self,
+        slide: usize,
+        tree: &crate::animation::ExtendedTimeNode,
+    ) -> Result<(), WriteError> {
+        let item = self
+            .slides
+            .get_mut(slide)
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
+        item.animation_tree = crate::animation::writer::write_extended_time_node(tree)
+            .map_err(|e| WriteError::InvalidData(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Set the slide's native PowerPoint 2002 build list ([MS-PPT] 2.8.2).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown slide or invalid build records.
+    pub fn set_animation_builds(
+        &mut self,
+        slide: usize,
+        builds: &crate::animation::BuildList,
+    ) -> Result<(), WriteError> {
+        let item = self
+            .slides
+            .get_mut(slide)
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
+        item.animation_builds = crate::animation::writer::write_build_list(builds)
+            .map_err(|e| WriteError::InvalidData(e.to_string()))?;
+        Ok(())
+    }
+
     /// Add an independent main-master draft and return its zero-based handle.
     pub fn add_master(&mut self) -> Result<usize, WriteError> {
         let index = self.master_count;
+        let drawing = self.allocate_drawing()?;
+        self.master_drawings.push(drawing);
         self.master_count = self
             .master_count
             .checked_add(1)
             .ok_or_else(|| WriteError::InvalidData("master count overflows".into()))?;
         self.master_header_footers.push(None);
         self.master_content.push(Vec::new());
+        self.master_shapes.push(None);
+        self.title_parents.push(None);
         Ok(index)
     }
 
@@ -508,6 +624,104 @@ impl Builder {
         Ok(())
     }
 
+    /// Set the slide's own background fill. Passing `None` restores master inheritance.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown slide or picture identifier.
+    pub fn set_slide_background(
+        &mut self,
+        slide: usize,
+        fill: Option<FillStyle>,
+    ) -> Result<(), WriteError> {
+        if let Some(id) = fill.as_ref().and_then(|style| style.picture_index)
+            && usize::from(id.get()) > self.blip_store.len()
+        {
+            return Err(WriteError::InvalidData(
+                "background picture is not registered".into(),
+            ));
+        }
+        self.slides
+            .get_mut(slide)
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?
+            .background = fill;
+        Ok(())
+    }
+
+    /// Add a title master linked to an existing main master.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown parent or a parent that is itself a title master.
+    pub fn add_title_master(&mut self, parent: usize) -> Result<usize, WriteError> {
+        if self.title_parents.get(parent) != Some(&None) {
+            return Err(WriteError::InvalidData(
+                "a title master requires a main master".into(),
+            ));
+        }
+        let master = self.add_master()?;
+        self.title_parents[master] = Some(parent);
+        self.master_shapes[master] = Some(Vec::new());
+        Ok(master)
+    }
+
+    /// Supply a master's ordered shapes, including its placeholder shapes.
+    /// Text and picture decorations added separately follow this drawing.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown master, a negative extent or invalid freeform geometry.
+    pub fn set_master_shapes(
+        &mut self,
+        master: usize,
+        shapes: Vec<(ShapeProperties, ShapeOptions)>,
+    ) -> Result<(), WriteError> {
+        let slot = self
+            .master_shapes
+            .get_mut(master)
+            .ok_or_else(|| WriteError::InvalidData(format!("Master {master} does not exist")))?;
+        let converted = shapes
+            .into_iter()
+            .map(|(properties, options)| {
+                properties.validate()?;
+                Ok(WritableShape {
+                    properties,
+                    options,
+                    animation_info: None,
+                })
+            })
+            .collect::<Result<Vec<_>, WriteError>>()?;
+        *slot = Some(converted);
+        Ok(())
+    }
+
+    /// Set the slide layout geometry, placeholder types and master shape visibility.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an unknown slide.
+    pub fn set_slide_layout(
+        &mut self,
+        slide: usize,
+        layout: crate::writer::spec::SlideLayoutType,
+        placeholders: [u8; 8],
+        show_master_shapes: bool,
+    ) -> Result<(), WriteError> {
+        if !layout.accepts_slide_placeholders(&placeholders) {
+            return Err(WriteError::InvalidData(
+                "placeholder hints do not match the slide layout".into(),
+            ));
+        }
+        let item = self
+            .slides
+            .get_mut(slide)
+            .ok_or_else(|| WriteError::InvalidData(format!("Slide {slide} does not exist")))?;
+        item.layout = layout;
+        item.layout_placeholders = placeholders;
+        item.show_master_shapes = show_master_shapes;
+        Ok(())
+    }
+
     /// Attach a slide to one of the typed main-master drafts.
     pub fn set_slide_master(&mut self, slide: usize, master: usize) -> Result<(), WriteError> {
         if master >= self.master_count {
@@ -538,7 +752,8 @@ impl Builder {
                 "Slide {index} does not exist"
             )));
         }
-        self.slides.remove(index);
+        self.free_drawings
+            .push(self.slides.remove(index).drawing_id);
         self.reindex_slide_header_footers();
         Ok(())
     }
@@ -1161,18 +1376,7 @@ impl Builder {
         properties: ShapeProperties,
         options: ShapeOptions,
     ) -> Result<(), WriteError> {
-        if properties.width < 0 || properties.height < 0 {
-            return Err(WriteError::InvalidData(
-                "shape dimensions must not be negative".to_string(),
-            ));
-        }
-        if let Some(geometry) = &properties.freeform_geometry {
-            geometry.validate()?;
-        } else if properties.shape_type == ShapeType::Freeform {
-            return Err(WriteError::InvalidData(
-                "freeform shapes require explicit geometry".to_string(),
-            ));
-        }
+        properties.validate()?;
         self.push_writable_shape(
             slide,
             WritableShape {
@@ -1370,6 +1574,14 @@ impl Builder {
             WriteError::InvalidData("chart frame vertical extent is too large".to_string())
         })?;
         chart.validate()?;
+        if chart
+            .preview()
+            .is_some_and(|id| usize::from(id.get()) > self.blip_store.len())
+        {
+            return Err(WriteError::InvalidData(
+                "chart preview is not a registered picture".into(),
+            ));
+        }
         let total: usize = self.slides.iter().map(|entry| entry.charts.len()).sum();
         if total >= crate::writer::chart::MAX_CHART_OBJECTS {
             return Err(WriteError::InvalidData(format!(
@@ -1391,6 +1603,7 @@ impl Builder {
             width: width_emu,
             height: height_emu,
             workbook,
+            preview: chart.preview(),
         });
         Ok(())
     }

@@ -234,7 +234,8 @@ fn ordinary_reports_hide_native_selection_fields() {
             "chart" => (true, true, true),
             // Equations are added, set and removed.
             "equation" => (true, true, true),
-            "sdt" => (false, false, true),
+            "sdt" => (true, false, true),
+            "revision" | "section" => (true, false, false),
             // The root sets the core document properties.
             "document" => (true, false, false),
             // Styles, numbering, headers, footers and notes.
@@ -368,7 +369,9 @@ fn ordinary_reports_hide_native_selection_fields() {
                 );
                 assert_eq!(property.set(), name == "done", "comment {name}");
                 assert_eq!(property.add(), name != "anchoredTo", "comment {name}");
-            } else if element.name() == "picture" && property.name() != "relId" {
+            } else if element.name() == "picture"
+                && matches!(property.name(), "src" | "name" | "alt" | "width" | "height")
+            {
                 // The extent, name and alternative text seed a
                 // new picture; `src` is write-only. Each is
                 // also set.
@@ -482,6 +485,18 @@ fn ordinary_reports_hide_native_selection_fields() {
                     "chart {}",
                     property.name()
                 );
+            } else if element.name() == "section" {
+                assert!(
+                    property.set() && property.get() && !property.add(),
+                    "section {}",
+                    property.name()
+                );
+            } else if element.name() == "revision" {
+                assert_eq!(property.set(), property.name() == "action");
+                assert_eq!(property.get(), property.name() != "action");
+                assert!(!property.add());
+            } else if element.name() == "sdt" && property.name() == "lock" {
+                assert!(property.get() && property.set() && !property.add());
             } else if property.name() == "text" {
                 // `text` of a hyperlink or cell is write-only; a cell's is
                 // also added.
@@ -1372,11 +1387,6 @@ fn pptx_reports_selection_and_structural_writes() {
             "native PPTX slide removal removes the notes, comments, pictures, media and other Parts the slide owns exclusively and keeps shared ones; a slide another slide jumps to, or whose relationships name a missing Part, is still refused",
         ),
         (
-            "final-slide",
-            "PPTX final-slide removal policy",
-            "native PPTX slide removal currently preserves the final slide and cannot remove the last slide from a presentation",
-        ),
-        (
             "canonical-target",
             "PPTX equivalent relationship-target spellings",
             "source-backed PPTX slide removal requires canonical owner-relative relationship targets so inverse replay can restore the original OPC spelling",
@@ -1393,14 +1403,7 @@ fn pptx_reports_selection_and_structural_writes() {
                     }
             })
             .unwrap_or_else(|| panic!("slide removal gap {context} is missing"));
-        assert_eq!(
-            gap.code(),
-            if context == "final-slide" {
-                Code::InvalidValue
-            } else {
-                Code::UnsupportedCapability
-            }
-        );
+        assert_eq!(gap.code(), Code::UnsupportedCapability);
         assert_eq!(gap.follow_up(), follow_up);
         assert_eq!(gap.reason(), reason);
     }
@@ -1411,9 +1414,9 @@ fn pptx_reports_selection_and_structural_writes() {
             "shape removal refuses retained connector or animation references to removed IDs; source-backed removal preserves unused relationships and parts, while eager removal prunes unreachable relationship closure",
         ),
         (
-            "non-top-level",
-            "PPTX grouped/master/layout shape removal",
-            "native PPTX shape removal currently requires a top-level slide shape; grouped children and master or layout shapes remain outside the admitted topology",
+            "master-or-layout",
+            "PPTX master and layout shape removal",
+            "shape removal requires a slide-owned shape",
         ),
     ] {
         let gap = caps

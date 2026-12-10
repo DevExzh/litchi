@@ -10,6 +10,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- DOCX section nodes expose page setup. Floating shapes, picture placement and crop, embedded OLE descriptors, and content-control type and lock are available through the unified API.
+- DOCX revision nodes expose IDs and can accept or reject main-story text, paragraph marks, rows, cells, numbering with recoverable history, previous formatting and paired inline moves. Review works with Track Changes enabled and honors enforced document protection.
+- DOCX edits support paragraph borders and shading, content-control locks, text in empty paragraphs, and individual runs in smart tags, insertions and custom XML.
+- XLS conversion writes anchored pictures, shapes, chart sheets, embedded charts and visual conditional formats to SpreadsheetML. Export to `.xlsm` to preserve VBA. `litchi_convert::format_for_extension("xlsm")` now returns `Some(FileFormat::Xlsx)`.
 - XLSX and XLSB sheets read and set `freeze`, `zoom`, `tabColor`, `protect`, `printArea` and `autoFilter`; merged ranges, pivot tables, sparklines and slicers are queryable nodes; cells expose `link`, `tooltip` and `richtext`. XLSX defined names and XLSX and XLSB table settings are editable, XLSB exposes rich-text runs, font, fill, border and protection keys and edits chart titles, legends and axis bounds, and XLSX workbook dumps include hyperlinks.
 - Password-encrypted XLSB workbooks (agile and standard) open through `litchi_xlsb::Package::open_with_password` and `Locked::unlock`, and are published only through re-encryption (`Package::to_encrypted`, `SaveOptions::reencrypt`).
 - Markdown export supports CommonMark hard breaks with `LineBreakStyle::Hard`, `litchi markdown FILE --hard-breaks` and Python’s `File.to_markdown(hard_breaks=True)`. LF and CRLF in a cell each produce one `<br>` in both pipe and HTML tables. Break-aware APIs include `litchi_doc::parts::text::{plain_text_breaks, display_text_breaks}`, `litchi_markdown::escape::{paragraph, heading, trim_block_breaks}`, `litchi_pptx::parts::SlideText` and the slide readers’ `text_with_line_breaks`, `litchi_odp::codec::slide_texts_with_line_breaks`, and RTF `Tree::field_line_breaks` and `Tree::note_line_breaks`.
@@ -20,6 +24,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Excel cell displays and the `TEXT` function share en-US number formatting. ODS cell displays expose the producer’s stored text, and ODS cells keep one paragraph per line through edits.
 - Conversion output fidelity checks are enabled by default. Use Rust's `ConversionOptions::new().verify_output(false)`, CLI `--no-verify-output` or Python `verify_output=False` to skip them.
   For DOC to DOCX, disabling verification also skips the read-back that can reject unreadable output. PPT shapes are checked before equation edits in both modes.
+- PPTX to PPT conversion writes slide masters and layouts as native masters, effects as PowerPoint 2002 timing trees, table styles, merged cells and edge borders, charts as Microsoft Graph objects with a preview picture, and solid, gradient and picture slide backgrounds.
+- PPTX nodes read effects at `/slide[N]/animation[K]`, sections and master and layout header/footer flags, add preset shapes, remove grouped shapes and the final slide. PowerPoint 95 and 4.0 files support read-only slide, shape and notes navigation, and PPT files with repeated OfficeArt properties or dangling notes references open with a recorded defect.
 - PPT and PPTX presentation nodes expose list styles, paragraph indentation, shape fills and outlines, table cell spans, picture crops, slide transitions and direct backgrounds.
 - BIFF8 XLS cell edits replace packed cells, inline strings and independent formulas while retaining shared-string formatting and phonetic data.
 - XLS supports defined-name and sheet-visibility writes, chart, series, axis, table, pivot and merged-range queries, and worksheet freeze and protection properties.
@@ -301,6 +307,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- The `u32` values of the public `litchi_ppt::writer::spec::SlideLayoutType` enum now match [MS-PPT].
+  `Blank` changed from `0x0D` to `0x10`, `VerticalTitleBody` from `0x10` to `0x11`,
+  `VerticalTwoRows` from `0x11` to `0x12`, and `TwoColumnsRow` from `0x0C` to `0x0D`.
 - DOC page and column breaks at a paragraph edge preserve its heading or list marker. Binary PowerPoint paragraph marks become spaces in slide titles and blank lines in body text. RTF bare CR and CRLF each render one line break. Packaged, source-backed and flat ODP presentations expose `slide_texts_with_line_breaks`, and Markdown shares the opened presentation’s tolerance report.
 - **Breaking** Add `line_break_style: LineBreakStyle::Soft` or `..Default::default()` to exhaustive Rust `MarkdownOptions` literals. DOC text and Markdown now preserve manual line, page and column breaks. DOC table-cell node text retains line feeds (LF), and `litchi_doc::Cell::text` maps a stored `0x0C` to LF.
 - DOC comment anchors resolve to the containing or preceding body paragraph. DOC-to-DOCX conversion keeps comment marks in the main story and reports relocated references.
@@ -558,6 +567,10 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Reviewing the removal of a whole DOCX paragraph preserves the following paragraph's style, numbering and alignment. Joining paragraphs that both retain content keeps the first paragraph's formatting.
+- DOCX visible text and Markdown no longer emit a tab for each paragraph tab-stop definition; tab characters in runs are kept.
+- Corrected the public PPT slide layout values for two columns above a row, blank slides and vertical layouts. PPTX conversion now orders placeholder hints, omits unused layout masters and preserves PowerPoint animation timing.
+- Removing a PPTX group child refits its ancestors. Remove the group to delete its last child.
 - Frozen panes keep their row and column counts in XLSB edits, when converting between XLSX and XLSB, and when converting XLS to XLSX. XLSB supports transactional cell hyperlinks and exposes PivotTable ranges, sparkline sources and rich-run text.
 - Workbook edits check defined-name dependencies, retain references when removing an XLSB print area, and support multi-range print areas. Excel conversions preserve explicitly declared names with reserved prefixes. Showing totals in an XLSX table preserves its last data row.
 

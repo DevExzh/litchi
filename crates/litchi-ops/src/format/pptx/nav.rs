@@ -727,6 +727,22 @@ impl<'f> Nav<'f> {
             (Item::Master(master), Kind::SlideLayout) => nav.layout(master.position, select),
             (Item::Presentation, Kind::SlideMaster) => nav.master(select),
             (Item::Presentation, Kind::SlideLayout) => nav.root_layout(select),
+            (Item::Presentation, Kind::Section) => {
+                Ok(nav.pick_item(nav.file.section_items()?, select))
+            },
+            (Item::Slide(s), Kind::Animation) => Ok(nav.pick_item(
+                super::elements::animation_items(nav.file, s.position, None)?,
+                select,
+            )),
+            (Item::Tree(t), Kind::Animation) if matches!(t.kind, Kind::Shape | Kind::Chart) => {
+                let Some(slide) = t.container.slide() else {
+                    return Ok(Lookup::NotApplicable);
+                };
+                Ok(nav.pick_item(
+                    super::elements::animation_items(nav.file, slide, Some(t))?,
+                    select,
+                ))
+            },
             (Item::Presentation, Kind::Theme) => nav.theme(select),
             (Item::ModernComment(comment), Kind::Reply) => nav.reply(comment, select),
             (Item::Tree(tree), Kind::Paragraph) if tree.kind == Kind::Shape => {

@@ -516,6 +516,10 @@ impl<R: Read + Seek> Reader<R> {
         crate::vba::discover_vba_project_storage(&self.ole_file.list_streams())
     }
 
+    pub(crate) fn has_vba_storage(&self) -> bool {
+        self.ole_file.exists(&["_VBA_PROJECT_CUR"])
+    }
+
     /// Parse the `_VBA_PROJECT_CUR` MS-OVBA project with explicit limits.
     ///
     /// The method returns `None` when no structurally complete VBA project is

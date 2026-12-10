@@ -436,6 +436,21 @@ impl Snapshot {
         self.inner.changes.as_slice()
     }
 
+    /// The group and opening byte offset of each tracked content wrapper.
+    /// Both sides of a paired move belong to the same group.
+    pub fn wrapper_positions(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        self.inner
+            .groups
+            .iter()
+            .enumerate()
+            .flat_map(|(group, change)| {
+                change
+                    .wrappers
+                    .iter()
+                    .map(move |wrapper| (group, wrapper.start.start))
+            })
+    }
+
     /// Return the policy retained by this snapshot.
     #[must_use]
     pub fn limits(&self) -> Limits {
@@ -1022,6 +1037,86 @@ enum RootPhase {
 }
 
 fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
+    parse_selected(source, limits, None)
+}
+
+/// A byte edit to a tracked wrapper or one of its move markers.
+pub type ContentSplice = (std::ops::Range<usize>, Vec<u8>);
+
+/// Plan the dispositions of the content wrappers at the supplied opening byte
+/// offsets. Selecting a move includes both sides of its named range pair.
+/// Other structural and property revisions can be disposed against the same
+/// immutable input. The caller must check range dependencies when removing
+/// content and publish the edits together under the package's review policy.
+///
+/// # Errors
+/// Returns an error for malformed XML, ambiguous moves, unsupported content,
+/// or a revision limit. The source is never modified.
+pub fn content_splices(
+    source: &[u8],
+    positions: &[usize],
+    include_moves: bool,
+    disposition: Disposition,
+    limits: Limits,
+) -> Result<Vec<ContentSplice>> {
+    let limits = limits.validate()?;
+    if source.len() > limits.max_source_bytes {
+        return Err(limit_error(
+            LimitKind::SourceBytes,
+            source.len(),
+            limits.max_source_bytes,
+        ));
+    }
+    if positions.len() > limits.max_changes {
+        return Err(limit_error(
+            LimitKind::Changes,
+            positions.len(),
+            limits.max_changes,
+        ));
+    }
+    let selected: HashSet<_> = positions.iter().copied().collect();
+    let groups = parse_selected(source, limits, Some((&selected, include_moves)))?;
+    let mut found = 0;
+    let mut splices = Vec::new();
+    for group in groups {
+        let count = group
+            .wrappers
+            .iter()
+            .filter(|w| selected.contains(&w.start.start))
+            .count();
+        if count > 0 {
+            found += count;
+            plan_group(source, &group, disposition, &mut splices)?;
+        }
+    }
+    if found != selected.len() {
+        return Err(invalid(
+            "the selected content revision has no proven wrapper",
+        ));
+    }
+    Ok(splices
+        .into_iter()
+        .map(|s| (s.span.start..s.span.end, s.replacement))
+        .collect())
+}
+
+fn parse_selected(
+    source: &[u8],
+    limits: Limits,
+    focus: Option<(&HashSet<usize>, bool)>,
+) -> Result<Vec<Group>> {
+    let scan_moves = focus.is_none_or(|(_, moves)| moves);
+    let classify = |at: usize, local: &[u8], ns, parent: Option<&Frame>| {
+        if let Some((wanted, moves)) = focus
+            && !wanted.contains(&at)
+            && !(moves
+                && matches!(local, b"moveFrom" | b"moveTo")
+                && legal_run_level_parent(parent))
+        {
+            return Ok(None);
+        }
+        classify_wrapper(local, ns, parent)
+    };
     // Names are resolved on namespace values as written: a binding that
     // spells the markup-compatibility namespace with references would hide
     // alternatives and scope directives from this scan while readers apply
@@ -1043,7 +1138,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
     let mut wrappers = Vec::<RawWrapper>::new();
     let mut ranges = Vec::<RawRange>::new();
     let mut open_ranges = HashMap::<(Side, String), OpenRange>::new();
-    let mut range_start_ids = HashSet::<String>::new();
+    let mut range_start_ids = HashSet::<(Option<Side>, String)>::new();
     let mut events = 0usize;
     let mut metadata_bytes = 0usize;
     let mut depth = 0usize;
@@ -1057,8 +1152,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
         let begin = position(&reader, origin)?;
         let event = reader
             .read_event()
-            .map_err(|error| Error::Xml(error.to_string()))?
-            .into_owned();
+            .map_err(|error| Error::Xml(error.to_string()))?;
         let end = position(&reader, origin)?;
         if !matches!(event, Event::Eof) {
             events = events
@@ -1068,7 +1162,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                 return Err(limit_error(LimitKind::Events, events, limits.max_events));
             }
         }
-        let resolver = reader.resolver().clone();
+        let resolver = reader.resolver();
         let (resolved, event) = resolver.resolve_event(event);
         match event {
             Event::Start(element) => {
@@ -1096,7 +1190,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                 }
                 validate_attributes(
                     &element,
-                    &resolver,
+                    resolver,
                     reader.decoder(),
                     limits,
                     &mut metadata_bytes,
@@ -1123,7 +1217,8 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                 reject_active_markup_compatibility(namespace, &frames, &open_ranges)?;
                 let parent = frames.last();
                 let parent_wrapper = parent.and_then(|frame| frame.wrapper);
-                if classify_range(local.as_slice(), namespace).is_some()
+                if scan_moves
+                    && classify_range(local.as_slice(), namespace).is_some()
                     && !legal_run_level_parent(parent)
                 {
                     return Err(invalid(
@@ -1140,18 +1235,26 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                 if (frames.iter().any(|frame| frame.wrapper.is_some()) || !open_ranges.is_empty())
                     && namespace.is_word()
                     && unsupported_dependency(local.as_slice())
+                    && (focus.is_none()
+                        || matches!(
+                            local.as_slice(),
+                            b"altChunk" | b"subDoc" | b"sectPr" | b"sdt"
+                        ))
                 {
                     return Err(invalid(
                         "tracked revision content has an unsupported dependency-bearing owner",
                     ));
                 }
-                if namespace.is_word() && unsupported_property_revision(local.as_slice()) {
+                if focus.is_none()
+                    && namespace.is_word()
+                    && unsupported_property_revision(local.as_slice())
+                {
                     return Err(invalid(
                         "tracked revision property changes are outside the authoring owner",
                     ));
                 }
-                let classified = classify_wrapper(local.as_slice(), namespace, parent)?;
-                if classify_range(local.as_slice(), namespace).is_some() {
+                let classified = classify(begin, local.as_slice(), namespace, parent)?;
+                if scan_moves && classify_range(local.as_slice(), namespace).is_some() {
                     return Err(invalid(
                         "tracked move range markers must be empty WordprocessingML elements",
                     ));
@@ -1177,7 +1280,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                         begin,
                         end,
                         &element,
-                        &resolver,
+                        resolver,
                         reader.decoder(),
                         limits,
                         &mut metadata_bytes,
@@ -1188,7 +1291,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                         begin,
                         end,
                         &element,
-                        &resolver,
+                        resolver,
                         reader.decoder(),
                         limits,
                     )?;
@@ -1219,7 +1322,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                         begin,
                         end,
                         &element,
-                        &resolver,
+                        resolver,
                         reader.decoder(),
                         limits,
                     )?;
@@ -1237,7 +1340,11 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                         "tracked revision wrapper child openings",
                     )?;
                 }
-                if local.as_slice() == b"delText" && namespace.is_word() {
+                if (local.as_slice() == b"delText"
+                    || focus.is_some() && local.as_slice() == b"delInstrText")
+                    && namespace.is_word()
+                    && (focus.is_none() || frames.iter().any(|f| f.wrapper.is_some()))
+                {
                     let wrapper = frames
                         .iter()
                         .rev()
@@ -1294,7 +1401,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                 }
                 validate_attributes(
                     &element,
-                    &resolver,
+                    resolver,
                     reader.decoder(),
                     limits,
                     &mut metadata_bytes,
@@ -1321,7 +1428,8 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                 reject_active_markup_compatibility(namespace, &frames, &open_ranges)?;
                 let parent = frames.last();
                 let parent_wrapper = parent.and_then(|frame| frame.wrapper);
-                if classify_range(local.as_slice(), namespace).is_some()
+                if scan_moves
+                    && classify_range(local.as_slice(), namespace).is_some()
                     && !legal_run_level_parent(parent)
                 {
                     return Err(invalid(
@@ -1332,17 +1440,25 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                 if (frames.iter().any(|frame| frame.wrapper.is_some()) || !open_ranges.is_empty())
                     && namespace.is_word()
                     && unsupported_dependency(local.as_slice())
+                    && (focus.is_none()
+                        || matches!(
+                            local.as_slice(),
+                            b"altChunk" | b"subDoc" | b"sectPr" | b"sdt"
+                        ))
                 {
                     return Err(invalid(
                         "tracked revision content has an unsupported dependency-bearing owner",
                     ));
                 }
-                if namespace.is_word() && unsupported_property_revision(local.as_slice()) {
+                if focus.is_none()
+                    && namespace.is_word()
+                    && unsupported_property_revision(local.as_slice())
+                {
                     return Err(invalid(
                         "tracked revision property changes are outside the authoring owner",
                     ));
                 }
-                if let Some((kind, side)) = classify_wrapper(local.as_slice(), namespace, parent)? {
+                if let Some((kind, side)) = classify(begin, local.as_slice(), namespace, parent)? {
                     if active_mce {
                         return Err(invalid(
                             "tracked revisions inside markup-compatibility alternatives are unsupported",
@@ -1363,7 +1479,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                         begin,
                         end,
                         &element,
-                        &resolver,
+                        resolver,
                         reader.decoder(),
                         limits,
                         &mut metadata_bytes,
@@ -1374,7 +1490,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                         begin,
                         end,
                         &element,
-                        &resolver,
+                        resolver,
                         reader.decoder(),
                         limits,
                     )?;
@@ -1394,7 +1510,9 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                         },
                         "tracked revision wrappers",
                     )?;
-                } else if let Some((side, is_start)) = classify_range(local.as_slice(), namespace) {
+                } else if scan_moves
+                    && let Some((side, is_start)) = classify_range(local.as_slice(), namespace)
+                {
                     if active_mce {
                         return Err(invalid(
                             "tracked move ranges inside markup-compatibility alternatives are unsupported",
@@ -1416,7 +1534,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                             begin,
                             end,
                             &element,
-                            &resolver,
+                            resolver,
                             reader.decoder(),
                             limits,
                             &mut metadata_bytes,
@@ -1425,7 +1543,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                     } else {
                         parse_range_end_metadata(
                             &element,
-                            &resolver,
+                            resolver,
                             reader.decoder(),
                             limits,
                             &mut metadata_bytes,
@@ -1433,7 +1551,8 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                     };
                     let key = (side, metadata.key.clone());
                     if is_start {
-                        if range_start_ids.contains(&metadata.key) {
+                        let start_key = (focus.map(|_| side), metadata.key.clone());
+                        if range_start_ids.contains(&start_key) {
                             return Err(invalid("duplicate tracked move range start ID"));
                         }
                         if open_ranges.contains_key(&key) {
@@ -1454,7 +1573,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                             .map_err(|_| Error::RevisionAllocation {
                                 resource: "tracked revision move range IDs",
                             })?;
-                        range_start_ids.insert(metadata.key.clone());
+                        range_start_ids.insert(start_key);
                         open_ranges
                             .try_reserve(1)
                             .map_err(|_| Error::RevisionAllocation {
@@ -1501,7 +1620,11 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                             "tracked revision move ranges",
                         )?;
                     }
-                } else if namespace.is_word() && local.as_slice() == b"delText" {
+                } else if namespace.is_word()
+                    && (local.as_slice() == b"delText"
+                        || focus.is_some() && local.as_slice() == b"delInstrText")
+                    && (focus.is_none() || frames.iter().any(|f| f.wrapper.is_some()))
+                {
                     let wrapper = frames
                         .iter()
                         .rev()
@@ -1527,7 +1650,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                         begin,
                         end,
                         &element,
-                        &resolver,
+                        resolver,
                         reader.decoder(),
                         limits,
                     )?;
@@ -1551,8 +1674,9 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
             },
             Event::End(element) => {
                 reject_unknown_namespace(&resolved)?;
-                if classify_range(element.local_name().as_ref(), namespace_kind(&resolved))
-                    .is_some()
+                if scan_moves
+                    && classify_range(element.local_name().as_ref(), namespace_kind(&resolved))
+                        .is_some()
                 {
                     return Err(invalid(
                         "tracked move range markers must be empty WordprocessingML elements",
@@ -1576,7 +1700,11 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                     wrapper.end = Some(end_span);
                     wrapper.whole = Span::new(wrapper.start.start, end)?;
                 }
-                if frame.namespace.is_word() && frame.local.as_slice() == b"delText" {
+                if frame.namespace.is_word()
+                    && (frame.local.as_slice() == b"delText"
+                        || focus.is_some() && frame.local.as_slice() == b"delInstrText")
+                    && (focus.is_none() || frames.iter().any(|f| f.wrapper.is_some()))
+                {
                     let wrapper = frames
                         .iter()
                         .rev()
@@ -1651,6 +1779,10 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
                 }
                 break;
             },
+            Event::GeneralRef(reference) if focus.is_some() => {
+                litchi_ooxml_common::xml::decode_xml_reference(&reference)
+                    .map_err(|e| Error::Xml(e.to_string()))?;
+            },
             Event::DocType(_) | Event::GeneralRef(_) => {
                 return Err(invalid(
                     "DTD and general entity references are unsupported in a revision owner",
@@ -1659,7 +1791,7 @@ fn parse(source: &[u8], limits: Limits) -> Result<Vec<Group>> {
             Event::Comment(_) | Event::Decl(_) | Event::PI(_) => {},
         }
     }
-    if saw_custom_xml_range && (!wrappers.is_empty() || !ranges.is_empty()) {
+    if focus.is_none() && saw_custom_xml_range && (!wrappers.is_empty() || !ranges.is_empty()) {
         return Err(invalid(
             "tracked revisions with custom XML range closures are outside the authoring owner",
         ));
@@ -2815,6 +2947,8 @@ fn name_span(source: &[u8], start: usize, end: usize, closing: bool) -> Result<N
             })?;
         replacement.push(b't');
         replacement
+    } else if local == b"delInstrText" {
+        b"instrText".to_vec()
     } else {
         return Err(invalid("tracked revision text element is not w:delText"));
     };

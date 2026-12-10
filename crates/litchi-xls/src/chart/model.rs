@@ -902,6 +902,38 @@ pub struct Chart {
     pub unknown_records: Vec<Raw>,
 }
 
+/// Crossing and tick settings of a BIFF category or series axis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct CategoryRange {
+    /// One-based crossing category (ignored for a maximum crossing).
+    pub crossing: u16,
+    /// Interval between displayed labels.
+    pub label_interval: u16,
+    /// Interval between tick marks.
+    pub tick_interval: u16,
+    /// Crossing falls between categories.
+    pub between: bool,
+    /// The other axis crosses at the maximum category.
+    pub maximum: bool,
+    /// Category order is reversed.
+    pub reversed: bool,
+}
+
+/// Additional BIFF chart properties used when translating the chart to another format.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub struct ChartDetails {
+    /// Number of retained opaque records without a semantic projection.
+    pub unmapped_records: usize,
+    /// CatSerRange settings keyed by index in the chart axis collection.
+    pub category_ranges: std::collections::BTreeMap<usize, CategoryRange>,
+    /// Category, value and series axis titles from chart ObjectLink targets.
+    pub axis_titles: [Option<String>; 3],
+    /// Office 2007 layout attached to the legend.
+    pub legend_layout: Option<crate::CrtLayout12>,
+}
+
 impl Default for Chart {
     fn default() -> Self {
         Self {
@@ -1177,18 +1209,12 @@ impl Chart {
         }
         for axis in &self.axes {
             if let Some(scale) = &axis.scale
-                && (![
-                    scale.minimum,
-                    scale.maximum,
-                    scale.major,
-                    scale.minor,
-                    scale.crossing,
-                ]
-                .into_iter()
-                .all(f64::is_finite)
-                    || scale.maximum < scale.minimum
-                    || scale.major < 0.0
-                    || scale.minor < 0.0)
+                // [MS-XLS] 2.4.341 ignores each numeric field whose automatic flag is set.
+                && ([(1,scale.minimum),(2,scale.maximum),(4,scale.major),(8,scale.minor),(16,scale.crossing)]
+                    .iter().any(|(bit,value)|scale.flags & bit == 0 && !value.is_finite())
+                    || (scale.flags & 3 == 0 && scale.maximum < scale.minimum)
+                    || (scale.flags & 4 == 0 && scale.major < 0.0)
+                    || (scale.flags & 8 == 0 && scale.minor < 0.0))
             {
                 return invalid(VALUE_RANGE, "axis scale is not finite or ordered");
             }

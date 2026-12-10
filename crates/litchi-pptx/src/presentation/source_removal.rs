@@ -165,35 +165,30 @@ impl SourceBackedPresentationEditor {
         &self,
         position: impl Into<Position>,
     ) -> Result<SourceBackedSlideRemovalPlan> {
-        self.plan_slide_removal_with_policy(position.into(), false, false)
+        self.plan_slide_removal_with_policy(position.into(), false)
     }
 
     /// Re-prove an insertion inverse, including the transition from one
-    /// effective slide back to an originally empty catalog.  This is kept
-    /// crate-private so the public source removal API continues to refuse a
-    /// direct final-slide removal.
+    /// effective slide back to an originally empty catalog.
     pub(crate) fn plan_slide_removal_for_inverse(
         &self,
         position: impl Into<Position>,
     ) -> Result<SourceBackedSlideRemovalPlan> {
-        self.plan_slide_removal_with_policy(position.into(), true, true)
+        self.plan_slide_removal_with_policy(position.into(), true)
     }
 
     /// Re-prove a durable patch removal while preserving unrelated opaque
-    /// relationship targets. The final-slide policy remains strict; callers
-    /// use [`Self::plan_slide_removal_for_inverse`] when the witnessed target
-    /// state is intentionally empty.
+    /// relationship targets.
     pub(crate) fn plan_slide_removal_for_patch(
         &self,
         position: impl Into<Position>,
     ) -> Result<SourceBackedSlideRemovalPlan> {
-        self.plan_slide_removal_with_policy(position.into(), false, true)
+        self.plan_slide_removal_with_policy(position.into(), true)
     }
 
     fn plan_slide_removal_with_policy(
         &self,
         position: Position,
-        allow_empty_result: bool,
         allow_unrelated_opaque_targets: bool,
     ) -> Result<SourceBackedSlideRemovalPlan> {
         let position = position.get();
@@ -205,12 +200,6 @@ impl SourceBackedPresentationEditor {
                 index: position,
                 len: source_slide_count,
             });
-        }
-        if source_slide_count < 2 && !(allow_empty_result && source_slide_count == 1) {
-            return refusal(
-                SlideRemovalRefusal::FinalSlide,
-                "a presentation must retain at least one slide",
-            );
         }
 
         self.package.validate_topology_source_boundary()?;

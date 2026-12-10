@@ -409,7 +409,8 @@ pub fn extract_blip_id(container: &Container<'_>) -> litchi_odraw::Result<Option
     for child in container.children() {
         let record = child?;
         if record.kind() == RecordKind::Opt
-            && let Some(raw) = Props::parse(&record, record.limits())?.get_int(Id::BlipToDisplay)
+            && let Some(raw) = Props::parse_with_duplicate_ids(&record, record.limits())?
+                .get_int(Id::BlipToDisplay)
         {
             let blip_index =
                 u32::try_from(raw).map_err(|_err| litchi_odraw::Error::MalformedProperties {

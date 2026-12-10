@@ -6,6 +6,7 @@ use super::model::{Array, ColorRef, Id, Prop, Value};
 
 /// An ordered `OfficeArt` shape-property collection.
 pub struct Props<'data> {
+    pub(super) duplicates: Vec<u16>,
     pub(super) properties: Vec<Prop<'data>>,
     pub(super) by_id: HashMap<Id, usize>,
 }
@@ -25,8 +26,15 @@ impl<'data> Props<'data> {
     pub fn new() -> Self {
         Self {
             properties: Vec::new(),
+            duplicates: Vec::new(),
             by_id: HashMap::new(),
         }
+    }
+
+    /// The wire identifiers of ignored duplicate properties, in encounter order.
+    #[must_use]
+    pub fn duplicate_ids(&self) -> &[u16] {
+        &self.duplicates
     }
 
     /// Parses the primary Opt child when present.

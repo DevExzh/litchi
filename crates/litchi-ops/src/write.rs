@@ -276,7 +276,7 @@ impl File {
     /// The original snapshot remains unchanged. Selection and dependency
     /// checks refuse removals that the format cannot preserve safely.
     /// PPTX supports dependency-free slides in created or eagerly opened
-    /// presentations and requires at least one slide to remain.
+    /// presentations, including their final slide.
     /// XLSB removes complete-catalog sheet tabs, or stored cell records from
     /// cells, ranges, and cell queries; virtual cells are exact no-ops and
     /// neighboring cells never shift.  A sheet query must be homogeneous, and

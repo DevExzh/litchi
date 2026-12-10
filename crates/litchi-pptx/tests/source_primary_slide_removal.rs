@@ -252,18 +252,14 @@ fn removal_then_order_and_text_composition_keeps_stable_identity() {
 }
 
 #[test]
-fn repeated_removals_stop_at_the_final_slide_guard() {
+fn repeated_removals_leave_an_empty_catalog() {
     let source = fresh(&fixture());
     let mut edit = source.edit().unwrap();
     assert!(edit.remove_slide(Position::new(1)).unwrap());
     assert!(edit.remove_slide(Position::new(1)).unwrap());
-    let error = edit.remove_slide(Position::new(0)).err().unwrap();
-    assert!(matches!(
-        error,
-        Error::Refused(refusal) if refusal.kind() == SlideRemovalRefusal::FinalSlide.kind()
-    ));
+    assert!(edit.remove_slide(Position::new(0)).unwrap());
     let changed = edit.commit().unwrap().into_package();
-    assert_eq!(texts(&changed), ["A"]);
+    assert!(texts(&changed).is_empty());
 }
 
 #[test]
@@ -438,7 +434,7 @@ fn durable_inverse_reopens_after_two_removals_and_restores_every_member() {
 }
 
 #[test]
-fn final_slide_and_hidden_slide_are_refused_without_changing_the_edit() {
+fn final_slide_is_removable_and_hidden_dependency_is_atomic() {
     let one_slide = {
         let mut builder = Builder::new().unwrap();
         builder
@@ -452,14 +448,10 @@ fn final_slide_and_hidden_slide_are_refused_without_changing_the_edit() {
     };
     let source = fresh(&one_slide);
     let mut edit = source.edit().unwrap();
-    let error = edit.remove_slide(Position::new(0)).err().unwrap();
-    assert!(matches!(
-        error,
-        Error::Refused(refusal) if refusal.kind() == SlideRemovalRefusal::FinalSlide.kind()
-    ));
+    assert!(edit.remove_slide(Position::new(0)).unwrap());
     let commit = edit.commit().unwrap();
-    assert!(commit.patch().is_noop());
-    assert_eq!(commit.package().to_bytes().unwrap(), one_slide);
+    assert!(!commit.patch().is_noop());
+    assert!(texts(commit.package()).is_empty());
 
     let hidden_bytes = with_hidden_selected_slide(&fixture());
     let hidden = fresh(&hidden_bytes);

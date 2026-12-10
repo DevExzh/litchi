@@ -106,6 +106,8 @@ const SPECS: &[Spec] = &[
             "libreoffice-core/sw/qa/extras/ooxmlexport/data/lvlPicBulletId.docx",
             "libreoffice-core/sw/qa/core/objectpositioning/data/do-not-capture-draw-objs-on-page-draw-wrap-none.docx",
             "libreoffice-core/sw/qa/extras/ooxmlexport/data/textWatermark.docx",
+            // An embedded OLE object.
+            "poi/test-data/document/EmbeddedDocument.docx",
         ],
     },
     Spec {
@@ -145,6 +147,8 @@ const SPECS: &[Spec] = &[
             "ooxml/pptx/sample.pptx",
             // A generated fixture (test-data/unified-ops/acceptance-fixtures).
             "unified-ops/acceptance-fixtures/modern-comments.pptx",
+            // Sections, ordered effects and two slide masters.
+            "ooxml/pptx/legacy-conversion/results.pptx",
             // Office Math in a markup-compatibility choice, and
             // embedded audio and video (Apache POI, Apache-2.0).
             "libreoffice-core/oox/qa/unit/data/import-mce.pptx",

@@ -5,15 +5,30 @@ use crate::{Container, Error, LimitKind, Record, RecordKind, Result};
 
 use super::model::{Flags, Kind, Native};
 
-#[derive(Debug)]
-pub(crate) struct Budget {
+pub(crate) struct Budget<'a> {
+    on_duplicate: Option<&'a mut dyn FnMut(u32, u16)>,
     limits: crate::Limits,
     records: u32,
 }
 
-impl Budget {
-    pub(crate) const fn new(limits: crate::Limits) -> Self {
-        Self { limits, records: 0 }
+impl<'a> Budget<'a> {
+    pub(crate) const fn new(
+        limits: crate::Limits,
+        on_duplicate: Option<&'a mut dyn FnMut(u32, u16)>,
+    ) -> Self {
+        Self {
+            limits,
+            records: 0,
+            on_duplicate,
+        }
+    }
+
+    fn properties<'d>(&self, record: &Record<'d>) -> Result<Props<'d>> {
+        if self.on_duplicate.is_some() {
+            Props::parse_with_duplicate_ids(record, record.limits())
+        } else {
+            Props::parse(record, record.limits())
+        }
     }
 
     pub(crate) const fn limits(&self) -> crate::Limits {
@@ -87,7 +102,7 @@ impl Meta<'_> {
 
 pub(crate) fn scan_meta<'data>(
     container: &Container<'data>,
-    budget: &mut Budget,
+    budget: &mut Budget<'_>,
 ) -> Result<Meta<'data>> {
     validate_container_header(container, RecordKind::SpContainer)?;
     let mut meta = Meta::new();
@@ -104,15 +119,15 @@ pub(crate) fn scan_meta<'data>(
                 insert(&mut meta.spgr, child)?;
             },
             RecordKind::Opt => {
-                let props = Props::parse(&child, child.limits())?;
+                let props = budget.properties(&child)?;
                 insert(&mut meta.primary, props)?;
             },
             RecordKind::SecondaryOpt => {
-                let props = Props::parse(&child, child.limits())?;
+                let props = budget.properties(&child)?;
                 insert(&mut meta.secondary, props)?;
             },
             RecordKind::TertiaryOpt => {
-                let props = Props::parse(&child, child.limits())?;
+                let props = budget.properties(&child)?;
                 insert(&mut meta.tertiary, props)?;
             },
             RecordKind::ChildAnchor => {
@@ -153,6 +168,19 @@ pub(crate) fn scan_meta<'data>(
                     reason: "SpContainer contains an invalid child record",
                 });
             },
+        }
+    }
+    if let (Some(report), Some(sp)) = (&mut budget.on_duplicate, &meta.sp) {
+        for props in [&meta.primary, &meta.secondary, &meta.tertiary]
+            .into_iter()
+            .flatten()
+        {
+            for &id in props.duplicate_ids() {
+                report(
+                    u32::from_le_bytes(sp.data()[..4].try_into().expect("validated Sp payload")),
+                    id,
+                );
+            }
         }
     }
     Ok(meta)

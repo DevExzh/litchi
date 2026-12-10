@@ -329,6 +329,43 @@ impl Story {
         self.part.as_deref()
     }
 
+    /// Locate the exact XML of a smart-tag, insertion or custom-XML run
+    /// in a scoped paragraph. The returned byte range belongs to this story's
+    /// main document and excludes runs in field interiors.
+    ///
+    /// # Errors
+    /// Returns an error for malformed XML or a resource limit.
+    pub fn wrapped_run_xml(
+        &self,
+        paragraph: usize,
+        position: litchi_core::Position,
+    ) -> Result<Option<Range<usize>>> {
+        let Some(p) = self.paragraphs.get(paragraph) else {
+            return Ok(None);
+        };
+        let view = crate::Paragraph::from_arc_range_with_context(
+            Arc::clone(&self.xml),
+            u32::try_from(p.element.start)
+                .map_err(|_| xml_error("paragraph offset exceeds u32"))?,
+            u32::try_from(p.element.len())
+                .map_err(|_| xml_error("paragraph length exceeds u32"))?,
+            Arc::clone(&self.bindings[p.bindings]),
+        );
+        let Some(crate::paragraph::RunLocation::Wrapped(span)) = view.run_location(position)?
+        else {
+            return Ok(None);
+        };
+        let absolute = p.element.start + span.start..p.element.start + span.end;
+        if !p.entry.is_empty()
+            || p.fields
+                .iter()
+                .any(|field| absolute.start < field.markup.end && field.markup.start < absolute.end)
+        {
+            return Ok(None);
+        }
+        Ok(Some(absolute))
+    }
+
     /// The paragraphs.
     #[must_use]
     pub fn paragraphs(&self) -> &[Paragraph] {
