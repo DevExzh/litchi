@@ -586,3 +586,66 @@ fn cfvo_formulas_resolve_workbook_and_relative_cell_references() {
         assert!(xml.contains(&format!("<xm:f>{value}</xm:f>")));
     }
 }
+
+#[test]
+fn equal_marker_coordinates_survive_in_two_cell_anchors() {
+    let source = std::fs::read(fixture(
+        "microsoft-office/excel/excel-conditional-drawings.xls",
+    ))
+    .unwrap();
+    for vertical in [false, true] {
+        let mut count = 0;
+        let bytes = edited_records(&source, |kind, body| {
+            if kind != 0xec {
+                return;
+            }
+            let header = [0, 0, 0x10, 0xf0, 18, 0, 0, 0];
+            let positions: Vec<_> = body
+                .windows(header.len())
+                .enumerate()
+                .filter(|(_, w)| *w == header)
+                .map(|(i, _)| i + 8)
+                .collect();
+            for at in positions {
+                let start = at + if vertical { 2 } else { 6 };
+                body.copy_within(start..start + 4, start + 8);
+                count += 1;
+            }
+        });
+        assert_eq!(count, 2);
+        let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+        assert_eq!(
+            (
+                result.report.converted(Category::Shapes),
+                result.report.converted(Category::Images)
+            ),
+            (1, 1)
+        );
+        let opc = open(&result.output);
+        for anchor in xml(&opc, "/xl/drawings/drawing1.xml")
+            .split("<xdr:twoCellAnchor")
+            .skip(1)
+        {
+            let fields = |marker: &str| {
+                let s = anchor.split_once(&format!("<xdr:{marker}>")).unwrap().1;
+                let tag = if vertical { "col" } else { "row" };
+                let coord = s
+                    .split_once(&format!("<xdr:{tag}>"))
+                    .unwrap()
+                    .1
+                    .split('<')
+                    .next()
+                    .unwrap();
+                let offset = s
+                    .split_once(&format!("<xdr:{tag}Off>"))
+                    .unwrap()
+                    .1
+                    .split('<')
+                    .next()
+                    .unwrap();
+                (coord, offset)
+            };
+            assert_eq!(fields("from"), fields("to"));
+        }
+    }
+}

@@ -23,7 +23,15 @@ pub(super) fn digit_width(styles: &litchi_xlsx::authoring::Styles) -> f64 {
     }
 }
 
-pub(super) fn anchor(sheet: &Sheet, source: litchi_xls::SheetAnchor, digit: f64) -> out::Anchor {
+pub(super) fn anchor(
+    sheet: &Sheet,
+    (from, to, behavior): (
+        litchi_xls::AnchorPoint,
+        litchi_xls::AnchorPoint,
+        litchi_xls::AnchorBehavior,
+    ),
+    digit: f64,
+) -> out::Anchor {
     let marker = |p: litchi_xls::AnchorPoint| {
         let column = u32::from(p.column());
         let row = u32::from(p.row());
@@ -61,9 +69,9 @@ pub(super) fn anchor(sheet: &Sheet, source: litchi_xls::SheetAnchor, digit: f64)
         )
     };
     out::Anchor::Cells {
-        from: marker(source.top_left()),
-        to: marker(source.bottom_right()),
-        behavior: match source.behavior() {
+        from: marker(from),
+        to: marker(to),
+        behavior: match behavior {
             litchi_xls::AnchorBehavior::MoveAndResize => out::Behavior::MoveAndResize,
             litchi_xls::AnchorBehavior::MoveWithoutResize => out::Behavior::Move,
             litchi_xls::AnchorBehavior::Absolute => out::Behavior::Fixed,
@@ -304,7 +312,7 @@ pub(super) fn add(
         } else {
             Category::Shapes
         };
-        let Some(source_anchor) = d.anchor else {
+        let Some(source_anchor) = content.markers else {
             rec.dropped(category, location, Reason::UnreadableSource)?;
             continue;
         };

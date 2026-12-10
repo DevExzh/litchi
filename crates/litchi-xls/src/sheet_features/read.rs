@@ -34,6 +34,12 @@ pub struct Features {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct DrawingObject {
+    /// Ordered source markers, including zero-width or zero-height drawings.
+    pub markers: Option<(
+        crate::AnchorPoint,
+        crate::AnchorPoint,
+        crate::AnchorBehavior,
+    )>,
     /// A visible fill or stroke has paint or dashing beyond the solid-color projection.
     pub approximated_paint: bool,
     /// Shape metadata, text and appearance.
@@ -621,7 +627,12 @@ pub(super) fn drawing_content(stream: &[u8], layout: &Sheet) -> DrawingContent {
                     && [0x01c4, 0x01cd, 0x01ce, 0x01cf]
                         .into_iter()
                         .any(non_default));
+            let markers = drawing
+                .anchor
+                .map(|a| (a.top_left(), a.bottom_right(), a.behavior()))
+                .or_else(|| object.anchor.as_ref().and_then(anchor_markers));
             out.drawings.push(DrawingObject {
+                markers,
                 approximated_paint,
                 drawing,
                 order,
@@ -764,6 +775,17 @@ pub(super) fn drawing_store(stream_bytes: &[u8], globals: &Globals) -> Result<Ve
 
 /// The cell anchor of an `OfficeArtClientAnchorSheet` payload.
 pub(super) fn sheet_anchor(bytes: &[u8; 18]) -> Option<crate::SheetAnchor> {
+    let (from, to, behavior) = anchor_markers(bytes)?;
+    crate::SheetAnchor::new(from, to, behavior).ok()
+}
+
+fn anchor_markers(
+    bytes: &[u8; 18],
+) -> Option<(
+    crate::AnchorPoint,
+    crate::AnchorPoint,
+    crate::AnchorBehavior,
+)> {
     let point = |at: usize| {
         crate::AnchorPoint::new(
             u16_at(bytes, at),
@@ -778,7 +800,11 @@ pub(super) fn sheet_anchor(bytes: &[u8; 18]) -> Option<crate::SheetAnchor> {
         2 => crate::AnchorBehavior::MoveWithoutResize,
         _ => crate::AnchorBehavior::Absolute,
     };
-    crate::SheetAnchor::new(point(2)?, point(10)?, behavior).ok()
+    let from = point(2)?;
+    let to = point(10)?;
+    ((from.column(), from.x()) <= (to.column(), to.x())
+        && (from.row(), from.y()) <= (to.row(), to.y()))
+        .then_some((from, to, behavior))
 }
 
 /// The drawing an object projects: a picture or a plain shape; comments,

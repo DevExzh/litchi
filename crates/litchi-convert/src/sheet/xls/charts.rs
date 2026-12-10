@@ -615,7 +615,11 @@ pub(super) fn read(
             src::Location::ChartSheet { .. } => None,
         };
         let placement = if let Some(anchor) = host.and_then(|h| h.anchor) {
-            super::drawings::anchor(sheet, anchor, super::drawings::digit_width(&book.styles))
+            super::drawings::anchor(
+                sheet,
+                (anchor.top_left(), anchor.bottom_right(), anchor.behavior()),
+                super::drawings::digit_width(&book.styles),
+            )
         } else {
             if matches!(entry.location, src::Location::Embedded { .. }) {
                 rec.degraded(Category::Charts, loc, Reason::Approximated)?;
