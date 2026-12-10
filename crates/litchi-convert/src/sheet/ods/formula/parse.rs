@@ -75,33 +75,15 @@ fn node(n: od::Node<'_>) -> Translated<Expr> {
             if matches!(upper.as_str(), "TRUE" | "FALSE") && n.child_count() == 0 {
                 return Ok(Expr::Bool(upper == "TRUE"));
             }
-            let name = match upper.as_str() {
-                "FORMULA" => "_xlfn.FORMULATEXT".into(),
-                "SKEWP" => "_xlfn.SKEW.P".into(),
-                "JIS" => "DBCS".into(),
-                "FDIST" => "_xlfn.F.DIST".into(),
-                "FINV" => "_xlfn.F.INV".into(),
-                s => {
-                    let name = s
-                        .strip_prefix("LEGACY.")
-                        .or_else(|| s.strip_prefix("COM.MICROSOFT."))
-                        .unwrap_or(s);
-                    if litchi_sheet::formula::functions::biff8_by_name(name).is_some() {
-                        name.into()
-                    } else if s.starts_with("COM.MICROSOFT.")
-                        && super::print::formula(&Expr::Call(Function::Named(name.into()), vec![]))
-                            .is_ok()
-                    {
-                        format!("_xlfn.{name}")
-                    } else {
-                        return Err(Reason::FunctionNotAvailable);
-                    }
-                },
-            };
-            Expr::Call(
-                Function::Named(name),
-                n.children().map(node).collect::<Translated<_>>()?,
-            )
+            let mut args = n.children().map(node).collect::<Translated<Vec<_>>>()?;
+            let name = function(&upper, &mut args)?;
+            for arg in &mut args {
+                // A bare union in an argument list reads as further arguments.
+                if matches!(arg, Expr::Binary(BinaryOp::Union, ..)) {
+                    *arg = Expr::Paren(Box::new(std::mem::replace(arg, Expr::Missing)));
+                }
+            }
+            Expr::Call(Function::Named(name), args)
         },
         Kind::Reference(reference) => Expr::Reference(reference_expr(reference)?),
         Kind::NamedExpression { name, scope } => Expr::Name(NameRef {
@@ -137,6 +119,93 @@ fn node(n: od::Node<'_>) -> Translated<Expr> {
         ),
         _ => return Err(Reason::FormulaNotTranslatable),
     })
+}
+
+/// Functions Excel 2007 added to its function table whose OpenFormula
+/// definition takes the same arguments with the same meaning.
+const EXCEL_2007: &[&str] = &[
+    "AVERAGEIF",
+    "AVERAGEIFS",
+    "COUNTIFS",
+    "EDATE",
+    "EOMONTH",
+    "GCD",
+    "IFERROR",
+    "ISEVEN",
+    "ISODD",
+    "LCM",
+    "MROUND",
+    "NETWORKDAYS",
+    "QUOTIENT",
+    "RANDBETWEEN",
+    "SUMIFS",
+    "WORKDAY",
+    "YEARFRAC",
+];
+
+/// The Excel name of the OpenFormula function `upper` called with `args`,
+/// completing arguments OpenFormula leaves optional and Excel requires.
+/// Calls Excel would reject or read differently are refused.
+fn function(upper: &str, args: &mut Vec<Expr>) -> Translated<String> {
+    let count = args.len();
+    let future = |name: &str, min: usize, max: usize| {
+        if (min..=max).contains(&count) {
+            Ok(format!("_xlfn.{name}"))
+        } else {
+            Err(Reason::FormulaNotTranslatable)
+        }
+    };
+    match upper {
+        "FORMULA" => return future("FORMULATEXT", 1, 1),
+        "SKEWP" => return future("SKEW.P", 1, 255),
+        "FDIST" => return future("F.DIST", 4, 4),
+        "FINV" => return future("F.INV", 3, 3),
+        "DAYS" => return future("DAYS", 2, 2),
+        // The one- and three-argument forms round negative numbers as the
+        // Excel 2013 functions do; Excel's CEILING and FLOOR take two.
+        "CEILING" if count != 2 => return future("CEILING.MATH", 1, 3),
+        "FLOOR" if count != 2 => return future("FLOOR.MATH", 1, 3),
+        "ROUND" | "ROUNDUP" | "ROUNDDOWN" if count == 1 => args.push(Expr::Number(0.)),
+        "INDIRECT"
+            if matches!(args.first(), Some(Expr::Text(text))
+                if text.contains('.') && address(text).is_ok()) =>
+        {
+            // Excel reads the OpenFormula sheet separator as part of a name.
+            return Err(Reason::ReferenceNotTranslatable);
+        },
+        _ => {},
+    }
+    let name = match upper {
+        "JIS" => "DBCS",
+        s => s
+            .strip_prefix("LEGACY.")
+            .or_else(|| s.strip_prefix("COM.MICROSOFT."))
+            .unwrap_or(s),
+    };
+    let arity = litchi_sheet::formula::functions::biff8_by_name(name)
+        // BIFF8 stops variable argument lists at 30; Excel 2007 at 255.
+        .map(|f| (f.min, if f.max == 30 { 255 } else { f.max }))
+        .or_else(|| {
+            EXCEL_2007
+                .contains(&name)
+                .then(|| litchi_sheet::formula::functions::biff12_by_name(name))
+                .flatten()
+                .map(|(_, min, max)| (min, max))
+        });
+    if let Some((min, max)) = arity {
+        return if (usize::from(min)..=usize::from(max)).contains(&args.len()) {
+            Ok(name.into())
+        } else {
+            Err(Reason::FormulaNotTranslatable)
+        };
+    }
+    if upper.starts_with("COM.MICROSOFT.")
+        && super::print::formula(&Expr::Call(Function::Named(name.into()), vec![])).is_ok()
+    {
+        Ok(format!("_xlfn.{name}"))
+    } else {
+        Err(Reason::FunctionNotAvailable)
+    }
 }
 
 pub(in crate::sheet::ods) fn address(text: &str) -> Translated<Reference> {

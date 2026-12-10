@@ -1,12 +1,12 @@
 //! Classic chart families whose series refer to the embedded local table.
 
-use crate::shared::odf::read::{child, document, paragraph};
+use crate::shared::odf::read::{Expansion, child, document, paragraph};
 use crate::{FileFormat, Result};
 use litchi_odf_common::namespace::*;
 use litchi_pptx::authoring::chart::{Kind, Series, Spec, Variant};
 use roxmltree::Node;
 
-pub(super) fn read(xml: &str) -> Result<Option<Spec>> {
+pub(super) fn read(xml: &str, expansion: &Expansion) -> Result<Option<Spec>> {
     let doc = document(xml, FileFormat::Odp)?;
     let Some(chart) = doc
         .descendants()
@@ -87,7 +87,7 @@ pub(super) fn read(xml: &str) -> Result<Option<Spec>> {
     };
     let text = |n: Node<'_, '_>| {
         child(n, TEXTNS, "p")
-            .map(|p| paragraph(p, FileFormat::Odp))
+            .map(|p| paragraph(p, expansion, FileFormat::Odp))
             .transpose()
             .map(Option::unwrap_or_default)
     };

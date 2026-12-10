@@ -288,6 +288,76 @@ pub(crate) fn write_empty(
     })
 }
 
+/// A package of `kind` holding `body` and `automatic_styles` in its content,
+/// for tests that feed hand-written parts to the readers. The members are
+/// stored without the package writer, whose XML audit would refuse the
+/// hostile nesting some tests need.
+#[cfg(test)]
+pub(crate) fn sample(kind: Kind, automatic_styles: &str, body: &str) -> Vec<u8> {
+    fn crc32(bytes: &[u8]) -> u32 {
+        !bytes.iter().fold(!0u32, |crc, &b| {
+            (0..8).fold(crc ^ u32::from(b), |c, _| {
+                (c >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(c & 1))
+            })
+        })
+    }
+    let manifest = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3"><manifest:file-entry manifest:full-path="/" manifest:media-type="{}"/><manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/><manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/></manifest:manifest>"#,
+        kind.mimetype()
+    );
+    let members = [
+        ("mimetype", kind.mimetype().as_bytes().to_vec()),
+        (
+            "content.xml",
+            content_xml(kind, "", automatic_styles, body).into_bytes(),
+        ),
+        ("styles.xml", StylesXml::default().to_xml().into_bytes()),
+        ("META-INF/manifest.xml", manifest.into_bytes()),
+    ];
+    let mut out = Vec::new();
+    let mut central = Vec::new();
+    for (name, data) in &members {
+        let offset = out.len() as u32;
+        let crc = crc32(data);
+        let header = |signature: u32, central: bool| {
+            let mut h = signature.to_le_bytes().to_vec();
+            if central {
+                h.extend(20u16.to_le_bytes());
+            }
+            for v in [20u16, 0, 0, 0, 0] {
+                h.extend(v.to_le_bytes());
+            }
+            for v in [crc, data.len() as u32, data.len() as u32] {
+                h.extend(v.to_le_bytes());
+            }
+            h.extend((name.len() as u16).to_le_bytes());
+            h.extend(0u16.to_le_bytes());
+            if central {
+                for v in [0u16, 0, 0] {
+                    h.extend(v.to_le_bytes());
+                }
+                h.extend(0u32.to_le_bytes());
+                h.extend(offset.to_le_bytes());
+            }
+            h.extend(name.as_bytes());
+            h
+        };
+        out.extend(header(0x0403_4b50, false));
+        out.extend(data);
+        central.extend(header(0x0201_4b50, true));
+    }
+    let start = out.len() as u32;
+    out.extend(&central);
+    out.extend(0x0605_4b50u32.to_le_bytes());
+    for v in [0u16, 0, members.len() as u16, members.len() as u16] {
+        out.extend(v.to_le_bytes());
+    }
+    out.extend((central.len() as u32).to_le_bytes());
+    out.extend(start.to_le_bytes());
+    out.extend(0u16.to_le_bytes());
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

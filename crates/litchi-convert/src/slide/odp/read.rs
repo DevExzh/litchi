@@ -200,7 +200,7 @@ pub(in crate::slide) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Sou
             let text = a
                 .children()
                 .filter(|t| t.has_tag_name((TEXTNS, "p")))
-                .map(|p| paragraph(p, FORMAT))
+                .map(|p| paragraph(p, &styles.expansion, FORMAT))
                 .collect::<Result<Vec<_>>>()?
                 .join("\n");
             slide.comments.push(Comment {
@@ -567,7 +567,7 @@ impl Reader<'_, '_, '_> {
                             .get_file(&member)
                             .map_err(|e| Error::read(FORMAT, e))?;
                         if let Ok(xml) = std::str::from_utf8(&bytes)
-                            && let Some(spec) = chart::read(xml)?
+                            && let Some(spec) = chart::read(xml, &self.styles.expansion)?
                         {
                             self.rec
                                 .degraded(Category::Charts, loc, Reason::Approximated)?;

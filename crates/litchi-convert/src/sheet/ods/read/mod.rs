@@ -5,7 +5,7 @@ mod views;
 
 use crate::shared::odf::{
     package::Kind,
-    read::{Styles, child, document, package, paragraph},
+    read::{Expansion, Styles, child, document, limit, package, paragraph},
     units::parse_length,
 };
 use crate::sheet::{model::*, ods::formula};
@@ -17,6 +17,11 @@ use roxmltree::Node;
 use styles::Formats;
 
 const FORMAT: FileFormat = FileFormat::Ods;
+
+/// The row records a workbook may expand its repeated rows into: one full
+/// worksheet. Rows repeat as runs in ODS but each row is a record of its own
+/// in the target, so a few bytes of XML can describe billions of them.
+const MAX_ROW_RECORDS: u64 = litchi_sheet::formula::MAX_ROW as u64 + 1;
 
 pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Workbook> {
     let pkg = package(input, Kind::Spreadsheet, rec.options())?;
@@ -60,6 +65,9 @@ pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Wor
         }
     }
     let mut retained = 0u64;
+    // Row properties stay runs until every sheet has been counted.
+    let mut row_runs = Vec::<(usize, u32, u32, RowInfo)>::new();
+    let mut row_records = 0u64;
     for table in body
         .children()
         .filter(|n| n.has_tag_name((TABLENS, "table")))
@@ -92,6 +100,10 @@ pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Wor
             let end = first
                 .saturating_add(count)
                 .min(litchi_sheet::formula::MAX_COLUMN + 1);
+            let (outline, collapsed) = grouping(col, table, "table-column-group");
+            if outline > 7 {
+                rec.degraded(Category::Dimensions, loc, Reason::NotRepresentable)?;
+            }
             if end > first {
                 let style = col.attribute((TABLENS, "style-name")).unwrap_or("");
                 let width = formats
@@ -115,10 +127,11 @@ pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Wor
                     last: end - 1,
                     width,
                     xf,
-                    hidden: col
-                        .attribute((TABLENS, "visibility"))
-                        .is_some_and(|s| s != "visible"),
-                    outline: 0,
+                    hidden: collapsed
+                        || col
+                            .attribute((TABLENS, "visibility"))
+                            .is_some_and(|s| s != "visible"),
+                    outline: outline.min(7) as u8,
                     collapsed: false,
                 });
             }
@@ -151,11 +164,59 @@ pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Wor
             retained: &mut retained,
         };
         let mut row = 0u32;
+        let mut folded = 0;
         for n in table
             .descendants()
             .filter(|n| n.has_tag_name((TABLENS, "table-row")) && owns(*n, table))
         {
-            grid.row(&mut sheet, n, row)?;
+            let (outline, collapsed) = grouping(n, table, "table-row-group");
+            if outline > 7 {
+                grid.rec
+                    .degraded(Category::Dimensions, loc, Reason::NotRepresentable)?;
+            }
+            // Excel marks the row after a collapsed group, where its button sits.
+            let closed = n
+                .ancestors()
+                .take_while(|a| *a != table)
+                .filter(|a| a.attribute((TABLENS, "display")) == Some("false"))
+                .count();
+            let group = RowInfo {
+                outline: outline.min(7) as u8,
+                hidden: collapsed,
+                collapsed: closed < folded,
+                ..Default::default()
+            };
+            folded = closed;
+            if let Some((first, last, info)) = grid.row(&mut sheet, n, row, group)? {
+                row_records = row_records.saturating_add(u64::from(last - first));
+                if row_records > MAX_ROW_RECORDS {
+                    return Err(limit(
+                        FORMAT,
+                        litchi_odf_common::SemanticLimitKind::CachedRows,
+                        row_records,
+                        MAX_ROW_RECORDS,
+                    ));
+                }
+                if let Some(b) = &grid.rec.options().budget {
+                    b.consume(litchi_core::Resource::Objects, u64::from(last - first))
+                        .map_err(Error::Budget)?;
+                }
+                if info.collapsed && last - first > 1 {
+                    // Only the first row follows the group that closed before it.
+                    row_runs.push((i, first, first + 1, info));
+                    row_runs.push((
+                        i,
+                        first + 1,
+                        last,
+                        RowInfo {
+                            collapsed: false,
+                            ..info
+                        },
+                    ));
+                } else {
+                    row_runs.push((i, first, last, info));
+                }
+            }
             row = row.saturating_add(repeat(n, "number-rows-repeated"));
         }
         for n in table
@@ -174,6 +235,9 @@ pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Wor
         names(table, NameScope::Sheet(i), &mut book, rec)?;
         book.sheets.push(sheet);
     }
+    for (i, first, last, info) in row_runs {
+        book.sheets[i].rows.extend((first..last).map(|r| (r, info)));
+    }
     names(body, NameScope::Workbook, &mut book, rec)?;
     for n in body.descendants().filter(Node::is_element) {
         let cat = match (n.tag_name().namespace(), n.tag_name().name()) {
@@ -188,7 +252,14 @@ pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Wor
             (Some(DRAWNS), "object" | "object-ole") => Category::EmbeddedObjects,
             (Some(CHARTNS), "chart") => Category::Charts,
             (Some(DRAWNS), "image") => Category::Images,
-            (Some(DRAWNS), "custom-shape" | "rect" | "ellipse" | "line" | "text-box") => {
+            (
+                Some(DRAWNS),
+                "custom-shape" | "rect" | "ellipse" | "line" | "text-box" | "polygon" | "polyline"
+                | "path" | "connector" | "circle" | "measure" | "regular-polygon" | "caption",
+            )
+            | (Some(DR3DNS), "scene") => Category::Shapes,
+            // A group is reported through its members unless it has none.
+            (Some(DRAWNS), "g") if !n.descendants().skip(1).any(|c| c.is_element()) => {
                 Category::Shapes
             },
             _ => continue,
@@ -225,6 +296,20 @@ pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Wor
         views::read(&document(xml, FORMAT)?, &mut book, rec)?;
     }
     Ok(book)
+}
+
+/// How many `tag` groups of `table` enclose `n`, and whether one is collapsed.
+fn grouping(n: Node<'_, '_>, table: Node<'_, '_>, tag: &str) -> (usize, bool) {
+    n.ancestors()
+        .skip(1)
+        .take_while(|a| *a != table)
+        .filter(|a| a.has_tag_name((TABLENS, tag)))
+        .fold((0, false), |(depth, collapsed), g| {
+            (
+                depth + 1,
+                collapsed || g.attribute((TABLENS, "display")) == Some("false"),
+            )
+        })
 }
 
 fn owns(n: Node<'_, '_>, table: Node<'_, '_>) -> bool {
@@ -310,7 +395,15 @@ struct Grid<'a, 'src, 'opts> {
 }
 
 impl Grid<'_, '_, '_> {
-    fn row(&mut self, sheet: &mut Sheet, n: Node<'_, '_>, row: u32) -> Result<()> {
+    /// Reads the cells of a row element and returns the rows its properties
+    /// apply to, as a half-open run, when they differ from the defaults.
+    fn row(
+        &mut self,
+        sheet: &mut Sheet,
+        n: Node<'_, '_>,
+        row: u32,
+        group: RowInfo,
+    ) -> Result<Option<(u32, u32, RowInfo)>> {
         let loc = Location::Row {
             sheet: self.index,
             row,
@@ -328,16 +421,13 @@ impl Grid<'_, '_, '_> {
         let info = RowInfo {
             height,
             xf,
-            hidden: n
-                .attribute((TABLENS, "visibility"))
-                .is_some_and(|v| v != "visible"),
-            ..Default::default()
+            hidden: group.hidden
+                || n.attribute((TABLENS, "visibility"))
+                    .is_some_and(|v| v != "visible"),
+            ..group
         };
-        if info != RowInfo::default() {
-            for r in row..last {
-                sheet.rows.insert(r, info);
-            }
-        }
+        let run = (info != RowInfo::default() && row < last).then_some((row, last, info));
+
         let mut col = 0u32;
         for cell in n.children().filter(|c| {
             c.has_tag_name((TABLENS, "table-cell"))
@@ -348,6 +438,22 @@ impl Grid<'_, '_, '_> {
                 .saturating_add(columns)
                 .min(litchi_sheet::formula::MAX_COLUMN + 1);
             let style = cell.attribute((TABLENS, "style-name"));
+            if cell.has_tag_name((TABLENS, "covered-table-cell"))
+                && (cell.children().any(|c| c.is_element())
+                    || cell.attribute((OFFICENS, "value-type")).is_some()
+                    || cell.attribute((TABLENS, "formula")).is_some())
+            {
+                // The target keeps only the first cell of a merged area.
+                self.rec.dropped(
+                    Category::Cells,
+                    Location::Cell {
+                        sheet: self.index,
+                        row,
+                        column: col,
+                    },
+                    Reason::NotRepresentable,
+                )?;
+            }
             if cell.has_tag_name((TABLENS, "table-cell"))
                 && (style.is_some()
                     || cell.children().any(|n| n.is_element())
@@ -394,7 +500,7 @@ impl Grid<'_, '_, '_> {
             }
             col = col.saturating_add(columns);
         }
-        Ok(())
+        Ok(run)
     }
 
     fn cell(
@@ -411,7 +517,8 @@ impl Grid<'_, '_, '_> {
             row: r,
             column: c,
         };
-        let (mut value, fallback) = value(n, self.book, loc, self.rec)?;
+        let expansion = &self.formats.styles.expansion;
+        let (mut value, fallback) = value(n, expansion, self.book, loc, self.rec)?;
         let formula = n
             .attribute((TABLENS, "formula"))
             .map(formula::parse)
@@ -468,7 +575,7 @@ impl Grid<'_, '_, '_> {
                         .and_then(|n| n.text())
                         .unwrap_or("")
                         .to_owned(),
-                    paragraphs(a)?,
+                    paragraphs(a, &self.formats.styles.expansion)?,
                 ))
             })
             .transpose()?;
@@ -623,16 +730,17 @@ impl Grid<'_, '_, '_> {
     }
 }
 
-fn paragraphs(n: Node<'_, '_>) -> Result<String> {
+fn paragraphs(n: Node<'_, '_>, expansion: &Expansion) -> Result<String> {
     n.children()
         .filter(|p| p.has_tag_name((TEXTNS, "p")))
-        .map(|p| paragraph(p, FORMAT))
+        .map(|p| paragraph(p, expansion, FORMAT))
         .collect::<Result<Vec<_>>>()
         .map(|lines| lines.join("\n"))
 }
 
 fn value(
     n: Node<'_, '_>,
+    expansion: &Expansion,
     book: &mut Workbook,
     loc: Location,
     rec: &mut Recorder<'_>,
@@ -672,13 +780,14 @@ fn value(
             21,
         ),
         Some("error") => (
-            litchi_sheet::formula::ErrorValue::from_text(&paragraphs(n)?).map(Value::Error),
+            litchi_sheet::formula::ErrorValue::from_text(&paragraphs(n, expansion)?)
+                .map(Value::Error),
             0,
         ),
         Some("string") | None => {
             let text = match attr("string-value") {
                 Some(s) => s.to_owned(),
-                None => paragraphs(n)?,
+                None => paragraphs(n, expansion)?,
             };
             // Calc can store an empty string result as an empty paragraph on
             // a formula cell, even when it omits office:value-type.
@@ -697,7 +806,7 @@ fn value(
         Ok((v, fmt))
     } else {
         rec.degraded(Category::Cells, loc, Reason::NotRepresentable)?;
-        let text = paragraphs(n)?;
+        let text = paragraphs(n, expansion)?;
         let i = book.strings.len() as u32;
         book.strings.push(RichText::plain(text));
         Ok((Value::Text(i), 0))
@@ -897,3 +1006,6 @@ mod tests {
         assert!(result.strings[id as usize].text.is_empty());
     }
 }
+
+#[cfg(test)]
+mod source_tests;

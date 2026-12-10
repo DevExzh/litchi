@@ -3,7 +3,7 @@
 use super::write::AutoStyles;
 use super::*;
 use crate::shared::odf::{
-    read::{Styles, checked_spaces},
+    read::{Styles, space_count},
     xml::push_escaped,
 };
 use crate::{Category, FileFormat, Location, Reason, Result, report::Recorder};
@@ -398,13 +398,9 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
                 (n.text().unwrap_or("").to_owned(), false)
             } else if n.has_tag_name((TEXTNS, "s")) {
                 let mut s = String::new();
-                checked_spaces(
-                    &mut s,
-                    n.attribute((TEXTNS, "c"))
-                        .and_then(|v| v.parse().ok())
-                        .unwrap_or(1),
-                    FileFormat::Odp,
-                )?;
+                styles
+                    .expansion
+                    .spaces(&mut s, space_count(n), FileFormat::Odp)?;
                 (s, false)
             } else if n.has_tag_name((TEXTNS, "tab")) {
                 ("\t".into(), false)

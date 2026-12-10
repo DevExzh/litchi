@@ -3,7 +3,16 @@
 use crate::{Error, FileFormat, Options, Result};
 use litchi_odf_common::namespace::STYLENS;
 use roxmltree::{Document, Node, ParsingOptions};
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap};
+
+/// The deepest element nesting accepted in an ODF part. The readers walk
+/// groups, lists and spans recursively, and the ODS package reader applies
+/// the same ceiling to `content.xml`.
+pub(crate) const MAX_XML_DEPTH: u64 = 1024;
+
+/// The spaces the `text:s` elements of one document may expand to, in total.
+/// A `text:c` count is a few bytes of XML but can ask for gigabytes of text.
+pub(crate) const MAX_EXPANDED_SPACES: u64 = 16 * 1024 * 1024;
 
 pub(crate) fn open_options(
     options: &Options,
@@ -18,14 +27,72 @@ pub(crate) fn open_options(
 }
 
 pub(crate) fn document(source: &str, format: FileFormat) -> Result<Document<'_>> {
-    Document::parse_with_options(
+    let doc = Document::parse_with_options(
         source,
         ParsingOptions {
             nodes_limit: 4_000_000,
             ..Default::default()
         },
     )
-    .map_err(|e| Error::read(format, litchi_core::Error::InvalidFormat(e.to_string())))
+    .map_err(|e| Error::read(format, litchi_core::Error::InvalidFormat(e.to_string())))?;
+    // Nodes come in document order, so a parent's depth is known first.
+    let mut depths = vec![0u16; doc.descendants().count()];
+    for n in doc.descendants().filter(Node::is_element) {
+        let parent = n.parent().map_or(0, |p| depths[p.id().get() as usize]);
+        let depth = parent + 1;
+        if u64::from(depth) > MAX_XML_DEPTH {
+            return Err(limit(
+                format,
+                litchi_odf_common::SemanticLimitKind::Depth,
+                u64::from(depth),
+                MAX_XML_DEPTH,
+            ));
+        }
+        depths[n.id().get() as usize] = depth;
+    }
+    Ok(doc)
+}
+
+pub(crate) fn limit(
+    format: FileFormat,
+    kind: litchi_odf_common::SemanticLimitKind,
+    observed: u64,
+    maximum: u64,
+) -> Error {
+    Error::read(
+        format,
+        litchi_odf_common::Error::Limit {
+            kind: litchi_odf_common::LimitKind::Semantic(kind),
+            observed,
+            maximum,
+        },
+    )
+}
+
+/// The whitespace one document's `text:s` elements have expanded to so far.
+#[derive(Debug, Default)]
+pub(crate) struct Expansion(Cell<u64>);
+
+impl Expansion {
+    /// Appends `count` spaces to `out`, charging them to the document's
+    /// allowance before allocating.
+    pub(crate) fn spaces(&self, out: &mut String, count: u64, format: FileFormat) -> Result<()> {
+        let maximum = litchi_odf_common::SemanticLimits::default()
+            .max_content_bytes()
+            .min(MAX_EXPANDED_SPACES);
+        let observed = self.0.get().saturating_add(count);
+        if observed > maximum {
+            return Err(limit(
+                format,
+                litchi_odf_common::SemanticLimitKind::ContentBytes,
+                observed,
+                maximum,
+            ));
+        }
+        self.0.set(observed);
+        out.extend(std::iter::repeat_n(' ', count as usize));
+        Ok(())
+    }
 }
 
 pub(crate) fn child<'a>(node: Node<'a, '_>, ns: &str, tag: &str) -> Option<Node<'a, 'a>> {
@@ -33,8 +100,11 @@ pub(crate) fn child<'a>(node: Node<'a, '_>, ns: &str, tag: &str) -> Option<Node<
 }
 
 /// Content-local automatic styles override common styles of the same family and name.
+/// It also carries the document's whitespace allowance, since every text
+/// reader of the document receives it.
 pub(crate) struct Styles<'a> {
     named: HashMap<(&'a str, &'a str), Node<'a, 'a>>,
+    pub(crate) expansion: Expansion,
 }
 
 impl<'a> Styles<'a> {
@@ -55,7 +125,10 @@ impl<'a> Styles<'a> {
                 }
             }
         }
-        Self { named }
+        Self {
+            named,
+            expansion: Expansion::default(),
+        }
     }
 
     pub(crate) fn get(&self, family: &str, name: &str) -> Option<Node<'a, 'a>> {
@@ -121,18 +194,18 @@ pub(crate) fn package(
 }
 
 /// Collect displayed paragraph text, including the whitespace represented by ODF elements.
-pub(crate) fn paragraph(node: Node<'_, '_>, format: FileFormat) -> Result<String> {
+pub(crate) fn paragraph(
+    node: Node<'_, '_>,
+    expansion: &Expansion,
+    format: FileFormat,
+) -> Result<String> {
     use litchi_odf_common::namespace::TEXTNS;
     let mut text = String::new();
     for n in node.descendants() {
         if n.is_text() {
             text.push_str(n.text().unwrap_or_default());
         } else if n.has_tag_name((TEXTNS, "s")) {
-            let n = n
-                .attribute((TEXTNS, "c"))
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1usize);
-            checked_spaces(&mut text, n, format)?;
+            expansion.spaces(&mut text, space_count(n), format)?;
         } else if n.has_tag_name((TEXTNS, "tab")) {
             text.push('\t');
         } else if n.has_tag_name((TEXTNS, "line-break")) {
@@ -142,21 +215,9 @@ pub(crate) fn paragraph(node: Node<'_, '_>, format: FileFormat) -> Result<String
     Ok(text)
 }
 
-pub(crate) fn checked_spaces(out: &mut String, count: usize, format: FileFormat) -> Result<()> {
-    let maximum = litchi_odf_common::SemanticLimits::default().max_content_bytes();
-    let observed = out.len().saturating_add(count) as u64;
-    if observed > maximum {
-        return Err(Error::read(
-            format,
-            litchi_odf_common::Error::Limit {
-                kind: litchi_odf_common::LimitKind::Semantic(
-                    litchi_odf_common::SemanticLimitKind::ContentBytes,
-                ),
-                observed,
-                maximum,
-            },
-        ));
-    }
-    out.extend(std::iter::repeat_n(' ', count));
-    Ok(())
+/// The spaces a `text:s` element stands for.
+pub(crate) fn space_count(n: Node<'_, '_>) -> u64 {
+    n.attribute((litchi_odf_common::namespace::TEXTNS, "c"))
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1)
 }
