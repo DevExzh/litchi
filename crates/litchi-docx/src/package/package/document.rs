@@ -86,6 +86,15 @@ impl Package {
         crate::source_backed::document_policy::validate_changed_owned_document(&self.opc)
     }
 
+    /// Check whether existing tracked changes may be reviewed on this package.
+    /// Enforced protection still applies when tracking is enabled.
+    ///
+    /// # Errors
+    /// Returns the native protection, settings or source error.
+    pub fn check_revision_review_policy(&self) -> crate::Result<()> {
+        crate::source_backed::document_policy::validate_owned_policy(&self.opc, true)
+    }
+
     /// Start a bounded composition tied to this package's complete artifact.
     /// Reopened equal-content packages may publish it; a package with a
     /// different untouched part is refused before document staging.

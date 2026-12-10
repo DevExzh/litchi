@@ -83,7 +83,13 @@ pub(super) fn revisions(docx: &Docx) -> Result<&[Arc<Revision>]> {
         |p| p.document()?.revisions(),
         |p| p.document()?.revisions(),
     )?;
-    Ok(cache.get_or_init(|| loaded.into_iter().map(Arc::new).collect()))
+    Ok(cache.get_or_init(|| {
+        loaded
+            .into_iter()
+            .filter(|r| !r.is_historical())
+            .map(Arc::new)
+            .collect()
+    }))
 }
 
 pub(super) fn items(docx: &Docx, parent: &Value, kind: Kind) -> Result<Vec<MarkValue>> {

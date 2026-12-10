@@ -374,6 +374,7 @@ fn revision_scope(
 /// - Enums and smaller types
 #[derive(Debug, Clone)]
 pub struct Revision {
+    historical: bool,
     offset: Option<usize>,
     /// Author who made the change
     author: Option<String>,
@@ -415,6 +416,7 @@ impl Revision {
         id: String,
     ) -> Self {
         Self {
+            historical: false,
             offset: None,
             author: Some(author),
             original_numbering: None,
@@ -431,6 +433,13 @@ impl Revision {
     #[must_use]
     pub const fn source_offset(&self) -> Option<usize> {
         self.offset
+    }
+
+    /// Whether this annotation belongs to the previous property set of another revision.
+    /// Historical annotations describe a snapshot and have no independent review action.
+    #[must_use]
+    pub const fn is_historical(&self) -> bool {
+        self.historical
     }
 
     /// Get the revision type.
@@ -658,6 +667,7 @@ pub(crate) fn parse_revisions_tolerant(
     let mut text_element_depth = None;
     let mut scopes: SmallVec<[RevisionScope; 16]> = SmallVec::new();
     let mut element_depth = 0usize;
+    let mut history_depth = None;
     let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
     let mut events = 0;
     let mut metadata_bytes = 0;
@@ -934,6 +944,7 @@ pub(crate) fn parse_revisions_tolerant(
             Error::InvalidFormat("tracked revision requires a Word ID attribute".into())
         })?;
         Ok(Revision {
+            historical: false,
             offset: usize::try_from(offset).ok(),
             revision_type,
             author,
@@ -1023,7 +1034,7 @@ pub(crate) fn parse_revisions_tolerant(
                         revisions.len().saturating_add(1),
                         limits.max_revisions,
                     )?;
-                    let revision = revision_from_element(
+                    let mut revision = revision_from_element(
                         &e,
                         kind,
                         reader.resolver(),
@@ -1034,11 +1045,15 @@ pub(crate) fn parse_revisions_tolerant(
                         tolerance,
                         offset,
                     )?;
+                    revision.historical = history_depth.is_some();
                     revisions
                         .try_reserve(1)
                         .map_err(|_| Error::RevisionAllocation {
                             resource: "revision records",
                         })?;
+                    if local_name.ends_with(b"Change") && kind != RevisionType::NumberingChange {
+                        history_depth.get_or_insert(element_depth);
+                    }
                     if is_inline_revision(kind) {
                         active
                             .try_reserve(1)
@@ -1119,7 +1134,7 @@ pub(crate) fn parse_revisions_tolerant(
                         revisions.len().saturating_add(1),
                         limits.max_revisions,
                     )?;
-                    let revision = revision_from_element(
+                    let mut revision = revision_from_element(
                         &e,
                         kind,
                         reader.resolver(),
@@ -1130,6 +1145,7 @@ pub(crate) fn parse_revisions_tolerant(
                         tolerance,
                         offset,
                     )?;
+                    revision.historical = history_depth.is_some();
                     revisions
                         .try_reserve(1)
                         .map_err(|_| Error::RevisionAllocation {
@@ -1264,6 +1280,9 @@ pub(crate) fn parse_revisions_tolerant(
                     .is_some_and(|(_, depth)| *depth == element_depth)
                 {
                     active.pop();
+                }
+                if history_depth == Some(element_depth) {
+                    history_depth = None;
                 }
                 if text_element_depth == Some(element_depth) {
                     text_element_depth = None;

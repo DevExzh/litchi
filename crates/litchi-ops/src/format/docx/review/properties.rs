@@ -1,12 +1,15 @@
 //! Restore the formatting owned by a Word property history. Independent
 //! revision markers and section relationships keep their original XML.
 
-use super::{bad_xml, splice, unsupported, word};
+use super::{bad_xml, unsupported, word};
 use crate::Result;
 use litchi_core::xml::ReaderOrigin;
 use litchi_ooxml_common::{mce::InScopeNamespaces, private::in_scope_declarations};
 use quick_xml::{events::Event, name::NamespaceResolver, reader::NsReader};
-use std::{collections::HashSet, ops::Range, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 type Splices = Vec<(Range<usize>, Vec<u8>)>;
 
@@ -204,6 +207,10 @@ enum Child {
     Change,
     History,
     Previous,
+    BeforeMerge,
+    VerticalMerge,
+    PreviousNumbering,
+    NumberingMarker,
 }
 
 /// Rescan only the selected owner. Splice its direct formatting children;
@@ -213,6 +220,7 @@ fn restore(
     owner: Range<usize>,
     change: Range<usize>,
     scope: &NamespaceResolver,
+    merge_override: Option<&[u8]>,
     output: &mut Splices,
 ) -> Result<()> {
     let mut reader = NsReader::from_reader(&xml[owner.clone()]);
@@ -221,6 +229,9 @@ fn restore(
     let mut name = &[][..];
     let mut current = Vec::new();
     let mut previous = Vec::new();
+    let mut numbering_markers = Vec::new();
+    let mut prior_merge = None;
+    let mut merge_position = 0;
     let mut anchor = None;
     let mut inherited = InScopeNamespaces::default();
     let mut seen = false;
@@ -252,11 +263,26 @@ fn restore(
                     seen = true;
                     inherited = inherited_difference(reader.resolver(), scope);
                     Child::History
+                } else if w
+                    && matches!(stack.last(), Some((_, Child::PreviousNumbering)))
+                    && matches!(local, b"numberingChange" | b"ins")
+                {
+                    Child::NumberingMarker
                 } else if w && history_member(name, local) {
                     if stack.len() == 1 {
                         Child::Current
                     } else if matches!(stack.last(), Some((_, Child::History))) {
-                        Child::Previous
+                        if merge_override.is_some() && local == b"vMerge" {
+                            Child::VerticalMerge
+                        } else if merge_override.is_some()
+                            && matches!(local, b"cnfStyle" | b"tcW" | b"gridSpan" | b"hMerge")
+                        {
+                            Child::BeforeMerge
+                        } else if local == b"numPr" {
+                            Child::PreviousNumbering
+                        } else {
+                            Child::Previous
+                        }
                     } else {
                         Child::Other
                     }
@@ -293,11 +319,34 @@ fn restore(
             Child::Change | Child::AfterFormatting => {
                 anchor.get_or_insert(start);
             },
-            Child::Previous => previous.extend_from_slice(
-                &inherited
-                    .make_self_contained(&xml[start..end], &Default::default())
-                    .map_err(litchi_docx::Error::from)?,
-            ),
+            Child::NumberingMarker => numbering_markers.push(start..end),
+            Child::PreviousNumbering => {
+                let mut fragment = Vec::new();
+                let mut cursor = start;
+                for range in numbering_markers.drain(..) {
+                    fragment.extend_from_slice(&xml[cursor..range.start]);
+                    cursor = range.end;
+                }
+                fragment.extend_from_slice(&xml[cursor..end]);
+                previous.extend_from_slice(
+                    &inherited
+                        .make_self_contained(&fragment, &Default::default())
+                        .map_err(litchi_docx::Error::from)?,
+                );
+            },
+            Child::Previous | Child::BeforeMerge | Child::VerticalMerge => {
+                let at = previous.len();
+                previous.extend_from_slice(
+                    &inherited
+                        .make_self_contained(&xml[start..end], &Default::default())
+                        .map_err(litchi_docx::Error::from)?,
+                );
+                match child {
+                    Child::BeforeMerge => merge_position = previous.len(),
+                    Child::VerticalMerge => prior_merge = Some(at..previous.len()),
+                    _ => {},
+                }
+            },
             _ => {},
         }
     }
@@ -305,6 +354,10 @@ fn restore(
         return Err(unsupported(
             "the formatting revision has no previous properties",
         ));
+    }
+    if let Some(state) = merge_override {
+        let range = prior_merge.unwrap_or(merge_position..merge_position);
+        previous.splice(range, state.iter().copied());
     }
     current.push(change);
     let anchor = anchor.ok_or_else(|| unsupported("missing property history"))?;
@@ -322,12 +375,15 @@ fn restore(
     Ok(())
 }
 
-pub(super) fn format_changes(
+pub(super) fn property_edits(
     xml: &[u8],
     selected: &HashSet<usize>,
     accept: bool,
-    budget: usize,
-) -> Result<Arc<Vec<u8>>> {
+    merges: &HashMap<usize, Vec<u8>>,
+) -> Result<Splices> {
+    if selected.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut reader = NsReader::from_reader(xml);
     let origin = ReaderOrigin::of(xml);
     let mut stack = Vec::<(usize, Option<Range<usize>>)>::new();
@@ -367,7 +423,14 @@ pub(super) fn format_changes(
             }
         }
         if let Some(history) = history {
-            restore(xml, start..end, history, reader.resolver(), &mut changes)?;
+            restore(
+                xml,
+                start..end,
+                history,
+                reader.resolver(),
+                merges.get(&start).map(Vec::as_slice),
+                &mut changes,
+            )?;
         }
     }
     if found != selected.len() {
@@ -375,12 +438,24 @@ pub(super) fn format_changes(
             "not every formatting revision has a source range",
         ));
     }
-    splice(xml, changes, budget)
+    Ok(changes)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn format_changes(
+        xml: &[u8],
+        selected: &HashSet<usize>,
+        accept: bool,
+        budget: usize,
+    ) -> Result<std::sync::Arc<Vec<u8>>> {
+        super::super::splice(
+            xml,
+            property_edits(xml, selected, accept, &HashMap::new())?,
+            budget,
+        )
+    }
     const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     #[test]
     fn rejection_restores_only_historical_formatting_in_each_owner() {

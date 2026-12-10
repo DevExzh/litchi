@@ -457,3 +457,291 @@ fn orientation_completes_implicit_and_partial_geometry_and_preserves_a_repeat() 
         );
     }
 }
+
+#[test]
+fn paragraph_mark_dispositions_merge_only_adjacent_paragraphs_of_the_same_story() {
+    for kind in ["ins", "del"] {
+        let body = format!(
+            r#"<w:tbl><w:tr><w:tc><w:p><w:pPr><w:jc w:val="left"/><w:rPr><w:{kind} w:id="2" w:author="Ada"/></w:rPr></w:pPr><w:r><w:t>first</w:t></w:r></w:p><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>second</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>next cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr/>"#
+        );
+        for action in ["accept", "reject"] {
+            let f = reopened(&put(&open(&body, false), "/revision[1]", "action", action));
+            let merged = (kind == "ins") == (action == "reject");
+            let p = f.get("/body/tbl[1]/tr[1]/tc[1]/p[1]").unwrap();
+            assert_eq!(
+                p.view().text().unwrap().unwrap(),
+                if merged { "firstsecond" } else { "first" }
+            );
+            assert_eq!(
+                f.find("/body/tbl[1]/tr[1]/tc[1]/p[2]").unwrap().is_none(),
+                merged
+            );
+            assert!(f.find("/revision[1]").unwrap().is_none());
+            assert_eq!(values(&f, "/body/tbl[1]/tr[1]/tc[1]/p[1]")["align"], "left");
+        }
+    }
+}
+
+#[test]
+fn table_structural_dispositions_preserve_unselected_rows_and_cells() {
+    let para = |v: &str| format!("<w:p><w:r><w:t>{v}</w:t></w:r></w:p>");
+    let cell = |k: &str, id: u8, t: &str| {
+        format!(
+            r#"<w:tc><w:tcPr><w:{k} w:id="{id}" w:author="Ada"/></w:tcPr>{}</w:tc>"#,
+            para(t)
+        )
+    };
+    let row = |k: &str, id: u8, t: &str| {
+        format!(
+            r#"<w:tr><w:trPr><w:{k} w:id="{id}" w:author="Ada"/></w:trPr><w:tc>{}</w:tc></w:tr>"#,
+            para(t)
+        )
+    };
+    let body = format!(
+        "<w:tbl>{}{}<w:tr>{}{}</w:tr></w:tbl><w:sectPr/>",
+        row("ins", 1, "added row"),
+        row("del", 2, "lost row"),
+        cell("cellIns", 3, "added cell"),
+        cell("cellDel", 4, "lost cell")
+    );
+    let f = open(&body, false);
+    for (action, kept, lost) in [("accept", "added", "lost"), ("reject", "lost", "added")] {
+        let out = reopened(&put(&f, "/revision", "action", action));
+        let text = out.text().unwrap();
+        assert!(text.contains(&format!("{kept} cell")) && text.contains(&format!("{kept} row")));
+        assert!(!text.contains(lost));
+        assert!(out.find("/revision[1]").unwrap().is_none());
+    }
+    let f = open(
+        r#"<w:tbl><w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:cellMerge w:id="1" w:author="A" w:vMerge="rest" w:vMergeOrig="cont"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl><w:sectPr/>"#,
+        true,
+    );
+    for (action, wanted) in [("accept", "restart"), ("reject", "continue")] {
+        let doc = doc_xml(&put(&f, "/revision[1]", "action", action));
+        assert!(doc.contains(&format!(r#"w:val="{wanted}""#)), "{doc}");
+        assert!(!doc.contains("cellMerge"));
+    }
+}
+
+#[test]
+fn mixed_table_content_format_and_moves_can_be_reviewed_one_at_a_time_or_together() {
+    let p = r#"<w:p><w:pPr><w:keepNext/><w:pPrChange w:id="1" w:author="A"><w:pPr><w:keepLines/></w:pPr></w:pPrChange></w:pPr><w:ins w:id="2" w:author="A"><w:r><w:t>insert</w:t></w:r></w:ins><w:moveFromRangeStart w:id="5" w:name="m" w:author="A" w:date="2020-01-01T00:00:00Z"/><w:moveFrom w:id="5" w:author="A"><w:r><w:delText>from</w:delText></w:r></w:moveFrom><w:moveFromRangeEnd w:id="5"/><w:moveToRangeStart w:id="5" w:name="m" w:author="A" w:date="2020-01-01T00:00:00Z"/><w:moveTo w:id="5" w:author="A"><w:r><w:t>to</w:t></w:r></w:moveTo><w:moveToRangeEnd w:id="5"/></w:p>"#;
+    let f = open(
+        &format!("<w:tbl><w:tr><w:tc>{p}</w:tc></w:tr></w:tbl><w:sectPr/>"),
+        false,
+    );
+    let content = put(&f, "/revision[2]", "action", "accept");
+    assert_eq!(content.query("revision").unwrap().count(), 3);
+    let moved = put(&f, "/revision[3]", "action", "reject");
+    assert_eq!(moved.query("revision").unwrap().count(), 2);
+    assert!(doc_xml(&moved).contains("<w:t>from</w:t>"));
+    for (action, wanted) in [("reject", "from"), ("accept", "insertto")] {
+        let result = reopened(&put(&f, "/revision", "action", action));
+        assert_eq!(result.text().unwrap(), wanted);
+        assert!(result.find("/revision[1]").unwrap().is_none());
+    }
+}
+
+#[test]
+fn numbering_insert_and_cached_listnum_review_use_the_correct_owner() {
+    let body = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/><w:ins w:id="1" w:author="A"/></w:numPr></w:pPr><w:r><w:fldChar w:fldCharType="begin"><w:numberingChange w:id="2" w:author="A" w:original="1."/></w:fldChar></w:r><w:r><w:instrText> LISTNUM </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>2.</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:sectPr/>"#;
+    for (action, num, label) in [("accept", true, "2."), ("reject", false, "1.")] {
+        let f = reopened(&put(&open(body, true), "/revision", "action", action));
+        let xml = doc_xml(&f);
+        assert_eq!(xml.contains("<w:numPr>"), num);
+        assert!(xml.contains(&format!("<w:t>{label}</w:t>")));
+        assert!(!xml.contains("numberingChange"));
+    }
+}
+
+#[test]
+fn tracked_documents_allow_review_and_keep_protection_for_ordinary_writes() {
+    let mut builder = litchi_docx::Package::new().unwrap().edit_opc();
+    let main = builder
+        .package()
+        .main_document_part()
+        .unwrap()
+        .partname()
+        .clone();
+    builder.package_mut().get_part_mut(&main).unwrap().set_blob(
+        format!(
+            r#"<w:document xmlns:w="{W}"><w:body><w:p>{REV}</w:p><w:sectPr/></w:body></w:document>"#
+        )
+        .into_bytes(),
+    );
+    let settings = litchi_opc::PackURI::new("/word/settings.xml").unwrap();
+    for protected in [false, true] {
+        let mut edit = builder.clone();
+        let protection = if protected {
+            r#"<w:documentProtection w:edit="readOnly" w:enforcement="1"/>"#
+        } else {
+            ""
+        };
+        edit.package_mut()
+            .get_part_mut(&settings)
+            .unwrap()
+            .set_blob(
+                format!(
+                    r#"<w:settings xmlns:w="{W}"><w:trackRevisions/>{protection}</w:settings>"#
+                )
+                .into_bytes(),
+            );
+        let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file = crate::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+            assert_eq!(
+                file.set("/body/p[1]", props! {Key::wire("align")=>"center"})
+                    .unwrap_err()
+                    .code(),
+                crate::Code::DocumentProtected
+            );
+            let reviewed = file.set("/revision", props! {Key::wire("action")=>"accept"});
+            if protected {
+                assert_eq!(reviewed.unwrap_err().code(), crate::Code::DocumentProtected);
+            } else {
+                assert!(
+                    reopened(&reviewed.unwrap())
+                        .find("/revision[1]")
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn snapshot_annotations_are_not_live_and_numbering_history_restores_the_old_id() {
+    let body = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="4"/><w:numberingChange w:id="1" w:author="A"/></w:numPr><w:rPr><w:rPrChange w:id="2" w:author="A"><w:rPr><w:ins w:id="3" w:author="A"/><w:i/></w:rPr></w:rPrChange></w:rPr><w:pPrChange w:id="4" w:author="A"><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="5"/><w:ins w:id="6" w:author="A"/></w:numPr></w:pPr></w:pPrChange></w:pPr><w:r><w:t>first</w:t></w:r></w:p><w:p><w:r><w:t>second</w:t></w:r></w:p><w:sectPr/>"#;
+    for eager in [false, true] {
+        let file = open(body, eager);
+        assert_eq!(file.query("revision").unwrap().count(), 3);
+        let one = put(&file, "/revision[1]", "action", "reject");
+        assert_eq!(one.query("revision").unwrap().count(), 2);
+        assert!(!doc_xml(&one).contains(r#"<w:numId w:val="4""#));
+        let all = reopened(&put(&file, "/revision", "action", "reject"));
+        assert_eq!(all.query("revision").unwrap().count(), 0);
+        assert!(doc_xml(&all).contains(r#"<w:numId w:val="5""#));
+        assert!(all.find("/body/p[2]").unwrap().is_some());
+    }
+}
+
+#[test]
+fn literal_bullet_numbering_history_keeps_the_matching_current_instance() {
+    let mut package = litchi_docx::Package::new().unwrap().edit_opc();
+    let main = package
+        .package()
+        .main_document_part()
+        .unwrap()
+        .partname()
+        .clone();
+    let document = format!(
+        r#"<w:document xmlns:w="{W}"><w:body><w:p><w:pPr><w:numPr><w:numId w:val="1"/><w:numberingChange w:id="0" w:author="A" w:original="•"/></w:numPr></w:pPr></w:p><w:sectPr/></w:body></w:document>"#
+    );
+    package
+        .package_mut()
+        .get_part_mut(&main)
+        .unwrap()
+        .set_blob(document.into_bytes());
+    let part = litchi_opc::PackURI::new("/word/numbering.xml").unwrap();
+    let numbering = format!(
+        r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+    );
+    package
+        .package_mut()
+        .get_part_mut(&part)
+        .unwrap()
+        .set_blob(numbering.into_bytes());
+    let file =
+        crate::open_bytes(package.commit().unwrap().into_package().to_bytes().unwrap()).unwrap();
+    let result = reopened(&put(&file, "/revision", "action", "reject"));
+    assert!(doc_xml(&result).contains(r#"<w:numId w:val="1"/>"#));
+    assert_eq!(result.query("revision").unwrap().count(), 0);
+}
+
+#[test]
+fn combined_dispositions_restore_cell_and_list_properties_once() {
+    let num = r#"<w:p><w:pPr><w:numPr><w:numId w:val="3"/><w:ins w:id="1" w:author="A"/></w:numPr><w:pPrChange w:id="2" w:author="A"><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr></w:pPrChange></w:pPr></w:p>"#;
+    for previous in ["", r#"<w:vMerge w:val="restart"/>"#] {
+        let table = format!(
+            r#"<w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/><w:cellMerge w:id="3" w:author="A" w:vMerge="rest" w:vMergeOrig="cont"/><w:tcPrChange w:id="4" w:author="A"><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>{previous}<w:shd w:val="clear"/></w:tcPr></w:tcPrChange></w:tcPr><w:p/></w:tc></w:tr></w:tbl>"#
+        );
+        let file = open(&format!("{num}{table}<w:sectPr/>"), false);
+        for (action, id, merge) in [("accept", 3, "restart"), ("reject", 2, "continue")] {
+            let out = reopened(&put(&file, "/revision", "action", action));
+            let xml = doc_xml(&out);
+            assert_eq!(out.query("revision").unwrap().count(), 0);
+            assert!(xml.contains(&format!(r#"<w:numId w:val="{id}""#)));
+            assert_eq!(xml.matches("<w:vMerge").count(), 1);
+            let at = xml.find("<w:vMerge").unwrap();
+            assert!(xml[at..].split_once("/>").unwrap().0.contains(merge));
+            if action == "reject" {
+                assert!(xml.find("<w:tcW").unwrap() < at && at < xml.find("<w:shd").unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn independently_tracked_complex_field_delimiters_require_a_complete_removal() {
+    let mut runs = String::new();
+    for (i, boundary) in ["begin", "separate", "end"].iter().enumerate() {
+        runs.push_str(&format!(r#"<w:ins w:id="{i}" w:author="A"><w:r><w:fldChar w:fldCharType="{boundary}"/></w:r></w:ins>"#));
+    }
+    let file = open(&format!("<w:p>{runs}</w:p><w:sectPr/>"), true);
+    let err = file
+        .set("/revision[1]", props! {Key::wire("action")=>"reject"})
+        .unwrap_err();
+    assert_eq!(err.code(), crate::Code::UnsupportedCapability);
+    assert!(err.message().contains("Insert") && err.message().contains("complex field"));
+    let rejected = reopened(&put(&file, "/revision", "action", "reject"));
+    assert_eq!(rejected.query("revision").unwrap().count(), 0);
+    assert!(!doc_xml(&rejected).contains("fldChar"));
+}
+
+#[test]
+fn transitional_numbering_cache_restores_only_a_matching_list_instance() {
+    let mut package = litchi_docx::Package::new().unwrap().edit_opc();
+    let main = package
+        .package()
+        .main_document_part()
+        .unwrap()
+        .partname()
+        .clone();
+    let body = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/><w:numberingChange w:id="2" w:author="A" w:original="%1:1:0:."/></w:numPr></w:pPr></w:p><w:sectPr/>"#;
+    package.package_mut().get_part_mut(&main).unwrap().set_blob(
+        format!(r#"<w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>"#).into_bytes(),
+    );
+    let part = litchi_opc::PackURI::new("/word/numbering.xml").unwrap();
+    let template = |format: &str, id: u8| {
+        format!(
+            r#"<w:abstractNum w:abstractNumId="{id}"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="{format}"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>"#
+        )
+    };
+    let numbering = format!(
+        r#"<w:numbering xmlns:w="{W}">{}{}<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num></w:numbering>"#,
+        template("decimal", 1),
+        template("upperRoman", 2)
+    );
+    package
+        .package_mut()
+        .get_part_mut(&part)
+        .unwrap()
+        .set_blob(numbering.into_bytes());
+    let file =
+        crate::open_bytes(package.commit().unwrap().into_package().to_bytes().unwrap()).unwrap();
+    for (action, wanted) in [("reject", "1"), ("accept", "2")] {
+        let result = reopened(&put(&file, "/revision", "action", action));
+        let xml = doc_xml(&result);
+        let id = xml
+            .split("<w:numId")
+            .nth(1)
+            .unwrap()
+            .split('>')
+            .next()
+            .unwrap();
+        assert!(id.contains(&format!(r#"w:val="{wanted}""#)), "{xml}");
+        assert_eq!(result.query("revision").unwrap().count(), 0);
+    }
+}

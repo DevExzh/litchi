@@ -3610,6 +3610,16 @@ impl Document {
         result
     }
 
+    /// Whether the pinned visible XML has exactly the supplied source bytes.
+    /// Byte offsets in a visible annotation can be reused on a matching source.
+    ///
+    /// # Errors
+    /// Returns an error if execution was cancelled or its deadline passed.
+    pub fn matches_visible_xml(&self, source: &[u8]) -> Result<bool> {
+        self.check_execution()?;
+        Ok(self.xml.as_bytes() == source)
+    }
+
     /// Read recognized tracked revisions throughout the visible main document.
     /// Includes body-final section properties and table-grid/row metadata that
     /// paragraph-only traversal cannot visit. Unknown markup remains in source.

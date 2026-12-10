@@ -64,6 +64,18 @@ or footer, address its paragraph directly, for example
 `/header[1]/p[1]/shape[1]` or `/footer[1]/p[1]/ole[1]`. A DOCX revision
 exposes its integer `id`, `type`, `author` and `date` when present.
 
+Set `action` to `accept` or `reject` on `/revision[N]` to review one
+DOCX change, or on `/revision` to review the main story atomically.
+Deleting a paragraph mark joins adjacent paragraphs in the same story.
+Review also handles row and cell insertions and deletions, vertical cell
+merges, list revisions and saved formatting. Selecting either side of a
+complete named inline move reviews the pair. A paragraph-mark move or an
+ambiguous historical list definition returns `unsupported_capability` and
+preserves the document. Review works while
+Word's Track Changes setting is on. Ordinary untracked content writes are
+refused while tracking is on. Document and write protection still apply to
+review.
+
 In DOC and DOCX, `/comments/comment[N]` exposes a read-only `anchoredTo`
 path. A ranged comment points to the paragraph containing the range start.
 A point comment points to the paragraph containing its reference. In DOC, a

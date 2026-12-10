@@ -23,6 +23,22 @@ impl Docx {
             &WorkEdit,
         ) -> Result<Arc<Vec<u8>>>,
     ) -> Result<Commit> {
+        self.publish_main(editor, budget, operations, false, change)
+    }
+
+    pub(super) fn publish_main(
+        &self,
+        editor: DocxEditor,
+        budget: usize,
+        operations: usize,
+        review: bool,
+        change: impl FnOnce(
+            &Arc<Vec<u8>>,
+            &litchi_docx::SemanticLimits,
+            &litchi_docx::document::Snapshot,
+            &WorkEdit,
+        ) -> Result<Arc<Vec<u8>>>,
+    ) -> Result<Commit> {
         let edit = WorkEdit::from(editor)?;
         let source = match &edit {
             WorkEdit::Source(edit) => edit.source()?,
@@ -33,6 +49,12 @@ impl Docx {
             DocxOwner::Source(p) => p.semantic_limits(),
             DocxOwner::Eager(p) => p.semantic_limits(),
         };
+        if review {
+            match self.owner() {
+                DocxOwner::Source(p) => p.check_revision_review_policy()?,
+                DocxOwner::Eager(p) => p.check_revision_review_policy()?,
+            }
+        }
         let after = change(&before, limits, &source, &edit)?;
         if before == after {
             return edit.commit(self);
@@ -51,7 +73,9 @@ impl Docx {
             DocxOwner::Source(package)
                 if self.signature() != crate::format::signature::Signature::RemovalAuthorized =>
             {
-                package.check_document_edit_policy()?;
+                if !review {
+                    package.check_document_edit_policy()?;
+                }
                 let graph = package.document_topology()?;
                 let main = graph.main_document_part()?.partname().clone();
                 let changed = graph.apply_xml_bytes(&main, &before, Arc::clone(&after))?;
@@ -68,7 +92,9 @@ impl Docx {
                             "the main-document editor requires its own package",
                         ));
                     };
-                package.check_document_edit_policy()?;
+                if !review {
+                    package.check_document_edit_policy()?;
+                }
                 let mut edit = package.edit_opc();
                 let main = edit.package().main_document_part()?.partname().clone();
                 edit.package_mut()

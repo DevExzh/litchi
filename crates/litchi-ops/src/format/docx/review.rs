@@ -1,19 +1,20 @@
 //! Review changes in the main story. The native authoring editor groups
 //! paired moves and owns the namespace and deleted-text rewrites.
 
+use super::{Docx, DocxEditor, Node, marks::MarkValue, node::Value, write::Commit};
+use crate::{Code, Error, Result, props::Props, registry::Operation, value::Scalar};
+use litchi_docx::revision::{
+    Reader, RevisionType as R,
+    authoring::{Disposition, content_splices},
+};
+use quick_xml::name::ResolveResult;
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{HashMap, HashSet},
     ops::Range,
     sync::Arc,
 };
 
-use litchi_docx::revision::{Reader, Revision, RevisionType as R};
-use litchi_opc::{BlobPart, OpcPackage, PackURI};
-use quick_xml::{events::Event, name::ResolveResult, reader::NsReader};
-
-use super::{Docx, DocxEditor, Node, marks::MarkValue, node::Value, write::Commit};
-use crate::{Code, Error, Result, props::Props, registry::Operation, value::Scalar};
-
+mod structural;
 fn unsupported(message: &'static str) -> Error {
     super::element::refusal(message)
 }
@@ -42,192 +43,156 @@ impl Docx {
                 )),
             })?;
         }
-        self.change_main(editor, budget, nodes.len(), |before, limits, _, _| {
-            let Some(accept) = accept else {
-                return Ok(Arc::clone(before));
-            };
-            let reader = Reader::new(limits.revisions_value());
-            let all = reader.main_xml(before)?;
-            let mut format = HashSet::new();
-            let mut content = BTreeSet::new();
-            let bom = usize::from(before.starts_with(b"\xef\xbb\xbf")) * 3;
-            for node in nodes {
-                let Value::Mark(mark) = &node.value else {
-                    return Err(unsupported("expected a revision"));
+        let review = accept.is_some() && !nodes.is_empty();
+        self.publish_main(
+            editor,
+            budget,
+            nodes.len(),
+            review,
+            |before, limits, _, _| {
+                let Some(accept) = accept else {
+                    return Ok(Arc::clone(before));
                 };
-                let MarkValue::Revision(visible) = mark.as_ref() else {
-                    return Err(unsupported("expected a revision"));
+                // The visible revision already has a source offset when the projection
+                // preserved the bytes. Only rebind ordinals after an MCE transformation.
+                let matches_source = match self.owner() {
+                    super::DocxOwner::Source(p) => p.document()?.matches_visible_xml(before)?,
+                    super::DocxOwner::Eager(p) => {
+                        p.document()?.part().xml_bytes() == before.as_slice()
+                    },
                 };
-                let index = node
-                    .address
-                    .steps()
-                    .last()
-                    .ok_or_else(|| unsupported("revision position is missing"))?
-                    .ordinal as usize;
-                let raw = all
-                    .get(index)
-                    .filter(|raw| {
-                        raw.revision_type() == visible.revision_type()
-                            && raw.id() == visible.id()
-                            && raw.author() == visible.author()
-                            && raw.date() == visible.date()
-                    })
-                    .ok_or_else(|| unsupported("the revision has no proven source position"))?;
-                match raw.revision_type() {
-                    R::Insert | R::Delete | R::MoveFrom | R::MoveTo => {
-                        content.insert(index);
-                    },
-                    R::FormatChange
-                    | R::SectionPropertiesChange
-                    | R::TablePropertiesChange
-                    | R::RowPropertiesChange
-                    | R::CellPropertiesChange
-                    | R::TablePropertyExceptionsChange
-                    | R::TableGridChange => {
-                        format.insert(offset(raw)? + bom);
-                    },
-                    _ => {
-                        return Err(unsupported(
-                            "the tracked structural change has no supported disposition",
-                        ));
-                    },
-                }
-            }
-            let xml = if format.is_empty() {
-                Arc::clone(before)
-            } else {
-                format_changes(before, &format, accept, budget)?
-            };
-            if content.is_empty() {
-                return Ok(xml);
-            }
-            let contains_format = all
-                .iter()
-                .any(|r| super::objects::revision_type(r) == "format");
-            // The direct-paragraph editor also works when unrelated property
-            // histories elsewhere in the document cannot be reviewed as a group.
-            if contains_format
-                && content
-                    .iter()
-                    .all(|i| matches!(all[*i].revision_type(), R::Insert | R::Delete))
-            {
-                let remaining = reader.main_xml(&xml)?;
-                let selected = selected_content(&all, &content, &remaining)?;
-                if let Some(result) = direct_changes(&xml, &selected, accept, limits)? {
-                    return Ok(result);
-                }
-            }
-            // Only the main story participates in these dispositions. Share
-            // that payload with the native editor and publish its validated
-            // result through the original package, keeping media and other stories cold.
-            let (package, name) = main_story(Arc::clone(&xml), limits)?;
-            let mut edit = package.edit_tracked_revisions();
-            let changes = edit.snapshot_changes()?;
-            let selected = if format.is_empty() {
-                content
-                    .iter()
-                    .map(|i| offset(&all[*i]).map(|n| n + bom))
-                    .collect::<Result<HashSet<_>>>()?
-            } else {
-                selected_content(&all, &content, &reader.main_xml(&xml)?)?
-                    .into_iter()
-                    .map(|byte| byte + bom)
-                    .collect()
-            };
-            let mut matched = 0;
-            let mut groups = BTreeSet::new();
-            for (group, byte) in changes.wrapper_positions() {
-                if selected.contains(&byte) {
-                    groups.insert(group);
-                    matched += 1;
-                }
-            }
-            if matched != selected.len() {
-                return Err(unsupported(
-                    "the selected revisions cannot be matched to their tracked groups",
-                ));
-            }
-            if groups.len() == changes.changes().len() {
-                if accept {
-                    edit.accept_all()?;
+                let physical = if matches_source {
+                    None
                 } else {
-                    edit.reject_all()?;
+                    let mut raw = Reader::new(limits.revisions_value()).main_xml(before)?;
+                    raw.retain(|r| !r.is_historical());
+                    let visible = super::objects::revisions(self)?;
+                    if raw.len() != visible.len()
+                        || !raw.iter().zip(visible).all(|(r, v)| {
+                            r.revision_type() == v.revision_type()
+                                && r.id() == v.id()
+                                && r.author() == v.author()
+                                && r.date() == v.date()
+                                && r.text() == v.text()
+                                && r.original_numbering() == v.original_numbering()
+                        })
+                    {
+                        return Err(unsupported(
+                            "markup compatibility selected a different revision inventory",
+                        ));
+                    }
+                    Some(raw)
+                };
+                let mut selected = HashMap::with_capacity(nodes.len());
+                let origin = litchi_core::xml::ReaderOrigin::of(before);
+                for node in nodes {
+                    let Value::Mark(mark) = &node.value else {
+                        return Err(unsupported("expected a revision"));
+                    };
+                    let MarkValue::Revision(visible) = mark.as_ref() else {
+                        return Err(unsupported("expected a revision"));
+                    };
+                    let index = node
+                        .address
+                        .steps()
+                        .last()
+                        .ok_or_else(|| unsupported("revision position is missing"))?
+                        .ordinal as usize;
+                    let raw = match &physical {
+                        Some(records) => records.get(index).ok_or_else(|| {
+                            unsupported("the revision has no proven source position")
+                        })?,
+                        None => visible,
+                    };
+                    let at = raw
+                        .source_offset()
+                        .and_then(|n| origin.offset(n as u64))
+                        .ok_or_else(|| {
+                            unsupported("the tracked revision has no source position")
+                        })?;
+                    selected.insert(at, raw.revision_type());
                 }
-            } else {
-                for group in groups {
-                    if accept {
-                        edit.accept(group)?;
-                    } else {
-                        edit.reject(group)?;
+                let mut formats = HashSet::new();
+                let mut content = Vec::new();
+                let mut moves = false;
+                for (&at, &kind) in &selected {
+                    match kind {
+                        R::Insert | R::Delete | R::MoveFrom | R::MoveTo => {
+                            content.push(at);
+                            moves |= matches!(kind, R::MoveFrom | R::MoveTo);
+                        },
+                        R::FormatChange
+                        | R::SectionPropertiesChange
+                        | R::RowPropertiesChange
+                        | R::CellPropertiesChange
+                        | R::TablePropertiesChange
+                        | R::TablePropertyExceptionsChange
+                        | R::TableGridChange => {
+                            formats.insert(at);
+                        },
+                        R::Unknown => return Err(unsupported_kind(kind, "unknown revision owner")),
+                        _ => {},
                     }
                 }
-            }
-            Ok(edit
-                .commit()?
-                .into_package()
-                .opc_package()
-                .get_part(&name)?
-                .blob_arc())
-        })
-    }
-}
-
-/// The native reviewer only needs the main story. A shared part in a
-/// transient catalog avoids promoting a positional file and reading its media.
-fn main_story(
-    xml: Arc<Vec<u8>>,
-    limits: &litchi_docx::SemanticLimits,
-) -> Result<(litchi_docx::Package, PackURI)> {
-    let name = PackURI::new("/word/document.xml").map_err(litchi_docx::Error::InvalidUri)?;
-    let mut opc = OpcPackage::new();
-    opc.relate_to(
-        "word/document.xml",
-        litchi_opc::constants::relationship_type::OFFICE_DOCUMENT,
-    );
-    opc.try_add_part(Box::new(BlobPart::new_shared(
-        name.clone(),
-        litchi_opc::constants::content_type::WML_DOCUMENT_MAIN.to_owned(),
-        xml,
-    )))?;
-    Ok((
-        litchi_docx::Package::from_opc_package(opc)?.with_semantic_limits(limits.clone()),
-        name,
-    ))
-}
-
-fn offset(rev: &Revision) -> Result<usize> {
-    rev.source_offset()
-        .ok_or_else(|| unsupported("the tracked revision has no source position"))
-}
-
-fn selected_content(
-    before: &[Revision],
-    selected: &BTreeSet<usize>,
-    after: &[Revision],
-) -> Result<HashSet<usize>> {
-    let inline = |r: &Revision| {
-        matches!(
-            r.revision_type(),
-            R::Insert | R::Delete | R::MoveFrom | R::MoveTo
+                let mut edits = Vec::new();
+                if !content.is_empty() {
+                    let action = if accept {
+                        Disposition::Accept
+                    } else {
+                        Disposition::Reject
+                    };
+                    let result = content_splices(
+                        before,
+                        &content,
+                        moves,
+                        action,
+                        limits.tracked_revisions_value(),
+                    );
+                    edits.extend(result.map_err(|e| {
+                        match e {
+                            litchi_docx::Error::InvalidFormat(reason) => Error::new(
+                                Code::UnsupportedCapability,
+                                format!(
+                                    "cannot review {}: {reason}",
+                                    if moves {
+                                        "tracked move"
+                                    } else {
+                                        "content insertion/deletion"
+                                    }
+                                ),
+                            )
+                            .with_format(litchi_core::FileFormat::Docx),
+                            other => Error::from(other),
+                        }
+                    })?);
+                }
+                // Keeping every wrapper's children cannot split a field or a
+                // paired range. Only structural or content-removing dispositions
+                // need the paragraph/table boundary scan.
+                if selected.iter().all(|(at, kind)| {
+                    formats.contains(at)
+                        || matches!((kind, accept), (R::Insert, true) | (R::Delete, false))
+                }) {
+                    edits.extend(properties::property_edits(
+                        before,
+                        &formats,
+                        accept,
+                        &HashMap::new(),
+                    )?);
+                    return splice(before, edits, budget);
+                }
+                structural::apply(self, before, &selected, &formats, accept, edits, budget)
+            },
         )
-    };
-    let mut current = after.iter().filter(|r| inline(r));
-    let mut offsets = HashSet::new();
-    for (i, r) in before.iter().enumerate().filter(|(_, r)| inline(r)) {
-        let n = current
-            .next()
-            .filter(|n| n.revision_type() == r.revision_type() && n.id() == r.id())
-            .ok_or_else(|| unsupported("a property disposition changed another revision"))?;
-        if selected.contains(&i) {
-            offsets.insert(offset(n)?);
-        }
     }
-    if current.next().is_some() {
-        return Err(unsupported(
-            "a property disposition introduced tracked content",
-        ));
-    }
-    Ok(offsets)
+}
+
+fn unsupported_kind(kind: R, reason: &str) -> Error {
+    Error::new(
+        Code::UnsupportedCapability,
+        format!("cannot review {kind}: {reason}"),
+    )
+    .with_format(litchi_core::FileFormat::Docx)
 }
 
 fn word(ns: ResolveResult<'_>) -> bool {
@@ -238,97 +203,14 @@ fn bad_xml(error: quick_xml::Error) -> Error {
     litchi_docx::Error::Xml(error.to_string()).into()
 }
 
-fn direct_changes(
-    xml: &Arc<Vec<u8>>,
-    selected: &HashSet<usize>,
-    accept: bool,
-    limits: &litchi_docx::SemanticLimits,
-) -> Result<Option<Arc<Vec<u8>>>> {
-    use litchi_core::Position;
-    use litchi_docx::document::{RevisionAction, RevisionKind, RevisionSelector};
-    let mut reader = NsReader::from_reader(xml.as_slice());
-    let mut depth = 0usize;
-    let (mut body, mut p) = (None, None);
-    let (mut paragraphs, mut inserts, mut deletes) = (0, 0, 0);
-    let mut selectors = Vec::new();
-    loop {
-        let byte = reader.buffer_position() as usize;
-        let event = reader.read_event().map_err(bad_xml)?;
-        let empty = matches!(event, Event::Empty(_));
-        match event {
-            Event::Start(e) | Event::Empty(e) => {
-                let (ns, name) = reader.resolver().resolve_element(e.name());
-                if word(ns) {
-                    match name.as_ref() {
-                        b"body" if depth == 1 && !empty => body = Some(depth + 1),
-                        b"p" if body == Some(depth) => {
-                            p = (!empty).then_some(depth + 1);
-                            paragraphs += 1;
-                            inserts = 0;
-                            deletes = 0;
-                        },
-                        b"ins" | b"del" if p == Some(depth) => {
-                            let (kind, counter) = if name.as_ref() == b"ins" {
-                                (RevisionKind::Insertion, &mut inserts)
-                            } else {
-                                (RevisionKind::Deletion, &mut deletes)
-                            };
-                            if selected.contains(&byte) {
-                                selectors.push(RevisionSelector::new(
-                                    Position::new(paragraphs - 1),
-                                    kind,
-                                    Position::new(*counter),
-                                ));
-                            }
-                            *counter += 1;
-                        },
-                        _ => {},
-                    }
-                }
-                if !empty {
-                    depth += 1;
-                }
-            },
-            Event::End(_) => {
-                if p == Some(depth) {
-                    p = None;
-                }
-                if body == Some(depth) {
-                    body = None;
-                }
-                depth -= 1;
-            },
-            Event::Eof => break,
-            _ => {},
-        }
-    }
-    if selectors.len() != selected.len() {
-        return Ok(None);
-    }
-    let (package, _) = main_story(Arc::clone(xml), limits)?;
-    let mut tree = package.edit()?;
-    for selector in selectors.into_iter().rev() {
-        tree.apply_revision(
-            selector,
-            if accept {
-                RevisionAction::Accept
-            } else {
-                RevisionAction::Reject
-            },
-        )?;
-    }
-    Ok(Some(tree.projected()?.shared_xml()?))
-}
-
 mod properties;
-use properties::format_changes;
 
 pub(super) fn splice(
     xml: &[u8],
     mut replacements: Vec<(Range<usize>, Vec<u8>)>,
     budget: usize,
 ) -> Result<Arc<Vec<u8>>> {
-    replacements.sort_unstable_by_key(|r| r.0.start);
+    replacements.sort_by_key(|r| (r.0.start, r.0.end));
     let length = replacements
         .iter()
         .try_fold(xml.len(), |length, (range, data)| {

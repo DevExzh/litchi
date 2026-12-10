@@ -27,6 +27,15 @@ impl Package {
         document_policy::validate_changed_document(self)
     }
 
+    /// Check whether existing tracked changes may be reviewed on this package.
+    /// Enforced protection still applies when tracking is enabled.
+    ///
+    /// # Errors
+    /// Returns the native protection, settings or source error.
+    pub fn check_revision_review_policy(&self) -> Result<()> {
+        document_policy::validate_document_policy(self, true)
+    }
+
     /// Start a bounded composition tied to this owner's complete artifact.
     /// Reopened equal-content sources may publish it, while an untouched-part
     /// change is refused before document staging.
