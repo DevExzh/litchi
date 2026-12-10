@@ -1,0 +1,489 @@
+use super::*;
+
+fn number_format(value: &str) -> Option<NumberFormat> {
+    Some(NumberFormat(match value {
+        "1" => 0,
+        "I" => 1,
+        "i" => 2,
+        "A" => 3,
+        "a" => 4,
+        "" => 255,
+        _ => return None,
+    }))
+}
+
+fn list_level(level: u8) -> ListLevel {
+    ListLevel {
+        start: 1,
+        format: NumberFormat::DECIMAL,
+        text: vec![LevelText::Level(level), LevelText::Literal(".".into())],
+        alignment: LevelAlignment::Left,
+        suffix: LevelSuffix::Tab,
+        restart_after: None,
+        legal: false,
+        style: None,
+        paragraph: ParaProps::default(),
+        run: RunProps::default(),
+    }
+}
+
+impl<'a> Reader<'a, '_, '_> {
+    pub(super) fn list_definition(&mut self, name: &'a str, n: Element<'a>) -> Result<()> {
+        let mut levels = Vec::new();
+        for c in n.children().filter(Node::is_element) {
+            let Some(level) = c
+                .attribute((TEXTNS, "level"))
+                .and_then(|v| v.parse::<u8>().ok())
+                .filter(|v| (1..=9).contains(v))
+                .map(|v| v - 1)
+            else {
+                self.loss(Category::Numbering)?;
+                continue;
+            };
+            while levels.len() <= usize::from(level) {
+                levels.push(list_level(levels.len() as u8));
+            }
+            let l = &mut levels[usize::from(level)];
+            l.start = c
+                .attribute((TEXTNS, "start-value"))
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1);
+            if c.has_tag_name((TEXTNS, "list-level-style-bullet")) {
+                l.format = NumberFormat(23);
+                l.text = vec![LevelText::Literal(
+                    c.attribute((TEXTNS, "bullet-char"))
+                        .unwrap_or("•")
+                        .to_owned(),
+                )];
+            } else if c.has_tag_name((TEXTNS, "list-level-style-number")) {
+                l.format = match number_format(c.attribute((STYLENS, "num-format")).unwrap_or("1"))
+                {
+                    Some(v) => v,
+                    None => {
+                        self.loss(Category::Numbering)?;
+                        NumberFormat::DECIMAL
+                    },
+                };
+                l.text.clear();
+                if let Some(prefix) = c.attribute((STYLENS, "num-prefix")) {
+                    l.text.push(LevelText::Literal(prefix.into()));
+                }
+                let ancestors = c
+                    .attribute((TEXTNS, "display-levels"))
+                    .and_then(|v| v.parse::<u8>().ok())
+                    .unwrap_or(1);
+                for index in (level + 1).saturating_sub(ancestors)..=level {
+                    l.text.push(LevelText::Level(index));
+                    if index < level {
+                        l.text.push(LevelText::Literal(".".into()));
+                    }
+                }
+                if let Some(suffix) = c.attribute((STYLENS, "num-suffix")) {
+                    l.text.push(LevelText::Literal(suffix.into()));
+                }
+            } else {
+                self.loss(Category::Numbering)?;
+            }
+            if let Some(p) = child(c, STYLENS, "list-level-properties") {
+                l.alignment = match p.attribute((FONS, "text-align")) {
+                    Some("end" | "right") => LevelAlignment::Right,
+                    Some("center") => LevelAlignment::Center,
+                    _ => LevelAlignment::Left,
+                };
+                if let Some(a) = child(p, STYLENS, "list-level-label-alignment") {
+                    l.suffix = match a.attribute((TEXTNS, "label-followed-by")) {
+                        Some("space") => LevelSuffix::Space,
+                        Some("nothing") => LevelSuffix::Nothing,
+                        _ => LevelSuffix::Tab,
+                    };
+                    l.paragraph.indent_left = a.attribute((FONS, "margin-left")).and_then(twips);
+                    l.paragraph.indent_first_line =
+                        a.attribute((FONS, "text-indent")).and_then(twips);
+                }
+            }
+        }
+        let index = self.doc.numbering.definitions.len();
+        self.doc.numbering.definitions.push(ListDefinition {
+            id: index as u32 + 1,
+            template: None,
+            kind: ListKind::Multi,
+            levels,
+            name: Some(name.into()),
+        });
+        self.list_defs.insert(name, index);
+        Ok(())
+    }
+
+    pub(super) fn list_instance(
+        &mut self,
+        n: Element<'a>,
+        parent: Option<NumberingRef>,
+    ) -> Result<NumberingRef> {
+        let name = n.attribute((TEXTNS, "style-name"));
+        let level = parent.map_or(0, |v| v.level + 1);
+        if level > 8 {
+            self.loss(Category::Numbering)?;
+        }
+        let parent_instance = parent.and_then(|p| p.instance);
+        let def = name
+            .and_then(|v| self.list_defs.get(v).copied())
+            .or_else(|| parent_instance.map(|i| self.doc.numbering.instances[i].definition));
+        let def = match def {
+            Some(i) => i,
+            None => {
+                self.loss(Category::Numbering)?;
+                let i = self.doc.numbering.definitions.len();
+                self.doc.numbering.definitions.push(ListDefinition {
+                    id: i as u32 + 1,
+                    template: None,
+                    kind: ListKind::Multi,
+                    levels: (0..9).map(list_level).collect(),
+                    name: name.map(str::to_owned),
+                });
+                i
+            },
+        };
+        let continued = n
+            .attribute((TEXTNS, "continue-list"))
+            .and_then(|v| self.list_ids.get(v.trim_start_matches('#')).copied())
+            .or_else(|| {
+                (n.attribute((TEXTNS, "continue-numbering")) == Some("true"))
+                    .then(|| self.last_list.get(&def).copied())
+                    .flatten()
+            })
+            .or_else(|| {
+                parent_instance.filter(|i| self.doc.numbering.instances[*i].definition == def)
+            });
+        let instance = continued.unwrap_or_else(|| {
+            let i = self.doc.numbering.instances.len();
+            self.doc.numbering.instances.push(ListInstance {
+                definition: def,
+                start_overrides: Vec::new(),
+            });
+            i
+        });
+        self.last_list.insert(def, instance);
+        if let Some(id) = n.attribute((XMLNS, "id")) {
+            self.list_ids.insert(id, instance);
+        }
+        Ok(NumberingRef {
+            instance: Some(instance),
+            level: level.min(8),
+        })
+    }
+
+    pub(super) fn mark_section(&mut self, n: Element<'a>, name: &'a str, at: usize) {
+        let master = self
+            .styles
+            .node(n, "paragraph", name)
+            .and_then(|s| s.attribute((STYLENS, "master-page-name")))
+            .and_then(|s| {
+                self.masters
+                    .iter()
+                    .copied()
+                    .find(|m| m.attribute((STYLENS, "name")) == Some(s))
+            });
+        if let Some(m) = master {
+            self.section_starts.push((
+                at,
+                m,
+                n.ancestors().find(|a| a.has_tag_name((TEXTNS, "section"))),
+            ));
+        }
+    }
+
+    pub(super) fn sections(&mut self) -> Result<()> {
+        let Some(first) = self.masters.first().copied() else {
+            return Ok(());
+        };
+        let mut starts = std::mem::take(&mut self.section_starts);
+        if starts.first().is_none_or(|v| v.0 > 0) {
+            starts.insert(0, (0, first, None));
+        }
+        for (i, (_, master, region)) in starts.iter().copied().enumerate() {
+            let mut s = Section {
+                end: starts.get(i + 1).map_or(self.doc.body.len(), |v| v.0),
+                props: SectionProps::default(),
+                headers: Default::default(),
+                footers: Default::default(),
+            };
+            let layout = master
+                .attribute((STYLENS, "page-layout-name"))
+                .and_then(|name| self.layouts.get(name))
+                .copied();
+            if let Some(p) = layout.and_then(|l| child(l, STYLENS, "page-layout-properties")) {
+                let len = |ns, attr| p.attribute((ns, attr)).and_then(twips);
+                let props = &mut s.props;
+                if let Some(v) = len(FONS, "page-width") {
+                    props.page_width = v.max(1) as u32;
+                }
+                if let Some(v) = len(FONS, "page-height") {
+                    props.page_height = v.max(1) as u32;
+                }
+                let margin = len(FONS, "margin");
+                if let Some(v) = len(FONS, "margin-left").or(margin) {
+                    props.margin_left = v.max(0) as u32;
+                }
+                if let Some(v) = len(FONS, "margin-right").or(margin) {
+                    props.margin_right = v.max(0) as u32;
+                }
+                if let Some(v) = len(FONS, "margin-top").or(margin) {
+                    props.margin_top = v;
+                }
+                if let Some(v) = len(FONS, "margin-bottom").or(margin) {
+                    props.margin_bottom = v;
+                }
+                props.landscape = p.attribute((STYLENS, "print-orientation")) == Some("landscape");
+                props.right_to_left = p.attribute((STYLENS, "writing-mode")) == Some("rl-tb");
+                props.page_number_format =
+                    p.attribute((STYLENS, "num-format")).and_then(number_format);
+                if let Some(c) = child(p, STYLENS, "columns") {
+                    props.columns = self.columns(c)?;
+                }
+            }
+            if let Some(c) = region
+                .and_then(|n| {
+                    self.styles
+                        .node(n, "section", n.attribute((TEXTNS, "style-name"))?)
+                })
+                .and_then(|n| child(n, STYLENS, "section-properties"))
+                .and_then(|n| child(n, STYLENS, "columns"))
+            {
+                s.props.columns = self.columns(c)?;
+            }
+            for n in master.children().filter(Node::is_element) {
+                let (slot, story) = match tag(n) {
+                    (STYLENS, "header") => (&mut s.headers.default, Story::Header),
+                    (STYLENS, "footer") => (&mut s.footers.default, Story::Footer),
+                    (STYLENS, "header-first") => (&mut s.headers.first, Story::Header),
+                    (STYLENS, "footer-first") => (&mut s.footers.first, Story::Footer),
+                    (STYLENS, "header-left") => (&mut s.headers.even, Story::Header),
+                    (STYLENS, "footer-left") => (&mut s.footers.even, Story::Footer),
+                    _ => {
+                        self.loss(Category::HeadersFooters)?;
+                        continue;
+                    },
+                };
+                if n.attribute((STYLENS, "display")) != Some("false") {
+                    *slot = Some(self.substory(n, story)?);
+                }
+            }
+            s.props.title_page = s.headers.first.is_some() || s.footers.first.is_some();
+            self.doc.settings.even_and_odd_headers |=
+                s.headers.even.is_some() || s.footers.even.is_some();
+            if let Some(l) = layout {
+                for (family, active, margin, distance) in [
+                    (
+                        "header-style",
+                        !s.headers.is_empty(),
+                        &mut s.props.margin_top,
+                        &mut s.props.header_distance,
+                    ),
+                    (
+                        "footer-style",
+                        !s.footers.is_empty(),
+                        &mut s.props.margin_bottom,
+                        &mut s.props.footer_distance,
+                    ),
+                ] {
+                    if active {
+                        *distance = margin.unsigned_abs();
+                        if let Some(p) = child(l, STYLENS, family)
+                            .and_then(|v| child(v, STYLENS, "header-footer-properties"))
+                        {
+                            *margin = margin.saturating_add(
+                                p.attribute((FONS, "min-height"))
+                                    .and_then(twips)
+                                    .unwrap_or(0),
+                            );
+                        }
+                    }
+                }
+            }
+            self.doc.sections.push(s);
+        }
+        Ok(())
+    }
+
+    fn columns(&mut self, c: Element<'_>) -> Result<Columns> {
+        let cols = Columns {
+            count: c
+                .attribute((FONS, "column-count"))
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(1),
+            space: c
+                .attribute((FONS, "column-gap"))
+                .and_then(twips)
+                .unwrap_or(0)
+                .max(0) as u32,
+            separator: child(c, STYLENS, "column-sep").is_some(),
+            ..Default::default()
+        };
+        if child(c, STYLENS, "column").is_some() {
+            self.loss(Category::Sections)?;
+        }
+        Ok(cols)
+    }
+
+    pub(super) fn table(&mut self, t: Element<'a>) -> Result<Table> {
+        let mut table = Table::default();
+        if let Some(style) = self.table_style(t, "table") {
+            table.props.width = style
+                .attribute((STYLENS, "width"))
+                .and_then(twips)
+                .map(Width::Twips);
+            table.props.alignment = match style.attribute((TABLENS, "align")) {
+                Some("left") => Some(TableAlignment::Left),
+                Some("right") => Some(TableAlignment::Right),
+                Some("center") => Some(TableAlignment::Center),
+                _ => None,
+            };
+        }
+        let mut vertical = HashMap::<usize, (usize, u16)>::new();
+        for n in t.descendants().filter(|n| {
+            n.is_element()
+                && n.ancestors()
+                    .skip(1)
+                    .find(|a| a.has_tag_name((TABLENS, "table")))
+                    == Some(t)
+        }) {
+            if n.has_tag_name((TABLENS, "table-column")) {
+                let count = repeat(n, "number-columns-repeated")?;
+                self.charge(count.saturating_mul(size_of::<i32>()))?;
+                let width = self
+                    .table_style(n, "table-column")
+                    .and_then(|p| p.attribute((STYLENS, "column-width")))
+                    .and_then(twips)
+                    .unwrap_or(0);
+                table.grid.extend(std::iter::repeat_n(width, count));
+            } else if n.has_tag_name((TABLENS, "table-row")) {
+                let repeat_rows = repeat(n, "number-rows-repeated")?;
+                self.charge(repeat_rows.saturating_mul(size_of::<Row>()))?;
+                for _ in 0..repeat_rows {
+                    let mut row = Row::default();
+                    row.props.header = n
+                        .ancestors()
+                        .any(|v| v.has_tag_name((TABLENS, "table-header-rows")));
+                    if let Some(s) = self.table_style(n, "table-row") {
+                        row.props.height = s
+                            .attribute((STYLENS, "row-height"))
+                            .and_then(twips)
+                            .and_then(|v| v.try_into().ok())
+                            .map(RowHeight::Exact)
+                            .or_else(|| {
+                                s.attribute((STYLENS, "min-row-height"))
+                                    .and_then(twips)?
+                                    .try_into()
+                                    .ok()
+                                    .map(RowHeight::AtLeast)
+                            });
+                    }
+                    let mut column = 0usize;
+                    for c in n.children().filter(Node::is_element) {
+                        let count = repeat(c, "number-columns-repeated")?;
+                        self.charge(count.saturating_mul(size_of::<Cell>()))?;
+                        for _ in 0..count {
+                            if c.has_tag_name((TABLENS, "covered-table-cell")) {
+                                if let Some(&(last, span)) = vertical.get(&column)
+                                    && last >= table.rows.len()
+                                {
+                                    row.cells.push(Cell {
+                                        props: CellProps {
+                                            grid_span: span,
+                                            vertical_merge: Some(VerticalMerge::Continue),
+                                            ..Default::default()
+                                        },
+                                        blocks: vec![Block::Paragraph(Paragraph::default())],
+                                    });
+                                }
+                            } else if c.has_tag_name((TABLENS, "table-cell")) {
+                                let mut cell = Cell {
+                                    blocks: self.blocks(c, None)?,
+                                    ..Default::default()
+                                };
+                                let span = repeat(c, "number-columns-spanned")?;
+                                cell.props.grid_span = span
+                                    .try_into()
+                                    .map_err(|_| invalid("ODT cell span exceeds Word grid"))?;
+                                let height = repeat(c, "number-rows-spanned")?;
+                                if height > 1 {
+                                    cell.props.vertical_merge = Some(VerticalMerge::Restart);
+                                    vertical.insert(
+                                        column,
+                                        (
+                                            table.rows.len().saturating_add(height - 1),
+                                            cell.props.grid_span,
+                                        ),
+                                    );
+                                }
+                                cell.props.width = table
+                                    .grid
+                                    .get(column..column.saturating_add(span))
+                                    .and_then(|v| v.iter().try_fold(0i32, |a, b| a.checked_add(*b)))
+                                    .filter(|v| *v > 0);
+                                if let Some(p) = self.table_style(c, "table-cell") {
+                                    cell_style(p, &mut cell.props);
+                                }
+                                if cell.blocks.is_empty() {
+                                    cell.blocks.push(Block::Paragraph(Paragraph::default()));
+                                }
+                                row.cells.push(cell);
+                            } else {
+                                self.loss(Category::Tables)?;
+                            }
+                            column += 1;
+                        }
+                    }
+                    table.rows.push(row);
+                }
+            }
+        }
+        Ok(table)
+    }
+
+    fn table_style(&self, n: Element<'a>, family: &'a str) -> Option<Element<'a>> {
+        let style = self
+            .styles
+            .node(n, family, n.attribute((TABLENS, "style-name"))?)?;
+        child(style, STYLENS, &format!("{family}-properties"))
+    }
+}
+
+fn repeat(n: Element<'_>, name: &str) -> Result<usize> {
+    let value = n
+        .attribute((TABLENS, name))
+        .unwrap_or("1")
+        .parse::<usize>()
+        .map_err(|_| invalid("invalid ODT table repeat or span"))?;
+    SemanticLimits::DEFAULT
+        .check_usize(SemanticLimitKind::Units, value)
+        .map_err(read_error)?;
+    Ok(value.max(1))
+}
+
+fn cell_style(p: Element<'_>, c: &mut CellProps) {
+    c.shading = p
+        .attribute((FONS, "background-color"))
+        .and_then(styles::shade);
+    c.vertical_align = match p.attribute((STYLENS, "vertical-align")) {
+        Some("middle") => Some(CellVerticalAlign::Center),
+        Some("top") => Some(CellVerticalAlign::Top),
+        Some("bottom") => Some(CellVerticalAlign::Bottom),
+        _ => None,
+    };
+    for (side, edge, margin) in [
+        ("top", &mut c.borders.top, &mut c.margins.top),
+        ("bottom", &mut c.borders.bottom, &mut c.margins.bottom),
+        ("left", &mut c.borders.left, &mut c.margins.left),
+        ("right", &mut c.borders.right, &mut c.margins.right),
+    ] {
+        *edge = p
+            .attribute((FONS, format!("border-{side}").as_str()))
+            .or_else(|| p.attribute((FONS, "border")))
+            .and_then(styles::border);
+        *margin = p
+            .attribute((FONS, format!("padding-{side}").as_str()))
+            .or_else(|| p.attribute((FONS, "padding")))
+            .and_then(twips);
+    }
+}

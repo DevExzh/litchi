@@ -247,7 +247,7 @@ macro_rules! overlay {
     };
 }
 
-fn overlay_run(base: &mut RunProps, over: &RunProps) {
+pub(super) fn overlay_run(base: &mut RunProps, over: &RunProps) {
     overlay!(base, over;
         bold, bold_cs, italic, italic_cs, underline, underline_color, strike, double_strike,
         caps, small_caps, hidden, outline, shadow, emboss, imprint, no_proof, vertical,
@@ -257,7 +257,7 @@ fn overlay_run(base: &mut RunProps, over: &RunProps) {
     overlay!(base.language, over.language; latin, east_asia, bidi);
 }
 
-fn overlay_paragraph(base: &mut ParaProps, over: &ParaProps) {
+pub(super) fn overlay_paragraph(base: &mut ParaProps, over: &ParaProps) {
     overlay!(base, over;
         alignment, indent_left, indent_right, indent_first_line, indent_left_chars,
         indent_right_chars, indent_first_line_chars, space_before, space_after,

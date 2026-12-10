@@ -92,7 +92,7 @@ fn through_ir(
 mod word {
     use litchi_core::FileFormat;
 
-    use crate::error::{Error, Result};
+    use crate::error::Result;
     use crate::options::Options;
     use crate::report::Converted;
 
@@ -102,16 +102,18 @@ mod word {
         input: &[u8],
         options: &Options,
     ) -> Result<Converted<Vec<u8>>> {
-        #[cfg(feature = "odt")]
-        if target == FileFormat::Odt && matches!(source, FileFormat::Doc | FileFormat::Docx) {
+        #[cfg(any(feature = "odt", feature = "rtf"))]
+        {
             let mut recorder = crate::report::Recorder::new(options);
             let document = crate::word::read_ir(source, target, input, &mut recorder)?;
             let output = crate::word::write_ir(document, source, target, &mut recorder)?;
-            return Ok(recorder.finish(output));
+            Ok(recorder.finish(output))
         }
-        #[cfg(not(feature = "odt"))]
-        let _ = (input, options);
-        Err(Error::not_implemented(source, target))
+        #[cfg(not(any(feature = "odt", feature = "rtf")))]
+        {
+            let _ = (input, options);
+            Err(crate::Error::not_implemented(source, target))
+        }
     }
 }
 
@@ -136,8 +138,6 @@ mod tests {
     #[test]
     fn pairs_without_adapters_are_not_implemented() {
         let cases = [
-            (FileFormat::Odt, FileFormat::Docx, cfg!(feature = "odt")),
-            (FileFormat::Doc, FileFormat::Rtf, cfg!(feature = "rtf")),
             (FileFormat::Ods, FileFormat::Xls, cfg!(feature = "ods")),
             (FileFormat::Odp, FileFormat::Pptx, cfg!(feature = "odp")),
         ];

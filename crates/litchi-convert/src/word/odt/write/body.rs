@@ -5,6 +5,7 @@ use super::lists::Lists;
 use super::sections::Transition;
 use super::*;
 use crate::shared::odf::units::emu_to_cm;
+use crate::word::inline_props;
 
 #[derive(Default)]
 pub(super) struct Flow {
@@ -27,28 +28,6 @@ impl Flow {
             w.loss(Category::Fields, loc)?;
         }
         Ok(())
-    }
-}
-
-fn inline_props(inline: &Inline) -> Option<&RunProps> {
-    match inline {
-        Inline::Text { props, .. }
-        | Inline::Break { props, .. }
-        | Inline::Symbol { props, .. }
-        | Inline::FieldCode { props, .. }
-        | Inline::NoteReference { props, .. }
-        | Inline::NoteMark { props, .. }
-        | Inline::CommentReference { props, .. }
-        | Inline::Equation { props, .. }
-        | Inline::TextBox { props, .. } => Some(props),
-        Inline::Tab(p)
-        | Inline::NoBreakHyphen(p)
-        | Inline::SoftHyphen(p)
-        | Inline::FieldBegin(p)
-        | Inline::FieldSeparator(p)
-        | Inline::FieldEnd(p) => Some(p),
-        Inline::Picture(p) => Some(&p.props),
-        _ => None,
     }
 }
 

@@ -8,6 +8,8 @@ mod bridge;
 mod from_doc;
 #[cfg(feature = "odt")]
 mod odt;
+#[cfg(feature = "rtf")]
+mod rtf;
 mod to_doc;
 
 /// The neutral word-processing model: the leaf crate's composition model.
@@ -21,6 +23,30 @@ use crate::convert::write_limited;
 use crate::error::{Error, Result, Unsupported};
 use crate::options::Options;
 use crate::report::{Category, Converted, Location, Reason, Recorder, Story};
+
+#[cfg(any(feature = "odt", feature = "rtf"))]
+fn inline_props(inline: &model::Inline) -> Option<&model::RunProps> {
+    use model::Inline;
+    match inline {
+        Inline::Text { props, .. }
+        | Inline::Break { props, .. }
+        | Inline::Symbol { props, .. }
+        | Inline::FieldCode { props, .. }
+        | Inline::NoteReference { props, .. }
+        | Inline::NoteMark { props, .. }
+        | Inline::CommentReference { props, .. }
+        | Inline::Equation { props, .. }
+        | Inline::TextBox { props, .. } => Some(props),
+        Inline::Tab(p)
+        | Inline::NoBreakHyphen(p)
+        | Inline::SoftHyphen(p)
+        | Inline::FieldBegin(p)
+        | Inline::FieldSeparator(p)
+        | Inline::FieldEnd(p) => Some(p),
+        Inline::Picture(p) => Some(&p.props),
+        _ => None,
+    }
+}
 
 fn bounded_usize(value: u64) -> Result<usize> {
     usize::try_from(value).map_err(|_| {
@@ -72,9 +98,17 @@ pub fn doc_to_docx(
     options: &Options,
 ) -> Result<Converted<litchi_docx::Package>> {
     let mut recorder = Recorder::new(options);
-    let mut document = from_doc::read(source, &mut recorder)?;
+    let document = from_doc::read(source, &mut recorder)?;
     audit_source_doc_shape(source, &document, &mut recorder)?;
-    prepare_images(&mut document, &mut recorder)?;
+    let package = write_docx(document, &mut recorder)?;
+    Ok(recorder.finish(package))
+}
+
+fn write_docx(
+    mut document: model::Document,
+    recorder: &mut Recorder<'_>,
+) -> Result<litchi_docx::Package> {
+    prepare_images(&mut document, recorder)?;
     // A part too large for the package's own reader is refused here, as
     // `litchi_docx::Error::ComposeLimit`, before any output exists.
     let compose_options = litchi_docx::compose::Options::new()
@@ -82,9 +116,9 @@ pub fn doc_to_docx(
         .map_err(|error| Error::write(FileFormat::Docx, error))?;
     let written = litchi_docx::compose::write_with_options(&document, compose_options)
         .map_err(|error| Error::write(FileFormat::Docx, error))?;
-    bridge::record(&written.notices, &mut recorder)?;
-    audit_compose_shape(document, &written.package, &mut recorder)?;
-    Ok(recorder.finish(written.package))
+    bridge::record(&written.notices, recorder)?;
+    audit_compose_shape(document, &written.package, recorder)?;
+    Ok(written.package)
 }
 
 fn audit_source_doc_shape(
@@ -163,15 +197,23 @@ fn finish_doc(
     document: model::Document,
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<litchi_doc::Package>> {
+    let package = write_doc(document, &mut recorder)?;
+    Ok(recorder.finish(package))
+}
+
+fn write_doc(
+    document: model::Document,
+    recorder: &mut Recorder<'_>,
+) -> Result<litchi_doc::Package> {
     let expected = recorder
         .options()
         .verify_output
         .then(|| DocContent::from_model(&document));
-    let package = to_doc::write(document, &mut recorder)?;
+    let package = to_doc::write(document, recorder)?;
     if let Some(expected) = expected {
-        audit_doc_shape(expected, &package, &mut recorder)?;
+        audit_doc_shape(expected, &package, recorder)?;
     }
-    Ok(recorder.finish(package))
+    Ok(package)
 }
 
 #[cfg(test)]
@@ -776,7 +818,7 @@ fn prepare_images(document: &mut model::Document, recorder: &mut Recorder<'_>) -
     Ok(())
 }
 
-#[cfg(feature = "odt")]
+#[cfg(any(feature = "odt", feature = "rtf"))]
 pub(crate) fn read_ir(
     source: FileFormat,
     target: FileFormat,
@@ -810,11 +852,15 @@ pub(crate) fn read_ir(
             .map_err(|error| Error::read(source, error))?;
             read_docx(&package, recorder)
         },
+        #[cfg(feature = "odt")]
+        FileFormat::Odt => odt::read::read(input, recorder),
+        #[cfg(feature = "rtf")]
+        FileFormat::Rtf => rtf::read::read(input, recorder),
         _ => Err(Error::not_implemented(source, target)),
     }
 }
 
-#[cfg(feature = "odt")]
+#[cfg(any(feature = "odt", feature = "rtf"))]
 pub(crate) fn write_ir(
     document: model::Document,
     source: FileFormat,
@@ -822,7 +868,26 @@ pub(crate) fn write_ir(
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
     match target {
+        #[cfg(feature = "odt")]
         FileFormat::Odt => odt::write::write(&document, recorder),
+        #[cfg(feature = "rtf")]
+        FileFormat::Rtf => rtf::write::write(&document, recorder),
+        FileFormat::Docx => {
+            let output = write_docx(document, recorder)?;
+            write_limited(
+                recorder.options(),
+                |sink| output.write_to(sink),
+                |e| Error::write(target, e),
+            )
+        },
+        FileFormat::Doc => {
+            let output = write_doc(document, recorder)?;
+            write_limited(
+                recorder.options(),
+                |sink| output.write_to(sink),
+                |e| Error::write(target, e),
+            )
+        },
         _ => Err(Error::not_implemented(source, target)),
     }
 }

@@ -1,0 +1,182 @@
+use crate::word::model::*;
+use litchi_core::RGBColor;
+use litchi_rtf::raw as r;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub(super) struct Styles {
+    pub(super) paragraphs: HashMap<u16, usize>,
+    pub(super) characters: HashMap<u16, usize>,
+    pub(super) lists: HashMap<i32, usize>,
+}
+
+impl Styles {
+    pub(super) fn run(&self, f: &r::Formatting, raw: &r::Tree<'_>) -> RunProps {
+        let color = |index| {
+            let t = raw.color_table();
+            (!t.is_automatic(index))
+                .then(|| {
+                    t.colors()
+                        .get(usize::from(index))
+                        .map(|c| RGBColor::new(c.red, c.green, c.blue))
+                })
+                .flatten()
+        };
+        let font = raw
+            .font_table()
+            .get(f.font_ref)
+            .map(|font| font.name.to_string());
+        let shading = f
+            .background_color
+            .or(f.highlight_color)
+            .and_then(color)
+            .map(|fill| Shading {
+                color: None,
+                fill: Some(fill),
+                pattern: ShadingPattern(0),
+            });
+        RunProps {
+            style: f
+                .character_style
+                .and_then(|v| self.characters.get(&v).copied()),
+            bold: Some(f.bold),
+            italic: Some(f.italic),
+            underline: Some(underline(f.underline)),
+            strike: Some(f.strike),
+            double_strike: Some(f.double_strike),
+            caps: Some(f.all_caps),
+            small_caps: Some(f.smallcaps),
+            hidden: Some(f.hidden),
+            outline: Some(f.outline),
+            shadow: f.shadow.then_some(true),
+            emboss: f.emboss.then_some(true),
+            imprint: f.imprint.then_some(true),
+            no_proof: f.no_proof.then_some(true),
+            vertical: if f.superscript {
+                Some(VerticalAlign::Superscript)
+            } else if f.subscript {
+                Some(VerticalAlign::Subscript)
+            } else {
+                None
+            },
+            size: Some(f.font_size.get()),
+            fonts: Fonts {
+                ascii: font.clone(),
+                high_ansi: font,
+                ..Default::default()
+            },
+            color: Some(color(f.color_ref)),
+            underline_color: f.underline_color.and_then(color),
+            shading,
+            spacing: (f.char_spacing != 0)
+                .then(|| i16::try_from(f.char_spacing).ok())
+                .flatten(),
+            kerning: (f.kerning > 0)
+                .then(|| u16::try_from(f.kerning).ok())
+                .flatten(),
+            scale: (f.char_scale > 0 && f.char_scale != 100)
+                .then(|| u16::try_from(f.char_scale).ok())
+                .flatten(),
+            language: Languages {
+                latin: f.language.map(|v| v.value()),
+                east_asia: f.east_asian_language.map(|v| v.value()),
+                bidi: None,
+            },
+            right_to_left: f.direction.map(|v| v == r::TextDirection::RightToLeft),
+            complex_script: f.complex_script,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn paragraph(&self, p: &r::Paragraph) -> ParaProps {
+        ParaProps {
+            style: p
+                .paragraph_style
+                .and_then(|id| self.paragraphs.get(&id).copied()),
+            alignment: Some(match p.alignment {
+                r::Alignment::Left => Alignment::Left,
+                r::Alignment::Right => Alignment::Right,
+                r::Alignment::Center => Alignment::Center,
+                r::Alignment::Justify => Alignment::Justify,
+            }),
+            indent_left: Some(p.indentation.left),
+            indent_right: Some(p.indentation.right),
+            indent_first_line: Some(p.indentation.first_line),
+            space_before: u16::try_from(p.spacing.before).ok(),
+            space_after: u16::try_from(p.spacing.after).ok(),
+            line_spacing: u16::try_from(p.spacing.line.unsigned_abs())
+                .ok()
+                .filter(|v| *v > 0)
+                .map(|v| {
+                    if p.spacing.line_multiple {
+                        LineSpacing::Auto(v)
+                    } else if p.spacing.line < 0 {
+                        LineSpacing::Exact(v)
+                    } else {
+                        LineSpacing::AtLeast(v)
+                    }
+                }),
+            keep_next: Some(p.keep_next),
+            keep_lines: Some(p.keep_together),
+            page_break_before: Some(p.page_break_before),
+            widow_control: Some(p.widow_control),
+            suppress_line_numbers: p.no_line_numbering.then_some(true),
+            outline_level: p.outline_level,
+            bidi: p.direction.map(|v| v == r::TextDirection::RightToLeft),
+            numbering: p.list_override.and_then(|id| {
+                self.lists.get(&id).map(|&i| NumberingRef {
+                    instance: Some(i),
+                    level: p.list_level.unwrap_or(0),
+                })
+            }),
+            tabs: p
+                .tab_stops
+                .as_slice()
+                .iter()
+                .map(|t| TabStop {
+                    position: t.position,
+                    alignment: match t.alignment {
+                        r::TabAlignment::Left => TabAlignment::Left,
+                        r::TabAlignment::Right => TabAlignment::Right,
+                        r::TabAlignment::Center => TabAlignment::Center,
+                        r::TabAlignment::Decimal => TabAlignment::Decimal,
+                        r::TabAlignment::Bar => TabAlignment::Bar,
+                    },
+                    leader: match t.leader {
+                        r::TabLeader::None => TabLeader::None,
+                        r::TabLeader::Dot => TabLeader::Dot,
+                        r::TabLeader::MiddleDot => TabLeader::MiddleDot,
+                        r::TabLeader::Hyphen => TabLeader::Hyphen,
+                        r::TabLeader::Underscore => TabLeader::Underscore,
+                        _ => TabLeader::Heavy,
+                    },
+                })
+                .collect(),
+            ..Default::default()
+        }
+    }
+}
+
+fn underline(v: r::UnderlineStyle) -> Underline {
+    use r::UnderlineStyle as U;
+    match v {
+        U::None => Underline::None,
+        U::Single | U::Hairline => Underline::Single,
+        U::Double => Underline::Double,
+        U::Dotted => Underline::Dotted,
+        U::Dashed => Underline::Dash,
+        U::DashDot => Underline::DotDash,
+        U::DashDotDot => Underline::DotDotDash,
+        U::Words => Underline::Words,
+        U::Thick => Underline::Thick,
+        U::Wave => Underline::Wave,
+        U::ThickDotted => Underline::DottedHeavy,
+        U::ThickDashed => Underline::DashedHeavy,
+        U::ThickDashDot => Underline::DashDotHeavy,
+        U::ThickDashDotDot => Underline::DashDotDotHeavy,
+        U::ThickLongDash => Underline::DashLongHeavy,
+        U::LongDash => Underline::DashLong,
+        U::HeavyWave => Underline::WavyHeavy,
+        U::DoubleWave => Underline::WavyDouble,
+    }
+}

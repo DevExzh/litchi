@@ -1,0 +1,189 @@
+use super::body::Line;
+use super::*;
+use base64::Engine as _;
+
+impl<'a> Reader<'a, '_, '_> {
+    pub(super) fn frame(
+        &mut self,
+        n: Element<'a>,
+        props: &RunProps,
+        line: &mut Line,
+    ) -> Result<()> {
+        let style = n
+            .attribute((DRAWNS, "style-name"))
+            .and_then(|name| self.styles.node(n, "graphic", name))
+            .and_then(|s| child(s, STYLENS, "graphic-properties"));
+        let attr = |name| style.and_then(|s| s.attribute((STYLENS, name)));
+        let floating = match n.attribute((TEXTNS, "anchor-type")) {
+            Some("as-char") => None,
+            anchor => Some(Floating {
+                x: n.attribute((SVGNS, "x")).and_then(emu).unwrap_or(0),
+                y: n.attribute((SVGNS, "y")).and_then(emu).unwrap_or(0),
+                horizontal_from: match attr("horizontal-rel") {
+                    Some("page-content") => HorizontalFrom::Margin,
+                    Some("page") => HorizontalFrom::Page,
+                    Some("char") => HorizontalFrom::Character,
+                    _ if anchor == Some("page") => HorizontalFrom::Page,
+                    _ => HorizontalFrom::Column,
+                },
+                vertical_from: match attr("vertical-rel") {
+                    Some("page-content") => VerticalFrom::Margin,
+                    Some("page") => VerticalFrom::Page,
+                    Some("line") => VerticalFrom::Line,
+                    _ if anchor == Some("page") => VerticalFrom::Page,
+                    _ => VerticalFrom::Paragraph,
+                },
+                wrap: match attr("wrap") {
+                    Some("none") => Wrap::TopAndBottom,
+                    Some("run-through") => Wrap::None,
+                    _ if attr("wrap-contour") == Some("true") => Wrap::Tight,
+                    _ => Wrap::Square,
+                },
+                behind_text: attr("run-through") == Some("background"),
+            }),
+        };
+        if let Some(object) = child(n, DRAWNS, "object") {
+            if let Some(math) = object
+                .descendants()
+                .find(|v| v.has_tag_name((MATHNS, "math")))
+            {
+                return self.equation(math, props, line);
+            }
+            if let Some(path) = object.attribute((XLINKNS, "href")).and_then(local_path)
+                && let Some(package) = self.package
+                && let Some(bytes) = package
+                    .member_data(&format!("{}/content.xml", path.trim_end_matches('/')))
+                    .map_err(read_error)?
+                && let Ok(xml) = std::str::from_utf8(&bytes)
+            {
+                let dom = parse(xml)?;
+                if let Some(math) = dom.descendants().find(|v| v.has_tag_name((MATHNS, "math"))) {
+                    return self.equation(math, props, line);
+                }
+            }
+            self.loss(Category::EmbeddedObjects)?;
+        }
+        if let Some(box_node) = child(n, DRAWNS, "text-box") {
+            let mut text = String::new();
+            let blocks = self.substory(box_node, Story::TextBox)?;
+            for (i, b) in blocks.iter().enumerate() {
+                if i > 0 {
+                    text.push('\n');
+                }
+                if let Block::Paragraph(p) = b {
+                    for item in &p.inlines {
+                        match item {
+                            Inline::Text { text: s, .. } => text.push_str(s),
+                            Inline::Break { .. } => text.push('\n'),
+                            Inline::Tab(_) => text.push('\t'),
+                            _ => self.loss(Category::Shapes)?,
+                        }
+                    }
+                } else {
+                    self.loss(Category::Tables)?;
+                }
+            }
+            line.inlines.push(Inline::TextBox {
+                text,
+                floating,
+                props: props.clone(),
+            });
+            return Ok(());
+        }
+        if let Some(image) = child(n, DRAWNS, "image") {
+            let path = image.attribute((XLINKNS, "href")).and_then(local_path);
+            let index = if let Some(index) = path.and_then(|v| self.image_ids.get(v)).copied() {
+                index
+            } else {
+                let bytes = if let (Some(path), Some(package)) = (path, self.package) {
+                    package.member_data(path).map_err(read_error)?
+                } else if let Some(data) =
+                    child(image, OFFICENS, "binary-data").and_then(|n| n.text())
+                {
+                    let cleaned: Vec<_> =
+                        data.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+                    base64::engine::general_purpose::STANDARD
+                        .decode(cleaned)
+                        .ok()
+                } else {
+                    None
+                };
+                let Some(bytes) = bytes else {
+                    return self.rec.dropped(
+                        Category::Images,
+                        self.location(),
+                        Reason::UnreadableSource,
+                    );
+                };
+                self.charge(bytes.len())?;
+                let kind = bridge::model_kind(crate::shared::image::sniff(&bytes));
+                let index = self.doc.images.len();
+                self.doc.images.push(ImageData { bytes, kind });
+                if let Some(path) = path {
+                    self.image_ids.insert(path, index);
+                }
+                index
+            };
+            let width = n.attribute((SVGNS, "width")).and_then(emu);
+            let height = n.attribute((SVGNS, "height")).and_then(emu);
+            if width.is_none() || height.is_none() {
+                self.loss(Category::Images)?;
+            }
+            line.inlines.push(Inline::Picture(Picture {
+                image: index,
+                width: width.unwrap_or(914400).max(1),
+                height: height.unwrap_or(914400).max(1),
+                floating,
+                description: child(n, SVGNS, "desc")
+                    .and_then(|n| n.text())
+                    .map(str::to_owned),
+                props: props.clone(),
+            }));
+        } else {
+            self.loss(Category::Shapes)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn equation(
+        &mut self,
+        n: Element<'_>,
+        props: &RunProps,
+        line: &mut Line,
+    ) -> Result<()> {
+        let latex = n
+            .descendants()
+            .find(|v| {
+                v.has_tag_name((MATHNS, "annotation"))
+                    && v.attribute("encoding") == Some("application/x-tex")
+            })
+            .and_then(|n| n.text())
+            .map(str::to_owned)
+            .or_else(|| {
+                let xml = n.document().input_text().get(n.range())?;
+                litchi_equation::mathml_to_latex(xml, &self.rec.options().equation_limits).ok()
+            });
+        if let Some(latex) = latex {
+            line.inlines.push(Inline::Equation {
+                latex,
+                props: props.clone(),
+            });
+        } else {
+            self.rec.dropped(
+                Category::Equations,
+                self.location(),
+                Reason::EquationConversionFailed,
+            )?;
+        }
+        Ok(())
+    }
+}
+
+fn local_path(s: &str) -> Option<&str> {
+    let path = s.strip_prefix("./").unwrap_or(s);
+    (!path.is_empty()
+        && !path.starts_with('/')
+        && !path.contains([':', '\\'])
+        && !path.split('/').any(|p| p == ".."))
+    .then_some(path)
+}
