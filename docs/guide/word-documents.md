@@ -66,7 +66,11 @@ exposes its integer `id`, `type`, `author` and `date` when present.
 
 Set `action` to `accept` or `reject` on `/revision[N]` to review one
 DOCX change, or on `/revision` to review the main story atomically.
-Deleting a paragraph mark joins adjacent paragraphs in the same story.
+Removing a paragraph mark joins adjacent paragraphs in the same story. The
+join keeps the first paragraph's formatting if it retains any content. If the
+first paragraph is fully removed, the following paragraph keeps its own formatting.
+Accepting the deletion of a paragraph mark that carries a section break removes
+that section. The joined text uses the following section's layout.
 Review also handles row and cell insertions and deletions, vertical cell
 merges, list revisions and saved formatting. Selecting either side of a
 complete named inline move reviews the pair. A paragraph-mark move or an
