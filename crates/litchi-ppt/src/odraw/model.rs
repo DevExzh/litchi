@@ -13,13 +13,27 @@ use super::package::corrupted;
 /// children are needed.
 #[derive(Debug)]
 pub struct Drawing<'data> {
+    report: crate::ToleranceReport,
     records: Vec<Record<'data>>,
     shapes: Vec<Shape<'data>>,
 }
 
 impl<'data> Drawing<'data> {
-    pub(super) fn new(records: Vec<Record<'data>>, shapes: Vec<Shape<'data>>) -> Self {
-        Self { records, shapes }
+    pub(super) fn new(
+        records: Vec<Record<'data>>,
+        shapes: Vec<Shape<'data>>,
+        report: crate::ToleranceReport,
+    ) -> Self {
+        Self {
+            records,
+            shapes,
+            report,
+        }
+    }
+
+    /// Repaired drawing properties, located by their owning shape identifiers.
+    pub fn tolerance_report(&self) -> &crate::ToleranceReport {
+        &self.report
     }
 
     /// Returns one validated `OfficeArt` root record for each drawing in the
@@ -35,7 +49,7 @@ impl<'data> Drawing<'data> {
         &self.shapes
     }
 
-    pub(super) fn into_shapes(self) -> Vec<Shape<'data>> {
+    pub(crate) fn into_shapes(self) -> Vec<Shape<'data>> {
         self.shapes
     }
 }

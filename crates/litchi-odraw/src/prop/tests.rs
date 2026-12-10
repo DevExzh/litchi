@@ -181,7 +181,8 @@ fn keeps_first_property_even_when_duplicate_flags_differ() {
     push_property(&mut data, Id::FillColor.raw(), 1);
     push_property(&mut data, IS_BLIP | Id::FillColor.raw(), 2);
 
-    let properties = Props::parse(&opt_record(&data, 2), crate::Limits::default()).unwrap();
+    let properties =
+        Props::parse_with_duplicate_ids(&opt_record(&data, 2), crate::Limits::default()).unwrap();
     assert_eq!(properties.get_int(Id::FillColor), Some(1));
     assert_eq!(properties.duplicate_ids(), &[Id::FillColor.raw()]);
 }
@@ -306,7 +307,8 @@ fn compact_and_indexed_tables_preserve_lookup_order_and_first_value() {
             push_property(&mut data, 0x600 + index, i32::from(index));
         }
         let record = opt_record(&data, count);
-        let props = Props::parse(&record, crate::Limits::default()).expect("table");
+        let props =
+            Props::parse_with_duplicate_ids(&record, crate::Limits::default()).expect("table");
         assert_eq!(props.len(), usize::from(count));
         for index in 0..count {
             let id = Id::from(0x600 + index);
@@ -320,8 +322,11 @@ fn compact_and_indexed_tables_preserve_lookup_order_and_first_value() {
         assert!(!props.has(Id::from(0x700)));
         if count > 0 {
             push_property(&mut data, 0x4600, -1);
-            let props =
-                Props::parse(&opt_record(&data, count + 1), crate::Limits::default()).unwrap();
+            let props = Props::parse_with_duplicate_ids(
+                &opt_record(&data, count + 1),
+                crate::Limits::default(),
+            )
+            .unwrap();
             assert_eq!(props.duplicate_ids(), &[0x600]);
             assert_eq!(props.get_int(Id::from(0x600)), Some(0));
         }
@@ -364,8 +369,8 @@ fn skips_a_simple_property_repeated_with_the_same_value() {
     push_property(&mut data, Id::FillRectBottom.raw(), 6_864_350);
     push_property(&mut data, Id::FillRectRight.raw(), 9_150_350);
     push_property(&mut data, Id::FillRectBottom.raw(), 6_864_350);
-    let props =
-        Props::parse(&opt_record(&data, 4), crate::Limits::default()).expect("identical repeats");
+    let props = Props::parse_with_duplicate_ids(&opt_record(&data, 4), crate::Limits::default())
+        .expect("identical repeats");
     assert_eq!(props.iter().count(), 2);
     assert_eq!(props.get_int(Id::FillRectRight), Some(9_150_350));
     assert_eq!(props.get_int(Id::FillRectBottom), Some(6_864_350));
@@ -373,7 +378,9 @@ fn skips_a_simple_property_repeated_with_the_same_value() {
     let mut different = Vec::new();
     push_property(&mut different, Id::FillRectBottom.raw(), 1);
     push_property(&mut different, Id::FillRectBottom.raw(), 2);
-    let props = Props::parse(&opt_record(&different, 2), crate::Limits::default()).unwrap();
+    let props =
+        Props::parse_with_duplicate_ids(&opt_record(&different, 2), crate::Limits::default())
+            .unwrap();
     assert_eq!(props.get_int(Id::FillRectBottom), Some(1));
 
     // A table longer than the linear-scan threshold uses the identifier
@@ -383,8 +390,9 @@ fn skips_a_simple_property_repeated_with_the_same_value() {
         push_property(&mut indexed, raw, i32::from(raw));
     }
     push_property(&mut indexed, 0x0105, 0x0105);
-    let props = Props::parse(&opt_record(&indexed, 18), crate::Limits::default())
-        .expect("identical repeat in an indexed table");
+    let props =
+        Props::parse_with_duplicate_ids(&opt_record(&indexed, 18), crate::Limits::default())
+            .expect("identical repeat in an indexed table");
     assert_eq!(props.iter().count(), 17);
     assert_eq!(props.get_int(Id::from(0x0110)), Some(0x0110));
     assert_eq!(props.get_int(Id::from(0x0105)), Some(0x0105));
@@ -401,10 +409,13 @@ fn discarded_complex_duplicate_consumes_its_own_bytes() {
         push_property(&mut data, IS_COMPLEX | id.raw(), size);
     }
     data.extend_from_slice(b"abcXXtext");
-    let props = Props::parse(&opt_record(&data, 3), crate::Limits::default()).unwrap();
+    let props =
+        Props::parse_with_duplicate_ids(&opt_record(&data, 3), crate::Limits::default()).unwrap();
     assert_eq!(props.get_binary(Id::GroupName), Some(&b"abc"[..]));
     assert_eq!(props.get_binary(Id::GroupDescription), Some(&b"text"[..]));
     assert_eq!(props.duplicate_ids(), &[Id::GroupName.raw()]);
     data.pop();
-    assert!(Props::parse(&opt_record(&data, 3), crate::Limits::default()).is_err());
+    assert!(
+        Props::parse_with_duplicate_ids(&opt_record(&data, 3), crate::Limits::default()).is_err()
+    );
 }

@@ -373,10 +373,12 @@ impl SpeakerNotes {
         let Some(drawing) = self.record.find_child(RecordType::PPDrawing) else {
             return Ok((Vec::new(), report));
         };
-        let parsed = crate::odraw::parse(
+        let drawing = crate::odraw::parse_drawing(
             &drawing.data,
             &crate::odraw::limits_for_source(self.source_limits),
         )?;
+        report.append(drawing.tolerance_report());
+        let parsed = drawing.into_shapes();
         let mut shapes = Vec::with_capacity(parsed.len());
         for (index, shape) in parsed.iter().enumerate() {
             if let Some(mut converted_shape) = Slide::<'static>::convert_odraw_to_shape_enum(
@@ -549,6 +551,40 @@ mod tests {
         let (document, _) =
             Record::parse(document, 0, &SourceLimits::default()).expect("parse synthetic document");
         NotesIndex::try_from_document(&document)
+    }
+
+    #[test]
+    fn notes_repeats_report_the_persist_shape_and_property() {
+        let drawing = include_bytes!("../../../../test-data/ole/officeart/repeated-fill.bin");
+        let mut children = record(1, 0, 0x03f1, &[0, 1, 0, 0, 0, 0, 0, 0]);
+        children.extend(record(15, 0, 0x040c, drawing));
+        let notes = record(15, 0, 0x03f0, &children);
+        let notes = SpeakerNotes::parse_with_limits(
+            NoteDescriptor {
+                notes_id: 257,
+                persist_id: 3,
+                offset: 0,
+                expected_slide_id: Some(256),
+            },
+            PayloadStore::Owned(&notes),
+            Default::default(),
+        )
+        .unwrap();
+        let report = notes.tolerance_report().unwrap();
+        let d = report.defects();
+        assert_eq!(d.len(), 1);
+        assert_eq!(
+            d[0].defect,
+            crate::Defect::Shape(crate::ShapeDefect::DuplicateProperty)
+        );
+        assert_eq!(
+            (
+                d[0].location.persist_id,
+                d[0].location.shape_id,
+                d[0].context
+            ),
+            (Some(3), Some(1026), 0x181)
+        );
     }
 
     #[test]

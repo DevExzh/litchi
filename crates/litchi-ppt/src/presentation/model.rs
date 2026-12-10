@@ -289,14 +289,20 @@ impl Presentation {
         let mut report = self.inner.tolerance.clone();
         // Main-master drawings are parsed by `Self::header_footers`; their
         // repairs are listed here, before the slides'.
-        for master in self
-            .inner
-            .parser
-            .find_records_ref()
-            .iter()
-            .filter(|record| record.record_type == RecordType::MainMaster)
-        {
-            super::codec::record_drawing_repairs(master, self.inner.source_limits, &mut report)?;
+        for record in self.inner.parser.find_records_ref() {
+            if record.record_type == RecordType::MainMaster {
+                super::codec::record_drawing_repairs(
+                    record,
+                    self.inner.source_limits,
+                    &mut report,
+                )?;
+            } else {
+                super::codec::record_other_master_properties(
+                    record,
+                    self.inner.source_limits,
+                    &mut report,
+                )?;
+            }
         }
         for slide in self.slides()? {
             slide.shapes_with_report(&mut report)?;

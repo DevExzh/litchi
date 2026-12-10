@@ -105,10 +105,12 @@ impl Slide<'_> {
         report: &mut crate::leniency::ToleranceReport,
     ) -> Result<Vec<ShapeEnum<'static>>> {
         // Extract Escher shapes from PPDrawing data
-        let escher_shapes = crate::odraw::parse(
+        let drawing = crate::odraw::parse_drawing(
             ppdrawing_data,
             &crate::odraw::limits_for_source(source_limits),
         )?;
+        report.append(drawing.tolerance_report());
+        let escher_shapes = drawing.into_shapes();
 
         // Convert Escher shapes to ShapeEnum with full property extraction
         let mut shapes = Vec::with_capacity(escher_shapes.len());
@@ -176,16 +178,6 @@ impl Slide<'_> {
         }
 
         let checkpoint = report.checkpoint();
-        for id in escher_shape.duplicate_property_ids() {
-            report.record_at(
-                crate::ShapeDefect::DuplicateProperty,
-                u32::from(id),
-                crate::leniency::DefectLocation {
-                    persist_id: None,
-                    shape_id: Some(escher_shape.id()),
-                },
-            );
-        }
         if depth > 0
             && !escher_shape
                 .flags()

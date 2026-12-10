@@ -311,12 +311,12 @@ impl<'a> TextBox<'a> {
         let secondary = shape
             .meta()
             .find(RecordKind::SecondaryOpt)?
-            .map(|record| Props::parse(&record, record.limits()))
+            .map(|record| Props::parse_with_duplicate_ids(&record, record.limits()))
             .transpose()?;
         let tertiary = shape
             .meta()
             .find(RecordKind::TertiaryOpt)?
-            .map(|record| Props::parse(&record, record.limits()))
+            .map(|record| Props::parse_with_duplicate_ids(&record, record.limits()))
             .transpose()?;
         let property = |id| {
             shape

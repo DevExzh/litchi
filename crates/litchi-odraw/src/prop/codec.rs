@@ -17,7 +17,7 @@ struct Descriptor {
 impl<'data> Props<'data> {
     /// Parses an Opt-family record while borrowing all complex values.
     ///
-    /// For repeated identifiers the first occurrence supplies the value.
+    /// Identical simple properties may repeat. Conflicting and complex duplicates are errors.
     /// All descriptors and complex extents are checked, including duplicates.
     /// Ignored identifiers are available through [`Self::duplicate_ids`].
     ///
@@ -26,6 +26,21 @@ impl<'data> Props<'data> {
     /// Returns an error for invalid record framing, malformed complex values,
     /// unclaimed bytes, or exceeded resource limits.
     pub fn parse(opt: &Record<'data>, limits: Limits) -> Result<Self> {
+        Self::decode(opt, limits, false)
+    }
+
+    /// Read the first value for each identifier and expose every repetition
+    /// through [`Self::duplicate_ids`] for the host's tolerance report.
+    /// All complex extents are validated, including ignored repetitions.
+    ///
+    /// # Errors
+    ///
+    /// Returns the framing, array and resource errors of [`Self::parse`].
+    pub fn parse_with_duplicate_ids(opt: &Record<'data>, limits: Limits) -> Result<Self> {
+        Self::decode(opt, limits, true)
+    }
+
+    fn decode(opt: &Record<'data>, limits: Limits, keep_first: bool) -> Result<Self> {
         if opt.len() > limits.max_record_bytes {
             return Err(Error::LimitExceeded {
                 limit: LimitKind::RecordBytes,
@@ -125,18 +140,29 @@ impl<'data> Props<'data> {
             } else {
                 Value::Simple(descriptor.raw_value)
             };
-            let repeated = if linear {
-                properties.iter().any(|earlier| earlier.id == id)
+            let previous = if linear {
+                properties.iter().position(|earlier| earlier.id == id)
             } else {
                 match by_id.entry(id) {
-                    std::collections::hash_map::Entry::Occupied(_) => true,
+                    std::collections::hash_map::Entry::Occupied(entry) => Some(*entry.get()),
                     std::collections::hash_map::Entry::Vacant(entry) => {
                         entry.insert(properties.len());
-                        false
+                        None
                     },
                 }
             };
-            if repeated {
+            if let Some(index) = previous {
+                let first = &properties[index];
+                if !keep_first
+                    && (first.is_complex()
+                        || descriptor.complex
+                        || first.raw_opid() != raw_opid
+                        || first.raw_value() != descriptor.raw_value)
+                {
+                    return Err(Error::MalformedProperties {
+                        reason: "duplicate property identifier",
+                    });
+                }
                 duplicates.push(raw_id);
                 continue;
             }

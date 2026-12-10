@@ -28,7 +28,7 @@ impl<'data> Shape<'data> {
         }
         let kind = record.kind();
         let container = Container::try_new(record)?;
-        let mut budget = Budget::new(limits);
+        let mut budget = Budget::new(limits, None);
         budget.visit()?;
         match kind {
             RecordKind::SpContainer => {
@@ -108,6 +108,29 @@ impl Bounds {
 /// `Error::MalformedShape` if the root is not a drawing or shape container
 /// or any nested record is structurally invalid.
 pub fn parse(data: &[u8], limits: Limits) -> Result<Vec<Shape<'_>>> {
+    parse_with_policy(data, limits, None)
+}
+
+/// Read a shape tree using first-value OfficeArt property lookup. Calls
+/// `on_duplicate` with the shape and property identifiers of every ignored
+/// entry, including drawing backgrounds and the group patriarch.
+///
+/// # Errors
+///
+/// Returns the structural and resource errors documented on [`parse`].
+pub fn parse_with_duplicate_ids<'data>(
+    data: &'data [u8],
+    limits: Limits,
+    on_duplicate: &mut dyn FnMut(u32, u16),
+) -> Result<Vec<Shape<'data>>> {
+    parse_with_policy(data, limits, Some(on_duplicate))
+}
+
+fn parse_with_policy<'data>(
+    data: &'data [u8],
+    limits: Limits,
+    on_duplicate: Option<&mut dyn FnMut(u32, u16)>,
+) -> Result<Vec<Shape<'data>>> {
     validate_limits(limits)?;
     if data.is_empty() {
         return Ok(Vec::new());
@@ -118,7 +141,7 @@ pub fn parse(data: &[u8], limits: Limits) -> Result<Vec<Shape<'_>>> {
         return Err(Error::TrailingData { offset: consumed });
     }
     let root = Container::try_new(record)?;
-    let mut budget = Budget::new(limits);
+    let mut budget = Budget::new(limits, on_duplicate);
     budget.visit()?;
     budget.depth(0)?;
 
@@ -169,7 +192,7 @@ pub fn parse(data: &[u8], limits: Limits) -> Result<Vec<Shape<'_>>> {
 fn drawing<'data>(
     container: &Container<'data>,
     depth: u16,
-    budget: &mut Budget,
+    budget: &mut Budget<'_>,
 ) -> Result<Vec<Shape<'data>>> {
     validate_container_header(container, RecordKind::DgContainer)?;
     budget.depth(depth)?;
@@ -275,7 +298,7 @@ fn drawing<'data>(
 fn root_group<'data>(
     container: &Container<'data>,
     depth: u16,
-    budget: &mut Budget,
+    budget: &mut Budget<'_>,
 ) -> Result<Vec<Shape<'data>>> {
     validate_container_header(container, RecordKind::SpgrContainer)?;
     budget.depth(depth)?;
@@ -355,7 +378,7 @@ fn build_group<'data>(
     container: Container<'data>,
     depth: u16,
     role: Role,
-    budget: &mut Budget,
+    budget: &mut Budget<'_>,
 ) -> Result<Shape<'data>> {
     validate_container_header(&container, RecordKind::SpgrContainer)?;
     budget.depth(depth)?;
@@ -435,7 +458,7 @@ fn build_shape<'data>(
     container: Container<'data>,
     children: Vec<Shape<'data>>,
     role: Role,
-    budget: &mut Budget,
+    budget: &mut Budget<'_>,
 ) -> Result<Shape<'data>> {
     build(container.clone(), container, children, false, role, budget)
 }
@@ -446,7 +469,7 @@ fn build<'data>(
     children: Vec<Shape<'data>>,
     group: bool,
     role: Role,
-    budget: &mut Budget,
+    budget: &mut Budget<'_>,
 ) -> Result<Shape<'data>> {
     let mut records = scan_meta(&meta, budget)?;
     let (id, native_kind, flags, anchor) = validate_meta(&records, group, role)?;
