@@ -120,9 +120,20 @@ pub(crate) fn read(
     }
     read_names(reader, &context, &mut workbook, recorder)?;
     for (index, _) in tabs.iter().enumerate() {
-        if let Ok(features) =
-            package.sheet_features(index, litchi_xls::sheet_features::FeatureSet::ALL)
-        {
+        if let Ok(features) = package.sheet_features(
+            index,
+            if target == FileFormat::Xlsx {
+                use litchi_xls::sheet_features::FeatureSet as F;
+                F::NOTES
+                    | F::HYPERLINKS
+                    | F::DRAWINGS
+                    | F::VALIDATIONS
+                    | F::AUTO_FILTER
+                    | F::PAGE_BREAKS
+            } else {
+                litchi_xls::sheet_features::FeatureSet::ALL
+            },
+        ) {
             if !features.drawings.is_empty() {
                 recorder.dropped(
                     Category::Shapes,
@@ -130,7 +141,21 @@ pub(crate) fn read(
                     Reason::NotYetSupported,
                 )?;
             }
-            read_features(features, index, &mut workbook.sheets[index], recorder)?;
+            let mut features = features;
+            if target == FileFormat::Xlsx
+                && let Some(ws) = tabs[index]
+                    .parsed_worksheet_index()
+                    .and_then(|i| reader.xls_worksheet(i).ok())
+            {
+                features.formats = ws.conditional_rules(palette);
+            }
+            read_features(
+                features,
+                target,
+                index,
+                &mut workbook.sheets[index],
+                recorder,
+            )?;
         }
     }
     if let Ok(mut charts) = package.edit_charts()
@@ -142,27 +167,38 @@ pub(crate) fn read(
             Reason::NotYetSupported,
         )?;
     }
-    // An eager BIFF8 reader already owns the exact input. Earlier BIFF
-    // versions have a lowered reader image, so inspect their original file.
-    let source_bytes = if package.legacy_version().is_none() && !package.is_source_backed() {
-        Some(std::borrow::Cow::Borrowed(
-            reader.get_ref().get_ref().as_slice(),
-        ))
-    } else {
-        package.source_bytes().ok().map(std::borrow::Cow::Owned)
-    };
-    if source_bytes.is_some_and(|bytes| {
-        litchi_cfb::OleFile::open(
-            std::io::Cursor::new(bytes.as_ref()),
-            litchi_cfb::OleFileLimits::default(),
-        )
-        .is_ok_and(|file| file.exists(&["_VBA_PROJECT_CUR"]))
-    }) {
-        recorder.dropped(
-            Category::Macros,
-            Location::Document,
-            Reason::NotYetSupported,
-        )?;
+    let read_error = |error| Error::read(FileFormat::Xls, error);
+    if package.has_vba_project().map_err(read_error)? {
+        if target == FileFormat::Xlsx && recorder.options().xlsm {
+            workbook.vba_project = package
+                .vba_project_bin()
+                .map_err(read_error)?
+                .map(Into::into);
+            workbook.code_name = reader
+                .vba_metadata()
+                .workbook_code_name()
+                .map(str::to_owned);
+            for (sheet, tab) in workbook.sheets.iter_mut().zip(tabs) {
+                if let Some(index) = tab.parsed_worksheet_index() {
+                    sheet.code_name = reader
+                        .xls_worksheet(index)
+                        .ok()
+                        .and_then(|ws| ws.vba_code_name())
+                        .map(str::to_owned);
+                }
+            }
+            recorder.converted(Category::Macros, 1);
+        } else {
+            recorder.dropped(
+                Category::Macros,
+                Location::Document,
+                if target == FileFormat::Xlsx {
+                    Reason::RequiresXlsm
+                } else {
+                    Reason::NotYetSupported
+                },
+            )?;
+        }
     }
     workbook.external_books = context.books.clone();
     Ok(workbook)
@@ -951,6 +987,12 @@ fn read_sheet(
         sheet.view = read_view(view);
     }
     let location = Location::Sheet { sheet: sheet_index };
+    if worksheet
+        .scenario_manager()
+        .is_some_and(|manager| !manager.scenarios().is_empty())
+    {
+        recorder.dropped(Category::Scenarios, location, Reason::NotYetSupported)?;
+    }
     if target == FileFormat::Xlsb && !worksheet.pivot_tables().is_empty() {
         recorder.dropped(Category::Pivots, location, Reason::NotYetSupported)?;
     }
@@ -1222,6 +1264,7 @@ fn rendered(text: Option<&str>) -> Option<crate::sheet::formula::Expr> {
 /// and page breaks of one sheet.
 fn read_features(
     features: litchi_xls::sheet_features::Features,
+    target: FileFormat,
     index: usize,
     sheet: &mut Sheet,
     recorder: &mut Recorder<'_>,
@@ -1312,6 +1355,19 @@ fn read_features(
                     .next()
                     .unwrap_or(crate::sheet::formula::Expr::Missing),
             ),
+            RuleType::ColorScale | RuleType::DataBar | RuleType::IconSet
+                if target == FileFormat::Xlsx =>
+            {
+                let Some(visual) = super::visual::rule(&rule) else {
+                    recorder.dropped(
+                        Category::ConditionalFormatting,
+                        location,
+                        Reason::UnreadableSource,
+                    )?;
+                    continue;
+                };
+                CfRule::Visual(visual)
+            },
             RuleType::TopN => CfRule::Top {
                 top: !rule.bottom,
                 percent: rule.percent,

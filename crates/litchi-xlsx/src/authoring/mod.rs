@@ -9,6 +9,7 @@ pub mod model;
 mod numfmt;
 mod opc;
 mod pivots;
+mod visual;
 mod write;
 
 pub use model::*;

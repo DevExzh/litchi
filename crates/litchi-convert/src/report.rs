@@ -151,6 +151,8 @@ pub enum Category {
     PrintSettings,
     /// External workbook links, DDE and data connections.
     ExternalLinks,
+    /// Saved what-if scenarios.
+    Scenarios,
     /// Sparklines.
     Sparklines,
     /// Slicers and timelines.
@@ -476,6 +478,8 @@ pub enum TargetLimit {
 pub enum Reason {
     /// The target format has no equivalent construct.
     NotRepresentable,
+    /// Select the `.xlsm` extension or [`Options::xlsm`](crate::Options::xlsm) to preserve this VBA project.
+    RequiresXlsm,
     /// The target has an equivalent, but the converter does not map it yet.
     NotYetSupported,
     /// Mapped to the nearest construct the target offers.

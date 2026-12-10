@@ -195,6 +195,8 @@ pub struct Options {
     /// Explicitly convert an Excel 4.0/5.0/95 source to an editable BIFF8 XLS.
     /// Path exports require a new destination when this option is set.
     pub upgrade_biff8: bool,
+    /// Select XLSM output when converting to SpreadsheetML, preserving XLS VBA projects.
+    pub xlsm: bool,
     /// The loss policy.
     pub on_loss: OnLoss,
     /// Check the generated output for fidelity losses. Enabled by default.
@@ -227,6 +229,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             upgrade_biff8: false,
+            xlsm: false,
             on_loss: OnLoss::default(),
             verify_output: true,
             images: ImagePolicy::default(),
@@ -253,6 +256,13 @@ impl Options {
     #[must_use]
     pub fn upgrade_biff8(mut self, upgrade: bool) -> Self {
         self.upgrade_biff8 = upgrade;
+        self
+    }
+
+    /// Selects the macro-enabled SpreadsheetML variant for an XLSX target.
+    #[must_use]
+    pub fn xlsm(mut self, enabled: bool) -> Self {
+        self.xlsm = enabled;
         self
     }
 

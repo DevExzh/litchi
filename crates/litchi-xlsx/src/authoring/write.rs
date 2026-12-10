@@ -35,6 +35,8 @@ pub struct Options {
     /// Aggregate XML attribute budget; by default
     /// [`crate::XML_ATTRIBUTE_CEILING`].
     pub max_xml_attributes: usize,
+    /// Publish an XLSM main part and its optional VBA project.
+    pub macro_enabled: bool,
 }
 
 impl Default for Options {
@@ -49,7 +51,15 @@ impl Options {
     pub const fn new() -> Self {
         Self {
             max_xml_attributes: crate::XML_ATTRIBUTE_CEILING,
+            macro_enabled: false,
         }
+    }
+
+    /// Selects macro-enabled SpreadsheetML publication.
+    #[must_use]
+    pub const fn macro_enabled(mut self, enabled: bool) -> Self {
+        self.macro_enabled = enabled;
+        self
     }
 
     /// Sets the aggregate XML attribute budget.
@@ -134,13 +144,13 @@ pub fn write_to_with_pivots<W: Write>(
             parts.push(PartSpec {
                 name: format!("/xl/comments{number}.xml"),
                 content_type: CT_COMMENTS,
-                data: comments.into_bytes(),
+                data: comments.into_bytes().into(),
                 rels: Vec::new(),
             });
             parts.push(PartSpec {
                 name: format!("/xl/drawings/vmlDrawing{number}.vml"),
                 content_type: CT_VML,
-                data: vml.into_bytes(),
+                data: vml.into_bytes().into(),
                 rels: Vec::new(),
             });
             sheet_rels.push(Rel {
@@ -154,7 +164,7 @@ pub fn write_to_with_pivots<W: Write>(
         parts.push(PartSpec {
             name: format!("/xl/worksheets/sheet{number}.xml"),
             content_type: CT_WORKSHEET,
-            data: xml.into_bytes(),
+            data: xml.into_bytes().into(),
             rels: sheet_rels,
         });
         workbook_rels.push(Rel {
@@ -171,7 +181,7 @@ pub fn write_to_with_pivots<W: Write>(
         parts.push(PartSpec {
             name: format!("/xl/externalLinks/externalLink{number}.xml"),
             content_type: CT_EXTERNAL_LINK,
-            data: external_link_xml(book).into_bytes(),
+            data: external_link_xml(book).into_bytes().into(),
             rels: vec![Rel {
                 id: "rId1".to_owned(),
                 kind: opc::REL_EXTERNAL_LINK_PATH,
@@ -192,7 +202,9 @@ pub fn write_to_with_pivots<W: Write>(
     parts.push(PartSpec {
         name: "/xl/styles.xml".to_owned(),
         content_type: CT_STYLES,
-        data: styles_xml(&workbook.styles, &dxfs, workbook.palette.as_deref()).into_bytes(),
+        data: styles_xml(&workbook.styles, &dxfs, workbook.palette.as_deref())
+            .into_bytes()
+            .into(),
         rels: Vec::new(),
     });
     workbook_rels.push(Rel {
@@ -206,7 +218,7 @@ pub fn write_to_with_pivots<W: Write>(
         parts.push(PartSpec {
             name: "/xl/sharedStrings.xml".to_owned(),
             content_type: CT_SST,
-            data: strings.xml(&workbook.styles).into_bytes(),
+            data: strings.xml(&workbook.styles).into_bytes().into(),
             rels: Vec::new(),
         });
         workbook_rels.push(Rel {
@@ -216,23 +228,46 @@ pub fn write_to_with_pivots<W: Write>(
             external: false,
         });
     }
+    if options.macro_enabled
+        && let Some(project) = &workbook.vba_project
+    {
+        use litchi_opc::constants::{content_type, relationship_type};
+        parts.push(PartSpec {
+            name: "/xl/vbaProject.bin".into(),
+            content_type: content_type::OFC_VBA_PROJECT,
+            data: project.clone(),
+            rels: Vec::new(),
+        });
+        workbook_rels.push(Rel {
+            id: format!("rId{}", workbook_rels.len() + 1),
+            kind: relationship_type::VBA_PROJECT,
+            target: "vbaProject.bin".into(),
+            external: false,
+        });
+    }
     let pivot_caches = pivots.finish(workbook, &mut parts, &mut workbook_rels)?;
     parts.push(PartSpec {
         name: "/xl/workbook.xml".to_owned(),
-        content_type: CT_WORKBOOK,
-        data: workbook_xml(workbook, &external_ids, &pivot_caches).into_bytes(),
+        content_type: if options.macro_enabled {
+            litchi_opc::constants::content_type::SML_SHEET_MACRO_MAIN
+        } else {
+            CT_WORKBOOK
+        },
+        data: workbook_xml(workbook, &external_ids, &pivot_caches)
+            .into_bytes()
+            .into(),
         rels: workbook_rels,
     });
     parts.push(PartSpec {
         name: "/docProps/core.xml".to_owned(),
         content_type: opc::CT_CORE,
-        data: opc::core_xml(&workbook.properties).into_bytes(),
+        data: opc::core_xml(&workbook.properties).into_bytes().into(),
         rels: Vec::new(),
     });
     parts.push(PartSpec {
         name: "/docProps/app.xml".to_owned(),
         content_type: opc::CT_APP,
-        data: opc::app_xml(&workbook.properties).into_bytes(),
+        data: opc::app_xml(&workbook.properties).into_bytes().into(),
         rels: Vec::new(),
     });
     let package_rels = [
@@ -356,11 +391,14 @@ fn push_t(xml: &mut String, text: &str) {
 
 fn workbook_xml(workbook: &Workbook, external_ids: &[String], pivot_caches: &str) -> String {
     let mut xml = format!("{HEADER}<workbook xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">");
+    xml.push_str("<workbookPr");
     if workbook.date1904 {
-        xml.push_str("<workbookPr date1904=\"1\"/>");
-    } else {
-        xml.push_str("<workbookPr/>");
+        xml.push_str(" date1904=\"1\"");
     }
+    if let Some(name) = &workbook.code_name {
+        let _ = write!(xml, " codeName=\"{}\"", escape(name));
+    }
+    xml.push_str("/>");
     let protection = &workbook.protection;
     if protection.structure || protection.windows {
         xml.push_str("<workbookProtection");
@@ -800,8 +838,16 @@ fn sheet_xml(
     let mut xml = format!("{HEADER}<worksheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">");
     // sheetPr
     let outline_default = sheet.outline_below && sheet.outline_right;
-    if sheet.tab_color.is_some() || !outline_default || sheet.page_setup.fit_to_page {
-        xml.push_str("<sheetPr>");
+    if sheet.code_name.is_some()
+        || sheet.tab_color.is_some()
+        || !outline_default
+        || sheet.page_setup.fit_to_page
+    {
+        xml.push_str("<sheetPr");
+        if let Some(name) = &sheet.code_name {
+            let _ = write!(xml, " codeName=\"{}\"", escape(name));
+        }
+        xml.push('>');
         if let Some(color) = &sheet.tab_color {
             let _ = write!(xml, "<tabColor{}/>", color_attributes(color));
         }
@@ -901,7 +947,7 @@ fn sheet_xml(
         }
         xml.push_str("</mergeCells>");
     }
-    conditional_formats_xml(&mut xml, sheet, dxfs);
+    conditional_formats_xml(&mut xml, sheet, index, dxfs);
     validations_xml(&mut xml, sheet);
     if !sheet.hyperlinks.is_empty() {
         xml.push_str("<hyperlinks>");
@@ -941,6 +987,7 @@ fn sheet_xml(
         });
         let _ = write!(xml, "<legacyDrawing r:id=\"{id}\"/>");
     }
+    super::visual::extensions(&mut xml, sheet, index);
     xml.push_str("</worksheet>");
     xml
 }
@@ -1299,7 +1346,7 @@ fn comments_xml(sheet: &Sheet) -> (String, String) {
     (xml, vml)
 }
 
-fn sqref(ranges: &[super::model::Range]) -> String {
+pub(super) fn sqref(ranges: &[super::model::Range]) -> String {
     ranges
         .iter()
         .map(super::model::Range::text)
@@ -1307,9 +1354,18 @@ fn sqref(ranges: &[super::model::Range]) -> String {
         .join(" ")
 }
 
-fn conditional_formats_xml(xml: &mut String, sheet: &Sheet, dxfs: &mut Vec<super::model::Dxf>) {
+fn conditional_formats_xml(
+    xml: &mut String,
+    sheet: &Sheet,
+    index: usize,
+    dxfs: &mut Vec<super::model::Dxf>,
+) {
     use super::model::CfRule;
     for (priority, format) in sheet.conditional_formats.iter().enumerate() {
+        if let CfRule::Visual(rule) = &format.rule {
+            super::visual::core(xml, rule, format, index, priority + 1);
+            continue;
+        }
         let dxf = dxfs
             .iter()
             .position(|held| *held == format.style)
@@ -1327,6 +1383,7 @@ fn conditional_formats_xml(xml: &mut String, sheet: &Sheet, dxfs: &mut Vec<super
             xml.push_str(" stopIfTrue=\"1\"");
         }
         let formulas: Vec<&Expr> = match &format.rule {
+            CfRule::Visual(_) => continue,
             CfRule::CellIs { operator, formulas } => {
                 let _ = write!(xml, " type=\"cellIs\" operator=\"{}\">", operator.xml());
                 formulas.iter().collect()

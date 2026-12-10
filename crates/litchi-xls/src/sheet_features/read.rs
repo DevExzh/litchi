@@ -18,6 +18,12 @@ pub struct Features {
     pub hyperlinks: Vec<crate::hyperlinks::Hyperlink>,
     /// Pictures and shapes, in drawing order.
     pub drawings: Vec<Drawing>,
+    /// Embedded chart object IDs and their worksheet anchors in drawing order.
+    pub chart_anchors: Vec<(u16, Option<crate::SheetAnchor>)>,
+    /// Whether the worksheet contains a chart BOF.
+    pub has_chart: bool,
+    /// Number of OfficeArt groups omitted from the top-level shape projection.
+    pub drawing_groups: usize,
     /// Conditional formats (`CondFmt` and `CondFmt12`), in record order.
     pub formats: Vec<ConditionalFormat>,
     /// Data validations (`Dv`), in record order.
@@ -81,9 +87,41 @@ pub enum Line {
     },
 }
 
+/// The path coordinate system, vertices and MSOPATHINFO instructions of a freeform.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CustomGeometry {
+    /// Left, top, right and bottom of the coordinate system.
+    pub bounds: [i32; 4],
+    /// MSOSHAPEPATH value.
+    pub kind: u32,
+    /// Vertices in path coordinates.
+    pub vertices: Vec<(i32,i32)>,
+    /// Encoded path instructions in source order.
+    pub segments: Vec<u16>,
+}
+
+fn custom_geometry(bytes: &[u8]) -> Option<CustomGeometry> {
+    use litchi_odraw::{Container, Record, prop::{Props,Id}};
+    let limits = litchi_odraw::Limits::default();
+    let (record, _) = Record::parse(bytes, 0, limits).ok()?;
+    let container = Container::try_new(record).ok()?;
+    let props = Props::from_container(&container, limits).ok()?;
+    let geom = props.geometry().ok()??;
+    Some(CustomGeometry {
+        bounds: [props.get_int(Id::GeomLeft).unwrap_or(0), props.get_int(Id::GeomTop).unwrap_or(0),
+            props.get_int(Id::GeomRight).unwrap_or(21600), props.get_int(Id::GeomBottom).unwrap_or(21600)],
+        kind: geom.path_kind().raw(),
+        vertices: geom.vertices().map(|p| p.raw()).collect(),
+        segments: geom.segment_info().map(|s| s.raw()).collect(),
+    })
+}
 /// A picture or shape of a worksheet drawing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawing {
+    /// One-based blip store entry, when this picture has one.
+    pub picture_id: Option<u32>,
+    /// The decoded custom path when drawing content was requested.
+    pub geometry: Option<CustomGeometry>,
     /// Picture or shape.
     pub kind: DrawingKind,
     /// The `Obj` identifier.
@@ -124,9 +162,21 @@ pub struct Threshold {
     pub value: Option<String>,
 }
 
+/// A CFColor retaining the original palette index or theme and tint.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FormatColor {
+    /// XColorType (indexed, RGB, or theme).
+    pub kind: u32,
+    /// IcvXF, LongRGBA, or ColorTheme according to the type.
+    pub value: u32,
+    /// Tint or shade in the interval from minus one through one.
+    pub tint: f64,
+}
 /// A color scale.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorScale {
+    /// The source colors, in threshold order.
+    pub colors: Vec<FormatColor>,
     /// Each control point and its color (`0xRRGGBB`).
     pub points: Vec<(Threshold, Option<u32>)>,
 }
@@ -134,6 +184,10 @@ pub struct ColorScale {
 /// A data bar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DataBar {
+    /// The source color including its tint.
+    pub format_color: FormatColor,
+    /// Whether the bar starts at the right edge of the cell.
+    pub right_to_left: bool,
     /// The bar color (`0xRRGGBB`).
     pub color: Option<u32>,
     /// The minimum.
@@ -151,6 +205,8 @@ pub struct DataBar {
 /// An icon set.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IconSet {
+    /// Whether equality selects the icon at each threshold.
+    pub inclusive: Vec<bool>,
     /// `iIconSet`.
     pub icon_set: u8,
     /// `fReverse`.
@@ -447,14 +503,25 @@ pub(super) fn read(
         }
         out.hyperlinks = collector.finish();
     }
-    if select.contains(FeatureSet::DRAWINGS) {
-        if let Some(block) = Block::parse(stream_bytes, layout)? {
-            let store = drawing_store(stream_bytes, globals)?;
-            out.drawings = block
-                .objects
-                .iter()
-                .filter_map(|object| drawing_of(object, &store))
-                .collect();
+    let content = select.contains(FeatureSet::DRAWING_CONTENT);
+    if content {
+        out.has_chart = layout.records.iter().skip(1).any(|r| r.kind == stream::BOF && u16_at(r.payload(stream_bytes), 2) == 0x0020);
+    }
+    if (content || select.contains(FeatureSet::DRAWINGS)) && let Some(block) = Block::parse(stream_bytes, layout)? {
+        let store = if content { Vec::new() } else { drawing_store(stream_bytes, globals)? };
+        for object in &block.objects {
+            if let Some(mut drawing) = drawing_of(object, &store) {
+                if content && object.prop(0x0145).is_some() {
+                    drawing.geometry = block.ds.get(object.span.0..object.span.1).and_then(custom_geometry);
+                }
+                out.drawings.push(drawing);
+            } else if content {
+                if let Some((5, id)) = object.obj {
+                    out.chart_anchors.push((id, object.anchor.as_ref().and_then(sheet_anchor)));
+                } else if object.group {
+                    out.drawing_groups += 1;
+                }
+            }
         }
     }
     if select.contains(FeatureSet::FORMATS) {
@@ -699,6 +766,7 @@ pub(super) fn drawing_of(object: &Object, store: &[(u8, u32)]) -> Option<Drawing
         .and_then(|prop| store.get((prop.value as usize).checked_sub(1)?))
         .map(|(win, size)| (drawing::content_type(*win), *size));
     Some(Drawing {
+        picture_id: object.prop(0x0104).map(|p| p.value), geometry: None,
         kind,
         object_id,
         shape_id: object.shape_id,
@@ -779,6 +847,53 @@ fn formats(
         }
     }
     Ok(out)
+}
+
+impl crate::Worksheet {
+    /// Project every conditional rule from the parsed worksheet, including CF12
+    /// rules attached to a legacy range by CFEx. Rules are in priority order.
+    pub fn conditional_rules(&self, palette: &crate::Palette) -> Vec<ConditionalFormat> {
+        let extensions = self.conditional_format_extensions();
+        let mut formats = Vec::new();
+        let mut add = |ranges: &[crate::ConditionalFormatRange], future, rule: Rule| {
+            formats.push(ConditionalFormat {
+                ranges: ranges.iter().map(area_of).collect(),
+                future,
+                rule_count: 1,
+                rule: Some(rule),
+            });
+        };
+        let mut ordinal = 0_u16;
+        for group in self.conditional_formattings() {
+            for (index, rule) in group.rules().iter().enumerate() {
+                ordinal = ordinal.saturating_add(1);
+                let extension = extensions.iter().find(|ext| {
+                    ext.identifier() == group.identifier()
+                        && ext.legacy_rule_index().map(usize::from) == Some(index)
+                });
+                let priority = extension.map_or(ordinal, crate::ConditionalExtension::priority);
+                add(
+                    group.ranges(),
+                    false,
+                    legacy_rule(rule, priority, extension, palette),
+                );
+            }
+            for rule in extensions
+                .iter()
+                .filter(|ext| ext.identifier() == group.identifier())
+                .filter_map(crate::ConditionalExtension::future_rule)
+            {
+                add(group.ranges(), true, rule12(rule, palette));
+            }
+        }
+        for group in self.conditional_formattings12() {
+            for rule in group.rules() {
+                add(group.ranges(), true, rule12(rule, palette));
+            }
+        }
+        formats.sort_by_key(|format| format.rule.as_ref().map(|rule| rule.priority));
+        formats
+    }
 }
 
 fn area_of(range: &crate::ConditionalFormatRange) -> Area {
@@ -1053,6 +1168,16 @@ pub(super) fn format_number(number: f64) -> String {
 }
 
 /// A `CFColor` (16 bytes) as RGB, when it is one.
+fn format_color(bytes: &[u8], at: usize) -> Option<FormatColor> {
+    let bytes = bytes.get(at..at + 16)?;
+    let tint = f64::from_le_bytes(bytes[8..16].try_into().ok()?);
+    Some(FormatColor {
+        kind: u32_at(bytes, 0),
+        value: u32_at(bytes, 4),
+        tint,
+    })
+}
+
 fn cf_color(bytes: &[u8], at: usize) -> Option<u32> {
     let kind = u32_at(bytes, at);
     let value = u32_at(bytes, at + 4);
@@ -1074,12 +1199,14 @@ fn color_scale(bytes: &[u8]) -> Option<ColorScale> {
         at = next + 8;
     }
     let mut points = Vec::with_capacity(count);
+    let mut colors = Vec::with_capacity(count);
     for threshold in thresholds {
+        colors.push(format_color(bytes, at + 8)?);
         let color = cf_color(bytes, at + 8);
         points.push((threshold, color));
         at += 24;
     }
-    Some(ColorScale { points })
+    Some(ColorScale { points, colors })
 }
 
 fn data_bar(bytes: &[u8]) -> Option<DataBar> {
@@ -1090,6 +1217,8 @@ fn data_bar(bytes: &[u8]) -> Option<DataBar> {
     let (min, next) = cfvo(bytes, 22)?;
     let (max, _) = cfvo(bytes, next)?;
     Some(DataBar {
+        format_color: format_color(bytes, 6)?,
+        right_to_left: flags & 1 != 0,
         color,
         min,
         max,
@@ -1103,14 +1232,17 @@ fn icon_set(bytes: &[u8]) -> Option<IconSet> {
     let count = usize::from(*bytes.get(3)?);
     let set = *bytes.get(4)?;
     let flags = *bytes.get(5)?;
+    let mut inclusive = Vec::with_capacity(count);
     let mut at = 6;
     let mut thresholds = Vec::with_capacity(count);
     for _ in 0..count {
         let (threshold, next) = cfvo(bytes, at)?;
         thresholds.push(threshold);
+        inclusive.push(*bytes.get(next)? != 0);
         at = next + 5;
     }
     Some(IconSet {
+        inclusive,
         icon_set: set,
         reverse: flags & 4 != 0,
         show_value: flags & 1 == 0,

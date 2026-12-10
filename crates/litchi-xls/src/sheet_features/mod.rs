@@ -26,6 +26,8 @@ mod drawing;
 pub mod edit;
 mod encode;
 mod equation;
+mod pictures;
+pub use pictures::Pictures;
 mod read;
 mod stream;
 
@@ -34,8 +36,9 @@ use crate::Package;
 pub use equation::{Equation, EquationKind, MAX_EQUATION_NATIVE_BYTES};
 
 pub use read::{
+    CustomGeometry,
     AutoFilter, ColorScale, ConditionalFormat, DataBar, Drawing, DrawingKind, Features, Fill,
-    IconSet, Line, Note, Rule, RuleType, SheetSettings, Style, Threshold, Validation,
+    FormatColor, IconSet, Line, Note, Rule, RuleType, SheetSettings, Style, Threshold, Validation,
 };
 
 /// A zero-based inclusive cell rectangle of the BIFF8 grid.
@@ -130,6 +133,8 @@ impl FeatureSet {
     pub const PAGE_BREAKS: Self = Self(1 << 6);
     /// Every kind.
     pub const ALL: Self = Self(0x7f);
+    /// Drawing geometry, picture identifiers and chart anchors, without loading the blip store.
+    pub const DRAWING_CONTENT: Self = Self(1 << 7);
 
     /// Whether every kind of `other` is selected.
     #[must_use]

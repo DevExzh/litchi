@@ -13,6 +13,7 @@ pub(crate) fn write(
     recorder: &mut Recorder<'_>,
 ) -> Result<Vec<u8>> {
     let options = litchi_xlsx::authoring::Options::new()
+        .macro_enabled(recorder.options().xlsm)
         .max_xml_attributes(recorder.options().limits.max_xml_attributes);
     write_limited(
         recorder.options(),

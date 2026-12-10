@@ -48,6 +48,9 @@ fn has_shared_signature(ole: &SharedOleFile) -> bool {
 /// alias local makes the owner independent of the public root re-exports.
 type RawReader = crate::raw::Reader<Cursor<Vec<u8>>>;
 
+#[path = "package/vba.rs"]
+mod vba;
+
 #[path = "package/cells.rs"]
 mod cells;
 /// The canonical primary transaction for an immutable XLS package.
