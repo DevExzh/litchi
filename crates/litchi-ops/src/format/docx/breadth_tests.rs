@@ -406,3 +406,54 @@ fn header_and_footer_objects_are_addressable_in_their_paragraphs() {
         "Excel.Sheet.12"
     );
 }
+
+#[test]
+fn orientation_completes_implicit_and_partial_geometry_and_preserves_a_repeat() {
+    for eager in [false, true] {
+        for body in ["<w:p/>", "<w:p/><w:sectPr><w:pgSz/></w:sectPr>"] {
+            let changed = reopened(&put(
+                &open(body, eager),
+                "/section[1]",
+                "orientation",
+                "landscape",
+            ));
+            let layout = values(&changed, "/section[1]");
+            assert_eq!(
+                (layout["pageWidth"].as_str(), layout["pageHeight"].as_str()),
+                ("27.94cm", "21.59cm")
+            );
+        }
+        let f = open(
+            r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr></w:p><w:p/><w:sectPr/>"#,
+            eager,
+        );
+        let mixed = open("<w:p/>", eager)
+            .set(
+                "/section[1]",
+                props! {
+                    Key::wire("orientation") => "landscape", Key::wire("pageWidth") => "12in"
+                },
+            )
+            .unwrap();
+        let layout = values(&reopened(&mixed), "/section[1]");
+        assert_eq!(
+            (layout["pageWidth"].as_str(), layout["pageHeight"].as_str()),
+            ("30.48cm", "21.59cm")
+        );
+        let a4 = put(&f, "/section[2]", "orientation", "landscape");
+        assert_eq!(
+            values(&a4, "/section[2]")["pageWidth"],
+            values(&f, "/section[1]")["pageHeight"]
+        );
+        let f = open(
+            r#"<w:p/><w:sectPr><w:pgSz w:w="12240" w:h="15840" w:orient="landscape"/></w:sectPr>"#,
+            eager,
+        );
+        assert_eq!(
+            put(&f, "/section[1]", "orientation", "landscape")
+                .to_bytes()
+                .unwrap(),
+            f.to_bytes().unwrap()
+        );
+    }
+}

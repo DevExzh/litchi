@@ -116,7 +116,8 @@ struct Layout {
     columns: Option<litchi_docx::section::Columns>,
     start: Option<litchi_docx::section::Start>,
     reorient: bool,
-    sized: bool,
+    width_set: bool,
+    height_set: bool,
 }
 
 impl Layout {
@@ -127,7 +128,8 @@ impl Layout {
             columns: section.columns(),
             start: section.start(),
             reorient: false,
-            sized: false,
+            width_set: false,
+            height_set: false,
         }
     }
 
@@ -154,11 +156,11 @@ impl Layout {
             },
             (K::Width, _) => {
                 self.size.get_or_insert_default().width = length()?;
-                self.sized = true;
+                self.width_set = true;
             },
             (K::Height, _) => {
                 self.size.get_or_insert_default().height = length()?;
-                self.sized = true;
+                self.height_set = true;
             },
             (K::Top, _) => self.margins.get_or_insert_default().top = length()?,
             (K::Bottom, _) => self.margins.get_or_insert_default().bottom = length()?,
@@ -276,15 +278,28 @@ fn rewrite_sections(
             columns,
             start,
             reorient,
-            sized,
+            width_set,
+            height_set,
         } = changed;
         // Word and LibreOffice lay a page out by its width and height;
         // the orientation attribute alone does not turn the page.
         if reorient
-            && !sized
+            && !(width_set && height_set)
             && let Some(page) = size.as_mut()
         {
-            align_to_orientation(page);
+            let preceding = &snapshot.inventory().sections()[..section.position().get()];
+            let old = section.page_size().unwrap_or_default();
+            let mut oriented = litchi_docx::section::PageSize {
+                orientation: page.orientation,
+                ..old
+            };
+            orient_page(&mut oriented, old.orientation, preceding);
+            if !width_set {
+                page.width = oriented.width;
+            }
+            if !height_set {
+                page.height = oriented.height;
+            }
         }
         if margins != section.margins()
             && let Some(local) = margins.as_mut()
@@ -344,16 +359,57 @@ fn rewrite_sections(
     Ok(xml)
 }
 
-/// Swap a known width and height that contradict the page's orientation.
-fn align_to_orientation(page: &mut litchi_docx::section::PageSize) {
-    use litchi_docx::section::Orientation;
-    if let (Some(width), Some(height)) = (page.width, page.height) {
-        let landscape = page.orientation == Orientation::Landscape;
-        if (landscape && width < height) || (!landscape && width > height) {
-            page.width = Some(height);
-            page.height = Some(width);
-        }
+/// Complete missing page dimensions from the preceding section or the
+/// Word-compatible Letter default. An authored A4 dimension identifies its
+/// companion on a partial page size. ECMA-376 Part 1 §17.6.13 makes the
+/// printer paper code descriptive only.
+fn orient_page(
+    page: &mut litchi_docx::section::PageSize,
+    old: litchi_docx::section::Orientation,
+    preceding: &[Descriptor],
+) {
+    use litchi_docx::section::{Emu, Orientation};
+    if page.orientation == old && page.width.is_some() && page.height.is_some() {
+        return;
     }
+    let inherited = preceding
+        .iter()
+        .rev()
+        .filter_map(Descriptor::page_size)
+        .find_map(|p| Some((p.width?, p.height?)));
+    let (short, long) = if let Some((w, h)) = inherited {
+        (w.min(h), w.max(h))
+    } else {
+        let a4 = litchi_docx::builder::SectionProperties::a4();
+        let a4_dimension = [page.width, page.height].into_iter().flatten().any(|v| {
+            [a4.page_width, a4.page_height]
+                .into_iter()
+                .any(|twips| v.get().abs_diff(Emu::from_twips(i64::from(twips)).get()) <= 635)
+        });
+        let paper = if a4_dimension {
+            a4
+        } else {
+            litchi_docx::builder::SectionProperties::letter()
+        };
+        (
+            Emu::from_twips(i64::from(paper.page_width)),
+            Emu::from_twips(i64::from(paper.page_height)),
+        )
+    };
+    let (mut w, mut h) = if old == Orientation::Landscape {
+        (long, short)
+    } else {
+        (short, long)
+    };
+    w = page.width.unwrap_or(w);
+    h = page.height.unwrap_or(h);
+    if (page.orientation == Orientation::Landscape && w < h)
+        || (page.orientation == Orientation::Portrait && w > h)
+    {
+        std::mem::swap(&mut w, &mut h);
+    }
+    page.width = Some(w);
+    page.height = Some(h);
 }
 
 /// CT_PageMar requires all seven distances. Preserve inherited values before
