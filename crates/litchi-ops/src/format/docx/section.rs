@@ -152,6 +152,8 @@ impl Docx {
                 let mut margins = section.margins();
                 let mut columns = section.columns();
                 let mut start = section.start();
+                let mut reorient = false;
+                let mut sized = false;
                 for (key, input) in props.iter() {
                     let result = SECTION_REGISTRY
                         .resolve(key.as_str())
@@ -178,10 +180,17 @@ impl Docx {
                                     },
                                     (K::Orientation, Some(Scalar::Token(v))) => {
                                         size.get_or_insert_default().orientation =
-                                            Orientation::from_xml(v).ok_or_else(invalid)?
+                                            Orientation::from_xml(v).ok_or_else(invalid)?;
+                                        reorient = true;
                                     },
-                                    (K::Width, _) => size.get_or_insert_default().width = length()?,
-                                    (K::Height, _) => size.get_or_insert_default().height = length()?,
+                                    (K::Width, _) => {
+                                        size.get_or_insert_default().width = length()?;
+                                        sized = true;
+                                    },
+                                    (K::Height, _) => {
+                                        size.get_or_insert_default().height = length()?;
+                                        sized = true;
+                                    },
                                     (K::Top, _) => margins.get_or_insert_default().top = length()?,
                                     (K::Bottom, _) => margins.get_or_insert_default().bottom = length()?,
                                     (K::Left, _) => margins.get_or_insert_default().left = length()?,
@@ -207,6 +216,11 @@ impl Docx {
                             .with_property_wire(key.as_str().to_owned())
                             .with_format(litchi_core::FileFormat::Docx)
                     })?;
+                }
+                // Word and LibreOffice lay a page out by its width and height;
+                // the orientation attribute alone does not turn the page.
+                if reorient && !sized && let Some(page) = size.as_mut() {
+                    align_to_orientation(page);
                 }
                 if margins != section.margins() && let Some(local) = margins.as_mut() {
                     complete_margins(local, &snapshot.inventory().sections()[..section.position().get()]);
@@ -237,6 +251,18 @@ impl Docx {
             }
             Ok(xml)
         })
+    }
+}
+
+/// Swap a known width and height that contradict the page's orientation.
+fn align_to_orientation(page: &mut litchi_docx::section::PageSize) {
+    use litchi_docx::section::Orientation;
+    if let (Some(width), Some(height)) = (page.width, page.height) {
+        let landscape = page.orientation == Orientation::Landscape;
+        if (landscape && width < height) || (!landscape && width > height) {
+            page.width = Some(height);
+            page.height = Some(width);
+        }
     }
 }
 

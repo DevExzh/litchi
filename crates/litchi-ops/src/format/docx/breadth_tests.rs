@@ -120,6 +120,9 @@ fn section_edits_address_the_source_when_markup_compatibility_strips_attributes(
         let reopened = reopened(&file);
         assert_eq!(values(&reopened, "/section[1]")["type"], "nextPage");
         assert_eq!(values(&reopened, "/section[2]")["orientation"], "landscape");
+        // The page turns: its width and height swap with the orientation.
+        assert_eq!(values(&reopened, "/section[2]")["pageWidth"], "27.94cm");
+        assert_eq!(values(&reopened, "/section[2]")["pageHeight"], "21.59cm");
         let xml = doc_xml(&file);
         for kept in [
             r#"x:id="first""#,
