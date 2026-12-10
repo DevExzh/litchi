@@ -663,6 +663,16 @@ pub(super) fn body_formats<'a>(
             rest.push(key.reborrow(), value.reborrow());
         }
     }
+    // Character ranges are measured on the current text, so a text
+    // replacement in the same edit would format characters it then removes.
+    if rest
+        .iter()
+        .any(|(k, _)| k.as_str().eq_ignore_ascii_case("text"))
+    {
+        return Err(invalid(
+            "set the text and its character formatting in separate edits",
+        ));
+    }
     let (format, _) = admit_run(&character, limits)?;
     bound(
         LimitKind::StagedBytes,

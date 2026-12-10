@@ -863,5 +863,13 @@ fn binary_body_formatting_covers_the_selected_text_and_keeps_the_owner() {
                 .code(),
             Code::InvalidValue
         );
+        let before = f.to_bytes().unwrap();
+        assert_eq!(
+            f.set(shape, wire_entries(&["text=Replaced", "bold=true"][..]))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+        assert_eq!(f.to_bytes().unwrap(), before);
     });
 }
