@@ -592,6 +592,8 @@ pub(crate) static WORD: Vocabulary = Vocabulary {
         ("run", "r"),
         ("sdt", "sdt"),
         ("section", "section"),
+        ("sectionbreak", "section"),
+        ("sectpr", "section"),
         ("series", "series"),
         ("settings", "settings"),
         ("shape", "shape"),

@@ -47,12 +47,53 @@ mod find;
 /// the read projection or serializing the package.
 pub(crate) struct Commit {
     file: Docx,
-    patch: litchi_docx::document::Patch,
-    diagnostics: litchi_docx::document::Diagnostics,
+    patch: StepPatch,
     operations: usize,
 }
 
+/// The main XML endpoints used for transaction accounting and equality.
+/// Native document edits also retain their reversible semantic operations.
+pub(crate) enum StepPatch {
+    Native(
+        litchi_docx::document::Patch,
+        litchi_docx::document::Diagnostics,
+    ),
+    Main {
+        before: std::sync::Arc<Vec<u8>>,
+        after: std::sync::Arc<Vec<u8>>,
+    },
+}
+
+impl StepPatch {
+    pub(crate) fn before(&self) -> &[u8] {
+        match self {
+            Self::Native(patch, _) => patch.source().xml_bytes(),
+            Self::Main { before, .. } => before,
+        }
+    }
+
+    pub(crate) fn after(&self) -> &[u8] {
+        match self {
+            Self::Native(patch, _) => patch.target().xml_bytes(),
+            Self::Main { after, .. } => after,
+        }
+    }
+
+    pub(crate) fn changed_graph(&self) -> bool {
+        matches!(self, Self::Native(patch, _) if patch.operations().iter().any(|op|
+            matches!(op, litchi_docx::document::Operation::ChangeGraph { .. })))
+    }
+
+    fn is_noop(&self) -> bool {
+        match self {
+            Self::Native(patch, _) => patch.is_noop(),
+            Self::Main { before, after } => before == after,
+        }
+    }
+}
+
 impl Commit {
+    #[cfg(test)]
     pub(crate) fn into_parts(
         self,
     ) -> (
@@ -60,44 +101,59 @@ impl Commit {
         litchi_docx::document::Patch,
         litchi_docx::document::Diagnostics,
     ) {
-        (self.file, self.patch, self.diagnostics)
+        let StepPatch::Native(patch, diagnostics) = self.patch else {
+            panic!("expected a native document edit")
+        };
+        (self.file, patch, diagnostics)
     }
 
+    pub(crate) fn into_step(self) -> (Docx, StepPatch) {
+        (self.file, self.patch)
+    }
     pub(crate) fn into_file(self) -> Docx {
-        self.into_parts().0
+        self.file
     }
-
-    /// The committed handle.
     pub(super) const fn file(&self) -> &Docx {
         &self.file
     }
-
     pub(crate) const fn operations(&self) -> usize {
         self.operations
     }
 
-    /// A commit from its parts, for a route that publishes outside the
-    /// main-document edit (metadata).
+    pub(super) fn from_main(
+        file: Docx,
+        before: std::sync::Arc<Vec<u8>>,
+        after: std::sync::Arc<Vec<u8>>,
+        operations: usize,
+    ) -> Self {
+        Self {
+            file,
+            patch: StepPatch::Main { before, after },
+            operations,
+        }
+    }
+
     pub(super) const fn from_parts(
         file: Docx,
         patch: litchi_docx::document::Patch,
         diagnostics: litchi_docx::document::Diagnostics,
     ) -> Self {
-        let operations = diagnostics.operations();
         Self {
             file,
-            patch,
-            diagnostics,
-            operations,
+            patch: StepPatch::Native(patch, diagnostics),
+            operations: diagnostics.operations(),
         }
     }
 }
 
 impl std::fmt::Debug for Commit {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("Commit")
-            .field("diagnostics", &self.diagnostics)
+        let mut debug = formatter.debug_struct("Commit");
+        if let StepPatch::Native(_, diagnostics) = &self.patch {
+            debug.field("diagnostics", diagnostics);
+        }
+        debug
+            .field("operations", &self.operations)
             .finish_non_exhaustive()
     }
 }
@@ -139,6 +195,7 @@ enum TargetKind {
 enum Selection {
     Body(WriteSelection),
     Element(litchi_docx::document::ElementPath),
+    Wrapped(litchi_docx::document::ElementPath, Position),
 }
 
 #[derive(Clone)]
@@ -308,6 +365,21 @@ impl Docx {
             Ok(props) => props,
             Err(props) => Props::from_props(props)?,
         };
+        if nodes.iter().all(|node| node.kind == Kind::Sdt) {
+            return self
+                .set_controls(editor, &nodes, &props, snapshot_budget)
+                .map(O::from_commit);
+        }
+        if nodes.iter().all(|node| node.kind == Kind::Revision) {
+            return self
+                .review(editor, &nodes, &props, snapshot_budget)
+                .map(O::from_commit);
+        }
+        if nodes.iter().all(|node| node.kind == Kind::Section) {
+            return self
+                .set_sections(editor, &nodes, &props, snapshot_budget)
+                .map(O::from_commit);
+        }
         let editor = match self.try_set_chart(editor, &nodes, &props)? {
             Ok(commit) => return Ok(O::from_commit(commit)),
             Err(editor) => editor,
@@ -734,6 +806,16 @@ impl WorkEdit {
         command_text: bool,
     ) -> Result<()> {
         let selection = match &target.selection {
+            Selection::Wrapped(paragraph, run) => {
+                return assignment
+                    .entry
+                    .prepare(Operation::Set, &assignment.value, |setter, value| {
+                        both!(self, |edit| super::paragraph::set_wrapped(
+                            edit, paragraph, *run, setter, value
+                        ))
+                    })
+                    .map_err(|error| property_error(error, &assignment.key));
+            },
             Selection::Body(selection) => *selection,
             Selection::Element(path) => {
                 return self
@@ -848,11 +930,13 @@ impl WorkEdit {
                 .format_paragraph_at(path, apply)
                 .map(|_| ())
                 .map_err(Error::from)),
-            Selection::Body(WriteSelection::Run { .. }) => Err(Error::new(
-                Code::UnsupportedCapability,
-                "listStyle applies to paragraphs",
-            )
-            .with_property_wire("listStyle")),
+            Selection::Wrapped(..) | Selection::Body(WriteSelection::Run { .. }) => {
+                Err(Error::new(
+                    Code::UnsupportedCapability,
+                    "listStyle applies to paragraphs",
+                )
+                .with_property_wire("listStyle"))
+            },
         }
     }
 
@@ -950,16 +1034,9 @@ impl WorkEdit {
     }
 
     fn replace_paragraph_text(&mut self, position: Position, text: String) -> Result<()> {
-        match self {
-            Self::Eager(edit) => edit
-                .replace_paragraph_text(position, text)
-                .map(|_| ())
-                .map_err(Error::from),
-            Self::Source(edit) => edit
-                .replace_paragraph_text(position, text)
-                .map(|_| ())
-                .map_err(Error::from),
-        }
+        both!(self, |edit| super::paragraph::replace_text(
+            edit, position, text
+        ))
     }
 
     fn replace_run_text_node(
@@ -1375,8 +1452,7 @@ impl WorkEdit {
                 let (package, patch) = commit.into_parts();
                 Ok(Commit {
                     file: source.adopt_eager_package(package),
-                    patch,
-                    diagnostics,
+                    patch: StepPatch::Native(patch, diagnostics),
                     operations,
                 })
             },
@@ -1387,8 +1463,7 @@ impl WorkEdit {
                 let (package, patch) = commit.into_parts();
                 Ok(Commit {
                     file: source.adopt_source_package(package),
-                    patch,
-                    diagnostics,
+                    patch: StepPatch::Native(patch, diagnostics),
                     operations,
                 })
             },
@@ -1424,7 +1499,29 @@ fn admit_targets(nodes: &[Node<'_>]) -> Result<Few<Target>> {
                     // Not a direct-body paragraph or direct run: try the
                     // element path, which proves nested positions itself.
                     Err(error) if error.code() == Code::UnsupportedCapability => {
-                        Selection::Element(element::element_path(node)?)
+                        match element::element_path(node) {
+                            Ok(path) => Selection::Element(path),
+                            Err(error) if node.kind == Kind::Run => {
+                                let parent = super::nested::parent_node(node.docx, node)?;
+                                let super::node::Value::Paragraph { paragraph, .. } = &parent.value
+                                else {
+                                    return Err(error);
+                                };
+                                let ordinal = Position::new(
+                                    node.address.steps().last().ok_or(error)?.ordinal as usize,
+                                );
+                                if !matches!(
+                                    paragraph.run_location(ordinal)?,
+                                    Some(litchi_docx::paragraph::RunLocation::Wrapped(_))
+                                ) {
+                                    return Err(element::refusal(
+                                        "the selected run has no editable owner",
+                                    ));
+                                }
+                                Selection::Wrapped(element::element_path(&parent)?, ordinal)
+                            },
+                            Err(error) => return Err(error),
+                        }
                     },
                     Err(error) => return Err(error),
                 }
@@ -1604,7 +1701,7 @@ fn list_request(assignments: &mut Few<Assignment<'_>>) -> Result<Option<super::l
     Ok(request)
 }
 
-fn text_value(value: Option<crate::value::Scalar<'_>>) -> Result<String> {
+pub(super) fn text_value(value: Option<crate::value::Scalar<'_>>) -> Result<String> {
     match value {
         None => Ok(String::new()),
         Some(crate::value::Scalar::Text(value) | crate::value::Scalar::Token(value)) => {

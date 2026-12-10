@@ -611,7 +611,7 @@ fn query_diagnostics_and_refusals() {
     let unknown = Query::parse("p[colour=red]").unwrap();
     let plan = Plan::compile(&unknown, FileFormat::Docx).unwrap();
     assert_eq!(plan.diagnostics().len(), 1);
-    let gap = Query::parse("ole").unwrap();
+    let gap = Query::parse("formfield").unwrap();
     assert_eq!(
         Plan::compile(&gap, FileFormat::Docx).unwrap_err().code(),
         Code::UnsupportedCapability
@@ -1178,6 +1178,7 @@ fn capabilities_match_live_paths_queries_and_views() {
         )
         .expect("add an endnote")
         .into_file();
+    let objects = super::unified_tests::breadth::document(false);
     let file_for = |name: &str| {
         if matches!(
             name,
@@ -1197,6 +1198,8 @@ fn capabilities_match_live_paths_queries_and_views() {
             &parted
         } else if matches!(name, "comments" | "comment") {
             &commented
+        } else if matches!(name, "revision" | "shape" | "ole") {
+            &objects
         } else if name == "picture" {
             &pictured
         } else if name == "equation" {
@@ -1279,3 +1282,6 @@ fn capabilities_match_live_paths_queries_and_views() {
         }
     }
 }
+
+#[path = "breadth_tests.rs"]
+mod breadth;

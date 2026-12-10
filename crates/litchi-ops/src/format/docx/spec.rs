@@ -20,7 +20,7 @@ use crate::path::vocabulary::{self, Vocabulary};
 use crate::registry::Constraint;
 use crate::value::{ColorContext, LengthContext, LengthSpec, LengthStyle, Tokens, ValueType};
 
-use super::setters::Setter;
+use super::setters::{ParagraphEdge, Setter};
 
 /// The element kinds of a DOCX document.
 ///
@@ -107,17 +107,17 @@ pub enum Kind {
     Picture,
     /// A chart of a paragraph.
     Chart,
-    /// An embedded OLE object (gap).
+    /// An embedded OLE object .
     Ole,
     /// A table of contents.
     Toc,
-    /// A tracked revision (gap).
+    /// A tracked revision .
     Revision,
     /// The watermark.
     Watermark,
     /// A text box.
     TextBox,
-    /// A drawing shape (gap).
+    /// A drawing shape .
     Shape,
     /// A run break.
     Break,
@@ -683,6 +683,26 @@ crate::registry::registry! {
     read_set_add("listStyle", ValueType::Text, Setter::ParagraphListStyle, Constraint::NotEmpty),
     read_set_add("start", ValueType::Int, Setter::ParagraphListStart, Constraint::Int { min: 0, max: 32_767 }),
     writable("outlineLvl", ValueType::Int, Setter::ParagraphOutlineLevel, Constraint::Int { min: 0, max: 9 }, true),
+    writable("border.top", ValueType::Text, Setter::ParagraphBorder(ParagraphEdge::Top), Constraint::NotEmpty, true),
+    writable("border.left", ValueType::Text, Setter::ParagraphBorder(ParagraphEdge::Left), Constraint::NotEmpty, true),
+    writable("border.bottom", ValueType::Text, Setter::ParagraphBorder(ParagraphEdge::Bottom), Constraint::NotEmpty, true),
+    writable("border.right", ValueType::Text, Setter::ParagraphBorder(ParagraphEdge::Right), Constraint::NotEmpty, true),
+    writable("border.between", ValueType::Text, Setter::ParagraphBorder(ParagraphEdge::Between), Constraint::NotEmpty, true),
+    writable("border.bar", ValueType::Text, Setter::ParagraphBorder(ParagraphEdge::Bar), Constraint::NotEmpty, true),
+    writable("pbdr.top", ValueType::Text, Setter::ParagraphBorder(ParagraphEdge::Top), Constraint::NotEmpty, true),
+    writable("pbdr.left", ValueType::Text, Setter::ParagraphBorder(ParagraphEdge::Left), Constraint::NotEmpty, true),
+    writable("pbdr.bottom", ValueType::Text, Setter::ParagraphBorder(ParagraphEdge::Bottom), Constraint::NotEmpty, true),
+    writable("pbdr.right", ValueType::Text, Setter::ParagraphBorder(ParagraphEdge::Right), Constraint::NotEmpty, true),
+    writable("pbdr.between", ValueType::Text, Setter::ParagraphBorder(ParagraphEdge::Between), Constraint::NotEmpty, true),
+    writable("pbdr.bar", ValueType::Text, Setter::ParagraphBorder(ParagraphEdge::Bar), Constraint::NotEmpty, true),
+    writable("shading", ValueType::Color(ColorContext::Word), Setter::ParagraphShadingFill, Constraint::None, true),
+    writable("shading.foreground", ValueType::Color(ColorContext::Word), Setter::ParagraphShadingForeground, Constraint::None, true),
+    writable("shd", ValueType::Text, Setter::ParagraphShading, Constraint::NotEmpty, true),
+    writable("fill", ValueType::Color(ColorContext::Word), Setter::ParagraphShadingFill, Constraint::None, true),
+    writable("shading.pattern", ValueType::Int, Setter::ParagraphShadingCode, Constraint::None, true),
+    writable("shading.val", ValueType::Text, Setter::ParagraphShadingPattern, Constraint::None, true),
+    writable("shading.fill", ValueType::Color(ColorContext::Word), Setter::ParagraphShadingFill, Constraint::None, true),
+    writable("shading.color", ValueType::Color(ColorContext::Word), Setter::ParagraphShadingForeground, Constraint::None, true),
     write_only("text", ValueType::Text, Setter::ParagraphText),
     // A paragraph may carry one initial run.  Its direct run formatting is
     // add-only metadata: it is accepted by `add paragraph`, but is not a
@@ -907,7 +927,7 @@ crate::registry::registry! {
 /// alternative text and image relationship; `src` (a `data:` URI or a file
 /// path) seeds a new one. Each but `relId` is also set; a
 /// `src` set replaces the image. Aliases follow OfficeCLI's picture schema.
-pub(crate) const PICTURE_REGISTRY: crate::registry::Table<Setter, 6, 5> =
+pub(crate) const PICTURE_REGISTRY: crate::registry::Table<Setter, 19, 5> =
     crate::registry::Table::new(
         [
             writable(
@@ -949,6 +969,31 @@ pub(crate) const PICTURE_REGISTRY: crate::registry::Table<Setter, 6, 5> =
                     clear: false,
                 }
             },
+            crate::registry::Entry::read(PropSpec::new("anchor", ValueType::Bool)),
+            crate::registry::Entry::read(PropSpec::new("wrap", ValueType::Text)),
+            crate::registry::Entry::read(PropSpec::new(
+                "hPosition",
+                ValueType::Length(SIGNED_POINTS),
+            )),
+            crate::registry::Entry::read(PropSpec::new(
+                "vPosition",
+                ValueType::Length(SIGNED_POINTS),
+            )),
+            crate::registry::Entry::read(PropSpec::new(
+                "anchor.x",
+                ValueType::Length(SIGNED_POINTS),
+            )),
+            crate::registry::Entry::read(PropSpec::new(
+                "anchor.y",
+                ValueType::Length(SIGNED_POINTS),
+            )),
+            crate::registry::Entry::read(PropSpec::new("hRelative", ValueType::Text)),
+            crate::registry::Entry::read(PropSpec::new("vRelative", ValueType::Text)),
+            crate::registry::Entry::read(PropSpec::new("hAlign", ValueType::Text)),
+            crate::registry::Entry::read(PropSpec::new("vAlign", ValueType::Text)),
+            crate::registry::Entry::read(PropSpec::new("behindText", ValueType::Bool)),
+            crate::registry::Entry::read(PropSpec::new("relativeHeight", ValueType::Int)),
+            crate::registry::Entry::read(PropSpec::new("crop", ValueType::Text)),
         ],
         [
             crate::registry::Alias {
@@ -1058,9 +1103,17 @@ pub(crate) const COMMENT_REGISTRY: crate::registry::Table<Setter, 10, 1> =
 /// The comment element's properties.
 pub(crate) const COMMENT_PROPS: &[PropSpec] = &COMMENT_REGISTRY.readable();
 
+static SDT_LOCK: Tokens = Tokens::new(
+    "content control lock",
+    &["unlocked", "sdtLocked", "contentLocked", "sdtContentLocked"],
+    &[],
+);
+
 // `SdtBlockToNode`: the content control's identity.
 crate::registry::registry! {
     pub(crate) SDT_PROPS, SDT_REGISTRY: () {
+    crate::registry::Entry::read(PropSpec::new("type", ValueType::Text)),
+    crate::registry::Entry {spec: PropSpec::new("lock", ValueType::Token(&SDT_LOCK)), access:crate::registry::Access::Set(()), constraint:Constraint::None, clear:false},
     crate::registry::Entry::read(PropSpec::new("alias", ValueType::Text)),
     crate::registry::Entry::read(PropSpec::new("tag", ValueType::Text)),
     crate::registry::Entry::read(PropSpec::new("sdtId", ValueType::Int)),
@@ -1159,9 +1212,6 @@ gaps! {
     SETTINGS_GAP: "settings", "not supported yet", "the settings part has no node adapter yet";
     THEME_GAP: "theme", "not supported yet", "the theme part has no node adapter yet";
     FORM_FIELD_GAP: "formfield", "not supported yet", "legacy form fields have no located reader yet";
-    OLE_GAP: "ole", "not supported yet", "embedded objects have no located reader yet";
-    REVISION_GAP: "revision", "not supported yet", "tracked revisions have no located reader yet";
-    SHAPE_GAP: "shape", "not supported yet", "drawing shapes have no located reader yet";
 }
 
 /// A gap for an OfficeCLI element the table has no kind for:
@@ -1269,6 +1319,8 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                     K::Field,
                     K::Toc,
                     K::Watermark,
+                    K::Revision,
+                    K::Section,
                 ],
                 &["/"],
                 &DOCUMENT_ROOT_PROPS,
@@ -1300,6 +1352,8 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                         K::Hyperlink,
                         K::Picture,
                         K::Chart,
+                        K::Shape,
+                        K::Ole,
                         K::Equation,
                         K::Tab,
                         K::Break,
@@ -1390,11 +1444,11 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
             element(
                 K::Section,
                 "section",
-                &["section"],
-                &[K::Body],
+                &["section", "sectionbreak", "sectpr"],
+                &[K::Body, K::Document],
                 &[],
-                &["/body/section[N]"],
-                &[],
+                &["/body/section[N]", "/section[N]"],
+                super::section::SECTION_PROPS,
             ),
             // Story paragraphs are not listed children: unscoped `p`
             // queries stay in the main story.
@@ -1619,13 +1673,14 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/body/p[N]/chart[M]", "/chart[N]", "/body/chart[N]"],
                 super::chart::CHART_PROPS,
             ),
-            gap(
+            element(
                 K::Ole,
                 "ole",
                 &["embed", "object", "ole", "oleobject"],
                 &[K::Paragraph],
+                &[],
                 &["/body/p[N]/ole[M]"],
-                &OLE_GAP,
+                super::objects::OLE_PROPS,
             ),
             element(
                 K::Toc,
@@ -1636,13 +1691,17 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/toc[N]"],
                 super::marks::TOC_PROPS,
             ),
-            gap(
-                K::Revision,
-                "revision",
-                &["revision"],
-                &[K::Document],
-                &["/revision[N]"],
-                &REVISION_GAP,
+            identities(
+                element(
+                    K::Revision,
+                    "revision",
+                    &["revision"],
+                    &[K::Document],
+                    &[],
+                    &["/revision[N]"],
+                    super::objects::REVISION_PROPS,
+                ),
+                &["id", "type"],
             ),
             element(
                 K::Watermark,
@@ -1662,13 +1721,14 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 &["/body/textbox[N]"],
                 super::marks::TEXT_BOX_PROPS,
             ),
-            gap(
+            element(
                 K::Shape,
                 "shape",
                 &["shape"],
                 &[K::Paragraph],
+                &[],
                 &["/body/p[N]/shape[M]"],
-                &SHAPE_GAP,
+                super::objects::SHAPE_PROPS,
             ),
             element(
                 K::Break,
@@ -1780,33 +1840,6 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 reason: "OfficeCLI's diagram renders Mermaid text into shapes or a picture; rendering is outside the unified API, and SmartArt is the smartart element",
             },
             GapSpec {
-                subject: Subject::PropertyWire {
-                    element: "sdt",
-                    key: "type",
-                },
-                code: Code::UnsupportedCapability,
-                follow_up: "not supported yet",
-                reason: "the leaf reads a content control's id, tag and alias only",
-            },
-            GapSpec {
-                subject: Subject::PropertyWire {
-                    element: "sdt",
-                    key: "lock",
-                },
-                code: Code::UnsupportedCapability,
-                follow_up: "not supported yet",
-                reason: "the leaf reads a content control's id, tag and alias only",
-            },
-            GapSpec {
-                subject: Subject::PropertyWire {
-                    element: "section",
-                    key: "pageWidth",
-                },
-                code: Code::UnsupportedCapability,
-                follow_up: "not supported yet",
-                reason: "section properties are read through the section inventory, which the node view does not wire yet",
-            },
-            GapSpec {
                 subject: Subject::OperationWire {
                     verb: "set",
                     element: "paragraph",
@@ -1824,7 +1857,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = {
                 },
                 code: Code::UnsupportedCapability,
                 follow_up: "not supported yet",
-                reason: "direct runs and direct runs of hyperlinks are edited; runs in tracked changes, smart tags, custom XML or other wrappers, and paragraphs with comment-reference runs, have no proven raw ordinal",
+                reason: "direct and hyperlink runs have physical ordinals; text runs in smart tags, tracked insertions and custom XML have proven source ranges; field interiors, deleted runs and other ambiguous wrappers cannot be edited by paragraph run ordinal",
             },
             GapSpec {
                 subject: Subject::OperationWire {

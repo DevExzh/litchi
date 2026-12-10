@@ -61,6 +61,10 @@ pub(crate) enum MarkValue {
     Toc(Field),
     Watermark(Watermark),
     TextBox(TextBox),
+    Revision(Arc<litchi_docx::revision::Revision>),
+    Shape(litchi_docx::drawing::Object),
+    Ole(litchi_docx::object::EmbeddedObject),
+    Section(litchi_docx::section::Inventory, usize),
 }
 
 /// Whether `kind` is one of this module's elements.
@@ -74,6 +78,10 @@ pub(super) const fn is_mark_kind(kind: Kind) -> bool {
             | Kind::Toc
             | Kind::Watermark
             | Kind::TextBox
+            | Kind::Revision
+            | Kind::Shape
+            | Kind::Ole
+            | Kind::Section
     )
 }
 
@@ -85,7 +93,7 @@ fn node<'f>(docx: &'f Docx, kind: Kind, value: MarkValue, address: Address) -> N
     Node::new(docx, kind, Value::Mark(Arc::new(value)), address)
 }
 
-fn source_or<T>(
+pub(super) fn source_or<T>(
     docx: &Docx,
     eager: impl FnOnce(&litchi_docx::Package) -> litchi_docx::Result<T>,
     source: impl FnOnce(&litchi_docx::source_backed::Package) -> litchi_docx::Result<T>,
@@ -207,6 +215,37 @@ pub(super) fn child<'f>(
     let select = &step.select;
     let address = parent.child_address();
     Ok(match (&parent.value, kind) {
+        (Value::Document, Kind::Revision | Kind::Section)
+        | (Value::Paragraph { .. }, Kind::Ole | Kind::Shape) => {
+            let items = super::objects::items(docx, &parent.value, kind)?;
+            let picked = match select {
+                Select::Identity(ids) if kind == Kind::Revision => {
+                    Some(items.iter().position(|item| {
+                        let MarkValue::Revision(rev) = item else {
+                            return false;
+                        };
+                        ids.iter().all(|(key, value)| match key.key {
+                            "id" => rev.id() == value,
+                            "type" => super::objects::revision_type(rev) == value,
+                            _ => false,
+                        })
+                    }))
+                },
+                _ => pick(items.len(), select),
+            };
+            found(picked.map(|index| {
+                index.and_then(|index| {
+                    items.into_iter().nth(index).map(|item| {
+                        node(
+                            docx,
+                            kind,
+                            item,
+                            address.with(Step::new(kind, ordinal(index))),
+                        )
+                    })
+                })
+            }))
+        },
         (Value::Paragraph { .. }, Kind::Tab) => {
             let stops = tab_stops(&parent.value)?;
             found(pick(stops.len(), select).map(|index| {
@@ -337,8 +376,7 @@ enum Pending {
     Paragraph {
         paragraph: Value,
         address: Address,
-        tabs: bool,
-        breaks: bool,
+        kinds: KindSet<Kind>,
     },
     Document {
         address: Address,
@@ -355,18 +393,28 @@ impl Children {
     pub(super) fn of(parent: &Node<'_>, kinds: KindSet<Kind>) -> Option<Self> {
         let address = parent.child_address();
         let pending = match &parent.value {
-            Value::Paragraph { .. } if kinds.contains(Kind::Tab) || kinds.contains(Kind::Break) => {
+            Value::Paragraph { .. }
+                if [Kind::Tab, Kind::Break, Kind::Ole, Kind::Shape]
+                    .into_iter()
+                    .any(|kind| kinds.contains(kind)) =>
+            {
                 Pending::Paragraph {
                     paragraph: parent.value.clone(),
                     address,
-                    tabs: kinds.contains(Kind::Tab),
-                    breaks: kinds.contains(Kind::Break),
+                    kinds,
                 }
             },
             Value::Document
-                if [Kind::Bookmark, Kind::Field, Kind::Toc, Kind::Watermark]
-                    .into_iter()
-                    .any(|kind| kinds.contains(kind)) =>
+                if [
+                    Kind::Bookmark,
+                    Kind::Field,
+                    Kind::Toc,
+                    Kind::Watermark,
+                    Kind::Revision,
+                    Kind::Section,
+                ]
+                .into_iter()
+                .any(|kind| kinds.contains(kind)) =>
             {
                 Pending::Document { address, kinds }
             },
@@ -385,10 +433,20 @@ impl Children {
             Pending::Paragraph {
                 paragraph,
                 address,
-                tabs,
-                breaks: wants_breaks,
+                kinds,
             } => {
-                if tabs {
+                for kind in [Kind::Shape, Kind::Ole]
+                    .into_iter()
+                    .filter(|kind| kinds.contains(*kind))
+                {
+                    for (index, item) in super::objects::items(docx, &paragraph, kind)?
+                        .into_iter()
+                        .enumerate()
+                    {
+                        nodes.push((kind, item, address.with(Step::new(kind, ordinal(index)))));
+                    }
+                }
+                if kinds.contains(Kind::Tab) {
                     for (index, stop) in tab_stops(&paragraph)?.into_iter().enumerate() {
                         nodes.push((
                             Kind::Tab,
@@ -404,7 +462,7 @@ impl Children {
                         ));
                     }
                 }
-                if wants_breaks {
+                if kinds.contains(Kind::Break) {
                     for (index, (kind, run)) in breaks(&paragraph)?.into_iter().enumerate() {
                         nodes.push((
                             Kind::Break,
@@ -422,6 +480,17 @@ impl Children {
                 }
             },
             Pending::Document { address, kinds } => {
+                for kind in [Kind::Revision, Kind::Section]
+                    .into_iter()
+                    .filter(|kind| kinds.contains(*kind))
+                {
+                    for (index, item) in super::objects::items(docx, &Value::Document, kind)?
+                        .into_iter()
+                        .enumerate()
+                    {
+                        nodes.push((kind, item, address.with(Step::new(kind, ordinal(index)))));
+                    }
+                }
                 if kinds.contains(Kind::Bookmark) {
                     for (index, mark) in bookmarks(docx)?.iter().enumerate() {
                         nodes.push((
@@ -677,8 +746,9 @@ crate::registry::registry! {
 }
 
 /// The kind's property table.
-pub(super) const fn table(kind: Kind) -> &'static [PropSpec] {
+pub(super) fn table(kind: Kind) -> &'static [PropSpec] {
     match kind {
+        Kind::Revision | Kind::Shape | Kind::Ole | Kind::Section => kind.spec().props,
         Kind::Tab => TAB_PROPS,
         Kind::Break => BREAK_PROPS,
         Kind::Bookmark => BOOKMARK_PROPS,
@@ -729,6 +799,10 @@ fn toc_switch(instruction: &str, name: char) -> (bool, Option<String>) {
 /// The value of property `index` of a mark node.
 pub(super) fn value<'a>(mark: &MarkValue, index: usize) -> Option<NodeValue<'a>> {
     match mark {
+        MarkValue::Revision(_)
+        | MarkValue::Shape(_)
+        | MarkValue::Ole(_)
+        | MarkValue::Section(..) => super::objects::value(mark, index),
         MarkValue::Tab { stop, .. } => match TAB_PROPS.get(index)?.name {
             "pos" => Some(NodeValue::Int(stop.position.0)),
             "val" => Some(NodeValue::Token(stop.kind.as_str())),
@@ -796,6 +870,9 @@ pub(super) fn value<'a>(mark: &MarkValue, index: usize) -> Option<NodeValue<'a>>
 /// text.
 pub(super) fn text(mark: &MarkValue) -> Option<String> {
     match mark {
+        MarkValue::Revision(revision) => Some(revision.text().to_owned()),
+        MarkValue::Shape(shape) => Some(shape.text().to_owned()),
+        MarkValue::Ole(_) | MarkValue::Section(..) => None,
         MarkValue::Field(field) | MarkValue::Toc(field) => field.result().map(str::to_owned),
         MarkValue::Watermark(mark) => Some(mark.get_text().to_owned()),
         MarkValue::TextBox(text_box) => Some(text_box.text()),

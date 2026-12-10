@@ -72,7 +72,8 @@ impl Docx {
                 use crate::format::docx::Kind;
                 matches!(
                     node.element_kind(),
-                    Kind::Chart
+                    Kind::Sdt
+                        | Kind::Chart
                         | Kind::Series
                         | Kind::Axis
                         | Kind::Picture
@@ -200,7 +201,7 @@ impl Run {
             Selection::Body(WriteSelection::Run { paragraph, .. }) => {
                 !self.texted.contains(&paragraph.get())
             },
-            Selection::Element(_) => self.texted.is_empty(),
+            Selection::Element(_) | Selection::Wrapped(..) => self.texted.is_empty(),
         }
     }
     /// Formatting cannot change paragraph/run ordinals. Reuse only the last

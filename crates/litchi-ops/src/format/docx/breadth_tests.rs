@@ -1,0 +1,213 @@
+use super::{NAMESPACES, package};
+use crate::{File, Key, OpenOptions, SourceMode, props};
+use std::collections::BTreeMap;
+
+const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const DRAWING: &str = r#"<w:r><w:drawing><wp:anchor relativeHeight="5" behindDoc="1"><wp:positionH relativeFrom="page"><wp:posOffset>-63500</wp:posOffset></wp:positionH><wp:positionV relativeFrom="margin"><wp:align>bottom</wp:align></wp:positionV><wp:extent cx="914400" cy="457200"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="3" name="Box"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#;
+const PICTURE: &str = r#"<w:r><w:drawing><wp:anchor relativeHeight="7" behindDoc="0"><wp:positionH relativeFrom="column"><wp:align>left</wp:align></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>12700</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="457200"/><wp:wrapTopAndBottom/><wp:docPr id="4" name="Image"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="image"/><a:srcRect l="12500" t="6000" r="18000" b="9000"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#;
+const OLE: &str = r#"<w:r><w:object><o:OLEObject Type="Embed" ProgID="Excel.Sheet.12" DrawAspect="Icon" r:id="embedded"/></w:object></w:r>"#;
+const REV: &str = r#"<w:ins w:id="8" w:author="Ada" w:date="2020-04-12T09:00:00Z"><w:r><w:t>new</w:t></w:r></w:ins><w:del w:id="9" w:author="Bob"><w:r><w:delText>old</w:delText></w:r></w:del>"#;
+
+fn open(body: &str, eager: bool) -> File {
+    let xml = format!(
+        r#"<w:document xmlns:w="{W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:o="urn:schemas-microsoft-com:office:office"><w:body>{body}</w:body></w:document>"#
+    );
+    crate::open_bytes_with(
+        package(&xml, None),
+        &OpenOptions::new().source_mode(if eager {
+            SourceMode::Eager
+        } else {
+            SourceMode::Auto
+        }),
+    )
+    .unwrap()
+}
+pub(super) fn document(eager: bool) -> File {
+    open(
+        &format!("<w:p>{DRAWING}{OLE}{PICTURE}{REV}</w:p><w:sectPr/>"),
+        eager,
+    )
+}
+
+fn values(file: &File, path: &str) -> BTreeMap<String, String> {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .map(|e| (e.key().as_str().to_owned(), e.value().to_string()))
+        .collect()
+}
+
+fn put(file: &File, path: &str, key: &'static str, value: &str) -> File {
+    file.set(path, props! { Key::wire(key) => value })
+        .unwrap_or_else(|e| panic!("{path} {key}: {e:?}"))
+}
+
+fn reopened(file: &File) -> File {
+    crate::open_bytes(file.to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn section_geometry_is_scoped_and_survives_publication() {
+    let body = r#"<w:p><w:pPr><w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:pPr></w:p><w:p/><w:sectPr><w:pgSz w:w="11900" w:h="16840"/></w:sectPr>"#;
+    for eager in [false, true] {
+        let original = open(body, eager);
+        let final_geometry = values(&original, "/body/section[1]");
+        let mut file = original.clone();
+        for (key, v) in [
+            ("type", "oddPage"),
+            ("pageWidth", "8in"),
+            ("pageHeight", "10in"),
+            ("orientation", "landscape"),
+            ("marginTop", "-12pt"),
+            ("marginBottom", "20pt"),
+            ("marginLeft", "1in"),
+            ("marginRight", "2in"),
+            ("marginHeader", "0.25in"),
+            ("marginFooter", "0.5in"),
+            ("marginGutter", "0.125in"),
+            ("columns", "2"),
+            ("columnSpace", "12pt"),
+            ("columns.separator", "true"),
+        ] {
+            file = put(&file, "/section[1]", key, v);
+            let after = values(&file, "/section[1]");
+            assert!(after.contains_key(key), "{key}");
+            assert_eq!(values(&reopened(&file), "/section[1]"), after);
+        }
+        assert_eq!(values(&file, "/section[2]"), final_geometry);
+        let file = put(&file, "/body/section[1]", "orientation", "landscape");
+        assert_eq!(values(&file, "/section[2]")["orientation"], "landscape");
+    }
+}
+
+#[test]
+fn floating_and_embedded_objects_read_without_payloads() {
+    for eager in [false, true] {
+        let file = document(eager);
+        let shape = values(&file, "/body/p[1]/shape[1]");
+        assert_eq!(shape["geometry"], "rect");
+        assert_eq!(shape["wrap"], "square");
+        assert_eq!(shape["vAlign"], "bottom");
+        assert_eq!(shape["hRelative"], "page");
+        assert_eq!(shape["behindText"], "true");
+        let image = values(&file, "/body/p[1]/picture[1]");
+        assert_eq!(image["crop"], "12.5,6,18,9");
+        assert_eq!(image["anchor"], "true");
+        assert_eq!(image["wrap"], "topAndBottom");
+        assert_eq!(image["vRelative"], "paragraph");
+        assert_eq!(image["hAlign"], "left");
+        assert_eq!(image["relativeHeight"], "7");
+        let ole = values(&file, "/body/p[1]/ole[1]");
+        assert_eq!(ole["progId"], "Excel.Sheet.12");
+        assert_eq!(ole["display"], "icon");
+        assert_eq!(ole["relId"], "embedded");
+    }
+}
+
+#[test]
+fn accept_reject_and_restore_previous_run_properties() {
+    let history = r#"<w:r><w:rPr><w:b/><w:rPrChange w:id="7" w:author="Ada"><w:rPr><w:i/></w:rPr></w:rPrChange></w:rPr><w:t>base</w:t></w:r>"#;
+    for eager in [false, true] {
+        let file = open(&format!("<w:p>{history}{REV}</w:p><w:sectPr/>"), eager);
+        assert_eq!(values(&file, "/revision[1]")["type"], "format");
+        assert_eq!(
+            values(&file, "/revision[2]")["date"],
+            "2020-04-12T09:00:00Z"
+        );
+        let accepted = put(&file, "/revision[2]", "action", "accept");
+        assert_eq!(values(&accepted, "/revision[2]")["type"], "del");
+        let restored = reopened(&put(&accepted, "/revision[1]", "action", "reject"));
+        assert_eq!(values(&restored, "/body/p[1]/r[1]")["italic"], "true");
+        assert!(!values(&restored, "/body/p[1]/r[1]").contains_key("bold"));
+        for (action, wanted) in [("accept", "basenew"), ("reject", "baseold")] {
+            let f = file
+                .set(
+                    crate::query::Query::parse("revision").unwrap(),
+                    props! {Key::wire("action")=>action},
+                )
+                .unwrap();
+            let f = reopened(&f);
+            assert!(f.find("/revision[1]").unwrap().is_none());
+            assert_eq!(
+                f.get("/body/p[1]").unwrap().view().text().unwrap().unwrap(),
+                wanted
+            );
+        }
+    }
+}
+
+#[test]
+fn paired_moves_follow_either_selected_wrapper() {
+    let movement = r#"<w:p><w:moveFromRangeStart w:id="2" w:author="Ada" w:name="move"/><w:moveFrom w:id="3" w:author="Ada"><w:r><w:delText>old</w:delText></w:r></w:moveFrom><w:moveFromRangeEnd w:id="2"/><w:moveToRangeStart w:id="0" w:author="Ada" w:name="move"/><w:moveTo w:id="1" w:author="Ada"><w:r><w:t>new</w:t></w:r></w:moveTo><w:moveToRangeEnd w:id="0"/></w:p><w:sectPr/>"#;
+    let file = open(movement, false);
+    for (path, action, expected) in [
+        ("/revision[1]", "accept", "new"),
+        ("/revision[2]", "reject", "old"),
+    ] {
+        let f = reopened(&put(&file, path, "action", action));
+        assert!(f.find("/revision[1]").unwrap().is_none());
+        assert_eq!(
+            f.get("/body/p[1]").unwrap().view().text().unwrap().unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn nested_control_locks_and_wrapped_run_edits_use_the_selected_owner() {
+    let body = r#"<w:p><w:smartTag w:uri="u" w:element="a"><w:customXml w:uri="v" w:element="b"><w:r><w:t>same</w:t></w:r></w:customXml></w:smartTag><w:ins w:id="1" w:author="A"><w:r><w:t>same</w:t></w:r></w:ins><w:r><w:t>same</w:t></w:r></w:p><w:sdt><w:sdtPr><w:text/></w:sdtPr><w:sdtContent><w:sdt><w:sdtPr/><w:sdtContent><w:p/></w:sdtContent></w:sdt></w:sdtContent></w:sdt><w:sectPr/>"#;
+    for eager in [false, true] {
+        let file = open(body, eager);
+        let file = put(&file, "/body/p[1]/r[1]", "text", "wrapped");
+        let file = put(&file, "/body/p[1]/r[2]", "bold", "true");
+        assert_eq!(values(&file, "/body/p[1]/r[2]")["bold"], "true");
+        let file = put(&file, "/body/p[1]/r[2]", "text", "inserted");
+        let file = put(&file, "/body/p[1]/r[3]", "text", "direct");
+        assert_eq!(
+            file.get("/body/p[1]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap(),
+            "wrappedinserteddirect"
+        );
+        assert_eq!(values(&file, "/body/sdt[1]")["type"], "text");
+        let file = put(&file, "/body/sdt[1]/sdt[1]", "lock", "contentLocked");
+        let file = put(&file, "/body/sdt[1]", "lock", "sdtLocked");
+        let file = reopened(&file);
+        assert_eq!(
+            values(&file, "/body/sdt[1]/sdt[1]")["lock"],
+            "contentLocked"
+        );
+        assert_eq!(values(&file, "/body/sdt[1]")["lock"], "sdtLocked");
+    }
+}
+
+#[test]
+fn paragraph_tab_stops_have_no_text_and_empty_paragraphs_take_a_run() {
+    for eager in [false, true] {
+        let file = open(
+            r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr></w:p><w:p/><w:sectPr/>"#,
+            eager,
+        );
+        for path in ["/body/p[1]", "/body/p[2]"] {
+            let edited = reopened(&put(&file, path, "text", "A\tB"));
+            assert_eq!(
+                edited.get(path).unwrap().view().text().unwrap().unwrap(),
+                "A\tB"
+            );
+        }
+    }
+}
+
+#[test]
+fn read_controls_with_inherited_namespaces() {
+    let xml = format!(
+        r#"<w:document {NAMESPACES}><w:body><w:sdt><w:sdtPr><w14:checkbox/><w:lock w:val="contentLocked"/></w:sdtPr><w:sdtContent><w:p/></w:sdtContent></w:sdt><w:sectPr/></w:body></w:document>"#
+    );
+    let file = crate::open_bytes(package(&xml, None)).unwrap();
+    assert_eq!(values(&file, "/body/sdt[1]")["lock"], "contentLocked");
+}

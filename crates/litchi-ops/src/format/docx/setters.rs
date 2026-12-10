@@ -20,6 +20,12 @@ use crate::value::{Base, Length, LengthContext, Scalar, Scheme, parse_number};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Setter {
     ParagraphText,
+    ParagraphBorder(ParagraphEdge),
+    ParagraphShadingFill,
+    ParagraphShadingForeground,
+    ParagraphShadingPattern,
+    ParagraphShadingCode,
+    ParagraphShading,
     /// A hyperlink's display text.
     HyperlinkText,
     /// A table cell's text, replacing its content with one paragraph.
@@ -208,6 +214,105 @@ impl Setter {
             },
             Self::ParagraphStyle => {
                 paragraph.style = text(value)?.map(str::to_owned);
+                Ok(())
+            },
+            Self::ParagraphBorder(edge) => {
+                let parsed = text(value)?.map(parse_border).transpose()?;
+                let borders = paragraph.borders.get_or_insert_default();
+                *match edge {
+                    ParagraphEdge::Top => &mut borders.top,
+                    ParagraphEdge::Left => &mut borders.left,
+                    ParagraphEdge::Bottom => &mut borders.bottom,
+                    ParagraphEdge::Right => &mut borders.right,
+                    ParagraphEdge::Between => &mut borders.between,
+                    ParagraphEdge::Bar => &mut borders.bar,
+                } = parsed;
+                if *borders == direct::ParagraphBorders::default() {
+                    paragraph.borders = None;
+                }
+                Ok(())
+            },
+            Self::ParagraphShading => {
+                paragraph.shading = text(value)?
+                    .map(|wire| {
+                        let mut fields = wire.split(';');
+                        let first = fields.next().unwrap_or_default();
+                        let (pattern, fill) = if let Some(fill) = fields.next() {
+                            (
+                                direct::ShadingPattern::from_xml(first)
+                                    .ok_or_else(|| invalid("unknown paragraph shading pattern"))?,
+                                fill,
+                            )
+                        } else {
+                            (direct::ShadingPattern::Clear, first)
+                        };
+                        let mut shading = direct::Shading::new(pattern);
+                        shading.fill = (!fill.is_empty()).then(|| hex(fill)).transpose()?;
+                        shading.color = fields
+                            .next()
+                            .filter(|value| !value.is_empty())
+                            .map(hex)
+                            .transpose()?;
+                        if fields.next().is_some() {
+                            return Err(invalid(
+                                "shading takes a pattern, fill and optional foreground",
+                            ));
+                        }
+                        Ok(shading)
+                    })
+                    .transpose()?;
+                Ok(())
+            },
+            Self::ParagraphShadingPattern | Self::ParagraphShadingCode => {
+                let pattern = if self == Self::ParagraphShadingCode {
+                    value
+                        .map(|v| {
+                            let code = int(v)?;
+                            super::paragraph::SHADING_PATTERNS
+                                .iter()
+                                .find(|(n, _)| *n == code)
+                                .map(|(_, s)| *s)
+                                .ok_or_else(|| {
+                                    invalid("the shading code has no WordprocessingML pattern")
+                                })
+                        })
+                        .transpose()?
+                } else {
+                    text(value)?
+                };
+                if let Some(token) = pattern {
+                    let pattern = direct::ShadingPattern::from_xml(token)
+                        .ok_or_else(|| invalid("unknown paragraph shading pattern"))?;
+                    paragraph
+                        .shading
+                        .get_or_insert_with(|| direct::Shading::new(pattern))
+                        .pattern = pattern;
+                } else if let Some(shading) = paragraph.shading.as_mut() {
+                    shading.pattern = direct::ShadingPattern::Clear;
+                    if *shading == direct::Shading::new(direct::ShadingPattern::Clear) {
+                        paragraph.shading = None;
+                    }
+                }
+                Ok(())
+            },
+            Self::ParagraphShadingFill | Self::ParagraphShadingForeground => {
+                let color = value.map(color).transpose()?;
+                let clear = direct::Shading::new(direct::ShadingPattern::Clear);
+                let shading = paragraph.shading.get_or_insert(clear);
+                if self == Self::ParagraphShadingFill {
+                    shading.fill = color.map(|c| c.value);
+                    shading.theme_fill = color.and_then(|c| c.theme);
+                    shading.theme_fill_shade = None;
+                    shading.theme_fill_tint = None;
+                } else {
+                    shading.color = color.map(|c| c.value);
+                    shading.theme_color = color.and_then(|c| c.theme);
+                    shading.theme_shade = None;
+                    shading.theme_tint = None;
+                }
+                if *shading == clear {
+                    paragraph.shading = None;
+                }
                 Ok(())
             },
             Self::ParagraphAlign => {
@@ -535,6 +640,17 @@ impl Setter {
             _ => Err(unsupported("the setter does not target run properties")),
         }
     }
+}
+
+/// A direct paragraph border in `w:pBdr`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ParagraphEdge {
+    Top,
+    Left,
+    Bottom,
+    Right,
+    Between,
+    Bar,
 }
 
 /// One side of a table's borders.

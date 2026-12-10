@@ -228,6 +228,8 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
         Value::Cell(cell) => Props::Cell(Box::new(cell.properties()?)),
         Value::Sdt(block) => match block.indexed()?.content_control() {
             Some(control) => Props::Sdt(Box::new(SdtProps {
+                kind: control.kind()?,
+                lock: control.lock()?,
                 alias: control.alias()?.map(str::to_owned),
                 tag: control.tag()?.map(str::to_owned),
                 id: litchi_docx::document::raw::content_control_id(&control)?,
@@ -272,7 +274,17 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
         Value::Part(value) => Props::Part(super::parts::props(node.docx, *value)?),
         Value::Mark(mark) => Props::Mark(Arc::clone(mark)),
         Value::Column(block, column) => Props::Column(super::column::width(block, *column)?),
-        Value::Body(_) | Value::Section(_) | Value::Comments => Props::None,
+        Value::Section(_) => {
+            let sections = super::section::inventory(node.docx)?;
+            let final_section = sections
+                .section(litchi_docx::section::Selector::body_final())
+                .ok_or_else(|| super::element::refusal("the body-final section is missing"))?;
+            Props::Mark(Arc::new(super::marks::MarkValue::Section(
+                sections.clone(),
+                final_section.position().get(),
+            )))
+        },
+        Value::Body(_) | Value::Comments => Props::None,
     };
     let invalid = match &props {
         Props::Paragraph { props, .. } => {
@@ -354,6 +366,8 @@ pub(crate) struct CommentProps {
 
 /// A content control's identity.
 pub(crate) struct SdtProps {
+    kind: litchi_docx::content_control::Kind,
+    lock: litchi_docx::content_control::Lock,
     alias: Option<String>,
     tag: Option<String>,
     id: Option<i32>,
@@ -653,6 +667,20 @@ const D_EXTENDED_TOTAL_TIME: usize = index_of(DOCUMENT_PROPS, "extended.totalTim
 // Paragraph
 // ---------------------------------------------------------------------------
 
+fn border_value(border: direct::Border) -> NodeValue<'static> {
+    let color = match border.color {
+        Some(HexColor::Rgb([r, g, b])) => format!("{r:02X}{g:02X}{b:02X}"),
+        Some(HexColor::Auto) => "auto".to_owned(),
+        None => String::new(),
+    };
+    NodeValue::Text(Cow::Owned(format!(
+        "{};{};{color};{}",
+        border.style.as_str(),
+        border.size.map_or(0, |size| size.0),
+        border.space.map_or(0, |space| space.0)
+    )))
+}
+
 const P_PARA_ID: usize = index_of(PARAGRAPH_PROPS, "paraId");
 const P_STYLE: usize = index_of(PARAGRAPH_PROPS, "style");
 const P_STYLE_ID: usize = index_of(PARAGRAPH_PROPS, "styleId");
@@ -773,7 +801,59 @@ pub(super) fn paragraph_value<'a>(
         P_OUTLINE_LEVEL => props
             .outline_level
             .map(|level| NodeValue::Int(i64::from(level))),
-        _ => None,
+        _ => match PARAGRAPH_PROPS.get(index)?.name {
+            "border.top" | "pbdr.top" => props.borders?.top.map(border_value),
+            "border.left" | "pbdr.left" => props.borders?.left.map(border_value),
+            "border.bottom" | "pbdr.bottom" => props.borders?.bottom.map(border_value),
+            "border.right" | "pbdr.right" => props.borders?.right.map(border_value),
+            "border.between" | "pbdr.between" => props.borders?.between.map(border_value),
+            "border.bar" | "pbdr.bar" => props.borders?.bar.map(border_value),
+            "shading" | "fill" | "shading.fill" => {
+                let s = props.shading?;
+                (s.fill.is_some() || s.theme_fill.is_some()).then(|| {
+                    word_color(&direct::Color {
+                        value: s.fill.unwrap_or(HexColor::Auto),
+                        theme: s.theme_fill,
+                        theme_tint: s.theme_fill_tint,
+                        theme_shade: s.theme_fill_shade,
+                    })
+                })
+            },
+            "shading.foreground" | "shading.color" => {
+                let s = props.shading?;
+                (s.color.is_some() || s.theme_color.is_some()).then(|| {
+                    word_color(&direct::Color {
+                        value: s.color.unwrap_or(HexColor::Auto),
+                        theme: s.theme_color,
+                        theme_tint: s.theme_tint,
+                        theme_shade: s.theme_shade,
+                    })
+                })
+            },
+            "shading.pattern" => {
+                let pattern = props.shading?.pattern.as_str();
+                super::paragraph::SHADING_PATTERNS
+                    .iter()
+                    .find(|(_, word)| *word == pattern)
+                    .map(|(n, _)| NodeValue::Int(*n))
+            },
+            "shd" => {
+                let s = props.shading?;
+                let channel = |c: direct::HexColor| match c {
+                    HexColor::Rgb([r, g, b]) => format!("{r:02X}{g:02X}{b:02X}"),
+                    HexColor::Auto => "auto".to_owned(),
+                };
+                let fill = s.fill.map(channel).unwrap_or_default();
+                let mut result = format!("{};{fill}", s.pattern.as_str());
+                if let Some(color) = s.color {
+                    result.push(';');
+                    result.push_str(&channel(color));
+                }
+                Some(NodeValue::Text(Cow::Owned(result)))
+            },
+            "shading.val" => Some(owned(props.shading?.pattern.as_str())),
+            _ => None,
+        },
     }
 }
 
@@ -926,7 +1006,15 @@ fn picture_value<'a>(
         ALT => (!picture.description().is_empty()).then(|| owned(picture.description())),
         NAME => (!picture.name().is_empty()).then(|| owned(picture.name())),
         REL_ID => (!picture.r_embed().is_empty()).then(|| owned(picture.r_embed())),
-        _ => None,
+        _ => match super::spec::PICTURE_PROPS.get(index)?.name {
+            "crop" => Some(NodeValue::Text(Cow::Owned(
+                picture
+                    .crop()?
+                    .map(|v| decimal(f64::from(v) / 1000.0, 3))
+                    .join(","),
+            ))),
+            key => super::objects::placement_value(picture.floating_position(), key),
+        },
     }
 }
 
@@ -1414,12 +1502,21 @@ fn cell<'a>(props: &direct::Cell, index: usize) -> Option<NodeValue<'a>> {
     }
 }
 
+const S_TYPE: usize = index_of(SDT_PROPS, "type");
+const S_LOCK: usize = index_of(SDT_PROPS, "lock");
 const S_ALIAS: usize = index_of(SDT_PROPS, "alias");
 const S_TAG: usize = index_of(SDT_PROPS, "tag");
 const S_ID: usize = index_of(SDT_PROPS, "sdtId");
 
 fn sdt_value<'a>(sdt: &SdtProps, index: usize) -> Option<NodeValue<'a>> {
     match index {
+        S_TYPE => Some(NodeValue::Token(match sdt.kind {
+            litchi_docx::content_control::Kind::RichText => "richtext",
+            litchi_docx::content_control::Kind::Dropdown => "dropdown",
+            litchi_docx::content_control::Kind::ComboBox => "combobox",
+            kind => kind.as_str(),
+        })),
+        S_LOCK => Some(NodeValue::Token(sdt.lock.as_str())),
         S_ALIAS => sdt.alias.as_deref().map(owned),
         S_TAG => sdt.tag.as_deref().map(owned),
         S_ID => sdt.id.map(NodeValue::from),

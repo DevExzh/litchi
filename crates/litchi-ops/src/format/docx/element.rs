@@ -257,11 +257,15 @@ pub(super) fn run_location(
     paragraph: &Paragraph,
     ordinal: usize,
 ) -> Result<Vec<ElementStep>> {
-    let locations = run_locations(docx, paragraph)?;
-    locations
-        .into_iter()
-        .nth(ordinal)
-        .ok_or_else(|| refusal("the DOCX run is outside its paragraph"))
+    use litchi_docx::paragraph::RunLocation;
+    match paragraph.run_location(Position::new(ordinal))? {
+        Some(RunLocation::Direct(run)) => Ok(vec![ElementStep::Run(run)]),
+        Some(RunLocation::Hyperlink(link, run)) => {
+            hyperlinks_proven(docx, paragraph)?;
+            Ok(vec![ElementStep::Hyperlink(link), ElementStep::Run(run)])
+        },
+        _ => Err(refusal("the selected run has no direct element path")),
+    }
 }
 
 /// The raw locations of every addressable run of `paragraph`, in order.

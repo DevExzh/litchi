@@ -1,0 +1,81 @@
+//! Publish an immutable main-part edit prepared by a focused leaf codec.
+
+use super::{
+    Docx, DocxEditor, DocxOwner,
+    write::{Commit, WorkEdit},
+};
+use crate::{
+    Result,
+    transaction::{Error, LimitKind},
+};
+use std::sync::Arc;
+
+impl Docx {
+    pub(super) fn change_main(
+        &self,
+        editor: DocxEditor,
+        budget: usize,
+        operations: usize,
+        change: impl FnOnce(
+            &Arc<Vec<u8>>,
+            &litchi_docx::SemanticLimits,
+            &litchi_docx::document::Snapshot,
+        ) -> Result<Arc<Vec<u8>>>,
+    ) -> Result<Commit> {
+        let edit = WorkEdit::from(editor)?;
+        let source = match &edit {
+            WorkEdit::Source(edit) => edit.source()?,
+            WorkEdit::Eager(edit) => edit.source()?,
+        };
+        let before = source.shared_xml()?;
+        let limits = match self.owner() {
+            DocxOwner::Source(p) => p.semantic_limits(),
+            DocxOwner::Eager(p) => p.semantic_limits(),
+        };
+        let after = change(&before, limits, &source)?;
+        if before == after {
+            return edit.commit(self);
+        }
+        self.edit_policy()?;
+        let observed = before.len().saturating_add(after.len());
+        if observed > budget {
+            return Err(Error::Limit {
+                kind: LimitKind::SnapshotBytes,
+                observed,
+                maximum: budget,
+            }
+            .into());
+        }
+        let next = match self.owner() {
+            DocxOwner::Source(package)
+                if self.signature() != crate::format::signature::Signature::RemovalAuthorized =>
+            {
+                package.check_document_edit_policy()?;
+                let graph = package.document_topology()?;
+                let main = graph.main_document_part()?.partname().clone();
+                let changed = graph.apply_xml_bytes(&main, &before, Arc::clone(&after))?;
+                self.adopt_source_package(package.with_prepared_topology(changed)?)
+            },
+            owner => {
+                let package =
+                    if self.signature() == crate::format::signature::Signature::RemovalAuthorized {
+                        self.unsigned_package()?
+                    } else if let DocxOwner::Eager(package) = owner {
+                        package.clone()
+                    } else {
+                        return Err(super::element::refusal(
+                            "the main-document editor requires its own package",
+                        ));
+                    };
+                package.check_document_edit_policy()?;
+                let mut edit = package.edit_opc();
+                let main = edit.package().main_document_part()?.partname().clone();
+                edit.package_mut()
+                    .get_part_mut(&main)?
+                    .set_blob_shared(Arc::clone(&after));
+                self.adopt_eager_package(edit.commit()?.into_package())
+            },
+        };
+        Ok(Commit::from_main(next, before, after, operations))
+    }
+}
