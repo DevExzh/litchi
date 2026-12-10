@@ -476,8 +476,11 @@ PropertyKey: TypeAlias = Literal[
     "c7",
     "c8",
     "c9",
+    "cache",
+    "cacheId",
     "cacheIndex",
     "cachedValue",
+    "calc.mode",
     "cantSplit",
     "cap",
     "caps",
@@ -589,6 +592,7 @@ PropertyKey: TypeAlias = Literal[
     "firstLineChars",
     "firstLineIndent",
     "firstRow",
+    "firstSheet",
     "firstSliceAngle",
     "fldLock",
     "flip",
@@ -943,6 +947,7 @@ PropertyKey: TypeAlias = Literal[
     "preserved",
     "preset",
     "presetId",
+    "printArea",
     "priority",
     "progId",
     "progress",
@@ -971,6 +976,7 @@ PropertyKey: TypeAlias = Literal[
     "resourceCount",
     "reverse",
     "revisionNumber",
+    "richtext",
     "rightChars",
     "rightIndent",
     "role",
@@ -1142,6 +1148,7 @@ PropertyKey: TypeAlias = Literal[
     "subtitle",
     "suff",
     "superscript",
+    "tabColor",
     "tableCount",
     "tag",
     "tblLook",
@@ -1197,6 +1204,7 @@ PropertyKey: TypeAlias = Literal[
     "x",
     "y",
     "zIndex",
+    "zoom",
     "zorder",
 ]
 """A property key or alias any element of any format has."""
@@ -2126,9 +2134,11 @@ ModernCommentProps = TypedDict(
 NamedrangeProps = TypedDict(
     "NamedrangeProps",
     {
+        "comment": str,
         "name": str,
         "ref": str,
         "scope": str,
+        "volatile": bool,
     },
     total=False,
 )
@@ -2624,8 +2634,10 @@ ShapeProps = TypedDict(
 SheetProps = TypedDict(
     "SheetProps",
     {
+        "autoFilter": str,
         "hidden": bool,
         "name": str,
+        "tabColor": Union[str, RGBColor],
         "visibility": Literal["hidden", "veryHidden", "visible"],
     },
     total=False,

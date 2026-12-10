@@ -1417,6 +1417,17 @@ impl WorksheetLayout {
     /// Scan a worksheet part. Markup-compatibility branches among the direct
     /// children are refused: their effective content cannot be spliced.
     pub(crate) fn scan(xml: &[u8]) -> Result<Self> {
+        Self::scan_with_controls(xml, false)
+    }
+
+    /// Worksheet settings precede form controls. Leave a compatibility block
+    /// holding only controls intact, and use its schema position for insertion.
+    pub(crate) fn for_settings(xml: &[u8]) -> Result<Self> {
+        Self::scan_with_controls(xml, true)
+    }
+
+    fn scan_with_controls(xml: &[u8], allow_controls: bool) -> Result<Self> {
+        let mut controls_branch = false;
         use quick_xml::events::Event;
         let mut reader = quick_xml::Reader::from_reader(xml);
         reader.config_mut().check_end_names = true;
@@ -1438,6 +1449,9 @@ impl WorksheetLayout {
                     match other {
                         Event::End(_) => {
                             depth = depth.saturating_sub(1);
+                            if depth == 1 {
+                                controls_branch = false;
+                            }
                             if depth == 1
                                 && let Some((name, begin, relationship_id)) = open.take()
                             {
@@ -1476,11 +1490,15 @@ impl WorksheetLayout {
                                     && attribute.value.as_ref() == STRICT_MAIN_NS
                             });
                     } else if depth == 1 {
-                        let local = element.local_name().as_ref().to_vec();
+                        let mut local = element.local_name().as_ref().to_vec();
                         if local == b"AlternateContent" {
-                            return Err(invalid(
-                                "worksheet markup-compatibility branches cannot be edited",
-                            ));
+                            if !allow_controls || empty {
+                                return Err(invalid(
+                                    "worksheet markup-compatibility branches cannot be edited",
+                                ));
+                            }
+                            controls_branch = true;
+                            local = b"controls".to_vec();
                         }
                         let relationship_id =
                             litchi_ooxml_common::xml::attributes::first_wins(&element)
@@ -1499,6 +1517,15 @@ impl WorksheetLayout {
                         } else {
                             open = Some((local, start, relationship_id));
                         }
+                    }
+                    if controls_branch
+                        && ((depth == 2
+                            && !matches!(element.local_name().as_ref(), b"Choice" | b"Fallback"))
+                            || (depth == 3 && element.local_name().as_ref() != b"controls"))
+                    {
+                        return Err(invalid(
+                            "worksheet settings cannot be spliced through a compatibility branch",
+                        ));
                     }
                     if !empty {
                         depth += 1;
@@ -1522,6 +1549,21 @@ impl WorksheetLayout {
         } else {
             RELATIONSHIP_NS
         }
+    }
+
+    pub(crate) fn insertion(&self, name: &str) -> usize {
+        let rank = WORKSHEET_CHILDREN
+            .iter()
+            .position(|child| *child == name.as_bytes());
+        self.children
+            .iter()
+            .find(|child| {
+                WORKSHEET_CHILDREN
+                    .iter()
+                    .position(|known| *known == child.name.as_slice())
+                    .is_some_and(|n| Some(n) > rank)
+            })
+            .map_or(self.root_close, |child| child.span.start)
     }
 
     /// Insert a direct relationship child (`<drawing r:id/>`,

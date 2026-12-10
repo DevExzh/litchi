@@ -70,6 +70,7 @@ mod features;
 mod header;
 mod merge_write;
 mod metadata;
+mod names;
 mod nav;
 mod node;
 mod publish;
@@ -120,6 +121,7 @@ pub struct Xlsx(Arc<Opened<XlsxState>>);
 
 /// Shared state behind an [`Xlsx`] handle.
 struct XlsxState {
+    links: super::workbook::links::Links,
     owner: XlsxOwner,
     /// Worksheet names in catalog order, built on the first generic-trait
     /// request rather than at open.
@@ -451,6 +453,7 @@ impl Xlsx {
     ) -> XlsxState {
         XlsxState {
             owner,
+            links: Default::default(),
             names: OnceLock::new(),
             base_number_format: OnceLock::new(),
             metadata,

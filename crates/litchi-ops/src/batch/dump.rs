@@ -163,7 +163,7 @@ impl File {
         let root = self.root()?;
         match plan {
             Plan::Document => document(&mut out, &root, format)?,
-            Plan::Workbook => workbook(&mut out, &root, format)?,
+            Plan::Workbook => workbook(&mut out, &root, self, format)?,
             Plan::Presentation => presentation(&mut out, &root, format)?,
         }
         Ok(Dump {
@@ -883,7 +883,7 @@ fn table(out: &mut Out, table: &Node<'_>, parent: &str, index: usize, doc: &Doc)
 // ---------------------------------------------------------------------------
 // Workbooks: sheets, cells and row layout.
 
-fn workbook(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
+fn workbook(out: &mut Out, root: &Node<'_>, file: &File, format: FileFormat) -> Result<()> {
     // XLS sets a cell's formatting apart from its value or formula.
     let separate = format == FileFormat::Xls;
     let mut sheets = 0_usize;
@@ -910,6 +910,16 @@ fn workbook(out: &mut Out, root: &Node<'_>, format: FileFormat) -> Result<()> {
             hidden.push(sheets);
         }
         sheet(out, &child, sheets, separate)?;
+    }
+    if format == FileFormat::Xlsx {
+        for link in file.query("hyperlink")? {
+            let link = link?;
+            let path = link.positional_path().to_string();
+            if let Some((sheet, _)) = path.rsplit_once('/') {
+                let props = out.props(&link, ElementKind::Hyperlink, Command::Add, &[])?;
+                out.add(sheet, ElementKind::Hyperlink, props);
+            }
+        }
     }
     for index in hidden {
         out.set(
@@ -968,7 +978,9 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         cell,
         ElementKind::Cell,
         Command::Set,
-        &["value", "formula", "type", "clear", "display"],
+        &[
+            "value", "formula", "type", "clear", "display", "link", "tooltip",
+        ],
     )?;
     if props
         .get(crate::Key::wire("numberformat"))

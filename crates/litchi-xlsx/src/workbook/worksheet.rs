@@ -233,6 +233,32 @@ pub(crate) fn views(sheet: &Worksheet) -> Result<Option<crate::sheet_view::Colle
     crate::sheet_view::parse_worksheet_views(xml(sheet)?)
 }
 
+pub(crate) fn related_names(rels: &Relationships, types: &[&str]) -> Result<Vec<PackURI>> {
+    let mut targets = Vec::new();
+    for rel in rels.iter().filter(|rel| types.contains(&rel.reltype())) {
+        if rel.is_external() {
+            return Err(invalid(
+                "a worksheet object relationship cannot be external",
+            ));
+        }
+        targets.push((rel.r_id(), rel.target_partname()?));
+    }
+    targets.sort_unstable_by_key(|(id, _)| *id);
+    Ok(targets.into_iter().map(|(_, uri)| uri).collect())
+}
+
+pub(super) fn parse_pivot(xml: &[u8]) -> Result<crate::pivot::PivotTable> {
+    let xml = std::str::from_utf8(xml).map_err(crate::error::malformed)?;
+    crate::pivot::read_pivot_table_definition(xml)?
+        .ok_or_else(|| invalid("missing pivotTableDefinition"))
+}
+
+pub(super) fn parse_sparklines(xml: &[u8]) -> Result<Vec<crate::sheet::sparklines::Group>> {
+    crate::sheet::sparklines::parse_groups(
+        std::str::from_utf8(xml).map_err(crate::error::malformed)?,
+    )
+}
+
 /// Parse every table relationship owned by the worksheet.
 pub(crate) fn tables(sheet: &Worksheet) -> Result<Vec<TablePart>> {
     let limits = sheet.owner.package.read_limits();

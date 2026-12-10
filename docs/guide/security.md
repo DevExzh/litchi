@@ -64,9 +64,23 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
-An unlocked OOXML package is never saved without encryption by accident:
-see [Saving](saving.md#encrypted-and-signed-files). XLSB packages cannot be
-decrypted; unlocking one fails with `unsupported_capability`.
+XLSB uses the same password API as XLSX for Office Agile and Standard
+encryption. The unlocked workbook retains its encryption profile.
+Use `SaveOptions::reencrypt` to publish it with a password. [Saving](saving.md#encrypted-and-signed-files)
+
+```rust
+use litchi::{File, Password};
+
+# fn main() -> litchi::Result<()> {
+let path = "../../test-data/microsoft-office/excel/excel-encrypted.xlsb";
+let File::Locked(locked) = litchi::open(path)? else {
+    panic!("expected the password-protected Excel fixture");
+};
+let workbook = locked.unlock(Password::new("OfficeFixture42!".to_owned()))?;
+assert!(workbook.text()?.contains("EXCEL_ENCRYPTED_011"));
+# Ok(())
+# }
+```
 
 ## Signed files
 

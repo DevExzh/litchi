@@ -170,8 +170,11 @@ impl<'f> Children<'f> {
                 sheet: node.sheet_position(),
                 items: super::chart::parts(chart, true, true)?.into_iter(),
             },
-            Item::Cell(_)
-            | Item::Table(_)
+            Item::Cell(_) => State::Features {
+                sheet: node.sheet_position(),
+                items: super::runs::list(node)?.into_iter(),
+            },
+            Item::Table(_)
             | Item::NamedRange(_)
             | Item::Feature(_)
             | Item::Series(_)
@@ -259,6 +262,10 @@ impl<'f> Children<'f> {
                         .collect::<Vec<_>>()
                         .into_iter(),
                 }
+            },
+            Item::Cell(_) if kinds.contains(Kind::Run) => State::Features {
+                sheet: node.sheet_position(),
+                items: super::runs::list(node)?.into_iter(),
             },
             Item::Chart(chart) => State::Charts {
                 sheet: node.sheet_position(),

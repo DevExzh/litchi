@@ -249,7 +249,7 @@ impl Commit {
         result
     }
 
-    fn from_cell_native(
+    pub(super) fn from_cell_native(
         base: &Xlsb,
         native: litchi_xlsb::cell_values::Commit,
         sheet: usize,
@@ -440,8 +440,8 @@ pub(crate) fn sheet_state_shape(target: &TargetArg<'_>, props: &Props<'_>) -> bo
 }
 
 #[derive(Clone, Copy)]
-struct SheetTarget {
-    tab: usize,
+pub(super) struct SheetTarget {
+    pub(super) tab: usize,
 }
 
 const WRITE_ENTRY_OVERHEAD: usize = 64;
@@ -457,6 +457,21 @@ pub(crate) fn set_with_limits<'p, 'v>(
     let props = Props::from_props(props)?;
     let result = (|| {
         if let Some(commit) = file.try_set_metadata(&target, &props, limits)? {
+            return Ok(commit);
+        }
+        if let Some(commit) = file.try_set_settings(&target, &props, limits)? {
+            return Ok(commit);
+        }
+        if let Some(commit) = file.try_set_chart(&target, &props, limits)? {
+            return Ok(commit);
+        }
+        if let Some(commit) = file.try_set_run(&target, &props, limits)? {
+            return Ok(commit);
+        }
+        if let Some(commit) = file.try_set_table(&target, &props, limits)? {
+            return Ok(commit);
+        }
+        if let Some(commit) = file.try_set_cell_link(&target, &props, limits)? {
             return Ok(commit);
         }
         if let Some(commit) = file.try_set_feature(&target, &props, limits)? {
@@ -523,7 +538,8 @@ pub(crate) fn add_with_limits<'p, 'n>(
         .with_format(FileFormat::Xlsb));
     }
 
-    let mut assignments = admit_sheet_properties(Operation::Add, node.props(), limits)?;
+    let (tab, settings) = crate::format::workbook::settings::split_add(node.props());
+    let mut assignments = admit_sheet_properties(Operation::Add, &tab, limits)?;
     let count = file.tab_count()?;
     let position = add_position(file, count, node.placement())?;
     let name = match assignments.name.take() {
@@ -552,7 +568,22 @@ pub(crate) fn add_with_limits<'p, 'n>(
         .map_err(native_error)?;
     let native = edit.commit().map_err(native_error)?;
     let commit = Commit::from_native(file, native, limits.max_snapshot_bytes())?;
-    Ok((commit, sheet_path(position)))
+    let path = sheet_path(position);
+    if settings.is_empty() {
+        return Ok((commit, path));
+    }
+    let charge = commit.snapshot_bytes();
+    let middle = commit.into_file();
+    let target = crate::IntoTarget::into_target(&path)?;
+    let second = middle
+        .try_set_settings(&target, &settings, limits)?
+        .ok_or_else(|| {
+            Error::new(
+                Code::InternalError,
+                "the created worksheet could not be selected",
+            )
+        })?;
+    Ok((file.combine(charge, second, limits)?, path))
 }
 
 fn add_position(file: &Xlsb, count: usize, placement: Option<&Placement<'_>>) -> Result<usize> {
@@ -2090,7 +2121,7 @@ fn resolve_sheet_removal_targets(
 
 /// Resolve only workbook sheet nodes. A cell, range, table, or any other
 /// element is rejected before an XLSB native editor is built.
-fn resolve_sheet_targets(
+pub(super) fn resolve_sheet_targets(
     file: &Xlsb,
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
@@ -2416,13 +2447,26 @@ pub(crate) fn write_to<W: Write>(file: &Xlsb, mut sink: W) -> Result<()> {
 /// is run against a path-backed source whose file has just been replaced.
 pub(crate) fn save_to(file: &Xlsb, path: &FilePath, options: &SaveOptions) -> Result<u64> {
     #[cfg(feature = "encryption")]
-    if options.reencrypt.is_some() {
-        return Err(Error::new(
-            Code::UnsupportedCapability,
-            "XLSB re-encryption is not supported",
-        )
-        .with_format(FileFormat::Xlsb));
-    }
+    let encrypted = match (&file.0.owner, options.reencrypt.as_ref()) {
+        (XlsbOwner::Eager(package), Some(password)) if package.encryption().is_some() => {
+            if file.signature() == super::Signature::RemovalAuthorized {
+                return Err(Error::new(
+                    Code::DocumentProtected,
+                    "encrypted XLSB signature removal requires an unsupported native edit",
+                )
+                .with_format(FileFormat::Xlsb));
+            }
+            Some(package.to_reencrypted(password.as_str())?)
+        },
+        (_, Some(_)) => {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                "re-encryption requires an encrypted workbook",
+            )
+            .with_format(FileFormat::Xlsb));
+        },
+        _ => None,
+    };
     file.0.owner.ensure_current()?;
     let context = match &file.0.owner {
         XlsbOwner::Source(workbook) => workbook
@@ -2433,6 +2477,12 @@ pub(crate) fn save_to(file: &Xlsb, path: &FilePath, options: &SaveOptions) -> Re
     };
     let mut bytes = 0_u64;
     let write = |sink: &mut litchi_opc::atomic::AtomicSink<'_>| -> Result<()> {
+        #[cfg(feature = "encryption")]
+        if let Some(output) = &encrypted {
+            sink.write_all(output)?;
+            bytes = output.len() as u64;
+            return Ok(());
+        }
         let mut counted = Counted { sink, bytes: 0 };
         write_to(file, &mut counted)?;
         bytes = counted.bytes;
@@ -2917,22 +2967,20 @@ pub(crate) mod coalesce {
         ) -> Result<Option<Plan>> {
             self.check_source_for_replay()?;
             let result = (|| {
-                let Some(path) = target.path() else {
-                    return Ok(None);
-                };
-                let Some(step) = path.path().steps().last() else {
-                    return Ok(None);
-                };
-                if step.cell_ref().is_none() {
+                if !super::direct_cell_path(target) {
                     return Ok(None);
                 }
-                let assignments = match admit_cell_properties(props, limits) {
-                    Ok(assignments) => assignments,
-                    Err(error) if error.code() == Code::UnsupportedProperty => {
-                        return Err(error);
-                    },
-                    Err(error) => return Err(error),
-                };
+                // A hyperlink or merge uses its own worksheet transaction, including
+                // when a scalar assignment accompanies it. Flush the scalar run first.
+                if props.iter().any(|(key, _)| {
+                    super::super::feature_write::cell_link_key(key.as_str()).is_some()
+                        || super::super::spec::MERGE_WRITE_TABLE
+                            .lookup(key.as_str())
+                            .is_some()
+                }) {
+                    return Ok(None);
+                }
+                let assignments = admit_cell_properties(props, limits)?;
                 if assignments.formula.is_some() || !assignments.format.is_empty() {
                     // Formulas and formats are staged by the ordinary cell
                     // route; the payload run carries scalar values only.
@@ -2977,13 +3025,7 @@ pub(crate) mod coalesce {
         ) -> Result<Option<Plan>> {
             self.check_source_for_replay()?;
             let result = (|| {
-                let Some(path) = target.path() else {
-                    return Ok(None);
-                };
-                let Some(step) = path.path().steps().last() else {
-                    return Ok(None);
-                };
-                if step.cell_ref().is_none() {
+                if !super::direct_cell_path(target) {
                     return Ok(None);
                 }
                 let Some(targets) = resolve_cell_targets(self, target, limits)? else {

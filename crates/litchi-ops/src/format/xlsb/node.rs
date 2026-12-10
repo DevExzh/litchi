@@ -156,7 +156,7 @@ pub(super) struct ColumnItem {
 pub(super) struct TableItem {
     pub(super) part: Box<xlsb::package::table::Table>,
     /// The table's position among its worksheet's tables, for its path step.
-    index: usize,
+    pub(super) index: usize,
 }
 
 /// A pinned sparse worksheet.  The grid owns an `Arc` in the leaf and the
@@ -690,11 +690,70 @@ impl<'f> Node<'f> {
         }))
     }
 
-    pub(super) fn props(&self) -> Result<Format<'_>> {
-        self.file.0.owner.finish(|| self.props_unfenced())
+    fn cell_info(
+        &self,
+        cell: &CellItem,
+        request: Option<&str>,
+    ) -> Result<crate::format::workbook::links::CellInfo> {
+        use crate::format::workbook::{links::CellInfo, settings::wants};
+        let position = self.sheet_position();
+        let mut info = if wants(request, "link") || wants(request, "tooltip") {
+            self.file.0.links.at(
+                position,
+                litchi_sheet::Cell::at(cell.at.0, cell.at.1)
+                    .map_err(xlsb::package::PackageError::from)?,
+                || {
+                    let Some(handle) = SheetHandle::at(self.file, position)? else {
+                        return Ok(Vec::new());
+                    };
+                    handle
+                        .features(xlsb::sheet::FeatureSet::HYPERLINKS)?
+                        .hyperlinks
+                        .into_iter()
+                        .map(|l| {
+                            let r =
+                                Rect::at(l.row_first, l.col_first, l.row_last + 1, l.col_last + 1)
+                                    .map_err(|e| {
+                                        Error::from(xlsb::package::PackageError::from(e))
+                                    })?;
+                            Ok((
+                                r,
+                                CellInfo::new(
+                                    l.target.as_deref(),
+                                    l.location.as_deref(),
+                                    l.tooltip.as_deref(),
+                                ),
+                            ))
+                        })
+                        .collect()
+                },
+            )?
+        } else {
+            CellInfo::default()
+        };
+        if wants(request, "richtext") {
+            if let Some(CellState::Stored(native)) = self.cell_state()? {
+                if let Some(string) = native.rich_string() {
+                    info.rich = !string.runs.is_empty();
+                } else if let Some(index) = native.shared_string_index()
+                    && let Some(handle) = SheetHandle::at(self.file, position)?
+                {
+                    info.rich = handle.shared_rich(index)?;
+                }
+            }
+        }
+        Ok(info)
     }
 
-    fn props_unfenced(&self) -> Result<Format<'_>> {
+    pub(super) fn props(&self) -> Result<Format<'_>> {
+        self.props_for(None)
+    }
+
+    pub(crate) fn props_for(&self, requested: Option<&str>) -> Result<Format<'_>> {
+        self.file.0.owner.finish(|| self.props_unfenced(requested))
+    }
+
+    fn props_unfenced(&self, requested: Option<&str>) -> Result<Format<'_>> {
         let (table, props) = match &self.item {
             Item::Workbook => (
                 WORKBOOK_PROPS,
@@ -707,11 +766,30 @@ impl<'f> Node<'f> {
             Item::Sheet(sheet) => (
                 SHEET_PROPS,
                 Props::Sheet {
+                    settings: Box::new(sheet.handle.settings(
+                        self.file,
+                        sheet.handle.position().get(),
+                        requested,
+                    )?),
                     name: sheet.handle.name().to_owned(),
                     state: sheet.handle.state(),
                 },
             ),
-            Item::Cell(cell) => (CELL_PROPS, Props::Cell(cell.props(date_1904(self.file))?)),
+            Item::Cell(cell) => {
+                let info = self.cell_info(cell, requested)?;
+                if requested.is_some_and(|key| {
+                    crate::format::workbook::links::PROPS
+                        .iter()
+                        .any(|p| p.name == key)
+                }) {
+                    (CELL_PROPS, Props::CellInfo(info))
+                } else {
+                    (
+                        CELL_PROPS,
+                        Props::Cell(cell.props(date_1904(self.file))?, info),
+                    )
+                }
+            },
             Item::Range(range) => {
                 if range.grid.cached_only() {
                     return Ok(Format::empty());
@@ -764,7 +842,7 @@ impl<'f> Node<'f> {
                 Props::Chart(chart, Kind::Axis),
             ),
             Item::NamedRange(index) => {
-                let Some(entry) = self.file.defined_name_entries()?.into_iter().nth(*index) else {
+                let Some(entry) = self.file.defined_name_entries()?.get(*index).cloned() else {
                     return Ok(Format::empty());
                 };
                 let scope = match entry.scope {
@@ -899,6 +977,18 @@ impl<'f> Project<'f> for Node<'f> {
         match (&self.item, self.last_step()) {
             (_, None) => NodePath::ROOT,
             (Item::Sheet(_) | Item::NamedRange(_), Some(step)) => NodePath::short(step, None),
+            (Item::Feature(feature), Some(step)) if feature.kind == Kind::Run => {
+                if let super::features::Data::Run(run) = &feature.data {
+                    NodePath::inline(&[
+                        PathStep::at("sheet", Position::new(self.sheet_position())),
+                        PathStep::cell(run.column, run.row),
+                        step,
+                    ])
+                    .unwrap_or(NodePath::ROOT)
+                } else {
+                    NodePath::ROOT
+                }
+            },
             (Item::Series(chart) | Item::Axis(chart), Some(step)) => NodePath::inline(&[
                 PathStep::at("sheet", Position::new(self.sheet_position())),
                 PathStep::at("chart", Position::new(chart.chart as usize)),
@@ -1042,10 +1132,12 @@ pub(crate) enum Props<'a> {
         active_tab: Option<usize>,
     },
     Sheet {
+        settings: Box<crate::format::workbook::settings::Settings>,
         name: String,
         state: xlsb::sheet::State,
     },
-    Cell(CellProps<'a>),
+    Cell(CellProps<'a>, crate::format::workbook::links::CellInfo),
+    CellInfo(crate::format::workbook::links::CellInfo),
     Row(Option<xlsb::sheet::RowInfo>),
     Column(Option<xlsb::sheet::ColumnInfo>),
     Table(&'a xlsb::package::table::Table),
@@ -1075,7 +1167,7 @@ impl fmt::Debug for Props<'_> {
         let name = match self {
             Self::Workbook { .. } => "Workbook",
             Self::Sheet { .. } => "Sheet",
-            Self::Cell(_) => "Cell",
+            Self::Cell(..) | Self::CellInfo(_) => "Cell",
             Self::Row(_) => "Row",
             Self::Column(_) => "Column",
             Self::Table(_) => "Table",
@@ -1096,7 +1188,8 @@ impl<'a> Props<'a> {
                 date_1904,
                 active_tab,
             } => workbook_value(file, *date_1904, *active_tab, WorkbookKey::at(index)?),
-            Self::Sheet { name, state } => match SheetKey::at(index)? {
+            Self::Sheet { settings, .. } if index >= 3 => settings.value(index),
+            Self::Sheet { name, state, .. } => match SheetKey::at(index)? {
                 SheetKey::Name => Some(Value::Text(Cow::Owned(name.clone()))),
                 SheetKey::Hidden => state.is_hidden().then_some(Value::Bool(true)),
                 SheetKey::Visibility => match state {
@@ -1105,7 +1198,11 @@ impl<'a> Props<'a> {
                     xlsb::sheet::State::VeryHidden => Some(Value::Token("veryHidden")),
                 },
             },
-            Self::Cell(cell) => cell.get(CellKey::at(index)?),
+            Self::CellInfo(info) => info.value(CELL_PROPS.get(index)?.name),
+            Self::Cell(cell, info) => match CellKey::at(index) {
+                Some(key) => cell.get(key),
+                None => info.value(CELL_PROPS.get(index)?.name),
+            },
             Self::Row(row) => row
                 .as_ref()
                 .and_then(|row| row_value(row, RowKey::at(index)?)),
@@ -1119,6 +1216,8 @@ impl<'a> Props<'a> {
             Self::Feature(feature, sheet) => feature.value(index, sheet),
             Self::Chart(chart, kind) => chart.value(*kind, index),
             Self::NamedRange { entry, scope } => match NamedRangeKey::at(index)? {
+                NamedRangeKey::Hidden => entry.hidden.then_some(Value::Bool(true)),
+                NamedRangeKey::Comment => entry.comment.clone().map(|s| Value::Text(Cow::Owned(s))),
                 NamedRangeKey::Name => Some(Value::Text(Cow::Owned(entry.name.clone()))),
                 NamedRangeKey::Ref => entry
                     .formula
@@ -1461,6 +1560,54 @@ fn format_value(format: &StyleFormat, key: CellKey) -> Option<Value<'_>> {
         CellKey::Strike => font?.strike.then_some(Value::Bool(true)),
         CellKey::Underline => font?.underline.then_some(Value::Token("single")),
         CellKey::FontColor => font?.color.map(argb_color),
+        CellKey::Superscript => (style.font_details?.script == 1).then_some(Value::Bool(true)),
+        CellKey::Subscript => (style.font_details?.script == 2).then_some(Value::Bool(true)),
+        CellKey::FontOutline => {
+            (style.font_details?.effects & 0x10 != 0).then_some(Value::Bool(true))
+        },
+        CellKey::FontShadow => {
+            (style.font_details?.effects & 0x20 != 0).then_some(Value::Bool(true))
+        },
+        CellKey::FontCondense => {
+            (style.font_details?.effects & 0x40 != 0).then_some(Value::Bool(true))
+        },
+        CellKey::FontExtend => {
+            (style.font_details?.effects & 0x80 != 0).then_some(Value::Bool(true))
+        },
+        CellKey::FontFamily => Some(Value::Int(style.font_details?.family.into())),
+        CellKey::FontCharset => Some(Value::Int(style.font_details?.charset.into())),
+        CellKey::FontScheme => super::super::workbook::spec::FONT_SCHEME
+            .values()
+            .get(style.font_details?.scheme as usize)
+            .copied()
+            .map(Value::Token),
+        CellKey::FillPattern => {
+            let pattern = style.fill.as_ref()?.pattern_type;
+            (pattern != 1)
+                .then(|| {
+                    super::super::workbook::spec::FILL_PATTERN
+                        .values()
+                        .get(pattern as usize)
+                        .copied()
+                })
+                .flatten()
+                .map(Value::Token)
+        },
+        CellKey::FillBg => style
+            .fill
+            .as_ref()
+            .filter(|fill| fill.pattern_type != 1)?
+            .bg_color
+            .map(argb_color),
+        CellKey::BorderDiagonal => side_line(border?.diagonal.as_ref()),
+        CellKey::BorderDiagonalColor => side_color(border?.diagonal.as_ref()),
+        CellKey::BorderDiagonalUp => border?.diagonal_up.then_some(Value::Bool(true)),
+        CellKey::BorderDiagonalDown => border?.diagonal_down.then_some(Value::Bool(true)),
+        CellKey::Locked => Some(Value::Bool(style.flags?.locked)),
+        CellKey::FormulaHidden => style.flags?.hidden.then_some(Value::Bool(true)),
+        CellKey::QuotePrefix => style.flags?.quote_prefix.then_some(Value::Bool(true)),
+        CellKey::JustifyLastLine => style.flags?.justify_last.then_some(Value::Bool(true)),
+        CellKey::NumFmtId => Some(Value::Int(style.xf.num_fmt_id.into())),
         CellKey::FontSize => font.map(|font| points(font.size)),
         CellKey::FontName => font.map(|font| Value::Text(Cow::Owned(font.name.clone()))),
         CellKey::Fill => {

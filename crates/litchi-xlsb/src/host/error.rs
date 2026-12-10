@@ -28,6 +28,20 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub enum Error {
     /// A textual sheet-name dependency could not be rewritten safely.
     SheetNameDependency(litchi_ooxml_common::xml::sheet_name::Error),
+    /// A formula still refers to the name selected for removal.
+    ReferencedName {
+        /// Package part containing the formula.
+        part: litchi_opc::PackURI,
+        /// Referencing cell, if the formula is stored on a worksheet.
+        cell: Option<litchi_sheet::Cell>,
+    },
+    /// A binary record has a potential name operand whose offset or scope cannot be proven.
+    OpaqueNameReference {
+        /// Part that owns the record.
+        part: litchi_opc::PackURI,
+        /// BIFF12 record type.
+        record: crate::raw::Kind,
+    },
     /// I/O error
     Io(std::io::Error),
     /// XML parsing error
@@ -164,6 +178,12 @@ pub enum Error {
         /// Value found
         val: &'static str,
     },
+    /// The outer Office encryption container failed to open or serialize.
+    #[cfg(feature = "encryption")]
+    Encryption(crate::encryption::Error),
+    /// The requested publication conflicts with the retained package encryption.
+    #[cfg(feature = "encryption")]
+    EncryptionPolicy(litchi_ooxml_common::package_encryption::PolicyError),
     /// Workbook is password protected
     PasswordProtected,
     /// A well-formed request this route refuses, classified by its
@@ -342,6 +362,18 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Error::ReferencedName {
+                part,
+                cell: Some(cell),
+            } => write!(f, "the defined name is referenced by cell {cell} in {part}"),
+            Error::ReferencedName { part, cell: None } => {
+                write!(f, "another formula in {part} references the defined name")
+            },
+            Error::OpaqueNameReference { part, record } => write!(
+                f,
+                "cannot safely update a name reference in BIFF12 record {:#06x} in {part}",
+                record.get()
+            ),
             Error::SheetNameDependency(error) => fmt::Display::fmt(error, f),
             Error::Io(e) => write!(f, "I/O error: {}", e),
             Error::Xml(e) => write!(f, "XML error: {}", e),
@@ -437,6 +469,10 @@ impl fmt::Display for Error {
             Error::Unrecognized { typ, val } => {
                 write!(f, "Unrecognized {}: {}", typ, val)
             },
+            #[cfg(feature = "encryption")]
+            Error::Encryption(error) => fmt::Display::fmt(error, f),
+            #[cfg(feature = "encryption")]
+            Error::EncryptionPolicy(error) => fmt::Display::fmt(error, f),
             Error::PasswordProtected => {
                 write!(f, "Workbook is password protected")
             },
@@ -475,6 +511,10 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::SheetNameDependency(error) => Some(error),
+            #[cfg(feature = "encryption")]
+            Error::Encryption(error) => Some(error),
+            #[cfg(feature = "encryption")]
+            Error::EncryptionPolicy(error) => Some(error),
             Error::Io(e) => Some(e),
             Error::Xml(e) => Some(e),
             Error::Wire(e) => Some(e),
@@ -516,6 +556,8 @@ impl std::error::Error for Error {
             | Error::Limit { .. }
             | Error::TextOutput(_)
             | Error::InvalidLimit { .. }
+            | Error::ReferencedName { .. }
+            | Error::OpaqueNameReference { .. }
             | Error::Refused(_)
             | Error::UnsupportedOpenPolicy { .. } => None,
             Error::PatchConflict { .. }
@@ -798,6 +840,14 @@ impl From<Error> for litchi_core::sheet::Error {
                 RefusalKind::UnsupportedContent,
                 "the XLSB workbook uses an unsupported feature",
             ),
+            Error::ReferencedName { .. } => refused(
+                RefusalKind::InvalidValue,
+                "a formula refers to the defined name",
+            ),
+            Error::OpaqueNameReference { .. } => refused(
+                RefusalKind::UnsupportedContent,
+                "an opaque formula may depend on a shifted name index",
+            ),
             Error::Refused(refusal) => Self::Refused(refusal),
             Error::Limit { .. }
             | Error::TextOutput(_)
@@ -807,6 +857,11 @@ impl From<Error> for litchi_core::sheet::Error {
             | Error::CapacityOverflow { .. } => refused(
                 RefusalKind::UnsupportedContent,
                 "the XLSB workbook exceeds a configured limit",
+            ),
+            #[cfg(feature = "encryption")]
+            Error::Encryption(_) | Error::EncryptionPolicy(_) => refused(
+                RefusalKind::Protected,
+                "the workbook requires encrypted publication",
             ),
             Error::PasswordProtected | Error::Signed => {
                 refused(RefusalKind::Protected, "the XLSB workbook is protected")

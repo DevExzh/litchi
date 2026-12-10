@@ -68,7 +68,7 @@ xls	xlsb	excel-metadata	9824	79b2d592ce132512
 xls	xlsb	excel-pivot-controls	8890	87ea012364c21e5c
 xls	xlsb	excel-recorded-macro	5677	f244c358573b6725
 xls	xlsb	excel-revisions	6499	23b447995c59f6ed
-xls	xlsb	excel-values-formulas-chart	8501	a591e65f306894e5
+xls	xlsb	excel-values-formulas-chart	8501	1e5366724721ec86
 xls	xlsb	excel-visual-analytics	8075	5c4e6f0419387dc8
 xls	xlsx	excel-chart-families	63829	6a98db238743e26a
 xls	xlsx	excel-conditional-drawings	7678	ff77cb6626074dfd
@@ -145,6 +145,6 @@ xlsx	xlsb	excel-links-objects	6092	241105b1c562c444
 xlsx	xlsb	excel-metadata	9825	ae45279ff29e6de7
 xlsx	xlsb	excel-pivot-controls	8965	a8a85e900103b04d
 xlsx	xlsb	excel-revisions	6499	23b447995c59f6ed
-xlsx	xlsb	excel-values-formulas-chart	8488	b93d5dbded82864f
+xlsx	xlsb	excel-values-formulas-chart	8488	37b8b6c34fa71b04
 xlsx	xlsb	excel-visual-analytics	8076	e5df9a136d631ed9
 xlsx	xlsb	excel-visual-analytics-strict	8107	6e24e193e7d4fa53

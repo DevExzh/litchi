@@ -45,6 +45,7 @@ fn capability_goldens_follow_enabled_formats() {
         let golden_name = match (name, cfg!(feature = "encryption")) {
             ("docx", true) => "docx-encryption",
             ("xlsx", true) => "xlsx-encryption",
+            ("xlsb", true) => "xlsb-encryption",
             _ => name,
         };
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -793,6 +794,14 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                 | "autofilter"
                 | "rowbreak"
                 | "colbreak"
+                // Defined names, tables and the read-only worksheet objects
+                // are checked after this loop.
+                | "namedrange"
+                | "table"
+                | "mergeCell"
+                | "pivottable"
+                | "sparkline"
+                | "slicer"
         ) {
             continue;
         }
@@ -801,6 +810,12 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
             let link_write = (element.name() == "cell"
                 && matches!(property.name(), "link" | "tooltip" | "display"))
                 || (element.name() == "sheet" && property.name() == "autoFilter");
+            // Sheet view, protection and print settings read and write.
+            let sheet_setting = element.name() == "sheet"
+                && matches!(
+                    property.name(),
+                    "freeze" | "zoom" | "tabColor" | "protect" | "printArea"
+                );
             let cell_write = matches!(element.name(), "cell" | "range")
                 && matches!(
                     property.name(),
@@ -876,8 +891,7 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                             | "ref"
                     )))
                 || (matches!(element.name(), "row" | "column") && property.name() == "outline")
-                || (element.name() == "sheet" && property.name() == "merge")
-                || (link_write && property.name() != "display");
+                || (element.name() == "sheet" && property.name() == "merge");
             assert_eq!(property.get(), !write_only, "{}", property.name());
             let sheet_write =
                 element.name() == "sheet" && matches!(property.name(), "name" | "hidden");
@@ -892,21 +906,72 @@ fn xlsx_reports_keep_selection_semantic_and_declare_cell_and_sheet_writes() {
                     || sheet_write
                     || dimension_write
                     || link_write
+                    || sheet_setting
                     || (element.name() == "sheet" && property.name() == "merge"),
                 "{}",
                 property.name()
             );
-            // An added cell takes the cell setters.
+            // An added cell takes the cell setters; an added sheet takes its
+            // tab color and auto-filter.
             let cell_add = element.name() == "cell"
                 && cell_write
                 && !matches!(property.name(), "clear" | "merge");
+            let sheet_add =
+                element.name() == "sheet" && matches!(property.name(), "tabColor" | "autoFilter");
             assert_eq!(
                 property.add(),
-                sheet_write || cell_add,
+                sheet_write || cell_add || sheet_add,
                 "{}",
                 property.name()
             );
         }
+    }
+    // Defined names are edited in place, added and removed.
+    let named_range = caps.element(litchi_ops::ElementKind::NamedRange).unwrap();
+    let operations = named_range.operations();
+    assert!(operations.get && operations.set && operations.add && operations.remove);
+    for property in named_range.properties() {
+        assert!(
+            property.get() && property.set() && property.add(),
+            "namedrange.{}",
+            property.name()
+        );
+    }
+    // Table settings are editable; tables are not added through the facade.
+    let table = caps.element(litchi_ops::ElementKind::Table).unwrap();
+    assert!(table.operations().set);
+    for key in [
+        "ref",
+        "style",
+        "headerRow",
+        "totalRow",
+        "bandedRows",
+        "bandedCols",
+        "firstCol",
+        "lastCol",
+    ] {
+        let property = table.property(litchi_ops::Key::wire(key)).expect(key);
+        assert!(property.get() && property.set(), "table.{key}");
+    }
+    // Merged ranges, pivot tables, sparklines and slicers are read-only nodes.
+    for kind in [
+        litchi_ops::ElementKind::MergeCell,
+        litchi_ops::ElementKind::PivotTable,
+        litchi_ops::ElementKind::Sparkline,
+        litchi_ops::ElementKind::Slicer,
+    ] {
+        let element = caps.element(kind).unwrap();
+        let operations = element.operations();
+        assert!(operations.get && operations.query, "{kind:?}");
+        assert!(
+            !operations.set && !operations.add && !operations.remove,
+            "{kind:?}"
+        );
+        assert!(
+            element
+                .properties()
+                .all(|property| property.get() && !property.set())
+        );
     }
 }
 
@@ -1937,14 +2002,23 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             .properties()
             .map(|property| property.name())
             .collect::<Vec<_>>(),
-        vec!["name", "ref", "scope"]
+        vec!["name", "ref", "scope", "comment", "hidden"]
     );
     let cell = caps.element(litchi_ops::ElementKind::Cell).unwrap();
-    for unsupported in ["protection.locked", "numFmtId", "font.scheme"] {
-        assert!(
-            cell.property(litchi_ops::Key::wire(unsupported)).is_none(),
-            "XLSB must not advertise {unsupported}"
-        );
+    // The native number-format id stays a raw key, as in XLSX.
+    assert!(cell.property(litchi_ops::Key::wire("numFmtId")).is_none());
+    // Font, fill, border and protection records project as read-only keys.
+    for read_only in [
+        "protection.locked",
+        "font.scheme",
+        "fillPattern",
+        "border.diagonal",
+        "richtext",
+    ] {
+        let property = cell
+            .property(litchi_ops::Key::wire(read_only))
+            .expect(read_only);
+        assert!(property.get() && !property.set(), "{read_only}");
     }
     // Formatting reads and writes.
     for supported in ["font.bold", "fill", "border.left", "numberformat"] {
@@ -2011,8 +2085,29 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             );
             continue;
         }
+        // Tables, chart labels, rich-text runs and the read-only worksheet
+        // objects are checked after this loop.
+        if [
+            "table",
+            "chart",
+            "axis",
+            "run",
+            "mergeCell",
+            "pivottable",
+            "sparkline",
+            "slicer",
+        ]
+        .contains(&element.name())
+        {
+            continue;
+        }
         for property in element.properties() {
             let name = property.name();
+            let sheet_setting = element.name() == "sheet"
+                && matches!(
+                    name,
+                    "freeze" | "zoom" | "tabColor" | "protect" | "printArea" | "autoFilter"
+                );
             let payload = matches!(element.name(), "cell" | "range")
                 && matches!(name, "value" | "clear" | "border.all" | "border.all.color");
             let range_write_only = element.name() == "range" && name != "merge";
@@ -2025,6 +2120,8 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
             assert_eq!(
                 property.set(),
                 (element.name() == "sheet" && matches!(name, "name" | "hidden" | "visibility"))
+                    || sheet_setting
+                    || (element.name() == "cell" && matches!(name, "link" | "tooltip"))
                     || (element.name() == "namedrange" && name == "ref")
                     || (element.name() == "cell" && CELL_WRITES.contains(&name))
                     || (element.name() == "range"
@@ -2034,7 +2131,10 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                 property.name()
             );
             let sheet_add = (element.name() == "sheet"
-                && matches!(property.name(), "name" | "hidden" | "visibility"))
+                && matches!(
+                    property.name(),
+                    "name" | "hidden" | "visibility" | "tabColor" | "autoFilter"
+                ))
                 || (element.name() == "namedrange"
                     && matches!(property.name(), "name" | "ref" | "scope"));
             assert_eq!(
@@ -2045,6 +2145,62 @@ fn xlsb_reports_keep_selection_semantic_and_declare_sheet_and_cell_writes() {
                 property.name()
             );
         }
+    }
+    // Table settings and chart labels are editable in place.
+    for (kind, keys) in [
+        (
+            litchi_ops::ElementKind::Table,
+            &[
+                "ref",
+                "style",
+                "headerRow",
+                "totalRow",
+                "bandedRows",
+                "bandedCols",
+                "firstCol",
+                "lastCol",
+            ][..],
+        ),
+        (litchi_ops::ElementKind::Chart, &["title", "legend"][..]),
+        (litchi_ops::ElementKind::Axis, &["title", "min", "max"][..]),
+    ] {
+        let element = caps.element(kind).unwrap();
+        assert!(element.operations().set, "{kind:?}");
+        for &key in keys {
+            let property = element.property(litchi_ops::Key::wire(key)).expect(key);
+            assert!(property.get() && property.set(), "{kind:?}.{key}");
+        }
+    }
+    // Rich-text runs read their formatting and replace their text.
+    let run = caps.element(litchi_ops::ElementKind::Run).unwrap();
+    assert!(run.operations().get && run.operations().set && !run.operations().add);
+    for property in run.properties() {
+        assert_eq!(
+            property.set(),
+            property.name() == "text",
+            "run.{}",
+            property.name()
+        );
+    }
+    // Merged ranges, pivot tables, sparklines and slicers are read-only nodes.
+    for kind in [
+        litchi_ops::ElementKind::MergeCell,
+        litchi_ops::ElementKind::PivotTable,
+        litchi_ops::ElementKind::Sparkline,
+        litchi_ops::ElementKind::Slicer,
+    ] {
+        let element = caps.element(kind).unwrap();
+        let operations = element.operations();
+        assert!(operations.get && operations.query, "{kind:?}");
+        assert!(
+            !operations.set && !operations.add && !operations.remove,
+            "{kind:?}"
+        );
+        assert!(
+            element
+                .properties()
+                .all(|property| property.get() && !property.set())
+        );
     }
 }
 

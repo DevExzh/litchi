@@ -93,18 +93,9 @@ fn native_office_corpus_visual_views_refuse_with_no_output_in_both_ingress_modes
                     "OfficeFixture42!"
                 };
                 let result = locked.clone().unlock(Password::new(password.to_owned()));
-                if name == "excel/excel-encrypted.xlsb" {
-                    let error = result.unwrap_err();
-                    assert_eq!(error.code(), Code::UnsupportedCapability);
-                    assert_eq!(
-                        error.message(),
-                        "an encrypted XLSB package cannot be decrypted: the XLSB reader has no decryption support"
-                    );
-                } else {
-                    let clear = result.unwrap_or_else(|e| panic!("{name}: {e}"));
-                    refused_views(&clear, name, Code::UnsupportedCapability);
-                    unlocked += 1;
-                }
+                let clear = result.unwrap_or_else(|e| panic!("{name}: {e}"));
+                refused_views(&clear, name, Code::UnsupportedCapability);
+                unlocked += 1;
             } else {
                 assert!(
                     !name.contains("-encrypted."),
@@ -124,7 +115,7 @@ fn native_office_corpus_visual_views_refuse_with_no_output_in_both_ingress_modes
             count += 1;
         }
     }
-    assert_eq!((count, protected, unlocked), (278, 14, 12));
+    assert_eq!((count, protected, unlocked), (278, 14, 14));
 }
 
 #[test]
