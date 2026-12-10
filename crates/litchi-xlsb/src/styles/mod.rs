@@ -13,6 +13,6 @@ pub use codec::{
     parse_num_fmt, read,
 };
 pub use model::{
-    Alignment, Border, BorderSide, BorderStyle, CellFormat, Fill, Font, HorizontalAlignment,
-    NumberFormat, Table, VerticalAlignment,
+    Alignment, Border, BorderSide, BorderStyle, CellFormat, Fill, Font, FontDetails, FormatFlags,
+    HorizontalAlignment, NumberFormat, StyleDetails, Table, VerticalAlignment,
 };

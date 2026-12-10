@@ -28,6 +28,12 @@ bitflags::bitflags! {
         const PAGE_BREAKS = 1 << 4;
         /// Page margins, print options, and page setup.
         const PAGE_SETUP = 1 << 5;
+        /// The primary worksheet view and its pane.
+        const VIEW = 1 << 6;
+        /// The colour of the worksheet's tab.
+        const TAB_COLOR = 1 << 7;
+        /// Sheet protection.
+        const PROTECTION = 1 << 8;
     }
 }
 
@@ -41,6 +47,12 @@ bitflags::bitflags! {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct Features {
+    /// The primary worksheet view.
+    pub view: Option<litchi_sheet::view::View>,
+    /// Tab colour stored in the worksheet properties.
+    pub tab_color: Option<crate::package::chartsheet::Color>,
+    /// Legacy sheet protection, including its permission flags.
+    pub protection: Option<crate::sheet::SheetProtection>,
     /// Hyperlinks (`BrtHLink`).
     pub hyperlinks: Vec<Hyperlink>,
     /// The auto-filter range (`BrtBeginAFilter`).
@@ -85,7 +97,54 @@ pub(crate) fn read(
     } else {
         (Vec::new(), Vec::new())
     };
+    let mut view = None;
+    let mut tab_color = None;
+    let mut protection = None;
+    if select.intersects(FeatureSet::VIEW | FeatureSet::TAB_COLOR | FeatureSet::PROTECTION) {
+        use crate::raw::kind;
+        let mut primary = false;
+        for record in crate::raw::Records::new(bytes, raw_limits) {
+            let record = record?;
+            match record.kind() {
+                kind::BEGIN_WS_VIEW if select.contains(FeatureSet::VIEW) => {
+                    primary = view.is_none();
+                    if primary {
+                        view = Some(crate::package::sheet_view::parse_view(
+                            record.payload(),
+                            raw_limits,
+                        )?);
+                    }
+                },
+                kind::END_WS_VIEW => primary = false,
+                kind::PANE if primary => {
+                    if let Some(view) = &mut view {
+                        view.pane = Some(crate::package::sheet_view::parse_pane(
+                            record.payload(),
+                            raw_limits,
+                        )?);
+                    }
+                },
+                kind::WS_PROP if select.contains(FeatureSet::TAB_COLOR) => {
+                    let color = record.payload().get(3..11).ok_or(
+                        crate::package::PackageError::InvalidFormat("missing worksheet tab colour"),
+                    )?;
+                    tab_color = Some(crate::package::chartsheet::parse_brt_color(color)?);
+                },
+                kind::SHEET_PROTECTION if select.contains(FeatureSet::PROTECTION) => {
+                    protection = Some(crate::package::cells_reader::CellsReader::<
+                        std::io::Cursor<&[u8]>,
+                    >::parse_sheet_protection(
+                        record.payload()
+                    )?);
+                },
+                _ => {},
+            }
+        }
+    }
     Ok(Features {
+        view,
+        tab_color,
+        protection,
         hyperlinks: if select.contains(FeatureSet::HYPERLINKS) {
             crate::hyperlinks::edit::read_layout(bytes, &layout, relationships, raw_limits)?
         } else {

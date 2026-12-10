@@ -141,11 +141,17 @@ impl Workbook {
     /// drawing projection boundary.
     pub(crate) fn reparse_candidate(&self, package: OpcPackage) -> Result<Self> {
         let mut candidate = Self::reparse_candidate_with_policy(
-            package, self.external_link_limits, self.drawing_load_policy, self.leniency, self.raw_limits,
+            package,
+            self.external_link_limits,
+            self.drawing_load_policy,
+            self.leniency,
+            self.raw_limits,
         )?;
         candidate.set_semantic_limits(self.semantic_limits);
         #[cfg(feature = "encryption")]
-        { candidate.encryption = self.encryption; }
+        {
+            candidate.encryption = self.encryption;
+        }
         Ok(candidate)
     }
 
@@ -628,6 +634,7 @@ impl Workbook {
             external_link_limits,
             shared_strings: Vec::new(),
             styles: StylesTable::default(),
+            style_details: Default::default(),
             calc: Props::default(),
             is_1904: false,
             pivot_cache_definitions: Vec::new(),
@@ -1099,6 +1106,7 @@ impl Workbook {
                     styles_part.blob(),
                     self.raw_limits,
                     &mut self.tolerance,
+                    &mut self.style_details,
                 )?;
             },
             Err(OpcError::PartNotFound(_)) => {},

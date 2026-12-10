@@ -3217,6 +3217,7 @@ impl Element {
                 && (matches!(
                     self.data().canonical,
                     "workbook"
+                        | "table"
                         | "cell"
                         | "range"
                         | "sheet"
@@ -3234,7 +3235,7 @@ impl Element {
                 && self.retains_source != Some(false)
                 && (matches!(
                     self.data().canonical,
-                    "cell" | "range" | "sheet" | "namedrange"
+                    "cell" | "range" | "sheet" | "namedrange" | "table"
                 ) || crate::format::xlsb::FEATURE_ELEMENTS.contains(&self.data().canonical))
                 && readable);
         #[cfg(feature = "xls")]

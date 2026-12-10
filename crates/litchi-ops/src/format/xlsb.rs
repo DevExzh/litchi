@@ -102,6 +102,7 @@ pub struct Xlsb(Arc<Opened<XlsbState>>);
 
 /// Shared state behind an [`Xlsb`] handle.
 struct XlsbState {
+    links: super::workbook::links::Links,
     owner: XlsbOwner,
     /// Semantic catalog and Unicode name index; contains no worksheet payload.
     catalog: OnceLock<Arc<owner::Catalog>>,
@@ -249,8 +250,11 @@ impl Xlsb {
     pub(crate) fn check_source_for_replay(&self) -> Result<()> {
         #[cfg(feature = "encryption")]
         if self.requires_reencryption() {
-            return Err(Error::new(Code::DocumentProtected, "editing requires a plaintext workbook")
-                .with_format(FileFormat::Xlsb));
+            return Err(Error::new(
+                Code::DocumentProtected,
+                "editing requires a plaintext workbook",
+            )
+            .with_format(FileFormat::Xlsb));
         }
         self.0.owner.ensure_current()
     }
@@ -553,6 +557,7 @@ impl Xlsb {
     ) -> XlsbState {
         XlsbState {
             owner,
+            links: Default::default(),
             catalog: OnceLock::new(),
             defined_names: OnceLock::new(),
             metadata,

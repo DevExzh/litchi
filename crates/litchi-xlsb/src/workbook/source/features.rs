@@ -13,6 +13,70 @@ use crate::package::error::{Error, Result};
 use crate::sheet::{FeatureSet, Features, Kind};
 
 impl SourceBackedWorksheet {
+    /// The sparkline groups of this worksheet in record order.
+    pub fn worksheet_sparklines(&self) -> Result<Option<crate::sparkline::Groups>> {
+        self.fenced(|| {
+            let part = self.inner.package.part(self.physical_partname()?)?;
+            crate::sparkline::worksheet::groups(
+                part.data()?.as_bytes(),
+                self.inner.semantic_limits.sparklines_value(),
+            )
+            .map_err(Error::Sparkline)
+        })
+    }
+
+    /// Merged ranges of this worksheet without materializing its cells.
+    pub fn merged_cell_ranges(&self) -> Result<Vec<crate::merged_cells::MergedCell>> {
+        self.fenced(|| {
+            let part = self.inner.package.part(self.physical_partname()?)?;
+            Ok(crate::Workbook::inspect_merge_block(
+                part.data()?.as_bytes(),
+                self.inner.raw_limits,
+            )?
+            .ranges)
+        })
+    }
+
+    /// The PivotTable names and cache identifiers on one worksheet.
+    pub fn pivot_bindings(&self) -> Result<Vec<(String, u32)>> {
+        use litchi_opc::constants::relationship_type as rt;
+        self.related(
+            &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
+            "application/vnd.ms-excel.pivotTable",
+            super::super::features::pivot_binding,
+        )
+    }
+
+    /// Slicers owned by one worksheet, in relationship and record order.
+    pub fn slicer_views(&self) -> Result<Vec<crate::slicer::View>> {
+        use crate::slicer::package::{VIEWS_CONTENT_TYPE, VIEWS_RELATIONSHIP_TYPE};
+        let parts = self.related(
+            &[VIEWS_RELATIONSHIP_TYPE],
+            VIEWS_CONTENT_TYPE,
+            crate::slicer::parse_views,
+        )?;
+        Ok(parts.into_iter().flat_map(|part| part.items).collect())
+    }
+
+    fn related<T>(
+        &self,
+        types: &[&str],
+        expected: &'static str,
+        parse: fn(&[u8], crate::raw::Limits) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        self.fenced(|| {
+            let sheet = self.inner.package.part(self.physical_partname()?)?;
+            super::super::features::related_names(sheet.rels(), types)?
+                .into_iter()
+                .map(|uri| {
+                    let part = self.inner.package.part(&uri)?;
+                    require_content_type(&part, expected)?;
+                    parse(part.data()?.as_bytes(), self.inner.raw_limits)
+                })
+                .collect()
+        })
+    }
+
     fn fenced<T>(&self, read: impl FnOnce() -> Result<T>) -> Result<T> {
         let _ = preflight_package(&self.inner.package)?;
         if !matches!(self.metadata().kind, Kind::Worksheet) {

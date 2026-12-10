@@ -46,8 +46,14 @@ use crate::path::navigate::{Lookup, Select};
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{Color, ColorContext, Length, LengthSpec, ValueType};
 
+use crate::format::workbook::objects::{self, Object};
+
 /// The feature kinds of a worksheet, in listing order.
-pub(super) const KINDS: [Kind; 10] = [
+pub(super) const KINDS: [Kind; 14] = [
+    Kind::MergeCell,
+    Kind::PivotTable,
+    Kind::Slicer,
+    Kind::Sparkline,
     Kind::Comment,
     Kind::Hyperlink,
     Kind::Picture,
@@ -77,6 +83,7 @@ pub(crate) struct Feature {
 /// The leaf value of a feature.
 #[derive(Clone)]
 pub(crate) enum Data {
+    Object(Object),
     Comment(Note),
     Hyperlink(xlsx::hyperlinks::Hyperlink),
     Drawing(Box<Element>),
@@ -119,6 +126,7 @@ impl Feature {
     /// The text a query matches and the node view shows.
     pub(super) fn text(&self) -> Option<Cow<'_, str>> {
         Some(match &self.data {
+            Data::Object(object) => Cow::Borrowed(object.label()),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
                 link.display()
@@ -143,6 +151,7 @@ impl Feature {
     /// The node view's one-line preview.
     pub(super) fn preview(&self) -> Option<Preview<'_>> {
         Some(Preview::Text(match &self.data {
+            Data::Object(object) => Cow::Borrowed(object.label()),
             Data::Comment(note) => Cow::Owned(format!("{}: {}", note.reference, note.text)),
             Data::Hyperlink(link) => Cow::Borrowed(link.reference().as_str()),
             Data::Drawing(element) => Cow::Borrowed(element.name.as_deref()?),
@@ -169,6 +178,7 @@ impl Feature {
     /// name of the feature's worksheet.
     pub(super) fn value<'a>(&'a self, index: usize, sheet: &'a str) -> Option<Value<'a>> {
         match &self.data {
+            Data::Object(object) => object.value(index),
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => Some(owned(format!("/{sheet}/{}", note.reference))),
                 key => comment_value(note, key),
@@ -197,6 +207,10 @@ impl Feature {
 /// The path step name of a feature kind.
 pub(super) const fn step_name(kind: Kind) -> &'static str {
     match kind {
+        Kind::MergeCell => "mergeCell",
+        Kind::Sparkline => "sparkline",
+        Kind::Slicer => "slicer",
+        Kind::PivotTable => "pivottable",
         Kind::Comment => "comment",
         Kind::Hyperlink => "hyperlink",
         Kind::Picture => "picture",
@@ -213,6 +227,10 @@ pub(super) const fn step_name(kind: Kind) -> &'static str {
 /// The property table of a feature kind.
 pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
     match kind {
+        Kind::MergeCell => objects::MERGE,
+        Kind::Sparkline => objects::SPARK_XML,
+        Kind::Slicer => objects::SLICER,
+        Kind::PivotTable => objects::PIVOT_XML,
         Kind::Comment => COMMENT_PROPS,
         Kind::Hyperlink => HYPERLINK_PROPS,
         Kind::Picture => PICTURE_PROPS,
@@ -269,6 +287,63 @@ fn sqref(validation: &xlsx::data_validation::Validation) -> String {
 // Listing
 
 impl SheetHandle {
+    pub(super) fn settings(
+        &self,
+        file: &Xlsx,
+        pos: usize,
+        request: Option<&str>,
+    ) -> Result<crate::format::workbook::settings::Settings> {
+        use crate::format::workbook::settings::{Settings, wants};
+        let mut out = Settings::default();
+        if !self.is_grid() {
+            return Ok(out);
+        }
+        if wants(request, "freeze") || wants(request, "zoom") {
+            let views = match self {
+                Self::Eager { sheet, .. } => sheet.views()?,
+                Self::Source { sheet } => sheet.views()?,
+            };
+            if let Some(view) = views.as_ref().and_then(|v| v.entries().first()) {
+                out.view(view.view());
+            }
+        }
+        if wants(request, "tabColor") {
+            let props = match self {
+                Self::Eager { sheet, .. } => sheet.sheet_properties()?,
+                Self::Source { sheet } => sheet.sheet_properties()?,
+            };
+            out.color = props.as_ref().and_then(|p| p.tab_color()).and_then(|c| {
+                if let Some([a, r, g, b]) = c.argb() {
+                    return Some(Color::rgba(r, g, b, a));
+                }
+                Color::theme(crate::value::ThemeSlot::from_index(c.theme()?)?)
+                    .with_spreadsheet_tint(c.tint())
+            });
+        }
+        if wants(request, "protect") {
+            let value = match self {
+                Self::Eager { sheet, .. } => sheet.protection()?,
+                Self::Source { sheet } => sheet.protection()?,
+            };
+            out.protected = value.sheet_protection().is_some_and(|p| p.sheet_locked());
+        }
+        if wants(request, "autoFilter") {
+            out.filter = self
+                .auto_filter()?
+                .and_then(|v| v.reference().map(|r| r.as_str().to_owned()));
+        }
+        if wants(request, "printArea") {
+            out.area = super::node::defined_names(file)
+                .iter()
+                .find(|n| {
+                    n.local_sheet_id.map(|id| id as usize) == Some(pos)
+                        && n.name.eq_ignore_ascii_case("_xlnm.Print_Area")
+                })
+                .map(|n| crate::format::workbook::settings::area(&n.reference));
+        }
+        Ok(out)
+    }
+
     fn comments(&self) -> Result<Option<xlsx::workbook::comments::Comments>> {
         Ok(match self {
             Self::Eager { sheet, .. } => sheet.comments()?,
@@ -374,6 +449,67 @@ pub(super) fn list(file: &Xlsx, sheet: &Sheet, kind: Kind) -> Result<Vec<Feature
         return Ok(Vec::new());
     }
     let data: Vec<Data> = match kind {
+        Kind::MergeCell => {
+            let ranges: Vec<_> = match handle {
+                SheetHandle::Eager { sheet, .. } => sheet.merges()?.collect(),
+                SheetHandle::Source { sheet } => sheet.merge_ranges()?,
+            };
+            ranges
+                .into_iter()
+                .map(|r| Data::Object(Object::Merge(r.to_string())))
+                .collect()
+        },
+        Kind::PivotTable => {
+            let tables = match handle {
+                SheetHandle::Source { sheet } => sheet.pivot_tables()?,
+                SheetHandle::Eager { sheet, .. } => sheet.pivot_tables()?,
+            };
+            tables
+                .into_iter()
+                .map(|t| {
+                    Data::Object(Object::Pivot {
+                        name: t.name,
+                        cache: t.cache_id,
+                        range: Some(t.location_ref),
+                    })
+                })
+                .collect()
+        },
+        Kind::Slicer => {
+            let views = match handle {
+                SheetHandle::Source { sheet } => sheet.slicer_views()?,
+                SheetHandle::Eager { sheet, .. } => sheet.slicer_views()?,
+            };
+            views
+                .into_iter()
+                .map(|v| {
+                    Data::Object(Object::Slicer {
+                        name: v.name,
+                        cache: v.cache,
+                        caption: v.caption,
+                        columns: v.column_count,
+                    })
+                })
+                .collect()
+        },
+        Kind::Sparkline => {
+            let groups = match handle {
+                SheetHandle::Source { sheet } => sheet.sparkline_groups()?,
+                SheetHandle::Eager { sheet, .. } => sheet.sparkline_groups()?,
+            };
+            groups
+                .into_iter()
+                .flat_map(|g| {
+                    g.sparklines.into_iter().map(move |s| {
+                        Data::Object(Object::Sparkline {
+                            location: s.location,
+                            kind: g.sparkline_type,
+                            data: Some(s.data_range),
+                        })
+                    })
+                })
+                .collect()
+        },
         Kind::Comment => {
             let mut notes: Vec<Note> = handle
                 .comments()?
@@ -1622,6 +1758,7 @@ fn latex(equation: &xlsx::drawing::math::Equation) -> Option<String> {
 /// The canonical names of the feature elements: settable, addable and
 /// removable through the unified verbs (`capabilities()`).
 pub(crate) const FEATURE_ELEMENTS: &[&str] = &[
+    "namedrange",
     "comment",
     "hyperlink",
     "picture",

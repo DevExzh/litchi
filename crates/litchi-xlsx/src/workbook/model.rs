@@ -1517,6 +1517,55 @@ impl Worksheet {
         worksheet::views(self)
     }
 
+    /// PivotTable definitions belonging to this worksheet, in relationship order.
+    pub fn pivot_tables(&self) -> Result<Vec<crate::pivot::PivotTable>> {
+        use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+        self.read_related(
+            &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
+            ct::SML_PIVOT_TABLE,
+            worksheet::parse_pivot,
+        )
+    }
+
+    /// Slicers belonging to this worksheet, in relationship and document order.
+    pub fn slicer_views(&self) -> Result<Vec<crate::slicer::Slicer>> {
+        use crate::slicer_cache::views::{SLICERS_CONTENT_TYPE, SLICERS_RELATIONSHIP_TYPE};
+        let parts = self.read_related(
+            &[SLICERS_RELATIONSHIP_TYPE],
+            SLICERS_CONTENT_TYPE,
+            crate::slicer::read_views,
+        )?;
+        Ok(parts.into_iter().flat_map(|part| part.slicers).collect())
+    }
+
+    /// Sparkline groups in worksheet order.
+    pub fn sparkline_groups(&self) -> Result<Vec<crate::sheet::sparklines::Group>> {
+        worksheet::parse_sparklines(worksheet::xml(self)?)
+    }
+
+    fn read_related<T>(
+        &self,
+        types: &[&str],
+        content_type: &str,
+        parse: fn(&[u8]) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let part = self.owner.package.get_part(&self.data.part_uri)?;
+        worksheet::related_names(part.rels(), types)?
+            .into_iter()
+            .map(|uri| {
+                let part = self.owner.package.get_part(&uri)?;
+                if part.content_type() != content_type {
+                    return Err(invalid("unexpected worksheet object content type"));
+                }
+                crate::source_limits::validate_xml_limits(
+                    part.blob(),
+                    self.owner.package.read_limits(),
+                )?;
+                parse(part.blob())
+            })
+            .collect()
+    }
+
     /// Parse every table relationship owned by this worksheet.
     pub fn tables(&self) -> Result<Vec<worksheet::TablePart>> {
         worksheet::tables(self)
@@ -2086,7 +2135,7 @@ impl Inner {
 
 /// The ascending indexes of the `si` items of a shared-string part that
 /// hold `r` runs.
-fn rich_items(xml: &[u8]) -> Result<Box<[usize]>> {
+pub(super) fn rich_items(xml: &[u8]) -> Result<Box<[usize]>> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut depth = 0usize;
     let mut item = None::<usize>;

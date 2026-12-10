@@ -1,0 +1,336 @@
+//! Part-level edits of Excel binary worksheet settings.
+
+use crate::package::chartsheet::{Color, ColorType};
+use crate::package::error::Result;
+use crate::part_edit::{Rank, SheetLayout, Staged, family, record_with_limits, snapshot_options};
+use crate::raw::{Encoder, Limits, Records, kind};
+use litchi_sheet::{
+    Cell, Rect,
+    view::{Pane, Position, Scale, Split, State, View},
+};
+use std::ops::Range;
+
+family!("worksheet settings");
+snapshot_options!("worksheet settings");
+
+/// Worksheet settings describe a single worksheet at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum LimitKind {
+    /// The selected worksheet.
+    Worksheet,
+}
+
+/// A partial change to worksheet display and print settings.
+#[derive(Default, Debug)]
+pub struct Change {
+    /// Set or clear the frozen-pane anchor.
+    pub freeze: Option<Option<Cell>>,
+    /// Set the primary view's zoom percentage.
+    pub zoom: Option<Scale>,
+    /// Set or clear the worksheet tab colour.
+    pub tab_color: Option<Option<Color>>,
+    /// Enable or remove sheet protection.
+    pub protect: Option<bool>,
+    /// Set or clear the sheet-scoped print area.
+    pub print_area: Option<Option<Rect>>,
+    /// Set or clear the worksheet auto-filter.
+    pub auto_filter: Option<Option<crate::sheet::AutoFilter>>,
+}
+
+/// A detached worksheet settings edit.
+#[derive(Debug, Clone)]
+pub struct Edit {
+    staged: Staged,
+    options: EditOptions,
+}
+
+impl crate::Package {
+    /// Start an edit of worksheet settings with a retained-payload ceiling.
+    pub fn edit_worksheet_settings_with_options(&self, options: EditOptions) -> Result<Edit> {
+        Ok(Edit {
+            staged: Staged::of_package(self)?,
+            options,
+        })
+    }
+}
+
+impl Edit {
+    /// Change one worksheet's settings, maintaining the binary index and preserving unrelated records.
+    pub fn set(&mut self, sheet: usize, change: &Change) -> Result<()> {
+        let uri = self.staged.worksheet(sheet)?;
+        let limits = self.staged.raw_limits();
+        if change.zoom.is_some()
+            || change.freeze.is_some()
+            || change.tab_color.is_some()
+            || change.protect.is_some()
+        {
+            let replacement = edit_sheet(self.staged.blob(&uri)?, limits, change)?;
+            self.staged.replace_worksheet(&uri, replacement)?;
+        }
+        if let Some(filter) = change.auto_filter {
+            crate::auto_filter::edit::replace(&mut self.staged, sheet, filter)?;
+        }
+        if let Some(area) = change.print_area {
+            let range = area
+                .map(|r| {
+                    let (end_row, end_col) = r.end();
+                    crate::formula::Range::new(
+                        r.start().row().get(),
+                        end_row - 1,
+                        r.start().column().get(),
+                        end_col - 1,
+                    )
+                })
+                .transpose()?;
+            let book = self.staged.opc().main_document_part()?;
+            let uri = book.partname().clone();
+            if let Some(bytes) = crate::cell_values::names::rewrite(
+                book.blob(),
+                limits,
+                "Print_Area",
+                Some(sheet),
+                range.map(|r| (sheet, r)),
+                true,
+            )? {
+                self.staged.replace_blob(&uri, bytes)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Change one ListObject's style record, retaining the remaining BIFF12 records.
+    pub fn set_table_style(
+        &mut self,
+        sheet: usize,
+        table: usize,
+        style: &crate::package::table::StyleInfo,
+    ) -> Result<bool> {
+        let limits = self.staged.raw_limits();
+        let sheet_uri = self.staged.worksheet(sheet)?;
+        let sheet = self.staged.opc().get_part(&sheet_uri)?;
+        let ids = crate::package::table::parse_table_part_rel_ids(sheet.blob(), limits)?;
+        let id = ids.get(table).ok_or(Error::InvalidFormat(
+            "table index outside the selected worksheet",
+        ))?;
+        let rel = sheet
+            .rels()
+            .get(id)
+            .ok_or(Error::InvalidFormat("missing table relationship"))?;
+        let uri = rel.target_partname()?;
+        let bytes = self.staged.blob(&uri)?;
+        let mut records = Records::new(bytes, limits);
+        let mut span = None;
+        while let Some(record) = records.next() {
+            let r = record?;
+            if r.kind() == kind::TABLE_STYLE_CLIENT {
+                span = Some(r.offset()..records.offset());
+                break;
+            }
+            if r.kind() == kind::END_LIST || r.kind() == kind::FRT_BEGIN {
+                span = Some(r.offset()..r.offset());
+                break;
+            }
+        }
+        let span = span.ok_or(Error::InvalidFormat("missing end of table"))?;
+        let style = crate::package::table::style_client_payload(style);
+        let replacement = record_with_limits(kind::TABLE_STYLE_CLIENT, &style, limits)?;
+        let bytes = crate::part_edit::splice(bytes, span, &replacement);
+        crate::package::table::parse_table_part(&bytes, limits)?;
+        self.staged.replace_blob(&uri, bytes)
+    }
+
+    /// Publish the settings and the reversible change.
+    pub fn commit(self) -> Result<Commit> {
+        Ok(Commit::new(self.staged.commit_with_snapshot_limit(
+            self.options.max_snapshot_bytes_value(),
+        )?))
+    }
+}
+
+fn pane(anchor: Cell) -> Result<Option<Pane>> {
+    let (r, c) = (anchor.row().get(), anchor.column().get());
+    if r == 0 && c == 0 {
+        return Ok(None);
+    }
+    let split =
+        |v| Split::new(f64::from(v)).map_err(|_| Error::InvalidFormat("invalid frozen pane split"));
+    Ok(Some(Pane {
+        top_left: anchor,
+        state: State::Frozen,
+        horizontal: if c == 0 { None } else { Some(split(c)?) },
+        vertical: if r == 0 { None } else { Some(split(r)?) },
+        position: if r == 0 {
+            Position::TopRight
+        } else if c == 0 {
+            Position::BottomLeft
+        } else {
+            Position::BottomRight
+        },
+    }))
+}
+
+fn edit_sheet(data: &[u8], limits: Limits, change: &Change) -> Result<Vec<u8>> {
+    use crate::package::sheet_view::{parse_view, write_pane_payload, write_view_payload};
+    let mut edits: Vec<(Range<usize>, Vec<u8>)> = Vec::new();
+    let mut records = Records::new(data, limits);
+    let mut properties = false;
+    let mut property_at = None;
+    let mut view_at = None;
+    let mut view_end = None;
+    let mut primary = false;
+    let mut pane_span = None;
+    let mut has_protection = false;
+    while let Some(record) = records.next() {
+        let record = record?;
+        let span = record.offset()..records.offset();
+        let bytes = record.payload();
+        match record.kind() {
+            kind::BEGIN_SHEET => property_at = Some(span.end),
+            kind::WS_PROP => {
+                properties = true;
+                if let Some(color) = change.tab_color {
+                    let mut payload = bytes.to_vec();
+                    let target = payload
+                        .get_mut(3..11)
+                        .ok_or(Error::InvalidFormat("truncated worksheet tab colour"))?;
+                    target.copy_from_slice(&color_bytes(color));
+                    if payload != bytes {
+                        edits.push((span, record_with_limits(kind::WS_PROP, &payload, limits)?));
+                    }
+                }
+            },
+            kind::WS_FMT_INFO | kind::BEGIN_COL_INFOS | kind::BEGIN_SHEET_DATA
+                if view_at.is_none() =>
+            {
+                view_at = Some(span.start)
+            },
+            kind::BEGIN_WS_VIEW => {
+                primary = view_end.is_none();
+                if primary {
+                    view_end = Some(span.end);
+                    if let Some(zoom) = change.zoom {
+                        let mut view = parse_view(bytes, limits)?;
+                        if view.zoom.current != zoom {
+                            view.zoom.current = zoom;
+                            edits.push((
+                                span,
+                                record_with_limits(
+                                    kind::BEGIN_WS_VIEW,
+                                    &write_view_payload(Some(&view), limits)?,
+                                    limits,
+                                )?,
+                            ));
+                        }
+                    }
+                }
+            },
+            kind::END_WS_VIEW => primary = false,
+            kind::PANE if primary => pane_span = Some(span),
+            kind::SHEET_PROTECTION | kind::SHEET_PROTECTION_ISO => {
+                has_protection = true;
+                if let Some(on) = change.protect {
+                    if !on {
+                        edits.push((span, Vec::new()));
+                    } else if record.kind() == kind::SHEET_PROTECTION {
+                        let protection = crate::package::cells_reader::CellsReader::<
+                            std::io::Cursor<&[u8]>,
+                        >::parse_sheet_protection(bytes)?;
+                        if !protection.locked {
+                            let mut payload = bytes.to_vec();
+                            payload[2..6].copy_from_slice(&1u32.to_le_bytes());
+                            edits.push((
+                                span,
+                                record_with_limits(kind::SHEET_PROTECTION, &payload, limits)?,
+                            ));
+                        }
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+    if !properties && let Some(Some(color)) = change.tab_color {
+        let at = property_at.ok_or(Error::InvalidFormat("worksheet has no start record"))?;
+        let mut original = Vec::new();
+        crate::builder::Worksheet::new("")
+            .write_ws_properties(&mut Encoder::new(&mut original, limits))?;
+        let props = Records::new(&original, limits)
+            .next()
+            .transpose()?
+            .ok_or(Error::InvalidFormat("missing worksheet properties"))?;
+        let mut payload = props.payload().to_vec();
+        payload[3..11].copy_from_slice(&color_bytes(Some(color)));
+        edits.push((at..at, record_with_limits(kind::WS_PROP, &payload, limits)?));
+    }
+    let pane = change.freeze.flatten().map(pane).transpose()?.flatten();
+    let pane_bytes = match pane {
+        Some(pane) => record_with_limits(kind::PANE, &write_pane_payload(&pane, limits)?, limits)?,
+        None => Vec::new(),
+    };
+    if let Some(end) = view_end {
+        if change.freeze.is_some() {
+            let span = pane_span.unwrap_or(end..end);
+            if data[span.clone()] != pane_bytes {
+                edits.push((span, pane_bytes));
+            }
+        }
+    } else if change.zoom.is_some() || pane.is_some() {
+        let at = view_at.ok_or(Error::InvalidFormat("worksheet has no cell table"))?;
+        let mut view = View::default();
+        if let Some(zoom) = change.zoom {
+            view.zoom.current = zoom;
+        }
+        let mut out = record_with_limits(kind::BEGIN_WS_VIEWS, &[], limits)?;
+        out.extend(record_with_limits(
+            kind::BEGIN_WS_VIEW,
+            &write_view_payload(Some(&view), limits)?,
+            limits,
+        )?);
+        out.extend(pane_bytes);
+        out.extend(record_with_limits(kind::END_WS_VIEW, &[], limits)?);
+        out.extend(record_with_limits(kind::END_WS_VIEWS, &[], limits)?);
+        edits.push((at..at, out));
+    }
+    if !has_protection && change.protect == Some(true) {
+        let layout = SheetLayout::scan_with_limits(data, limits)?;
+        let at = layout.insertion(Rank::SheetProtection);
+        let mut sheet = crate::builder::Worksheet::new("");
+        sheet.set_sheet_protection(Some(Default::default()));
+        let mut bytes = Vec::new();
+        sheet.write_sheet_protection(&mut Encoder::new(&mut bytes, limits))?;
+        edits.push((at..at, bytes));
+    }
+    edits.sort_by_key(|(r, _)| r.start);
+    let mut out = Vec::with_capacity(data.len());
+    let mut start = 0;
+    for (r, bytes) in edits {
+        out.extend_from_slice(&data[start..r.start]);
+        out.extend(bytes);
+        start = r.end;
+    }
+    out.extend_from_slice(&data[start..]);
+    Ok(out)
+}
+
+fn color_bytes(color: Option<Color>) -> [u8; 8] {
+    let color = color.unwrap_or_else(Color::automatic);
+    let kind = match color.color_type {
+        ColorType::Automatic => 0,
+        ColorType::Indexed => 1,
+        ColorType::Rgb => 2,
+        ColorType::Theme => 3,
+    };
+    let [t1, t2] = color.tint.to_le_bytes();
+    let [r, g, b, a] = color.rgba;
+    [
+        (kind << 1) | u8::from(color.valid_rgb),
+        color.index,
+        t1,
+        t2,
+        r,
+        g,
+        b,
+        a,
+    ]
+}

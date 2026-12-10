@@ -602,12 +602,12 @@ fn indexed_cached_fallback_preserves_stale_source_errors() {
 }
 
 #[test]
-fn cached_pivot_fixture_keeps_leaf_only_data_as_a_typed_refusal() {
+fn pivot_cache_without_a_worksheet_pivot_has_no_pivot_node() {
     let bytes = fixture("xlsb/pivot-cache-ac-prefixed.xlsb");
     for file in &both(&bytes) {
         let error = file
             .get("/sheet[1]/pivottable[1]")
-            .expect_err("pivot cache is not a readable pivot node");
-        assert_code(&error, Code::UnsupportedCapability);
+            .expect_err("no PivotTable on the selected worksheet");
+        assert_code(&error, Code::PathNotFound);
     }
 }

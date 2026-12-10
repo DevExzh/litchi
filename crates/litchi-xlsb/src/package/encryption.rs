@@ -32,7 +32,11 @@ impl Package {
     }
 
     /// Open an XLSB path under explicit outer encryption and inner OPC limits.
-    pub fn open_with_password_and_options(path: impl AsRef<Path>, password: &str, options: OpenOptions) -> Result<Self> {
+    pub fn open_with_password_and_options(
+        path: impl AsRef<Path>,
+        password: &str,
+        options: OpenOptions,
+    ) -> Result<Self> {
         options.check_owning()?;
         Self::from_reader_with_password_and_options(std::fs::File::open(path)?, password, options)
     }
@@ -43,7 +47,11 @@ impl Package {
     }
 
     /// Open XLSB bytes with a password and explicit ingress limits.
-    pub fn from_bytes_with_password_and_options(bytes: &[u8], password: &str, options: OpenOptions) -> Result<Self> {
+    pub fn from_bytes_with_password_and_options(
+        bytes: &[u8],
+        password: &str,
+        options: OpenOptions,
+    ) -> Result<Self> {
         Self::from_reader_with_password_and_options(bytes, password, options)
     }
 
@@ -53,7 +61,11 @@ impl Package {
     }
 
     /// Read an XLSB workbook with independent container and clear-package limits.
-    pub fn from_reader_with_password_and_options(reader: impl Read, password: &str, options: OpenOptions) -> Result<Self> {
+    pub fn from_reader_with_password_and_options(
+        reader: impl Read,
+        password: &str,
+        options: OpenOptions,
+    ) -> Result<Self> {
         options.check_owning()?;
         let opened = encryption::load(reader, password, &options.encryption.limits)?;
         Self::from_decrypted(opened, options)
@@ -62,7 +74,9 @@ impl Package {
     /// Adopt the plaintext and encryption profile from one managed-package open.
     pub fn from_decrypted(opened: encryption::Opened, mut options: OpenOptions) -> Result<Self> {
         options.check_owning()?;
-        options.encryption.provenance = opened.mode().map_or_else(PackageEncryption::plain, PackageEncryption::encrypted);
+        options.encryption.provenance = opened
+            .mode()
+            .map_or_else(PackageEncryption::plain, PackageEncryption::encrypted);
         let package = OpcPackage::from_vec(opened.into_bytes(), options.source_limits)?;
         Self::from_opc_with_options(package, options)
     }
@@ -80,7 +94,12 @@ impl Package {
 
     /// Serialize the workbook using the selected Office encryption profile.
     pub fn to_encrypted(&self, password: &str, mode: encryption::Mode) -> Result<Vec<u8>> {
-        Ok(encryption::encrypt(self.to_plain_bytes()?, password, mode, &self.8.limits)?)
+        Ok(encryption::encrypt(
+            self.to_plain_bytes()?,
+            password,
+            mode,
+            &self.8.limits,
+        )?)
     }
 
     /// Encrypt the workbook using the input's retained profile and limits.
@@ -89,7 +108,12 @@ impl Package {
     }
 
     /// Atomically publish an encrypted workbook using the selected profile.
-    pub fn save_encrypted(&self, path: impl AsRef<Path>, password: &str, mode: encryption::Mode) -> Result<()> {
+    pub fn save_encrypted(
+        &self,
+        path: impl AsRef<Path>,
+        password: &str,
+        mode: encryption::Mode,
+    ) -> Result<()> {
         let output = self.to_encrypted(password, mode)?;
         litchi_opc::atomic::replace_with(path.as_ref(), |sink| Ok(sink.write_all(&output)?))
     }

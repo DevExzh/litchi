@@ -256,7 +256,7 @@ impl Xlsx {
     /// snapshot budget. Add routes retain the legacy unconstrained adapter,
     /// while set routes must check the staged and canonical signed endpoints
     /// before the private probe is discarded.
-    fn publish_with_limit(
+    pub(super) fn publish_with_limit(
         &self,
         source: xlsx::Package,
         target: xlsx::Package,
@@ -348,6 +348,61 @@ impl Xlsx {
         Ok(matches!(node.item(), Item::Feature(_)).then_some(node))
     }
 
+    pub(super) fn try_set_table(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Commit>> {
+        let Some(path) = target.path() else {
+            return Ok(None);
+        };
+        if !path.path().steps().last().is_some_and(|s| {
+            matches!(
+                s.name().to_ascii_lowercase().as_str(),
+                "table" | "listobject"
+            )
+        }) {
+            return Ok(None);
+        }
+        let node = crate::path::resolve::get(&Nav::new(self), path)?;
+        let Item::Table(table) = node.item() else {
+            return Ok(None);
+        };
+        let change = crate::format::workbook::table::Change::read(props)?;
+        let mut style = table.part.table().style_info.clone().unwrap_or_default();
+        if let Some(name) = change.name {
+            style.name = name;
+        }
+        if let Some(v) = change.rows {
+            style.show_row_stripes = Some(v);
+        }
+        if let Some(v) = change.columns {
+            style.show_column_stripes = Some(v);
+        }
+        if let Some(v) = change.first {
+            style.show_first_column = Some(v);
+        }
+        if let Some(v) = change.last {
+            style.show_last_column = Some(v);
+        }
+        let base = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+        let mut edit =
+            base.edit_worksheet_settings(part_edit_options(&base, limits.max_snapshot_bytes()))?;
+        edit.set_table_style(node.sheet_position(), table.index, &style)?;
+        let commit = edit.commit()?;
+        let changed = commit.diagnostics().changed();
+        let size = commit.patch().retained_bytes();
+        self.publish_with_limit(
+            base,
+            commit.into_package(),
+            changed,
+            size,
+            limits.max_snapshot_bytes(),
+        )
+        .map(Some)
+    }
+
     /// A `set` on a feature path; `None` for other targets.
     pub(super) fn try_set_feature(
         &self,
@@ -370,7 +425,8 @@ impl Xlsx {
             Kind::DataValidation => self.set_validation(sheet, feature, props, limits)?,
             Kind::Autofilter => self.set_autofilter(sheet, props, limits)?,
             Kind::Equation => self.set_equation(sheet, feature, props, limits)?,
-            _ => self.set_break(sheet, feature, props, limits)?,
+            Kind::RowBreak | Kind::ColBreak => self.set_break(sheet, feature, props, limits)?,
+            _ => return Ok(None),
         }))
     }
 
@@ -473,6 +529,7 @@ impl Xlsx {
             Data::Equation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
             #[cfg(feature = "equation")]
             Data::OleEquation(_) => return self.remove_equation(sheet, feature, limits).map(Some),
+            Data::Object(_) => return Ok(None),
             Data::Break(_) => {
                 let mut breaks = self.breaks(sheet, feature.kind)?;
                 remove_at(&mut breaks, feature.index)?;

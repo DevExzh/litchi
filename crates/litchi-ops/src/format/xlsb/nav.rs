@@ -542,6 +542,14 @@ impl<'f> Inspect<'f> for Nav<'f> {
         })
     }
 
+    fn prop<'n>(&'n self, node: &'n Node<'f>, index: usize) -> Result<Option<Value<'n>>> {
+        let name = SPEC.elements[self.kind(node) as usize]
+            .props
+            .get(index)
+            .map(|p| p.name);
+        Ok(node.props_for(name)?.get(index))
+    }
+
     fn format<'n>(&'n self, node: &'n Node<'f>) -> Result<Format<'n>> {
         finish(self.file, || node.props())
     }

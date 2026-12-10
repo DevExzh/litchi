@@ -58,6 +58,7 @@ pub struct Workbook {
     pub(super) external_link_limits: ExternalLinkLimits,
     pub(super) shared_strings: Vec<SharedString>,
     pub(super) styles: StylesTable,
+    pub(super) style_details: crate::styles::StyleDetails,
     pub(super) calc: Props,
     pub(super) is_1904: bool,
     pub(super) pivot_cache_definitions: Vec<(u32, crate::package::pivot::PivotCacheDefinition)>,
@@ -463,7 +464,11 @@ impl Workbook {
         &self.styles
     }
 
-
+    /// Font and cell XF flags from the same styles stream as the style table.
+    #[must_use]
+    pub fn style_details(&self) -> &crate::styles::StyleDetails {
+        &self.style_details
+    }
 
     /// Unique strings loaded from `xl/sharedStrings.bin`, including rich-text
     /// and phonetic metadata when present.

@@ -65,6 +65,10 @@ impl Xlsx {
         // The element kind first: a kind the
         // workbook cannot add is `unsupported_element` whatever its parent;
         // an addable kind under the wrong parent is `unsupported_type`.
+        if node.kind_name().eq_ignore_ascii_case("namedrange") {
+            let parent = resolve_path(self, &parent)?;
+            return self.add_name(&parent, node, limits);
+        }
         let kind = new_kind(node.kind_name(), node.props())?;
         let parent = resolve_path(self, &parent)?;
         if matches!(kind, NewKind::Chart) {
@@ -146,6 +150,9 @@ impl Xlsx {
     }
 
     fn remove_inner<'p>(&self, target: TargetArg<'p>, limits: &SemanticLimits) -> Result<Commit> {
+        if let Some(commit) = self.edit_name(&target, None, limits)? {
+            return Ok(commit);
+        }
         if let Some(commit) = self.try_remove_run(&target, limits)? {
             return Ok(commit);
         }

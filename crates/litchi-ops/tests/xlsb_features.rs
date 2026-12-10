@@ -849,3 +849,94 @@ fn charts_read_through_the_shared_projection() {
         assert_ne!(error.code(), Code::InternalError);
     }
 }
+
+#[test]
+#[cfg(feature = "xlsx")]
+fn native_worksheet_objects_are_scoped_to_their_sheet_on_both_owners() {
+    use litchi_ops::{OpenOptions, SourceMode};
+    for extension in ["xlsx", "xlsb"] {
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            for (book, kind, key, expected) in [
+                ("excel-pivot-controls", "pivottable", "name", "PivotTable1"),
+                ("excel-pivot-controls", "slicer", "cache", "Slicer_Region"),
+                ("excel-pivot-controls", "sparkline", "location", "F2"),
+                ("excel-values-formulas-chart", "mergeCell", "ref", "A1:C1"),
+            ] {
+                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+                    "../../test-data/microsoft-office/excel/{book}.{extension}"
+                ));
+                let file =
+                    litchi_ops::open_with(&path, &OpenOptions::new().source_mode(mode)).unwrap();
+                let nodes = file
+                    .query(kind)
+                    .unwrap()
+                    .collect::<litchi_ops::Result<Vec<_>>>()
+                    .unwrap_or_else(|e| panic!("{book}.{extension} {kind} {mode:?}: {e}"));
+                assert!(
+                    nodes.iter().any(|node| {
+                        let path = node.positional_path().to_string();
+                        prop(&file, &path, key).as_deref() == Some(expected)
+                    }),
+                    "{book}.{extension} {kind} {mode:?}"
+                );
+            }
+        }
+    }
+}
+
+#[cfg(feature = "xlsx")]
+#[test]
+fn sheet_settings_round_trip_on_both_excel_formats() {
+    use litchi_ops::{Key, OpenOptions, Props, SourceMode};
+    for format in [FileFormat::Xlsx, FileFormat::Xlsb] {
+        let file = litchi_ops::create(format).unwrap();
+        let settings = Props::new()
+            .with(Key::wire("freeze"), "B2")
+            .with(Key::wire("zoom"), 150)
+            .with(Key::wire("tabColor"), "#4472C4")
+            .with(Key::wire("protect"), true)
+            .with(Key::wire("printArea"), "A1:C20")
+            .with(Key::wire("autoFilter"), "A1:C8");
+        let edited = file
+            .set("/sheet[1]", settings)
+            .unwrap_or_else(|e| panic!("{format:?}: {e} {:?}", e.leaf()));
+        let bytes = edited.to_bytes().unwrap();
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let book =
+                litchi_ops::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                    .unwrap();
+            for (key, expected) in [
+                ("freeze", "B2"),
+                ("zoom", "150"),
+                ("tabColor", "#4472C4"),
+                ("protect", "true"),
+                ("printArea", "A1:C20"),
+                ("autoFilter", "A1:C8"),
+            ] {
+                assert_eq!(
+                    prop(&book, "/sheet[1]", key).as_deref(),
+                    Some(expected),
+                    "{format:?} {key} {mode:?}"
+                );
+            }
+            let cleared = book
+                .set(
+                    "/sheet[1]",
+                    Props::new()
+                        .with(Key::wire("freeze"), "none")
+                        .with(Key::wire("zoomscale"), 100)
+                        .with(Key::wire("protect"), false)
+                        .with(Key::wire("printArea"), "none")
+                        .with(Key::wire("autoFilter"), "none"),
+                )
+                .unwrap();
+            for key in ["freeze", "zoom", "protect", "printArea", "autoFilter"] {
+                assert_eq!(prop(&cleared, "/sheet[1]", key), None, "{key}");
+            }
+            assert!(
+                book.set("/sheet[1]", Props::new().with(Key::wire("zoom"), 401))
+                    .is_err()
+            );
+        }
+    }
+}

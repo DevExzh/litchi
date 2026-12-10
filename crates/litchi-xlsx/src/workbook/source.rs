@@ -391,6 +391,7 @@ pub(crate) struct SourceInner {
     // the historical finite-cache behavior and do not pin this payload.
     _catalog_data: Option<PartData>,
     shared_strings_uri: Option<PackURI>,
+    rich_shared_strings: OnceLock<Box<[usize]>>,
     styles_uri: Option<PackURI>,
     /// Style identity remains part of the owner lineage. The common worksheet
     /// and style caches stay inline so their first reads do not allocate a
@@ -798,6 +799,7 @@ impl SourceBackedWorkbook {
                     .and_then(|owner_options| owner_options.facade_execution_context.clone()),
                 _catalog_data: retain_catalog.then_some(catalog_bytes),
                 shared_strings_uri,
+                rich_shared_strings: OnceLock::new(),
                 styles_uri,
                 style_lineage: Arc::new(crate::style::StyleLineage),
                 values: values::ValueCache::new(),
@@ -1400,6 +1402,35 @@ impl SourceWorksheet {
             };
             let data = self.owner.package.part(uri)?.data()?;
             crate::workbook::model::rich_item(data.as_bytes(), index)
+        })();
+        self.finish_result(result)
+    }
+
+    /// Whether this cell has rich-text runs in its inline or shared string.
+    pub fn has_rich_text<'a>(&self, at: impl Into<At<'a>>) -> Result<bool> {
+        let address = at.into().resolve()?;
+        let result = (|| {
+            let store = self.store()?;
+            let Some(entry) = store.entry(address) else {
+                return Ok(false);
+            };
+            if entry.inline_rich {
+                return Ok(true);
+            }
+            let (Some(index), Some(uri)) =
+                (entry.shared_string, self.owner.shared_strings_uri.as_ref())
+            else {
+                return Ok(false);
+            };
+            let indices = match self.owner.rich_shared_strings.get() {
+                Some(indices) => indices,
+                None => {
+                    let bytes = self.owner.package.part(uri)?.data()?;
+                    let indices = super::model::rich_items(bytes.as_bytes())?;
+                    self.owner.rich_shared_strings.get_or_init(|| indices)
+                },
+            };
+            Ok(indices.binary_search(&index).is_ok())
         })();
         self.finish_result(result)
     }

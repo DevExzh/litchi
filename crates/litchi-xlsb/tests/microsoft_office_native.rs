@@ -905,15 +905,30 @@ fn excel_password_workbook_preserves_its_encryption_profile() {
     let bytes = include_bytes!("../../../test-data/microsoft-office/excel/excel-encrypted.xlsb");
     let book = Package::from_bytes_with_password(bytes, "OfficeFixture42!").unwrap();
     assert_eq!(book.encryption(), Some(encryption::Mode::AgileAes256Sha512));
-    assert!(matches!(Package::from_bytes_with_password(bytes, "wrong"), Err(PackageError::Encryption(encryption::Error::Password))));
+    assert!(matches!(
+        Package::from_bytes_with_password(bytes, "wrong"),
+        Err(PackageError::Encryption(encryption::Error::Password))
+    ));
     let sheet = book.workbook().unwrap().worksheet(0).unwrap();
-    assert_eq!(sheet.get_cell(0, 0).unwrap().value(), &CellValue::String("EXCEL_ENCRYPTED_011".into()));
-    assert!(matches!(book.to_bytes(), Err(PackageError::EncryptionPolicy(_))));
-    assert!(matches!(book.workbook().unwrap().to_package().to_bytes(), Err(PackageError::EncryptionPolicy(_))));
+    assert_eq!(
+        sheet.get_cell(0, 0).unwrap().value(),
+        &CellValue::String("EXCEL_ENCRYPTED_011".into())
+    );
+    assert!(matches!(
+        book.to_bytes(),
+        Err(PackageError::EncryptionPolicy(_))
+    ));
+    assert!(matches!(
+        book.workbook().unwrap().to_package().to_bytes(),
+        Err(PackageError::EncryptionPolicy(_))
+    ));
     let output = book.to_reencrypted("new password").unwrap();
     let reopened = Package::from_bytes_with_password(&output, "new password").unwrap();
     assert_eq!(reopened.encryption(), book.encryption());
-    assert_eq!(reopened.to_plain_bytes().unwrap(), book.to_plain_bytes().unwrap());
+    assert_eq!(
+        reopened.to_plain_bytes().unwrap(),
+        book.to_plain_bytes().unwrap()
+    );
 }
 
 #[cfg(feature = "encryption")]
@@ -923,8 +938,10 @@ fn standard_password_fixture_opens_with_the_reader_and_path_apis() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../test-data/ooxml/xlsb/encryption/standard.xlsb");
     let reader = std::fs::File::open(&path).unwrap();
-    for book in [Package::open_with_password(&path, "Sheet fixture").unwrap(),
-                 Package::from_reader_with_password(reader, "Sheet fixture").unwrap()] {
+    for book in [
+        Package::open_with_password(&path, "Sheet fixture").unwrap(),
+        Package::from_reader_with_password(reader, "Sheet fixture").unwrap(),
+    ] {
         assert_eq!(book.encryption(), Some(Mode::Standard));
         assert_eq!(book.workbook().unwrap().worksheet_names(), &["Sheet1"]);
     }

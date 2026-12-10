@@ -440,8 +440,8 @@ pub(crate) fn sheet_state_shape(target: &TargetArg<'_>, props: &Props<'_>) -> bo
 }
 
 #[derive(Clone, Copy)]
-struct SheetTarget {
-    tab: usize,
+pub(super) struct SheetTarget {
+    pub(super) tab: usize,
 }
 
 const WRITE_ENTRY_OVERHEAD: usize = 64;
@@ -457,6 +457,12 @@ pub(crate) fn set_with_limits<'p, 'v>(
     let props = Props::from_props(props)?;
     let result = (|| {
         if let Some(commit) = file.try_set_metadata(&target, &props, limits)? {
+            return Ok(commit);
+        }
+        if let Some(commit) = file.try_set_settings(&target, &props, limits)? {
+            return Ok(commit);
+        }
+        if let Some(commit) = file.try_set_table(&target, &props, limits)? {
             return Ok(commit);
         }
         if let Some(commit) = file.try_set_feature(&target, &props, limits)? {
@@ -2090,7 +2096,7 @@ fn resolve_sheet_removal_targets(
 
 /// Resolve only workbook sheet nodes. A cell, range, table, or any other
 /// element is rejected before an XLSB native editor is built.
-fn resolve_sheet_targets(
+pub(super) fn resolve_sheet_targets(
     file: &Xlsb,
     target: &TargetArg<'_>,
     limits: &SemanticLimits,
@@ -2425,8 +2431,13 @@ pub(crate) fn save_to(file: &Xlsb, path: &FilePath, options: &SaveOptions) -> Re
             };
             Some(package.to_reencrypted(password.as_str())?)
         },
-        (_, Some(_)) => return Err(Error::new(Code::UnsupportedCapability,
-            "re-encryption requires an encrypted workbook").with_format(FileFormat::Xlsb)),
+        (_, Some(_)) => {
+            return Err(Error::new(
+                Code::UnsupportedCapability,
+                "re-encryption requires an encrypted workbook",
+            )
+            .with_format(FileFormat::Xlsb));
+        },
         _ => None,
     };
     file.0.owner.ensure_current()?;

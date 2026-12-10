@@ -552,11 +552,12 @@ const fn same_name(left: &str, right: &str) -> bool {
     true
 }
 
-const fn sheet_props_with_writes() -> [PropSpec; workbook::SHEET_PROPS.len()] {
-    let mut props = [PropSpec::new("", ValueType::Text); workbook::SHEET_PROPS.len()];
+const fn sheet_props_with_writes() -> [PropSpec; crate::format::workbook::settings::SHEET.len()] {
+    let mut props =
+        [PropSpec::new("", ValueType::Text); crate::format::workbook::settings::SHEET.len()];
     let mut index = 0;
-    while index < workbook::SHEET_PROPS.len() {
-        let mut prop = workbook::SHEET_PROPS[index];
+    while index < crate::format::workbook::settings::SHEET.len() {
+        let mut prop = crate::format::workbook::settings::SHEET[index];
         let mut write_index = 0;
         while write_index < SHEET_WRITE_PROPS.len() {
             let write = SHEET_WRITE_PROPS[write_index];
@@ -569,6 +570,12 @@ const fn sheet_props_with_writes() -> [PropSpec; workbook::SHEET_PROPS.len()] {
         }
         props[index] = prop;
         index += 1;
+    }
+    let settings = crate::format::workbook::settings::TABLE.readable();
+    let mut i = 0;
+    while i < settings.len() {
+        props[3 + i] = settings[i];
+        i += 1;
     }
     props
 }
@@ -615,6 +622,26 @@ pub(crate) enum CellKey {
     Merge,
     MergeAnchor,
     Display,
+    Superscript,
+    Subscript,
+    FillPattern,
+    FillBg,
+    BorderDiagonal,
+    BorderDiagonalColor,
+    BorderDiagonalUp,
+    BorderDiagonalDown,
+    Locked,
+    FormulaHidden,
+    QuotePrefix,
+    NumFmtId,
+    FontOutline,
+    FontShadow,
+    FontCondense,
+    FontExtend,
+    FontCharset,
+    FontFamily,
+    FontScheme,
+    JustifyLastLine,
 }
 
 impl CellKey {
@@ -653,6 +680,26 @@ impl CellKey {
         Self::Merge,
         Self::MergeAnchor,
         Self::Display,
+        Self::Superscript,
+        Self::Subscript,
+        Self::FillPattern,
+        Self::FillBg,
+        Self::BorderDiagonal,
+        Self::BorderDiagonalColor,
+        Self::BorderDiagonalUp,
+        Self::BorderDiagonalDown,
+        Self::Locked,
+        Self::FormulaHidden,
+        Self::QuotePrefix,
+        Self::NumFmtId,
+        Self::FontOutline,
+        Self::FontShadow,
+        Self::FontCondense,
+        Self::FontExtend,
+        Self::FontCharset,
+        Self::FontFamily,
+        Self::FontScheme,
+        Self::JustifyLastLine,
     ];
 
     pub(crate) fn at(index: usize) -> Option<Self> {
@@ -696,6 +743,29 @@ pub(crate) static CELL_PROPS: &[PropSpec] = &[
     workbook::CELL_PROPS[43],
     workbook::CELL_PROPS[44],
     PropSpec::new("display", ValueType::Text),
+    workbook::CELL_PROPS[12],
+    workbook::CELL_PROPS[13],
+    workbook::CELL_PROPS[17],
+    workbook::CELL_PROPS[18],
+    workbook::CELL_PROPS[27],
+    workbook::CELL_PROPS[28],
+    workbook::CELL_PROPS[29],
+    workbook::CELL_PROPS[30],
+    workbook::CELL_PROPS[38],
+    workbook::CELL_PROPS[39],
+    workbook::CELL_PROPS[40],
+    workbook::CELL_PROPS[41],
+    workbook::CELL_PROPS[45],
+    workbook::CELL_PROPS[46],
+    workbook::CELL_PROPS[47],
+    workbook::CELL_PROPS[48],
+    workbook::CELL_PROPS[49],
+    workbook::CELL_PROPS[50],
+    workbook::CELL_PROPS[51],
+    workbook::CELL_PROPS[53],
+    crate::format::workbook::links::PROPS[0],
+    crate::format::workbook::links::PROPS[1],
+    crate::format::workbook::links::PROPS[2],
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -797,26 +867,6 @@ const fn property_gap(
 // not project them into ordinary nodes yet (the worksheet features are
 // projected).  Keep the reasons format-local; in particular, do not
 // inherit the XLSX follow-ups from the shared table.
-static PIVOT_GAP: GapSpec = element_gap(
-    "pivottable",
-    "not supported yet",
-    "XLSB pivot tables are retained by the leaf but not projected into unified nodes yet",
-);
-static SLICER_GAP: GapSpec = element_gap(
-    "slicer",
-    "not supported yet",
-    "XLSB slicers are retained by the leaf but not projected into unified nodes yet",
-);
-static SPARKLINE_GAP: GapSpec = element_gap(
-    "sparkline",
-    "not supported yet",
-    "XLSB sparkline groups are retained by the leaf but not projected into unified nodes yet",
-);
-static MERGE_GAP: GapSpec = element_gap(
-    "mergeCell",
-    "not supported yet",
-    "XLSB merged ranges are retained by the leaf but are not listed as nodes yet",
-);
 static OLE_GAP: GapSpec = element_gap(
     "ole",
     "not supported yet",
@@ -875,7 +925,11 @@ static ELEMENTS: [ElementSpec<Kind>; 27] = [
     with_props(&workbook::SPEC.elements[3], RANGE_PROPS, None),
     with_gap(&workbook::SPEC.elements[4], None),
     with_gap(&workbook::SPEC.elements[5], None),
-    with_gap(&workbook::SPEC.elements[6], None),
+    with_props(
+        &workbook::SPEC.elements[6],
+        crate::format::workbook::table::PROPS,
+        None,
+    ),
     with_props(&workbook::SPEC.elements[7], NAMED_RANGE_PROPS, None),
     with_props(
         &workbook::SPEC.elements[8],
@@ -889,9 +943,21 @@ static ELEMENTS: [ElementSpec<Kind>; 27] = [
         None,
     ),
     XLSB_AXIS,
-    with_gap(&workbook::SPEC.elements[12], Some(&PIVOT_GAP)),
-    with_gap(&workbook::SPEC.elements[13], Some(&SLICER_GAP)),
-    with_gap(&workbook::SPEC.elements[14], Some(&SPARKLINE_GAP)),
+    with_props(
+        &workbook::SPEC.elements[12],
+        crate::format::workbook::objects::PIVOT,
+        None,
+    ),
+    with_props(
+        &workbook::SPEC.elements[13],
+        crate::format::workbook::objects::SLICER,
+        None,
+    ),
+    with_props(
+        &workbook::SPEC.elements[14],
+        crate::format::workbook::objects::SPARK,
+        None,
+    ),
     with_props(
         &workbook::SPEC.elements[15],
         super::features::VALIDATION_PROPS,
@@ -912,7 +978,11 @@ static ELEMENTS: [ElementSpec<Kind>; 27] = [
         super::features::HYPERLINK_PROPS,
         None,
     ),
-    with_gap(&workbook::SPEC.elements[19], Some(&MERGE_GAP)),
+    with_props(
+        &workbook::SPEC.elements[19],
+        crate::format::workbook::objects::MERGE,
+        None,
+    ),
     with_props(
         &workbook::SPEC.elements[20],
         super::features::PICTURE_PROPS,
@@ -976,94 +1046,10 @@ static GAPS: &[GapSpec] = &[
         "the XLSB workbook node does not expose the authored first-sheet setting yet",
     ),
     property_gap(
-        "sheet",
-        "freeze",
-        "not supported yet",
-        "XLSB sheet views are retained by the leaf but freeze panes are not projected yet",
-    ),
-    property_gap(
-        "sheet",
-        "zoom",
-        "not supported yet",
-        "XLSB sheet views are retained by the leaf but zoom is not projected yet",
-    ),
-    property_gap(
-        "sheet",
-        "autoFilter",
-        "not supported yet",
-        "XLSB auto-filter metadata is retained by the leaf but not projected into a sheet node yet",
-    ),
-    property_gap(
-        "sheet",
-        "tabColor",
-        "not supported yet",
-        "XLSB sheet tab color is not projected into the sheet node yet",
-    ),
-    property_gap(
-        "sheet",
-        "protect",
-        "not supported yet",
-        "XLSB sheet protection metadata is retained by the leaf but not projected yet",
-    ),
-    property_gap(
-        "sheet",
-        "printArea",
-        "not supported yet",
-        "XLSB print settings are not projected into the sheet node yet",
-    ),
-    property_gap(
         "cell",
         "computedValue",
         "follow-up: project computed values in cell views",
         "node views do not evaluate; `File::evaluate` and `File::recalculate` compute formula results from the full grid; the source cached-value fallback has no formula text",
-    ),
-    property_gap(
-        "cell",
-        "superscript",
-        "not supported yet",
-        "the XLSB node does not project font records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "subscript",
-        "not supported yet",
-        "the XLSB node does not project font records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "font.outline",
-        "not supported yet",
-        "the XLSB node does not project font records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "font.shadow",
-        "not supported yet",
-        "the XLSB node does not project font records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "font.condense",
-        "not supported yet",
-        "the XLSB node does not project font records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "font.extend",
-        "not supported yet",
-        "the XLSB node does not project font records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "font.charset",
-        "not supported yet",
-        "the XLSB node does not project font records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "font.family",
-        "not supported yet",
-        "the XLSB node does not project font records into cell properties",
     ),
     property_gap(
         "cell",
@@ -1073,99 +1059,9 @@ static GAPS: &[GapSpec] = &[
     ),
     property_gap(
         "cell",
-        "alignment.justifyLastLine",
-        "not supported yet",
-        "the XLSB node does not project this alignment attribute into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "font.scheme",
-        "not supported yet",
-        "the XLSB node does not project font records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "fillPattern",
-        "not supported yet",
-        "the XLSB node does not project fill records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "fillBg",
-        "not supported yet",
-        "the XLSB node does not project fill records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "border.diagonal",
-        "not supported yet",
-        "the XLSB node does not project border records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "border.diagonal.color",
-        "not supported yet",
-        "the XLSB node does not project border records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "border.diagonalUp",
-        "not supported yet",
-        "the XLSB node does not project border records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "border.diagonalDown",
-        "not supported yet",
-        "the XLSB node does not project border records into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "protection.locked",
-        "not supported yet",
-        "the XLSB node does not project cell protection metadata",
-    ),
-    property_gap(
-        "cell",
-        "protection.hidden",
-        "not supported yet",
-        "the XLSB node does not project cell protection metadata",
-    ),
-    property_gap(
-        "cell",
-        "quotePrefix",
-        "not supported yet",
-        "the XLSB node does not project quote-prefix metadata into cell properties",
-    ),
-    property_gap(
-        "cell",
-        "numFmtId",
-        "not supported yet",
-        "native number-format IDs remain in the XLSB style table and are not admitted as unified properties",
-    ),
-    property_gap(
-        "cell",
-        "link",
-        "not supported yet",
-        "XLSB hyperlink targets are retained by the leaf but not resolved into cell properties yet",
-    ),
-    property_gap(
-        "cell",
-        "tooltip",
-        "not supported yet",
-        "XLSB hyperlink tooltips are not resolved into cell properties yet",
-    ),
-    property_gap(
-        "cell",
         "phonetic",
         "not supported yet",
         "XLSB phonetic runs are retained by the leaf but not projected into cell properties yet",
-    ),
-    property_gap(
-        "cell",
-        "richtext",
-        "not supported yet",
-        "the XLSB cell model exposes a flattened value and no unified rich-text run node",
     ),
     property_gap(
         "cell",

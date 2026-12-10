@@ -743,7 +743,8 @@ fn unlock_ooxml_with_origin(
                         .encryption_limits(options.ooxml_encryption_limits),
                 )?;
                 let signed = package.opc()?.is_signed();
-                let pptx = crate::format::pptx::Pptx::from_package(package, options)?.with_origin(origin);
+                let pptx =
+                    crate::format::pptx::Pptx::from_package(package, options)?.with_origin(origin);
                 Ok(signed_if(
                     File::Pptx(pptx),
                     FileFormat::Pptx,
@@ -760,7 +761,8 @@ fn unlock_ooxml_with_origin(
                         .encryption_limits(options.ooxml_encryption_limits),
                 )?;
                 let signed = package.is_signed();
-                let xlsx = crate::format::xlsx::Xlsx::from_package(package, options)?.with_origin(origin);
+                let xlsx =
+                    crate::format::xlsx::Xlsx::from_package(package, options)?.with_origin(origin);
                 Ok(signed_if(
                     File::Xlsx(xlsx),
                     FileFormat::Xlsx,
@@ -777,8 +779,14 @@ fn unlock_ooxml_with_origin(
                         .encryption_limits(options.ooxml_encryption_limits),
                 )?;
                 let signed = package.is_signed();
-                let xlsb = crate::format::xlsb::Xlsb::from_package(package, options)?.with_origin(origin);
-                Ok(signed_if(File::Xlsb(xlsb), FileFormat::Xlsb, signed, crate::SignatureOrigin::Opc))
+                let xlsb =
+                    crate::format::xlsb::Xlsb::from_package(package, options)?.with_origin(origin);
+                Ok(signed_if(
+                    File::Xlsb(xlsb),
+                    FileFormat::Xlsb,
+                    signed,
+                    crate::SignatureOrigin::Opc,
+                ))
             },
             other => Err(not_enabled(other)),
         }

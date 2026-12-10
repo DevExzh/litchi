@@ -823,9 +823,10 @@ impl From<Error> for litchi_core::sheet::Error {
                 "the XLSB workbook exceeds a configured limit",
             ),
             #[cfg(feature = "encryption")]
-            Error::Encryption(_) | Error::EncryptionPolicy(_) => {
-                refused(RefusalKind::Protected, "the workbook requires encrypted publication")
-            },
+            Error::Encryption(_) | Error::EncryptionPolicy(_) => refused(
+                RefusalKind::Protected,
+                "the workbook requires encrypted publication",
+            ),
             Error::PasswordProtected | Error::Signed => {
                 refused(RefusalKind::Protected, "the XLSB workbook is protected")
             },

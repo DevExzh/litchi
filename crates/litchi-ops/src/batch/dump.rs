@@ -978,7 +978,9 @@ fn cell_item(out: &mut Out, cell: &Node<'_>, sheet: usize, separate: bool) -> Re
         cell,
         ElementKind::Cell,
         Command::Set,
-        &["value", "formula", "type", "clear", "display"],
+        &[
+            "value", "formula", "type", "clear", "display", "link", "tooltip",
+        ],
     )?;
     if props
         .get(crate::Key::wire("numberformat"))

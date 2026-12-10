@@ -7,10 +7,29 @@ use crate::node::spec::{
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{ColorContext, Length, LengthSpec, Tokens, ValueType};
 
+pub(crate) use crate::format::workbook::settings::SHEET as SHEET_PROPS;
 pub(crate) use workbook::{
-    CELL_PROPS, COLUMN_PROPS, CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey,
-    ROW_PROPS, RowKey, SHEET_PROPS, SheetKey, TABLE_PROPS, TableKey, WORKBOOK_PROPS, WorkbookKey,
+    COLUMN_PROPS, CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey, ROW_PROPS, RowKey,
+    SheetKey, TABLE_PROPS, TableKey, WORKBOOK_PROPS, WorkbookKey,
 };
+
+pub(crate) const CELL_PROPS: &[PropSpec] = &cell_read_props();
+
+const fn cell_read_props() -> [PropSpec; workbook::CELL_PROPS.len() + 3] {
+    let mut props = [PropSpec::new("", ValueType::Text); workbook::CELL_PROPS.len() + 3];
+    let mut i = 0;
+    while i < workbook::CELL_PROPS.len() {
+        props[i] = workbook::CELL_PROPS[i];
+        i += 1;
+    }
+    let extra = crate::format::workbook::links::PROPS;
+    let mut j = 0;
+    while j < extra.len() {
+        props[i + j] = extra[j];
+        j += 1;
+    }
+    props
+}
 
 /// The one readable property on an XLSX range.
 ///
@@ -997,26 +1016,8 @@ pub(crate) static RANGE_CAPABILITY_PROPS: &[PropSpec] = &range_capability_array(
 /// very-hidden policy is exposed by a later adapter.  Keeping this merge
 /// derived from the write table prevents capability metadata and admission
 /// from drifting apart.
-/// The sheet-level auto-filter setter: `autoFilter=A1:B5`
-/// sets the worksheet's auto-filter range; `null`, `none` or `false`
-/// removes it. The filter itself is the `autofilter` element.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SheetFilterSetter {
-    AutoFilter,
-}
-
-pub(crate) const SHEET_FILTER_TABLE: Table<SheetFilterSetter, 1, 0> = Table::new(
-    [Entry {
-        spec: write_only("autoFilter", ValueType::Text),
-        access: Access::Set(SheetFilterSetter::AutoFilter),
-        constraint: Constraint::None,
-        clear: true,
-    }],
-    [],
-);
-
-const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 2] {
-    let mut props = [PropSpec::new("", ValueType::Text); SHEET_PROPS.len() + 2];
+const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 1] {
+    let mut props = [PropSpec::new("", ValueType::Text); SHEET_PROPS.len() + 1];
     let mut index = 0;
     while index < SHEET_PROPS.len() {
         let mut prop = SHEET_PROPS[index];
@@ -1036,7 +1037,13 @@ const fn sheet_capability_array() -> [PropSpec; SHEET_PROPS.len() + 2] {
     let mut merge = MERGE_WRITE_PROPS[0];
     merge.access.get = false;
     props[SHEET_PROPS.len()] = merge;
-    props[SHEET_PROPS.len() + 1] = SHEET_FILTER_TABLE.readable()[0];
+    let settings = crate::format::workbook::settings::TABLE.readable();
+    let mut i = 0;
+    while i < settings.len() {
+        props[3 + i] = settings[i];
+        i += 1;
+    }
+
     props
 }
 
@@ -1243,8 +1250,19 @@ const fn with_props(
 const fn is_projected_gap(gap: &GapSpec) -> bool {
     match gap.subject {
         Subject::PropertyWire { element, key } => {
-            (same_name(element, "range") && same_name(key, "merge"))
-                || (same_name(element, "cell") && same_name(key, "display"))
+            (same_name(element, "sheet")
+                && (same_name(key, "freeze")
+                    || same_name(key, "zoom")
+                    || same_name(key, "autoFilter")
+                    || same_name(key, "protect")
+                    || same_name(key, "tabColor")
+                    || same_name(key, "printArea")))
+                || (same_name(element, "range") && same_name(key, "merge"))
+                || (same_name(element, "cell")
+                    && (same_name(key, "display")
+                        || same_name(key, "link")
+                        || same_name(key, "tooltip")
+                        || same_name(key, "richtext")))
         },
         _ => false,
     }
@@ -1376,36 +1394,21 @@ static XLSX_ELEMENTS: [ElementSpec<Kind>; 27] = [
     ),
     with_props(
         &workbook::SPEC.elements[6],
-        workbook::SPEC.elements[6].props,
+        crate::format::workbook::table::PROPS,
     ),
-    with_props(
-        &workbook::SPEC.elements[7],
-        workbook::SPEC.elements[7].props,
-    ),
+    with_props(&workbook::SPEC.elements[7], super::names::PROPS),
     feature(8, super::features::COMMENT_PROPS),
     XLSX_CHART,
     XLSX_SERIES,
     XLSX_AXIS,
-    with_props(
-        &workbook::SPEC.elements[12],
-        workbook::SPEC.elements[12].props,
-    ),
-    with_props(
-        &workbook::SPEC.elements[13],
-        workbook::SPEC.elements[13].props,
-    ),
-    with_props(
-        &workbook::SPEC.elements[14],
-        workbook::SPEC.elements[14].props,
-    ),
+    feature(12, crate::format::workbook::objects::PIVOT_XML),
+    feature(13, crate::format::workbook::objects::SLICER),
+    feature(14, crate::format::workbook::objects::SPARK_XML),
     feature(15, super::features::VALIDATION_PROPS),
     feature(16, super::features::CF_PROPS),
     feature(17, super::features::AUTOFILTER_PROPS),
     feature(18, super::features::HYPERLINK_PROPS),
-    with_props(
-        &workbook::SPEC.elements[19],
-        workbook::SPEC.elements[19].props,
-    ),
+    feature(19, crate::format::workbook::objects::MERGE),
     feature(20, super::features::PICTURE_PROPS),
     feature(21, super::features::SHAPE_PROPS),
     with_props(

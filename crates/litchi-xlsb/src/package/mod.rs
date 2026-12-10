@@ -182,7 +182,9 @@ impl Package {
             Workbook::reparse_candidate_with_policy(candidate, self.1, self.3, self.4, self.7)?;
         workbook.set_semantic_limits(self.6);
         #[cfg(feature = "encryption")]
-        { workbook.encryption = self.8; }
+        {
+            workbook.encryption = self.8;
+        }
         Ok(workbook)
     }
 
@@ -307,7 +309,9 @@ impl Package {
         workbook.set_projection_leniency(options.leniency);
         workbook.set_semantic_limits(options.semantic_limits);
         #[cfg(feature = "encryption")]
-        { workbook.encryption = options.encryption; }
+        {
+            workbook.encryption = options.encryption;
+        }
         let tolerance = workbook.tolerance_report().clone();
         Ok(Self(
             Arc::new(package),
@@ -591,7 +595,9 @@ impl Package {
         workbook.set_projection_leniency(self.4);
         workbook.set_semantic_limits(self.6);
         #[cfg(feature = "encryption")]
-        { workbook.encryption = self.8; }
+        {
+            workbook.encryption = self.8;
+        }
         Ok(workbook)
     }
 

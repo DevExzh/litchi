@@ -444,7 +444,12 @@ fn xlsx_dump_replays_hyperlinks_without_stored_cells() {
     let dump = file.dump().unwrap();
     let rebuilt = replay(FileFormat::Xlsx, dump.items()).unwrap();
     let link = rebuilt.get("/sheet[1]/hyperlink[1]").unwrap();
-    let props: Vec<_> = link.view().format().unwrap().map(|p| (p.key(), p.to_string())).collect();
+    let props: Vec<_> = link
+        .view()
+        .format()
+        .unwrap()
+        .map(|p| (p.key(), p.to_string()))
+        .collect();
     assert!(props.contains(&("ref", "B2:D3".into())));
     assert!(props.contains(&("url", "https://example.org/report".into())));
     assert!(props.contains(&("tooltip", "Report".into())));

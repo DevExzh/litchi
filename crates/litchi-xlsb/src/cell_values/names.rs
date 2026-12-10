@@ -297,8 +297,26 @@ pub(super) fn apply(
 ) -> Result<bool> {
     let raw_limits = workbook.raw_limits_value();
     let part = workbook.package.main_document_part()?;
-    let stream = part.blob().to_vec();
-    let records = records(&stream, raw_limits)?;
+    let Some(rewritten) = rewrite(part.blob(), raw_limits, name, scope, target, false)? else {
+        return Ok(false);
+    };
+    let uri = part.partname().clone();
+    workbook.edit_opc(|package| {
+        package.get_part_mut(&uri)?.set_blob(rewritten);
+        Ok(())
+    })?;
+    Ok(true)
+}
+
+pub(crate) fn rewrite(
+    stream: &[u8],
+    raw_limits: RawLimits,
+    name: &str,
+    scope: Option<usize>,
+    target: Option<(usize, Range)>,
+    builtin: bool,
+) -> Result<Option<Vec<u8>>> {
+    let records = records(stream, raw_limits)?;
     let scope_wire = match scope {
         Some(position) => u32::try_from(position)
             .map_err(|_error| Error::InvalidFormat("scope position exceeds the BrtName field"))?,
@@ -326,7 +344,7 @@ pub(super) fn apply(
     match target {
         None => {
             let Some(index) = existing else {
-                return Ok(false);
+                return Ok(None);
             };
             if names.last() != Some(&index) {
                 return Err(Error::refused(
@@ -343,7 +361,7 @@ pub(super) fn apply(
         Some((sheet, range)) => {
             let sheet = u32::try_from(sheet)
                 .map_err(|_error| Error::InvalidFormat("sheet position exceeds the Xti field"))?;
-            let ixti = sheet_xti(&stream, &records, sheet, &mut splices, raw_limits)?;
+            let ixti = sheet_xti(stream, &records, sheet, &mut splices, raw_limits)?;
             let formula = area_formula(ixti, range, raw_limits)?;
             match existing {
                 Some(index) => {
@@ -354,7 +372,7 @@ pub(super) fn apply(
                         .get(start..start + consumed)
                         .ok_or(Error::InvalidFormat("BrtName formula is truncated"))?;
                     if old == formula.as_slice() {
-                        return Ok(false);
+                        return Ok(None);
                     }
                     let mut rewritten = payload[..start].to_vec();
                     rewritten.extend_from_slice(&formula);
@@ -369,7 +387,7 @@ pub(super) fn apply(
                     let mut payload = Vec::new();
                     {
                         let mut writer = Encoder::new(&mut payload, raw_limits);
-                        writer.write_u32(0)?;
+                        writer.write_u32(if builtin { 0x20 } else { 0 })?;
                         writer.write_u8(0)?;
                         writer.write_u32(scope_wire)?;
                         writer.write_wide_string(name)?;
@@ -403,11 +421,5 @@ pub(super) fn apply(
             }
         },
     }
-    let rewritten = apply_splices(&stream, splices)?;
-    let uri = part.partname().clone();
-    workbook.edit_opc(|package| {
-        package.get_part_mut(&uri)?.set_blob(rewritten);
-        Ok(())
-    })?;
-    Ok(true)
+    apply_splices(stream, splices).map(Some)
 }

@@ -112,30 +112,11 @@ impl Xlsx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Commit>> {
-        let mut filter = None;
-        let mut rest = Props::with_capacity(props.len());
-        for (key, value) in props.iter() {
-            match super::spec::SHEET_FILTER_TABLE.lookup(key.as_str()) {
-                Some((_, entry)) if !direct_cell_or_range_path(target) => {
-                    let range = entry.prepare(Operation::Set, value, |_, scalar| {
-                        Ok(match scalar {
-                            Some(Scalar::Text(text)) => Some(text.to_owned()),
-                            _ => None,
-                        })
-                    })?;
-                    if filter.is_some() {
-                        return Err(duplicate_property("autoFilter"));
-                    }
-                    filter = Some(range.filter(|range| {
-                        !(range.is_empty()
-                            || range.eq_ignore_ascii_case("none")
-                            || range.eq_ignore_ascii_case("false"))
-                    }));
-                },
-                _ => rest.push(key.reborrow(), value.reborrow()),
-            }
+        if direct_cell_or_range_path(target) {
+            return try_set_sheet(self, target, props, limits);
         }
-        let Some(filter) = filter else {
+        let (change, rest) = crate::format::workbook::settings::take(props, FileFormat::Xlsx)?;
+        let Some(change) = change else {
             return try_set_sheet(self, target, props, limits);
         };
         // The tab properties first, then the auto-filter on their result,
@@ -163,24 +144,61 @@ impl Xlsx {
             }
         };
         let base = middle.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
-        let mut edit = base.edit_auto_filter_with_options(
-            super::feature_write::part_edit_options(&base, limits.max_snapshot_bytes()),
-        )?;
-        for position in positions {
+        let options = super::feature_write::part_edit_options(&base, limits.max_snapshot_bytes());
+        let mut edit = base.edit_worksheet_settings(options)?;
+        let tab_color = change
+            .tab_color
+            .map(|c| {
+                c.map(|c| match c.base() {
+                    crate::value::Base::Rgb(v) => Ok(xlsx::sheet::settings::Color::Rgba([
+                        v.red(),
+                        v.green(),
+                        v.blue(),
+                        v.alpha(),
+                    ])),
+                    crate::value::Base::Theme(slot) => Ok(xlsx::sheet::settings::Color::Theme {
+                        index: slot.index(),
+                        tint: c.spreadsheet_tint().unwrap_or(0.0),
+                    }),
+                    _ => Err(invalid_property(
+                        "tabColor",
+                        "expected an RGB or theme colour",
+                    )),
+                })
+                .transpose()
+            })
+            .transpose()?;
+        let settings = xlsx::sheet::settings::Change {
+            freeze: change.freeze,
+            zoom: change.zoom,
+            tab_color,
+            protect: change.protect,
+            print_area: change.print_area,
+        };
+        for &position in &positions {
+            edit.set(position, &settings).map_err(native_error)?;
+        }
+        let committed = edit.commit()?;
+        let mut filter_patch_bytes = committed.patch().retained_bytes();
+        let mut target = committed.into_package();
+        if let Some(filter) = change.filter {
+            let mut edit = target.edit_auto_filter_with_options(
+                super::feature_write::part_edit_options(&target, limits.max_snapshot_bytes()),
+            )?;
             let value = filter
-                .as_deref()
                 .map(|range| {
-                    xlsx::auto_filter::Range::new(range.trim().replace('$', ""))
-                        .map(|range| xlsx::auto_filter::Definition::new(Some(range)))
-                        .map_err(|error| Error::from(error).with_property_wire("autoFilter"))
+                    xlsx::auto_filter::Range::new(range.a1())
+                        .map(|r| xlsx::auto_filter::Definition::new(Some(r)))
                 })
                 .transpose()?;
-            edit.set_auto_filter(position, value)
-                .map_err(|error| native_property_error(error, "autoFilter"))?;
+            for position in positions {
+                edit.set_auto_filter(position, value.clone())
+                    .map_err(native_error)?;
+            }
+            let commit = edit.commit()?;
+            filter_patch_bytes = filter_patch_bytes.saturating_add(commit.patch().retained_bytes());
+            target = commit.into_package();
         }
-        let filter_commit = edit.commit()?;
-        let filter_patch_bytes = filter_commit.patch().retained_bytes();
-        let target = filter_commit.into_package();
         let source_bytes = source.retained_bytes();
         let target_bytes = target.retained_bytes();
         let final_endpoints = source_bytes.saturating_add(target_bytes);

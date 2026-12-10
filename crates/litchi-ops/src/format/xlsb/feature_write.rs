@@ -78,6 +78,9 @@ fn native(error: xlsb::package::PackageError) -> Error {
 }
 
 macro_rules! feature_edit_options {
+    (settings, $maximum:expr) => {
+        xlsb::sheet::settings::EditOptions::default().max_snapshot_bytes($maximum)
+    };
     ($family:ident, $maximum:expr) => {
         xlsb::$family::edit::EditOptions::default().max_snapshot_bytes($maximum)
     };
@@ -150,6 +153,7 @@ impl Images {
 /// of an inferred empty marker.
 #[derive(Debug, Clone)]
 enum NativeFeatureProof {
+    Settings(xlsb::sheet::settings::Patch),
     Comments(xlsb::comments::edit::Patch),
     Hyperlinks(xlsb::hyperlinks::edit::Patch),
     Drawings(xlsb::drawing::edit::Patch),
@@ -167,6 +171,7 @@ impl NativeFeatureProof {
             Self::Drawings(patch) => patch.is_noop(),
             Self::ConditionalFormatting(patch) => patch.is_noop(),
             Self::DataValidation(patch) => patch.is_noop(),
+            Self::Settings(patch) => patch.is_noop(),
             Self::AutoFilter(patch) => patch.is_noop(),
             Self::PageBreaks(patch) => patch.is_noop(),
         }
@@ -220,6 +225,13 @@ macro_rules! feature_commit {
 }
 
 feature_commit!(
+    xlsb::sheet::settings::Commit,
+    edit_worksheet_settings,
+    edit_worksheet_settings_with_options,
+    settings,
+    Settings
+);
+feature_commit!(
     xlsb::comments::edit::Commit,
     edit_comments,
     edit_comments_with_options,
@@ -270,6 +282,133 @@ feature_commit!(
 );
 
 impl Xlsb {
+    pub(super) fn try_set_table(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Commit>> {
+        let Some(path) = target.path() else {
+            return Ok(None);
+        };
+        if !path.path().steps().last().is_some_and(|s| {
+            matches!(
+                s.name().to_ascii_lowercase().as_str(),
+                "table" | "listobject"
+            )
+        }) {
+            return Ok(None);
+        }
+        let node = crate::path::resolve::get(&Nav::new(self), path)?;
+        let Item::Table(table) = node.item() else {
+            return Ok(None);
+        };
+        let change = crate::format::workbook::table::Change::read(props)?;
+        let mut style = table.part.style_info.clone().unwrap_or_default();
+        if let Some(name) = change.name {
+            style.name = name;
+        }
+        if let Some(v) = change.rows {
+            style.show_row_stripes = v;
+        }
+        if let Some(v) = change.columns {
+            style.show_column_stripes = v;
+        }
+        if let Some(v) = change.first {
+            style.show_first_column = v;
+        }
+        if let Some(v) = change.last {
+            style.show_last_column = v;
+        }
+        let base = self.editor_for_write()?;
+        let mut edit = base.edit_worksheet_settings_with_options(feature_edit_options!(
+            settings,
+            limits.max_snapshot_bytes()
+        ))?;
+        edit.set_table_style(node.sheet_position(), table.index, &style)?;
+        self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
+            .map(Some)
+    }
+
+    pub(super) fn try_set_settings(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Commit>> {
+        use crate::format::workbook::settings;
+        use xlsb::package::chartsheet::{Color as TabColor, ColorType};
+        let (change, rest) = settings::take(props, FileFormat::Xlsb)?;
+        let Some(c) = change else { return Ok(None) };
+        let positions = super::write::resolve_sheet_targets(self, target, limits)?;
+        if !rest.is_empty() {
+            return Err(error(
+                Code::UnsupportedProperty,
+                "set tab name or visibility in a separate operation",
+            ));
+        }
+        let tab_color = c
+            .tab_color
+            .map(|v| {
+                v.map(|c| {
+                    Ok(match c.base() {
+                        crate::value::Base::Rgb(v) => TabColor {
+                            valid_rgb: true,
+                            color_type: ColorType::Rgb,
+                            index: 0xff,
+                            tint: 0,
+                            rgba: [v.red(), v.green(), v.blue(), v.alpha()],
+                        },
+                        crate::value::Base::Theme(slot) => {
+                            let t = c.spreadsheet_tint().unwrap_or(0.0);
+                            TabColor {
+                                valid_rgb: false,
+                                color_type: ColorType::Theme,
+                                index: slot.index() as u8,
+                                tint: (t * if t < 0.0 { 32768.0 } else { 32767.0 }).round() as i16,
+                                rgba: [0; 4],
+                            }
+                        },
+                        _ => return Err(invalid("tabColor", "expected an RGB or theme colour")),
+                    })
+                })
+                .transpose()
+            })
+            .transpose()?;
+        let auto_filter = c.filter.map(|area| {
+            area.map(|r| {
+                let (er, ec) = r.end();
+                xlsb::auto_filter::AutoFilter {
+                    first_row: r.start().row().get(),
+                    last_row: er - 1,
+                    first_column: r.start().column().get(),
+                    last_column: ec - 1,
+                }
+            })
+        });
+        let change = xlsb::sheet::settings::Change {
+            freeze: c.freeze,
+            zoom: c.zoom,
+            protect: c.protect,
+            print_area: c.print_area,
+            tab_color,
+            auto_filter,
+        };
+        let base = self.editor_for_write()?;
+        let mut edit = base.edit_worksheet_settings_with_options(feature_edit_options!(
+            settings,
+            limits.max_snapshot_bytes()
+        ))?;
+        for pos in positions {
+            edit.set(pos.tab, &change).map_err(authored)?;
+        }
+        self.publish(
+            edit.commit().map_err(native)?,
+            1,
+            limits.max_snapshot_bytes(),
+        )
+        .map(Some)
+    }
     /// Publish one leaf feature commit: the new package (or this handle for
     /// an exact no-op) and the history images.
     fn publish<C: FeatureCommit>(
@@ -624,7 +763,8 @@ impl Xlsb {
             Kind::Cf => self.set_cf(sheet, feature, props, limits)?,
             Kind::DataValidation => self.set_validation(sheet, feature, props, limits)?,
             Kind::Autofilter => self.set_autofilter(sheet, props, limits)?,
-            _ => self.set_break(sheet, feature, props, limits)?,
+            Kind::RowBreak | Kind::ColBreak => self.set_break(sheet, feature, props, limits)?,
+            _ => return Ok(None),
         }))
     }
 
@@ -709,6 +849,7 @@ impl Xlsb {
                 edit.set_auto_filter(sheet, None).map_err(native)?;
                 publish!(self, edit, limits)
             },
+            Data::Object(_) => return Ok(None),
             Data::Break(_) => {
                 let mut breaks = self.breaks(sheet, feature.kind)?;
                 remove_at(&mut breaks, feature.index)?;

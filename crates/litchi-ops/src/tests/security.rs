@@ -626,7 +626,10 @@ mod unlock {
     #[test]
     fn an_encrypted_xlsb_unlocks() {
         use litchi_crypto::ooxml::Mode;
-        for (mode, kind) in [(Mode::AgileSha512, EncryptionKind::Agile), (Mode::Standard, EncryptionKind::Standard)] {
+        for (mode, kind) in [
+            (Mode::AgileSha512, EncryptionKind::Agile),
+            (Mode::Standard, EncryptionKind::Standard),
+        ] {
             round_trip("ooxml/xlsb/Simple.xlsb", FileFormat::Xlsb, mode, kind);
         }
     }

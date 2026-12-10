@@ -1524,6 +1524,21 @@ impl WorksheetLayout {
         }
     }
 
+    pub(crate) fn insertion(&self, name: &str) -> usize {
+        let rank = WORKSHEET_CHILDREN
+            .iter()
+            .position(|child| *child == name.as_bytes());
+        self.children
+            .iter()
+            .find(|child| {
+                WORKSHEET_CHILDREN
+                    .iter()
+                    .position(|known| *known == child.name.as_slice())
+                    .is_some_and(|n| Some(n) > rank)
+            })
+            .map_or(self.root_close, |child| child.span.start)
+    }
+
     /// Insert a direct relationship child (`<drawing r:id/>`,
     /// `<legacyDrawing r:id/>`) at its schema position.
     pub(crate) fn insert_relationship_child(
