@@ -2402,3 +2402,59 @@ fn a_group_member_without_the_child_flag_is_read_and_recorded() {
         )]
     );
 }
+
+#[test]
+fn reports_repeated_officeart_properties_on_the_owning_shape() {
+    use crate::officeart_wire::{ShapeBuilder, record_type, write_container};
+    let mut child = Vec::new();
+    ShapeBuilder::new(13, 44)
+        .with_flags(ROOT_SHAPE_FLAGS)
+        .write(&mut child, Default::default())
+        .unwrap();
+    let property = 0x0181_u16;
+    let mut entries = Vec::new();
+    for value in [0x33_u32, 0x55] {
+        entries.extend_from_slice(&property.to_le_bytes());
+        entries.extend_from_slice(&value.to_le_bytes());
+    }
+    child.extend(record_bytes(3, 2, record_type::OPT, &entries));
+    write_client_anchor(&mut child, 0, 0, 200, 100).unwrap();
+    let mut container = Vec::new();
+    write_container(
+        &mut container,
+        0,
+        record_type::SP_CONTAINER,
+        &child,
+        Default::default(),
+    )
+    .unwrap();
+    let ppdrawing = create_test_record(RecordType::PPDrawing, drawing(&container), Vec::new());
+    let record = create_test_record(RecordType::Slide, Vec::new(), vec![ppdrawing]);
+    let slide = Slide::from_slide_data(create_slide_data(record, 256, &[]), 1);
+    assert_eq!(slide.shapes().unwrap().len(), 1);
+    let report = slide.tolerance_report().unwrap();
+    assert!(report.defects().iter().any(|d| d.defect
+        == crate::Defect::Shape(crate::ShapeDefect::DuplicateProperty)
+        && d.context == u32::from(property)
+        && d.location.shape_id == Some(44)));
+}
+
+#[test]
+fn reports_absent_notes_without_discarding_the_slide() {
+    let mut data = create_slide_data(create_basic_slide_record(), 256, &[]);
+    data.note_descriptor = Err(super::NoteReferenceError::MissingId(257));
+    let slide = Slide::from_slide_data(data, 1);
+    assert!(slide.speaker_notes().unwrap().is_none());
+    assert!(
+        slide
+            .tolerance_report()
+            .unwrap()
+            .defects()
+            .iter()
+            .any(
+                |d| d.defect == crate::Defect::SlideList(crate::SlideListDefect::MissingNotesId)
+                    && d.context == 257
+                    && d.location.persist_id == Some(256)
+            )
+    );
+}

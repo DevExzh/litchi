@@ -176,6 +176,7 @@ pub struct Shape<'data> {
     native_kind: Native,
     flags: Flags,
     props: Props<'data>,
+    other_duplicates: Box<[u16]>,
     anchor: Option<Anchor>,
     group_bounds: Option<Bounds>,
     children: Vec<Shape<'data>>,
@@ -209,6 +210,16 @@ impl<'data> Shape<'data> {
     #[must_use]
     pub const fn flags(&self) -> Flags {
         self.flags
+    }
+
+    /// Ignored repeated identifiers from the primary, secondary and tertiary
+    /// property tables of this shape ([MS-ODRAW] 2.2.9).
+    pub fn duplicate_property_ids(&self) -> impl Iterator<Item = u16> + '_ {
+        self.props
+            .duplicate_ids()
+            .iter()
+            .copied()
+            .chain(self.other_duplicates.iter().copied())
     }
 
     /// Returns the primary shape property table.
@@ -293,6 +304,7 @@ impl<'data> Shape<'data> {
         native_kind: Native,
         flags: Flags,
         props: Props<'data>,
+        other_duplicates: Box<[u16]>,
         anchor: Option<Anchor>,
         group_bounds: Option<Bounds>,
         children: Vec<Shape<'data>>,
@@ -308,6 +320,7 @@ impl<'data> Shape<'data> {
             native_kind,
             flags,
             props,
+            other_duplicates,
             anchor,
             group_bounds,
             children,

@@ -176,7 +176,7 @@ impl Slide<'_> {
         }
 
         let checkpoint = report.checkpoint();
-        for &id in escher_shape.props().duplicate_ids() {
+        for id in escher_shape.duplicate_property_ids() {
             report.record_at(
                 crate::ShapeDefect::DuplicateProperty,
                 u32::from(id),

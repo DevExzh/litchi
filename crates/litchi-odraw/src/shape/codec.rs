@@ -467,12 +467,18 @@ fn build<'data>(
         detect(native_kind, &props)
     };
 
+    let other_duplicates = [records.secondary.as_ref(), records.tertiary.as_ref()]
+        .into_iter()
+        .flatten()
+        .flat_map(|table| table.duplicate_ids().iter().copied())
+        .collect();
     Ok(Shape::from_parts(
         kind,
         id,
         native_kind,
         flags,
         props,
+        other_duplicates,
         anchor,
         group_bounds,
         children,
