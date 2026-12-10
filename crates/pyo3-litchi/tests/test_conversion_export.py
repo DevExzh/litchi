@@ -13,6 +13,22 @@ from _support import fixture
 
 
 class ConversionExportTests(unittest.TestCase):
+    def test_spreadsheet_finding_vocabulary(self) -> None:
+        def findings(path: str, target: L.FileFormat):
+            return L.open(fixture(path)).convert_to(target).report.findings
+
+        macros = findings("microsoft-office/excel/excel-recorded-macro.xls", L.FileFormat.Xlsx)
+        macro = next(f for f in macros if f.category is L.Category.Macros)
+        self.assertIs(macro.reason.kind, L.ReasonKind.RequiresXlsm)
+        self.assertEqual(macro.reason.extension, ".xlsm")
+        charts = findings("ole/xls/WithThreeCharts.xls", L.FileFormat.Xlsx)
+        chart = next(f for f in charts if f.reason.kind is L.ReasonKind.ChartFeature)
+        self.assertIsInstance(chart.reason.chart_feature, L.ChartFeature)
+        threads = findings("poi/test-data/spreadsheet/right-to-left.xlsx", L.FileFormat.Xls)
+        self.assertTrue(any(f.reason.kind is L.ReasonKind.ThreadedConversation for f in threads))
+        scenarios = findings("libreoffice-core/sc/qa/unit/data/xlsx/tdf97598_scenarios.xlsx", L.FileFormat.Xls)
+        self.assertTrue(any(f.category is L.Category.Scenarios for f in scenarios))
+
     def test_convert_to_returns_bytes_and_report(self) -> None:
         source = L.create(L.FileFormat.Docx).add(
             "/body", L.ElementKind.Paragraph, {"text": "converted"}

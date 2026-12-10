@@ -29,6 +29,7 @@ from typing import (
 from ._enums import (
     BatchMode,
     Category,
+    ChartFeature,
     Comparison,
     CsvEncoding,
     ErrorCode,
@@ -767,6 +768,8 @@ class ConversionLocation:
 @final
 class ConversionReason:
     kind: ReasonKind
+    extension: Optional[str]
+    chart_feature: Optional[ChartFeature]
     limit: Optional[TargetLimit]
     value: Optional[int]
     maximum: Optional[int]

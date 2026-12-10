@@ -177,6 +177,7 @@ py_enum! {
         SheetViews => "sheet_views",
         PrintSettings => "print_settings",
         ExternalLinks => "external_links",
+        Scenarios => "scenarios",
         Sparklines => "sparklines",
         Slicers => "slicers",
         SheetKinds => "sheet_kinds",
@@ -249,6 +250,7 @@ impl Category {
             Core::SheetViews => Self::SheetViews,
             Core::PrintSettings => Self::PrintSettings,
             Core::ExternalLinks => Self::ExternalLinks,
+            Core::Scenarios => Self::Scenarios,
             Core::Sparklines => Self::Sparklines,
             Core::Slicers => Self::Slicers,
             Core::SheetKinds => Self::SheetKinds,
@@ -475,8 +477,35 @@ impl TargetLimit {
 }
 
 py_enum! {
+    /// A chart feature identified by a conversion finding.
+    pub(crate) enum ChartFeature = "ChartFeature" {
+        Formatting => "formatting",
+        Labels => "labels",
+        Records => "records",
+        DataOrLayout => "data_or_layout",
+        Unknown => "unknown",
+    }
+}
+
+impl ChartFeature {
+    pub(crate) const fn from_core(feature: litchi_convert::ChartFeature) -> Self {
+        use litchi_convert::ChartFeature as Core;
+        match feature {
+            Core::Formatting => Self::Formatting,
+            Core::Labels => Self::Labels,
+            Core::Records => Self::Records,
+            Core::DataOrLayout => Self::DataOrLayout,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+py_enum! {
     /// `litchi_py.ReasonKind`: the reason a conversion finding was emitted.
     pub(crate) enum ReasonKind = "ReasonKind" {
+        RequiresXlsm => "requires_xlsm",
+        ChartFeature => "chart_feature",
+        ThreadedConversation => "threaded_conversation",
         OmittedCompoundEntry => "omitted_compound_entry",
         NotRepresentable => "not_representable",
         NotYetSupported => "not_yet_supported",
@@ -508,6 +537,9 @@ impl ReasonKind {
     /// Convert a core reason, retaining an explicit value for future variants.
     pub(crate) const fn from_core(reason: &litchi_convert::Reason) -> Self {
         match reason {
+            litchi_convert::Reason::RequiresXlsm { .. } => Self::RequiresXlsm,
+            litchi_convert::Reason::ChartFeature { .. } => Self::ChartFeature,
+            litchi_convert::Reason::ThreadedConversation => Self::ThreadedConversation,
             litchi_convert::Reason::NotRepresentable => Self::NotRepresentable,
             litchi_convert::Reason::NotYetSupported => Self::NotYetSupported,
             litchi_convert::Reason::Approximated => Self::Approximated,
@@ -894,6 +926,10 @@ pub(crate) fn _vocabularies(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
     )?;
     tables.set_item("OnLoss", values(["degrade", "fail"]))?;
     tables.set_item("Category", values(Category::ALL.iter().map(|v| v.value())))?;
+    tables.set_item(
+        "ChartFeature",
+        values(ChartFeature::ALL.iter().map(|v| v.value())),
+    )?;
     tables.set_item("Severity", values(Severity::ALL.iter().map(|v| v.value())))?;
     tables.set_item("Story", values(Story::ALL.iter().map(|v| v.value())))?;
     tables.set_item(
