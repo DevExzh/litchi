@@ -309,14 +309,51 @@ fn rewrite_sections(
                 &snapshot.inventory().sections()[..section.position().get()],
             );
         }
+        // The native tree has already decoded the source. These setters
+        // validate the requested geometry before they mutate their snapshot.
+        let invalid_layout = |error, keys: &[&str]| match error {
+            litchi_docx::Error::InvalidFormat(reason) => {
+                let mut error = crate::Error::new(crate::Code::InvalidValue, reason)
+                    .with_format(litchi_core::FileFormat::Docx);
+                if let Some((key, _)) = props.iter().find(|(key, _)| keys.contains(&key.as_str())) {
+                    error = error.with_property_wire(key.as_str().to_owned());
+                }
+                error
+            },
+            other => crate::Error::from(other),
+        };
         if section.page_size() != size {
-            tree.set_page_size(size)?;
+            tree.set_page_size(size)
+                .map_err(|e| invalid_layout(e, &["pageWidth", "pageHeight", "orientation"]))?;
         }
         if section.margins() != margins {
-            tree.set_margins(margins)?;
+            tree.set_margins(margins).map_err(|e| {
+                invalid_layout(
+                    e,
+                    &[
+                        "marginTop",
+                        "marginBottom",
+                        "marginLeft",
+                        "marginRight",
+                        "marginFooter",
+                        "marginHeader",
+                        "marginGutter",
+                    ],
+                )
+            })?;
         }
         if section.columns_ref() != columns.as_ref() {
-            tree.set_columns(columns.clone())?;
+            tree.set_columns(columns.clone()).map_err(|e| {
+                invalid_layout(
+                    e,
+                    &[
+                        "columns",
+                        "columns.equalWidth",
+                        "columns.separator",
+                        "columnSpace",
+                    ],
+                )
+            })?;
         }
         if section.start() != start {
             tree.set_start(start)?;

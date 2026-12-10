@@ -745,3 +745,52 @@ fn transitional_numbering_cache_restores_only_a_matching_list_instance() {
         assert_eq!(result.query("revision").unwrap().count(), 0);
     }
 }
+
+#[test]
+fn invalid_section_assignments_keep_their_property_and_leave_the_source_intact() {
+    let equal = r#"<w:p/><w:sectPr><w:cols w:num="1"/></w:sectPr>"#;
+    let unequal = r#"<w:p/><w:sectPr><w:cols w:equalWidth="0" w:num="3"><w:col w:w="2000" w:space="200"/><w:col w:w="2200" w:space="200"/><w:col w:w="2400"/></w:cols></w:sectPr>"#;
+    for eager in [false, true] {
+        for (body, key, value) in [
+            (equal, "pageWidth", "0"),
+            (equal, "pageHeight", "24in"),
+            (equal, "columns.equalWidth", "false"),
+            (unequal, "columns", "2"),
+        ] {
+            let f = open(body, eager);
+            let before = f.to_bytes().unwrap();
+            let error = f
+                .set("/section[1]", props! {Key::wire(key) => value})
+                .unwrap_err();
+            assert_eq!(error.code(), crate::Code::InvalidValue, "{key}: {error}");
+            assert_eq!(error.property().unwrap().as_str(), key);
+            assert_eq!(f.to_bytes().unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn an_unsupported_move_in_a_table_names_the_revision_and_fails_atomically() {
+    let body = r#"<w:tbl><w:tr><w:tc><w:p><w:pPr><w:pPrChange w:id="1" w:author="A"><w:pPr/></w:pPrChange></w:pPr><w:moveTo w:id="2" w:author="A"><w:r><w:t>text</w:t></w:r></w:moveTo></w:p></w:tc></w:tr></w:tbl><w:sectPr/>"#;
+    for eager in [false, true] {
+        let file = open(body, eager);
+        let before = file.to_bytes().unwrap();
+        for path in ["/revision[2]", "/revision"] {
+            for action in ["accept", "reject"] {
+                let err = file
+                    .set(path, props! {Key::wire("action") => action})
+                    .unwrap_err();
+                assert_eq!(err.code(), crate::Code::UnsupportedCapability);
+                assert!(err.to_string().contains("move"), "{err}");
+                assert_eq!(file.to_bytes().unwrap(), before);
+            }
+        }
+        assert_eq!(
+            put(&file, "/revision[1]", "action", "accept")
+                .query("revision")
+                .unwrap()
+                .count(),
+            1
+        );
+    }
+}

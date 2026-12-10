@@ -148,18 +148,22 @@ impl Docx {
                         action,
                         limits.tracked_revisions_value(),
                     );
-                    edits.extend(result.map_err(|e| {
-                        match e {
+                    let owner = if moves {
+                        "tracked move"
+                    } else if selected.values().any(|r| *r == R::Delete)
+                        && selected.values().any(|r| *r == R::Insert)
+                    {
+                        "content insert/delete"
+                    } else if selected.values().any(|r| *r == R::Delete) {
+                        "content deletion"
+                    } else {
+                        "content insertion"
+                    };
+                    edits.extend(result.map_err(|error| {
+                        match error {
                             litchi_docx::Error::InvalidFormat(reason) => Error::new(
                                 Code::UnsupportedCapability,
-                                format!(
-                                    "cannot review {}: {reason}",
-                                    if moves {
-                                        "tracked move"
-                                    } else {
-                                        "content insertion/deletion"
-                                    }
-                                ),
+                                format!("cannot review {owner}: {reason}"),
                             )
                             .with_format(litchi_core::FileFormat::Docx),
                             other => Error::from(other),
