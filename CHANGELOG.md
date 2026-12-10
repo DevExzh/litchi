@@ -558,6 +558,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Excel binary workbooks preserve frozen panes and transactional cell hyperlinks. PivotTable ranges, sparkline sources and rich-run text are readable on XLSB nodes.
+- Workbook edits check defined-name dependencies, retain references when removing an XLSB print area, and support multi-range print areas. Showing totals in an XLSX table preserves its last data row.
+
 - DOC and DOCX to ODT writes Word's implied 10pt text size when the document sets no default, instead of leaving LibreOffice's 12pt. PPT to PPTX leaves a footer, date or slide number that a slide switches off out of that slide instead of writing a hidden copy, and the PPT random bars transition reads as `randomBar`, the token PPTX accepts.
 - PPTX shape text edits preserve paragraph formatting and soft breaks. Edits to a shape inside alternate content return a typed refusal. Slide reads include compatibility-wrapped transitions, and malformed optional drawing attributes leave other properties readable.
 - PPT shape text edits support empty placeholders, remove text actions whose ranges collapse or lie strictly inside the replaced text, and report removal of the PowerPoint 95 copy from dual-format files. Straight lines and straight connectors refuse text edits.
