@@ -327,7 +327,10 @@ with open("presentation.pptx", "rb") as f:
 - **`File.view(mode, json=False)`**: The `ViewMode.Text`, `Annotated`, `Outline` or `Stats` view, or `Issues` when the format has a validator, as text or as a typed dict
 - **`File.capabilities()`**: What the file's format answers (OfficeCLI's help schema), as a typed dict
 - **`File.convert_to(target, ...)`**: Convert an immutable snapshot to target
-  bytes and return a typed `Converted` record with a `ConversionReport`
+  bytes and return a typed `Converted` record with a `ConversionReport`.
+  Use `FileFormat.Ods` with Excel workbooks and `FileFormat.Odp` with
+  PowerPoint presentations. ODS and ODP inputs accept the corresponding
+  Excel and PowerPoint targets.
 - **`File.export(path, ...)`**: Convert and atomically publish to the target
   extension. Use `OnLoss.Fail` to refuse degraded or dropped content. Both
   conversion methods accept `verify_output=False` to skip the output fidelity

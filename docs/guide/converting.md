@@ -1,8 +1,8 @@
 # Converting within Office families
 
-The `conversion` feature adds typed DOC/DOCX, XLS/XLSX/XLSB and PPT/PPTX
-conversion. Conversion is a family operation, so the source and target must
-belong to the same family.
+The `conversion` feature converts between DOC and DOCX, between XLS, XLSX,
+XLSB and ODS, and between PPT, PPTX and ODP. Choose a target from the
+same family as the source.
 
 ```rust
 #[cfg(feature = "conversion")]

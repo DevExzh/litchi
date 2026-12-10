@@ -1089,6 +1089,7 @@ impl Classify for litchi_convert::LeafError {
             Self::Ppt(error) => error.classify(),
             #[cfg(feature = "pptx")]
             Self::Pptx(error) => error.classify(),
+            Self::Odf(error) => error.classify(),
             Self::Cfb(error) => error.classify(),
             Self::Core(error) => error.classify(),
             _ => Class::of(Code::InternalError),
