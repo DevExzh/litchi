@@ -589,7 +589,8 @@ impl Builder {
                 let mut title = RecordBuilder::new(0x0f, 0, record_type::SLIDE);
                 let mut atom = [0u8; 24];
                 atom[..4].copy_from_slice(&(SlideLayoutType::MasterTitle as u32).to_le_bytes());
-                atom[4..6].copy_from_slice(&[3, 4]);
+                // Preferred title-master placeholder list ([MS-PPT] 2.5.10).
+                atom[4..9].copy_from_slice(&[3, 4, 7, 9, 8]);
                 atom[12..16].copy_from_slice(&(0x8000_0000 + wire_index(parent)?).to_le_bytes());
                 atom[20..22].copy_from_slice(
                     &(slide_flags::DEFAULT & !slide_flags::MASTER_OBJECTS).to_le_bytes(),

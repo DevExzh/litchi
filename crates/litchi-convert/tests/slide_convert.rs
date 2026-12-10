@@ -1113,6 +1113,11 @@ fn native_master_drawings_animation_builds_tables_charts_and_backgrounds_reopen(
     let masters = presentation.masters().unwrap();
     assert!(masters.main().len() >= 2);
     assert_eq!(masters.title().len(), 1);
+    let title_atom = masters.title()[0]
+        .record()
+        .find_child(litchi_ppt::RecordType::SlideAtom)
+        .unwrap();
+    assert_eq!(&title_atom.data[4..12], &[3, 4, 7, 9, 8, 0, 0, 0]);
     assert_eq!(presentation.charts().unwrap().len(), 1);
     let slides = presentation.slides().unwrap();
     let slide = &slides[0];
