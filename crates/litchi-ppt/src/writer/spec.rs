@@ -28,17 +28,17 @@ pub enum SlideLayoutType {
     /// `SL_TwoRowsColumn` - Two rows with column
     TwoRowsColumn = 0x000B,
     /// `SL_TwoColumnsRow` - Two columns with row
-    TwoColumnsRow = 0x000C,
+    TwoColumnsRow = 0x000D,
     /// `SL_Blank` - Blank slide layout
-    Blank = 0x000D,
+    Blank = 0x0010,
     /// `SL_FourObjects` - Four objects layout
     FourObjects = 0x000E,
     /// `SL_BigObject` - Big object layout
     BigObject = 0x000F,
     /// `SL_VerticalTitleBody` - Vertical title and body
-    VerticalTitleBody = 0x0010,
+    VerticalTitleBody = 0x0011,
     /// `SL_VerticalTwoRows` - Vertical two rows
-    VerticalTwoRows = 0x0011,
+    VerticalTwoRows = 0x0012,
 }
 
 // =============================================================================
@@ -574,12 +574,12 @@ mod tests {
         assert_eq!(SlideLayoutType::TwoRows as u32, 0x0009);
         assert_eq!(SlideLayoutType::ColumnTwoRows as u32, 0x000A);
         assert_eq!(SlideLayoutType::TwoRowsColumn as u32, 0x000B);
-        assert_eq!(SlideLayoutType::TwoColumnsRow as u32, 0x000C);
-        assert_eq!(SlideLayoutType::Blank as u32, 0x000D);
+        assert_eq!(SlideLayoutType::TwoColumnsRow as u32, 0x000D);
+        assert_eq!(SlideLayoutType::Blank as u32, 0x0010);
         assert_eq!(SlideLayoutType::FourObjects as u32, 0x000E);
         assert_eq!(SlideLayoutType::BigObject as u32, 0x000F);
-        assert_eq!(SlideLayoutType::VerticalTitleBody as u32, 0x0010);
-        assert_eq!(SlideLayoutType::VerticalTwoRows as u32, 0x0011);
+        assert_eq!(SlideLayoutType::VerticalTitleBody as u32, 0x0011);
+        assert_eq!(SlideLayoutType::VerticalTwoRows as u32, 0x0012);
     }
 
     // =============================================================================

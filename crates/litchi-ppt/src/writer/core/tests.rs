@@ -772,7 +772,7 @@ fn test_slide_layout_types() {
     assert_eq!(SlideLayoutType::TitleBody as u32, 1);
     assert_eq!(SlideLayoutType::MasterTitle as u32, 2);
     assert_eq!(SlideLayoutType::TitleOnly as u32, 7);
-    assert_eq!(SlideLayoutType::Blank as u32, 13);
+    assert_eq!(SlideLayoutType::Blank as u32, 16);
 }
 
 #[test]
