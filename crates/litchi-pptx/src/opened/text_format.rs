@@ -1926,11 +1926,13 @@ fn rewrite_sppr(
     properties: &TextProperties<'_>,
     splices: &mut Splices,
 ) -> Result<()> {
-    let sppr = child(shape, kids, b"spPr").ok_or(Error::refused(
-        litchi_core::edit::RefusalKind::UnsupportedTarget,
-        "set_text_properties",
-        "the shape has no shape properties",
-    ))?;
+    let sppr = child(shape, kids, b"spPr")
+        .or_else(|| child(shape, kids, b"grpSpPr"))
+        .ok_or(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedTarget,
+            "set_text_properties",
+            "the shape has no shape properties",
+        ))?;
     let sppr_kids = children(shape, sppr)?;
     let prefix = drawing_prefix(shape, kids, &sppr_kids)?;
     let mut changes = Vec::new();
@@ -2016,7 +2018,18 @@ fn rewrite_shape(
     if properties.drawing.crop.iter().any(Option::is_some) {
         drawing_format::crop(shape, &kids, &properties.drawing.crop, &mut splices)?;
     }
-    if properties.has_shape_properties() {
+    let drawing = &properties.drawing;
+    if drawing.opacity.is_some()
+        || drawing.brightness.is_some()
+        || drawing.contrast.is_some()
+        || drawing.compression.is_some()
+    {
+        drawing_format::image(shape, &kids, drawing, &mut splices)?;
+    }
+    if properties.geometry.is_some()
+        || properties.shape_fill.is_some()
+        || drawing.has_shape_properties()
+    {
         rewrite_sppr(shape, &kids, properties, &mut splices)?;
     }
     if !properties.has_body_properties() {
@@ -2448,3 +2461,52 @@ pub(crate) use structure::{Change as TextChange, stage_text_structure_with_limit
 
 #[path = "xml/paragraphs.rs"]
 pub(super) mod paragraphs;
+
+/// Change the direct table-style reference after its table properties exist.
+pub(super) fn table_style(frame: &[u8], style: Option<&str>) -> Result<Vec<u8>> {
+    let graphic = descend(frame, &root(frame)?, b"graphic")?;
+    let data = descend(frame, &graphic, b"graphicData")?;
+    let table = descend(frame, &data, b"tbl")?;
+    let props = descend(frame, &table, b"tblPr")?;
+    let kids = children(frame, &props)?;
+    if child(frame, &kids, b"tableStyle").is_some() {
+        return Err(Error::refused(
+            litchi_core::edit::RefusalKind::UnsupportedContent,
+            "set_table_properties",
+            "the table defines an inline style",
+        ));
+    }
+    let element = &frame[props.span.clone()];
+    let prefix = props.prefix(frame);
+    let name = qualified(prefix, "tableStyleId");
+    // The GUID grammar excludes markup characters.
+    let value = style.map(|id| {
+        [
+            b"<",
+            name.as_slice(),
+            b">",
+            id.as_bytes(),
+            b"</",
+            name.as_slice(),
+            b">",
+        ]
+        .concat()
+    });
+    let changed = rewrite_properties(
+        element,
+        &[],
+        &[ChildChange {
+            rank: 2,
+            bytes: value,
+        }],
+        |name| match name {
+            b"noFill" | b"solidFill" | b"gradFill" | b"blipFill" | b"pattFill" | b"grpFill" => 0,
+            b"effectLst" | b"effectDag" => 1,
+            b"tableStyleId" => 2,
+            _ => 3,
+        },
+    )?;
+    let mut splices = Splices::new();
+    splices.replace(props.span, changed);
+    splices.apply(frame)
+}

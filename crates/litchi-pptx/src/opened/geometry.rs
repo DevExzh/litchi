@@ -167,9 +167,14 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
             crate::shape::Shape::Auto(_)
                 | crate::shape::Shape::Chart(_)
                 | crate::shape::Shape::Picture(_)
+                | crate::shape::Shape::Table(_)
+                | crate::shape::Shape::Diagram(_)
+                | crate::shape::Shape::Ole(_)
+                | crate::shape::Shape::Group(_)
+                | crate::shape::Shape::Connector(_)
         ) {
             return Err(Error::Invalid(
-                "opened-presentation geometry authoring supports ordinary p:sp shapes, pictures and chart frames only".into(),
+                "this drawing does not support local bounds".into(),
             ));
         }
         let span = shape.common().span()?.range(xml.len())?;
@@ -323,7 +328,13 @@ fn validate_bounds_domain(
 fn validate_typed_transform(shape: crate::shape::Shape<'_>) -> Result<()> {
     // A graphic frame's transform has no rotation or flips: its bounds are
     // its whole typed geometry.
-    if matches!(shape, crate::shape::Shape::Chart(_)) {
+    if matches!(
+        shape,
+        crate::shape::Shape::Chart(_)
+            | crate::shape::Shape::Table(_)
+            | crate::shape::Shape::Diagram(_)
+            | crate::shape::Shape::Ole(_)
+    ) {
         return match shape.common().bounds() {
             Some(_) => Ok(()),
             None => Err(Error::Invalid(
@@ -875,7 +886,12 @@ fn classify_element(
     stack: &[ElementFrame],
 ) -> ElementKind {
     let local = element.local_name();
-    if is_pml(namespace) && matches!(local.as_ref(), b"sp" | b"graphicFrame" | b"pic") {
+    if is_pml(namespace)
+        && matches!(
+            local.as_ref(),
+            b"sp" | b"graphicFrame" | b"pic" | b"cxnSp" | b"grpSp"
+        )
+    {
         ElementKind::Shape
     } else if is_pml(namespace)
         && local.as_ref() == b"xfrm"
@@ -886,7 +902,7 @@ fn classify_element(
         // A graphic frame's own transform (`p:graphicFrame/p:xfrm`).
         ElementKind::Transform
     } else if is_pml(namespace)
-        && local.as_ref() == b"spPr"
+        && matches!(local.as_ref(), b"spPr" | b"grpSpPr")
         && stack
             .last()
             .is_some_and(|frame| frame.kind == ElementKind::Shape && frame.shape.is_some())

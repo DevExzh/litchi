@@ -10,6 +10,10 @@ impl DrawingKey {
             Self::Rotation => format.rotation.is_some(),
             Self::FlipH => format.flip_h.is_some(),
             Self::FlipV => format.flip_v.is_some(),
+            Self::Opacity => format.opacity.is_some(),
+            Self::Brightness => format.brightness.is_some(),
+            Self::Contrast => format.contrast.is_some(),
+            Self::Compression => format.compression.is_some(),
             Self::Crop => format.crop.iter().any(Option::is_some),
             Self::CropSide(i) => format.crop[i].is_some(),
             Self::Line => format.line_fill.is_some(),
@@ -43,6 +47,25 @@ impl DrawingKey {
             },
             (Self::FlipH, Some(Scalar::Bool(v))) => format.flip_h = Some(v),
             (Self::FlipV, Some(Scalar::Bool(v))) => format.flip_v = Some(v),
+            (Self::Opacity, Some(Scalar::Number(n))) => {
+                if !(0.0..=100.0).contains(&n) {
+                    return Err(invalid());
+                }
+                format.opacity =
+                    Some((if n <= 1.0 { n * 100_000.0 } else { n * 1000.0 }).round() as u32);
+            },
+            (Self::Brightness | Self::Contrast, Some(Scalar::Number(n))) => {
+                if !(-100.0..=100.0).contains(&n) {
+                    return Err(invalid());
+                }
+                let slot = if self == Self::Brightness {
+                    &mut format.brightness
+                } else {
+                    &mut format.contrast
+                };
+                *slot = Some((n * 1000.0).round() as i32);
+            },
+            (Self::Compression, Some(Scalar::Token(s))) => format.compression = Some(s),
             (Self::Crop, Some(Scalar::Text(s))) => {
                 let mut edges = [0; 4];
                 let mut count = 0;

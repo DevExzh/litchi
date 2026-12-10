@@ -94,13 +94,10 @@ fn picture_frames_are_set() {
                 .code(),
             Code::InvalidValue
         );
-        // A picture is named at creation only.
-        assert_eq!(
-            file.set(PICTURE, props! { litchi_ops::Key::wire("name") => "Logo" })
-                .unwrap_err()
-                .code(),
-            Code::UnsupportedProperty
-        );
+        let named = file
+            .set(PICTURE, props! { litchi_ops::Key::wire("name") => "Logo" })
+            .unwrap();
+        assert_eq!(prop(&named, PICTURE, "name").as_deref(), Some("Logo"));
     }
 }
 
@@ -164,12 +161,76 @@ fn the_image_is_replaced_and_the_old_one_dropped() {
             .code(),
             Code::UnsupportedCapability
         );
-        // Crop is a declared gap (the leaf does not model a:srcRect).
+        let cropped = file
+            .set(PICTURE, props! { litchi_ops::Key::wire("crop") => "10" })
+            .unwrap();
         assert_eq!(
-            file.set(PICTURE, props! { litchi_ops::Key::wire("crop") => "10" })
-                .unwrap_err()
-                .code(),
-            Code::UnsupportedProperty
+            prop(&cropped, PICTURE, "crop").as_deref(),
+            Some("10,10,10,10")
         );
+    }
+}
+
+#[test]
+fn picture_transform_crop_and_image_adjustments_share_one_edit() {
+    use litchi_ops::props::wire_entries;
+    for eager in [false, true] {
+        let before = with_picture(eager);
+        let changed = before
+            .set(
+                PICTURE,
+                wire_entries(
+                    &[
+                        "crop=5,10,15,20",
+                        "rotation=-45",
+                        "flipH=true",
+                        "flipV=false",
+                        "brightness=15.5",
+                        "contrast=-10",
+                        "opacity=75",
+                        "compressionState=print",
+                        "name=Portrait",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        for (key, wanted) in [
+            ("crop", "5,10,15,20"),
+            ("cropLeft", "5"),
+            ("cropTop", "10"),
+            ("cropRight", "15"),
+            ("cropBottom", "20"),
+            ("rotation", "-45"),
+            ("flipH", "true"),
+            ("flipV", "false"),
+            ("brightness", "15.5"),
+            ("contrast", "-10"),
+            ("opacity", "0.75"),
+            ("compressionState", "print"),
+            ("name", "Portrait"),
+        ] {
+            assert_eq!(
+                prop(&reopen(&changed, eager), PICTURE, key).as_deref(),
+                Some(wanted),
+                "{key}"
+            );
+        }
+        assert_eq!(media(&before), media(&changed));
+        for bad in [
+            &["crop=2", "cropLeft=3"][..],
+            &["cropLeft=95"],
+            &["brightness=110"],
+            &["opacity=-0.1"],
+            &["rotation=1e20"],
+        ] {
+            assert_eq!(
+                changed
+                    .set(PICTURE, wire_entries(bad))
+                    .err()
+                    .unwrap()
+                    .code(),
+                Code::InvalidValue
+            );
+        }
     }
 }

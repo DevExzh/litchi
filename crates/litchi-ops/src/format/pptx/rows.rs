@@ -69,6 +69,40 @@ enum Change {
     },
 }
 
+// Office's built-in table style references, in the OfficeCLI vocabulary.
+const TABLE_STYLES: &[(&str, &str)] = &[
+    ("medium1", "{793D81CF-94F2-401A-BA57-92F5A7B2D0C5}"),
+    ("medium2", "{073A0DAA-6AF3-43AB-8588-CEC1D06C72B9}"),
+    ("medium3", "{8EC20E35-A176-4012-BC5E-935CFFF8708E}"),
+    ("medium4", "{D7AC3CCA-C797-4891-BE02-D94E43425B78}"),
+    ("light1", "{9D7B26C5-4107-4FEC-AEDC-1716B250A1EF}"),
+    ("light2", "{7E9639D4-E3E2-4D34-9284-5A2195B3D0D7}"),
+    ("light3", "{616DA210-FB5B-4158-B5E0-FEB733F419BA}"),
+    ("dark1", "{E8034E78-7F5D-4C2E-B375-FC64B27BC917}"),
+    ("dark2", "{5202B0CA-FC54-4496-8BCA-5EF66A818D29}"),
+    ("none", "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"),
+];
+
+pub(super) fn style_name(id: &str) -> Option<&'static str> {
+    TABLE_STYLES
+        .iter()
+        .find(|(_, guid)| guid.eq_ignore_ascii_case(id))
+        .map(|(name, _)| *name)
+}
+
+fn style_id(name: &str) -> Result<String> {
+    if let Some((_, guid)) = TABLE_STYLES
+        .iter()
+        .find(|(n, g)| n.eq_ignore_ascii_case(name) || g.eq_ignore_ascii_case(name))
+    {
+        return Ok((*guid).to_owned());
+    }
+    Err(error(
+        Code::InvalidValue,
+        "unknown named PowerPoint table style",
+    ))
+}
+
 impl Pptx {
     fn change_rows(
         &self,
@@ -104,8 +138,12 @@ impl Pptx {
         self.commit_native(source, native)
     }
 
-    /// Publish a native table edit over `source`.
-    fn commit_native(&self, source: Editable, native: litchi_pptx::opened::Edit) -> Result<Commit> {
+    /// Publish a native drawing edit over `source`.
+    pub(super) fn commit_native(
+        &self,
+        source: Editable,
+        native: litchi_pptx::opened::Edit,
+    ) -> Result<Commit> {
         let (target, patch) = native.commit()?.into_parts();
         let target = Arc::new(target);
         let after = if patch.is_noop() {
@@ -149,6 +187,7 @@ impl Pptx {
         drop(node);
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let mut name = None;
+        let mut style = None;
         let mut switches = [None::<bool>; TABLE_SWITCHES.len()];
         let mut seen = 0_u32;
         for (key, value) in props.iter() {
@@ -166,6 +205,9 @@ impl Pptx {
             seen |= bit;
             entry.prepare(Operation::Set, value, |setter, value| {
                 match (setter, value) {
+                    (TableSetter::Style, Some(Scalar::Text(value))) => {
+                        style = Some(style_id(value)?)
+                    },
                     (TableSetter::Name, Some(Scalar::Text(value))) => {
                         validate_text(value).map_err(|e| e.with_property_wire("name"))?;
                         name = Some(value.to_owned());
@@ -178,7 +220,7 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        if name.is_none() && switches.iter().all(Option::is_none) {
+        if style.is_none() && name.is_none() && switches.iter().all(Option::is_none) {
             return Err(error(Code::MissingProperty, "nothing to set"));
         }
         let slide = slide_table(&table)?;
@@ -191,8 +233,11 @@ impl Pptx {
         if let Some(name) = &name {
             native.set_shape_name(slide, shape, name)?;
         }
-        if switches.iter().any(Option::is_some) {
+        if style.is_some() || switches.iter().any(Option::is_some) {
             native.set_table_properties(slide, shape, |properties| {
+                if let Some(style) = style {
+                    properties.style_id = Some(style);
+                }
                 for (key, on) in TABLE_SWITCHES.iter().zip(switches) {
                     let Some(on) = on else {
                         continue;
@@ -456,6 +501,7 @@ impl Pptx {
         let mut cols = None;
         let mut data: Option<String> = None;
         let mut name = None;
+        let mut style = None;
         let mut frame = [None; 4];
         let mut seen = 0_u32;
         for (key, value) in node.props().iter() {
@@ -483,6 +529,9 @@ impl Pptx {
                         )?;
                         validate_text(value).map_err(|e| e.with_property_wire("data"))?;
                         data = Some(value.to_owned());
+                    },
+                    (TableSetter::Style, Some(Scalar::Text(value))) => {
+                        style = Some(style_id(value)?)
                     },
                     (TableSetter::Name, Some(Scalar::Text(value))) => {
                         validate_text(value).map_err(|e| e.with_property_wire("name"))?;
@@ -553,6 +602,9 @@ impl Pptx {
             .edit_with_options(opened_edit_options(native_snapshot_budget(limits)))
             .map_err(super::write::native_error)?;
         edit.add_table(slide, &cells, bounds)?;
+        if let Some(style) = style {
+            edit.set_table_properties(slide, scene.len(), |p| p.style_id = Some(style))?;
+        }
         // The new table is the last shape of the slide in pre-order.
         edit.set_shape_name(slide, scene.len(), &name)?;
         let (target, patch) = edit.commit()?.into_parts();

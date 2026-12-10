@@ -23,6 +23,14 @@ pub struct DrawingFormat {
     pub flip_v: Option<bool>,
     /// Picture crop at the left, top, right and bottom edges, in thousandths of a percent.
     pub crop: [Option<i32>; 4],
+    /// Picture opacity in thousandths of a percent.
+    pub opacity: Option<u32>,
+    /// Brightness adjustment in thousandths of a percent.
+    pub brightness: Option<i32>,
+    /// Contrast adjustment in thousandths of a percent.
+    pub contrast: Option<i32>,
+    /// The native blip compression hint (email, screen, print, hqprint or none).
+    pub compression: Option<&'static str>,
     /// Stroke color or explicit no-fill.
     pub line_fill: Option<ShapeFill>,
     /// Stroke width in EMU.
@@ -55,6 +63,19 @@ impl DrawingFormat {
     /// Returns an error for out-of-range inputs, invalid line styles or a
     /// miter limit paired with an incompatible join.
     pub fn validate(&self) -> Result<()> {
+        if self.opacity.is_some_and(|v| v > 100_000)
+            || [self.brightness, self.contrast]
+                .into_iter()
+                .flatten()
+                .any(|v| !(-100_000..=100_000).contains(&v))
+            || self
+                .compression
+                .is_some_and(|s| !matches!(s, "email" | "screen" | "print" | "hqprint" | "none"))
+        {
+            return Err(invalid_value(
+                "invalid picture opacity, luminance or compression",
+            ));
+        }
         if self.line_width.is_some_and(|v| v > 20_116_800)
             || self.miter_limit.is_some_and(|v| v > i32::MAX as u32)
             || self
@@ -88,6 +109,10 @@ impl DrawingFormat {
             return Err(invalid_value("invalid or conflicting DrawingML line style"));
         }
         Ok(())
+    }
+
+    pub(super) fn has_shape_properties(&self) -> bool {
+        self.rotation.is_some() || self.flip_h.is_some() || self.flip_v.is_some() || self.has_line()
     }
 
     fn has_line(&self) -> bool {
@@ -306,6 +331,105 @@ pub(super) fn crop(
         splices.replace(existing.span.clone(), after);
     } else {
         splices.insert(blip.span.end, after);
+    }
+    Ok(())
+}
+
+/// A blip's ordered effects. Editing a scalar keeps other effects in their
+/// original positions. Newly created effects precede the extension list.
+pub(super) fn image(
+    shape: &[u8],
+    kids: &[Node],
+    format: &DrawingFormat,
+    splices: &mut Splices,
+) -> Result<()> {
+    let fill = child(shape, kids, b"blipFill").ok_or_else(|| {
+        Error::refused(
+            RefusalKind::UnsupportedTarget,
+            "set_picture_format",
+            "the drawing has no picture fill",
+        )
+    })?;
+    let fill_kids = children(shape, fill)?;
+    let blip =
+        child(shape, &fill_kids, b"blip").ok_or_else(|| invalid("picture fill has no blip"))?;
+    let raw = &shape[blip.span.clone()];
+    let node = root(raw)?;
+    let kids = children(raw, &node)?;
+    let mut updated = Splices::new();
+    let mut new_effects = Vec::new();
+    let amounts = [
+        format.opacity.map(|v| v.to_string()),
+        format.brightness.map(|v| v.to_string()),
+        format.contrast.map(|v| v.to_string()),
+    ];
+    let mut lum = Vec::new();
+    for (key, v) in [
+        (b"bright".as_slice(), &amounts[1]),
+        (b"contrast", &amounts[2]),
+    ] {
+        if let Some(v) = v {
+            lum.push((key, Some(v.as_bytes())));
+        }
+    }
+    let opacity: Vec<_> = amounts[0]
+        .as_ref()
+        .map(|s| (b"amt".as_slice(), Some(s.as_bytes())))
+        .into_iter()
+        .collect();
+    for (name, attrs) in [("alphaModFix", opacity), ("lum", lum)] {
+        if attrs.is_empty() {
+            continue;
+        }
+        let mut matches = kids.iter().filter(|c| c.local(raw) == name.as_bytes());
+        let current = matches.next();
+        if matches.next().is_some() {
+            return Err(Error::refused(
+                RefusalKind::UnsupportedContent,
+                "set_picture_format",
+                "the blip has multiple matching effects",
+            ));
+        }
+        if let Some(c) = current {
+            updated.replace(
+                c.span.clone(),
+                rewrite_properties(&raw[c.span.clone()], &attrs, &[], |_| 0)?,
+            );
+        } else {
+            new_effects.extend_from_slice(&rewrite_properties(
+                &empty(node.prefix(raw), name),
+                &attrs,
+                &[],
+                |_| 0,
+            )?);
+        }
+    }
+    let attrs: Vec<_> = format
+        .compression
+        .map(|s| (b"cstate".as_slice(), Some(s.as_bytes())))
+        .into_iter()
+        .collect();
+    if node.empty && !new_effects.is_empty() {
+        let mut result = super::rewrite_start_tag(raw, &attrs, false)?;
+        result.extend_from_slice(&new_effects);
+        result.extend_from_slice(b"</");
+        result.extend_from_slice(node.qname(raw));
+        result.push(b'>');
+        splices.replace(blip.span.clone(), result);
+    } else {
+        if !attrs.is_empty() {
+            updated.replace(
+                0..node.open_end,
+                super::rewrite_start_tag(&raw[..node.open_end], &attrs, node.empty)?,
+            );
+        }
+        if !new_effects.is_empty() {
+            updated.insert(
+                child(raw, &kids, b"extLst").map_or(node.close_start, |n| n.span.start),
+                new_effects,
+            );
+        }
+        splices.replace(blip.span.clone(), updated.apply(raw)?);
     }
     Ok(())
 }

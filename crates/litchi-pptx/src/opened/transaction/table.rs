@@ -245,7 +245,7 @@ impl Edit {
     /// # Errors
     ///
     /// Returns an error for a missing slide or shape, a shape that is not a
-    /// table, a change of the table style (not written), or
+    /// table, an invalid table style GUID, or
     /// markup-compatibility content.
     pub fn set_table_properties<'s, 'k>(
         &mut self,
@@ -276,8 +276,16 @@ impl Edit {
         let base = current.clone().unwrap_or_default();
         let mut target = base.clone();
         change(&mut target);
-        if target.style_id != base.style_id {
-            return Err(invalid("table style writes are not supported"));
+        let style_changed = target.style_id != base.style_id;
+        if style_changed
+            && let Some(id) = &target.style_id
+            && crate::table::style::Id::parse(id).is_err()
+        {
+            return Err(crate::Error::refused(
+                litchi_core::edit::RefusalKind::InvalidValue,
+                "set_table_properties",
+                "a table style reference must be a braced GUID",
+            ));
         }
         if target == base {
             return Ok(false);
@@ -332,6 +340,14 @@ impl Edit {
         next.extend_from_slice(&xml[..start]);
         next.extend_from_slice(&replacement);
         next.extend_from_slice(&xml[end..]);
+        if style_changed {
+            let end = span.end - tag.len() + replacement.len();
+            let replacement = super::super::text_format::table_style(
+                &next[span.start..end],
+                target.style_id.as_deref(),
+            )?;
+            next.splice(span.start..end, replacement);
+        }
         let staged = crate::shape::Scene::read(&next, shape_limits)?;
         let after = staged.shape(key)?;
         let read = frame_table(&next, after.common().span()?.range(next.len())?)?.properties()?;

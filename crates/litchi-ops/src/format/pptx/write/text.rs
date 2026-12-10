@@ -320,7 +320,7 @@ impl TextValues {
     }
 
     /// Whether `setter` already has an assignment.
-    pub(in crate::format::pptx) const fn has(&self, setter: TextSetter) -> bool {
+    pub(in crate::format::pptx) fn has(&self, setter: TextSetter) -> bool {
         match setter {
             TextSetter::Text => self.text.is_some(),
             TextSetter::Bold => self.bold.is_some(),

@@ -370,6 +370,9 @@ impl Pptx {
         if let Some(commit) = self.try_set_theme(&target, &props, limits)? {
             return Ok(commit);
         }
+        if let Some(commit) = self.try_set_frame(&target, &props, limits)? {
+            return Ok(commit);
+        }
         if let Some(commit) = self.try_set_master(&target, &props, limits)? {
             return Ok(commit);
         }

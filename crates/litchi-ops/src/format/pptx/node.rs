@@ -1310,6 +1310,13 @@ impl<'f> Node<'f> {
                 Some(key) => TreeProps::read_for(tree, Needs::shape(tree, key))?.shape(key),
                 None => None,
             },
+            Kind::Connector if index >= FRAME_PROPS.len() => {
+                match super::spec::CONNECTOR_PROPS.get(index) {
+                    Some(p) => visual::Visual::read(&tree.handle.view().self_contained_xml()?)?
+                        .value(if p.name == "color" { "line" } else { p.name }),
+                    None => None,
+                }
+            },
             Kind::Picture if index >= LINKED_FRAME_PROPS.len() => match PICTURE_PROPS.get(index) {
                 Some(prop) => visual::Visual::read(&tree.handle.view().self_contained_xml()?)?
                     .value(prop.name),
@@ -1462,6 +1469,14 @@ impl<'f> Node<'f> {
                         chart: tree.chart(self.file)?,
                     })),
                 ),
+                Kind::Connector => {
+                    let mut props = TreeProps::read(tree, false)?;
+                    props.visual = visual::Visual::read(&tree.handle.view().self_contained_xml()?)?;
+                    (
+                        super::spec::CONNECTOR_PROPS,
+                        PropKind::Frame(Box::new(props)),
+                    )
+                },
                 _ => (
                     FRAME_PROPS,
                     PropKind::Frame(Box::new(TreeProps::read(tree, false)?)),
@@ -2155,9 +2170,8 @@ impl<'a> TableProps<'a> {
             TableKey::Id => None,
             TableKey::Rows => Some(count(self.rows)),
             TableKey::Cols => Some(count(self.cols)),
-            // The table-style GUID is producer/native metadata. Keep it in
-            // the leaf table model and expose it only through its raw API.
-            TableKey::Style => None,
+            TableKey::Style => super::rows::style_name(properties?.style_id.as_deref()?)
+                .map(|name| Value::Text(Cow::Borrowed(name))),
             // OfficeCLI always reports the header-row and banded-row switches
             // of a table with properties, and the others when they are on.
             TableKey::FirstRow => properties.map(|properties| Value::Bool(properties.first_row)),
@@ -2373,6 +2387,14 @@ impl<'a> Props<'a> {
                 SlideKey::Hidden => facts.hidden.then_some(Value::Bool(true)),
             },
             PropKind::Shape(props) => props.shape(ShapeKey::at(index)?),
+            PropKind::Frame(props)
+                if props.tree.kind == Kind::Connector && index >= FRAME_PROPS.len() =>
+            {
+                let key = super::spec::CONNECTOR_PROPS.get(index)?.name;
+                props
+                    .visual
+                    .value(if key == "color" { "line" } else { key })
+            },
             PropKind::Frame(props) => props.frame(FrameKey::at(index)?),
             PropKind::LinkedFrame(props) => props.linked_frame(index),
             PropKind::SmartArt(props) => props.value(SmartArtKey::at(index)?),

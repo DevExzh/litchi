@@ -45,6 +45,7 @@ enum Part {
     Fill,
     LineFill,
     PictureFill,
+    Blip,
     TextBody,
     TextFrame,
     Other,
@@ -224,6 +225,38 @@ impl Visual {
                 },
                 (Some(Part::ShapeProps), b"custGeom") if dml => {
                     result.geometry = Some("custom".into());
+                    Part::Other
+                },
+                (Some(Part::PictureFill), b"blip") if dml => {
+                    if let Some(s) = attr(&tag, b"cstate")? {
+                        result
+                            .extra
+                            .push(("compressionState", Value::Text(Cow::Owned(s))));
+                    }
+                    Part::Blip
+                },
+                (Some(Part::Blip), local @ (b"alphaModFix" | b"lum")) if dml => {
+                    for (key, prop) in [
+                        (b"amt".as_slice(), "opacity"),
+                        (b"bright", "brightness"),
+                        (b"contrast", "contrast"),
+                    ] {
+                        if (local == b"alphaModFix") != (key == b"amt") {
+                            continue;
+                        }
+                        if let Some(s) = attr(&tag, key)? {
+                            let pct = if let Some(p) = s.strip_suffix('%') {
+                                p.parse::<f64>().ok()
+                            } else {
+                                s.parse::<i32>().ok().map(|n| f64::from(n) / 1000.0)
+                            };
+                            if let Some(v) = pct.and_then(|n| {
+                                Value::number(if key == b"amt" { n / 100.0 } else { n })
+                            }) {
+                                result.extra.push((prop, v));
+                            }
+                        }
+                    }
                     Part::Other
                 },
                 (Some(Part::PictureFill), b"srcRect") if dml => {

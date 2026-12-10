@@ -393,3 +393,49 @@ fn paragraph_character_and_frame_properties_survive_reopen() {
         }
     }
 }
+
+#[test]
+fn table_style_and_root_theme_use_named_properties() {
+    use litchi_ops::props::wire_entries;
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let f = file
+            .set(
+                "/",
+                wire_entries(
+                    &[
+                        "theme.color.accent1=336699",
+                        "theme.font.major.latin=Georgia",
+                        "title=Deck",
+                    ][..],
+                ),
+            )
+            .unwrap();
+        let f = f
+            .set(
+                "/slide[1]/table[1]",
+                wire_entries(&["style=medium2", "firstRow=true", "width=4in"][..]),
+            )
+            .unwrap();
+        let f = reopen(&f, eager);
+        assert_eq!(prop(&f, "/theme", "accent1").as_deref(), Some("#336699"));
+        assert_eq!(
+            prop(&f, "/", "theme.font.major.latin").as_deref(),
+            Some("Georgia")
+        );
+        assert_eq!(prop(&f, "/", "title").as_deref(), Some("Deck"));
+        assert_eq!(
+            prop(&f, "/slide[1]/table[1]", "style").as_deref(),
+            Some("medium2")
+        );
+        for (path, bad) in [
+            ("/", "theme.color.lt1=accent2"),
+            ("/slide[1]/table[1]", "style=missing"),
+        ] {
+            assert_eq!(
+                f.set(path, wire_entries(&[bad][..])).err().unwrap().code(),
+                Code::InvalidValue
+            );
+        }
+    }
+}

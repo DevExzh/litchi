@@ -1412,7 +1412,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             &[],
             SHAPE_IDS,
             &["/slide[N]/connector[@id=ID]", "/slide[N]/connector[N]"],
-            FRAME_PROPS,
+            CONNECTOR_PROPS,
         ),
         element(
             SmartArt,
@@ -1785,6 +1785,10 @@ pub(super) enum DrawingKey {
     TailEnd,
     Crop,
     CropSide(usize),
+    Opacity,
+    Brightness,
+    Contrast,
+    Compression,
 }
 
 /// Rich text assignments for shapes, paragraphs, runs and table cells
@@ -2394,7 +2398,7 @@ const fn placeholder_capability_props() -> [PropSpec; SHAPE_WRITE_COUNT] {
     props
 }
 
-const fn const_eq(left: &str, right: &str) -> bool {
+pub(super) const fn const_eq(left: &str, right: &str) -> bool {
     let (left, right) = (left.as_bytes(), right.as_bytes());
     if left.len() != right.len() {
         return false;
@@ -2708,8 +2712,38 @@ pub(super) enum PictureSetter {
     /// The click action.
     Click(ClickKey),
 }
+pub(super) const CONNECTOR_PROPS: &[PropSpec] = &{
+    let mut out = [FRAME_PROPS[0]; FRAME_PROPS.len() + 7];
+    let mut i = 0;
+    while i < FRAME_PROPS.len() {
+        out[i] = FRAME_PROPS[i];
+        i += 1;
+    }
+    let outline = [
+        ShapeKey::Line,
+        ShapeKey::LineWidth,
+        ShapeKey::LineDash,
+        ShapeKey::LineJoin,
+        ShapeKey::MiterLimit,
+        ShapeKey::HeadEnd,
+        ShapeKey::TailEnd,
+    ];
+    let mut j = 0;
+    while j < outline.len() {
+        out[i + j] = SHAPE_PROPS[outline[j] as usize];
+        j += 1;
+    }
+    out[i].name = "color";
+    out
+};
+
+static BLIP_COMPRESSION: Tokens = Tokens::new(
+    "picture compression",
+    &["email", "screen", "print", "hqprint", "none"],
+    &[],
+);
 pub(super) const PICTURE_PROPS: &[PropSpec] = &{
-    let mut props = [PropSpec::new("crop", ValueType::Text); LINKED_FRAME_PROPS.len() + 5];
+    let mut props = [PropSpec::new("crop", ValueType::Text); LINKED_FRAME_PROPS.len() + 9];
     let mut i = 0;
     while i < LINKED_FRAME_PROPS.len() {
         props[i] = LINKED_FRAME_PROPS[i];
@@ -2719,6 +2753,10 @@ pub(super) const PICTURE_PROPS: &[PropSpec] = &{
     props[i + 2] = PropSpec::new("cropTop", ValueType::Number);
     props[i + 3] = PropSpec::new("cropRight", ValueType::Number);
     props[i + 4] = PropSpec::new("cropBottom", ValueType::Number);
+    props[i + 5] = PropSpec::new("opacity", ValueType::Number);
+    props[i + 6] = PropSpec::new("brightness", ValueType::Number);
+    props[i + 7] = PropSpec::new("contrast", ValueType::Number);
+    props[i + 8] = PropSpec::new("compressionState", ValueType::Token(&BLIP_COMPRESSION));
     props
 };
 const PICTURE_WRITE_COUNT: usize = PICTURE_PROPS.len() + 1;
@@ -2748,6 +2786,15 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
             Some(PictureSetter::Drawing(DrawingKey::FlipV))
         } else if index == LINKED_FRAME_PROPS.len() {
             Some(PictureSetter::Drawing(DrawingKey::Crop))
+        } else if index >= LINKED_FRAME_PROPS.len() + 5 {
+            Some(PictureSetter::Drawing(
+                match index - LINKED_FRAME_PROPS.len() {
+                    5 => DrawingKey::Opacity,
+                    6 => DrawingKey::Brightness,
+                    7 => DrawingKey::Contrast,
+                    _ => DrawingKey::Compression,
+                },
+            ))
         } else if index > LINKED_FRAME_PROPS.len() {
             Some(PictureSetter::Drawing(DrawingKey::CropSide(
                 index - LINKED_FRAME_PROPS.len() - 1,
@@ -3312,6 +3359,7 @@ pub(crate) const LAYOUT_CAPABILITY_PROPS: &[PropSpec] = &LAYOUT_WRITE_TABLE.read
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum TableSetter {
     Name,
+    Style,
     Rows,
     Cols,
     X,
@@ -3351,6 +3399,8 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
             Some(TableSetter::X)
         } else if index == TableKey::Y as usize {
             Some(TableSetter::Y)
+        } else if index == TableKey::Style as usize {
+            Some(TableSetter::Style)
         } else if index == TableKey::Width as usize {
             Some(TableSetter::Width)
         } else if index == TableKey::Height as usize {
@@ -3372,7 +3422,7 @@ const fn table_write_entries() -> [crate::registry::Entry<TableSetter>; TABLE_WR
                 // `name` is set too, and the style switches
                 // are set only.
                 access: match setter {
-                    TableSetter::Name => Access::SetAndAdd(setter),
+                    TableSetter::Name | TableSetter::Style => Access::SetAndAdd(setter),
                     TableSetter::Switch(_) => Access::Set(setter),
                     _ => Access::Add(setter),
                 },
