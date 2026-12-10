@@ -184,6 +184,96 @@ fn layout_geometry(role: super::model::LayoutRole) -> litchi_ppt::writer::spec::
     }
 }
 
+/// OfficeArt hints put the title first, then content slots in layout order.
+fn layout_hint(
+    layout: &super::model::Layout,
+) -> (litchi_ppt::writer::spec::SlideLayoutType, [u8; 8], bool) {
+    use litchi_ppt::PlaceholderKind as P;
+    use litchi_ppt::writer::spec::SlideLayoutType as G;
+    let preferred = layout_geometry(layout.role);
+    let mut title = None;
+    let mut body = [(0_i64, 0_i64, 0_u8); 4];
+    let mut count = 0;
+    for shape in &layout.shapes {
+        let Some(kind) = shape.placeholder.and_then(|p| ppt_placeholder(p.kind)) else {
+            continue;
+        };
+        match kind {
+            P::MasterDate | P::MasterFooter | P::MasterHeader | P::MasterSlideNumber => continue,
+            P::Title | P::CenterTitle | P::VerticalTitle => {
+                if title.replace(kind as u8).is_some() {
+                    return (G::Blank, [0; 8], true);
+                }
+            },
+            _ => {
+                let Some(slot) = body.get_mut(count) else {
+                    return (G::Blank, [0; 8], true);
+                };
+                let bounds = shape.xfrm.unwrap_or_default();
+                *slot = (bounds.x, bounds.y, kind as u8);
+                count += 1;
+            },
+        }
+    }
+    // Layouts with rows list slots from top to bottom. The remaining
+    // multi-slot forms list the columns from left to right.
+    let sorted_hints = |geometry| {
+        let mut slots = body;
+        slots[..count].sort_by_key(|&(x, y, _)| match geometry {
+            G::TwoRows | G::TwoColumnsRow => (y, x),
+            _ => (x, y),
+        });
+        let mut hints = [0; 8];
+        for (out, p) in hints.iter_mut().zip(
+            title
+                .into_iter()
+                .chain(slots[..count].iter().map(|&(_, _, p)| p)),
+        ) {
+            *out = p;
+        }
+        hints
+    };
+    let hints = sorted_hints(preferred);
+    if preferred.accepts_slide_placeholders(&hints) && (preferred != G::Blank || hints == [0; 8]) {
+        return (preferred, hints, false);
+    }
+    let vertical_pair = count == 2 && body[0].1.abs_diff(body[1].1) > body[0].0.abs_diff(body[1].0);
+    let pair = if vertical_pair {
+        [G::TwoRows, G::TwoColumns]
+    } else {
+        [G::TwoColumns, G::TwoRows]
+    };
+    let mut columns = body;
+    columns[..count].sort_by_key(|&(x, y, _)| (x, y));
+    let two_left =
+        count == 3 && columns[0].0.abs_diff(columns[1].0) < columns[1].0.abs_diff(columns[2].0);
+    let triple = if two_left {
+        [G::TwoRowsColumn, G::ColumnTwoRows]
+    } else {
+        [G::ColumnTwoRows, G::TwoRowsColumn]
+    };
+    for closest in [
+        G::TitleSlide,
+        G::TitleOnly,
+        G::TitleBody,
+        pair[0],
+        pair[1],
+        triple[0],
+        triple[1],
+        G::TwoColumnsRow,
+        G::FourObjects,
+        G::BigObject,
+        G::VerticalTitleBody,
+        G::VerticalTwoRows,
+    ] {
+        let hints = sorted_hints(closest);
+        if closest.accepts_slide_placeholders(&hints) {
+            return (closest, hints, true);
+        }
+    }
+    (G::Blank, [0; 8], true)
+}
+
 struct Writer<'d, 'r, 'o> {
     deck: &'d Deck,
     recorder: &'r mut Recorder<'o>,
@@ -409,22 +499,16 @@ impl Writer<'_, '_, '_> {
             let layout = master
                 .and_then(|master| slide.layout.and_then(|layout| master.layouts.get(layout)));
             if let Some(layout) = layout {
-                let mut placeholders = [0; 8];
-                for (out, kind) in placeholders.iter_mut().zip(
-                    layout
-                        .shapes
-                        .iter()
-                        .filter_map(|s| s.placeholder.and_then(|p| ppt_placeholder(p.kind))),
-                ) {
-                    *out = kind as u8;
+                let (geometry, placeholders, approximated) = layout_hint(layout);
+                if approximated {
+                    self.recorder.degraded(
+                        Category::MastersLayouts,
+                        location,
+                        Reason::Approximated,
+                    )?;
                 }
                 self.builder
-                    .set_slide_layout(
-                        index,
-                        layout_geometry(layout.role),
-                        placeholders,
-                        !slide.hide_master_shapes,
-                    )
+                    .set_slide_layout(index, geometry, placeholders, !slide.hide_master_shapes)
                     .map_err(write_error)?;
             }
             if let Some(fill) = slide

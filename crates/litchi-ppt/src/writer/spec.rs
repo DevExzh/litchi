@@ -41,6 +41,52 @@ pub enum SlideLayoutType {
     VerticalTwoRows = 0x0012,
 }
 
+impl SlideLayoutType {
+    /// Whether the eight placeholder hints form a presentation-slide layout
+    /// permitted by [MS-PPT] 2.5.10. Master-only layouts are excluded.
+    #[must_use]
+    pub fn accepts_slide_placeholders(self, hints: &[u8; 8]) -> bool {
+        use crate::PlaceholderKind as P;
+        const T: u8 = P::Title as u8;
+        const B: u8 = P::Body as u8;
+        const O: u8 = P::Object as u8;
+        const G: u8 = P::Graph as u8;
+        const C: u8 = P::ClipArt as u8;
+        const M: u8 = P::Media as u8;
+        const V: u8 = P::VerticalBody as u8;
+        const VT: u8 = P::VerticalTitle as u8;
+        const CT: u8 = P::CenterTitle as u8;
+        const ST: u8 = P::SubTitle as u8;
+        const TABLE: u8 = P::Table as u8;
+        const ORG: u8 = P::OrgChart as u8;
+        const PIC: u8 = P::Picture as u8;
+        let end = hints.iter().rposition(|&p| p != 0).map_or(0, |i| i + 1);
+        let list = &hints[..end];
+        match self {
+            Self::TitleSlide => matches!(list, [CT, ST] | [T, B]),
+            Self::TitleBody => matches!(list, [T, B | TABLE | ORG | G | O | V]),
+            Self::MasterTitle => false,
+            Self::TitleOnly => matches!(list, [T]),
+            Self::TwoColumns => matches!(
+                list,
+                [T, B, B | G | C | O | M] | [T, G | C | O | M, B] | [T, C, V] | [T, O, O]
+            ),
+            Self::TwoRows => matches!(list, [T, B, O] | [T, O, B]),
+            Self::ColumnTwoRows => matches!(list, [T, B | O, O, O]),
+            Self::TwoRowsColumn => matches!(list, [T, O, O, B | O]),
+            Self::TwoColumnsRow => matches!(list, [T, O, O, B]),
+            Self::FourObjects => matches!(list, [T, O, O, O, O]),
+            Self::BigObject => matches!(list, [O]),
+            Self::Blank => matches!(
+                list,
+                [] | [T, B] | [T, B, O, B, O] | [T, O, B] | [T, PIC, B]
+            ),
+            Self::VerticalTitleBody => matches!(list, [VT, V]),
+            Self::VerticalTwoRows => matches!(list, [VT, V, G]),
+        }
+    }
+}
+
 // =============================================================================
 // Placeholder Types (MS-PPT 2.13.23 PlaceholderType)
 // =============================================================================

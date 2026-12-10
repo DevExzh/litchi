@@ -686,6 +686,11 @@ impl Builder {
         placeholders: [u8; 8],
         show_master_shapes: bool,
     ) -> Result<(), WriteError> {
+        if !layout.accepts_slide_placeholders(&placeholders) {
+            return Err(WriteError::InvalidData(
+                "placeholder hints do not match the slide layout".into(),
+            ));
+        }
         let item = self
             .slides
             .get_mut(slide)
