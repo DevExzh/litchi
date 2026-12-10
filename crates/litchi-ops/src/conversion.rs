@@ -342,7 +342,7 @@ impl File {
         let xlsm = destination
             .extension()
             .is_some_and(|ext| ext.eq_ignore_ascii_case("xlsm"));
-        let options = if target == FileFormat::Xlsx && options.xlsm != xlsm {
+        let options = if target == FileFormat::Xlsx {
             macro_options = options.clone().xlsm(xlsm);
             &macro_options
         } else {

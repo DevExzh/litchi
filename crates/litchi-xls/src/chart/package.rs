@@ -15,7 +15,7 @@ use litchi_ole_common::object::{
 use super::chart_area;
 #[cfg(test)]
 use super::codec::serialize_chart;
-use super::codec::{parse_chart, patch_chart_data};
+use super::codec::{parse_with_details, patch_chart_data};
 use super::model::{CacheKind, Chart, Formula, Limits, Location, Role, Selector, Value};
 use super::wire::EOF;
 use super::wire::{
@@ -37,6 +37,7 @@ pub struct Entry {
 #[derive(Clone)]
 struct StoredChart {
     entry: Entry,
+    details: super::ChartDetails,
     start: usize,
     end: usize,
     #[cfg(test)]
@@ -110,7 +111,7 @@ impl Edit {
         if workbook.len() > limits.max_workbook_bytes {
             return invalid(CHART, "Workbook stream exceeds chart editor limit");
         }
-        let charts = parse_workbook_charts(&workbook, limits, None)?;
+        let charts = parse_workbook_charts(&workbook, limits, None, false)?;
         Ok(Self {
             base,
             package: Some(package),
@@ -774,7 +775,7 @@ impl Edit {
             return invalid(CHART, "chart count exceeds limit");
         }
         let workbook = rewrite_workbook_charts(&self.workbook, original, &desired, self.limits)?;
-        let reparsed = parse_workbook_charts(&workbook, self.limits, None)?;
+        let reparsed = parse_workbook_charts(&workbook, self.limits, None, false)?;
         let actual = reparsed.iter().map(|v| v.entry.clone()).collect::<Vec<_>>();
         if actual != desired {
             return invalid(
@@ -796,7 +797,7 @@ impl Edit {
         if workbook.len() > self.limits.max_workbook_bytes {
             return invalid(CHART, "rewritten Workbook exceeds limit");
         }
-        let charts = parse_workbook_charts(&workbook, self.limits, None)?;
+        let charts = parse_workbook_charts(&workbook, self.limits, None, false)?;
         let workbook: Arc<[u8]> = workbook.into();
         self.package
             .as_mut()
@@ -935,6 +936,34 @@ impl crate::Package {
     /// Returns a typed error for an invalid position, a malformed chart, or a
     /// workbook or chart exceeding the chart reader's bounds.
     pub fn sheet_charts(&self, sheet: usize) -> crate::package::Result<Vec<Entry>> {
+        Ok(self
+            .read_sheet_charts(sheet, false)?
+            .into_iter()
+            .map(|stored| stored.entry)
+            .collect())
+    }
+
+    /// Read charts and their additional layout and caption properties in drawing order.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same sheet, record and limit errors as [`Self::sheet_charts`].
+    pub fn sheet_charts_with_details(
+        &self,
+        sheet: usize,
+    ) -> crate::package::Result<Vec<(Entry, super::ChartDetails)>> {
+        Ok(self
+            .read_sheet_charts(sheet, true)?
+            .into_iter()
+            .map(|stored| (stored.entry, stored.details))
+            .collect())
+    }
+
+    fn read_sheet_charts(
+        &self,
+        sheet: usize,
+        details: bool,
+    ) -> crate::package::Result<Vec<StoredChart>> {
         if self.sheet_catalog()?.get(sheet).is_none() {
             return Err(crate::package::Error::Reader(Error::WorksheetNotFound(
                 sheet.to_string(),
@@ -952,11 +981,8 @@ impl crate::Package {
                 maximum: limits.max_workbook_bytes as u64,
             }));
         }
-        Ok(parse_workbook_charts(&bytes, limits, Some(sheet))
-            .map_err(crate::package::Error::Reader)?
-            .into_iter()
-            .map(|stored| stored.entry)
-            .collect())
+        parse_workbook_charts(&bytes, limits, Some(sheet), details)
+            .map_err(crate::package::Error::Reader)
     }
 
     /// Start a chart edit of this package with the default chart bounds.
@@ -1412,6 +1438,7 @@ fn parse_workbook_charts(
     input: &[u8],
     limits: Limits,
     selected: Option<usize>,
+    include_details: bool,
 ) -> Result<Vec<StoredChart>> {
     let (_, sheets) = bindings(input)?;
     let mut output = Vec::new();
@@ -1426,8 +1453,14 @@ fn parse_workbook_charts(
             if chart_ref.kind() != GraphChartKind::Excel {
                 return invalid(BOF, "chart sheet uses a non-Excel chart grammar");
             }
-            let chart = parse_chart(chart_ref.as_bytes(), limits)?;
+            let mut details = super::ChartDetails::default();
+            let chart = parse_with_details(
+                chart_ref.as_bytes(),
+                limits,
+                include_details.then_some(&mut details),
+            )?;
             output.push(StoredChart {
+                details,
                 entry: Entry {
                     location: Location::ChartSheet {
                         sheet_index: sheet.index,
@@ -1486,8 +1519,14 @@ fn parse_workbook_charts(
                         chart_scan_limits(limits),
                     )
                     .map_err(|error| graph_error(BOF, error))?;
-                    let chart = parse_chart(chart_ref.as_bytes(), limits)?;
+                    let mut details = super::ChartDetails::default();
+                    let chart = parse_with_details(
+                        chart_ref.as_bytes(),
+                        limits,
+                        include_details.then_some(&mut details),
+                    )?;
                     output.push(StoredChart {
+                        details,
                         entry: Entry {
                             location: Location::Embedded {
                                 sheet_index: sheet.index,

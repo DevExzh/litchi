@@ -196,7 +196,7 @@ pub struct Options {
     /// Path exports require a new destination when this option is set.
     pub upgrade_biff8: bool,
     /// Select XLSM output when converting to SpreadsheetML, preserving XLS VBA projects.
-    pub xlsm: bool,
+    pub(crate) xlsm: bool,
     /// The loss policy.
     pub on_loss: OnLoss,
     /// Check the generated output for fidelity losses. Enabled by default.

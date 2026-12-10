@@ -362,7 +362,7 @@ fn translate_sheet(
         conditional_formats: sheet
             .conditional_formats
             .iter()
-            .filter_map(|format| map_conditional(source, format))
+            .map(|format| map_conditional(source, format))
             .collect(),
     };
     for comment in &sheet.comments {
@@ -578,15 +578,14 @@ fn map_validation(validation: &model::Validation) -> leaf::Validation {
 fn map_conditional(
     source: &model::Workbook,
     format: &model::ConditionalFormat,
-) -> Option<leaf::ConditionalFormat> {
-    Some(leaf::ConditionalFormat {
+) -> leaf::ConditionalFormat {
+    leaf::ConditionalFormat {
         ranges: format
             .ranges
             .iter()
             .map(|range| map_range(*range))
             .collect(),
         rule: match &format.rule {
-            model::CfRule::Visual(_) => return None,
             model::CfRule::CellIs { operator, formulas } => leaf::FormatRule::CellIs {
                 operator: map_compare(*operator),
                 formulas: formulas.clone(),
@@ -614,7 +613,7 @@ fn map_conditional(
             }),
         },
         stop_if_true: format.stop_if_true,
-    })
+    }
 }
 
 fn map_compare(value: model::CompareOp) -> leaf::CompareOp {

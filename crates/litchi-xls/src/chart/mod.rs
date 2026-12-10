@@ -25,9 +25,9 @@ pub use litchi_ograph::record::{chart3d, frame, line, marker, pie, series};
 pub use crate::error::Error;
 pub use inventory::{ChartInventory, SemanticCompleteness};
 pub use model::{
-    AreaFormat, Axis, AxisKind, AxisLine, AxisLineKind, Cache, CacheKind, CellRef, DataKind,
-    DataLink, Format, Formula, Group, GroupKind, Kind, Label, Legend, Limits, LineFormat, Location,
-    Raw, Role, Scale, Selector, Series, Source, Tick, Value,
+    AreaFormat, Axis, AxisKind, AxisLine, AxisLineKind, Cache, CacheKind, CellRef, ChartDetails,
+    DataKind, DataLink, Format, Formula, Group, GroupKind, Kind, Label, Legend, Limits, LineFormat,
+    Location, Raw, Role, Scale, Selector, Series, Source, Tick, Value,
 };
 pub use package::build_workbook;
 pub use package::{Commit, Diagnostics, Edit, EditOptions, Entry, LimitKind, Patch};

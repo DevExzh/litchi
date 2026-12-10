@@ -1,14 +1,12 @@
 //! Worksheet and chartsheet drawing parts and their OPC relationships.
 
-use super::{
-    model::Sheet,
-    opc::{PartSpec, Rel, escape},
-};
+use super::opc::{PartSpec, Rel, escape};
 use litchi_opc::constants::relationship_type as rt;
 use std::{collections::HashMap, fmt::Write as _, sync::Arc};
 
 /// Zero-based cell position and offsets in EMUs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Marker {
     /// Cell column.
     pub column: u32,
@@ -21,6 +19,7 @@ pub struct Marker {
 }
 /// How a worksheet drawing follows changes to its underlying cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Behavior {
     /// Follow both corner cells.
     MoveAndResize,
@@ -31,6 +30,7 @@ pub enum Behavior {
 }
 /// Worksheet markers or the absolute viewport of a chartsheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Anchor {
     /// Two source cell markers.
     Cells {
@@ -51,6 +51,7 @@ pub enum Anchor {
 }
 /// One command in a custom DrawingML path.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Command {
     /// Start at the given coordinates.
     Move(i64, i64),
@@ -63,6 +64,7 @@ pub enum Command {
 }
 /// Custom shape path and its local coordinate system.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Path {
     /// Coordinate width.
     pub width: i64,
@@ -77,6 +79,7 @@ pub struct Path {
 }
 /// Editable preset or freeform geometry.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Geometry {
     /// DrawingML preset token.
     Preset(&'static str),
@@ -85,6 +88,7 @@ pub enum Geometry {
 }
 /// Content of a spreadsheet drawing object.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub enum Object {
     /// A shape, optionally containing text.
     Shape {
@@ -113,6 +117,7 @@ pub enum Object {
 }
 /// An object positioned in a spreadsheet drawing.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Drawing {
     /// Owner-relative anchor.
     pub anchor: Anchor,
@@ -128,6 +133,39 @@ pub struct Drawing {
     pub flip_v: bool,
     /// Picture, chart or shape.
     pub object: Object,
+}
+
+impl Marker {
+    /// Cell marker with its horizontal and vertical EMU offsets.
+    pub const fn new(column: u32, row: u32, x: i64, y: i64) -> Self {
+        Self { column, row, x, y }
+    }
+}
+impl Path {
+    /// Empty filled and stroked path in the specified coordinate system.
+    pub fn new(width: i64, height: i64) -> Self {
+        Self {
+            width,
+            height,
+            fill: true,
+            stroke: true,
+            commands: Vec::new(),
+        }
+    }
+}
+impl Drawing {
+    /// An unrotated object at its anchor, with its nonvisual name.
+    pub fn new(anchor: Anchor, name: impl Into<String>, object: Object) -> Self {
+        Self {
+            anchor,
+            name: name.into(),
+            description: None,
+            rotation: 0,
+            flip_h: false,
+            flip_v: false,
+            object,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -206,15 +244,20 @@ fn solid(xml: &mut String, color: u32) {
 }
 
 impl Parts {
-    pub(super) fn append(&mut self, sheet: &Sheet, number: usize, parts: &mut Vec<PartSpec>) {
-        if sheet.drawings.is_empty() {
+    pub(super) fn append(
+        &mut self,
+        drawings: &[Drawing],
+        number: usize,
+        parts: &mut Vec<PartSpec>,
+    ) {
+        if drawings.is_empty() {
             return;
         }
         let mut xml = String::from(
             r#"<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">"#,
         );
         let mut rels = Vec::new();
-        for (i, d) in sheet.drawings.iter().enumerate() {
+        for (i, d) in drawings.iter().enumerate() {
             let end = match d.anchor {
                 Anchor::Cells { from, to, behavior } => {
                     let edit = match behavior {

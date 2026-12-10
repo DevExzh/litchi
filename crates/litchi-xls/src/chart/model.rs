@@ -884,8 +884,6 @@ pub struct Chart {
     pub plot_area_present: bool,
     /// Optional chart title.
     pub title: Option<String>,
-    /// Category, value and series axis titles from chart ObjectLink targets.
-    pub axis_titles: [Option<String>; 3],
     /// Data series in record order.
     pub series: Vec<Series>,
     /// Chart groups in rendering order.
@@ -894,8 +892,6 @@ pub struct Chart {
     pub axes: Vec<Axis>,
     /// Optional legend.
     pub legend: Option<Legend>,
-    /// Office 2007 layout attached to the legend.
-    pub legend_layout: Option<crate::CrtLayout12>,
     /// Cached values used when linked source cells are unavailable.
     pub cached_values: Vec<Cache>,
     /// Supported formatting records in source order.
@@ -904,6 +900,16 @@ pub struct Chart {
     pub data_labels: Vec<Label>,
     /// Records not interpreted by this implementation, retained byte-for-byte.
     pub unknown_records: Vec<Raw>,
+}
+
+/// Additional BIFF chart properties used when translating the chart to another format.
+#[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
+pub struct ChartDetails {
+    /// Category, value and series axis titles from chart ObjectLink targets.
+    pub axis_titles: [Option<String>; 3],
+    /// Office 2007 layout attached to the legend.
+    pub legend_layout: Option<crate::CrtLayout12>,
 }
 
 impl Default for Chart {
@@ -916,7 +922,6 @@ impl Default for Chart {
             sheet_properties: 0x0000_0002,
             plot_area_present: true,
             title: None,
-            axis_titles: Default::default(),
             series: Vec::new(),
             groups: vec![Group {
                 order: 0,
@@ -927,7 +932,6 @@ impl Default for Chart {
             }],
             axes: Vec::new(),
             legend: None,
-            legend_layout: None,
             cached_values: Vec::new(),
             formatting: Vec::new(),
             data_labels: Vec::new(),

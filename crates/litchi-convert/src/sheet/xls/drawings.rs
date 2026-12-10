@@ -53,12 +53,12 @@ pub(super) fn anchor(sheet: &Sheet, source: litchi_xls::SheetAnchor, digit: f64)
                 .or(sheet.default_row_height)
                 .unwrap_or(255)
         };
-        out::Marker {
-            row,
+        out::Marker::new(
             column,
-            x: (i64::from(p.x()) * pixels * 9525 + 512) / 1024,
-            y: (i64::from(p.y()) * i64::from(twips) * 635 + 128) / 256,
-        }
+            row,
+            (i64::from(p.x()) * pixels * 9525 + 512) / 1024,
+            (i64::from(p.y()) * i64::from(twips) * 635 + 128) / 256,
+        )
     };
     out::Anchor::Cells {
         from: marker(source.top_left()),
@@ -205,13 +205,7 @@ fn custom(g: &src::CustomGeometry) -> Option<out::Geometry> {
             i64::from(y) - i64::from(top),
         ))
     });
-    let new_path = || out::Path {
-        width: width.max(1),
-        height: height.max(1),
-        fill: true,
-        stroke: true,
-        commands: Vec::new(),
-    };
+    let new_path = || out::Path::new(width.max(1), height.max(1));
     let mut path = new_path();
     let mut paths = Vec::new();
     if g.segments.is_empty() {
@@ -289,7 +283,7 @@ fn custom(g: &src::CustomGeometry) -> Option<out::Geometry> {
 pub(super) fn add(
     package: &src::Reader<'_>,
     sheet: &mut Sheet,
-    features: &mut src::Features,
+    features: &mut src::DrawingContent,
     images: &mut Images,
     index: usize,
     digit: f64,
@@ -303,7 +297,8 @@ pub(super) fn add(
     for _ in 0..features.drawing_groups {
         rec.dropped(Category::Shapes, location, Reason::NotYetSupported)?;
     }
-    for d in features.drawings.drain(..) {
+    for content in features.drawings.drain(..) {
+        let d = content.drawing;
         let category = if d.kind == src::DrawingKind::Picture {
             Category::Images
         } else {
@@ -315,7 +310,7 @@ pub(super) fn add(
         };
         let object = match d.kind {
             src::DrawingKind::Picture => {
-                let Some(id) = d.picture_id else {
+                let Some(id) = content.picture_id else {
                     rec.dropped(category, location, Reason::NotRepresentable)?;
                     continue;
                 };
@@ -332,7 +327,7 @@ pub(super) fn add(
                         .find(|(s, _)| *s == code)
                         .map(|(_, p)| *p),
                 };
-                let geometry = if let Some(g) = d.geometry.as_ref().and_then(custom) {
+                let geometry = if let Some(g) = content.geometry.as_ref().and_then(custom) {
                     g
                 } else if let Some(name) = preset {
                     out::Geometry::Preset(name)
@@ -356,18 +351,16 @@ pub(super) fn add(
                 }
             },
         };
-        objects.push((
-            d.order,
-            out::Drawing {
-                anchor: anchor(sheet, source_anchor, digit),
-                name: d.name.unwrap_or_else(|| format!("Object {}", d.object_id)),
-                description: d.description,
-                rotation: (d.rotation * 60000.0).round() as i32,
-                flip_h: d.flip_h,
-                flip_v: d.flip_v,
-                object,
-            },
-        ));
+        let mut drawing = out::Drawing::new(
+            anchor(sheet, source_anchor, digit),
+            d.name.unwrap_or_else(|| format!("Object {}", d.object_id)),
+            object,
+        );
+        drawing.description = d.description;
+        drawing.rotation = (d.rotation * 60000.0).round() as i32;
+        drawing.flip_h = d.flip_h;
+        drawing.flip_v = d.flip_v;
+        objects.push((content.order, drawing));
     }
     Ok(objects)
 }

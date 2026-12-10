@@ -33,11 +33,12 @@ pub(crate) fn read(
     package: &Package,
     target: FileFormat,
     recorder: &mut Recorder<'_>,
-) -> Result<Workbook> {
+) -> Result<(Workbook, litchi_xlsx::authoring::ObjectParts)> {
     let reader = package
         .reader_ref()
         .map_err(|error| Error::read(FileFormat::Xls, error))?;
     let mut workbook = Workbook::default();
+    let mut parts = litchi_xlsx::authoring::ObjectParts::default();
     let tabs = reader.sheets();
     let sheet_names: Vec<String> = tabs.iter().map(|tab| tab.name().to_owned()).collect();
     let context = Context::new(reader, &sheet_names);
@@ -135,55 +136,48 @@ pub(crate) fn read(
         let mut has_chart = chart_sheet;
         let mut anchors = Vec::new();
         let mut objects = Vec::new();
-        if tab.parsed_worksheet_index().is_some() {
+        if let Some(reader_view) = &features_reader
+            && let Some(ws) = tab
+                .parsed_worksheet_index()
+                .and_then(|i| reader.xls_worksheet(i).ok())
+            && let Ok(records) = reader_view.worksheet(index)
+        {
+            has_chart |= records.has_chart();
             let selection = if target == FileFormat::Xlsx {
-                F::NOTES
-                    | F::HYPERLINKS
-                    | F::DRAWING_CONTENT
-                    | F::VALIDATIONS
-                    | F::AUTO_FILTER
-                    | F::PAGE_BREAKS
+                F::NOTES | F::HYPERLINKS | F::VALIDATIONS | F::AUTO_FILTER | F::PAGE_BREAKS
             } else {
                 F::ALL
             };
-            if let Some(reader_view) = &features_reader {
-                let mut features = reader_view
-                    .read(index, selection)
-                    .or_else(|e| {
-                        if target == FileFormat::Xlsx {
-                            reader_view.read(index, F::DRAWING_CONTENT)
-                        } else {
-                            Err(e)
-                        }
-                    })
-                    .unwrap_or_default();
-                has_chart |= features.has_chart;
-                anchors = std::mem::take(&mut features.chart_anchors);
-                if target == FileFormat::Xlsx {
-                    objects = super::drawings::add(
-                        reader_view,
-                        sheet,
-                        &mut features,
-                        &mut images,
-                        index,
-                        digit,
-                        recorder,
-                    )?;
-                    if let Some(ws) = tab
-                        .parsed_worksheet_index()
-                        .and_then(|i| reader.xls_worksheet(i).ok())
-                    {
-                        features.formats = ws.conditional_rules(palette);
-                    }
-                } else if !features.drawings.is_empty() {
+            let mut features = records.features(selection).unwrap_or_default();
+            let formats = if target == FileFormat::Xlsx {
+                let mut drawing = records.drawing_content();
+                anchors = std::mem::take(&mut drawing.chart_anchors);
+                objects = super::drawings::add(
+                    reader_view,
+                    sheet,
+                    &mut drawing,
+                    &mut images,
+                    index,
+                    digit,
+                    recorder,
+                )?;
+                ws.visual_rules(palette)
+            } else {
+                if !features.drawings.is_empty() {
                     recorder.dropped(
                         Category::Shapes,
                         Location::Sheet { sheet: index },
                         Reason::NotYetSupported,
                     )?;
                 }
-                read_features(features, target, index, sheet, recorder)?;
-            }
+                std::mem::take(&mut features.formats)
+                    .into_iter()
+                    .map(|f| (f, Default::default()))
+                    .collect()
+            };
+            read_features(
+                features, formats, target, index, sheet, &mut parts, recorder,
+            )?;
         }
         if has_chart {
             if target == FileFormat::Xlsx {
@@ -206,25 +200,24 @@ pub(crate) fn read(
             }
         }
         objects.sort_by_key(|(order, _)| *order);
-        workbook.sheets[index]
-            .drawings
-            .extend(objects.into_iter().map(|(_, d)| d));
+        for (_, drawing) in objects {
+            parts.add_drawing(index, drawing);
+        }
     }
     if target == FileFormat::Xlsx && recorder.options().xlsm {
         match package.vba_project_bin() {
             Ok(Some(project)) => {
-                workbook.vba_project = Some(project.into());
-                workbook.code_name = reader
-                    .vba_metadata()
-                    .workbook_code_name()
-                    .map(str::to_owned);
-                for (sheet, tab) in workbook.sheets.iter_mut().zip(tabs) {
-                    if let Some(index) = tab.parsed_worksheet_index() {
-                        sheet.code_name = reader
-                            .xls_worksheet(index)
-                            .ok()
-                            .and_then(|ws| ws.vba_code_name())
-                            .map(str::to_owned);
+                parts.set_vba_project(project);
+                if let Some(name) = reader.vba_metadata().workbook_code_name() {
+                    parts.set_workbook_code_name(name);
+                }
+                for (sheet, tab) in tabs.iter().enumerate() {
+                    if let Some(name) = tab
+                        .parsed_worksheet_index()
+                        .and_then(|i| reader.xls_worksheet(i).ok())
+                        .and_then(|ws| ws.vba_code_name())
+                    {
+                        parts.set_sheet_code_name(sheet, name);
                     }
                 }
                 recorder.converted(Category::Macros, 1);
@@ -248,7 +241,7 @@ pub(crate) fn read(
         }
     }
     workbook.external_books = context.books.clone();
-    Ok(workbook)
+    Ok((workbook, parts))
 }
 
 fn unreadable_vba(error: litchi_xls::package::Error, recorder: &mut Recorder<'_>) -> Result<()> {
@@ -1333,9 +1326,14 @@ fn rendered(text: Option<&str>) -> Option<crate::sheet::formula::Expr> {
 /// and page breaks of one sheet.
 fn read_features(
     features: litchi_xls::sheet_features::Features,
+    formats: Vec<(
+        litchi_xls::sheet_features::ConditionalFormat,
+        litchi_xls::sheet_features::VisualDetails,
+    )>,
     target: FileFormat,
     index: usize,
     sheet: &mut Sheet,
+    parts: &mut litchi_xlsx::authoring::ObjectParts,
     recorder: &mut Recorder<'_>,
 ) -> Result<()> {
     use crate::sheet::model::{CfRule, CompareOp, ConditionalFormat, DvKind, Dxf, Validation};
@@ -1397,7 +1395,7 @@ fn read_features(
             formula2: rendered(validation.formula2.as_deref()),
         });
     }
-    for format in features.formats {
+    for (format, details) in formats {
         let Some(rule) = format.rule else {
             recorder.dropped(
                 Category::ConditionalFormatting,
@@ -1427,7 +1425,7 @@ fn read_features(
             RuleType::ColorScale | RuleType::DataBar | RuleType::IconSet
                 if target == FileFormat::Xlsx =>
             {
-                let Some(visual) = super::visual::rule(&rule) else {
+                let Some(visual) = super::visual::rule(&rule, &details) else {
                     recorder.dropped(
                         Category::ConditionalFormatting,
                         location,
@@ -1435,7 +1433,14 @@ fn read_features(
                     )?;
                     continue;
                 };
-                CfRule::Visual(visual)
+                parts.add_visual_rule(
+                    index,
+                    sheet.conditional_formats.len(),
+                    format.ranges.iter().map(area).collect(),
+                    visual,
+                    rule.stop_if_true,
+                );
+                continue;
             },
             RuleType::TopN => CfRule::Top {
                 top: !rule.bottom,

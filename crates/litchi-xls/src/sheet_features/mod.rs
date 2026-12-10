@@ -37,8 +37,8 @@ pub use equation::{Equation, EquationKind, MAX_EQUATION_NATIVE_BYTES};
 
 pub use read::{
     AutoFilter, ChartAnchor, ColorScale, ConditionalFormat, CustomGeometry, DataBar, Drawing,
-    DrawingKind, Features, Fill, FormatColor, IconSet, Line, Note, Rule, RuleType, SheetSettings,
-    Style, Threshold, Validation,
+    DrawingContent, DrawingKind, DrawingObject, Features, Fill, FormatColor, IconSet, Line, Note,
+    Rule, RuleType, SheetSettings, Style, Threshold, Validation, VisualDetails,
 };
 
 /// A zero-based inclusive cell rectangle of the BIFF8 grid.
@@ -131,10 +131,9 @@ impl FeatureSet {
     pub const AUTO_FILTER: Self = Self(1 << 5);
     /// Manual page breaks.
     pub const PAGE_BREAKS: Self = Self(1 << 6);
-    /// Every kind.
+    /// Every feature returned in [`Features`]. Use [`WorksheetRecords::drawing_content`]
+    /// for publishing geometry and picture references.
     pub const ALL: Self = Self(0x7f);
-    /// Drawing geometry, picture identifiers and chart anchors, without loading the blip store.
-    pub const DRAWING_CONTENT: Self = Self(1 << 7);
 
     /// Whether every kind of `other` is selected.
     #[must_use]
@@ -248,6 +247,7 @@ impl Package {
 }
 
 /// A read-only view of worksheet feature records sharing the workbook stream and tab catalog.
+#[non_exhaustive]
 pub struct Reader<'a> {
     package: &'a Package,
     bytes: std::sync::Arc<[u8]>,
@@ -255,25 +255,65 @@ pub struct Reader<'a> {
     limits: crate::SourceLimits,
 }
 
+/// The record layout of one worksheet within a feature reader.
+#[non_exhaustive]
+pub struct WorksheetRecords<'a> {
+    reader: &'a Reader<'a>,
+    index: usize,
+    layout: stream::Sheet,
+}
+
 impl Reader<'_> {
-    /// Read selected records of one worksheet in the captured workbook.
+    /// Locate a worksheet once for multiple independent projections.
     ///
     /// # Errors
     ///
-    /// Returns an error for a tab without a worksheet grid or an invalid selected record.
+    /// Returns an error for an invalid sheet or malformed record framing.
+    pub fn worksheet(&self, index: usize) -> crate::package::Result<WorksheetRecords<'_>> {
+        let start = self.globals.worksheet(index)?;
+        Ok(WorksheetRecords {
+            reader: self,
+            index,
+            layout: stream::Sheet::parse(&self.bytes, start)?,
+        })
+    }
+    /// Read selected worksheet features at the given catalog position.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for an invalid sheet or unreadable selected records.
     pub fn read(&self, sheet: usize, select: FeatureSet) -> crate::package::Result<Features> {
-        let start = self.globals.worksheet(sheet)?;
-        let layout = stream::Sheet::parse(&self.bytes, start)?;
+        self.worksheet(sheet)?.features(select)
+    }
+}
+
+impl WorksheetRecords<'_> {
+    /// Whether the worksheet contains an embedded chart substream.
+    pub fn has_chart(&self) -> bool {
+        self.layout.records.iter().skip(1).any(|r| {
+            r.kind == stream::BOF && stream::u16_at(r.payload(&self.reader.bytes), 2) == 0x0020
+        })
+    }
+    /// Project geometry, picture references and chart anchors without decoding image bytes.
+    pub fn drawing_content(&self) -> DrawingContent {
+        read::drawing_content(&self.reader.bytes, &self.layout)
+    }
+    /// Read the requested worksheet features.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a selected record is invalid.
+    pub fn features(&self, select: FeatureSet) -> crate::package::Result<Features> {
         let mut features = read::read(
-            &self.bytes,
-            &self.globals,
-            &layout,
-            sheet,
+            &self.reader.bytes,
+            &self.reader.globals,
+            &self.layout,
+            self.index,
             select,
-            &self.limits,
+            &self.reader.limits,
         )?;
         if select.contains(FeatureSet::NOTES)
-            && let Some(notes) = self.package.legacy_notes(sheet)
+            && let Some(notes) = self.reader.package.legacy_notes(self.index)
         {
             features.notes.try_reserve(notes.len()).map_err(|source| {
                 crate::package::Error::Allocation {

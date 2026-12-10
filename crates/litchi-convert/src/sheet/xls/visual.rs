@@ -48,7 +48,7 @@ fn threshold(t: &src::Threshold) -> Option<cf::Value> {
     })
 }
 
-pub(super) fn rule(source: &src::Rule) -> Option<VisualRule> {
+pub(super) fn rule(source: &src::Rule, details: &src::VisualDetails) -> Option<VisualRule> {
     use cf::IconSet::*;
     const SETS: [cf::IconSet; 17] = [
         ThreeArrows,
@@ -76,7 +76,7 @@ pub(super) fn rule(source: &src::Rule) -> Option<VisualRule> {
                 thresholds: vec![threshold(&bar.min)?, threshold(&bar.max)?],
                 colors: vec![cf::NamedColor {
                     role: cf::ColorRole::Color,
-                    color: color(bar.format_color)?,
+                    color: color(*details.colors.first()?)?,
                 }],
                 min_length: bar.min_length.into(),
                 max_length: bar.max_length.into(),
@@ -84,7 +84,7 @@ pub(super) fn rule(source: &src::Rule) -> Option<VisualRule> {
                 border: false,
                 gradient: true,
                 axis_position: cf::Axis::None,
-                direction: if bar.right_to_left {
+                direction: if details.right_to_left {
                     cf::Direction::RightToLeft
                 } else {
                     cf::Direction::LeftToRight
@@ -102,7 +102,7 @@ pub(super) fn rule(source: &src::Rule) -> Option<VisualRule> {
                     .iter()
                     .map(|(t, _)| threshold(t))
                     .collect::<Option<_>>()?,
-                colors: scale
+                colors: details
                     .colors
                     .iter()
                     .copied()
@@ -119,7 +119,7 @@ pub(super) fn rule(source: &src::Rule) -> Option<VisualRule> {
             let thresholds = icons
                 .thresholds
                 .iter()
-                .zip(&icons.inclusive)
+                .zip(&details.inclusive)
                 .map(|(t, inclusive)| {
                     let mut value = threshold(t)?;
                     value.greater_than_or_equal = *inclusive;

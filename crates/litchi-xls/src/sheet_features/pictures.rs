@@ -5,6 +5,7 @@ use litchi_odraw::{Record, image};
 
 /// Indexed OfficeArt picture store. The files share the reassembled drawing
 /// group and each requested BLIP is decoded independently.
+#[non_exhaustive]
 pub struct Pictures {
     bytes: Vec<u8>,
     starts: Vec<usize>,

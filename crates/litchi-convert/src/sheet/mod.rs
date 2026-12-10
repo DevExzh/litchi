@@ -102,9 +102,9 @@ fn xls_xlsx_output(
     options: &Options,
 ) -> Result<Converted<(Vec<u8>, litchi_xlsx::Package)>> {
     let mut recorder = Recorder::new(options);
-    let workbook = xls::read::read(source, FileFormat::Xlsx, &mut recorder)?;
+    let (workbook, objects) = xls::read::read(source, FileFormat::Xlsx, &mut recorder)?;
     let pivots = xls::pivots::read(source, &workbook, &mut recorder)?;
-    write_and_open_xlsx(workbook, pivots, recorder)
+    write_and_open_xlsx(workbook, pivots, objects, recorder)
 }
 
 /// Converts an XLS workbook into an XLSB package.
@@ -118,7 +118,7 @@ pub fn xls_to_xlsb(
     options: &Options,
 ) -> Result<Converted<litchi_xlsb::Package>> {
     let mut recorder = Recorder::new(options);
-    let mut workbook = xls::read::read(source, FileFormat::Xlsb, &mut recorder)?;
+    let (mut workbook, _) = xls::read::read(source, FileFormat::Xlsb, &mut recorder)?;
     names::sanitize(&mut workbook, &mut recorder)?;
     let package = xlsb::write::write(&workbook, &mut recorder)?;
     Ok(recorder.finish(package))
@@ -185,6 +185,7 @@ pub fn xlsb_to_xlsx(
     finish_xlsx(
         workbook,
         litchi_xlsx::authoring::PivotParts::default(),
+        Default::default(),
         recorder,
     )
 }
@@ -193,17 +194,19 @@ pub fn xlsb_to_xlsx(
 fn finish_xlsx(
     workbook: model::Workbook,
     pivots: litchi_xlsx::authoring::PivotParts,
+    objects: litchi_xlsx::authoring::ObjectParts,
     recorder: Recorder<'_>,
 ) -> Result<Converted<litchi_xlsx::Package>> {
-    Ok(write_and_open_xlsx(workbook, pivots, recorder)?.map(|(_, package)| package))
+    Ok(write_and_open_xlsx(workbook, pivots, objects, recorder)?.map(|(_, package)| package))
 }
 
 fn write_and_open_xlsx(
     workbook: model::Workbook,
     pivots: litchi_xlsx::authoring::PivotParts,
+    objects: litchi_xlsx::authoring::ObjectParts,
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<(Vec<u8>, litchi_xlsx::Package)>> {
-    let bytes = xlsx::write::write(&workbook, pivots, &mut recorder)?;
+    let bytes = xlsx::write::write(&workbook, pivots, objects, &mut recorder)?;
     let package = litchi_xlsx::Package::from_bytes_with_options(
         &bytes,
         xlsx_open_options(recorder.options())?,

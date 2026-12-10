@@ -893,22 +893,9 @@ pub struct Validation {
     pub formula2: Option<Expr>,
 }
 
-/// Visual rules representable by core SpreadsheetML or the x14 extension.
-#[derive(Debug, Clone, PartialEq)]
-pub enum VisualRule {
-    /// Color ramp and its thresholds.
-    ColorScale(crate::conditional_formatting::ColorScale),
-    /// Data-bar limits, direction and color.
-    DataBar(crate::conditional_formatting::DataBar),
-    /// Icon family and its thresholds.
-    IconSet(crate::conditional_formatting::Icons<crate::conditional_formatting::IconSet>),
-}
-
 /// The test of a conditional-format rule.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CfRule {
-    /// A visual comparison of the values in a range.
-    Visual(VisualRule),
     CellIs {
         operator: CompareOp,
         formulas: Vec<Expr>,
@@ -942,13 +929,9 @@ pub struct SheetProtection {
 /// A worksheet, chart sheet or macro sheet.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Sheet {
-    /// Drawing objects in stacking order.
-    pub drawings: Vec<super::drawing::Drawing>,
     pub name: String,
     pub kind: SheetKind,
     pub visibility: Visibility,
-    /// VBA document-module code name, when publishing a macro-enabled workbook.
-    pub code_name: Option<String>,
     pub tab_color: Option<Color>,
     /// Cells sorted by row, then column.
     pub cells: Vec<Cell>,
@@ -1128,10 +1111,6 @@ pub struct Workbook {
     pub active_sheet: usize,
     pub first_visible_sheet: usize,
     pub date1904: bool,
-    /// VBA workbook module code name.
-    pub code_name: Option<String>,
-    /// Standalone MS-OVBA storage for macro-enabled publication.
-    pub vba_project: Option<std::sync::Arc<Vec<u8>>>,
     pub names: Vec<DefinedName>,
     pub styles: Styles,
     pub strings: Vec<RichText>,

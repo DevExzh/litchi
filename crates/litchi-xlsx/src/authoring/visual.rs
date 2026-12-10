@@ -1,6 +1,6 @@
 //! Core visual conditional formats and their paired Office 2010 data bars.
 
-use super::model::{CfRule, ConditionalFormat, Sheet, VisualRule};
+use super::objects::{SheetObjects, VisualFormat, VisualRule};
 use super::opc::escape;
 use super::write::sqref;
 use crate::conditional_formatting::{Color, Value};
@@ -49,13 +49,8 @@ fn id(sheet: usize, priority: usize) -> String {
     )
 }
 
-pub(super) fn core(
-    xml: &mut String,
-    rule: &VisualRule,
-    format: &ConditionalFormat,
-    sheet: usize,
-    priority: usize,
-) {
+pub(super) fn core(xml: &mut String, format: &VisualFormat, sheet: usize, priority: usize) {
+    let rule = &format.rule;
     let kind = match rule {
         VisualRule::ColorScale(_) => "colorScale",
         VisualRule::IconSet(_) => "iconSet",
@@ -112,10 +107,22 @@ pub(super) fn core(
     xml.push_str("</cfRule></conditionalFormatting>");
 }
 
-pub(super) fn extensions(xml: &mut String, sheet: &Sheet, sheet_index: usize) {
+pub(super) fn extensions(
+    xml: &mut String,
+    sheet: &super::model::Sheet,
+    objects: &SheetObjects,
+    sheet_index: usize,
+) {
     let mut started = false;
-    for (index, format) in sheet.conditional_formats.iter().enumerate() {
-        let CfRule::Visual(VisualRule::DataBar(bar)) = &format.rule else {
+    if objects.visuals.is_empty() {
+        return;
+    }
+    for (index, format) in objects.formats(sheet).enumerate() {
+        let super::objects::Format::Visual(format) = format else {
+            continue;
+        };
+        let priority = index + 1;
+        let VisualRule::DataBar(bar) = &format.rule else {
             continue;
         };
         if !started {
@@ -125,7 +132,7 @@ pub(super) fn extensions(xml: &mut String, sheet: &Sheet, sheet_index: usize) {
         let _ = write!(
             xml,
             "<x14:conditionalFormatting><x14:cfRule type=\"dataBar\" id=\"{}\"><x14:dataBar minLength=\"{}\" maxLength=\"{}\" showValue=\"{}\" direction=\"{}\" axisPosition=\"{}\">",
-            id(sheet_index, index + 1),
+            id(sheet_index, priority),
             bar.min_length,
             bar.max_length,
             u8::from(bar.show_value),

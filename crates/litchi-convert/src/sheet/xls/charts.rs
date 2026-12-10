@@ -306,6 +306,7 @@ fn local_cache(
 
 fn encode(
     entry: src::Entry,
+    details: src::ChartDetails,
     context: &impl biff8::DecodeContext,
     book: &Workbook,
 ) -> Option<(Vec<u8>, bool)> {
@@ -319,7 +320,7 @@ fn encode(
     }
     if let Some(legend) = source.legend {
         chart.legend = Some(dst::Legend::new(
-            match source
+            match details
                 .legend_layout
                 .as_ref()
                 .map_or(legend.position, |v| v.auto_layout_type())
@@ -509,7 +510,7 @@ fn encode(
                 2,
             )));
     }
-    for (axis, title) in chart.plot_area.axes.iter_mut().zip(source.axis_titles) {
+    for (axis, title) in chart.plot_area.axes.iter_mut().zip(details.axis_titles) {
         axis.common_mut().title = title.map(dst::TitleText::from_string);
     }
     let mut bytes = Vec::new();
@@ -528,14 +529,14 @@ pub(super) fn read(
     let sheet = &book.sheets[index];
     let mut drawings = Vec::new();
     let loc = Location::Sheet { sheet: index };
-    let Ok(entries) = source.sheet_charts(index) else {
+    let Ok(entries) = source.sheet_charts_with_details(index) else {
         rec.dropped(Category::Charts, loc, Reason::UnreadableSource)?;
         return Ok(drawings);
     };
     if entries.is_empty() {
         rec.dropped(Category::Charts, loc, Reason::UnreadableSource)?;
     }
-    for entry in entries {
+    for (entry, details) in entries {
         let omissions = [
             (!entry.chart.formatting.is_empty(), ChartFeature::Formatting),
             (!entry.chart.data_labels.is_empty(), ChartFeature::Labels),
@@ -569,7 +570,7 @@ pub(super) fn read(
             .and_then(|h| h.name.clone())
             .or_else(|| entry.chart.title.clone())
             .unwrap_or_else(|| format!("Chart {}", drawings.len() + 1));
-        let Some((xml, lost)) = encode(entry, context, book) else {
+        let Some((xml, lost)) = encode(entry, details, context, book) else {
             rec.dropped(Category::Charts, loc, Reason::NotYetSupported)?;
             continue;
         };
@@ -584,15 +585,7 @@ pub(super) fn read(
         rec.converted(Category::Charts, 1);
         drawings.push((
             order,
-            draw::Drawing {
-                anchor: placement,
-                name,
-                description: None,
-                rotation: 0,
-                flip_h: false,
-                flip_v: false,
-                object: draw::Object::Chart(xml.into()),
-            },
+            draw::Drawing::new(placement, name, draw::Object::Chart(xml.into())),
         ));
     }
     if sheet.kind == SheetKind::Chart && !drawings.is_empty() {

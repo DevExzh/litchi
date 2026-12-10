@@ -18,14 +18,6 @@ pub struct Features {
     pub hyperlinks: Vec<crate::hyperlinks::Hyperlink>,
     /// Pictures and shapes, in drawing order.
     pub drawings: Vec<Drawing>,
-    /// Embedded chart object IDs and their worksheet anchors in drawing order.
-    pub chart_anchors: Vec<ChartAnchor>,
-    /// Whether the worksheet contains a chart BOF.
-    pub has_chart: bool,
-    /// Whether a drawing exists but its OfficeArt structure could not be projected.
-    pub drawing_unreadable: bool,
-    /// Number of OfficeArt groups omitted from the top-level shape projection.
-    pub drawing_groups: usize,
     /// Conditional formats (`CondFmt` and `CondFmt12`), in record order.
     pub formats: Vec<ConditionalFormat>,
     /// Data validations (`Dv`), in record order.
@@ -38,8 +30,37 @@ pub struct Features {
     pub column_breaks: Vec<PageBreak>,
 }
 
+/// A drawing object and the additional information needed to publish it.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct DrawingObject {
+    /// Shape metadata, text and appearance.
+    pub drawing: Drawing,
+    /// Index in the source drawing.
+    pub order: usize,
+    /// One-based reference into the workbook picture store.
+    pub picture_id: Option<u32>,
+    /// Freeform geometry, if present.
+    pub geometry: Option<CustomGeometry>,
+}
+
+/// Positioned chart frames and OfficeArt objects in one worksheet.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct DrawingContent {
+    /// Shapes and pictures in stacking order.
+    pub drawings: Vec<DrawingObject>,
+    /// Chart frame anchors and object identifiers.
+    pub chart_anchors: Vec<ChartAnchor>,
+    /// A drawing was present but unreadable.
+    pub drawing_unreadable: bool,
+    /// Groups without a top-level shape projection.
+    pub drawing_groups: usize,
+}
+
 /// Host object and placement of an embedded chart in OfficeArt stacking order.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ChartAnchor {
     /// BIFF chart object identifier.
     pub object_id: u16,
@@ -104,6 +125,7 @@ pub enum Line {
 
 /// The path coordinate system, vertices and MSOPATHINFO instructions of a freeform.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct CustomGeometry {
     /// Left, top, right and bottom of the coordinate system.
     pub bounds: [i32; 4],
@@ -166,12 +188,6 @@ fn custom_geometry(object: &Object) -> Option<CustomGeometry> {
 /// A picture or shape of a worksheet drawing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawing {
-    /// Index in the worksheet drawing, including other object types.
-    pub order: usize,
-    /// One-based blip store entry, when this picture has one.
-    pub picture_id: Option<u32>,
-    /// The decoded custom path when drawing content was requested.
-    pub geometry: Option<CustomGeometry>,
     /// Picture or shape.
     pub kind: DrawingKind,
     /// The `Obj` identifier.
@@ -214,6 +230,7 @@ pub struct Threshold {
 
 /// A CFColor retaining the original palette index or theme and tint.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct FormatColor {
     /// XColorType (indexed, RGB, or theme).
     pub kind: u32,
@@ -225,8 +242,6 @@ pub struct FormatColor {
 /// A color scale.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorScale {
-    /// The source colors, in threshold order.
-    pub colors: Vec<FormatColor>,
     /// Each control point and its color (`0xRRGGBB`).
     pub points: Vec<(Threshold, Option<u32>)>,
 }
@@ -234,10 +249,6 @@ pub struct ColorScale {
 /// A data bar.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DataBar {
-    /// The source color including its tint.
-    pub format_color: FormatColor,
-    /// Whether the bar starts at the right edge of the cell.
-    pub right_to_left: bool,
     /// The bar color (`0xRRGGBB`).
     pub color: Option<u32>,
     /// The minimum.
@@ -255,8 +266,6 @@ pub struct DataBar {
 /// An icon set.
 #[derive(Debug, Clone, PartialEq)]
 pub struct IconSet {
-    /// Whether equality selects the icon at each threshold.
-    pub inclusive: Vec<bool>,
     /// `iIconSet`.
     pub icon_set: u8,
     /// `fReverse`.
@@ -544,50 +553,15 @@ pub(super) fn read(
         }
         out.hyperlinks = collector.finish();
     }
-    let content = select.contains(FeatureSet::DRAWING_CONTENT);
-    if content || select.contains(FeatureSet::DRAWINGS) {
-        out.has_chart = layout
-            .records
+    if select.contains(FeatureSet::DRAWINGS)
+        && let Some(block) = Block::parse(stream_bytes, layout)?
+    {
+        let store = drawing_store(stream_bytes, globals)?;
+        out.drawings = block
+            .objects
             .iter()
-            .skip(1)
-            .any(|r| r.kind == stream::BOF && u16_at(r.payload(stream_bytes), 2) == 0x0020);
-    }
-    if content || select.contains(FeatureSet::DRAWINGS) {
-        let block = match Block::parse(stream_bytes, layout) {
-            Ok(block) => block,
-            Err(_) if content => {
-                out.drawing_unreadable = true;
-                None
-            },
-            Err(e) => return Err(e),
-        };
-        if let Some(block) = block {
-            let store = if content {
-                Vec::new()
-            } else {
-                drawing_store(stream_bytes, globals)?
-            };
-            for (order, object) in block.objects.iter().enumerate() {
-                if let Some(mut drawing) = drawing_of(object, &store) {
-                    if content && object.prop(0x0145).is_some() {
-                        drawing.geometry = custom_geometry(object);
-                    }
-                    drawing.order = order;
-                    out.drawings.push(drawing);
-                } else if content {
-                    if let Some((5, id)) = object.obj {
-                        out.chart_anchors.push(ChartAnchor {
-                            object_id: id,
-                            order,
-                            name: object.complex_text(0x0380),
-                            anchor: object.anchor.as_ref().and_then(sheet_anchor),
-                        });
-                    } else if object.group {
-                        out.drawing_groups += 1;
-                    }
-                }
-            }
-        }
+            .filter_map(|object| drawing_of(object, &store))
+            .collect();
     }
     if select.contains(FeatureSet::FORMATS) {
         out.formats = formats(stream_bytes, globals, layout, context.as_ref())?;
@@ -624,6 +598,38 @@ pub(super) fn read(
     }
     let _ = DVAL;
     Ok(out)
+}
+
+pub(super) fn drawing_content(stream: &[u8], layout: &Sheet) -> DrawingContent {
+    let mut out = DrawingContent::default();
+    let block = match Block::parse(stream, layout) {
+        Ok(Some(block)) => block,
+        Ok(None) => return out,
+        Err(_) => {
+            out.drawing_unreadable = true;
+            return out;
+        },
+    };
+    for (order, object) in block.objects.iter().enumerate() {
+        if let Some(drawing) = drawing_of(object, &[]) {
+            out.drawings.push(DrawingObject {
+                drawing,
+                order,
+                picture_id: object.prop(0x0104).map(|p| p.value),
+                geometry: object.prop(0x0145).and_then(|_| custom_geometry(object)),
+            });
+        } else if let Some((5, id)) = object.obj {
+            out.chart_anchors.push(ChartAnchor {
+                object_id: id,
+                order,
+                name: object.complex_text(0x0380),
+                anchor: object.anchor.as_ref().and_then(sheet_anchor),
+            });
+        } else if object.group {
+            out.drawing_groups += 1;
+        }
+    }
+    out
 }
 
 pub(super) fn breaks(payload: &[u8]) -> Vec<PageBreak> {
@@ -831,9 +837,6 @@ pub(super) fn drawing_of(object: &Object, store: &[(u8, u32)]) -> Option<Drawing
         .and_then(|prop| store.get((prop.value as usize).checked_sub(1)?))
         .map(|(win, size)| (drawing::content_type(*win), *size));
     Some(Drawing {
-        order: 0,
-        picture_id: object.prop(0x0104).map(|p| p.value),
-        geometry: None,
         kind,
         object_id,
         shape_id: object.shape_id,
@@ -889,7 +892,7 @@ fn formats(
                 rule: formatting
                     .rules()
                     .first()
-                    .map(|rule| rule12(rule, &palette)),
+                    .map(|rule| rule12(rule, &palette, None)),
             });
         } else {
             let Some(formatting) = legacy.next() else {
@@ -916,19 +919,44 @@ fn formats(
     Ok(out)
 }
 
+/// Additional colors and options for publishing an Office 2007 visual rule.
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct VisualDetails {
+    /// BIFF colors with their source kind and tint, in threshold order.
+    pub colors: Vec<FormatColor>,
+    /// Data bars grow from the right edge.
+    pub right_to_left: bool,
+    /// Per-icon equality flags.
+    pub inclusive: Vec<bool>,
+}
+
 impl crate::Worksheet {
     /// Project every conditional rule from the parsed worksheet, including CF12
     /// rules attached to a legacy range by CFEx. Rules are in priority order.
-    pub fn conditional_rules(&self, palette: &crate::Palette) -> Vec<ConditionalFormat> {
+    pub fn visual_rules(
+        &self,
+        palette: &crate::Palette,
+    ) -> Vec<(ConditionalFormat, VisualDetails)> {
         let extensions = self.conditional_format_extensions();
         let mut formats = Vec::new();
-        let mut add = |ranges: &[crate::ConditionalFormatRange], future, rule: Rule| {
-            formats.push(ConditionalFormat {
-                ranges: ranges.iter().map(area_of).collect(),
-                future,
-                rule_count: 1,
-                rule: Some(rule),
-            });
+        let mut add = |ranges: &[crate::ConditionalFormatRange],
+                       future,
+                       (rule, details): (Rule, VisualDetails)| {
+            formats.push((
+                ConditionalFormat {
+                    ranges: ranges.iter().map(area_of).collect(),
+                    future,
+                    rule_count: 1,
+                    rule: Some(rule),
+                },
+                details,
+            ));
+        };
+        let future_rule = |r: &crate::ConditionalRule12| {
+            let mut details = VisualDetails::default();
+            let rule = rule12(r, palette, Some(&mut details));
+            (rule, details)
         };
         let mut ordinal = 0_u16;
         for group in self.conditional_formattings() {
@@ -942,7 +970,10 @@ impl crate::Worksheet {
                 add(
                     group.ranges(),
                     false,
-                    legacy_rule(rule, priority, extension, palette),
+                    (
+                        legacy_rule(rule, priority, extension, palette),
+                        VisualDetails::default(),
+                    ),
                 );
             }
             for rule in extensions
@@ -950,15 +981,15 @@ impl crate::Worksheet {
                 .filter(|ext| ext.identifier() == group.identifier())
                 .filter_map(crate::ConditionalExtension::future_rule)
             {
-                add(group.ranges(), true, rule12(rule, palette));
+                add(group.ranges(), true, future_rule(rule));
             }
         }
         for group in self.conditional_formattings12() {
             for rule in group.rules() {
-                add(group.ranges(), true, rule12(rule, palette));
+                add(group.ranges(), true, future_rule(rule));
             }
         }
-        formats.sort_by_key(|format| format.rule.as_ref().map(|rule| rule.priority));
+        formats.sort_by_key(|(format, _)| format.rule.as_ref().map(|rule| rule.priority));
         formats
     }
 }
@@ -1096,7 +1127,11 @@ fn font_of(raw: &[u8], palette: &crate::Palette, out: &mut Style) {
     }
 }
 
-fn rule12(rule: &crate::ConditionalRule12, palette: &crate::Palette) -> Rule {
+fn rule12(
+    rule: &crate::ConditionalRule12,
+    palette: &crate::Palette,
+    details: Option<&mut VisualDetails>,
+) -> Rule {
     use crate::ConditionalRule12Kind as K;
     let (rule_type, operator) = match rule.kind() {
         K::CellValue(comparison) => (RuleType::CellIs, Some(comparison_code(comparison))),
@@ -1133,9 +1168,9 @@ fn rule12(rule: &crate::ConditionalRule12, palette: &crate::Palette) -> Rule {
     apply_template(&mut out, rule.template_parameters());
     let payload = rule.rule_payload();
     match rule_type {
-        RuleType::ColorScale => out.color_scale = color_scale(payload),
-        RuleType::DataBar => out.data_bar = data_bar(payload),
-        RuleType::IconSet => out.icon_set = icon_set(payload),
+        RuleType::ColorScale => out.color_scale = color_scale(payload, details),
+        RuleType::DataBar => out.data_bar = data_bar(payload, details),
+        RuleType::IconSet => out.icon_set = icon_set(payload, details),
         RuleType::TopN => {
             // CFFilter: cbFilter, reserved, flags, iParam.
             if payload.len() >= 6 {
@@ -1256,7 +1291,7 @@ fn cf_color(bytes: &[u8], at: usize) -> Option<u32> {
     }
 }
 
-fn color_scale(bytes: &[u8]) -> Option<ColorScale> {
+fn color_scale(bytes: &[u8], mut details: Option<&mut VisualDetails>) -> Option<ColorScale> {
     let count = usize::from(*bytes.get(3)?);
     let mut at = 6;
     let mut thresholds = Vec::with_capacity(count);
@@ -1266,26 +1301,29 @@ fn color_scale(bytes: &[u8]) -> Option<ColorScale> {
         at = next + 8;
     }
     let mut points = Vec::with_capacity(count);
-    let mut colors = Vec::with_capacity(count);
     for threshold in thresholds {
-        colors.push(format_color(bytes, at + 8)?);
+        if let Some(d) = details.as_deref_mut() {
+            d.colors.push(format_color(bytes, at + 8)?);
+        }
         let color = cf_color(bytes, at + 8);
         points.push((threshold, color));
         at += 24;
     }
-    Some(ColorScale { points, colors })
+    Some(ColorScale { points })
 }
 
-fn data_bar(bytes: &[u8]) -> Option<DataBar> {
+fn data_bar(bytes: &[u8], details: Option<&mut VisualDetails>) -> Option<DataBar> {
     let flags = *bytes.get(3)?;
     let min_length = *bytes.get(4)?;
     let max_length = *bytes.get(5)?;
     let color = cf_color(bytes, 6);
     let (min, next) = cfvo(bytes, 22)?;
     let (max, _) = cfvo(bytes, next)?;
+    if let Some(d) = details {
+        d.colors.push(format_color(bytes, 6)?);
+        d.right_to_left = flags & 1 != 0;
+    }
     Some(DataBar {
-        format_color: format_color(bytes, 6)?,
-        right_to_left: flags & 1 != 0,
         color,
         min,
         max,
@@ -1296,21 +1334,21 @@ fn data_bar(bytes: &[u8]) -> Option<DataBar> {
     })
 }
 
-fn icon_set(bytes: &[u8]) -> Option<IconSet> {
+fn icon_set(bytes: &[u8], mut details: Option<&mut VisualDetails>) -> Option<IconSet> {
     let count = usize::from(*bytes.get(3)?);
     let set = *bytes.get(4)?;
     let flags = *bytes.get(5)?;
-    let mut inclusive = Vec::with_capacity(count);
     let mut at = 6;
     let mut thresholds = Vec::with_capacity(count);
     for _ in 0..count {
         let (threshold, next) = cfvo(bytes, at)?;
         thresholds.push(threshold);
-        inclusive.push(*bytes.get(next)? != 0);
+        if let Some(d) = details.as_deref_mut() {
+            d.inclusive.push(*bytes.get(next)? != 0);
+        }
         at = next + 5;
     }
     Some(IconSet {
-        inclusive,
         icon_set: set,
         reverse: flags & 4 != 0,
         show_value: flags & 1 == 0,

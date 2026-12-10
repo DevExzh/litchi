@@ -48,6 +48,14 @@ struct PendingDrop {
 }
 
 pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
+    parse_with_details(input, limits, None)
+}
+
+pub(super) fn parse_with_details(
+    input: &[u8],
+    limits: Limits,
+    mut details: Option<&mut super::ChartDetails>,
+) -> Result<Chart> {
     let records = ranges_with(input, limits.max_records_per_chart)?;
     if records
         .first()
@@ -146,9 +154,16 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                     use crate::ObjectLinkTarget as T;
                     match target {
                         Some(T::EntireChart) => chart.title = Some(text),
-                        Some(T::CategoryAxis) => chart.axis_titles[0] = Some(text),
-                        Some(T::ValueAxis) => chart.axis_titles[1] = Some(text),
-                        Some(T::SeriesAxis) => chart.axis_titles[2] = Some(text),
+                        Some(T::CategoryAxis | T::ValueAxis | T::SeriesAxis) => {
+                            if let Some(details) = details.as_deref_mut() {
+                                let index = match target {
+                                    Some(T::CategoryAxis) => 0,
+                                    Some(T::ValueAxis) => 1,
+                                    _ => 2,
+                                };
+                                details.axis_titles[index] = Some(text);
+                            }
+                        },
                         None if chart.title.is_none() => chart.title = Some(text),
                         _ => {},
                     }
@@ -484,7 +499,9 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                 chart.formatting.push(Format::Pie(format));
             },
             0x089d if legend_depth.is_some() => {
-                chart.legend_layout = crate::CrtLayout12::parse(data).ok();
+                if let Some(details) = details.as_deref_mut() {
+                    details.legend_layout = crate::CrtLayout12::parse(data).ok();
+                }
                 chart.unknown_records.push(Raw {
                     record_type: value.kind,
                     data: data.to_vec(),
