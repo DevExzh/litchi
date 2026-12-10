@@ -10,7 +10,7 @@ use super::{Error, Package, PackageState, Result, ensure_source_fence, finish_so
 const ROOT: &str = "_VBA_PROJECT_CUR";
 
 enum Source<'a> {
-    Eager(OleFile<Cursor<&'a [u8]>>),
+    Eager(Box<OleFile<Cursor<&'a [u8]>>>),
     Shared(&'a SharedOleFile),
 }
 
@@ -51,13 +51,14 @@ impl Package {
             .as_ref()
             .map(|origin| origin.bytes.as_slice());
         let source = match (&self.inner.state, bytes) {
-            (_, Some(bytes)) => {
-                Source::Eager(OleFile::open(Cursor::new(bytes), OleFileLimits::default())?)
-            },
-            (PackageState::Eager { reader, .. }, None) => Source::Eager(OleFile::open(
+            (_, Some(bytes)) => Source::Eager(Box::new(OleFile::open(
+                Cursor::new(bytes),
+                OleFileLimits::default(),
+            )?)),
+            (PackageState::Eager { reader, .. }, None) => Source::Eager(Box::new(OleFile::open(
                 Cursor::new(reader.get_ref().get_ref().as_slice()),
                 OleFileLimits::default(),
-            )?),
+            )?)),
             (PackageState::Source { cfb, .. }, None) => Source::Shared(cfb),
         };
         finish_source_fence(&self.inner, copy_project(source).map(Some))
