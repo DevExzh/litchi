@@ -11,9 +11,11 @@ pub mod edit;
 pub mod source;
 pub mod worksheet;
 
+pub(crate) mod cell_search;
 mod codec;
 mod drawing;
 mod model;
+mod name_use;
 mod package;
 
 #[cfg(test)]

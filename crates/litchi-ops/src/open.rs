@@ -556,7 +556,7 @@ pub(crate) fn ooxml_from_source_package_with_origin(
     options: &OpenOptions,
     origin: Option<Arc<Path>>,
 ) -> Result<File> {
-    #[cfg(not(any(feature = "docx", feature = "xlsx", feature = "pptx")))]
+    #[cfg(not(any(feature = "docx", feature = "xlsx", feature = "pptx", feature = "xlsb")))]
     let _ = &origin;
     let signed = package.has_signature_infrastructure();
     let file = match format {
@@ -743,7 +743,8 @@ fn unlock_ooxml_with_origin(
                         .encryption_limits(options.ooxml_encryption_limits),
                 )?;
                 let signed = package.opc()?.is_signed();
-                let pptx = crate::format::pptx::Pptx::from_package(package, options)?.with_origin(origin);
+                let pptx =
+                    crate::format::pptx::Pptx::from_package(package, options)?.with_origin(origin);
                 Ok(signed_if(
                     File::Pptx(pptx),
                     FileFormat::Pptx,
@@ -760,7 +761,8 @@ fn unlock_ooxml_with_origin(
                         .encryption_limits(options.ooxml_encryption_limits),
                 )?;
                 let signed = package.is_signed();
-                let xlsx = crate::format::xlsx::Xlsx::from_package(package, options)?.with_origin(origin);
+                let xlsx =
+                    crate::format::xlsx::Xlsx::from_package(package, options)?.with_origin(origin);
                 Ok(signed_if(
                     File::Xlsx(xlsx),
                     FileFormat::Xlsx,
@@ -768,11 +770,24 @@ fn unlock_ooxml_with_origin(
                     crate::SignatureOrigin::Opc,
                 ))
             },
-            FileFormat::Xlsb => Err(Error::new(
-                crate::Code::UnsupportedCapability,
-                "an encrypted XLSB package cannot be decrypted: the XLSB reader has no decryption support",
-            )
-            .with_format(FileFormat::Xlsb)),
+            #[cfg(feature = "xlsb")]
+            FileFormat::Xlsb => {
+                let package = litchi_xlsb::Package::from_decrypted(
+                    opened,
+                    litchi_xlsb::OpenOptions::new()
+                        .source_limits(limits)
+                        .encryption_limits(options.ooxml_encryption_limits),
+                )?;
+                let signed = package.is_signed();
+                let xlsb =
+                    crate::format::xlsb::Xlsb::from_package(package, options)?.with_origin(origin);
+                Ok(signed_if(
+                    File::Xlsb(xlsb),
+                    FileFormat::Xlsb,
+                    signed,
+                    crate::SignatureOrigin::Opc,
+                ))
+            },
             other => Err(not_enabled(other)),
         }
     }
@@ -783,7 +798,7 @@ fn unlock_ooxml_with_origin(
         Err(format.map_or_else(
             || {
                 Error::unsupported_format(None)
-                    .with_suggestion("enable the `docx`, `pptx` or `xlsx` cargo feature")
+                    .with_suggestion("enable the `docx`, `pptx`, `xlsx` or `xlsb` cargo feature")
             },
             not_enabled,
         ))

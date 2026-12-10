@@ -146,18 +146,23 @@
           "add": false,
           "set": false,
           "get": true
-        }
-      },
-      "propertyGaps": {
-        "calc.mode": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "calculation properties are read by the eager owner only"
         },
         "firstSheet": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the workbook views are not retained by the source-backed catalog"
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "calc.mode": {
+          "type": "enum",
+          "values": [
+            "auto",
+            "manual",
+            "autoExceptTables"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
         }
       }
     },
@@ -287,51 +292,53 @@
           "set": false,
           "get": true
         },
+        "freeze": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "zoom": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "tabColor": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "protect": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "printArea": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autoFilter": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
         "merge": {
           "type": "scalar",
           "clearable": true,
           "add": false,
           "set": true,
           "get": false
-        },
-        "autoFilter": {
-          "type": "string",
-          "clearable": true,
-          "add": false,
-          "set": true,
-          "get": false
-        }
-      },
-      "propertyGaps": {
-        "freeze": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "sheet views are read by the leaf but not projected yet"
-        },
-        "zoom": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "sheet views are read by the leaf but not projected yet"
-        },
-        "autoFilter": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the auto-filter is read by the leaf but not projected yet"
-        },
-        "tabColor": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "sheet properties are not readable on the source-backed owner yet"
-        },
-        "protect": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "sheet protection is not readable on the source-backed owner yet"
-        },
-        "printArea": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "print settings are not projected yet"
         }
       },
       "predicates": {
@@ -1021,6 +1028,26 @@
           "set": true,
           "get": true
         },
+        "link": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "tooltip": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "richtext": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "aliases": [
@@ -1116,20 +1143,6 @@
           "add": true,
           "set": false,
           "get": false
-        },
-        "link": {
-          "type": "string",
-          "clearable": true,
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "tooltip": {
-          "type": "string",
-          "clearable": true,
-          "add": false,
-          "set": true,
-          "get": false
         }
       },
       "propertyGaps": {
@@ -1138,25 +1151,10 @@
           "followUp": "follow-up: project computed values in cell views",
           "reason": "node views do not evaluate; `File::evaluate` and `File::recalculate` compute formula results"
         },
-        "link": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "hyperlink targets are not resolved into cell properties yet"
-        },
-        "tooltip": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "hyperlink targets are not resolved into cell properties yet"
-        },
         "phonetic": {
           "code": "unsupported_capability",
           "followUp": "not supported yet",
           "reason": "the XLSX cell model does not keep phonetic runs"
-        },
-        "richtext": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSX cell model flattens rich-text runs into plain text"
         },
         "alt": {
           "code": "unsupported_capability",
@@ -2131,7 +2129,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -2161,49 +2159,50 @@
         "ref": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "style": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "bandedRows": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "bandedCols": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "firstCol": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lastCol": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "headerRow": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "totalRow": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "columns": {
@@ -2229,11 +2228,11 @@
         "definedname"
       ],
       "operations": {
-        "add": false,
-        "set": false,
+        "add": true,
+        "set": true,
         "get": true,
         "query": true,
-        "remove": false
+        "remove": true
       },
       "paths": {
         "stable": [
@@ -2247,32 +2246,33 @@
       "properties": {
         "name": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "ref": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "scope": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         },
         "comment": {
           "type": "string",
-          "add": false,
-          "set": false,
+          "clearable": true,
+          "add": true,
+          "set": true,
           "get": true
         },
         "volatile": {
           "type": "bool",
-          "add": false,
-          "set": false,
+          "add": true,
+          "set": true,
           "get": true
         }
       },
@@ -3586,8 +3586,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -3595,11 +3595,32 @@
           "/<sheet>/pivottable[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "pivot tables are not projected into nodes yet"
+      "properties": {
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cacheId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "ref": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -3609,8 +3630,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -3618,11 +3639,38 @@
           "/<sheet>/slicer[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "slicers are not projected into nodes yet"
+      "properties": {
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cache": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "caption": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "columnCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -3632,8 +3680,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -3641,11 +3689,32 @@
           "/<sheet>/sparkline[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "sparkline groups are not projected into nodes yet"
+      "properties": {
+        "location": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataRange": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -4180,8 +4249,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -4189,11 +4258,20 @@
           "/<sheet>/mergeCell[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "merged ranges are not listed as nodes yet; cells report them as `merge`"
+      "properties": {
+        "ref": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -5217,6 +5295,24 @@
     {
       "subject": "operation",
       "verb": "set",
+      "element": "workbook",
+      "context": "unlocked-encrypted-owner",
+      "code": "document_protected",
+      "followUp": "XLSX encryption-profile-preserving native edits",
+      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
+    },
+    {
+      "subject": "operation",
+      "verb": "add",
+      "element": "workbook",
+      "context": "unlocked-encrypted-owner",
+      "code": "document_protected",
+      "followUp": "XLSX encryption-profile-preserving native edits",
+      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
+    },
+    {
+      "subject": "operation",
+      "verb": "remove",
       "element": "workbook",
       "context": "unlocked-encrypted-owner",
       "code": "document_protected",

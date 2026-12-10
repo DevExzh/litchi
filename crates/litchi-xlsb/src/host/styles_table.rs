@@ -63,8 +63,9 @@ impl StylesTable {
         bytes: &[u8],
         limits: crate::raw::Limits,
         report: &mut crate::leniency::ToleranceReport,
+        details: &mut crate::styles::StyleDetails,
     ) -> Result<Self> {
-        crate::styles::read_with_report(bytes, limits, report)
+        crate::styles::read_with_report(bytes, limits, report, details)
             .map(Self::from_owner)
             .map_err(map_owner_error)
     }

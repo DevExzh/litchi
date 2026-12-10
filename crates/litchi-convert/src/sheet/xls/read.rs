@@ -1125,15 +1125,15 @@ fn read_view(view: &litchi_xls::view::View) -> SheetView {
     if let Some(pane) = view.pane() {
         model.pane = Some(if view.has_frozen_panes() {
             Pane::Frozen {
-                rows: u32::from(pane.horizontal_split()),
-                columns: u32::from(pane.vertical_split()),
+                rows: u32::from(pane.vertical_split()),
+                columns: u32::from(pane.horizontal_split()),
                 top_row: u32::from(pane.bottom_pane_top_row()),
                 left_column: u32::from(pane.right_pane_left_column()),
             }
         } else {
             Pane::Split {
-                x: f64::from(pane.vertical_split()),
-                y: f64::from(pane.horizontal_split()),
+                x: f64::from(pane.horizontal_split()),
+                y: f64::from(pane.vertical_split()),
                 top_row: u32::from(pane.bottom_pane_top_row()),
                 left_column: u32::from(pane.right_pane_left_column()),
             }
@@ -1267,8 +1267,18 @@ fn read_names(
             .names
             .get(index)
             .map_or_else(|| display_name(name), |(text, _)| text.clone());
-        // Future-function names are an encoding detail of BIFF8 formulas.
-        if display.starts_with("_xlfn.") || display.starts_with("_xlpm.") {
+        // A hidden procedure with a #NAME? body binds a formula token. A
+        // workbook definition with the same prefix still belongs in the model.
+        if name.hidden
+            && name.procedure
+            && !name.vba_procedure
+            && scope == NameScope::Workbook
+            && name.formula_tokens.as_slice()
+                == [0x1c, litchi_sheet::formula::ErrorValue::Name.code()]
+            && ((name.function && display.starts_with("_xlfn."))
+                || (name.calculated_expression
+                    && (display.starts_with("_xlpm.") || display.starts_with("_xlop."))))
+        {
             continue;
         }
         let formula = if name.formula_tokens.is_empty() {

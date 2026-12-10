@@ -482,6 +482,52 @@ fn native_excel_frozen_pane_matches_its_paired_xlsx_view() {
         sheet
             .tolerance_report()
             .count(litchi_xlsb::LayoutDefect::PaneFreezeFlags),
+        0
+    );
+}
+
+#[test]
+fn lone_freeze_bit_records_one_repair_across_repeated_views_and_materialization() {
+    use litchi_xlsb::{LayoutDefect, SourceBackedWorkbook, sheet::FeatureSet};
+    let source = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    let bytes = rewrite_sheet_of(source, |records| {
+        let (_, pane) = records
+            .iter_mut()
+            .find(|(kind, _)| *kind == litchi_xlsb::raw::kind::PANE)
+            .unwrap();
+        assert_eq!(pane[28], 3);
+        pane[28] = 2;
+    });
+    let book = SourceBackedWorkbook::from_reader(bytes.as_slice()).unwrap();
+    let sheet = book.worksheet_by_index(0).unwrap().unwrap();
+    for _ in 0..2 {
+        let read = sheet.features(FeatureSet::VIEW).unwrap();
+        assert_eq!(
+            read.view.unwrap().pane.unwrap().state,
+            litchi_sheet::view::State::Frozen
+        );
+        assert_eq!(read.tolerance.count(LayoutDefect::PaneFreezeFlags), 1);
+        assert_eq!(
+            book.read_tolerance_report()
+                .unwrap()
+                .count(LayoutDefect::PaneFreezeFlags),
+            1
+        );
+    }
+    assert_eq!(
+        sheet
+            .materialize()
+            .unwrap()
+            .tolerance_report()
+            .count(LayoutDefect::PaneFreezeFlags),
+        1
+    );
+    assert_eq!(
+        book.read_tolerance_report()
+            .unwrap()
+            .count(LayoutDefect::PaneFreezeFlags),
         1
     );
 }
@@ -896,4 +942,105 @@ fn native_sparkline_alternate_content_accepts_both_positions_but_rejects_broken_
             assert!(result.is_err(), "case {case}");
         }
     }
+}
+
+#[cfg(feature = "encryption")]
+#[test]
+fn excel_password_workbook_preserves_its_encryption_profile() {
+    use litchi_xlsb::{Package, encryption, package::PackageError};
+    let bytes = include_bytes!("../../../test-data/microsoft-office/excel/excel-encrypted.xlsb");
+    let book = Package::from_bytes_with_password(bytes, "OfficeFixture42!").unwrap();
+    assert_eq!(book.encryption(), Some(encryption::Mode::AgileAes256Sha512));
+    assert!(matches!(
+        Package::from_bytes_with_password(bytes, "wrong"),
+        Err(PackageError::Encryption(encryption::Error::Password))
+    ));
+    let sheet = book.workbook().unwrap().worksheet(0).unwrap();
+    assert_eq!(
+        sheet.get_cell(0, 0).unwrap().value(),
+        &CellValue::String("EXCEL_ENCRYPTED_011".into())
+    );
+    assert!(matches!(
+        book.to_bytes(),
+        Err(PackageError::EncryptionPolicy(_))
+    ));
+    assert!(matches!(
+        book.workbook().unwrap().to_package().to_bytes(),
+        Err(PackageError::EncryptionPolicy(_))
+    ));
+    let output = book.to_reencrypted("new password").unwrap();
+    let reopened = Package::from_bytes_with_password(&output, "new password").unwrap();
+    assert_eq!(reopened.encryption(), book.encryption());
+    assert_eq!(
+        reopened.to_plain_bytes().unwrap(),
+        book.to_plain_bytes().unwrap()
+    );
+}
+
+#[cfg(feature = "encryption")]
+#[test]
+fn standard_password_fixture_opens_with_the_reader_and_path_apis() {
+    use litchi_xlsb::{Package, encryption::Mode};
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/ooxml/xlsb/encryption/standard.xlsb");
+    let reader = std::fs::File::open(&path).unwrap();
+    for book in [
+        Package::open_with_password(&path, "Sheet fixture").unwrap(),
+        Package::from_reader_with_password(reader, "Sheet fixture").unwrap(),
+    ] {
+        assert_eq!(book.encryption(), Some(Mode::Standard));
+        assert_eq!(book.workbook().unwrap().worksheet_names(), &["Sheet1"]);
+    }
+}
+
+#[cfg(feature = "encryption")]
+#[test]
+fn unsupported_agile_cipher_is_a_typed_error() {
+    use litchi_xlsb::{Package, encryption, package::PackageError};
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-encrypted.xlsb");
+    let mut changed = input.to_vec();
+    let field = b"cipherAlgorithm=\"AES\"";
+    let start = changed
+        .windows(field.len())
+        .position(|s| s == field)
+        .unwrap();
+    changed[start + field.len() - 4..start + field.len() - 1].copy_from_slice(b"DES");
+    assert!(matches!(
+        Package::from_bytes_with_password(&changed, "OfficeFixture42!"),
+        Err(PackageError::Encryption(encryption::Error::Unsupported(_)))
+    ));
+}
+
+#[test]
+fn clearing_a_print_area_identifies_an_unmodeled_name_reference_without_publishing() {
+    use litchi_xlsb::{
+        Package,
+        package::PackageError,
+        raw::{Kind, kind},
+    };
+    let future = Kind::try_from(0x3100).unwrap();
+    let bytes = rewrite_sheet_of(INTERACTION, |rs| {
+        let end = rs
+            .iter()
+            .position(|(kind, _)| *kind == kind::END_SHEET)
+            .unwrap();
+        rs.splice(
+            end..end,
+            [
+                (kind::FRT_BEGIN, vec![0; 4]),
+                (future, vec![0x43, 3, 0, 0, 0]),
+                (kind::FRT_END, Vec::new()),
+            ],
+        );
+    });
+    let book = Package::from_bytes(&bytes).unwrap();
+    let mut edit = book
+        .edit_worksheet_settings_with_options(Default::default())
+        .unwrap();
+    let error = edit.set_print_areas(0, &[]).unwrap_err();
+    assert!(
+        matches!(&error,PackageError::OpaqueNameReference{part,record} if part.as_str()=="/xl/worksheets/sheet1.bin" && *record==future)
+    );
+    assert!(error.to_string().contains("0x3100"));
+    assert_eq!(book.to_bytes().unwrap(), bytes);
 }

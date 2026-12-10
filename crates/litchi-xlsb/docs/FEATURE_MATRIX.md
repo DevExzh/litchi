@@ -77,7 +77,7 @@
 | Task panes and web-extension bindings | 🟡 | ✅ | 🟡 |
 | VBA project and code modules | 🟡 | 🟡 | ✅ |
 | OPC digital signatures | ✅ | ✅ | ✅ |
-| Password encryption | ❌ | ❌ | ❌ |
+| Password encryption | ✅ | ✅ | ✅ |
 | Generic package part editing | ✅ | ✅ | ✅ |
 
 ## Explicit gaps

@@ -151,6 +151,7 @@ encryption = [
     "litchi-ops?/encryption",
     "litchi-ppt?/encryption",
     "litchi-pptx?/encryption",
+    "litchi-xlsb?/encryption",
     "litchi-xlsx?/encryption",
 ]
 vba-inspection = [

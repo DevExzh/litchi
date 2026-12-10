@@ -458,7 +458,7 @@ mod unlock {
 
     /// Encrypt a plain OOXML fixture, open it locked, and unlock it back to
     /// the same content.
-    #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx"))]
+    #[cfg(any(feature = "docx", feature = "pptx", feature = "xlsx", feature = "xlsb"))]
     fn round_trip(
         relative: &str,
         format: FileFormat,
@@ -590,6 +590,8 @@ mod unlock {
             ("ooxml/docx/FancyFoot.docx", ".docx"),
             ("ooxml/pptx/shapes.pptx", ".pptx"),
             ("ooxml/xlsx/styles.xlsx", ".xlsx"),
+            #[cfg(feature = "xlsb")]
+            ("ooxml/xlsb/Simple.xlsb", ".xlsb"),
         ] {
             let plain = std::fs::read(test_data(relative)).unwrap();
             let encrypted = litchi_crypto::ooxml::encrypt(
@@ -622,20 +624,14 @@ mod unlock {
 
     #[cfg(feature = "xlsb")]
     #[test]
-    fn an_encrypted_xlsb_is_refused_as_an_unsupported_capability() {
-        let plain = std::fs::read(test_data("ooxml/xlsb/Simple.xlsb")).unwrap();
-        let encrypted = litchi_crypto::ooxml::encrypt(
-            plain,
-            "xlsb",
-            litchi_crypto::ooxml::Mode::Agile,
-            &litchi_crypto::ooxml::Limits::default(),
-        )
-        .unwrap();
-        let error = locked(crate::open_bytes(encrypted).unwrap())
-            .unlock(password("xlsb"))
-            .unwrap_err();
-        assert_eq!(error.code(), Code::UnsupportedCapability, "{error:?}");
-        assert_eq!(error.format(), Some(FileFormat::Xlsb));
+    fn an_encrypted_xlsb_unlocks() {
+        use litchi_crypto::ooxml::Mode;
+        for (mode, kind) in [
+            (Mode::AgileSha512, EncryptionKind::Agile),
+            (Mode::Standard, EncryptionKind::Standard),
+        ] {
+            round_trip("ooxml/xlsb/Simple.xlsb", FileFormat::Xlsb, mode, kind);
+        }
     }
 
     /// A signed package keeps its signature through decryption.

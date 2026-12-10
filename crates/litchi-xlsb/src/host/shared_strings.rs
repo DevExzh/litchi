@@ -134,6 +134,46 @@ pub struct SharedString {
 }
 
 impl SharedString {
+    /// The nonempty text runs and their workbook font indices. An unformatted
+    /// prefix before the first formatting change has no font index.
+    pub fn text_runs(&self) -> Result<Vec<(&str, Option<u16>)>> {
+        if self.runs.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut offset = 0;
+        let mut chars = self.text.char_indices().peekable();
+        let mut start = 0;
+        let mut font = None;
+        let mut result = Vec::new();
+        result
+            .try_reserve(self.runs.len() + 1)
+            .map_err(|source| Error::Allocation {
+                resource: "rich-text runs",
+                source,
+            })?;
+        let invalid =
+            || Error::InvalidFormat("a rich-text run starts outside a UTF-16 character boundary");
+        for run in &self.runs {
+            let next = usize::from(run.character_index);
+            while offset < next {
+                offset += chars.next().ok_or_else(invalid)?.1.len_utf16();
+            }
+            if offset != next {
+                return Err(invalid());
+            }
+            let end = chars.peek().map_or(self.text.len(), |(byte, _)| *byte);
+            if start < end {
+                result.push((&self.text[start..end], font));
+            }
+            start = end;
+            font = Some(run.font_id);
+        }
+        if start < self.text.len() {
+            result.push((&self.text[start..], font));
+        }
+        Ok(result)
+    }
+
     pub(crate) fn parse(data: &[u8], raw_limits: crate::raw::Limits) -> Result<Self> {
         Self::parse_with(
             data,

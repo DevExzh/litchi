@@ -4009,6 +4009,10 @@ fn same_security_disposition(left: &File, right: &File) -> bool {
         (File::Pptx(left), File::Pptx(right)) => {
             left.requires_reencryption() == right.requires_reencryption()
         },
+        #[cfg(all(feature = "xlsb", feature = "encryption"))]
+        (File::Xlsb(left), File::Xlsb(right)) => {
+            left.requires_reencryption() == right.requires_reencryption()
+        },
         #[cfg(all(feature = "xlsx", feature = "encryption"))]
         (File::Xlsx(left), File::Xlsx(right)) => {
             left.requires_reencryption() == right.requires_reencryption()

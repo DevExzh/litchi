@@ -403,6 +403,34 @@ impl Edit {
             .ok_or_else(|| invalid("the worksheet has no drawing"))
     }
 
+    /// Change a worksheet chart through the source-preserving DrawingML editor.
+    /// Only the selected chart part is opened.
+    pub fn update_chart(
+        &mut self,
+        sheet: usize,
+        index: usize,
+        change: impl FnOnce(&mut litchi_drawingml::chart::edit::Edit) -> litchi_drawingml::Result<()>,
+    ) -> Result<bool> {
+        let drawing = self.existing_drawing(sheet)?;
+        let part = self.staged.opc().get_part(&drawing)?;
+        let limits = Limits::from_source_limits(self.staged.opc().read_limits());
+        let target = objects::chart_frames(part.blob(), part.rels(), &limits)?
+            .into_iter()
+            .nth(index)
+            .ok_or_else(|| invalid("chart index outside the worksheet drawing"))?
+            .target;
+        let chart =
+            litchi_drawingml::chart::edit::Package::from_xml(self.staged.blob(&target)?.to_vec())?;
+        let mut edit = chart.edit();
+        change(&mut edit)?;
+        let commit = edit.commit()?;
+        if !commit.diagnostics().changed() {
+            return Ok(false);
+        }
+        self.staged
+            .replace_blob(&target, commit.patch().after_xml().to_vec())
+    }
+
     /// Change the placement, names, rotation or flips of the element at
     /// `index` among the worksheet's elements of `kind`. Returns whether
     /// anything changed; everything else of the element keeps its bytes.

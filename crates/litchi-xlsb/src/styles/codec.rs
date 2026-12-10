@@ -45,7 +45,7 @@ pub enum Error {
 /// deviations an opened workbook repairs and records; see
 /// [`crate::leniency`].
 pub fn read(bytes: &[u8], limits: crate::raw::Limits) -> Result<Table> {
-    read_with(bytes, limits, Tolerance::refusing())
+    read_with(bytes, limits, Tolerance::refusing(), None)
 }
 
 /// Read one complete XLSB styles stream, recording every Excel-compatible
@@ -54,14 +54,16 @@ pub(crate) fn read_with_report(
     bytes: &[u8],
     limits: crate::raw::Limits,
     report: &mut ToleranceReport,
+    details: &mut super::StyleDetails,
 ) -> Result<Table> {
-    read_with(bytes, limits, Tolerance::recording(report))
+    read_with(bytes, limits, Tolerance::recording(report), Some(details))
 }
 
 fn read_with(
     bytes: &[u8],
     limits: crate::raw::Limits,
     mut tolerance: Tolerance<'_>,
+    mut details: Option<&mut super::StyleDetails>,
 ) -> Result<Table> {
     limits.validate()?;
     let mut table = Table::default();
@@ -80,6 +82,9 @@ fn read_with(
             kind::BEGIN_FONTS => {
                 in_fonts = true;
                 table.fonts.clear();
+                if let Some(details) = details.as_deref_mut() {
+                    details.fonts.clear();
+                }
             },
             kind::END_FONTS => in_fonts = false,
             kind::FONT if in_fonts => {
@@ -91,6 +96,16 @@ fn read_with(
                     ordinal,
                     tolerance.reborrow(),
                 )?);
+                if let Some(details) = details.as_deref_mut() {
+                    reserve(&mut details.fonts, 1, "font details")?;
+                    details.fonts.push(super::FontDetails {
+                        effects: read_u16(data, 2)?,
+                        script: read_u16(data, 6)?,
+                        family: data[9],
+                        charset: data[10],
+                        scheme: data[20],
+                    });
+                }
             },
             kind::BEGIN_FILLS => {
                 in_fills = true;
@@ -137,11 +152,23 @@ fn read_with(
             kind::BEGIN_CELL_XFS => {
                 in_cell_xfs = true;
                 table.cell_xfs.clear();
+                if let Some(details) = details.as_deref_mut() {
+                    details.formats.clear();
+                }
             },
             kind::END_CELL_XFS => in_cell_xfs = false,
             kind::XF if in_cell_xfs => {
                 reserve(&mut table.cell_xfs, 1, "styles cell formats")?;
                 table.cell_xfs.push(parse_cell_format(data, limits)?);
+                if let Some(details) = details.as_deref_mut() {
+                    reserve(&mut details.formats, 1, "cell format flags")?;
+                    details.formats.push(super::FormatFlags {
+                        justify_last: data[12] & 0x80 != 0,
+                        locked: data[13] & 0x10 != 0,
+                        hidden: data[13] & 0x20 != 0,
+                        quote_prefix: data[13] & 0x80 != 0,
+                    });
+                }
             },
             kind::BEGIN_CELL_STYLE_XFS => {
                 in_cell_style_xfs = true;

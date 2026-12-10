@@ -3,6 +3,7 @@ use super::*;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
+    pub(crate) location: Option<litchi_sheet::Rect>,
     pub(super) cache_id: u32,
     pub(super) sheet_index: usize,
     pub(super) name: String,
@@ -12,10 +13,16 @@ impl View {
     pub fn try_new(cache_id: u32, sheet_index: usize, name: String) -> Result<Self> {
         validate_pivot_identifier(&name, "PivotTable view name", 255)?;
         Ok(Self {
+            location: None,
             cache_id,
             sheet_index,
             name,
         })
+    }
+
+    /// Output rectangle stored by the PivotTable location record.
+    pub fn location(&self) -> Option<litchi_sheet::Rect> {
+        self.location
     }
 
     pub fn cache_id(&self) -> u32 {

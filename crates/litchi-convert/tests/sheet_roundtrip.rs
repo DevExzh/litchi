@@ -7,8 +7,150 @@ mod common;
 
 use common::sheet::book;
 use litchi_convert::{Category, Error, FileFormat, OnLoss, Options, Reason, TargetLimit, convert};
+use litchi_sheet::view::{Pane, Split, State};
 
 const FORMATS: [FileFormat; 3] = [FileFormat::Xls, FileFormat::Xlsx, FileFormat::Xlsb];
+
+fn assert_frozen_at_c2(pane: &Pane) {
+    assert_eq!(pane.state, State::Frozen);
+    assert_eq!(pane.horizontal.unwrap().get(), 2.0);
+    assert_eq!(pane.vertical.unwrap().get(), 1.0);
+    assert_eq!(pane.top_left.to_string(), "C2");
+}
+
+fn xlsx_pane(package: &litchi_xlsx::Package, sheet: &str) -> Pane {
+    let sheet = package.workbook_ref().sheet(sheet).unwrap().unwrap();
+    let views = sheet.views().unwrap().unwrap();
+    views.entries()[0].view().pane.unwrap()
+}
+
+#[test]
+fn xlsx_to_xlsb_keeps_frozen_pane_axes() {
+    let path = common::corpus_root().join("excel/excel-date1904-breaks.xlsx");
+    let source = litchi_xlsx::Package::open(path).unwrap();
+    let mut edit = source.edit_worksheet_settings(Default::default()).unwrap();
+    let change = litchi_xlsx::sheet::settings::Change {
+        freeze: Some(Some(litchi_sheet::Cell::from_a1("C2").unwrap())),
+        ..Default::default()
+    };
+    edit.set(0, &change).unwrap();
+    let source = edit.commit().unwrap().into_package().to_bytes().unwrap();
+
+    let converted = convert(&source, FileFormat::Xlsb, &Options::new()).unwrap();
+    let binary =
+        litchi_xlsb::SourceBackedWorkbook::from_reader(converted.output.as_slice()).unwrap();
+    let sheet = binary.worksheet_by_name("Sheet1").unwrap().unwrap();
+    let features = sheet
+        .features(litchi_xlsb::sheet::FeatureSet::VIEW)
+        .unwrap();
+    assert_frozen_at_c2(&features.view.unwrap().pane.unwrap());
+}
+
+#[test]
+fn xlsb_to_xlsx_keeps_frozen_pane_axes() {
+    let path = common::corpus_root().join("excel/excel-date1904-breaks.xlsb");
+    let source = litchi_xlsb::Package::open(path).unwrap();
+    let mut edit = source
+        .edit_worksheet_settings_with_options(Default::default())
+        .unwrap();
+    let change = litchi_xlsb::sheet::settings::Change {
+        freeze: Some(Some(litchi_sheet::Cell::from_a1("C2").unwrap())),
+        ..Default::default()
+    };
+    edit.set(0, &change).unwrap();
+    let source = edit.commit().unwrap().into_package().to_bytes().unwrap();
+
+    let converted = convert(&source, FileFormat::Xlsx, &Options::new()).unwrap();
+    let xml = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
+    assert_frozen_at_c2(&xlsx_pane(&xml, "Sheet1"));
+}
+
+#[test]
+fn xls_to_xlsx_keeps_frozen_pane_axes() {
+    let source = common::read(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/poi/test-data/spreadsheet/54016.xls"),
+    );
+    let converted = convert(&source, FileFormat::Xlsx, &Options::new()).unwrap();
+    let xml = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
+    assert_frozen_at_c2(&xlsx_pane(&xml, "Sheet1"));
+}
+
+#[test]
+fn xls_to_xlsx_keeps_split_pane_axes() {
+    let source = common::read(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-data/ole/xls/FormulaEvalTestData.xls"),
+    );
+    let converted = convert(&source, FileFormat::Xlsx, &Options::new()).unwrap();
+    let xml = litchi_xlsx::Package::from_bytes(&converted.output).unwrap();
+    for (sheet, x, y) in [
+        ("EverythingTests", None, Some(4635.0)),
+        ("FinanceLibTests", Some(12540.0), None),
+    ] {
+        let pane = xlsx_pane(&xml, sheet);
+        assert_eq!(pane.state, State::Split, "{sheet}");
+        assert_eq!(pane.horizontal.map(Split::get), x, "{sheet}");
+        assert_eq!(pane.vertical.map(Split::get), y, "{sheet}");
+    }
+}
+
+#[test]
+fn explicit_reserved_workbook_names_survive_excel_round_trips() {
+    use litchi_xlsx::raw::DefinedName;
+
+    let path = common::corpus_root().join("excel/excel-date1904-breaks.xlsx");
+    let source = litchi_xlsx::Package::open(path).unwrap();
+    let mut names = source.workbook_ref().defined_names().to_vec();
+    let print_area = names
+        .iter()
+        .find(|n| n.name == "_xlnm.Print_Area")
+        .unwrap()
+        .clone();
+    let mut expected = vec![print_area];
+    for (name, reference, scope) in [
+        ("_xlpm.x", "#NAME?", None),
+        ("_xlfn.CustomRate", "42", Some(0)),
+        ("_xlnm.LocalRate", "7", Some(0)),
+        ("Print_Area", "3", None),
+    ] {
+        let declaration = DefinedName {
+            name: name.to_owned(),
+            reference: reference.to_owned(),
+            local_sheet_id: scope,
+            hidden: true,
+            ..Default::default()
+        };
+        names.push(declaration.clone());
+        expected.push(declaration);
+    }
+    let mut edit = source.edit_worksheet_settings(Default::default()).unwrap();
+    edit.replace_defined_names(&names).unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+
+    for via in [FileFormat::Xlsb, FileFormat::Xls] {
+        let there = convert(&bytes, via, &Options::new()).unwrap();
+        let back = convert(&there.output, FileFormat::Xlsx, &Options::new()).unwrap();
+        let reopened = litchi_xlsx::Package::from_bytes(&back.output).unwrap();
+        let declarations = reopened.workbook_ref().defined_names();
+        for original in &expected {
+            let retained = declarations
+                .iter()
+                .find(|n| n.name == original.name && n.local_sheet_id == original.local_sheet_id)
+                .unwrap_or_else(|| panic!("missing {} via {via:?}", original.name));
+            assert_eq!(
+                retained.hidden, original.hidden,
+                "{} via {via:?}",
+                original.name
+            );
+            assert_eq!(
+                retained.reference, original.reference,
+                "{} via {via:?}",
+                original.name
+            );
+        }
+    }
+}
 
 /// Native fixtures of `format` (one per stem).
 fn fixtures(format: FileFormat) -> Vec<common::Pair> {
@@ -60,7 +202,6 @@ fn expected_via(via: FileFormat) -> &'static [&'static str] {
             "Sheet2!F4: formula",
             "Sheet1!J4: formula",
             "Sheet1!M4: formula",
-            "_xlpm",
             // Data bars, colour scales, icon sets and other Excel 2007
             // rule types are reported; BIFF8 CF12 expression formulas are
             // not rendered by the XLS reader.

@@ -1117,22 +1117,107 @@ impl<'f> Node<'f> {
     }
 
     /// The `format` entries, reading the leaf values the node holds.
-    pub(super) fn props(&self) -> Result<Format<'_>> {
-        self.file.0.owner.finish(|| self.props_unfenced())
+    fn cell_info(
+        &self,
+        cell: &CellItem,
+        request: Option<&str>,
+    ) -> Result<crate::format::workbook::links::CellInfo> {
+        use crate::format::workbook::{links::CellInfo, settings::wants};
+        let position = self.sheet_position();
+        let mut info = if wants(request, "link") || wants(request, "tooltip") {
+            self.file.0.links.at(position, cell.at, || {
+                let Some(handle) = SheetHandle::at(self.file, position)? else {
+                    return Ok(Vec::new());
+                };
+                Ok(handle
+                    .hyperlinks()?
+                    .iter()
+                    .map(|l| {
+                        (
+                            l.reference().range(),
+                            CellInfo::new(l.external_target(), l.location(), l.tooltip()),
+                        )
+                    })
+                    .collect())
+            })?
+        } else {
+            CellInfo::default()
+        };
+        if wants(request, "richtext") {
+            if matches!(
+                cell.state()?,
+                CellState::Stored(xlsx::Cell::Value(xlsx::Value::Text(_)))
+            ) && let Some(handle) = SheetHandle::at(self.file, position)?
+            {
+                info.rich = match handle {
+                    SheetHandle::Eager { sheet, .. } => sheet.has_rich_text(cell.at)?,
+                    SheetHandle::Source { sheet } => sheet.has_rich_text(cell.at)?,
+                };
+            }
+        }
+        Ok(info)
     }
 
-    fn props_unfenced(&self) -> Result<Format<'_>> {
+    pub(super) fn props(&self) -> Result<Format<'_>> {
+        self.props_for(None)
+    }
+
+    pub(crate) fn props_for(&self, requested: Option<&str>) -> Result<Format<'_>> {
+        self.file.0.owner.finish(|| self.props_unfenced(requested))
+    }
+
+    fn props_unfenced(&self, requested: Option<&str>) -> Result<Format<'_>> {
         let file = self.file;
         let (table, props) = match &self.item {
-            Item::Workbook => (WORKBOOK_PROPS, Props::Workbook(file)),
+            Item::Workbook => {
+                use crate::format::workbook::settings::wants;
+                let first = if wants(requested, "firstSheet") {
+                    match &file.0.owner {
+                        XlsxOwner::Source(w) => w.first_sheet()?,
+                        XlsxOwner::Eager(p) => p.workbook_ref().first_sheet()?,
+                    }
+                } else {
+                    None
+                };
+                let mode = if wants(requested, "calc.mode") {
+                    match &file.0.owner {
+                        XlsxOwner::Source(w) => w.calculation_mode()?,
+                        XlsxOwner::Eager(p) => p.workbook_ref().calculation_mode()?,
+                    }
+                } else {
+                    None
+                };
+                let mode = mode.map(|m| match m {
+                    xlsx::calculation_properties::Mode::Automatic => "auto",
+                    xlsx::calculation_properties::Mode::Manual => "manual",
+                    xlsx::calculation_properties::Mode::AutomaticExceptTables => "autoExceptTables",
+                });
+                (WORKBOOK_PROPS, Props::Workbook(file, first, mode))
+            },
             Item::Sheet(sheet) => (
                 SHEET_PROPS,
                 Props::Sheet {
+                    settings: Box::new(sheet.handle.settings(
+                        self.file,
+                        sheet.position,
+                        requested,
+                    )?),
                     name: sheet_name(file, sheet.position),
                     visibility: sheet.handle.visibility(),
                 },
             ),
-            Item::Cell(cell) => (CELL_PROPS, Props::Cell(cell.props(file)?)),
+            Item::Cell(cell) => {
+                let info = self.cell_info(cell, requested)?;
+                if requested.is_some_and(|key| {
+                    crate::format::workbook::links::PROPS
+                        .iter()
+                        .any(|p| p.name == key)
+                }) {
+                    (CELL_PROPS, Props::CellInfo(info))
+                } else {
+                    (CELL_PROPS, Props::Cell(cell.props(file)?, info))
+                }
+            },
             Item::Range(range) => (
                 RANGE_PROPS,
                 Props::Range(range.grid.is_exact_merge(range.rect)?),
@@ -1563,12 +1648,14 @@ pub(super) fn raw_value(cell: &xlsx::Cell) -> Value<'_> {
 
 /// The `format` source of an XLSX node: the leaf values a node's keys read.
 pub(crate) enum Props<'a> {
-    Workbook(&'a Xlsx),
+    Workbook(&'a Xlsx, Option<u32>, Option<&'static str>),
     Sheet {
+        settings: Box<crate::format::workbook::settings::Settings>,
         name: &'a str,
         visibility: &'a xlsx::Visibility,
     },
-    Cell(CellProps<'a>),
+    Cell(CellProps<'a>, crate::format::workbook::links::CellInfo),
+    CellInfo(crate::format::workbook::links::CellInfo),
     Range(bool),
     Row(xlsx::Row<'a>),
     Column(xlsx::Column<'a>),
@@ -1600,9 +1687,9 @@ pub(crate) struct CellProps<'a> {
 impl fmt::Debug for Props<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = match self {
-            Self::Workbook(_) => "Workbook",
+            Self::Workbook(..) => "Workbook",
             Self::Sheet { .. } => "Sheet",
-            Self::Cell(_) => "Cell",
+            Self::Cell(..) | Self::CellInfo(_) => "Cell",
             Self::Range(_) => "Range",
             Self::Row(_) => "Row",
             Self::Column(_) => "Column",
@@ -1624,8 +1711,15 @@ impl<'a> Props<'a> {
     /// range, a table's column list, a timestamp).
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match *self {
-            Self::Workbook(file) => workbook_value(file, WorkbookKey::at(index)?),
-            Self::Sheet { name, visibility } => match SheetKey::at(index)? {
+            Self::Workbook(file, first, mode) => match WORKBOOK_PROPS.get(index)?.name {
+                "firstSheet" => first.map(|n| Value::Int(n.into())),
+                "calc.mode" => mode.map(Value::Token),
+                _ => workbook_value(file, WorkbookKey::at(index)?),
+            },
+            Self::Sheet { ref settings, .. } if index >= 3 => settings.value(index),
+            Self::Sheet {
+                name, visibility, ..
+            } => match SheetKey::at(index)? {
                 SheetKey::Name => Some(Value::Text(Cow::Borrowed(name))),
                 SheetKey::Hidden => visibility.is_hidden().then_some(Value::Bool(true)),
                 SheetKey::Visibility => match visibility {
@@ -1634,7 +1728,11 @@ impl<'a> Props<'a> {
                     _ => None,
                 },
             },
-            Self::Cell(ref cell) => cell.get(CellKey::at(index)?),
+            Self::CellInfo(ref info) => info.value(CELL_PROPS.get(index)?.name),
+            Self::Cell(ref cell, ref info) => match CellKey::at(index) {
+                Some(key) => cell.get(key),
+                None => info.value(CELL_PROPS.get(index)?.name),
+            },
             Self::Range(merge) => match RangeKey::at(index)? {
                 RangeKey::Merge => Some(Value::Bool(merge)),
             },

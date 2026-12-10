@@ -192,7 +192,7 @@ fn parse_cs_prop(data: &[u8], sheet: &mut ChartSheet, limits: crate::raw::Limits
 }
 
 /// `BrtColor` structure (MS-XLSB 2.4.337).
-fn parse_brt_color(data: &[u8]) -> Result<Color> {
+pub(crate) fn parse_brt_color(data: &[u8]) -> Result<Color> {
     debug_assert_eq!(data.len(), BRT_COLOR_LEN);
     let valid_rgb = data[0] & COLOR_VALID_RGB != 0;
     let color_type = match data[0] >> COLOR_TYPE_SHIFT {

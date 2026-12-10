@@ -34,7 +34,7 @@
 mod drawing_transfer;
 mod format;
 mod formula_transfer;
-mod names;
+pub(crate) mod names;
 mod package;
 pub(crate) mod resources;
 mod scalar_sst;
