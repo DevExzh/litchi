@@ -559,6 +559,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Reviewing the removal of a whole DOCX paragraph preserves the following paragraph's style, numbering and alignment. Joining paragraphs that both retain content keeps the first paragraph's formatting.
 - DOCX visible text and Markdown no longer emit a tab for each paragraph tab-stop definition; tab characters in runs are kept.
 - DOC and DOCX to ODT writes Word's implied 10pt text size when the document sets no default, instead of leaving LibreOffice's 12pt. PPT to PPTX leaves a footer, date or slide number that a slide switches off out of that slide instead of writing a hidden copy, and the PPT random bars transition reads as `randomBar`, the token PPTX accepts.
 - PPTX shape text edits preserve paragraph formatting and soft breaks. Edits to a shape inside alternate content return a typed refusal. Slide reads include compatibility-wrapped transitions, and malformed optional drawing attributes leave other properties readable.
