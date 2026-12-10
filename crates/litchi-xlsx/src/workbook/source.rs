@@ -404,6 +404,7 @@ pub(crate) struct SourceInner {
     /// worksheet/style path, so keep their state in a second lazy allocation.
     dependencies: OnceLock<Box<DependencyState>>,
     flavor: Flavor,
+    settings: raw::CatalogSettings,
     date_system: DateSystem,
     pub(crate) active_sheet: Option<usize>,
     pub(crate) sheets: Box<[Arc<SourceSheetData>]>,
@@ -703,7 +704,7 @@ impl SourceBackedWorkbook {
         let mut tolerance = ToleranceReport::default();
         tolerance.append_package(package.tolerance_report());
         let catalog_bytes = workbook.data()?;
-        let catalog = raw::parse_catalog_repairing(
+        let (catalog, settings) = raw::parse_catalog_repairing(
             catalog_bytes.as_bytes(),
             &package.read_limits(),
             leniency,
@@ -807,6 +808,7 @@ impl SourceBackedWorkbook {
                 formats: crate::style::cell_format::FormatCache::new(),
                 dependencies: OnceLock::new(),
                 flavor,
+                settings,
                 date_system: if catalog.uses_1904_date_system {
                     DateSystem::Excel1904
                 } else {
@@ -915,6 +917,29 @@ impl SourceBackedWorkbook {
     #[must_use]
     pub fn date_system(&self) -> DateSystem {
         self.current().date_system
+    }
+
+    /// The zero-based leftmost sheet specified by the primary workbook view.
+    pub fn first_sheet(&self) -> Result<Option<u32>> {
+        self.inner
+            .settings
+            .first_sheet
+            .as_deref()
+            .map(|s| {
+                s.parse::<u32>()
+                    .map_err(|_| invalid("invalid firstSheet in the workbook view"))
+            })
+            .transpose()
+    }
+
+    /// The explicit calculation mode from the workbook's calculation properties.
+    pub fn calculation_mode(&self) -> Result<Option<crate::calculation_properties::Mode>> {
+        self.inner
+            .settings
+            .calc_mode
+            .as_deref()
+            .map(crate::calculation_properties::Mode::parse)
+            .transpose()
     }
 
     /// Content-free deferred-Part cache diagnostics.

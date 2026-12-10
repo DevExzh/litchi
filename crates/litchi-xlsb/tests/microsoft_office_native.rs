@@ -946,3 +946,21 @@ fn standard_password_fixture_opens_with_the_reader_and_path_apis() {
         assert_eq!(book.workbook().unwrap().worksheet_names(), &["Sheet1"]);
     }
 }
+
+#[cfg(feature = "encryption")]
+#[test]
+fn unsupported_agile_cipher_is_a_typed_error() {
+    use litchi_xlsb::{Package, encryption, package::PackageError};
+    let input = include_bytes!("../../../test-data/microsoft-office/excel/excel-encrypted.xlsb");
+    let mut changed = input.to_vec();
+    let field = b"cipherAlgorithm=\"AES\"";
+    let start = changed
+        .windows(field.len())
+        .position(|s| s == field)
+        .unwrap();
+    changed[start + field.len() - 4..start + field.len() - 1].copy_from_slice(b"DES");
+    assert!(matches!(
+        Package::from_bytes_with_password(&changed, "OfficeFixture42!"),
+        Err(PackageError::Encryption(encryption::Error::Unsupported(_)))
+    ));
+}

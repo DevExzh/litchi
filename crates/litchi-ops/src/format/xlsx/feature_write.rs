@@ -371,6 +371,11 @@ impl Xlsx {
         };
         let change = crate::format::workbook::table::Change::read(props)?;
         let mut style = table.part.table().style_info.clone().unwrap_or_default();
+        let styling = change.name.is_some()
+            || change.rows.is_some()
+            || change.columns.is_some()
+            || change.first.is_some()
+            || change.last.is_some();
         if let Some(name) = change.name {
             style.name = name;
         }
@@ -389,7 +394,19 @@ impl Xlsx {
         let base = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
         let mut edit =
             base.edit_worksheet_settings(part_edit_options(&base, limits.max_snapshot_bytes()))?;
-        edit.set_table_style(node.sheet_position(), table.index, &style)?;
+        if styling {
+            edit.set_table_style(node.sheet_position(), table.index, &style)?;
+        }
+        if change.reference.is_some() || change.header.is_some() || change.total.is_some() {
+            edit.set_table_layout(
+                node.sheet_position(),
+                table.index,
+                change.reference,
+                change.header,
+                change.total,
+            )
+            .map_err(authored)?;
+        }
         let commit = edit.commit()?;
         let changed = commit.diagnostics().changed();
         let size = commit.patch().retained_bytes();

@@ -417,6 +417,7 @@ pub(crate) struct Inner {
     pub(super) surveys: OnceCell<Box<[crate::survey::Part]>>,
     pub(crate) style_lineage: Arc<StyleLineage>,
     pub(super) flavor: Flavor,
+    pub(super) settings: raw::CatalogSettings,
     pub(super) date_system: DateSystem,
     pub(super) active_sheet: Option<usize>,
     pub(super) sheets: Box<[Arc<SheetData>]>,
@@ -598,7 +599,7 @@ impl Workbook {
         // see `crate::leniency`.
         let mut tolerance = ToleranceReport::default();
         tolerance.append_package(package.tolerance_report());
-        let (workbook_uri, flavor, catalog, sheet_parts, shared_strings_uri, styles_uri) = {
+        let (workbook_uri, flavor, catalog, settings, sheet_parts, shared_strings_uri, styles_uri) = {
             let workbook = package.main_document_part()?;
             let flavor = codec::flavor(workbook.content_type()).ok_or_else(|| {
                 invalid(format!(
@@ -607,7 +608,7 @@ impl Workbook {
                     workbook.content_type()
                 ))
             })?;
-            let catalog = raw::parse_catalog_repairing(
+            let (catalog, settings) = raw::parse_catalog_repairing(
                 workbook.blob(),
                 &package.read_limits(),
                 leniency,
@@ -620,6 +621,7 @@ impl Workbook {
                 workbook.partname().clone(),
                 flavor,
                 catalog,
+                settings,
                 sheet_parts,
                 shared_strings_uri,
                 styles_uri,
@@ -730,6 +732,7 @@ impl Workbook {
                 surveys: OnceCell::new(),
                 style_lineage,
                 flavor,
+                settings,
                 date_system: if catalog.uses_1904_date_system {
                     DateSystem::Excel1904
                 } else {
@@ -830,6 +833,29 @@ impl Workbook {
     #[must_use]
     pub fn date_system(&self) -> DateSystem {
         self.inner.date_system
+    }
+
+    /// The zero-based leftmost sheet specified by the primary workbook view.
+    pub fn first_sheet(&self) -> Result<Option<u32>> {
+        self.inner
+            .settings
+            .first_sheet
+            .as_deref()
+            .map(|s| {
+                s.parse::<u32>()
+                    .map_err(|_| invalid("invalid firstSheet in the workbook view"))
+            })
+            .transpose()
+    }
+
+    /// The explicit calculation mode from the workbook's calculation properties.
+    pub fn calculation_mode(&self) -> Result<Option<crate::calculation_properties::Mode>> {
+        self.inner
+            .settings
+            .calc_mode
+            .as_deref()
+            .map(crate::calculation_properties::Mode::parse)
+            .transpose()
     }
 
     /// Number of logical workbook sheets, including chart and dialog sheets.

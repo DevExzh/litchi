@@ -511,15 +511,20 @@ impl Xlsb {
 
     /// The workbook's defined names with their scope and formula text, in
     /// record order (the order of [`Self::defined_names`]).
-    pub(crate) fn defined_name_entries(&self) -> Result<Vec<litchi_xlsb::named_ranges::Entry>> {
-        self.0.owner.finish(|| match &self.0.owner {
-            XlsbOwner::Source(workbook) => workbook
-                .workbook()
-                .defined_name_entries()
-                .map_err(Into::into),
-            XlsbOwner::Eager(package) => super::projection(package)?
-                .defined_name_entries()
-                .map_err(Into::into),
+    pub(crate) fn defined_name_entries(&self) -> Result<&[litchi_xlsb::named_ranges::Entry]> {
+        self.0.owner.finish(|| {
+            if let Some(entries) = self.0.name_entries.get() {
+                return Ok(entries.as_ref());
+            }
+            let values = match &self.0.owner {
+                XlsbOwner::Source(w) => w.workbook().defined_name_entries()?,
+                XlsbOwner::Eager(p) => super::projection(p)?.defined_name_entries()?,
+            };
+            Ok(self
+                .0
+                .name_entries
+                .get_or_init(|| values.into_boxed_slice())
+                .as_ref())
         })
     }
 

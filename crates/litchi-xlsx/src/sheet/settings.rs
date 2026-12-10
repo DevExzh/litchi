@@ -103,13 +103,7 @@ impl Edit {
         Ok(())
     }
 
-    /// Change a table's style options. Other properties and extensions retain their XML.
-    pub fn set_table_style(
-        &mut self,
-        sheet: usize,
-        table: usize,
-        style: &crate::table::TableStyleInfo,
-    ) -> Result<bool> {
+    fn table_uri(&self, sheet: usize, table: usize) -> Result<litchi_opc::PackURI> {
         use litchi_opc::constants::relationship_type as rt;
         let uri = self.staged.worksheet(sheet)?;
         let names = crate::workbook::worksheet::related_names(
@@ -119,7 +113,79 @@ impl Edit {
         let uri = names
             .get(table)
             .ok_or_else(|| invalid("table index outside the selected worksheet"))?;
-        let xml = self.staged.blob(uri)?;
+        Ok(uri.clone())
+    }
+
+    /// Change a table's rectangular range or header and totals visibility.
+    /// The range must keep the declared columns and leave room for its header and totals rows.
+    pub fn set_table_layout(
+        &mut self,
+        sheet: usize,
+        table: usize,
+        reference: Option<Rect>,
+        header: Option<bool>,
+        total: Option<bool>,
+    ) -> Result<bool> {
+        let uri = self.table_uri(sheet, table)?;
+        let xml = self.staged.blob(&uri)?;
+        let before = crate::table::parse_table_xml(xml)?
+            .ok_or_else(|| invalid("missing table definition"))?;
+        let range = reference.unwrap_or(Rect::from_a1(&before.ref_range)?);
+        let headers = header
+            .map(u32::from)
+            .unwrap_or(before.header_row_count.unwrap_or(1));
+        let totals = total
+            .map(u32::from)
+            .unwrap_or(before.totals_row_count.unwrap_or(0));
+        if range.columns() as usize != before.columns.len()
+            || range.rows() < headers + totals
+            || range.rows() <= totals
+        {
+            return Err(invalid(
+                "the table range does not fit its columns, header and totals",
+            ));
+        }
+        let mut reader = quick_xml::Reader::from_reader(xml);
+        let start = loop {
+            let pos = reader.buffer_position() as usize;
+            match reader.read_event().map_err(malformed)? {
+                Event::Start(e) if e.local_name().as_ref() == b"table" => break pos,
+                Event::Decl(_) | Event::Text(_) | Event::PI(_) | Event::Comment(_) => {},
+                _ => return Err(invalid("missing table root")),
+            }
+        };
+        let mut changes = Vec::new();
+        if reference.is_some() {
+            changes.push(("ref", Some(range.a1())));
+        }
+        if let Some(header) = header {
+            changes.push(("headerRowCount", Some(u8::from(header).to_string())));
+        }
+        if let Some(total) = total {
+            changes.push(("totalsRowCount", Some(u8::from(total).to_string())));
+            changes.push(("totalsRowShown", Some(u8::from(total).to_string())));
+        }
+        let mut body = attrs(&xml[start..], &changes)?;
+        if let Some(filter) = child(&body, "autoFilter")? {
+            let end = range.end();
+            let area = Rect::new(range.start(), end.0 - totals, end.1)?;
+            let updated = attrs(&body[filter.whole.clone()], &[("ref", Some(area.a1()))])?;
+            body = splice(&body, filter.whole, &updated);
+        }
+        let output = splice(xml, start..xml.len(), &body);
+        crate::table::parse_table_xml(&output)?.ok_or_else(|| invalid("invalid edited table"))?;
+        self.staged.replace_blob(&uri, output)
+    }
+
+    /// Change a table's style options. Other properties and extensions retain their XML.
+    pub fn set_table_style(
+        &mut self,
+        sheet: usize,
+        table: usize,
+        style: &crate::table::TableStyleInfo,
+    ) -> Result<bool> {
+        let uri = self.table_uri(sheet, table)?;
+        let xml = self.staged.blob(&uri)?;
         let mut reader = quick_xml::Reader::from_reader(xml);
         let start = loop {
             let pos = reader.buffer_position() as usize;
@@ -164,7 +230,7 @@ impl Edit {
         };
         let output = splice(xml, start + span.start..start + span.end, &tag);
         crate::table::parse_table_xml(&output)?.ok_or_else(|| invalid("missing edited table"))?;
-        self.staged.replace_blob(uri, output)
+        self.staged.replace_blob(&uri, output)
     }
 
     /// Replace the defined-name catalog while preserving unrelated workbook XML.

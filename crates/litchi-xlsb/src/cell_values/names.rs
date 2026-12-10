@@ -334,7 +334,8 @@ pub(crate) fn rewrite(
             &stream[records[index].payload.clone()],
             raw_limits,
         )?;
-        if excel_name_eq(&definition.name, name)
+        if (!builtin || read_u32(&stream[records[index].payload.clone()], 0)? & 0x20 != 0)
+            && excel_name_eq(&definition.name, name)
             && definition.sheet_id.unwrap_or(u32::MAX) == scope_wire
         {
             existing = Some(index);

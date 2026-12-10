@@ -78,6 +78,7 @@ pub(crate) struct Feature {
 #[derive(Clone)]
 pub(crate) enum Data {
     Object(Object),
+    Run(Box<super::runs::Run>),
     Comment(Note),
     Hyperlink(Box<xlsb::hyperlinks::Hyperlink>),
     Drawing(Box<Element>),
@@ -144,6 +145,7 @@ impl Feature {
     /// The text a query matches and the node view shows.
     pub(super) fn text(&self) -> Option<Cow<'_, str>> {
         Some(match &self.data {
+            Data::Run(run) => Cow::Borrowed(&run.text),
             Data::Object(object) => Cow::Borrowed(object.label()),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
@@ -167,6 +169,7 @@ impl Feature {
     /// The node view's one-line preview.
     pub(super) fn preview(&self) -> Option<Preview<'_>> {
         Some(Preview::Text(match &self.data {
+            Data::Run(run) => Cow::Borrowed(&run.text),
             Data::Object(object) => Cow::Borrowed(object.label()),
             Data::Comment(note) => {
                 Cow::Owned(format!("{}: {}", note.reference.as_str(), note.text))
@@ -193,6 +196,7 @@ impl Feature {
     /// name of the feature's worksheet.
     pub(super) fn value(&self, index: usize, sheet: &str) -> Option<Value<'_>> {
         match &self.data {
+            Data::Run(run) => run.value(index),
             Data::Object(object) => object.value(index),
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => {
@@ -221,6 +225,7 @@ impl Feature {
 /// The path step name of a feature kind.
 pub(super) const fn step_name(kind: Kind) -> &'static str {
     match kind {
+        Kind::Run => "run",
         Kind::MergeCell => "mergeCell",
         Kind::Sparkline => "sparkline",
         Kind::Slicer => "slicer",
@@ -240,6 +245,7 @@ pub(super) const fn step_name(kind: Kind) -> &'static str {
 /// The property table of a feature kind.
 pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
     match kind {
+        Kind::Run => super::runs::PROPS,
         Kind::MergeCell => objects::MERGE,
         Kind::Sparkline => objects::SPARK,
         Kind::Slicer => objects::SLICER,
@@ -344,22 +350,28 @@ impl SheetHandle {
                 _ => None,
             });
         }
-        if wants(request, "printArea") {
+        if wants(request, "printArea")
+            && file.defined_names()?.iter().any(|name| {
+                name.eq_ignore_ascii_case("Print_Area")
+                    || name.eq_ignore_ascii_case("_xlnm.Print_Area")
+            })
+        {
             out.area = file
                 .defined_name_entries()?
-                .into_iter()
+                .iter()
                 .find(|n| {
-                    n.scope == Some(pos)
+                    n.built_in
+                        && n.scope == Some(pos)
                         && (n.name.eq_ignore_ascii_case("Print_Area")
                             || n.name.eq_ignore_ascii_case("_xlnm.Print_Area"))
                 })
-                .and_then(|n| n.formula)
-                .map(|s| crate::format::workbook::settings::area(&s));
+                .and_then(|n| n.formula.as_deref())
+                .map(crate::format::workbook::settings::area);
         }
         Ok(out)
     }
 
-    fn eager(&self) -> Result<&xlsb::Workbook> {
+    pub(super) fn eager(&self) -> Result<&xlsb::Workbook> {
         match self {
             Self::Eager { file, .. } => match &file.0.owner {
                 XlsbOwner::Eager(package) => super::projection(package),

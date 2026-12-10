@@ -99,13 +99,7 @@ impl Edit {
         Ok(())
     }
 
-    /// Change one ListObject's style record, retaining the remaining BIFF12 records.
-    pub fn set_table_style(
-        &mut self,
-        sheet: usize,
-        table: usize,
-        style: &crate::package::table::StyleInfo,
-    ) -> Result<bool> {
+    fn table_uri(&self, sheet: usize, table: usize) -> Result<litchi_opc::PackURI> {
         let limits = self.staged.raw_limits();
         let sheet_uri = self.staged.worksheet(sheet)?;
         let sheet = self.staged.opc().get_part(&sheet_uri)?;
@@ -118,6 +112,93 @@ impl Edit {
             .get(id)
             .ok_or(Error::InvalidFormat("missing table relationship"))?;
         let uri = rel.target_partname()?;
+        Ok(uri)
+    }
+
+    /// Change a table's rectangular range or header and totals visibility.
+    /// The range must keep the declared columns and leave room for its header and totals rows.
+    pub fn set_table_layout(
+        &mut self,
+        sheet: usize,
+        table: usize,
+        reference: Option<Rect>,
+        header: Option<bool>,
+        total: Option<bool>,
+    ) -> Result<bool> {
+        let uri = self.table_uri(sheet, table)?;
+        let xml = self.staged.blob(&uri)?;
+        let limits = self.staged.raw_limits();
+        let before = crate::package::table::parse_table_part(xml, limits)?;
+        let r = before.range;
+        let rect = reference.unwrap_or(Rect::at(
+            r.first_row,
+            r.first_column,
+            r.last_row + 1,
+            r.last_column + 1,
+        )?);
+        let headers = header.map(u32::from).unwrap_or(before.header_row_count);
+        let totals = total.map(u32::from).unwrap_or(before.totals_row_count);
+        if rect.columns() as usize != before.columns.len()
+            || rect.rows() < headers + totals
+            || rect.rows() <= totals
+        {
+            return Err(Error::InvalidFormat(
+                "the table range does not fit its columns, header and totals",
+            ));
+        }
+        let mut out = xml.to_vec();
+        for record in Records::new(xml, limits) {
+            let rec = record?;
+            let payload = rec.payload();
+            let start = rec.offset() + crate::raw::Header::parse(&xml[rec.offset()..], limits)?.1;
+            if matches!(rec.kind(), kind::BEGIN_LIST | kind::BEGIN_A_FILTER) {
+                let end = rect.end();
+                let last_row = end.0
+                    - 1
+                    - if rec.kind() == kind::BEGIN_A_FILTER {
+                        totals
+                    } else {
+                        0
+                    };
+                if payload.len() < 16 {
+                    return Err(Error::InvalidFormat("truncated table range"));
+                }
+                for (i, value) in [
+                    rect.start().row().get(),
+                    last_row,
+                    rect.start().column().get(),
+                    end.1 - 1,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    out[start + 4 * i..start + 4 * i + 4].copy_from_slice(&value.to_le_bytes());
+                }
+                if rec.kind() == kind::BEGIN_LIST {
+                    if payload.len() < 36 {
+                        return Err(Error::InvalidFormat("truncated table header"));
+                    }
+                    out[start + 24..start + 28].copy_from_slice(&headers.to_le_bytes());
+                    out[start + 28..start + 32].copy_from_slice(&totals.to_le_bytes());
+                    if let Some(on) = total {
+                        out[start + 32] = (out[start + 32] & !1) | u8::from(on);
+                    }
+                }
+            }
+        }
+        crate::package::table::parse_table_part(&out, limits)?;
+        self.staged.replace_blob(&uri, out)
+    }
+
+    /// Change one ListObject's style record, retaining the remaining BIFF12 records.
+    pub fn set_table_style(
+        &mut self,
+        sheet: usize,
+        table: usize,
+        style: &crate::package::table::StyleInfo,
+    ) -> Result<bool> {
+        let limits = self.staged.raw_limits();
+        let uri = self.table_uri(sheet, table)?;
         let bytes = self.staged.blob(&uri)?;
         let mut records = Records::new(bytes, limits);
         let mut span = None;
@@ -242,6 +323,18 @@ fn edit_sheet(data: &[u8], limits: Limits, change: &Change) -> Result<Vec<u8>> {
                             edits.push((
                                 span,
                                 record_with_limits(kind::SHEET_PROTECTION, &payload, limits)?,
+                            ));
+                        }
+                    } else {
+                        let flag = bytes
+                            .get(4..8)
+                            .ok_or(Error::InvalidFormat("truncated strong sheet protection"))?;
+                        if flag != 1u32.to_le_bytes() {
+                            let mut payload = bytes.to_vec();
+                            payload[4..8].copy_from_slice(&1u32.to_le_bytes());
+                            edits.push((
+                                span,
+                                record_with_limits(kind::SHEET_PROTECTION_ISO, &payload, limits)?,
                             ));
                         }
                     }

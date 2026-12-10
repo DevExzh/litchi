@@ -249,7 +249,7 @@ impl Commit {
         result
     }
 
-    fn from_cell_native(
+    pub(super) fn from_cell_native(
         base: &Xlsb,
         native: litchi_xlsb::cell_values::Commit,
         sheet: usize,
@@ -462,7 +462,16 @@ pub(crate) fn set_with_limits<'p, 'v>(
         if let Some(commit) = file.try_set_settings(&target, &props, limits)? {
             return Ok(commit);
         }
+        if let Some(commit) = file.try_set_chart(&target, &props, limits)? {
+            return Ok(commit);
+        }
+        if let Some(commit) = file.try_set_run(&target, &props, limits)? {
+            return Ok(commit);
+        }
         if let Some(commit) = file.try_set_table(&target, &props, limits)? {
+            return Ok(commit);
+        }
+        if let Some(commit) = file.try_set_cell_link(&target, &props, limits)? {
             return Ok(commit);
         }
         if let Some(commit) = file.try_set_feature(&target, &props, limits)? {
@@ -529,7 +538,8 @@ pub(crate) fn add_with_limits<'p, 'n>(
         .with_format(FileFormat::Xlsb));
     }
 
-    let mut assignments = admit_sheet_properties(Operation::Add, node.props(), limits)?;
+    let (tab, settings) = crate::format::workbook::settings::split_add(node.props());
+    let mut assignments = admit_sheet_properties(Operation::Add, &tab, limits)?;
     let count = file.tab_count()?;
     let position = add_position(file, count, node.placement())?;
     let name = match assignments.name.take() {
@@ -558,7 +568,22 @@ pub(crate) fn add_with_limits<'p, 'n>(
         .map_err(native_error)?;
     let native = edit.commit().map_err(native_error)?;
     let commit = Commit::from_native(file, native, limits.max_snapshot_bytes())?;
-    Ok((commit, sheet_path(position)))
+    let path = sheet_path(position);
+    if settings.is_empty() {
+        return Ok((commit, path));
+    }
+    let charge = commit.snapshot_bytes();
+    let middle = commit.into_file();
+    let target = crate::IntoTarget::into_target(&path)?;
+    let second = middle
+        .try_set_settings(&target, &settings, limits)?
+        .ok_or_else(|| {
+            Error::new(
+                Code::InternalError,
+                "the created worksheet could not be selected",
+            )
+        })?;
+    Ok((file.combine(charge, second, limits)?, path))
 }
 
 fn add_position(file: &Xlsb, count: usize, placement: Option<&Placement<'_>>) -> Result<usize> {

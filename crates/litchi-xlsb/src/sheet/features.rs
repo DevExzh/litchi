@@ -78,7 +78,8 @@ pub(crate) fn read(
     select: FeatureSet,
     raw_limits: crate::raw::Limits,
 ) -> Result<Features> {
-    let layout = SheetLayout::scan_with_limits(bytes, raw_limits)?;
+    let layout = once_cell::unsync::OnceCell::new();
+    let layout = || layout.get_or_try_init(|| SheetLayout::scan_with_limits(bytes, raw_limits));
     let (validations, formats) = if select.intersects(FeatureSet::VALIDATIONS | FeatureSet::FORMATS)
     {
         let pass = crate::part_edit::feature_pass(bytes, context, sheet, raw_limits, leniency)?;
@@ -106,6 +107,7 @@ pub(crate) fn read(
         for record in crate::raw::Records::new(bytes, raw_limits) {
             let record = record?;
             match record.kind() {
+                kind::BEGIN_SHEET_DATA if !select.contains(FeatureSet::PROTECTION) => break,
                 kind::BEGIN_WS_VIEW if select.contains(FeatureSet::VIEW) => {
                     primary = view.is_none();
                     if primary {
@@ -146,27 +148,26 @@ pub(crate) fn read(
         tab_color,
         protection,
         hyperlinks: if select.contains(FeatureSet::HYPERLINKS) {
-            crate::hyperlinks::edit::read_layout(bytes, &layout, relationships, raw_limits)?
+            crate::hyperlinks::edit::read_layout(bytes, layout()?, relationships, raw_limits)?
         } else {
             Vec::new()
         },
         auto_filter: if select.contains(FeatureSet::AUTO_FILTER) {
-            crate::auto_filter::read_layout(bytes, &layout, raw_limits)?
+            crate::auto_filter::read_layout(bytes, layout()?, raw_limits)?
         } else {
             None
         },
         validations,
         formats,
         page_breaks: if select.contains(FeatureSet::PAGE_BREAKS) {
-            crate::page_breaks::read_layout(bytes, &layout, raw_limits)?
+            crate::page_breaks::read_layout(bytes, layout()?, raw_limits)?
         } else {
             PageBreaks::default()
         },
-        page_setup: crate::page_setup::read_layout(
-            bytes,
-            &layout,
-            raw_limits,
-            select.contains(FeatureSet::PAGE_SETUP),
-        )?,
+        page_setup: if select.contains(FeatureSet::PAGE_SETUP) {
+            crate::page_setup::read_layout(bytes, layout()?, raw_limits, true)?
+        } else {
+            None
+        },
     })
 }

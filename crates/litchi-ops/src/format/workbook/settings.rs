@@ -75,7 +75,11 @@ pub(crate) enum Setter {
 const fn setting(index: usize, setter: Setter, clear: bool) -> Entry<Setter> {
     Entry {
         spec: SHEET[index],
-        access: Access::Set(setter),
+        access: if index == 5 || index == 8 {
+            Access::SetAndAdd(setter)
+        } else {
+            Access::Set(setter)
+        },
         constraint: Constraint::None,
         clear,
     }
@@ -188,13 +192,37 @@ pub(crate) fn take<'a>(
 }
 
 pub(crate) fn area(formula: &str) -> String {
-    formula
-        .split(',')
-        .map(|part| {
-            part.rsplit_once('!')
-                .map_or(part, |(_, range)| range)
-                .replace('$', "")
-        })
-        .collect::<Vec<_>>()
-        .join(",")
+    let mut quoted = false;
+    let mut range_start = 0;
+    let mut result = String::with_capacity(formula.len());
+    for (i, c) in formula.char_indices() {
+        match c {
+            '\'' => quoted = !quoted,
+            '!' if !quoted => range_start = i + 1,
+            ',' if !quoted => {
+                result.extend(formula[range_start..i].chars().filter(|c| *c != '$'));
+                result.push(',');
+                range_start = i + 1;
+            },
+            _ => {},
+        }
+    }
+    result.extend(formula[range_start..].chars().filter(|c| *c != '$'));
+    result
+}
+
+pub(crate) fn split_add<'a>(props: &'a Props<'a>) -> (Props<'a>, Props<'a>) {
+    let mut tab = Props::new();
+    let mut settings = Props::new();
+    for (key, value) in props.iter() {
+        if TABLE
+            .lookup(key.as_str())
+            .is_some_and(|(_, e)| matches!(e.access, Access::SetAndAdd(_)))
+        {
+            settings.push(key.reborrow(), value.reborrow());
+        } else {
+            tab.push(key.reborrow(), value.reborrow());
+        }
+    }
+    (tab, settings)
 }

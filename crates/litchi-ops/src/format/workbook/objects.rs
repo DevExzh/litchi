@@ -9,6 +9,7 @@ pub(crate) const PIVOT: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("cacheId", ValueType::Int),
 ];
+#[cfg(feature = "xlsx")]
 pub(crate) const PIVOT_XML: &[PropSpec] =
     &[PIVOT[0], PIVOT[1], PropSpec::new("ref", ValueType::Text)];
 pub(crate) const SLICER: &[PropSpec] = &[
@@ -21,6 +22,7 @@ pub(crate) const SPARK: &[PropSpec] = &[
     PropSpec::new("location", ValueType::Text),
     PropSpec::new("type", ValueType::Text),
 ];
+#[cfg(feature = "xlsx")]
 pub(crate) const SPARK_XML: &[PropSpec] = &[
     SPARK[0],
     SPARK[1],

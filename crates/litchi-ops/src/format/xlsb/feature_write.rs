@@ -282,6 +282,278 @@ feature_commit!(
 );
 
 impl Xlsb {
+    pub(super) fn try_set_cell_link(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Commit>> {
+        if !props
+            .iter()
+            .any(|(k, _)| cell_link_key(k.as_str()).is_some())
+        {
+            return Ok(None);
+        }
+        let Some(path) = target.path() else {
+            return Ok(None);
+        };
+        let Some(last) = path.path().steps().last() else {
+            return Ok(None);
+        };
+        if litchi_sheet::Cell::from_a1(last.name()).is_err() {
+            return Ok(None);
+        }
+        let node = crate::path::resolve::get(&Nav::new(self), path)?;
+        let Some((col, row)) = node.cell() else {
+            return Ok(None);
+        };
+        let sheet = node.sheet_position();
+        let mut rest = Props::new();
+        let mut target_value = None;
+        let mut tooltip = None;
+        for (key, v) in props.iter() {
+            let Some(kind) = cell_link_key(key.as_str()) else {
+                rest.push(key.reborrow(), v.reborrow());
+                continue;
+            };
+            let value = match v {
+                crate::props::PropValue::Null => None,
+                v => Some(
+                    v.as_text()
+                        .ok_or_else(|| invalid(kind, "expected text or null"))?
+                        .to_owned(),
+                ),
+            };
+            let slot = if kind == "link" {
+                &mut target_value
+            } else {
+                &mut tooltip
+            };
+            if slot.replace(value).is_some() {
+                return Err(invalid(kind, "duplicate hyperlink property"));
+            }
+        }
+        let (middle, prior) = self.apply_other_properties(target, &rest, limits)?;
+        let base = middle.editor_for_write()?;
+        let mut edit = base.edit_hyperlinks_with_options(feature_edit_options!(
+            hyperlinks,
+            limits.max_snapshot_bytes()
+        ))?;
+        let links = edit.hyperlinks(sheet)?;
+        let current = links.iter().enumerate().find(|(_, l)| {
+            l.row_first <= row && row <= l.row_last && l.col_first <= col && col <= l.col_last
+        });
+        let clear = target_value.as_ref().is_some_and(|value| {
+            value
+                .as_ref()
+                .is_none_or(|s| s.is_empty() || s.eq_ignore_ascii_case("none"))
+        });
+        if clear {
+            if let Some((i, _)) = current {
+                edit.remove(sheet, i)?;
+            }
+        } else {
+            let mut link = current.map(|(_, l)| l.clone()).unwrap_or_else(|| {
+                xlsb::hyperlinks::Hyperlink::new(row, row, col, col, String::new())
+            });
+            if let Some(Some(target)) = target_value {
+                (link.location, link.target) = link_target("link", &target)?;
+            }
+            if let Some(tooltip) = tooltip {
+                link.tooltip = tooltip;
+            }
+            if link.location.is_none() && link.target.is_none() {
+                return Err(invalid("tooltip", "a tooltip requires a hyperlink target"));
+            }
+            match current {
+                Some((i, _)) => {
+                    edit.set(sheet, i, link).map_err(authored)?;
+                },
+                None => {
+                    edit.add(sheet, link).map_err(authored)?;
+                },
+            }
+        }
+        let last = middle.publish(edit.commit()?, 1, limits.max_snapshot_bytes())?;
+        self.combine(prior, last, limits).map(Some)
+    }
+
+    fn apply_other_properties(
+        &self,
+        target: &TargetArg<'_>,
+        rest: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<(Xlsb, usize)> {
+        if rest.is_empty() {
+            return Ok((self.clone(), 0));
+        }
+        let commit = self.set_with_limits(target.clone(), rest, limits)?;
+        let charge = if commit.is_noop() {
+            0
+        } else {
+            commit.snapshot_bytes()
+        };
+        Ok((commit.into_file(), charge))
+    }
+
+    pub(super) fn combine(
+        &self,
+        prior: usize,
+        last: Commit,
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
+        if prior == 0 {
+            return Ok(last);
+        }
+        let retained = prior.saturating_add(last.snapshot_bytes());
+        if retained > limits.max_snapshot_bytes() {
+            return Err(snapshot_limit(retained, limits.max_snapshot_bytes()));
+        }
+        let after = last.into_file();
+        Ok(Commit::from_feature(
+            after.clone(),
+            Images {
+                before_file: self.clone(),
+                after_file: Some(after),
+                before: OnceLock::new(),
+                after: OnceLock::new(),
+                retained,
+                parts: 1,
+                authored_operations: 1,
+                native: None,
+            },
+        ))
+    }
+
+    pub(super) fn try_set_chart(
+        &self,
+        target: &TargetArg<'_>,
+        props: &Props<'_>,
+        limits: &SemanticLimits,
+    ) -> Result<Option<Commit>> {
+        use litchi_drawingml::chart::TitleText;
+        let Some(path) = target.path() else {
+            return Ok(None);
+        };
+        if !path
+            .path()
+            .steps()
+            .last()
+            .is_some_and(|v| matches!(v.name(), "chart" | "series" | "axis"))
+        {
+            return Ok(None);
+        }
+        let node = crate::path::resolve::get(&Nav::new(self), path)?;
+        let (item, kind) = match node.item() {
+            Item::Chart(c) => (c, Kind::Chart),
+            Item::Axis(c) => (c, Kind::Axis),
+            Item::Series(c) => (c, Kind::Series),
+            _ => return Ok(None),
+        };
+        let mut title = None;
+        let mut legend = None;
+        let mut min = None;
+        let mut max = None;
+        let summary = item.summary()?;
+        for (k, v) in props.iter() {
+            let text = || -> Result<Option<String>> {
+                if v.is_null() {
+                    Ok(None)
+                } else {
+                    v.as_text()
+                        .map(|s| Some(s.to_owned()))
+                        .ok_or_else(|| invalid("title", "a chart label must be text"))
+                }
+            };
+            match (kind, k.as_str()) {
+                (Kind::Chart | Kind::Axis, "title") | (Kind::Series, "name") => {
+                    if title.replace(text()?).is_some() {
+                        return Err(invalid("title", "duplicate label"));
+                    }
+                },
+                (Kind::Chart, "legend") => {
+                    if legend
+                        .replace(crate::format::chart::parse_legend(
+                            &text()?.unwrap_or_default(),
+                        )?)
+                        .is_some()
+                    {
+                        return Err(invalid("legend", "duplicate position"));
+                    }
+                },
+                (Kind::Axis, "min" | "max") => {
+                    let value = if v.is_null() {
+                        None
+                    } else {
+                        Some(
+                            v.to_string()
+                                .parse::<f64>()
+                                .ok()
+                                .filter(|n| n.is_finite())
+                                .ok_or_else(|| {
+                                    invalid("min", "axis limits must be finite numbers")
+                                })?,
+                        )
+                    };
+                    let slot = if k.as_str() == "min" {
+                        &mut min
+                    } else {
+                        &mut max
+                    };
+                    if slot.replace(value).is_some() {
+                        return Err(invalid("min", "duplicate axis limit"));
+                    }
+                },
+                _ => {
+                    return Err(
+                        error(Code::UnsupportedProperty, "unsupported chart property")
+                            .with_property_wire(k.as_str().to_owned()),
+                    );
+                },
+            }
+        }
+        let base = self.editor_for_write()?;
+        let mut edit = base.edit_drawings_with_options(feature_edit_options!(
+            drawing,
+            limits.max_snapshot_bytes()
+        ))?;
+        let axis = summary.axes.get(item.child as usize);
+        let series = summary.series.get(item.child as usize);
+        edit.update_chart(node.sheet_position(), item.chart as usize, |edit| {
+            if let Some(title) = title {
+                let title = title.map(TitleText::from_string);
+                match kind {
+                    Kind::Chart => {
+                        edit.set_title(title)?;
+                    },
+                    Kind::Series => {
+                        if let Some(s) = series {
+                            edit.set_series_title(s.index, title)?;
+                        }
+                    },
+                    Kind::Axis => {
+                        if let Some(a) = axis {
+                            edit.set_axis_title(a.id, title)?;
+                        }
+                    },
+                    _ => {},
+                }
+            }
+            if let Some(legend) = legend {
+                edit.set_legend(legend)?;
+            }
+            if (min.is_some() || max.is_some())
+                && let Some(a) = axis
+            {
+                edit.set_axis_range(a.id, min.unwrap_or(a.min), max.unwrap_or(a.max))?;
+            }
+            Ok(())
+        })
+        .map_err(authored)?;
+        self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
+            .map(Some)
+    }
+
     pub(super) fn try_set_table(
         &self,
         target: &TargetArg<'_>,
@@ -305,6 +577,11 @@ impl Xlsb {
         };
         let change = crate::format::workbook::table::Change::read(props)?;
         let mut style = table.part.style_info.clone().unwrap_or_default();
+        let styling = change.name.is_some()
+            || change.rows.is_some()
+            || change.columns.is_some()
+            || change.first.is_some()
+            || change.last.is_some();
         if let Some(name) = change.name {
             style.name = name;
         }
@@ -325,7 +602,19 @@ impl Xlsb {
             settings,
             limits.max_snapshot_bytes()
         ))?;
-        edit.set_table_style(node.sheet_position(), table.index, &style)?;
+        if styling {
+            edit.set_table_style(node.sheet_position(), table.index, &style)?;
+        }
+        if change.reference.is_some() || change.header.is_some() || change.total.is_some() {
+            edit.set_table_layout(
+                node.sheet_position(),
+                table.index,
+                change.reference,
+                change.header,
+                change.total,
+            )
+            .map_err(authored)?;
+        }
         self.publish(edit.commit()?, 1, limits.max_snapshot_bytes())
             .map(Some)
     }
@@ -341,12 +630,7 @@ impl Xlsb {
         let (change, rest) = settings::take(props, FileFormat::Xlsb)?;
         let Some(c) = change else { return Ok(None) };
         let positions = super::write::resolve_sheet_targets(self, target, limits)?;
-        if !rest.is_empty() {
-            return Err(error(
-                Code::UnsupportedProperty,
-                "set tab name or visibility in a separate operation",
-            ));
-        }
+        let (middle, prior) = self.apply_other_properties(target, &rest, limits)?;
         let tab_color = c
             .tab_color
             .map(|v| {
@@ -394,7 +678,7 @@ impl Xlsb {
             tab_color,
             auto_filter,
         };
-        let base = self.editor_for_write()?;
+        let base = middle.editor_for_write()?;
         let mut edit = base.edit_worksheet_settings_with_options(feature_edit_options!(
             settings,
             limits.max_snapshot_bytes()
@@ -402,12 +686,12 @@ impl Xlsb {
         for pos in positions {
             edit.set(pos.tab, &change).map_err(authored)?;
         }
-        self.publish(
+        let last = middle.publish(
             edit.commit().map_err(native)?,
             1,
             limits.max_snapshot_bytes(),
-        )
-        .map(Some)
+        )?;
+        self.combine(prior, last, limits).map(Some)
     }
     /// Publish one leaf feature commit: the new package (or this handle for
     /// an exact no-op) and the history images.
@@ -849,7 +1133,7 @@ impl Xlsb {
                 edit.set_auto_filter(sheet, None).map_err(native)?;
                 publish!(self, edit, limits)
             },
-            Data::Object(_) => return Ok(None),
+            Data::Run(_) | Data::Object(_) => return Ok(None),
             Data::Break(_) => {
                 let mut breaks = self.breaks(sheet, feature.kind)?;
                 remove_at(&mut breaks, feature.index)?;
@@ -3146,4 +3430,17 @@ pub(super) fn feature_kind(name: &str, props: &Props<'_>) -> Option<(Kind, Optio
     };
     let kind = <Kind as crate::path::navigate::ElementKind>::from_name(canonical)?;
     features::is_feature(kind).then_some((kind, None))
+}
+
+fn cell_link_key(key: &str) -> Option<&'static str> {
+    if ["link", "url"].iter().any(|v| key.eq_ignore_ascii_case(v)) {
+        Some("link")
+    } else if ["tooltip", "screentip"]
+        .iter()
+        .any(|v| key.eq_ignore_ascii_case(v))
+    {
+        Some("tooltip")
+    } else {
+        None
+    }
 }

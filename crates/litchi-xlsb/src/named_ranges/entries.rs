@@ -31,6 +31,10 @@ pub struct Entry {
     /// The complete-catalog position of the scope sheet; `None` for
     /// workbook scope.
     pub scope: Option<usize>,
+    /// The comment stored with the definition.
+    pub comment: Option<String>,
+    /// Whether this is an Excel built-in name.
+    pub built_in: bool,
     /// Whether the name is hidden.
     pub hidden: bool,
     /// The formula as text without a leading `=`, when the name has one that
@@ -46,7 +50,12 @@ pub(crate) fn read(stream: &[u8], context: &Context, limits: Limits) -> Result<V
         if record.kind() != kind::NAME {
             continue;
         }
-        let definition = super::Definition::parse(record.payload(), limits)?;
+        let (definition, comment, built_in) = super::codec::details(
+            record.payload(),
+            0,
+            crate::leniency::Tolerance::refusing(),
+            limits,
+        )?;
         let scope = definition
             .sheet_id
             .map(|id| {
@@ -67,6 +76,8 @@ pub(crate) fn read(stream: &[u8], context: &Context, limits: Limits) -> Result<V
             source,
         })?;
         entries.push(Entry {
+            comment,
+            built_in,
             name: definition.name,
             scope,
             hidden: definition.hidden,

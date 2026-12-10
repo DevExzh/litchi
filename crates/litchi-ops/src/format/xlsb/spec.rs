@@ -452,6 +452,10 @@ const fn cell_capability_array() -> [PropSpec; CELL_PROPS.len() + WRITE_ONLY_COU
     let mut index = 0;
     while index < CELL_PROPS.len() {
         let mut prop = CELL_PROPS[index];
+        if same_name(prop.name, "link") || same_name(prop.name, "tooltip") {
+            prop.access.set = true;
+            prop.admission.clear = true;
+        }
         let mut write_index = 0;
         while write_index < CELL_WRITE_PROPS.len() {
             let write = CELL_WRITE_PROPS[write_index];
@@ -773,10 +777,18 @@ pub(crate) enum NamedRangeKey {
     Name,
     Ref,
     Scope,
+    Comment,
+    Hidden,
 }
 
 impl NamedRangeKey {
-    const ALL: &'static [Self] = &[Self::Name, Self::Ref, Self::Scope];
+    const ALL: &'static [Self] = &[
+        Self::Name,
+        Self::Ref,
+        Self::Scope,
+        Self::Comment,
+        Self::Hidden,
+    ];
 
     pub(crate) fn at(index: usize) -> Option<Self> {
         Self::ALL.get(index).copied()
@@ -819,14 +831,16 @@ pub(crate) const NAMED_RANGE_WRITE_TABLE: Table<NamedRangeSetter, 3, 0> = Table:
 
 const NAMED_RANGE_WRITE_PROPS: &[PropSpec] = &NAMED_RANGE_WRITE_TABLE.readable();
 
-const fn named_range_props() -> [PropSpec; 3] {
+const fn named_range_props() -> [PropSpec; 5] {
     let mut props = [
         workbook::NAMED_RANGE_PROPS[0],
         workbook::NAMED_RANGE_PROPS[1],
         workbook::NAMED_RANGE_PROPS[2],
+        workbook::NAMED_RANGE_PROPS[3],
+        PropSpec::new("hidden", ValueType::Bool),
     ];
     let mut index = 0;
-    while index < props.len() {
+    while index < NAMED_RANGE_WRITE_PROPS.len() {
         props[index].access.set = NAMED_RANGE_WRITE_PROPS[index].access.set;
         props[index].access.add = NAMED_RANGE_WRITE_PROPS[index].access.add;
         index += 1;
@@ -871,11 +885,6 @@ static OLE_GAP: GapSpec = element_gap(
     "ole",
     "not supported yet",
     "XLSB OLE objects are retained by the leaf but are not projected into nodes yet",
-);
-static RUN_GAP: GapSpec = element_gap(
-    "run",
-    "not supported yet",
-    "the XLSB cell model exposes a cell value, not a unified rich-text run node",
 );
 
 const fn with_props(
@@ -1004,7 +1013,7 @@ static ELEMENTS: [ElementSpec<Kind>; 27] = [
         super::features::COL_BREAK_PROPS,
         None,
     ),
-    with_gap(&workbook::SPEC.elements[25], Some(&RUN_GAP)),
+    with_props(&workbook::SPEC.elements[25], super::runs::PROPS, None),
     ElementSpec {
         ..workbook::SPEC.elements[26]
     },
@@ -1071,21 +1080,9 @@ static GAPS: &[GapSpec] = &[
     ),
     property_gap(
         "namedrange",
-        "comment",
-        "not supported yet",
-        "the XLSB defined-name projection reads name, ref and scope; BrtName comments are not projected yet",
-    ),
-    property_gap(
-        "namedrange",
         "volatile",
         "not supported yet",
         "the XLSB defined-name projection reads name, ref and scope; macro and volatile flags are not projected yet",
-    ),
-    property_gap(
-        "namedrange",
-        "hidden",
-        "not supported yet",
-        "the XLSB defined-name projection reads name, ref and scope; the hidden flag is not projected yet",
     ),
     property_gap(
         "column",

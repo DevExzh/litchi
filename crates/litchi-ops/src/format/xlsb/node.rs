@@ -842,7 +842,7 @@ impl<'f> Node<'f> {
                 Props::Chart(chart, Kind::Axis),
             ),
             Item::NamedRange(index) => {
-                let Some(entry) = self.file.defined_name_entries()?.into_iter().nth(*index) else {
+                let Some(entry) = self.file.defined_name_entries()?.get(*index).cloned() else {
                     return Ok(Format::empty());
                 };
                 let scope = match entry.scope {
@@ -977,6 +977,18 @@ impl<'f> Project<'f> for Node<'f> {
         match (&self.item, self.last_step()) {
             (_, None) => NodePath::ROOT,
             (Item::Sheet(_) | Item::NamedRange(_), Some(step)) => NodePath::short(step, None),
+            (Item::Feature(feature), Some(step)) if feature.kind == Kind::Run => {
+                if let super::features::Data::Run(run) = &feature.data {
+                    NodePath::inline(&[
+                        PathStep::at("sheet", Position::new(self.sheet_position())),
+                        PathStep::cell(run.column, run.row),
+                        step,
+                    ])
+                    .unwrap_or(NodePath::ROOT)
+                } else {
+                    NodePath::ROOT
+                }
+            },
             (Item::Series(chart) | Item::Axis(chart), Some(step)) => NodePath::inline(&[
                 PathStep::at("sheet", Position::new(self.sheet_position())),
                 PathStep::at("chart", Position::new(chart.chart as usize)),
@@ -1204,6 +1216,8 @@ impl<'a> Props<'a> {
             Self::Feature(feature, sheet) => feature.value(index, sheet),
             Self::Chart(chart, kind) => chart.value(*kind, index),
             Self::NamedRange { entry, scope } => match NamedRangeKey::at(index)? {
+                NamedRangeKey::Hidden => entry.hidden.then_some(Value::Bool(true)),
+                NamedRangeKey::Comment => entry.comment.clone().map(|s| Value::Text(Cow::Owned(s))),
                 NamedRangeKey::Name => Some(Value::Text(Cow::Owned(entry.name.clone()))),
                 NamedRangeKey::Ref => entry
                     .formula

@@ -40,7 +40,15 @@ enum WorkbookContext {
     Other,
 }
 
+/// Additional workbook settings retained while the workbook catalog is read.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct Settings {
+    pub(crate) first_sheet: Option<String>,
+    pub(crate) calc_mode: Option<String>,
+}
+
 struct WorkbookInfo {
+    settings: Settings,
     sheets: Vec<Sheet>,
     active_tab: Option<usize>,
     uses_1904_date_system: bool,
@@ -72,6 +80,7 @@ struct WorkbookInfo {
 impl WorkbookInfo {
     fn new() -> Self {
         Self {
+            settings: Settings::default(),
             sheets: Vec::with_capacity(INITIAL_SHEETS_CAPACITY),
             active_tab: None,
             uses_1904_date_system: false,
@@ -345,9 +354,14 @@ impl WorkbookInfo {
                 })
                 .transpose()?;
             if !self.seen_workbook_view {
+                self.settings.first_sheet = optional_string(element, b"firstSheet", decoder)?;
                 self.active_tab = active_tab;
                 self.seen_workbook_view = true;
             }
+        } else if parent == WorkbookContext::Workbook
+            && is_spreadsheetml_name(namespace, element.name(), b"calcPr")
+        {
+            self.settings.calc_mode = optional_string(element, b"calcMode", decoder)?;
         } else if parent == WorkbookContext::DefinedNames
             && is_spreadsheetml_name(namespace, element.name(), b"definedName")
         {
@@ -615,20 +629,23 @@ pub(crate) fn parse_catalog_repairing(
     limits: &litchi_opc::SourceLimits,
     leniency: Leniency,
     tolerance: &mut ToleranceReport,
-) -> Result<Catalog> {
+) -> Result<(Catalog, Settings)> {
     super::check_source_bytes(content.len(), limits)?;
     let mut info = WorkbookInfo::parse_repairing(content, leniency)?;
     if let Some(report) = info.tolerance.take() {
         tolerance.append(&report);
     }
-    Ok(Catalog {
-        sheets: info.sheets,
-        active_sheet_index: info.active_tab.unwrap_or(0),
-        uses_1904_date_system: info.uses_1904_date_system,
-        defined_names: info.defined_names,
-        pivot_caches: info.pivot_caches,
-        external_reference_ids: info.external_reference_ids,
-    })
+    Ok((
+        Catalog {
+            sheets: info.sheets,
+            active_sheet_index: info.active_tab.unwrap_or(0),
+            uses_1904_date_system: info.uses_1904_date_system,
+            defined_names: info.defined_names,
+            pivot_caches: info.pivot_caches,
+            external_reference_ids: info.external_reference_ids,
+        },
+        info.settings,
+    ))
 }
 
 /// Parse the workbook catalog with an explicit markup-compatibility profile

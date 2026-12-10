@@ -63,6 +63,7 @@ mod node;
 mod owner;
 #[cfg(test)]
 mod read_tests;
+mod runs;
 pub(crate) mod source;
 mod spec;
 mod views;
@@ -108,6 +109,7 @@ struct XlsbState {
     catalog: OnceLock<Arc<owner::Catalog>>,
     /// Shared semantic workbook names; child reads borrow one owner snapshot.
     defined_names: OnceLock<Arc<[String]>>,
+    name_entries: OnceLock<Box<[xlsb::named_ranges::Entry]>>,
     /// Core properties, read at open as the facade does.
     metadata: Metadata,
     /// Repairs of that core-properties read, folded into
@@ -560,6 +562,7 @@ impl Xlsb {
             links: Default::default(),
             catalog: OnceLock::new(),
             defined_names: OnceLock::new(),
+            name_entries: OnceLock::new(),
             metadata,
             metadata_repairs,
             retain_source: options.retain_source,

@@ -10,9 +10,25 @@ use crate::value::{ColorContext, Length, LengthSpec, Tokens, ValueType};
 pub(crate) use crate::format::workbook::settings::SHEET as SHEET_PROPS;
 pub(crate) use workbook::{
     COLUMN_PROPS, CellKey, ColumnKey, Kind, NAMED_RANGE_PROPS, NamedRangeKey, ROW_PROPS, RowKey,
-    SheetKey, TABLE_PROPS, TableKey, WORKBOOK_PROPS, WorkbookKey,
+    SheetKey, TABLE_PROPS, TableKey, WorkbookKey,
 };
 
+static CALC_MODE: Tokens = Tokens::new(
+    "calculation mode",
+    &["auto", "manual", "autoExceptTables"],
+    &[],
+);
+pub(crate) const WORKBOOK_PROPS: &[PropSpec] = &{
+    let mut props = [PropSpec::new("", ValueType::Text); workbook::WORKBOOK_PROPS.len() + 2];
+    let mut i = 0;
+    while i < workbook::WORKBOOK_PROPS.len() {
+        props[i] = workbook::WORKBOOK_PROPS[i];
+        i += 1;
+    }
+    props[i] = PropSpec::new("firstSheet", ValueType::Int);
+    props[i + 1] = PropSpec::new("calc.mode", ValueType::Token(&CALC_MODE));
+    props
+};
 pub(crate) const CELL_PROPS: &[PropSpec] = &cell_read_props();
 
 const fn cell_read_props() -> [PropSpec; workbook::CELL_PROPS.len() + 3] {
@@ -1250,13 +1266,15 @@ const fn with_props(
 const fn is_projected_gap(gap: &GapSpec) -> bool {
     match gap.subject {
         Subject::PropertyWire { element, key } => {
-            (same_name(element, "sheet")
-                && (same_name(key, "freeze")
-                    || same_name(key, "zoom")
-                    || same_name(key, "autoFilter")
-                    || same_name(key, "protect")
-                    || same_name(key, "tabColor")
-                    || same_name(key, "printArea")))
+            (same_name(element, "workbook")
+                && (same_name(key, "firstSheet") || same_name(key, "calc.mode")))
+                || (same_name(element, "sheet")
+                    && (same_name(key, "freeze")
+                        || same_name(key, "zoom")
+                        || same_name(key, "autoFilter")
+                        || same_name(key, "protect")
+                        || same_name(key, "tabColor")
+                        || same_name(key, "printArea")))
                 || (same_name(element, "range") && same_name(key, "merge"))
                 || (same_name(element, "cell")
                     && (same_name(key, "display")

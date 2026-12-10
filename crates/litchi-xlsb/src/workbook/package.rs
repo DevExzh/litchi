@@ -591,6 +591,10 @@ impl Workbook {
             options.drawing_load_policy(),
             options.raw_limits,
         )?;
+        #[cfg(feature = "encryption")]
+        {
+            workbook.encryption = options.encryption;
+        }
         workbook.leniency = options.leniency;
         workbook.semantic_limits = options.semantic_limits;
         Ok(workbook)

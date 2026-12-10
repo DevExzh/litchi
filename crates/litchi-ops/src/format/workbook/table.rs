@@ -9,6 +9,9 @@ use crate::value::{Scalar, ValueType};
 
 #[derive(Clone, Copy)]
 enum Key {
+    Ref,
+    Header,
+    Total,
     Style,
     Rows,
     Columns,
@@ -23,13 +26,16 @@ const fn set(n: usize, key: Key) -> Entry<Key> {
         constraint: Constraint::None,
     }
 }
-const TABLE: Table<Key, 5, 4> = Table::new(
+const TABLE: Table<Key, 8, 4> = Table::new(
     [
         set(3, Key::Style),
         set(4, Key::Rows),
         set(5, Key::Columns),
         set(6, Key::First),
         set(7, Key::Last),
+        set(2, Key::Ref),
+        set(8, Key::Header),
+        set(9, Key::Total),
     ],
     [
         Alias {
@@ -61,7 +67,7 @@ const fn capabilities() -> [PropSpec; 11] {
     let q = TABLE.readable();
     let mut j = 0;
     while j < q.len() {
-        p[j + 3] = q[j];
+        p[[3, 4, 5, 6, 7, 2, 8, 9][j]] = q[j];
         j += 1;
     }
     p
@@ -69,6 +75,9 @@ const fn capabilities() -> [PropSpec; 11] {
 
 #[derive(Default)]
 pub(crate) struct Change {
+    pub(crate) reference: Option<litchi_sheet::Rect>,
+    pub(crate) header: Option<bool>,
+    pub(crate) total: Option<bool>,
     pub(crate) name: Option<Option<String>>,
     pub(crate) rows: Option<bool>,
     pub(crate) columns: Option<bool>,
@@ -78,7 +87,7 @@ pub(crate) struct Change {
 impl Change {
     pub(crate) fn read(props: &Props<'_>) -> Result<Self> {
         let mut c = Self::default();
-        let mut seen = [false; 5];
+        let mut seen = [false; 8];
         for (k, v) in props.iter() {
             let (i, entry) = TABLE.resolve(k.as_str())?;
             if std::mem::replace(&mut seen[i], true) {
@@ -89,7 +98,15 @@ impl Change {
                 .with_property_wire(entry.spec.name));
             }
             entry.prepare(Operation::Set, v, |key, value| {
-                if matches!(key, Key::Style) {
+                if matches!(key, Key::Ref) {
+                    let Some(Scalar::Text(text)) = value else {
+                        return Err(Error::new(Code::InvalidValue, "expected a table range"));
+                    };
+                    c.reference = Some(
+                        litchi_sheet::Rect::from_a1(text)
+                            .map_err(|_| Error::new(Code::InvalidValue, "invalid table range"))?,
+                    );
+                } else if matches!(key, Key::Style) {
                     c.name = Some(match value {
                         Some(Scalar::Text(s)) => Some(s.to_owned()),
                         None => None,
@@ -112,7 +129,9 @@ impl Change {
                         Key::Columns => c.columns = Some(b),
                         Key::First => c.first = Some(b),
                         Key::Last => c.last = Some(b),
-                        Key::Style => {},
+                        Key::Header => c.header = Some(b),
+                        Key::Total => c.total = Some(b),
+                        Key::Style | Key::Ref => {},
                     }
                 }
                 Ok(())

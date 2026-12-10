@@ -12,7 +12,7 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub(super) fn parse(value: &str) -> Result<Self> {
+    pub(crate) fn parse(value: &str) -> Result<Self> {
         match value {
             "manual" => Ok(Self::Manual),
             "auto" => Ok(Self::Automatic),

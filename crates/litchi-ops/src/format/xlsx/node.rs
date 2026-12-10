@@ -1169,7 +1169,31 @@ impl<'f> Node<'f> {
     fn props_unfenced(&self, requested: Option<&str>) -> Result<Format<'_>> {
         let file = self.file;
         let (table, props) = match &self.item {
-            Item::Workbook => (WORKBOOK_PROPS, Props::Workbook(file)),
+            Item::Workbook => {
+                use crate::format::workbook::settings::wants;
+                let first = if wants(requested, "firstSheet") {
+                    match &file.0.owner {
+                        XlsxOwner::Source(w) => w.first_sheet()?,
+                        XlsxOwner::Eager(p) => p.workbook_ref().first_sheet()?,
+                    }
+                } else {
+                    None
+                };
+                let mode = if wants(requested, "calc.mode") {
+                    match &file.0.owner {
+                        XlsxOwner::Source(w) => w.calculation_mode()?,
+                        XlsxOwner::Eager(p) => p.workbook_ref().calculation_mode()?,
+                    }
+                } else {
+                    None
+                };
+                let mode = mode.map(|m| match m {
+                    xlsx::calculation_properties::Mode::Automatic => "auto",
+                    xlsx::calculation_properties::Mode::Manual => "manual",
+                    xlsx::calculation_properties::Mode::AutomaticExceptTables => "autoExceptTables",
+                });
+                (WORKBOOK_PROPS, Props::Workbook(file, first, mode))
+            },
             Item::Sheet(sheet) => (
                 SHEET_PROPS,
                 Props::Sheet {
@@ -1624,7 +1648,7 @@ pub(super) fn raw_value(cell: &xlsx::Cell) -> Value<'_> {
 
 /// The `format` source of an XLSX node: the leaf values a node's keys read.
 pub(crate) enum Props<'a> {
-    Workbook(&'a Xlsx),
+    Workbook(&'a Xlsx, Option<u32>, Option<&'static str>),
     Sheet {
         settings: Box<crate::format::workbook::settings::Settings>,
         name: &'a str,
@@ -1663,7 +1687,7 @@ pub(crate) struct CellProps<'a> {
 impl fmt::Debug for Props<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = match self {
-            Self::Workbook(_) => "Workbook",
+            Self::Workbook(..) => "Workbook",
             Self::Sheet { .. } => "Sheet",
             Self::Cell(..) | Self::CellInfo(_) => "Cell",
             Self::Range(_) => "Range",
@@ -1687,7 +1711,11 @@ impl<'a> Props<'a> {
     /// range, a table's column list, a timestamp).
     pub(crate) fn get(&self, index: usize) -> Option<Value<'a>> {
         match *self {
-            Self::Workbook(file) => workbook_value(file, WorkbookKey::at(index)?),
+            Self::Workbook(file, first, mode) => match WORKBOOK_PROPS.get(index)?.name {
+                "firstSheet" => first.map(|n| Value::Int(n.into())),
+                "calc.mode" => mode.map(Value::Token),
+                _ => workbook_value(file, WorkbookKey::at(index)?),
+            },
             Self::Sheet { ref settings, .. } if index >= 3 => settings.value(index),
             Self::Sheet {
                 name, visibility, ..

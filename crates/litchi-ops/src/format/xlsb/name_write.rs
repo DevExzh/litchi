@@ -229,7 +229,7 @@ fn selected_name(
     let Item::NamedRange(index) = node.item() else {
         return Ok(None);
     };
-    Ok(file.defined_name_entries()?.into_iter().nth(*index))
+    Ok(file.defined_name_entries()?.get(*index).cloned())
 }
 
 /// `set` of a defined name's `ref`; `None` for targets that are not names.
