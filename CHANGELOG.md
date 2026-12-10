@@ -558,7 +558,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
-- Excel binary workbooks preserve frozen panes and transactional cell hyperlinks. PivotTable ranges, sparkline sources and rich-run text are readable on XLSB nodes.
+- Frozen panes keep their row and column counts in XLSB edits, when converting between XLSX and XLSB, and when converting XLS to XLSX. XLSB supports transactional cell hyperlinks and exposes PivotTable ranges, sparkline sources and rich-run text.
 - Workbook edits check defined-name dependencies, retain references when removing an XLSB print area, and support multi-range print areas. Showing totals in an XLSX table preserves its last data row.
 
 - DOC and DOCX to ODT writes Word's implied 10pt text size when the document sets no default, instead of leaving LibreOffice's 12pt. PPT to PPTX leaves a footer, date or slide number that a slide switches off out of that slide instead of writing a hidden copy, and the PPT random bars transition reads as `randomBar`, the token PPTX accepts.
