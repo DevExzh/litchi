@@ -235,6 +235,23 @@ fn tables_and_explicit_spaces_use_bounded_expansion() {
         convert(xml.as_bytes(), F::Docx, &Options::new()),
         Err(Error::Read { .. })
     ));
+    // Each run of spaces is within the text bound; together they are not.
+    let spaces = format!(
+        r#"{PREFIX}<o:body><o:text><t:p>{}</t:p></o:text></o:body></o:document>"#,
+        r#"a<t:s t:c="1048576"/>"#.repeat(17)
+    );
+    assert!(matches!(
+        convert(spaces.as_bytes(), F::Rtf, &Options::new()),
+        Err(Error::Read { .. })
+    ));
+    // Repeated rows of empty cells are charged with the paragraph each cell holds.
+    let rows = format!(
+        r#"{PREFIX}<o:body><o:text><c:table><c:table-row c:number-rows-repeated="1048576"><c:table-cell c:number-columns-repeated="1000"/></c:table-row></c:table></o:text></o:body></o:document>"#
+    );
+    assert!(matches!(
+        convert(rows.as_bytes(), F::Docx, &Options::new()),
+        Err(Error::Read { .. })
+    ));
     let docx = convert_as(&source(), F::Docx);
     assert!(matches!(
         convert(

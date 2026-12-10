@@ -172,6 +172,7 @@ struct Reader<'a, 'r, 'o> {
     layouts: HashMap<&'a str, Element<'a>>,
     section_starts: Vec<(usize, Option<Element<'a>>, Option<Element<'a>>)>,
     retained: usize,
+    spaces: usize,
     story: Story,
     paragraph: usize,
 }
@@ -207,6 +208,7 @@ fn lower<'a>(
         layouts: HashMap::new(),
         section_starts: Vec::new(),
         retained: 0,
+        spaces: 0,
         story: Story::Main,
         paragraph: 0,
     };

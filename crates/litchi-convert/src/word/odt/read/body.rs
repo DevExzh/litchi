@@ -257,8 +257,11 @@ impl<'a> Reader<'a, '_, '_> {
                         .parse()
                         .map_err(|_| invalid("invalid text:s count"))?;
                     self.charge(count)?;
+                    // A few bytes of source can ask for millions of spaces, so
+                    // the whole document shares one text budget for them.
+                    self.spaces = self.spaces.saturating_add(count);
                     SemanticLimits::DEFAULT
-                        .check_usize(SemanticLimitKind::TextBytes, count)
+                        .check_usize(SemanticLimitKind::TextBytes, self.spaces)
                         .map_err(read_error)?;
                     line.flush(&props);
                     line.text(&" ".repeat(count), &props);

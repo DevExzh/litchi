@@ -412,7 +412,8 @@ impl<'a> Reader<'a, '_, '_> {
                     let mut column = 0usize;
                     for c in n.children().filter(Node::is_element) {
                         let count = repeat(c, "number-columns-repeated")?;
-                        self.charge(count.saturating_mul(size_of::<Cell>()))?;
+                        // Every cell, covered or empty, holds at least one paragraph.
+                        self.charge(count.saturating_mul(size_of::<Cell>() + size_of::<Block>()))?;
                         for _ in 0..count {
                             if c.has_tag_name((TABLENS, "covered-table-cell")) {
                                 if let Some(&(last, span)) = vertical.get(&column)
@@ -456,7 +457,7 @@ impl<'a> Reader<'a, '_, '_> {
                                     cell_style(p, &mut cell.props);
                                 }
                                 if cell.blocks.is_empty() {
-                                    cell.blocks.push(Block::Paragraph(Paragraph::default()));
+                                    cell.blocks = vec![Block::Paragraph(Paragraph::default())];
                                 }
                                 row.cells.push(cell);
                             } else {

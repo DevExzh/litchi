@@ -150,6 +150,10 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         .len()
         .saturating_mul(size_of::<Inline>())
         .saturating_add(source.paragraph_count().saturating_mul(size_of::<Block>()))
+        .saturating_add(
+            // Every cell holds at least one paragraph.
+            table_cells(source.tables()).saturating_mul(size_of::<Cell>() + size_of::<Block>()),
+        )
         .saturating_add(source.body().len());
     let maximum = litchi_rtf::read::SourceLimits::DEFAULT_MAX_DECOMPRESSED_BYTES;
     if estimate > maximum {
@@ -796,6 +800,18 @@ fn resources(
     Ok(())
 }
 
+fn table_cells(tables: &[litchi_rtf::table::Table<'_>]) -> usize {
+    tables
+        .iter()
+        .flat_map(|t| t.rows())
+        .flat_map(|row| row.cells())
+        .map(|cell| {
+            let nested = cell.nested_tables().iter().map(|v| &v.table);
+            1usize.saturating_add(nested.map(|t| table_cells(std::slice::from_ref(t))).sum())
+        })
+        .sum()
+}
+
 fn table(
     t: &litchi_rtf::table::Table<'_>,
     source: &litchi_rtf::Package,
@@ -888,7 +904,7 @@ fn table(
                 no_wrap: layout.no_wrap,
                 ..Default::default()
             };
-            let mut blocks = Vec::new();
+            let mut blocks = Vec::with_capacity(c.paragraphs().len().max(1));
             let mut events = Vec::new();
             for e in c.story_events() {
                 match *e {
