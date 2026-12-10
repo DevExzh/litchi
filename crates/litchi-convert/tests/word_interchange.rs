@@ -479,3 +479,69 @@ fn nested_notes_keep_both_texts_and_use_main_story_references() {
         assert!(note.blocks.iter().all(|b|matches!(b,Block::Paragraph(p) if !p.inlines.iter().any(|i|matches!(i,Inline::NoteReference{..})))));
     }
 }
+
+#[test]
+fn revised_symbols_and_tables_inside_notes_reopen_as_rtf() {
+    use compose::{Cell, Note, NoteKind, Paragraph, Revision, RevisionKind, Row, RunProps, Table};
+    let cell = Cell {
+        blocks: vec![Block::Paragraph(Paragraph {
+            inlines: vec![Inline::Text {
+                text: "Cell in note".into(),
+                props: Default::default(),
+            }],
+            ..Default::default()
+        })],
+        ..Default::default()
+    };
+    let document = Document {
+        body: vec![Block::Paragraph(Paragraph {
+            inlines: vec![
+                Inline::Symbol {
+                    font: "Symbol".into(),
+                    character: 0xf0a5,
+                    props: RunProps {
+                        revision: Some(Revision {
+                            kind: RevisionKind::Inserted,
+                            author: "Ada".into(),
+                            date: None,
+                        }),
+                        ..Default::default()
+                    },
+                },
+                Inline::NoteReference {
+                    kind: NoteKind::Footnote,
+                    index: 0,
+                    props: Default::default(),
+                },
+            ],
+            ..Default::default()
+        })],
+        footnotes: vec![Note {
+            blocks: vec![Block::Table(Table {
+                grid: vec![1440],
+                rows: vec![Row {
+                    cells: vec![cell],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            })],
+        }],
+        ..Default::default()
+    };
+    let input = compose::write(&document)
+        .unwrap()
+        .package
+        .to_bytes()
+        .unwrap();
+    let output = convert(&input, F::Rtf, &Options::new()).unwrap();
+    let reopened = litchi_rtf::Package::from_bytes(&output.output).unwrap();
+    assert!(
+        reopened
+            .fields()
+            .iter()
+            .any(|f| f.instruction.starts_with("SYMBOL"))
+    );
+    assert!(reopened.notes()[0].content.contains("Cell in note"));
+    assert!(output.report.findings_in(Category::TrackedChanges).count() > 0);
+    assert!(output.report.findings_in(Category::Tables).count() > 0);
+}

@@ -937,7 +937,7 @@ impl Writer<'_, '_, '_> {
                     }
                 },
                 Block::Table(t) => {
-                    if cell {
+                    if cell || self.story != Story::Main {
                         self.rec.degraded(
                             Category::Tables,
                             Location::Document,
@@ -945,7 +945,7 @@ impl Writer<'_, '_, '_> {
                         )?;
                         for row in &t.rows {
                             for c in &row.cells {
-                                self.blocks(&c.blocks, true)?;
+                                self.blocks(&c.blocks, cell)?;
                                 self.raw("\\tab ")?;
                             }
                         }
@@ -1033,6 +1033,7 @@ impl Writer<'_, '_, '_> {
                 && matches!(
                     i,
                     Inline::NoteReference { .. }
+                        | Inline::Symbol { .. }
                         | Inline::Picture(_)
                         | Inline::CommentReference { .. }
                         | Inline::TextBox { .. }
