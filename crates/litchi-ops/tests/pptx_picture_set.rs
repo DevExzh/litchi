@@ -187,7 +187,7 @@ fn picture_transform_crop_and_image_adjustments_share_one_edit() {
                         "flipV=false",
                         "brightness=15.5",
                         "contrast=-10",
-                        "opacity=75",
+                        "opacity=0.75",
                         "compressionState=print",
                         "name=Portrait",
                     ][..],
@@ -221,6 +221,7 @@ fn picture_transform_crop_and_image_adjustments_share_one_edit() {
             &["cropLeft=95"],
             &["brightness=110"],
             &["opacity=-0.1"],
+            &["opacity=75"],
             &["rotation=1e20"],
         ] {
             assert_eq!(

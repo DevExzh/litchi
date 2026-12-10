@@ -1906,13 +1906,13 @@
         "width": {
           "type": "length",
           "add": true,
-          "set": true,
+          "set": false,
           "get": true
         },
         "height": {
           "type": "length",
           "add": true,
-          "set": true,
+          "set": false,
           "get": true
         },
         "zorder": {
@@ -3541,13 +3541,13 @@
         "width": {
           "type": "length",
           "add": true,
-          "set": true,
+          "set": false,
           "get": true
         },
         "height": {
           "type": "length",
           "add": true,
-          "set": true,
+          "set": false,
           "get": true
         },
         "zorder": {

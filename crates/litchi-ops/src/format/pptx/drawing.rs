@@ -48,11 +48,10 @@ impl DrawingKey {
             (Self::FlipH, Some(Scalar::Bool(v))) => format.flip_h = Some(v),
             (Self::FlipV, Some(Scalar::Bool(v))) => format.flip_v = Some(v),
             (Self::Opacity, Some(Scalar::Number(n))) => {
-                if !(0.0..=100.0).contains(&n) {
+                if !(0.0..=1.0).contains(&n) {
                     return Err(invalid());
                 }
-                format.opacity =
-                    Some((if n <= 1.0 { n * 100_000.0 } else { n * 1000.0 }).round() as u32);
+                format.opacity = Some((n * 100_000.0).round() as u32);
             },
             (Self::Brightness | Self::Contrast, Some(Scalar::Number(n))) => {
                 if !(-100.0..=100.0).contains(&n) {

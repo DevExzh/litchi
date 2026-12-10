@@ -1864,7 +1864,10 @@ pub(super) const fn drawing_constraint(key: DrawingKey) -> crate::registry::Cons
             min: -100.0,
             max: 100.0,
         },
-        DrawingKey::Opacity | DrawingKey::CropSide(_) => Constraint::Number {
+        // Opacity is a fraction, as the picture reader reports it and as
+        // shape creation accepts it.
+        DrawingKey::Opacity => Constraint::Number { min: 0.0, max: 1.0 },
+        DrawingKey::CropSide(_) => Constraint::Number {
             min: 0.0,
             max: 100.0,
         },

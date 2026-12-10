@@ -1038,9 +1038,9 @@ fn pptx_text_format_set(element: &str, property: &str) -> bool {
         "ole" if frame => true,
         "group" if frame || transform => true,
         "connector" if frame || transform || outline || property == "color" => true,
-        "table" if property == "style" || matches!(property, "x" | "y" | "width" | "height") => {
-            true
-        },
+        // PowerPoint derives a table's size from its grid, so only its
+        // position is writable through the frame.
+        "table" if matches!(property, "style" | "x" | "y") => true,
         "picture"
             if transform
                 || matches!(

@@ -414,7 +414,7 @@ fn table_style_and_root_theme_use_named_properties() {
         let f = f
             .set(
                 "/slide[1]/table[1]",
-                wire_entries(&["style=medium2-accent1", "firstRow=true", "width=4in"][..]),
+                wire_entries(&["style=medium2-accent1", "firstRow=true", "x=1in"][..]),
             )
             .unwrap();
         let f = reopen(&f, eager);
@@ -427,6 +427,18 @@ fn table_style_and_root_theme_use_named_properties() {
         assert_eq!(
             prop(&f, "/slide[1]/table[1]", "style").as_deref(),
             Some("medium2-accent1")
+        );
+        assert_eq!(
+            prop(&f, "/slide[1]/table[1]", "x").as_deref(),
+            Some("2.54cm")
+        );
+        // The grid sets a table's size, so its frame extent is not writable.
+        assert_eq!(
+            f.set("/slide[1]/table[1]", wire_entries(&["width=4in"][..]))
+                .err()
+                .unwrap()
+                .code(),
+            Code::UnsupportedProperty
         );
         for (path, bad) in [
             ("/", "theme.color.lt1=accent2"),

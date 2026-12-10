@@ -40,6 +40,10 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
             | Kind::Video
             | Kind::Media
     );
+    // A table's size is the sum of its grid columns and row heights, and a
+    // diagram's size comes from its cached drawing; PowerPoint recomputes the
+    // frame extent from those, so only their position is editable here.
+    let sized = bounds && !matches!(kind, Kind::Table | Kind::SmartArt);
     let field = if eq(key, "name") && !matches!(kind, Kind::Table | Kind::Picture) {
         Field::Name
     } else if eq(key, "alt") && !matches!(kind, Kind::Picture) {
@@ -48,9 +52,9 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
         Field::Axis(0)
     } else if bounds && eq(key, "y") {
         Field::Axis(1)
-    } else if bounds && eq(key, "width") {
+    } else if sized && eq(key, "width") {
         Field::Axis(2)
-    } else if bounds && eq(key, "height") {
+    } else if sized && eq(key, "height") {
         Field::Axis(3)
     } else if matches!(kind, Kind::Group | Kind::Connector) && eq(key, "rotation") {
         Field::Drawing(DrawingKey::Rotation)

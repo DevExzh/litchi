@@ -2131,7 +2131,7 @@
           "type": "number",
           "constraint": {
             "min": 0.0,
-            "max": 100.0
+            "max": 1.0
           },
           "add": true,
           "set": true,
@@ -2320,7 +2320,7 @@
             "maxEmu": 9223372036854775807
           },
           "add": true,
-          "set": true,
+          "set": false,
           "get": true
         },
         "height": {
@@ -2331,7 +2331,7 @@
             "maxEmu": 9223372036854775807
           },
           "add": true,
-          "set": true,
+          "set": false,
           "get": true
         },
         "zorder": {
@@ -4364,7 +4364,7 @@
             "maxEmu": 9223372036854775807
           },
           "add": true,
-          "set": true,
+          "set": false,
           "get": true
         },
         "height": {
@@ -4375,7 +4375,7 @@
             "maxEmu": 9223372036854775807
           },
           "add": true,
-          "set": true,
+          "set": false,
           "get": true
         },
         "zorder": {
