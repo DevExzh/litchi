@@ -1144,3 +1144,39 @@ fn native_master_drawings_animation_builds_tables_charts_and_backgrounds_reopen(
     assert_eq!(tree.children[0].children.len(), 3);
     assert!(converted.report.converted(Category::Backgrounds) > 0);
 }
+
+#[test]
+fn table_cell_nonbreaking_spaces_survive_rich_text_conversion() {
+    use litchi_pptx::authoring::{Cell, Deck, Shape, ShapeKind, Slide, Table, TextBody, Xfrm};
+    let text = "1\u{a0}000";
+    let cell = Cell {
+        text: TextBody::plain(text),
+        grid_span: 1,
+        row_span: 1,
+        ..Cell::default()
+    };
+    let mut shape = Shape::new(
+        2,
+        ShapeKind::Table(Table {
+            columns: vec![914400],
+            rows: vec![(457200, vec![cell])],
+        }),
+    );
+    shape.xfrm = Some(Xfrm {
+        cx: 914400,
+        cy: 457200,
+        ..Xfrm::default()
+    });
+    let source = litchi_pptx::authoring::write(&Deck {
+        slides: vec![Slide::new(vec![shape])],
+        ..Deck::default()
+    })
+    .unwrap();
+    let converted = litchi_convert::slide::pptx_to_ppt(&source, &Options::new()).unwrap();
+    let presentation = converted.output.presentation().unwrap();
+    let slide = presentation.slide_at(0).unwrap().unwrap();
+    assert_eq!(
+        slide.shapes().unwrap()[0].as_table().unwrap().cell(0, 0),
+        Some(text)
+    );
+}

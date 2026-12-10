@@ -158,6 +158,12 @@ fn collect_equations<'a>(
     }
 }
 
+#[derive(Clone, Copy)]
+enum TextOwner {
+    Shape,
+    TableCell,
+}
+
 struct MasterMap {
     main: usize,
     layouts: Vec<usize>,
@@ -910,7 +916,7 @@ impl Writer<'_, '_, '_> {
                                 .set_cell_paragraphs(
                                     row,
                                     column,
-                                    self.paragraphs(&cell.text, location)?,
+                                    self.paragraphs(&cell.text, location, TextOwner::TableCell)?,
                                 )
                                 .map_err(write_error)?;
                         }
@@ -1123,7 +1129,7 @@ impl Writer<'_, '_, '_> {
         if matches!(shape.kind, ShapeKind::Shape { text_box: true })
             && let Some(body) = &shape.text
         {
-            let paragraphs = self.paragraphs(body, location)?;
+            let paragraphs = self.paragraphs(body, location, TextOwner::Shape)?;
             self.builder
                 .add_rich_textbox(
                     slide,
@@ -1227,7 +1233,7 @@ impl Writer<'_, '_, '_> {
         }
         if let Some(body) = &shape.text {
             if !body.paragraphs.is_empty() && !body.is_empty() {
-                properties.paragraphs = Some(self.paragraphs(body, location)?);
+                properties.paragraphs = Some(self.paragraphs(body, location, TextOwner::Shape)?);
                 properties.text_interactions = self.text_links(body, location)?;
             }
             options = options.text_layout(text_layout(body));
@@ -1482,7 +1488,12 @@ impl Writer<'_, '_, '_> {
         }
     }
 
-    fn paragraphs(&mut self, body: &TextBody, location: Location) -> Result<Vec<PptParagraph>> {
+    fn paragraphs(
+        &mut self,
+        body: &TextBody,
+        location: Location,
+        owner: TextOwner,
+    ) -> Result<Vec<PptParagraph>> {
         let mut paragraphs = Vec::with_capacity(body.paragraphs.len());
         let mut lossy = false;
         for paragraph in &body.paragraphs {
@@ -1494,7 +1505,7 @@ impl Writer<'_, '_, '_> {
                     self.recorder
                         .degraded(Category::Fields, location, Reason::CachedValueOnly)?;
                 }
-                runs.push(self.run(run, &mut lossy));
+                runs.push(self.run(run, &mut lossy, owner));
             }
             if runs.is_empty() {
                 let mut empty = PptTextRun::new("");
@@ -1646,13 +1657,15 @@ impl Writer<'_, '_, '_> {
         Some(self.builder.add_hyperlink(hyperlink))
     }
 
-    fn run(&mut self, run: &Run, lossy: &mut bool) -> PptTextRun {
+    fn run(&mut self, run: &Run, lossy: &mut bool, owner: TextOwner) -> PptTextRun {
         let text = if run.line_break {
             "\u{b}".to_owned()
         } else {
-            run.text
-                .replace(['\r', '\n'], "\u{b}")
-                .replace('\u{a0}', " ")
+            let text = run.text.replace(['\r', '\n'], "\u{b}");
+            match owner {
+                TextOwner::TableCell => text,
+                TextOwner::Shape => text.replace('\u{a0}', " "),
+            }
         };
         let props = &run.props;
         let mut converted = PptTextRun::new(text);
