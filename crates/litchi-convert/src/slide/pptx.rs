@@ -173,7 +173,7 @@ fn record(issue: &Issue, recorder: &mut Recorder<'_>) -> Result<()> {
 }
 
 /// Counts what a read deck holds.
-fn count(deck: &Deck, recorder: &mut Recorder<'_>) {
+pub(super) fn count(deck: &Deck, recorder: &mut Recorder<'_>) {
     fn shapes(list: &[Shape], recorder: &mut Recorder<'_>) {
         for shape in list {
             match &shape.kind {

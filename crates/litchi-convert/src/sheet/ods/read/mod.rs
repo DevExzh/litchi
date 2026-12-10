@@ -1,0 +1,687 @@
+//! Read a packaged Calc workbook into the sheet conversion model.
+
+mod styles;
+mod views;
+
+use crate::shared::odf::{
+    package::Kind,
+    read::{Styles, child, document, package, paragraph},
+    units::parse_length,
+};
+use crate::sheet::{model::*, ods::formula};
+use crate::{Category, Error, FileFormat, Location, Reason, Result, TargetLimit, report::Recorder};
+use chrono::{NaiveDate, Timelike};
+use litchi_odf_common::namespace::*;
+use litchi_sheet::formula::{Expr, Target};
+use roxmltree::Node;
+use styles::Formats;
+
+const FORMAT: FileFormat = FileFormat::Ods;
+
+pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Workbook> {
+    let pkg = package(input, Kind::Spreadsheet, rec.options())?;
+    let doc = document(pkg.content_xml(), FORMAT)?;
+    let common = pkg.styles_xml().map(|s| document(s, FORMAT)).transpose()?;
+    let mut formats = Formats::new(Styles::new(common.iter().chain([&doc])));
+    let mut book = Workbook {
+        properties: pkg.metadata().cloned().unwrap_or_default(),
+        ..Default::default()
+    };
+    let body = doc
+        .descendants()
+        .find(|n| n.has_tag_name((OFFICENS, "spreadsheet")))
+        .ok_or_else(|| {
+            Error::read(
+                FORMAT,
+                litchi_core::Error::InvalidFormat("missing spreadsheet body".into()),
+            )
+        })?;
+    book.date1904 = body
+        .descendants()
+        .find(|n| n.has_tag_name((TABLENS, "null-date")))
+        .and_then(|n| n.attribute((TABLENS, "date-value")))
+        == Some("1904-01-01");
+    formats.set_default(&mut book, rec)?;
+    let mut retained = 0u64;
+    for table in body
+        .children()
+        .filter(|n| n.has_tag_name((TABLENS, "table")))
+    {
+        let i = book.sheets.len();
+        let loc = Location::Sheet { sheet: i };
+        let mut sheet = Sheet::new(table.attribute((TABLENS, "name")).unwrap_or("Sheet"));
+        if formats.styles.property(
+            "table",
+            table.attribute((TABLENS, "style-name")).unwrap_or(""),
+            "table-properties",
+            TABLENS,
+            "display",
+        ) == Some("false")
+        {
+            sheet.visibility = Visibility::Hidden;
+        }
+        if table.attribute((TABLENS, "protected")) == Some("true") {
+            sheet.protection.protected = true;
+            if table.attribute((TABLENS, "protection-key")).is_some() {
+                rec.degraded(Category::Protection, loc, Reason::NotRepresentable)?;
+            }
+        }
+        let mut first = 0u32;
+        for col in table
+            .descendants()
+            .filter(|n| n.has_tag_name((TABLENS, "table-column")) && owns(*n, table))
+        {
+            let count = repeat(col, "number-columns-repeated");
+            let end = first
+                .saturating_add(count)
+                .min(litchi_sheet::formula::MAX_COLUMN + 1);
+            if end > first {
+                let style = col.attribute((TABLENS, "style-name")).unwrap_or("");
+                let width = formats
+                    .styles
+                    .property(
+                        "table-column",
+                        style,
+                        "table-column-properties",
+                        STYLENS,
+                        "column-width",
+                    )
+                    .and_then(parse_length)
+                    .and_then(|l| l.emu())
+                    .map(|v| v.value as f64 / (9525.0 * 7.0));
+                let xf = col
+                    .attribute((TABLENS, "default-cell-style-name"))
+                    .map(|s| formats.xf(s, 0, &mut book, loc, rec))
+                    .transpose()?;
+                sheet.columns.push(ColumnInfo {
+                    first,
+                    last: end - 1,
+                    width,
+                    xf,
+                    hidden: col
+                        .attribute((TABLENS, "visibility"))
+                        .is_some_and(|s| s != "visible"),
+                    outline: 0,
+                    collapsed: false,
+                });
+            }
+            first = end;
+        }
+        let rows = || table.descendants().filter(|n| n.has_tag_name((TABLENS, "table-row")) && owns(*n, table));
+        let mut covered = 0u32;
+        let mut heights = std::collections::BTreeMap::<Option<u16>, u32>::new();
+        for row in rows() {
+            let count = repeat(row, "number-rows-repeated");
+            covered = covered.saturating_add(count);
+            let weight = heights.entry(row_height(&formats.styles,row)).or_default();
+            *weight = weight.saturating_add(count);
+        }
+        if covered >= litchi_sheet::formula::MAX_ROW + 1 {
+            sheet.default_row_height = heights.into_iter().max_by_key(|&(_,n)| n).and_then(|(h,_)|h);
+        }
+        let mut grid = Grid {
+            book: &mut book,
+            formats: &mut formats,
+            rec,
+            index: i,
+            retained: &mut retained,
+        };
+        let mut row = 0u32;
+        for n in table
+            .descendants()
+            .filter(|n| n.has_tag_name((TABLENS, "table-row")) && owns(*n, table))
+        {
+            grid.row(&mut sheet, n, row)?;
+            row = row.saturating_add(repeat(n, "number-rows-repeated"));
+        }
+        for n in table
+            .descendants()
+            .filter(|n| n.has_tag_name((CALCEXTNS, "conditional-format")))
+        {
+            let ranges = n
+                .attribute((CALCEXTNS, "target-range-address"))
+                .and_then(cell_range)
+                .into_iter()
+                .collect::<Vec<_>>();
+            for rule in n.children().filter(Node::is_element) {
+                formats.conditional(&mut sheet, &mut book, rule, ranges.clone(), loc, rec)?;
+            }
+        }
+        names(table, NameScope::Sheet(i), &mut book, rec)?;
+        book.sheets.push(sheet);
+    }
+    names(body, NameScope::Workbook, &mut book, rec)?;
+    for n in body.descendants().filter(Node::is_element) {
+        let cat = match (n.tag_name().namespace(), n.tag_name().name()) {
+            (Some(TABLENS), "tracked-changes") => Category::TrackedChanges,
+            (Some(TABLENS), "data-pilot-table") => Category::Pivots,
+            (Some(TABLENS), "database-range") => Category::AutoFilters,
+            (Some(TABLENS), "content-validation") => Category::DataValidation,
+            (Some(TABLENS), "scenario") => Category::Scenarios,
+            (Some(TABLENS), "dde-link" | "cell-range-source" | "table-source") => {
+                Category::ExternalLinks
+            },
+            (Some(DRAWNS), "object" | "object-ole") => Category::EmbeddedObjects,
+            (Some(CHARTNS), "chart") => Category::Charts,
+            (Some(DRAWNS), "image") => Category::Images,
+            (Some(DRAWNS), "custom-shape" | "rect" | "ellipse" | "line" | "text-box") => {
+                Category::Shapes
+            },
+            _ => continue,
+        };
+        rec.dropped(cat, Location::Document, Reason::NotYetSupported)?;
+    }
+    for path in pkg.files().map_err(|e| Error::read(FORMAT, e))? {
+        if path.ends_with("/content.xml")
+            && pkg
+                .package()
+                .package()
+                .map_err(|e| Error::read(FORMAT, e))?
+                .manifest()
+                .get_media_type(path.trim_end_matches("content.xml"))
+                == Some("application/vnd.oasis.opendocument.chart")
+        {
+            rec.dropped(
+                Category::Charts,
+                Location::Document,
+                Reason::NotYetSupported,
+            )?;
+        }
+    }
+    let src = pkg.package();
+    if src
+        .has_file("settings.xml")
+        .map_err(|e| Error::read(FORMAT, e))?
+    {
+        let bytes = src
+            .get_file("settings.xml")
+            .map_err(|e| Error::read(FORMAT, e))?;
+        let xml = std::str::from_utf8(&bytes)
+            .map_err(|e| Error::read(FORMAT, litchi_core::Error::InvalidFormat(e.to_string())))?;
+        views::read(&document(xml, FORMAT)?, &mut book, rec)?;
+    }
+    Ok(book)
+}
+
+fn owns(n: Node<'_, '_>, table: Node<'_, '_>) -> bool {
+    n.ancestors()
+        .skip(1)
+        .find(|n| n.has_tag_name((TABLENS, "table")))
+        == Some(table)
+}
+
+fn repeat(n: Node<'_, '_>, attr: &str) -> u32 {
+    n.attribute((TABLENS, attr))
+        .and_then(|s| s.parse::<u64>().ok())
+        .map(|v| v.clamp(1, u64::from(u32::MAX)) as u32)
+        .unwrap_or(1)
+}
+
+fn names(
+    parent: Node<'_, '_>,
+    scope: NameScope,
+    book: &mut Workbook,
+    rec: &mut Recorder<'_>,
+) -> Result<()> {
+    for group in parent
+        .children()
+        .filter(|n| n.has_tag_name((TABLENS, "named-expressions")))
+    {
+        for n in group.children().filter(Node::is_element) {
+            let loc = Location::DefinedName {
+                index: book.names.len(),
+            };
+            let name = n.attribute((TABLENS, "name")).unwrap_or("");
+            let expr = if let Some(s) = n.attribute((TABLENS, "cell-range-address")) {
+                formula::address(s).map(Expr::Reference)
+            } else {
+                formula::parse(n.attribute((TABLENS, "expression")).unwrap_or(""))
+            };
+            match expr {
+                Ok(expr) if formula::valid_name(name) => book.names.push(DefinedName {
+                    name: name.to_owned(),
+                    builtin: None,
+                    scope,
+                    hidden: false,
+                    function: false,
+                    comment: None,
+                    formula: Some(expr),
+                }),
+                Err(reason) => rec.dropped(Category::DefinedNames, loc, reason)?,
+                _ => rec.dropped(Category::DefinedNames, loc, Reason::NotRepresentable)?,
+            }
+        }
+    }
+    Ok(())
+}
+
+fn cell_range(s: &str) -> Option<Range> {
+    match formula::address(s).ok()?.target {
+        Target::Cell(c) => Some(Range::new(c.row, c.column, c.row, c.column)),
+        Target::Area(a, b) => Some(Range::new(a.row, a.column, b.row, b.column)),
+        _ => None,
+    }
+}
+
+fn row_height(styles:&Styles<'_>,row:Node<'_, '_>)->Option<u16> {
+    styles.property("table-row",row.attribute((TABLENS,"style-name")).unwrap_or(""),"table-row-properties",STYLENS,"row-height")
+        .and_then(parse_length).and_then(|l|l.twips()).and_then(|v|u16::try_from(v.value).ok())
+}
+
+struct Grid<'a, 'src, 'opts> {
+    book: &'a mut Workbook,
+    formats: &'a mut Formats<'src>,
+    rec: &'a mut Recorder<'opts>,
+    index: usize,
+    retained: &'a mut u64,
+}
+
+impl Grid<'_, '_, '_> {
+    fn row(&mut self, sheet: &mut Sheet, n: Node<'_, '_>, row: u32) -> Result<()> {
+        let loc = Location::Row {
+            sheet: self.index,
+            row,
+        };
+        let count = repeat(n, "number-rows-repeated");
+        let last = row
+            .saturating_add(count)
+            .min(litchi_sheet::formula::MAX_ROW + 1);
+        let height = row_height(&self.formats.styles, n).filter(|h|Some(*h)!=sheet.default_row_height);
+        let xf = n
+            .attribute((TABLENS, "default-cell-style-name"))
+            .map(|s| self.formats.xf(s, 0, self.book, loc, self.rec))
+            .transpose()?;
+        let info = RowInfo {
+            height,
+            xf,
+            hidden: n
+                .attribute((TABLENS, "visibility"))
+                .is_some_and(|v| v != "visible"),
+            ..Default::default()
+        };
+        if info != RowInfo::default() {
+            for r in row..last {
+                sheet.rows.insert(r, info);
+            }
+        }
+        let mut col = 0u32;
+        for cell in n.children().filter(|c| {
+            c.has_tag_name((TABLENS, "table-cell"))
+                || c.has_tag_name((TABLENS, "covered-table-cell"))
+        }) {
+            let columns = repeat(cell, "number-columns-repeated");
+            let end = col
+                .saturating_add(columns)
+                .min(litchi_sheet::formula::MAX_COLUMN + 1);
+            let style = cell.attribute((TABLENS, "style-name"));
+            if cell.has_tag_name((TABLENS, "table-cell"))
+                && (style.is_some()
+                    || cell.children().any(|n| n.is_element())
+                    || cell.attributes().any(|a| {
+                        matches!(
+                            a.name(),
+                            "value-type"
+                                | "formula"
+                                | "number-columns-spanned"
+                                | "number-rows-spanned"
+                        )
+                    }))
+            {
+                let loc = Location::Cell {
+                    sheet: self.index,
+                    row,
+                    column: col,
+                };
+                if row.saturating_add(count) > last || col.saturating_add(columns) > end {
+                    let (limit, value, maximum) = if row.saturating_add(count) > last {
+                        (TargetLimit::Rows, row.saturating_add(count), last)
+                    } else {
+                        (TargetLimit::Columns, col.saturating_add(columns), end)
+                    };
+                    self.rec.degraded(
+                        Category::Dimensions,
+                        loc,
+                        Reason::ExceedsTargetLimit {
+                            limit,
+                            value: u64::from(value),
+                            maximum: u64::from(maximum),
+                        },
+                    )?;
+                }
+                if row < last && col < end {
+                    self.cell(
+                        sheet,
+                        cell,
+                        style,
+                        Range::new(row, col, last - 1, end - 1),
+                        xf,
+                    )?;
+                }
+            }
+            col = col.saturating_add(columns);
+        }
+        Ok(())
+    }
+
+    fn cell(
+        &mut self,
+        sheet: &mut Sheet,
+        n: Node<'_, '_>,
+        style: Option<&str>,
+        range: Range,
+        row_xf: Option<u32>,
+    ) -> Result<()> {
+        let (r, c) = (range.first_row, range.first_column);
+        let loc = Location::Cell {
+            sheet: self.index,
+            row: r,
+            column: c,
+        };
+        let (value, fallback) = value(n, self.book, loc, self.rec)?;
+        let formula = n
+            .attribute((TABLENS, "formula"))
+            .map(formula::parse)
+            .transpose();
+        let formula = match formula {
+            Ok(v) => v,
+            Err(e) => {
+                self.rec.degraded(Category::Formulas, loc, e)?;
+                None
+            },
+        };
+        let spans = (
+            repeat(n, "number-rows-spanned"),
+            repeat(n, "number-columns-spanned"),
+        );
+        let matrix = (
+            repeat(n, "number-matrix-rows-spanned"),
+            repeat(n, "number-matrix-columns-spanned"),
+        );
+        let explicit = if style.is_some() || fallback != 0 {
+            Some(
+                self.formats
+                    .xf(style.unwrap_or(""), fallback, self.book, loc, self.rec)?,
+            )
+        } else {
+            None
+        };
+        let annotation = child(n, OFFICENS, "annotation")
+            .map(|a| -> Result<_> {
+                Ok((
+                    child(a, DCNS, "creator")
+                        .and_then(|n| n.text())
+                        .unwrap_or("")
+                        .to_owned(),
+                    paragraphs(a)?,
+                ))
+            })
+            .transpose()?;
+        let mut anchors = n
+            .children()
+            .filter(|p| p.has_tag_name((TEXTNS, "p")))
+            .flat_map(|p| p.descendants())
+            .filter(|a| a.has_tag_name((TEXTNS, "a")));
+        let link = anchors.next().and_then(|a| a.attribute((XLINKNS, "href")));
+        if anchors.next().is_some() {
+            self.rec
+                .degraded(Category::Hyperlinks, loc, Reason::NotRepresentable)?;
+        }
+        if matches!(value,Value::Blank) && formula.is_none() && annotation.is_none() && link.is_none() && spans==(1,1)
+            && style.and_then(|s|self.formats.styles.get("table-cell",s)).is_none_or(|n|!n.children().any(|c|c.has_tag_name((STYLENS,"map"))))
+        {
+            let id=explicit.unwrap_or(0);
+            let inherited=row_xf.map_or_else(||{
+                let mut start=c;
+                for band in sheet.columns.iter().filter(|b|b.last>=c && b.first<=range.last_column) {
+                    if (start<band.first && id!=0) || band.xf.unwrap_or(0)!=id {return false;}
+                    start=band.last.saturating_add(1);
+                }
+                start>range.last_column||id==0
+            },|row|row==id);
+            if inherited{return Ok(())}
+        }
+        let cells = u64::from(range.last_row - r + 1) * u64::from(range.last_column - c + 1);
+        *self.retained = self.retained.saturating_add(cells);
+        let maximum = litchi_odf_common::SemanticLimits::default().max_cached_cells();
+        if *self.retained > maximum {
+            return Err(Error::read(
+                FORMAT,
+                litchi_odf_common::Error::Limit {
+                    kind: litchi_odf_common::LimitKind::Semantic(
+                        litchi_odf_common::SemanticLimitKind::CachedCells,
+                    ),
+                    observed: *self.retained,
+                    maximum,
+                },
+            ));
+        }
+        if let Some(b) = &self.rec.options().budget {
+            b.consume(litchi_core::Resource::Objects, cells)
+                .map_err(Error::Budget)?;
+        }
+        for row in r..=range.last_row {
+            for column in c..=range.last_column {
+                let xf = explicit
+                    .or(row_xf)
+                    .or_else(|| {
+                        sheet
+                            .columns
+                            .iter()
+                            .find(|v| (v.first..=v.last).contains(&column))
+                            .and_then(|v| v.xf)
+                    })
+                    .unwrap_or(0);
+                let area = |span: (u32, u32)| {
+                    Range::new(
+                        row,
+                        column,
+                        row.saturating_add(span.0 - 1)
+                            .min(litchi_sheet::formula::MAX_ROW),
+                        column
+                            .saturating_add(span.1 - 1)
+                            .min(litchi_sheet::formula::MAX_COLUMN),
+                    )
+                };
+                let formula = formula.as_ref().map(|expr| {
+                    Box::new(Formula {
+                        expr: shift(expr.clone(), row - r, column - c),
+                        kind: if matrix == (1, 1) {
+                            FormulaKind::Normal
+                        } else {
+                            FormulaKind::Array(area(matrix))
+                        },
+                    })
+                });
+                sheet.cells.push(Cell {
+                    row,
+                    column,
+                    value: value.clone(),
+                    formula,
+                    xf,
+                });
+                if spans != (1, 1) {
+                    sheet.merges.push(area(spans));
+                }
+                if let Some(href) = link {
+                    let (target, location) =
+                        if let Some(fragment) = href.strip_prefix('#') {
+                            (
+                                None,
+                                Some(fragment.rsplit_once('.').map_or_else(
+                                    || fragment.to_owned(),
+                                    |(s, c)| format!("{s}!{c}"),
+                                )),
+                            )
+                        } else {
+                            (Some(href.to_owned()), None)
+                        };
+                    sheet.hyperlinks.push(Hyperlink {
+                        range: area((1, 1)),
+                        target,
+                        location,
+                        display: None,
+                        tooltip: None,
+                    });
+                }
+                if let Some((author, text)) = &annotation {
+                    sheet.comments.push(Comment {
+                        row,
+                        column,
+                        author: author.clone(),
+                        text: text.clone(),
+                        visible: false,
+                    });
+                }
+            }
+        }
+        if let Some(node) = style.and_then(|s| self.formats.styles.get("table-cell", s)) {
+            for rule in node.children().filter(|n| n.has_tag_name((STYLENS, "map"))) {
+                self.formats
+                    .conditional(sheet, self.book, rule, vec![range], loc, self.rec)?;
+            }
+        }
+        self.rec.converted(Category::Cells, cells);
+        Ok(())
+    }
+}
+
+fn paragraphs(n: Node<'_, '_>) -> Result<String> {
+    n.children()
+        .filter(|p| p.has_tag_name((TEXTNS, "p")))
+        .map(|p| paragraph(p, FORMAT))
+        .collect::<Result<Vec<_>>>()
+        .map(|lines| lines.join("\n"))
+}
+
+fn value(
+    n: Node<'_, '_>,
+    book: &mut Workbook,
+    loc: Location,
+    rec: &mut Recorder<'_>,
+) -> Result<(Value, u16)> {
+    let attr = |k| n.attribute((OFFICENS, k));
+    let ty = n
+        .attribute((CALCEXTNS, "value-type"))
+        .or_else(|| attr("value-type"));
+    let number = |key| {
+        attr(key)
+            .and_then(|v| v.parse::<f64>().ok())
+            .filter(|v| v.is_finite())
+            .map(Value::Number)
+    };
+    let (v, fmt) = match ty {
+        Some("float") => (number("value"), 0),
+        Some("percentage") => (number("value"), 10),
+        Some("currency") => (number("value"), 7),
+        Some("boolean") => (
+            attr("boolean-value").and_then(|s| match s {
+                "true" | "1" => Some(Value::Bool(true)),
+                "false" | "0" => Some(Value::Bool(false)),
+                _ => None,
+            }),
+            0,
+        ),
+        Some("date") => (
+            attr("date-value")
+                .and_then(|s| date_serial(s, book.date1904))
+                .map(Value::Number),
+            14,
+        ),
+        Some("time") => (
+            attr("time-value")
+                .and_then(|s| litchi_odf_common::datatype::Duration::decode(s).ok())
+                .map(|d| Value::Number(d.as_seconds_f64() / 86400.0)),
+            21,
+        ),
+        Some("error") => (
+            litchi_sheet::formula::ErrorValue::from_text(&paragraphs(n)?).map(Value::Error),
+            0,
+        ),
+        Some("string") | None => {
+            let text = match attr("string-value") {
+                Some(s) => s.to_owned(),
+                None => paragraphs(n)?,
+            };
+            if ty.is_none() && text.is_empty() {
+                return Ok((Value::Blank, 0));
+            }
+            let index = book.strings.len() as u32;
+            book.strings.push(RichText::plain(text));
+            (Some(Value::Text(index)), 0)
+        },
+        _ => (None, 0),
+    };
+    if let Some(v) = v {
+        Ok((v, fmt))
+    } else {
+        rec.degraded(Category::Cells, loc, Reason::NotRepresentable)?;
+        let text = paragraphs(n)?;
+        let i = book.strings.len() as u32;
+        book.strings.push(RichText::plain(text));
+        Ok((Value::Text(i), 0))
+    }
+}
+
+fn date_serial(text: &str, date1904: bool) -> Option<f64> {
+    let (date, time) = text
+        .split_once('T')
+        .map_or((text, None), |(d, t)| (d, Some(t)));
+    let date = NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?;
+    let (y, m, d) = if date1904 {
+        (1904, 1, 1)
+    } else if date < NaiveDate::from_ymd_opt(1900, 3, 1)? {
+        (1899, 12, 31)
+    } else {
+        (1899, 12, 30)
+    };
+    let days = date
+        .signed_duration_since(NaiveDate::from_ymd_opt(y, m, d)?)
+        .num_days();
+    let time = time
+        .map(|s| chrono::NaiveTime::parse_from_str(s.trim_end_matches('Z'), "%H:%M:%S%.f"))
+        .transpose()
+        .ok()?;
+    Some(
+        days as f64
+            + time.map_or(0., |t| {
+                (f64::from(t.num_seconds_from_midnight()) + f64::from(t.nanosecond()) * 1e-9)
+                    / 86400.
+            }),
+    )
+}
+
+fn shift(mut expr: Expr, dr: u32, dc: u32) -> Expr {
+    fn apply(e: &mut Expr, dr: u32, dc: u32) {
+        match e {
+            Expr::Reference(r) => {
+                let shift = |c: &mut litchi_sheet::formula::CellRef| {
+                    if !c.row_absolute {
+                        c.row = c.row.saturating_add(dr)
+                    }
+                    if !c.column_absolute {
+                        c.column = c.column.saturating_add(dc)
+                    }
+                };
+                match &mut r.target {
+                    Target::Cell(c) => shift(c),
+                    Target::Area(a, b) | Target::Rows(a, b) | Target::Columns(a, b) => {
+                        shift(a);
+                        shift(b)
+                    },
+                    Target::Error => {},
+                }
+            },
+            Expr::Unary(_, a) | Expr::Percent(a) | Expr::Paren(a) => apply(a, dr, dc),
+            Expr::Binary(_, a, b) => {
+                apply(a, dr, dc);
+                apply(b, dr, dc)
+            },
+            Expr::Call(_, args) => args.iter_mut().for_each(|a| apply(a, dr, dc)),
+            _ => {},
+        }
+    }
+    if dr != 0 || dc != 0 {
+        apply(&mut expr, dr, dc)
+    }
+    expr
+}

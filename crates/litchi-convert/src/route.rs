@@ -138,8 +138,6 @@ mod tests {
         let cases = [
             (FileFormat::Odt, FileFormat::Docx, cfg!(feature = "odt")),
             (FileFormat::Doc, FileFormat::Rtf, cfg!(feature = "rtf")),
-            (FileFormat::Ods, FileFormat::Xls, cfg!(feature = "ods")),
-            (FileFormat::Odp, FileFormat::Pptx, cfg!(feature = "odp")),
         ];
         for (source, target, enabled) in cases {
             if !enabled {

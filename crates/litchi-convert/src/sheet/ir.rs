@@ -42,7 +42,7 @@ pub(crate) const fn reads(format: FileFormat) -> bool {
     matches!(
         format,
         FileFormat::Xls | FileFormat::Xlsx | FileFormat::Xlsb
-    )
+    ) || (cfg!(feature = "ods") && matches!(format, FileFormat::Ods))
 }
 
 /// Whether this build writes `format` out of the workbook model.
@@ -88,6 +88,8 @@ fn read(
     recorder: &mut Recorder<'_>,
 ) -> Result<Model> {
     match source {
+        #[cfg(feature = "ods")]
+        FileFormat::Ods => super::ods::read::read(input, recorder).map(Model::from),
         FileFormat::Xls => {
             let package = read_xls(input, recorder.options())?;
             #[cfg(feature = "ods")]
@@ -238,6 +240,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "ods"))]
     #[test]
     fn a_format_without_an_adapter_is_refused_before_reading() {
         for (source, target) in [

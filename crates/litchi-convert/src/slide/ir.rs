@@ -17,11 +17,13 @@ use crate::report::{Converted, Recorder};
 /// Whether this build reads `format` into the deck model.
 pub(crate) const fn reads(format: FileFormat) -> bool {
     matches!(format, FileFormat::Ppt | FileFormat::Pptx)
+        || (cfg!(feature = "odp") && matches!(format, FileFormat::Odp))
 }
 
 /// Whether this build writes `format` out of the deck model.
 pub(crate) const fn writes(format: FileFormat) -> bool {
     matches!(format, FileFormat::Ppt | FileFormat::Pptx)
+        || (cfg!(feature = "odp") && matches!(format, FileFormat::Odp))
 }
 
 /// Converts `input` from `source` into `target` through the deck model.
@@ -55,6 +57,8 @@ fn read(
     recorder: &mut Recorder<'_>,
 ) -> Result<SourceDeck> {
     match source {
+        #[cfg(feature = "odp")]
+        FileFormat::Odp => super::odp::read(input, recorder),
         FileFormat::Ppt => {
             let open = ppt_open_options(recorder.options())?;
             match litchi_ppt::Package::from_bytes_with_options(input, open) {
@@ -96,6 +100,11 @@ fn write(
 ) -> Result<Converted<Vec<u8>>> {
     let options = recorder.options();
     match target {
+        #[cfg(feature = "odp")]
+        FileFormat::Odp => {
+            let bytes = super::odp::write(deck, &mut recorder)?;
+            Ok(recorder.finish(bytes))
+        },
         FileFormat::Pptx => {
             let package = pptx::write(deck, &mut recorder)?;
             recorder.finish(package).try_map(|output| {
@@ -165,6 +174,7 @@ mod tests {
         }
     }
 
+    #[cfg(not(feature = "odp"))]
     #[test]
     fn a_format_without_an_adapter_is_refused_before_reading() {
         for (source, target) in [

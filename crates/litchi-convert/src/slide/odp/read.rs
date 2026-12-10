@@ -1,0 +1,797 @@
+//! Resolve slide, master and layout styles and read direct drawing children in z order.
+
+use super::*;
+use crate::shared::odf::{
+    package::Kind,
+    read::{Styles, child, document, package, paragraph},
+};
+use crate::{
+    Category, Error, FileFormat, Location, Reason, Result, ShapeContainer, report::Recorder,
+};
+use litchi_odf_common::namespace::*;
+use roxmltree::Node;
+use std::collections::HashMap;
+
+const FORMAT: FileFormat = FileFormat::Odp;
+
+pub(in crate::slide) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<SourceDeck> {
+    let pkg = package(input, Kind::Presentation, rec.options())?;
+    let content = document(pkg.content_xml(), FORMAT)?;
+    let common = pkg.styles_xml().map(|s| document(s, FORMAT)).transpose()?;
+    let styles = Styles::new(common.iter().chain([&content]));
+    let mut reader = Reader {
+        pkg: &pkg,
+        styles: &styles,
+        rec,
+        images: Vec::new(),
+        paths: HashMap::new(),
+        ids: HashMap::new(),
+        next: 2,
+    };
+    let mut deck = Deck {
+        width: 9_144_000,
+        height: 6_858_000,
+        metadata: pkg.metadata().cloned(),
+        ..Default::default()
+    };
+    let mut master_ids = HashMap::new();
+    if let Some(doc) = &common {
+        for n in doc
+            .descendants()
+            .filter(|n| n.has_tag_name((STYLENS, "master-page")))
+        {
+            let i = deck.masters.len();
+            let loc = Location::Master { index: i };
+            if let Some(name) = n.attribute((STYLENS, "name")) {
+                master_ids.insert(name, i);
+            }
+            let style = n.attribute((DRAWNS, "style-name")).unwrap_or("");
+            if let Some(size) = size(n, &styles) {
+                if i == 0 {
+                    (deck.width, deck.height) = size;
+                } else if size != (deck.width, deck.height) {
+                    reader
+                        .rec
+                        .degraded(Category::SlideSize, loc, Reason::NotRepresentable)?;
+                }
+            }
+            let background = reader.fill("drawing-page", style, "drawing-page-properties", loc)?;
+            let shapes = reader.shapes(n, ShapeContainer::Master(i))?;
+            let hf = header_footer(style, &styles);
+            deck.masters.push(Master {
+                background,
+                shapes,
+                header_footer: hf,
+                ..Default::default()
+            });
+            if let Some(notes) = child(n, PRESENTATIONNS, "notes") {
+                if deck.notes_master.is_none() {
+                    deck.notes_size = size(notes, &styles);
+                    deck.notes_master = Some(PrintMaster {
+                        shapes: reader.shapes(notes, ShapeContainer::Master(i))?,
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+        if let Some(n) = doc.descendants().find(|n| {
+            n.has_tag_name((PRESENTATIONNS, "handout-master"))
+                || n.has_tag_name((STYLENS, "handout-master"))
+        }) {
+            deck.handout_master = Some(PrintMaster {
+                shapes: reader.shapes(n, ShapeContainer::Document)?,
+                ..Default::default()
+            });
+        }
+    }
+    if deck.masters.is_empty() {
+        deck.masters.push(Master::default());
+    }
+    let mut layout_ids = HashMap::new();
+    let mut page_ids = HashMap::new();
+    let Some(body) = content
+        .descendants()
+        .find(|n| n.has_tag_name((OFFICENS, "presentation")))
+    else {
+        return Err(Error::read(
+            FORMAT,
+            litchi_core::Error::InvalidFormat("missing presentation body".into()),
+        ));
+    };
+    for n in body.children().filter(|n| n.has_tag_name((DRAWNS, "page"))) {
+        let i = deck.slides.len();
+        let loc = Location::Slide { slide: i };
+        if let Some(name) = n.attribute((DRAWNS, "name")) {
+            page_ids.insert(name, i);
+        }
+        let master = n
+            .attribute((DRAWNS, "master-page-name"))
+            .and_then(|m| master_ids.get(m))
+            .copied()
+            .unwrap_or(0);
+        let mut layout = None;
+        if let Some(name) = n.attribute((PRESENTATIONNS, "presentation-page-layout-name")) {
+            if let Some(&j) = layout_ids.get(&(master, name)) {
+                layout = Some(j);
+            } else if let Some(l) = styles.get("presentation-page-layout", name) {
+                let mut shapes = Vec::new();
+                for ph in l
+                    .children()
+                    .filter(|n| n.has_tag_name((PRESENTATIONNS, "placeholder")))
+                {
+                    if let Some(kind) = ph
+                        .attribute((PRESENTATIONNS, "object"))
+                        .and_then(placeholder_kind)
+                    {
+                        let id = shapes.len() as u32 + 2;
+                        let mut s = Shape::new(id, ShapeKind::Shape { text_box: true });
+                        s.xfrm = transform(ph);
+                        s.placeholder = Some(Placeholder {
+                            kind,
+                            index: id - 2,
+                        });
+                        shapes.push(s);
+                    }
+                }
+                let layouts = &mut deck.masters[master].layouts;
+                layout = Some(layouts.len());
+                layout_ids.insert((master, name), layouts.len());
+                layouts.push(Layout {
+                    hide_master_shapes: false,
+                    name: Some(
+                        l.attribute((STYLENS, "display-name"))
+                            .unwrap_or(name)
+                            .to_owned(),
+                    ),
+                    role: LayoutRole::Custom,
+                    shapes,
+                    background: None,
+                });
+            } else {
+                reader
+                    .rec
+                    .dropped(Category::MastersLayouts, loc, Reason::UnreadableSource)?;
+            }
+        }
+        reader.ids.clear();
+        reader.next = 2;
+        let style = n.attribute((DRAWNS, "style-name")).unwrap_or("");
+        let mut slide = Slide {
+            master,
+            layout,
+            hidden: n.attribute((PRESENTATIONNS, "visibility")) == Some("hidden"),
+            hide_master_shapes: styles.property(
+                "drawing-page",
+                style,
+                "drawing-page-properties",
+                PRESENTATIONNS,
+                "background-objects-visible",
+            ) == Some("false"),
+            background: reader.fill("drawing-page", style, "drawing-page-properties", loc)?,
+            shapes: reader.shapes(n, ShapeContainer::Slide(i))?,
+            transition: timing::transition(&styles, style, loc, reader.rec)?,
+            ..Default::default()
+        };
+        slide.timing = timing::read(n, &reader.ids, i, reader.rec)?;
+        if let Some(notes) = child(n, PRESENTATIONNS, "notes") {
+            let mut b = TextBody::default();
+            for frame in notes.children().filter(|n| {
+                n.has_tag_name((DRAWNS, "frame"))
+                    && n.attribute((PRESENTATIONNS, "class"))
+                        .is_none_or(|s| s == "notes")
+            }) {
+                if let Some(t) = child(frame, DRAWNS, "text-box") {
+                    b.paragraphs.extend(text::read(t, &styles)?.paragraphs);
+                }
+            }
+            if !b.is_empty() {
+                slide.notes = Some(b);
+            }
+        }
+        for a in n
+            .children()
+            .filter(|n| n.has_tag_name((OFFICENS, "annotation")))
+        {
+            let text = a
+                .children()
+                .filter(|t| t.has_tag_name((TEXTNS, "p")))
+                .map(|p| paragraph(p, FORMAT))
+                .collect::<Result<Vec<_>>>()?
+                .join("\n");
+            slide.comments.push(Comment {
+                author: child(a, DCNS, "creator")
+                    .and_then(|n| n.text())
+                    .unwrap_or("")
+                    .to_owned(),
+                text,
+                initials: String::new(),
+                date: None,
+                x: length(a.attribute((SVGNS, "x"))).unwrap_or(0),
+                y: length(a.attribute((SVGNS, "y"))).unwrap_or(0),
+            });
+        }
+        deck.slides.push(slide);
+    }
+    for n in body
+        .descendants()
+        .filter(|n| n.has_tag_name((PRESENTATIONNS, "show")))
+    {
+        let mut slides = Vec::new();
+        for name in n
+            .attribute((PRESENTATIONNS, "pages"))
+            .unwrap_or("")
+            .split(',')
+        {
+            if let Some(&i) = page_ids.get(name) {
+                slides.push(i);
+            } else {
+                reader.rec.degraded(
+                    Category::SlideShows,
+                    Location::Document,
+                    Reason::UnreadableSource,
+                )?;
+            }
+        }
+        deck.custom_shows.push(CustomShow {
+            name: n
+                .attribute((PRESENTATIONNS, "name"))
+                .unwrap_or("")
+                .to_owned(),
+            slides,
+        });
+    }
+    deck.images = reader.images;
+    super::super::pptx::count(&deck, reader.rec);
+    Ok(deck.into())
+}
+
+fn size(n: Node<'_, '_>, styles: &Styles<'_>) -> Option<(i64, i64)> {
+    let page = styles.get("page-layout", n.attribute((STYLENS, "page-layout-name"))?)?;
+    let p = child(page, STYLENS, "page-layout-properties")?;
+    Some((
+        length(p.attribute((FONS, "page-width")))?,
+        length(p.attribute((FONS, "page-height")))?,
+    ))
+}
+
+fn header_footer(style: &str, styles: &Styles<'_>) -> Option<HeaderFooter> {
+    let flag = |key| {
+        styles
+            .property(
+                "drawing-page",
+                style,
+                "drawing-page-properties",
+                PRESENTATIONNS,
+                key,
+            )
+            .map(|s| s == "true")
+    };
+    let (header, footer, date, number) = (
+        flag("display-header"),
+        flag("display-footer"),
+        flag("display-date-time"),
+        flag("display-page-number"),
+    );
+    if [header, footer, date, number].iter().all(Option::is_none) {
+        return None;
+    }
+    Some(HeaderFooter {
+        header: header.unwrap_or(false),
+        footer: footer.unwrap_or(false),
+        date: date.unwrap_or(false),
+        number: number.unwrap_or(false),
+    })
+}
+
+struct Reader<'a, 's, 'o> {
+    pkg: &'a litchi_odf_common::core::Package,
+    styles: &'a Styles<'s>,
+    rec: &'a mut Recorder<'o>,
+    images: Vec<Image>,
+    paths: HashMap<String, ImageRef>,
+    ids: HashMap<String, u32>,
+    next: u32,
+}
+
+impl Reader<'_, '_, '_> {
+    fn shapes(&mut self, parent: Node<'_, '_>, container: ShapeContainer) -> Result<Vec<Shape>> {
+        let mut shapes = Vec::new();
+        for n in parent.children().filter(Node::is_element) {
+            let loc = Location::Shape {
+                container,
+                index: shapes.len(),
+            };
+            if n.tag_name().namespace() != Some(DRAWNS) {
+                if matches!(n.tag_name().namespace(), Some(DR3DNS | FORMNS)) {
+                    self.rec
+                        .dropped(Category::Shapes, loc, Reason::NotYetSupported)?;
+                }
+                continue;
+            }
+            if n.has_tag_name((DRAWNS, "a")) {
+                let mut linked = self.shapes(n, container)?;
+                for s in &mut linked {
+                    s.click = n
+                        .attribute((XLINKNS, "href"))
+                        .map(|s| Link::Url(s.to_owned()));
+                }
+                shapes.extend(linked);
+                continue;
+            }
+            let id = self.next;
+            self.next += 1;
+            if let Some(key) = n
+                .attribute((XMLNS, "id"))
+                .or_else(|| n.attribute((DRAWNS, "id")))
+            {
+                self.ids.insert(key.to_owned(), id);
+            }
+            let x = transform(n);
+            let mut body = None;
+            let mut geom = None;
+            let kind = match n.tag_name().name() {
+                "g" => {
+                    let children = self.shapes(n, container)?;
+                    let mut bounds = None::<(i64, i64, i64, i64)>;
+                    for x in children.iter().filter_map(|s| s.xfrm) {
+                        let rect = (x.x, x.y, x.x.saturating_add(x.cx), x.y.saturating_add(x.cy));
+                        bounds = Some(bounds.map_or(rect, |(a, b, c, d)| {
+                            (a.min(rect.0), b.min(rect.1), c.max(rect.2), d.max(rect.3))
+                        }));
+                    }
+                    let (a, b, c, d) = bounds.unwrap_or_default();
+                    ShapeKind::Group {
+                        children,
+                        child: (a, b, c.saturating_sub(a), d.saturating_sub(b)),
+                    }
+                },
+                "frame" => {
+                    if let Some(t) = child(n, TABLENS, "table") {
+                        ShapeKind::Table(self.table(t, loc, x)?)
+                    } else if let Some(t) = child(n, DRAWNS, "text-box") {
+                        body = Some(text::read(t, self.styles)?);
+                        ShapeKind::Shape { text_box: true }
+                    } else {
+                        let object = n.children().find(|n| {
+                            n.has_tag_name((DRAWNS, "object"))
+                                || n.has_tag_name((DRAWNS, "object-ole"))
+                        });
+                        let image = n.children().find(|n| n.has_tag_name((DRAWNS, "image")));
+                        let preview = if let Some(pic) = image {
+                            self.image(pic, loc)?
+                        } else {
+                            None
+                        };
+                        if let Some(o) = object {
+                            let path = o
+                                .attribute((XLINKNS, "href"))
+                                .unwrap_or("")
+                                .trim_start_matches("./")
+                                .trim_end_matches('/');
+                            let chart = !path.is_empty()
+                                && self
+                                    .pkg
+                                    .package()
+                                    .package()
+                                    .map_err(|e| Error::read(FORMAT, e))?
+                                    .manifest()
+                                    .get_media_type(&format!("{path}/"))
+                                    == Some("application/vnd.oasis.opendocument.chart");
+                            let category = if chart {
+                                Category::Charts
+                            } else {
+                                Category::EmbeddedObjects
+                            };
+                            if preview.is_some() {
+                                self.rec.degraded(category, loc, Reason::Approximated)?;
+                            } else {
+                                self.rec.dropped(category, loc, Reason::NotYetSupported)?;
+                            }
+                        }
+                        if let Some(image) = preview {
+                            ShapeKind::Picture {
+                                image,
+                                crop: Crop::default(),
+                            }
+                        } else if let Some(t) = image {
+                            body = Some(text::read(t, self.styles)?);
+                            ShapeKind::Shape { text_box: true }
+                        } else {
+                            if object.is_none() {
+                                self.rec
+                                    .dropped(Category::Shapes, loc, Reason::NotYetSupported)?;
+                            }
+                            ShapeKind::Shape { text_box: true }
+                        }
+                    }
+                },
+                "rect" | "ellipse" | "circle" | "custom-shape" | "caption" | "polygon"
+                | "polyline" | "path" => {
+                    body = Some(text::read(n, self.styles)?);
+                    geom = if let Some(g) = child(n, DRAWNS, "enhanced-geometry") {
+                        geometry::read(g)
+                    } else {
+                        match n.tag_name().name() {
+                            "rect" => Some(Preset::Rect),
+                            "ellipse" | "circle" => Some(Preset::Ellipse),
+                            _ => None,
+                        }
+                        .map(|preset| Geometry::Preset {
+                            preset,
+                            adjust: vec![],
+                        })
+                    };
+                    if geom.is_none() {
+                        self.rec
+                            .degraded(Category::Shapes, loc, Reason::Approximated)?;
+                    }
+                    ShapeKind::Shape { text_box: false }
+                },
+                "line" | "connector" => {
+                    body = Some(text::read(n, self.styles)?);
+                    ShapeKind::Connector
+                },
+                "page-thumbnail" => ShapeKind::Shape { text_box: false },
+                _ => {
+                    self.rec
+                        .dropped(Category::Shapes, loc, Reason::NotYetSupported)?;
+                    continue;
+                },
+            };
+            let mut s = Shape::new(id, kind);
+            s.xfrm = x;
+            s.geometry = geom;
+            s.text = body.filter(|b| !b.paragraphs.is_empty());
+            if let ShapeKind::Group {
+                child: (a, b, w, h),
+                ..
+            } = s.kind
+            {
+                s.xfrm = Some(Xfrm {
+                    x: a,
+                    y: b,
+                    cx: w,
+                    cy: h,
+                    ..Default::default()
+                });
+            }
+            if matches!(s.kind, ShapeKind::Connector) {
+                let coord = |k| length(n.attribute((SVGNS, k))).unwrap_or(0);
+                let (x, y, xx, yy) = (coord("x1"), coord("y1"), coord("x2"), coord("y2"));
+                s.xfrm = Some(Xfrm {
+                    x: x.min(xx),
+                    y: y.min(yy),
+                    cx: x.abs_diff(xx).min(i64::MAX as u64) as i64,
+                    cy: y.abs_diff(yy).min(i64::MAX as u64) as i64,
+                    flip_h: x > xx,
+                    flip_v: y > yy,
+                    ..Default::default()
+                });
+            }
+            if let Some(t) = n.attribute((DRAWNS, "transform")) {
+                if let Some(x) = read_transform(t, s.xfrm.unwrap_or_default()) {
+                    s.xfrm = Some(x);
+                } else {
+                    self.rec
+                        .degraded(Category::Shapes, loc, Reason::Approximated)?;
+                }
+            }
+            s.name = n.attribute((DRAWNS, "name")).map(str::to_owned);
+            s.description = child(n, SVGNS, "desc")
+                .and_then(|v| v.text())
+                .map(str::to_owned);
+            s.placeholder = n
+                .attribute((PRESENTATIONNS, "class"))
+                .and_then(placeholder_kind)
+                .map(|kind| Placeholder {
+                    kind,
+                    index: shapes.len() as u32,
+                });
+            s.hidden = n.attribute((DRAWNS, "display")) == Some("none");
+            let (family, name) = if let Some(s) = n.attribute((PRESENTATIONNS, "style-name")) {
+                ("presentation", s)
+            } else {
+                ("graphic", n.attribute((DRAWNS, "style-name")).unwrap_or(""))
+            };
+            s.fill = self
+                .fill(family, name, "graphic-properties", loc)?
+                .unwrap_or(Fill::Inherit);
+            let prop = |ns, k| {
+                self.styles
+                    .property(family, name, "graphic-properties", ns, k)
+            };
+            s.line = match prop(DRAWNS, "stroke") {
+                Some("none") => Line::None,
+                Some(stroke) => {
+                    if stroke != "solid" {
+                        self.rec
+                            .degraded(Category::Shapes, loc, Reason::Approximated)?;
+                    }
+                    Line::Solid {
+                        color: rgb(prop(SVGNS, "stroke-color"))
+                            .unwrap_or(Color::Rgb(litchi_core::RGBColor::new(0, 0, 0))),
+                        width: length(prop(SVGNS, "stroke-width")),
+                        dash: Dash::Solid,
+                        head: None,
+                        tail: None,
+                    }
+                },
+                None => Line::Inherit,
+            };
+            if let Some(t) = &mut s.text {
+                let pads = [
+                    "padding-left",
+                    "padding-top",
+                    "padding-right",
+                    "padding-bottom",
+                ]
+                .map(|key| length(prop(FONS, key).or_else(|| prop(FONS, "padding"))));
+                if pads.iter().any(Option::is_some) {
+                    t.props.insets = Some(pads.map(Option::unwrap_or_default));
+                }
+                t.props.anchor = match prop(DRAWNS, "textarea-vertical-align") {
+                    Some("top") => Some(Anchor::Top),
+                    Some("middle") => Some(Anchor::Middle),
+                    Some("bottom") => Some(Anchor::Bottom),
+                    _ => None,
+                };
+                t.props.wrap = prop(FONS, "wrap-option").map(|s| s == "wrap");
+            }
+            shapes.push(s);
+        }
+        Ok(shapes)
+    }
+
+    fn image(&mut self, n: Node<'_, '_>, loc: Location) -> Result<Option<ImageRef>> {
+        let path = n
+            .attribute((XLINKNS, "href"))
+            .unwrap_or("")
+            .strip_prefix("./")
+            .unwrap_or_else(|| n.attribute((XLINKNS, "href")).unwrap_or(""));
+        if let Some(&i) = self.paths.get(path) {
+            return Ok(Some(i));
+        }
+        if path.is_empty()
+            || path.contains([':', '#', '\\'])
+            || path.starts_with('/')
+            || path.split('/').any(|v| v == "..")
+            || !self
+                .pkg
+                .package()
+                .has_file(path)
+                .map_err(|e| Error::read(FORMAT, e))?
+        {
+            self.rec
+                .dropped(Category::Images, loc, Reason::NotRepresentable)?;
+            return Ok(None);
+        }
+        let bytes = self
+            .pkg
+            .package()
+            .get_file(path)
+            .map_err(|e| Error::read(FORMAT, e))?;
+        let kind = PictureFormat::sniff(&bytes);
+        if kind == PictureFormat::Other {
+            self.rec
+                .dropped(Category::Images, loc, Reason::NotRepresentable)?;
+            return Ok(None);
+        }
+        let i = ImageRef(self.images.len());
+        self.images.push(Image { bytes, kind });
+        self.paths.insert(path.to_owned(), i);
+        Ok(Some(i))
+    }
+
+    fn fill(
+        &mut self,
+        fam: &str,
+        style: &str,
+        element: &str,
+        loc: Location,
+    ) -> Result<Option<Fill>> {
+        let p = |ns, key| self.styles.property(fam, style, element, ns, key);
+        Ok(match p(DRAWNS, "fill") {
+            Some("none") => Some(Fill::None),
+            Some("solid") => rgb(p(DRAWNS, "fill-color")).map(|color| Fill::Solid {
+                color,
+                alpha: percent(p(DRAWNS, "opacity")).unwrap_or(100_000),
+            }),
+            Some(_) => {
+                self.rec.dropped(
+                    if fam == "drawing-page" {
+                        Category::Backgrounds
+                    } else {
+                        Category::Shapes
+                    },
+                    loc,
+                    Reason::NotYetSupported,
+                )?;
+                None
+            },
+            None => None,
+        })
+    }
+
+    fn table(&mut self, n: Node<'_, '_>, loc: Location, x: Option<Xfrm>) -> Result<Table> {
+        let mut table = Table::default();
+        let dimension = |node: Node<'_, '_>, family, key| {
+            length(self.styles.property(
+                family,
+                node.attribute((TABLENS, "style-name")).unwrap_or(""),
+                &format!("{family}-properties"),
+                STYLENS,
+                key,
+            ))
+            .unwrap_or(0)
+        };
+        for col in n
+            .children()
+            .filter(|n| n.has_tag_name((TABLENS, "table-column")))
+        {
+            let repeat = repeat(col, "number-columns-repeated")?;
+            table.columns.extend(std::iter::repeat_n(
+                dimension(col, "table-column", "column-width"),
+                repeat,
+            ));
+        }
+        let mut total = 0usize;
+        for row in n
+            .children()
+            .filter(|n| n.has_tag_name((TABLENS, "table-row")))
+        {
+            let repeats = repeat(row, "number-rows-repeated")?;
+            let h = dimension(row, "table-row", "row-height");
+            let mut cells = Vec::new();
+            for c in row.children().filter(|n| {
+                n.has_tag_name((TABLENS, "table-cell"))
+                    || n.has_tag_name((TABLENS, "covered-table-cell"))
+            }) {
+                let cols = repeat(c, "number-columns-repeated")?;
+                total = total.saturating_add(repeats.saturating_mul(cols));
+                if total > 1_048_576 {
+                    return Err(table_limit(total));
+                }
+                let covered = c.has_tag_name((TABLENS, "covered-table-cell"));
+                let span = |k| {
+                    if covered {
+                        0
+                    } else {
+                        c.attribute((TABLENS, k))
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(1)
+                    }
+                };
+                let style = c.attribute((TABLENS, "style-name")).unwrap_or("");
+                let p = |k| {
+                    self.styles
+                        .property("table-cell", style, "table-cell-properties", FONS, k)
+                };
+                let fill = rgb(p("background-color")).map(|color| Fill::Solid {
+                    color,
+                    alpha: 100_000,
+                });
+                let borders =
+                    ["border-left", "border-top", "border-right", "border-bottom"].map(|key| {
+                        let mut parts = p(key).or_else(|| p("border"))?.split_whitespace();
+                        let width = length(parts.next());
+                        let _ = parts.next()?;
+                        Some(Line::Solid {
+                            color: rgb(parts.next())?,
+                            width,
+                            dash: Dash::Solid,
+                            head: None,
+                            tail: None,
+                        })
+                    });
+                cells.extend(std::iter::repeat_n(
+                    Cell {
+                        text: text::read(c, self.styles)?,
+                        grid_span: span("number-columns-spanned"),
+                        row_span: span("number-rows-spanned"),
+                        fill,
+                        borders,
+                    },
+                    cols,
+                ));
+            }
+            if table.rows.len().saturating_add(repeats) > 1_048_576 {
+                return Err(table_limit(table.rows.len().saturating_add(repeats)));
+            }
+            table.rows.extend(std::iter::repeat_n((h, cells), repeats));
+        }
+        let cols = table.rows.iter().map(|(_, r)| r.len()).max().unwrap_or(0);
+        if cols > table.columns.len() {
+            table.columns.resize(cols, 0);
+        }
+        if let Some(x) = x {
+            let w = i64::try_from(table.columns.len())
+                .ok()
+                .and_then(|n| x.cx.checked_div(n))
+                .unwrap_or(0);
+            let h = i64::try_from(table.rows.len())
+                .ok()
+                .and_then(|n| x.cy.checked_div(n))
+                .unwrap_or(0);
+            for width in &mut table.columns {
+                if *width == 0 {
+                    *width = w;
+                }
+            }
+            for (height, _) in &mut table.rows {
+                if *height == 0 {
+                    *height = h;
+                }
+            }
+        }
+        if table.rows.is_empty() || table.columns.is_empty() {
+            self.rec
+                .degraded(Category::Tables, loc, Reason::UnreadableSource)?;
+        }
+        Ok(table)
+    }
+}
+
+fn read_transform(s: &str, mut x: Xfrm) -> Option<Xfrm> {
+    let mut theta = 0.;
+    let mut tx = x.x as f64;
+    let mut ty = x.y as f64;
+    for cmd in s.split(')').map(str::trim).filter(|s| !s.is_empty()) {
+        let (k, v) = cmd.split_once('(')?;
+        let mut vs = v
+            .split(|c: char| c == ',' || c.is_whitespace())
+            .filter(|s| !s.is_empty());
+        match k.trim() {
+            "rotate" => {
+                theta = vs.next()?.parse::<f64>().ok()?;
+            },
+            "translate" => {
+                tx += length(vs.next())? as f64;
+                ty += vs.next().and_then(|v| length(Some(v))).unwrap_or(0) as f64;
+            },
+            _ => return None,
+        }
+    }
+    if !theta.is_finite() {
+        return None;
+    }
+    let (cx, cy) = (x.cx as f64 / 2., x.cy as f64 / 2.);
+    x.x = (tx - cx + cx * theta.cos() + cy * theta.sin()).round() as i64;
+    x.y = (ty - cy - cx * theta.sin() + cy * theta.cos()).round() as i64;
+    x.rotation = (-theta.to_degrees() * 60000.).round() as i32;
+    Some(x)
+}
+
+fn rgb(s: Option<&str>) -> Option<Color> {
+    let s = s?;
+    s.is_ascii()
+        .then(|| litchi_core::RGBColor::from_hex(s).ok())
+        .flatten()
+        .map(Color::Rgb)
+}
+fn percent(s: Option<&str>) -> Option<u32> {
+    let n = s?.strip_suffix('%')?.parse::<f64>().ok()?;
+    Some((n.clamp(0., 100.) * 1000.).round() as u32)
+}
+
+fn table_limit(n: usize) -> Error {
+    Error::read(
+        FORMAT,
+        litchi_odf_common::Error::Limit {
+            kind: litchi_odf_common::LimitKind::Semantic(
+                litchi_odf_common::SemanticLimitKind::CachedCells,
+            ),
+            observed: n as u64,
+            maximum: 1_048_576,
+        },
+    )
+}
+fn repeat(n: Node<'_, '_>, key: &str) -> Result<usize> {
+    let count = n
+        .attribute((TABLENS, key))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1usize);
+    if count > 1_048_576 {
+        return Err(table_limit(count));
+    }
+    Ok(count.max(1))
+}
