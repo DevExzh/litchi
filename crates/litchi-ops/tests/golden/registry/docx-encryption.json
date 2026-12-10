@@ -68,6 +68,14 @@
         {
           "element": "watermark",
           "pathSegment": "watermark"
+        },
+        {
+          "element": "revision",
+          "pathSegment": "revision"
+        },
+        {
+          "element": "section",
+          "pathSegment": "section"
         }
       ],
       "properties": {
@@ -293,6 +301,14 @@
         {
           "element": "chart",
           "pathSegment": "chart"
+        },
+        {
+          "element": "shape",
+          "pathSegment": "shape"
+        },
+        {
+          "element": "ole",
+          "pathSegment": "ole"
         },
         {
           "element": "equation",
@@ -585,6 +601,190 @@
             "min": 0,
             "max": 9
           },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.top": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.left": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bottom": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.right": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.between": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "border.bar": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.top": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.left": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.bottom": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.right": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.between": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "pbdr.bar": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading": {
+          "type": "color",
+          "colorContext": "word",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.foreground": {
+          "type": "color",
+          "colorContext": "word",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shd": {
+          "type": "string",
+          "constraint": {
+            "notEmpty": true
+          },
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "fill": {
+          "type": "color",
+          "colorContext": "word",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.pattern": {
+          "type": "int",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.val": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.fill": {
+          "type": "color",
+          "colorContext": "word",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "shading.color": {
+          "type": "color",
+          "colorContext": "word",
           "clearable": true,
           "add": true,
           "set": true,
@@ -2218,7 +2418,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": true
@@ -2247,6 +2447,24 @@
         }
       ],
       "properties": {
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "lock": {
+          "type": "enum",
+          "values": [
+            "unlocked",
+            "sdtLocked",
+            "contentLocked",
+            "sdtContentLocked"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "alias": {
           "type": "string",
           "add": false,
@@ -2258,18 +2476,6 @@
           "add": false,
           "set": false,
           "get": true
-        }
-      },
-      "propertyGaps": {
-        "type": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the leaf reads a content control's id, tag and alias only"
-        },
-        "lock": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the leaf reads a content control's id, tag and alias only"
         }
       },
       "predicates": {
@@ -2374,25 +2580,142 @@
     {
       "format": "docx",
       "element": "section",
-      "parent": "body",
+      "parent": [
+        "body",
+        "document"
+      ],
+      "elementAliases": [
+        "sectionbreak",
+        "sectpr"
+      ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
       },
       "paths": {
         "positional": [
-          "/body/section[N]"
+          "/body/section[N]",
+          "/section[N]"
         ]
       },
-      "properties": {},
-      "propertyGaps": {
+      "properties": {
+        "type": {
+          "type": "enum",
+          "values": [
+            "continuous",
+            "nextColumn",
+            "nextPage",
+            "evenPage",
+            "oddPage"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
         "pageWidth": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "section properties are read through the section inventory, which the node view does not wire yet"
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "pageHeight": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "orientation": {
+          "type": "enum",
+          "values": [
+            "portrait",
+            "landscape"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "marginTop": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "marginBottom": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "marginLeft": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "marginRight": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "marginHeader": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "marginFooter": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "marginGutter": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "columns": {
+          "type": "int",
+          "constraint": {
+            "min": 1,
+            "max": 45
+          },
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "columnSpace": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "columns.separator": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "columns.equalWidth": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -6576,6 +6899,94 @@
           "add": true,
           "set": true,
           "get": false
+        },
+        "anchor": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "floating": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "wrap": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hPosition": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "vPosition": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "anchor.x": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "anchor.y": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hRelative": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "vRelative": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hAlign": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "vAlign": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "behindText": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "relativeHeight": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "crop": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -7669,8 +8080,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -7678,11 +8089,38 @@
           "/body/p[N]/ole[M]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "embedded objects have no located reader yet"
+      "properties": {
+        "objectType": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "display": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "progId": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "relId": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -7747,9 +8185,9 @@
       "parent": "document",
       "operations": {
         "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
+        "set": true,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -7757,11 +8195,48 @@
           "/revision[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "tracked revisions have no located reader yet"
+      "properties": {
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "author": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "date": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "action": {
+          "type": "enum",
+          "values": [
+            "accept",
+            "reject"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -7871,8 +8346,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -7880,11 +8355,128 @@
           "/body/p[N]/shape[M]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "drawing shapes have no located reader yet"
+      "properties": {
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "alt": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "geometry": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "width": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "height": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "anchor": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "wrap": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hPosition": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "vPosition": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "anchor.x": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "anchor.y": {
+          "type": "length",
+          "unit": "emu",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hRelative": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "vRelative": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hAlign": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "vAlign": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "behindText": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "behindDoc": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "relativeHeight": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -8366,7 +8958,7 @@
       "context": "wrapped-or-unproven-selection",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
-      "reason": "direct runs and direct runs of hyperlinks are edited; runs in tracked changes, smart tags, custom XML or other wrappers, and paragraphs with comment-reference runs, have no proven raw ordinal"
+      "reason": "direct and hyperlink runs have physical ordinals; text runs in smart tags, tracked insertions and custom XML have proven source ranges; field interiors, deleted runs and other ambiguous wrappers cannot be edited by paragraph run ordinal"
     },
     {
       "subject": "operation",
