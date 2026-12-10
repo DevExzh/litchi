@@ -82,7 +82,23 @@ fn main() -> litchi::Result<()> {
 }
 ```
 
+PowerPoint 95 and 4.0 presentations expose their slides, text-bearing shapes
+and notes through these paths. Shape ordinals follow the stored text objects.
+These versions support read-only navigation.
+
 ## PPTX specifics
+
+A PPTX slide's effects are listed in build order at `/slide[N]/animation[K]`.
+A shape's effects are also available at `/slide[N]/shape[M]/animation[K]`.
+Read `effect`, `class`, `presetId` and `trigger` to identify an effect.
+Finite `duration` and `delay` are in milliseconds. `/section[N]` exposes
+the section name, identifier and slide count. A slide master or layout with
+explicit header/footer settings exposes `showDate`, `showHeader`,
+`showFooter` and `showSlideNumber`.
+
+Set `geometry` when adding a shape to create a preset such as `ellipse` or
+`roundRect`. Removing a shape inside a group keeps its siblings. Removing
+the final slide leaves an empty presentation.
 
 The PPTX handle reports the slide size in EMU (914,400 per inch) and the
 slide catalog:

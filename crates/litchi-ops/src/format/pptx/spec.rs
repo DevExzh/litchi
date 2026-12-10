@@ -994,6 +994,8 @@ static ZOOM_GAP: GapSpec = element_gap("zoom", "not supported yet", ALTERNATE);
 static MODEL3D_GAP: GapSpec = element_gap("model3d", "not supported yet", ALTERNATE);
 pub(super) const ANIMATION_PROPS: &[PropSpec] = &[
     PropSpec::new("effect", ValueType::Text),
+    PropSpec::new("class", ValueType::Text),
+    PropSpec::new("presetId", ValueType::Int),
     PropSpec::new("trigger", ValueType::Text),
     PropSpec::new("order", ValueType::Int),
     PropSpec::new("shapeId", ValueType::Int),

@@ -344,7 +344,7 @@ fn ordered_effects_sections_and_explicit_master_flags_are_read_on_both_owners() 
         );
         assert_eq!(
             property(&file, "/slide[1]/animation[2]", "effect").as_deref(),
-            Some("emph:8")
+            Some("spin")
         );
         assert_eq!(
             property(&file, "/slide[1]/shape[1]/animation[3]", "order").as_deref(),

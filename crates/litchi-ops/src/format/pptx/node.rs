@@ -2368,11 +2368,16 @@ impl<'a> Props<'a> {
             PropKind::Animation(effect) => {
                 use litchi_pptx::animations::{Duration, Trigger};
                 match super::spec::ANIMATION_PROPS.get(index)?.name {
-                    "effect" => Some(Value::Text(Cow::Owned(format!(
-                        "{}:{}",
-                        effect.effect.preset_class(),
-                        effect.effect.preset_id()
-                    )))),
+                    "effect" => Some(Value::Text(Cow::Borrowed(animation_name(&effect.effect)))),
+                    "class" => Some(Value::Text(Cow::Borrowed(
+                        match effect.effect.preset_class() {
+                            "entr" => "entrance",
+                            "emph" => "emphasis",
+                            "path" => "motion",
+                            other => other,
+                        },
+                    ))),
+                    "presetId" => Some(Value::Int(i64::from(effect.effect.preset_id()))),
                     "trigger" => Some(Value::Text(Cow::Borrowed(match effect.trigger {
                         Trigger::OnClick => "onClick",
                         Trigger::AfterPrevious => "afterPrevious",
@@ -2399,6 +2404,32 @@ impl<'a> Props<'a> {
             },
             PropKind::Empty => None,
         }
+    }
+}
+
+fn animation_name(effect: &litchi_pptx::animations::Effect) -> &str {
+    use litchi_pptx::animations::Effect;
+    match effect {
+        Effect::Appear => "appear",
+        Effect::Fade => "fade",
+        Effect::FlyIn => "fly",
+        Effect::FloatIn => "float",
+        Effect::Split => "split",
+        Effect::Wipe => "wipe",
+        Effect::Zoom => "zoom",
+        Effect::Bounce => "bounce",
+        Effect::Spin => "spin",
+        Effect::GrowShrink => "growShrink",
+        Effect::Custom(token) => match (effect.preset_class(), effect.preset_id()) {
+            ("exit", 1) => "disappear",
+            ("exit", 2) => "fly",
+            ("exit", 10) => "fade",
+            ("exit", 22) => "wipe",
+            ("entr" | "exit", 3) => "blinds",
+            ("entr" | "exit", 5) => "checkerboard",
+            ("entr" | "exit", 9) => "dissolve",
+            _ => token,
+        },
     }
 }
 

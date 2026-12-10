@@ -5471,6 +5471,18 @@
           "set": false,
           "get": true
         },
+        "class": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "presetId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "trigger": {
           "type": "string",
           "add": false,
