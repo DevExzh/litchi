@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use litchi_biff::{Limits as BiffLimits, Records};
-use litchi_ograph::chart::{Kind as GraphChartKind, Ref as GraphChartRef, Refs as GraphCharts};
+use litchi_ograph::chart::{Kind as GraphChartKind, Ref as GraphChartRef};
 use litchi_ole_common::object::{
     Edit as ObjectEditor, Limits as ObjectLimits, OpenOptions, Package as ObjectPackage, Targets,
 };
@@ -17,7 +17,6 @@ use super::chart_area;
 use super::codec::serialize_chart;
 use super::codec::{parse_chart, patch_chart_data};
 use super::model::{CacheKind, Chart, Formula, Limits, Location, Role, Selector, Value};
-#[cfg(test)]
 use super::wire::EOF;
 use super::wire::{
     BOF, BOUNDSHEET, CHART, EXTERN_SHEET, LBL, OBJ, RR_TAB_ID, SUP_BOOK, WINDOW1,
@@ -1446,61 +1445,67 @@ fn parse_workbook_charts(
             continue;
         }
         let bytes = &input[sheet.start..sheet.end];
-        let records = ranges(bytes)?;
-        let mut chart_objects = Vec::new();
-        let mut used = HashSet::new();
-        for value in records {
-            if value.kind == OBJ
-                && let Some(id) = parse_chart_object(&bytes[value.body_start..value.body_end])?
-            {
-                let start = sheet
-                    .start
-                    .checked_add(value.start)
-                    .ok_or_else(|| Error::InvalidData("object start offset overflow".into()))?;
-                let end = sheet
-                    .start
-                    .checked_add(value.end)
-                    .ok_or_else(|| Error::InvalidData("object end offset overflow".into()))?;
-                chart_objects.push((id, start, end));
+        // The worksheet's BIFF records have a workbook budget. Apply the
+        // per-chart record ceiling only to its nested chart BOF…EOF.
+        let mut pending_object = None;
+        let mut chart_start = None;
+        let mut depth = 0_usize;
+        for record in workbook_records(bytes)? {
+            let record = record.map_err(|error| Error::InvalidData(error.to_string()))?;
+            let offset = record.offset();
+            let end = sheet.start + offset + record.encoded().len();
+            match record.kind().get() {
+                OBJ if depth == 1 => {
+                    pending_object = parse_chart_object(record.payload())?
+                        .map(|id| (id, sheet.start + offset, end));
+                },
+                BOF => {
+                    if depth == 1 && is_chart_bof(record.payload()) {
+                        chart_start = Some(offset);
+                    }
+                    depth += 1;
+                },
+                EOF => {
+                    depth = depth
+                        .checked_sub(1)
+                        .ok_or_else(|| invalid_error(EOF, "unmatched worksheet EOF"))?;
+                    if depth != 1 {
+                        continue;
+                    }
+                    let Some(start) = chart_start.take() else {
+                        continue;
+                    };
+                    let object = pending_object.take().ok_or_else(|| {
+                        invalid_error(OBJ, "embedded chart BOF has no preceding chart Obj/FtCmo")
+                    })?;
+                    if output.len() >= limits.max_charts {
+                        return invalid(CHART, "chart count exceeds limit");
+                    }
+                    let chart_ref = GraphChartRef::open(
+                        &input[sheet.start + start..end],
+                        chart_scan_limits(limits),
+                    )
+                    .map_err(|error| graph_error(BOF, error))?;
+                    let chart = parse_chart(chart_ref.as_bytes(), limits)?;
+                    output.push(StoredChart {
+                        entry: Entry {
+                            location: Location::Embedded {
+                                sheet_index: sheet.index,
+                                object_id: object.0,
+                            },
+                            chart,
+                        },
+                        start: sheet.start + start,
+                        end,
+                        #[cfg(test)]
+                        object: Some((object.1, object.2)),
+                    });
+                },
+                _ => {},
             }
         }
-        let charts = GraphCharts::open_workbook(bytes, chart_scan_limits(limits))
-            .map_err(|error| graph_error(BOF, error))?;
-        for chart_ref in charts {
-            let chart_ref = chart_ref.map_err(|error| graph_error(BOF, error))?;
-            if chart_ref.kind() != GraphChartKind::Excel {
-                return invalid(BOF, "embedded chart uses a non-Excel chart grammar");
-            }
-            let start = sheet
-                .start
-                .checked_add(chart_ref.offset())
-                .ok_or_else(|| Error::InvalidData("chart start offset overflow".into()))?;
-            let end = start
-                .checked_add(chart_ref.as_bytes().len())
-                .ok_or_else(|| Error::InvalidData("chart end offset overflow".into()))?;
-            let object = chart_objects
-                .iter()
-                .rev()
-                .find(|(id, _, object_end)| *object_end <= start && !used.contains(id))
-                .copied()
-                .ok_or_else(|| {
-                    invalid_error(OBJ, "embedded chart BOF has no preceding chart Obj/FtCmo")
-                })?;
-            used.insert(object.0);
-            let chart = parse_chart(chart_ref.as_bytes(), limits)?;
-            output.push(StoredChart {
-                entry: Entry {
-                    location: Location::Embedded {
-                        sheet_index: sheet.index,
-                        object_id: object.0,
-                    },
-                    chart,
-                },
-                start,
-                end,
-                #[cfg(test)]
-                object: Some((object.1, object.2)),
-            });
+        if depth != 0 {
+            return invalid(BOF, "worksheet substream has no matching EOF");
         }
     }
     if output.len() > limits.max_charts {
@@ -1707,16 +1712,31 @@ struct Sheet {
     kind: u8,
     name: String,
 }
+fn workbook_records(input: &[u8]) -> Result<Records<'_>> {
+    Records::new(
+        input,
+        BiffLimits {
+            max_input_bytes: input.len().max(1),
+            ..BiffLimits::default()
+        },
+    )
+    .map_err(|e| Error::InvalidData(e.to_string()))
+}
+
 fn bindings(input: &[u8]) -> Result<(Vec<(usize, usize)>, Vec<Sheet>)> {
     let mut refs = Vec::new();
-    for value in ranges(input)? {
-        if value.kind == BOUNDSHEET {
-            let data = &input[value.body_start..value.body_end];
+    for value in workbook_records(input)? {
+        let value = value.map_err(|e| Error::InvalidData(e.to_string()))?;
+        if value.kind().get() == EOF {
+            break;
+        }
+        if value.kind().get() == BOUNDSHEET {
+            let data = value.payload();
             if data.len() < 8 {
                 return invalid(BOUNDSHEET, "BoundSheet is truncated");
             }
             refs.push((
-                value.start + 4,
+                value.offset() + 4,
                 u32_at(data, 0)? as usize,
                 data[5],
                 bound_sheet_name(data)?,

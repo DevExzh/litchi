@@ -120,6 +120,7 @@ pub fn write_to_with_pivots<W: Write>(
     let mut strings = SharedStrings::default();
     let mut workbook_rels = Vec::new();
     let mut dxfs = workbook.styles.dxfs.clone();
+    let mut drawings = super::drawing::Parts::default();
     for (index, sheet) in workbook.sheets.iter().enumerate() {
         if sheet.kind != SheetKind::Worksheet {
             recorder.degraded((), (), ())?;
@@ -129,14 +130,31 @@ pub fn write_to_with_pivots<W: Write>(
         recorder.converted((), sheet.hyperlinks.len() as u64);
         recorder.converted((), sheet.comments.len() as u64);
         let mut sheet_rels = Vec::new();
-        let xml = sheet_xml(
-            workbook,
-            index,
-            sheet,
-            &mut strings,
-            &mut sheet_rels,
-            &mut dxfs,
-        );
+        drawings.append(sheet, number, &mut parts);
+        let chart_sheet = sheet.kind == SheetKind::Chart && !sheet.drawings.is_empty();
+        let xml = if chart_sheet {
+            let mut xml = format!("{HEADER}<chartsheet xmlns=\"{MAIN_NS}\" xmlns:r=\"{REL_NS}\">");
+            if let Some(code_name) = &sheet.code_name {
+                let _ = write!(xml, "<sheetPr codeName=\"{}\"/>", escape(code_name));
+            }
+            let _ = write!(
+                xml,
+                "<sheetViews><sheetView workbookViewId=\"0\" tabSelected=\"{}\"/></sheetViews>",
+                u8::from(index == workbook.active_sheet)
+            );
+            super::drawing::reference(&mut xml, number, &mut sheet_rels);
+            xml.push_str("</chartsheet>");
+            xml
+        } else {
+            sheet_xml(
+                workbook,
+                index,
+                sheet,
+                &mut strings,
+                &mut sheet_rels,
+                &mut dxfs,
+            )
+        };
         recorder.converted((), sheet.validations.len() as u64);
         recorder.converted((), sheet.conditional_formats.len() as u64);
         if !sheet.comments.is_empty() {
@@ -161,16 +179,30 @@ pub fn write_to_with_pivots<W: Write>(
             });
         }
         pivots.take_tables(index, &mut parts, &mut sheet_rels);
+        let directory = if chart_sheet {
+            "chartsheets"
+        } else {
+            "worksheets"
+        };
+        let target = format!("{directory}/sheet{number}.xml");
         parts.push(PartSpec {
-            name: format!("/xl/worksheets/sheet{number}.xml"),
-            content_type: CT_WORKSHEET,
+            name: format!("/xl/{target}"),
+            content_type: if chart_sheet {
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.chartsheet+xml"
+            } else {
+                CT_WORKSHEET
+            },
             data: xml.into_bytes().into(),
             rels: sheet_rels,
         });
         workbook_rels.push(Rel {
             id: format!("rId{number}"),
-            kind: opc::REL_WORKSHEET,
-            target: format!("worksheets/sheet{number}.xml"),
+            kind: if chart_sheet {
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/chartsheet"
+            } else {
+                opc::REL_WORKSHEET
+            },
+            target,
             external: false,
         });
     }
@@ -977,6 +1009,9 @@ fn sheet_xml(
         xml.push_str("</hyperlinks>");
     }
     page_setup_xml(&mut xml, sheet);
+    if !sheet.drawings.is_empty() {
+        super::drawing::reference(&mut xml, index + 1, rels);
+    }
     if !sheet.comments.is_empty() {
         let id = format!("rId{}", rels.len() + 1);
         rels.push(Rel {

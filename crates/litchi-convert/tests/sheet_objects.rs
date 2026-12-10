@@ -105,3 +105,115 @@ fn visual_formats_keep_ranges_thresholds_and_colors() {
             .unwrap();
     assert!(!formats.is_empty());
 }
+
+#[test]
+fn a_chart_sheet_keeps_its_part_series_and_caches() {
+    let bytes = std::fs::read(fixture(
+        "microsoft-office/excel/excel-values-formulas-chart.xls",
+    ))
+    .unwrap();
+    let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    let p = open(&result.output);
+    assert!(
+        !result
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::SheetKinds),
+        "{:?}",
+        result.report.findings()
+    );
+    assert!(xml(&p, "/xl/chartsheets/sheet1.xml").contains("<drawing r:id="));
+    assert!(xml(&p, "/xl/drawings/drawing1.xml").contains("absoluteAnchor"));
+    let c = xml(&p, "/xl/charts/chart1.xml");
+    assert!(c.contains("<c:barDir val=\"col\""));
+    assert_eq!(c.matches("<c:ser>").count(), 3);
+    assert!(c.contains("$B$2:$B$5"), "{c}");
+    assert!(c.contains("<c:numCache>") && c.contains("<c:v>1.25</c:v>"));
+    assert!(c.contains("<c:catAx>") && c.contains("<c:valAx>"));
+}
+
+#[test]
+fn embedded_charts_have_distinct_parts_and_cell_anchors() {
+    let bytes = std::fs::read(fixture("ole/xls/WithThreeCharts.xls")).unwrap();
+    let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    let p = open(&result.output);
+    assert_eq!(
+        result.report.converted(Category::Charts),
+        3,
+        "{:?}",
+        result.report.findings()
+    );
+    for n in 1..=3 {
+        assert!(xml(&p, &format!("/xl/charts/chart{n}.xml")).contains("<c:ser>"));
+    }
+}
+
+#[test]
+fn a_freeform_keeps_its_cubic_path_text_and_picture() {
+    let path = fixture("spreadsheet-drawings/freeform.xls");
+    let bytes = std::fs::read(path).unwrap();
+    let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    let package = open(&result.output);
+    let drawing = xml(&package, "/xl/drawings/drawing1.xml");
+    assert!(drawing.contains("<a:path w=\"100\" h=\"100\""));
+    assert!(drawing.contains("<a:cubicBezTo><a:pt x=\"60\" y=\"20\"/><a:pt x=\"90\" y=\"30\"/><a:pt x=\"100\" y=\"100\"/>"));
+    assert!(drawing.contains("<a:t>Quarterly forecast</a:t>"));
+    assert!(drawing.contains("<xdr:pic>") && drawing.contains("<xdr:twoCellAnchor"));
+    assert!(part(&package, "/xl/media/image1.png").starts_with(b"\x89PNG"));
+    assert_eq!(result.report.converted(Category::Shapes), 1);
+    assert!(
+        !result
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Shapes)
+    );
+}
+
+#[test]
+fn an_embedded_column_chart_carries_its_host_data() {
+    let bytes = std::fs::read(fixture(
+        "libreoffice-core/sc/qa/unit/data/xls/embedded-chart.xls",
+    ))
+    .unwrap();
+    let result = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    let p = open(&result.output);
+    let chart = xml(&p, "/xl/charts/chart1.xml");
+    assert!(chart.contains("<c:barDir val=\"col\""));
+    assert!(chart.contains("<c:f>") && chart.contains("<c:numCache>"));
+    assert!(xml(&p, "/xl/drawings/drawing2.xml").contains("<xdr:twoCellAnchor"));
+}
+
+#[test]
+fn omitted_scenarios_and_sparklines_have_findings() {
+    let mut writer = litchi_xls::Builder::new();
+    let sheet = writer.add_worksheet("Budget").unwrap();
+    writer
+        .set_scenario_manager(
+            sheet,
+            litchi_xls::ScenarioManager::new(vec![litchi_xls::Scenario::new(
+                "Forecast",
+                vec![litchi_xls::ScenarioCell::new(0, 0, "42")],
+            )]),
+        )
+        .unwrap();
+    let book = writer.build().unwrap();
+    let result = litchi_convert::sheet::xls_to_xlsx(&book, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Scenarios)
+    );
+    let bytes = std::fs::read(fixture("ooxml/xlsx/Sparklines.xlsx")).unwrap();
+    let result = convert(&bytes, FileFormat::Xls, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Sparklines)
+    );
+}

@@ -36,9 +36,9 @@ use crate::Package;
 pub use equation::{Equation, EquationKind, MAX_EQUATION_NATIVE_BYTES};
 
 pub use read::{
-    CustomGeometry,
-    AutoFilter, ColorScale, ConditionalFormat, DataBar, Drawing, DrawingKind, Features, Fill,
-    FormatColor, IconSet, Line, Note, Rule, RuleType, SheetSettings, Style, Threshold, Validation,
+    AutoFilter, ColorScale, ConditionalFormat, CustomGeometry, DataBar, Drawing, DrawingKind,
+    Features, Fill, FormatColor, IconSet, Line, Note, Rule, RuleType, SheetSettings, Style,
+    Threshold, Validation,
 };
 
 /// A zero-based inclusive cell rectangle of the BIFF8 grid.

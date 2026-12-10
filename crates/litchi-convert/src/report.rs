@@ -471,6 +471,21 @@ pub enum TargetLimit {
     NumericRange,
 }
 
+/// BIFF chart content that a SpreadsheetML chart could only partly retain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[non_exhaustive]
+#[serde(rename_all = "snake_case")]
+pub enum ChartFeature {
+    /// Shape, line, marker, or individual point formatting.
+    Formatting,
+    /// Text formatting and data labels.
+    Labels,
+    /// BIFF chart records without a DrawingML mapping.
+    Records,
+    /// A series reference, auxiliary series, sparse cache, axis or group setting.
+    DataOrLayout,
+}
+
 /// Why a construct was degraded or dropped.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[non_exhaustive]
@@ -480,6 +495,11 @@ pub enum Reason {
     NotRepresentable,
     /// Select the `.xlsm` extension or [`Options::xlsm`](crate::Options::xlsm) to preserve this VBA project.
     RequiresXlsm,
+    /// A chart contains unmapped fields in this feature.
+    ChartFeature {
+        /// The affected chart feature.
+        feature: ChartFeature,
+    },
     /// The target has an equivalent, but the converter does not map it yet.
     NotYetSupported,
     /// Mapped to the nearest construct the target offers.
@@ -535,6 +555,8 @@ pub enum Reason {
     CachedValueOnly,
     /// A font was replaced by a fallback.
     FontSubstituted,
+    /// The source contains a threaded conversation with reply relationships.
+    ThreadedConversation,
     /// A blank comment author used the target's required neutral author token.
     CommentAuthorNormalized,
     /// The source construct could not be read and was skipped.

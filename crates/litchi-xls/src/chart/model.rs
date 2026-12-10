@@ -884,6 +884,8 @@ pub struct Chart {
     pub plot_area_present: bool,
     /// Optional chart title.
     pub title: Option<String>,
+    /// Category, value and series axis titles from chart ObjectLink targets.
+    pub axis_titles: [Option<String>; 3],
     /// Data series in record order.
     pub series: Vec<Series>,
     /// Chart groups in rendering order.
@@ -892,6 +894,8 @@ pub struct Chart {
     pub axes: Vec<Axis>,
     /// Optional legend.
     pub legend: Option<Legend>,
+    /// Office 2007 layout attached to the legend.
+    pub legend_layout: Option<crate::CrtLayout12>,
     /// Cached values used when linked source cells are unavailable.
     pub cached_values: Vec<Cache>,
     /// Supported formatting records in source order.
@@ -912,6 +916,7 @@ impl Default for Chart {
             sheet_properties: 0x0000_0002,
             plot_area_present: true,
             title: None,
+            axis_titles: Default::default(),
             series: Vec::new(),
             groups: vec![Group {
                 order: 0,
@@ -922,6 +927,7 @@ impl Default for Chart {
             }],
             axes: Vec::new(),
             legend: None,
+            legend_layout: None,
             cached_values: Vec::new(),
             formatting: Vec::new(),
             data_labels: Vec::new(),
@@ -1177,18 +1183,12 @@ impl Chart {
         }
         for axis in &self.axes {
             if let Some(scale) = &axis.scale
-                && (![
-                    scale.minimum,
-                    scale.maximum,
-                    scale.major,
-                    scale.minor,
-                    scale.crossing,
-                ]
-                .into_iter()
-                .all(f64::is_finite)
-                    || scale.maximum < scale.minimum
-                    || scale.major < 0.0
-                    || scale.minor < 0.0)
+                // [MS-XLS] 2.4.341 ignores each numeric field whose automatic flag is set.
+                && ([(1,scale.minimum),(2,scale.maximum),(4,scale.major),(8,scale.minor),(16,scale.crossing)]
+                    .iter().any(|(bit,value)|scale.flags & bit == 0 && !value.is_finite())
+                    || (scale.flags & 3 == 0 && scale.maximum < scale.minimum)
+                    || (scale.flags & 4 == 0 && scale.major < 0.0)
+                    || (scale.flags & 8 == 0 && scale.minor < 0.0))
             {
                 return invalid(VALUE_RANGE, "axis scale is not finite or ordered");
             }

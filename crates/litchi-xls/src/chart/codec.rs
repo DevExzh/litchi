@@ -65,10 +65,12 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
     let mut series_depth = None;
     let mut current_axis = None;
     let mut axis_depth = None;
+    let mut legend_depth = None;
     let mut group_depth = None;
     let mut cache_kind = None;
     let mut pending_line = None;
     let mut pending_drop: Option<PendingDrop> = None;
+    let mut pending_text: Option<(usize, Option<String>, Option<crate::ObjectLinkTarget>)> = None;
     let mut pending_begin = false;
     for value in records.iter().skip(1).take(records.len() - 2) {
         let data = &input[value.body_start..value.body_end];
@@ -138,6 +140,20 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                             area,
                         });
                 }
+                if pending_text.as_ref().is_some_and(|(d, _, _)| *d == depth)
+                    && let Some((_, Some(text), target)) = pending_text.take()
+                {
+                    use crate::ObjectLinkTarget as T;
+                    match target {
+                        Some(T::EntireChart) => chart.title = Some(text),
+                        Some(T::CategoryAxis) => chart.axis_titles[0] = Some(text),
+                        Some(T::ValueAxis) => chart.axis_titles[1] = Some(text),
+                        Some(T::SeriesAxis) => chart.axis_titles[2] = Some(text),
+                        None if chart.title.is_none() => chart.title = Some(text),
+                        _ => {},
+                    }
+                }
+                if legend_depth==Some(depth) {legend_depth=None;}
                 if axis_depth == Some(depth) {
                     current_axis = None;
                     axis_depth = None;
@@ -214,6 +230,10 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
             },
             SERIES_TEXT => {
                 let mut text = Some(parse_short_text(data)?);
+                if let Some((_, value, _)) = &mut pending_text {
+                    *value = text;
+                    continue;
+                }
                 if let Some(index) = current_series {
                     let series = chart
                         .series
@@ -461,7 +481,12 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                     .map_err(|error| graph_error(PIE_FORMAT, error))?;
                 chart.formatting.push(Format::Pie(format));
             },
+            0x089d if legend_depth.is_some() => {
+                chart.legend_layout = crate::CrtLayout12::parse(data).ok();
+                chart.unknown_records.push(Raw{record_type:value.kind,data:data.to_vec()});
+            },
             LEGEND => {
+                legend_depth=Some(depth+1);
                 exact(data, 20, LEGEND)?;
                 chart.legend = Some(Legend {
                     x: i32_at(data, 0)?,
@@ -478,7 +503,25 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                     .map_err(|error| graph_error(PLOT_AREA, error))?;
                 chart.plot_area_present = true;
             },
-            DATA_LAB_EXT | DATA_LAB_EXT_CONTENTS | TEXT => chart.data_labels.push(Label {
+            TEXT => {
+                pending_text = Some((depth + 1, None, None));
+                chart.data_labels.push(Label {
+                    record_type: TEXT,
+                    data: data.to_vec(),
+                });
+            },
+            OBJECT_LINK => {
+                if let Some((_, _, target)) = &mut pending_text
+                    && let Ok(link) = crate::ObjectLink::parse(data)
+                {
+                    *target = Some(link.target());
+                }
+                chart.unknown_records.push(Raw {
+                    record_type: OBJECT_LINK,
+                    data: data.to_vec(),
+                });
+            },
+            DATA_LAB_EXT | DATA_LAB_EXT_CONTENTS => chart.data_labels.push(Label {
                 record_type: value.kind,
                 data: data.to_vec(),
             }),
@@ -511,11 +554,12 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                     data: data.to_vec(),
                 });
             },
-            CONTINUE | SERIES_LIST | CAT_SER_RANGE | DEFAULT_TEXT | FONT_X | OBJECT_LINK
-            | PLOT_GROWTH => chart.unknown_records.push(Raw {
-                record_type: value.kind,
-                data: data.to_vec(),
-            }),
+            CONTINUE | SERIES_LIST | CAT_SER_RANGE | DEFAULT_TEXT | FONT_X | PLOT_GROWTH => {
+                chart.unknown_records.push(Raw {
+                    record_type: value.kind,
+                    data: data.to_vec(),
+                })
+            },
             SI_INDEX => {
                 exact(data, 2, SI_INDEX)?;
                 cache_kind = Some(CacheKind::from_wire(u16_at(data, 0)?).ok_or_else(|| {

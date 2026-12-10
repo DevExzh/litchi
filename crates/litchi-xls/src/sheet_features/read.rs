@@ -95,26 +95,59 @@ pub struct CustomGeometry {
     /// MSOSHAPEPATH value.
     pub kind: u32,
     /// Vertices in path coordinates.
-    pub vertices: Vec<(i32,i32)>,
+    pub vertices: Vec<(i32, i32)>,
     /// Encoded path instructions in source order.
     pub segments: Vec<u16>,
 }
 
-fn custom_geometry(bytes: &[u8]) -> Option<CustomGeometry> {
-    use litchi_odraw::{Container, Record, prop::{Props,Id}};
-    let limits = litchi_odraw::Limits::default();
-    let (record, _) = Record::parse(bytes, 0, limits).ok()?;
-    let container = Container::try_new(record).ok()?;
-    let props = Props::from_container(&container, limits).ok()?;
-    let geom = props.geometry().ok()??;
+fn custom_geometry(object: &Object) -> Option<CustomGeometry> {
+    use litchi_odraw::prop::Array;
+    let array = |id| Array::new(object.prop(id)?.complex.as_deref()?).ok();
+    let coords = array(0x145)?;
+    let vertices = coords
+        .elements()
+        .map(|data| match data {
+            [a, b, c, d] => Some((
+                i32::from(i16::from_le_bytes([*a, *b])),
+                i32::from(i16::from_le_bytes([*c, *d])),
+            )),
+            [a, b, c, d, e, f, g, h] => Some((
+                i32::from_le_bytes([*a, *b, *c, *d]),
+                i32::from_le_bytes([*e, *f, *g, *h]),
+            )),
+            _ => None,
+        })
+        .collect::<Option<Vec<_>>>()?;
+    let segments = if let Some(array) = array(0x146) {
+        array
+            .elements()
+            .map(|v| Some(u16::from_le_bytes(v.try_into().ok()?)))
+            .collect::<Option<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
+    let coord = |id, fallback| object.prop(id).map_or(fallback, |p| p.value.cast_signed());
+    let mut bounds = [
+        coord(0x140, 0),
+        coord(0x141, 0),
+        coord(0x142, 21600),
+        coord(0x143, 21600),
+    ];
+    // A zero-width or zero-height coordinate space uses the vertices' extent.
+    if bounds[0] == bounds[2] {
+        bounds[2] = vertices.iter().map(|p| p.0).max()?;
+    }
+    if bounds[1] == bounds[3] {
+        bounds[3] = vertices.iter().map(|p| p.1).max()?;
+    }
     Some(CustomGeometry {
-        bounds: [props.get_int(Id::GeomLeft).unwrap_or(0), props.get_int(Id::GeomTop).unwrap_or(0),
-            props.get_int(Id::GeomRight).unwrap_or(21600), props.get_int(Id::GeomBottom).unwrap_or(21600)],
-        kind: geom.path_kind().raw(),
-        vertices: geom.vertices().map(|p| p.raw()).collect(),
-        segments: geom.segment_info().map(|s| s.raw()).collect(),
+        bounds,
+        kind: object.prop(0x144).map_or(1, |p| p.value),
+        vertices,
+        segments,
     })
 }
+
 /// A picture or shape of a worksheet drawing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Drawing {
@@ -465,8 +498,11 @@ pub(super) fn read(
     limits: &SourceLimits,
 ) -> Result<Features> {
     let mut out = Features::default();
-    let needs_context =
-        select.contains(FeatureSet::FORMATS) || select.contains(FeatureSet::VALIDATIONS);
+    let needs_context = layout.tail().any(|(_, record)| match record.kind {
+        DV => select.contains(FeatureSet::VALIDATIONS),
+        COND_FMT | COND_FMT12 => select.contains(FeatureSet::FORMATS),
+        _ => false,
+    });
     let context = needs_context.then(|| formula_context(stream_bytes, globals));
     if select.contains(FeatureSet::NOTES) {
         let mut collector = crate::comments::CommentCollector::new();
@@ -504,20 +540,31 @@ pub(super) fn read(
         out.hyperlinks = collector.finish();
     }
     let content = select.contains(FeatureSet::DRAWING_CONTENT);
-    if content {
-        out.has_chart = layout.records.iter().skip(1).any(|r| r.kind == stream::BOF && u16_at(r.payload(stream_bytes), 2) == 0x0020);
+    if content || select.contains(FeatureSet::DRAWINGS) {
+        out.has_chart = layout
+            .records
+            .iter()
+            .skip(1)
+            .any(|r| r.kind == stream::BOF && u16_at(r.payload(stream_bytes), 2) == 0x0020);
     }
-    if (content || select.contains(FeatureSet::DRAWINGS)) && let Some(block) = Block::parse(stream_bytes, layout)? {
-        let store = if content { Vec::new() } else { drawing_store(stream_bytes, globals)? };
+    if (content || select.contains(FeatureSet::DRAWINGS))
+        && let Some(block) = Block::parse(stream_bytes, layout)?
+    {
+        let store = if content {
+            Vec::new()
+        } else {
+            drawing_store(stream_bytes, globals)?
+        };
         for object in &block.objects {
             if let Some(mut drawing) = drawing_of(object, &store) {
                 if content && object.prop(0x0145).is_some() {
-                    drawing.geometry = block.ds.get(object.span.0..object.span.1).and_then(custom_geometry);
+                    drawing.geometry = custom_geometry(object);
                 }
                 out.drawings.push(drawing);
             } else if content {
                 if let Some((5, id)) = object.obj {
-                    out.chart_anchors.push((id, object.anchor.as_ref().and_then(sheet_anchor)));
+                    out.chart_anchors
+                        .push((id, object.anchor.as_ref().and_then(sheet_anchor)));
                 } else if object.group {
                     out.drawing_groups += 1;
                 }
@@ -766,7 +813,8 @@ pub(super) fn drawing_of(object: &Object, store: &[(u8, u32)]) -> Option<Drawing
         .and_then(|prop| store.get((prop.value as usize).checked_sub(1)?))
         .map(|(win, size)| (drawing::content_type(*win), *size));
     Some(Drawing {
-        picture_id: object.prop(0x0104).map(|p| p.value), geometry: None,
+        picture_id: object.prop(0x0104).map(|p| p.value),
+        geometry: None,
         kind,
         object_id,
         shape_id: object.shape_id,

@@ -93,7 +93,9 @@ pub(crate) fn read(
         let worksheet = tab
             .parsed_worksheet_index()
             .and_then(|index| reader.xls_worksheet(index).ok());
-        if sheet_kind_finding(sheet.kind, target, worksheet.is_some()) {
+        if sheet_kind_finding(sheet.kind, target, worksheet.is_some())
+            && !(target == FileFormat::Xlsx && sheet.kind == SheetKind::Chart)
+        {
             recorder.dropped(
                 Category::SheetKinds,
                 Location::Sheet { sheet: tab_index },
@@ -119,53 +121,74 @@ pub(crate) fn read(
         workbook.active_sheet = 0;
     }
     read_names(reader, &context, &mut workbook, recorder)?;
-    for (index, _) in tabs.iter().enumerate() {
-        if let Ok(features) = package.sheet_features(
-            index,
-            if target == FileFormat::Xlsx {
-                use litchi_xls::sheet_features::FeatureSet as F;
+    use litchi_xls::sheet_features::FeatureSet as F;
+    let mut images = super::drawings::Images::default();
+    let digit = super::drawings::digit_width(&workbook.styles);
+    for (index, tab) in tabs.iter().enumerate() {
+        let sheet = &mut workbook.sheets[index];
+        let chart_sheet = sheet.kind == SheetKind::Chart;
+        let mut has_chart = chart_sheet;
+        let mut anchors = Vec::new();
+        if tab.parsed_worksheet_index().is_some() {
+            let selection = if target == FileFormat::Xlsx {
                 F::NOTES
                     | F::HYPERLINKS
-                    | F::DRAWINGS
+                    | F::DRAWING_CONTENT
                     | F::VALIDATIONS
                     | F::AUTO_FILTER
                     | F::PAGE_BREAKS
             } else {
-                litchi_xls::sheet_features::FeatureSet::ALL
-            },
-        ) {
-            if !features.drawings.is_empty() {
+                F::ALL
+            };
+            if let Ok(mut features) = package.sheet_features(index, selection) {
+                has_chart |= features.has_chart;
+                anchors = std::mem::take(&mut features.chart_anchors);
+                if target == FileFormat::Xlsx {
+                    super::drawings::add(
+                        package,
+                        sheet,
+                        &mut features,
+                        &mut images,
+                        index,
+                        digit,
+                        recorder,
+                    )?;
+                    if let Some(ws) = tab
+                        .parsed_worksheet_index()
+                        .and_then(|i| reader.xls_worksheet(i).ok())
+                    {
+                        features.formats = ws.conditional_rules(palette);
+                    }
+                } else if !features.drawings.is_empty() {
+                    recorder.dropped(
+                        Category::Shapes,
+                        Location::Sheet { sheet: index },
+                        Reason::NotYetSupported,
+                    )?;
+                }
+                read_features(features, target, index, sheet, recorder)?;
+            }
+        }
+        if has_chart {
+            if target == FileFormat::Xlsx {
+                let charts =
+                    super::charts::read(package, index, &workbook, &anchors, &context, recorder)?;
+                if chart_sheet && charts.is_empty() {
+                    recorder.dropped(
+                        Category::SheetKinds,
+                        Location::Sheet { sheet: index },
+                        Reason::UnreadableSource,
+                    )?;
+                }
+                workbook.sheets[index].drawings.extend(charts);
+            } else {
                 recorder.dropped(
-                    Category::Shapes,
-                    Location::Sheet { sheet: index },
+                    Category::Charts,
+                    Location::Document,
                     Reason::NotYetSupported,
                 )?;
             }
-            let mut features = features;
-            if target == FileFormat::Xlsx
-                && let Some(ws) = tabs[index]
-                    .parsed_worksheet_index()
-                    .and_then(|i| reader.xls_worksheet(i).ok())
-            {
-                features.formats = ws.conditional_rules(palette);
-            }
-            read_features(
-                features,
-                target,
-                index,
-                &mut workbook.sheets[index],
-                recorder,
-            )?;
         }
-    }
-    if let Ok(mut charts) = package.edit_charts()
-        && charts.charts().map(|charts| charts.len()).unwrap_or(0) > 0
-    {
-        recorder.dropped(
-            Category::Charts,
-            Location::Document,
-            Reason::NotYetSupported,
-        )?;
     }
     let read_error = |error| Error::read(FileFormat::Xls, error);
     if package.has_vba_project().map_err(read_error)? {

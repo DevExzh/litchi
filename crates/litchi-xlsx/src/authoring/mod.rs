@@ -1,6 +1,9 @@
 //! Typed authoring of a new SpreadsheetML workbook.
 
+pub mod drawing;
 pub mod formula;
+/// DrawingML chart model and codec for authored spreadsheet charts.
+pub use litchi_drawingml::chart;
 pub mod model;
 #[allow(
     dead_code,
