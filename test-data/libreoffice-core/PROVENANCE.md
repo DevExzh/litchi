@@ -55,3 +55,5 @@ registry fragments also carry their own MPL-2.0 / Apache-2.0 headers.
 - `filters/*.xcu`: only the 17 filter fragments that
   `tools/native_odf_resave.py` names or that `tools/test_native_odf_resave.py`
   inspects (the other 230 filter fragments are not vendored).
+
+`sc/qa/unit/data/xls/embedded-chart.xls` is an embedded column-chart workbook from LibreOffice core, upstream path `sc/qa/unit/data/xls/embedded-chart.xls`, under MPL-2.0.

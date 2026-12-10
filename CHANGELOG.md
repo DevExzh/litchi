@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Added
 
+- XLS conversion writes anchored pictures, shapes, chart sheets, embedded charts and visual conditional formats to SpreadsheetML. Export to `.xlsm` to preserve VBA. `litchi_convert::format_for_extension("xlsm")` now returns `Some(FileFormat::Xlsx)`.
 - Markdown export supports CommonMark hard breaks with `LineBreakStyle::Hard`, `litchi markdown FILE --hard-breaks` and Python’s `File.to_markdown(hard_breaks=True)`. LF and CRLF in a cell each produce one `<br>` in both pipe and HTML tables. Break-aware APIs include `litchi_doc::parts::text::{plain_text_breaks, display_text_breaks}`, `litchi_markdown::escape::{paragraph, heading, trim_block_breaks}`, `litchi_pptx::parts::SlideText` and the slide readers’ `text_with_line_breaks`, `litchi_odp::codec::slide_texts_with_line_breaks`, and RTF `Tree::field_line_breaks` and `Tree::note_line_breaks`.
 - Excel 4.0 worksheets and Excel 5.0/95 workbooks can be upgraded to a new, editable BIFF8 XLS with a typed fidelity report in Rust, the CLI and Python.
 - Binary Word exposes pictures, tracked revisions, legacy form fields, comment anchors and additional formatting through the unified API. Embedded bitmaps can be replaced and tracked insertions and deletions accepted or rejected; embedded-object previews read their `progId` and refuse replacement.
@@ -301,6 +302,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- The `u32` values of the public `litchi_ppt::writer::spec::SlideLayoutType` enum now match [MS-PPT].
+  `Blank` changed from `0x0D` to `0x10`, `VerticalTitleBody` from `0x10` to `0x11`,
+  `VerticalTwoRows` from `0x11` to `0x12`, and `TwoColumnsRow` from `0x0C` to `0x0D`.
 - DOC page and column breaks at a paragraph edge preserve its heading or list marker. Binary PowerPoint paragraph marks become spaces in slide titles and blank lines in body text. RTF bare CR and CRLF each render one line break. Packaged, source-backed and flat ODP presentations expose `slide_texts_with_line_breaks`, and Markdown shares the opened presentation’s tolerance report.
 - **Breaking** Add `line_break_style: LineBreakStyle::Soft` or `..Default::default()` to exhaustive Rust `MarkdownOptions` literals. DOC text and Markdown now preserve manual line, page and column breaks. DOC table-cell node text retains line feeds (LF), and `litchi_doc::Cell::text` maps a stored `0x0C` to LF.
 - DOC comment anchors resolve to the containing or preceding body paragraph. DOC-to-DOCX conversion keeps comment marks in the main story and reports relocated references.
@@ -560,7 +564,6 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 - Corrected the public PPT slide layout values for two columns above a row, blank slides and vertical layouts. PPTX conversion now orders placeholder hints, omits unused layout masters and preserves PowerPoint animation timing.
 - Removing a PPTX group child refits its ancestors. Remove the group to delete its last child.
-
 - DOC and DOCX to ODT writes Word's implied 10pt text size when the document sets no default, instead of leaving LibreOffice's 12pt. PPT to PPTX leaves a footer, date or slide number that a slide switches off out of that slide instead of writing a hidden copy, and the PPT random bars transition reads as `randomBar`, the token PPTX accepts.
 - PPTX shape text edits preserve paragraph formatting and soft breaks. Edits to a shape inside alternate content return a typed refusal. Slide reads include compatibility-wrapped transitions, and malformed optional drawing attributes leave other properties readable.
 - PPT shape text edits support empty placeholders, remove text actions whose ranges collapse or lie strictly inside the replaced text, and report removal of the PowerPoint 95 copy from dual-format files. Straight lines and straight connectors refuse text edits.

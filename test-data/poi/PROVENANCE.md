@@ -23,3 +23,5 @@ Apache POI checkout (no git metadata; pinned by SHA-256):
 | Path | Derived from (POI path, SHA-256) | Change | Used by |
 |---|---|---|---|
 | `test-data/spreadsheet/LIBRE_OFFICE-128382-0-small-media.xlsx` (SHA-256 `2cd8f7c73e7ef6b9f67cafa018df954bf114be647d0a981abde49a761e7e5715`) | `test-data/spreadsheet/LIBRE_OFFICE-128382-0.xlsx`, `e6dbe8f5da66804b39f17f02183a63005a7c418d636ad5d43f21b9d39f22e800` | the four pictures under `xl/media/` replaced by 8×8 images of the same format (1.8 MB to 28 KB); every other entry keeps its bytes and order. Its first sheet's drawing holds an ONLYOFFICE-written (`docProps/app.xml`: ONLYOFFICE 5.4.1) Office Math equation (`a14:m`) inside a text box paragraph | `crates/litchi-xlsx` worksheet-equation tests, `crates/litchi-ops/tests/xlsx_equations.rs` (copied 2026-11-16) |
+
+`test-data/spreadsheet/ConditionalFormattingSamples.xls` and `test-data/spreadsheet/ConditionalFormattingSamples.xlsx` are conditional-formatting sample workbooks from Apache POI, under the same upstream paths and the Apache-2.0 license.

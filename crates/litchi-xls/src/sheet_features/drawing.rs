@@ -65,6 +65,25 @@ pub(super) struct Property {
 }
 
 fn properties(bytes: &[u8], at: usize, header: Header) -> Vec<Property> {
+    // Office producers can exclude the six-byte array header from a complex
+    // property's length. Keep the shared OfficeArt decoder's exact extent.
+    if let Ok((record, _)) = litchi_odraw::Record::parse(bytes, at, Default::default())
+        && let Ok(props) = litchi_odraw::prop::Props::parse(&record, Default::default())
+    {
+        use litchi_odraw::prop::Value;
+        return props
+            .iter()
+            .map(|p| Property {
+                id: p.raw_id(),
+                value: p.raw_value().cast_unsigned(),
+                complex: match p.value() {
+                    Value::Complex(bytes) => Some(bytes.to_vec()),
+                    Value::Array(array) => Some(array.raw_data().to_vec()),
+                    Value::Simple(_) => None,
+                },
+            })
+            .collect();
+    }
     let count = usize::from(header.instance);
     let body = at + 8;
     let end = (body + header.length).min(bytes.len());
@@ -327,15 +346,17 @@ impl Block {
         }
         // Drawing stream and record positions within it.
         let mut ds = Vec::new();
-        let mut segments = Vec::new();
+        let mut continued = false;
+        let mut in_drawing = false;
         let mut positions = Vec::with_capacity(end - first);
         for index in first..end {
             let record = sheet.records[index];
             positions.push(ds.len());
-            if record.kind == MSO_DRAWING {
-                let start = ds.len();
+            in_drawing =
+                record.kind == MSO_DRAWING || (in_drawing && record.kind == stream::CONTINUE);
+            if in_drawing {
+                continued |= record.kind == stream::CONTINUE;
                 ds.extend_from_slice(record.payload(stream_bytes));
-                segments.push((index, start, ds.len()));
             }
         }
         let dg = header(&ds, 0)?;
@@ -384,26 +405,33 @@ impl Block {
             at = child_end;
         }
         let owner_of = |offset: usize, inclusive_end: bool| {
-            spans.iter().position(|(start, end, _)| {
+            let index = spans.partition_point(|(_, end, _)| {
                 if inclusive_end {
-                    offset > *start && offset <= *end
+                    *end < offset
                 } else {
-                    offset >= *start && offset < *end
+                    *end <= offset
                 }
-            })
+            });
+            spans
+                .get(index)
+                .filter(|(start, _, _)| {
+                    if inclusive_end {
+                        offset > *start
+                    } else {
+                        offset >= *start
+                    }
+                })
+                .map(|_| index)
         };
-        let mut canonical = spgr_end == dg_end && dg_end == ds.len() && !overrun;
+        let mut canonical = spgr_end == dg_end && dg_end == ds.len() && !overrun && !continued;
         let mut owned: Vec<Vec<usize>> = vec![Vec::new(); spans.len()];
         let mut shares_header = vec![false; spans.len()];
         for (offset, index) in (first..end).enumerate() {
             let record = sheet.records[index];
             let position = positions[offset];
             if record.kind == MSO_DRAWING {
-                let (_, start, stop) = segments
-                    .iter()
-                    .find(|(record_index, _, _)| *record_index == index)
-                    .copied()
-                    .unwrap_or((index, position, position));
+                let start = position;
+                let stop = positions.get(offset + 1).copied().unwrap_or(ds.len());
                 if start == 0 {
                     // The header record: it must reach into the first shape
                     // without crossing it.

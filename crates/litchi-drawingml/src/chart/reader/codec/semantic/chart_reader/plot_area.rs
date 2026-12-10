@@ -186,7 +186,13 @@ pub(crate) fn parse_view_3d<R: BufRead>(reader: &mut ChartXmlReader<R>) -> Resul
                 let tag_name = e.local_name();
                 match tag_name.as_ref() {
                     b"rotX" => {
-                        view.rot_x = Some(bounded_u32_attr(e, "chart X rotation", 0, 90)?);
+                        let value = get_attr(e, b"val")
+                            .ok_or_else(|| missing_attribute("chart X rotation"))?;
+                        let degrees = std::str::from_utf8(&value)
+                            .ok()
+                            .and_then(|s| s.parse::<i16>().ok())
+                            .ok_or_else(|| invalid_attribute("chart X rotation", &value))?;
+                        view.set_elevation(degrees)?;
                     },
                     b"rotY" => {
                         view.rot_y = Some(bounded_u32_attr(e, "chart Y rotation", 0, 360)?);

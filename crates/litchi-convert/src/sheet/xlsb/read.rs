@@ -219,9 +219,16 @@ pub(crate) fn read(
             continue;
         };
         let worksheet = grid.worksheet();
-        if target == FileFormat::Ods && worksheet.sparkline_groups().is_some() {
+        if worksheet.sparkline_groups().is_some() {
             recorder.dropped(
                 Category::Sparklines,
+                Location::Sheet { sheet: index },
+                Reason::NotYetSupported,
+            )?;
+        }
+        if worksheet.scenarios().is_some() {
+            recorder.dropped(
+                Category::Scenarios,
                 Location::Sheet { sheet: index },
                 Reason::NotYetSupported,
             )?;

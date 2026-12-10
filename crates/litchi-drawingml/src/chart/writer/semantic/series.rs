@@ -2,6 +2,7 @@
 
 use super::super::model::SeriesFeatures;
 use super::super::validation::invalid_chart_input;
+use super::super::xml::escaped_text;
 use super::super::xml::{write_escaped_xml, write_fragment};
 use super::{
     common::write_chart_lines,
@@ -12,7 +13,6 @@ use crate::chart::series::{
     DataLabel, DataLabels, DataPoint, ErrorBar, ErrorBarDirection, ErrorBarType, ErrorBarValueType,
     Series, Trendline, TrendlineType,
 };
-use litchi_core::xml::escape_xml;
 use std::io::Write;
 
 pub(super) fn write_series<W: Write>(
@@ -28,11 +28,11 @@ pub(super) fn write_series<W: Write>(
         write!(writer, "<c:tx>")?;
         match title {
             TitleText::Literal(rich_text) => {
-                write!(writer, "<c:v>{}</c:v>", escape_xml(&rich_text.text))?;
+                write!(writer, "<c:v>{}</c:v>", escaped_text(&rich_text.text))?;
             },
             TitleText::Reference(source_ref) => {
                 write!(writer, "<c:strRef>")?;
-                write!(writer, "<c:f>{}</c:f>", escape_xml(&source_ref.formula))?;
+                write!(writer, "<c:f>{}</c:f>", escaped_text(&source_ref.formula))?;
                 write!(writer, "</c:strRef>")?;
             },
         }
@@ -429,7 +429,7 @@ pub(super) fn write_trendline<W: Write>(
     validate_trendline(trendline)?;
     write!(writer, "<c:trendline>")?;
     if let Some(name) = &trendline.name {
-        write!(writer, "<c:name>{}</c:name>", escape_xml(name))?;
+        write!(writer, "<c:name>{}</c:name>", escaped_text(name))?;
     }
     if let Some(shape_properties) = trendline.shape_properties.as_ref() {
         write_fragment(writer, shape_properties.as_xml())?;
@@ -486,7 +486,7 @@ pub(super) fn write_trendline<W: Write>(
             write!(
                 writer,
                 r#"<c:numFmt formatCode="{}" sourceLinked="{}"/>"#,
-                escape_xml(&number_format.format_code),
+                escaped_text(&number_format.format_code),
                 if number_format.source_linked {
                     "1"
                 } else {
@@ -660,11 +660,11 @@ pub(super) fn write_scatter_series<W: Write>(
         write!(writer, "<c:tx>")?;
         match title {
             TitleText::Literal(rich_text) => {
-                write!(writer, "<c:v>{}</c:v>", escape_xml(&rich_text.text))?;
+                write!(writer, "<c:v>{}</c:v>", escaped_text(&rich_text.text))?;
             },
             TitleText::Reference(source_ref) => {
                 write!(writer, "<c:strRef>")?;
-                write!(writer, "<c:f>{}</c:f>", escape_xml(&source_ref.formula))?;
+                write!(writer, "<c:f>{}</c:f>", escaped_text(&source_ref.formula))?;
                 write!(writer, "</c:strRef>")?;
             },
         }
@@ -712,11 +712,11 @@ pub(super) fn write_bubble_series<W: Write>(
         write!(writer, "<c:tx>")?;
         match title {
             TitleText::Literal(rich_text) => {
-                write!(writer, "<c:v>{}</c:v>", escape_xml(&rich_text.text))?;
+                write!(writer, "<c:v>{}</c:v>", escaped_text(&rich_text.text))?;
             },
             TitleText::Reference(source_ref) => {
                 write!(writer, "<c:strRef>")?;
-                write!(writer, "<c:f>{}</c:f>", escape_xml(&source_ref.formula))?;
+                write!(writer, "<c:f>{}</c:f>", escaped_text(&source_ref.formula))?;
                 write!(writer, "</c:strRef>")?;
             },
         }
@@ -765,7 +765,7 @@ pub(super) fn write_string_data_ref<W: Write>(
 
     if let Some(ref source_ref) = data.source_ref {
         write!(writer, "<c:strRef>")?;
-        write!(writer, "<c:f>{}</c:f>", escape_xml(&source_ref.formula))?;
+        write!(writer, "<c:f>{}</c:f>", escaped_text(&source_ref.formula))?;
 
         if !data.values.is_empty() {
             write!(writer, "<c:strCache>")?;
@@ -775,7 +775,7 @@ pub(super) fn write_string_data_ref<W: Write>(
                     writer,
                     r#"<c:pt idx="{}"><c:v>{}</c:v></c:pt>"#,
                     i,
-                    escape_xml(val)
+                    escaped_text(val)
                 )?;
             }
             write!(writer, "</c:strCache>")?;
@@ -790,7 +790,7 @@ pub(super) fn write_string_data_ref<W: Write>(
                 writer,
                 r#"<c:pt idx="{}"><c:v>{}</c:v></c:pt>"#,
                 i,
-                escape_xml(val)
+                escaped_text(val)
             )?;
         }
         write!(writer, "</c:strLit>")?;
@@ -810,14 +810,14 @@ pub(super) fn write_numeric_data_ref<W: Write>(
 
     if let Some(ref source_ref) = data.source_ref {
         write!(writer, "<c:numRef>")?;
-        write!(writer, "<c:f>{}</c:f>", escape_xml(&source_ref.formula))?;
+        write!(writer, "<c:f>{}</c:f>", escaped_text(&source_ref.formula))?;
 
         if !data.values.is_empty() {
             write!(writer, "<c:numCache>")?;
             write!(
                 writer,
                 r"<c:formatCode>{}</c:formatCode>",
-                escape_xml(data.format_code.as_deref().unwrap_or("General"))
+                escaped_text(data.format_code.as_deref().unwrap_or("General"))
             )?;
             write!(writer, r#"<c:ptCount val="{}"/>"#, data.values.len())?;
             for (i, val) in data.values.iter().enumerate() {
@@ -832,7 +832,7 @@ pub(super) fn write_numeric_data_ref<W: Write>(
         write!(
             writer,
             r"<c:formatCode>{}</c:formatCode>",
-            escape_xml(data.format_code.as_deref().unwrap_or("General"))
+            escaped_text(data.format_code.as_deref().unwrap_or("General"))
         )?;
         write!(writer, r#"<c:ptCount val="{}"/>"#, data.values.len())?;
         for (i, val) in data.values.iter().enumerate() {

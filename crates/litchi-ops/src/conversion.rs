@@ -338,6 +338,16 @@ impl File {
         }
         let destination = path.as_ref().to_path_buf();
         let target = target_for_path(&destination)?;
+        let macro_options;
+        let xlsm = destination
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("xlsm"));
+        let options = if target == FileFormat::Xlsx {
+            macro_options = options.clone().xlsm(xlsm);
+            &macro_options
+        } else {
+            options
+        };
         let converted = self.convert_to_with(target, options)?;
         let bytes = converted.output;
         atomic::save::<(), Publish, _, _>(
