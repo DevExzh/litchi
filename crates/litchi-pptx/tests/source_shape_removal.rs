@@ -472,11 +472,13 @@ fn shape_removal_accepts_an_xml_declaration() {
 }
 
 #[test]
-fn shape_removal_refuses_a_grouped_child() {
+fn shape_removal_removes_a_grouped_child_and_keeps_its_group() {
     let before = with_grouped_first_shape(&fixture(1, 2));
     let source = open_source(&before);
     let mut edit = source.edit().unwrap();
-    assert!(edit.remove_shape(0, 1_usize).is_err());
+    assert!(edit.remove_shape(0, 1_usize).unwrap());
+    let after = edit.commit().unwrap().into_package();
+    assert_eq!(source_texts(&after), ["", "slide 0 shape 1"]);
     assert_eq!(source.to_bytes().unwrap(), before);
 }
 

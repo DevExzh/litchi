@@ -2442,7 +2442,7 @@ fn reports_repeated_officeart_properties_on_the_owning_shape() {
 #[test]
 fn reports_absent_notes_without_discarding_the_slide() {
     let mut data = create_slide_data(create_basic_slide_record(), 256, &[]);
-    data.note_descriptor = Err(super::NoteReferenceError::MissingId(257));
+    data.note_descriptor = Err(NoteReferenceError::MissingId(257));
     let slide = Slide::from_slide_data(data, 1);
     assert!(slide.speaker_notes().unwrap().is_none());
     assert!(
