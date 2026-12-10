@@ -1180,3 +1180,25 @@ fn table_cell_nonbreaking_spaces_survive_rich_text_conversion() {
         Some(text)
     );
 }
+
+#[test]
+fn only_layouts_referenced_by_slides_get_additional_ppt_masters() {
+    let bytes = include_bytes!("../../../test-data/ooxml/pptx/legacy-conversion/results.pptx");
+    let source = litchi_pptx::Package::from_bytes(bytes).unwrap();
+    let mut deck = litchi_pptx::authoring::read(&source).unwrap();
+    let unused = deck.masters[0].layouts[0].clone();
+    deck.masters[0].layouts.insert(0, unused);
+    deck.slides[0].layout = Some(1);
+    let source = litchi_pptx::authoring::write(&deck).unwrap();
+    let full = litchi_pptx::authoring::read(&source).unwrap();
+    let selected = litchi_pptx::authoring::read_slide_content(&source).unwrap();
+    assert!(!full.masters[0].layouts[0].shapes.is_empty());
+    assert!(selected.masters[0].layouts[0].shapes.is_empty());
+    assert!(!selected.masters[0].layouts[1].shapes.is_empty());
+    assert_eq!(selected.slides[0].layout, Some(1));
+    let converted = litchi_convert::slide::pptx_to_ppt(&source, &Options::new()).unwrap();
+    let presentation = converted.output.presentation().unwrap();
+    let masters = presentation.masters().unwrap();
+    assert_eq!(masters.main().len(), 3);
+    assert_eq!(masters.title().len(), 1);
+}

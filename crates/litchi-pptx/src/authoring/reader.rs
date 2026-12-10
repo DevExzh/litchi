@@ -5,7 +5,7 @@
 //! text formatting are resolved against the layout and master, so a
 //! consumer without layouts sees what each slide shows.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use litchi_core::RGBColor;
 use litchi_opc::{OpcPackage, PackURI};
@@ -45,6 +45,21 @@ fn read_error(message: impl Into<String>) -> Error {
 ///
 /// Returns an error when the presentation part cannot be read.
 pub fn read(package: &crate::Package) -> Result<Deck> {
+    read_deck(package, false)
+}
+
+/// Read slides with their masters and the contents of their selected layouts.
+/// Unselected layouts retain their catalog positions as empty custom layouts.
+/// Their XML and dependent drawings are skipped.
+///
+/// # Errors
+///
+/// Returns an error when the presentation part cannot be read.
+pub fn read_slide_content(package: &crate::Package) -> Result<Deck> {
+    read_deck(package, true)
+}
+
+fn read_deck(package: &crate::Package, used_layouts_only: bool) -> Result<Deck> {
     let opc = package.opc()?;
     let mut reader = Reader {
         opc,
@@ -55,7 +70,7 @@ pub fn read(package: &crate::Package) -> Result<Deck> {
         slide_parts: Vec::new(),
         table_styles: None,
     };
-    let mut deck = reader.deck()?;
+    let mut deck = reader.deck(used_layouts_only)?;
     deck.images = std::mem::take(&mut reader.deck_images);
     deck.issues = std::mem::take(&mut reader.issues);
     deck.metadata = package.metadata().ok();
@@ -187,7 +202,7 @@ impl Reader<'_> {
     }
 
     #[allow(clippy::too_many_lines, reason = "the presentation-level walk")]
-    fn deck(&mut self) -> Result<Deck> {
+    fn deck(&mut self, used_layouts_only: bool) -> Result<Deck> {
         let main = self
             .opc
             .main_document_part()
@@ -232,6 +247,13 @@ impl Reader<'_> {
             .iter()
             .map(|name| name.as_str().to_owned())
             .collect();
+
+        let slide_layouts: Vec<_> = slide_names
+            .iter()
+            .map(|slide| self.related(slide, REL_LAYOUT).into_iter().next())
+            .collect();
+        let used_layouts =
+            used_layouts_only.then(|| slide_layouts.iter().flatten().collect::<HashSet<_>>());
 
         // Masters and layouts.
         let master_names: Vec<PackURI> = root
@@ -323,6 +345,19 @@ impl Reader<'_> {
                 })
                 .unwrap_or_default();
             for (layout_number, layout_name) in layout_names.iter().enumerate() {
+                if used_layouts
+                    .as_ref()
+                    .is_some_and(|used| !used.contains(layout_name))
+                {
+                    converted.layouts.push(Layout {
+                        name: None,
+                        role: LayoutRole::Custom,
+                        hide_master_shapes: false,
+                        shapes: Vec::new(),
+                        background: None,
+                    });
+                    continue;
+                }
                 let Some(layout) = self.load(layout_name) else {
                     continue;
                 };
@@ -380,10 +415,11 @@ impl Reader<'_> {
                 );
                 continue;
             };
-            let layout = self.related(name, REL_LAYOUT).into_iter().next();
-            let (master, layout, mut inherited) = layout
-                .and_then(|layout| layout_index.get(layout.as_str()).cloned())
-                .unwrap_or((0, 0, Inherited::default()));
+            let (master, layout, mut inherited) = slide_layouts[index]
+                .as_ref()
+                .and_then(|layout| layout_index.get(layout.as_str()))
+                .map(|(master, layout, inherited)| (*master, Some(*layout), inherited.clone()))
+                .unwrap_or_else(|| (0, (!used_layouts_only).then_some(0), Inherited::default()));
             let context = &contexts[master.min(contexts.len() - 1)];
             self.theme = deck.masters[master.min(deck.masters.len() - 1)]
                 .theme
@@ -478,7 +514,7 @@ impl Reader<'_> {
                 hide_master_shapes: slide.root.attr_bool("showMasterSp") == Some(false),
                 hidden: slide.root.attr_bool("show") == Some(false),
                 master,
-                layout: Some(layout),
+                layout,
                 shapes,
                 background,
                 notes,

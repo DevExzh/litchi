@@ -222,6 +222,12 @@ impl Space {
 
 impl Writer<'_, '_, '_> {
     fn masters(&mut self) -> Result<Vec<MasterMap>> {
+        let used: std::collections::HashSet<_> = self
+            .deck
+            .slides
+            .iter()
+            .filter_map(|slide| slide.layout.map(|layout| (slide.master, layout)))
+            .collect();
         let mut maps = Vec::new();
         for (index, master) in self.deck.masters.iter().enumerate() {
             let main = if index == 0 {
@@ -245,7 +251,9 @@ impl Writer<'_, '_, '_> {
             let mut has_title = false;
             for (n, layout) in master.layouts.iter().enumerate() {
                 let location = Location::Layout { index: n };
-                if layout.shapes.is_empty() && !layout.hide_master_shapes {
+                if !used.contains(&(index, n))
+                    || (layout.shapes.is_empty() && !layout.hide_master_shapes)
+                {
                     layouts.push(main);
                     continue;
                 }

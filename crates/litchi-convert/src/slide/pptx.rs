@@ -16,8 +16,17 @@ const MIN_SLIDE_SIDE: i64 = 914_400;
 
 /// Reads `package`, recording what the model approximated or left out and
 /// counting what it holds.
-pub(super) fn read(package: &litchi_pptx::Package, recorder: &mut Recorder<'_>) -> Result<Deck> {
-    let deck = authoring::read(package).map_err(|error| Error::read(FileFormat::Pptx, error))?;
+pub(super) fn read(
+    package: &litchi_pptx::Package,
+    target: FileFormat,
+    recorder: &mut Recorder<'_>,
+) -> Result<Deck> {
+    let deck = if target == FileFormat::Ppt {
+        authoring::read_slide_content(package)
+    } else {
+        authoring::read(package)
+    }
+    .map_err(|error| Error::read(FileFormat::Pptx, error))?;
     for issue in &deck.issues {
         record(issue, recorder)?;
     }
