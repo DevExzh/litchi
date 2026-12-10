@@ -317,6 +317,7 @@ impl Default for ShapeProperties {
 /// Represents a slide
 #[derive(Debug, Clone)]
 pub(super) struct WritableSlide {
+    pub(super) drawing_id: u32,
     /// Index of the main master this slide follows.
     pub(super) master_index: usize,
     pub(super) layout: crate::writer::spec::SlideLayoutType,
@@ -413,6 +414,9 @@ pub struct Builder {
     /// Number of typed main-master drafts. The writer always keeps one
     /// default master for compatibility with existing callers.
     pub(super) master_count: usize,
+    pub(super) master_drawings: Vec<u32>,
+    pub(super) next_drawing: u32,
+    free_drawings: Vec<u32>,
     pub(super) master_shapes: Vec<Option<Vec<WritableShape>>>,
     pub(super) title_parents: Vec<Option<usize>>,
     pub(super) master_header_footers: Vec<Option<HeaderFooter>>,

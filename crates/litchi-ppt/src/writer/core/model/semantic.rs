@@ -121,6 +121,9 @@ impl Builder {
         Self {
             slides: Vec::new(),
             master_count: 1,
+            master_drawings: vec![1],
+            next_drawing: 2,
+            free_drawings: Vec::new(),
             master_shapes: vec![None],
             title_parents: vec![None],
             master_header_footers: vec![None],
@@ -363,6 +366,20 @@ impl Builder {
 }
 
 impl Builder {
+    fn allocate_drawing(&mut self) -> Result<u32, WriteError> {
+        if let Some(id) = self.free_drawings.pop() {
+            return Ok(id);
+        }
+        if self.next_drawing > 0x0fff {
+            return Err(WriteError::InvalidData(
+                "OfficeArt drawing identifiers are exhausted".into(),
+            ));
+        }
+        let id = self.next_drawing;
+        self.next_drawing += 1;
+        Ok(id)
+    }
+
     /// Add a new blank slide
     ///
     /// # Returns
@@ -374,7 +391,9 @@ impl Builder {
     /// Returns an error if the operation fails.
     pub fn add_slide(&mut self) -> Result<usize, WriteError> {
         let index = self.slides.len();
+        let drawing_id = self.allocate_drawing()?;
         self.slides.push(WritableSlide {
+            drawing_id,
             master_index: 0,
             layout: crate::writer::spec::SlideLayoutType::Blank,
             layout_placeholders: [0; 8],
@@ -410,7 +429,7 @@ impl Builder {
     }
 
     /// The OfficeArt identifier of an ordinary top-level shape in the current drawing layout.
-    /// Adding a master changes the drawing identifiers of slides.
+    /// The identifier follows the shape when slides move or masters are added.
     ///
     /// # Errors
     ///
@@ -421,13 +440,13 @@ impl Builder {
                 "animation target is outside the slide drawing".into(),
             ));
         }
-        self.master_count
-            .checked_add(slide)
-            .and_then(|n| n.checked_add(1))
-            .and_then(|drawing| drawing.checked_mul(1024))
-            .and_then(|n| n.checked_add(2))
-            .and_then(|base| base.checked_add(shape))
-            .and_then(|id| u32::try_from(id).ok())
+        u32::try_from(shape)
+            .ok()
+            .and_then(|index| {
+                (self.slides[slide].drawing_id << 10)
+                    .checked_add(2)?
+                    .checked_add(index)
+            })
             .ok_or_else(|| {
                 WriteError::InvalidData("slide shape identifier exceeds the OfficeArt range".into())
             })
@@ -474,6 +493,8 @@ impl Builder {
     /// Add an independent main-master draft and return its zero-based handle.
     pub fn add_master(&mut self) -> Result<usize, WriteError> {
         let index = self.master_count;
+        let drawing = self.allocate_drawing()?;
+        self.master_drawings.push(drawing);
         self.master_count = self
             .master_count
             .checked_add(1)
@@ -731,7 +752,8 @@ impl Builder {
                 "Slide {index} does not exist"
             )));
         }
-        self.slides.remove(index);
+        self.free_drawings
+            .push(self.slides.remove(index).drawing_id);
         self.reindex_slide_header_footers();
         Ok(())
     }

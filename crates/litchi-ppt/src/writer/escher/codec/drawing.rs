@@ -21,28 +21,14 @@ pub(crate) fn create_dgg_container(
     master_shapes: u32,
     slide_shape_counts: &[u32],
 ) -> Result<Vec<u8>, Error> {
-    create_dgg_container_with_master_shape_counts(&[master_shapes], slide_shape_counts)
+    build_dgg_container(&[master_shapes], slide_shape_counts, 1.., None)
 }
 
-pub(crate) fn create_dgg_container_with_master_shape_counts(
+/// Build the OfficeArt cluster directory using the drawings' persistent IDs.
+pub(crate) fn build_dgg_container(
     master_shape_counts: &[u32],
     slide_shape_counts: &[u32],
-) -> Result<Vec<u8>, Error> {
-    build_dgg_container(master_shape_counts, slide_shape_counts, None)
-}
-
-/// Creates the file-level `DggContainer` with an already-encoded BLIP store.
-pub(crate) fn create_dgg_container_with_master_shape_counts_and_blips(
-    master_shape_counts: &[u32],
-    slide_shape_counts: &[u32],
-    bstore_blob: &[u8],
-) -> Result<Vec<u8>, Error> {
-    build_dgg_container(master_shape_counts, slide_shape_counts, Some(bstore_blob))
-}
-
-fn build_dgg_container(
-    master_shape_counts: &[u32],
-    slide_shape_counts: &[u32],
+    drawing_ids: impl Iterator<Item = u32>,
     bstore_blob: Option<&[u8]>,
 ) -> Result<Vec<u8>, Error> {
     let mut container =
@@ -67,40 +53,31 @@ fn build_dgg_container(
         .sum::<u32>()
         .saturating_add(total_slide_shapes);
 
-    let num_clusters = std::cmp::max(3, drawing_count);
-    let cidcl = num_clusters + 1;
-    let default_poi_shape_counts = master_count == 1
-        && master_shape_counts.first().copied() == Some(ppt_prop_value::POI_MASTER_SHAPE_COUNT);
-    let spid_max = if drawing_count == 1 && default_poi_shape_counts {
-        ppt_prop_value::POI_SPID_MAX
-    } else {
-        let master_max = master_shape_counts
-            .iter()
-            .enumerate()
-            .map(|(index, count)| {
-                u32::try_from(index + 1)
-                    .unwrap_or(u32::MAX)
-                    .saturating_mul(1024)
-                    .saturating_add(*count)
-            })
-            .max()
-            .unwrap_or(0);
-        let slide_max = slide_shape_counts
-            .iter()
-            .enumerate()
-            .map(|(index, count)| {
-                u32::try_from(master_shape_counts.len() + index + 1)
-                    .unwrap_or(u32::MAX)
-                    .saturating_mul(1024)
-                    .saturating_add(*count)
-            })
-            .max()
-            .unwrap_or(0);
-        master_max.max(slide_max)
-    };
+    let mut clusters = Vec::new();
+    let mut spid_max = 0;
+    for (&count, id) in master_shape_counts
+        .iter()
+        .chain(slide_shape_counts)
+        .zip(drawing_ids)
+    {
+        let slot = usize::try_from(id)
+            .ok()
+            .and_then(|n| n.checked_sub(1))
+            .ok_or_else(|| Error::other("invalid OfficeArt drawing identifier"))?;
+        if slot >= clusters.len() {
+            clusters.resize(slot + 1, None);
+        }
+        clusters[slot] = Some(count);
+        spid_max = spid_max.max(id.saturating_mul(1024).saturating_add(count));
+    }
+    let num_clusters = clusters.len().max(3);
+    let cidcl = num_clusters as u32 + 1;
+    if drawing_count == 1 && master_shape_counts == [ppt_prop_value::POI_MASTER_SHAPE_COUNT] {
+        spid_max = ppt_prop_value::POI_SPID_MAX;
+    }
 
     let mut dgg = EscherBuilder::new(header_version::SIMPLE, 0, record_type::DGG);
-    let mut dgg_data = Vec::with_capacity(16 + num_clusters as usize * 8);
+    let mut dgg_data = Vec::with_capacity(16 + num_clusters * 8);
     dgg_data.extend_from_slice(
         EscherDggHeader {
             spid_max,
@@ -110,21 +87,12 @@ fn build_dgg_container(
         }
         .as_bytes(),
     );
-    for dg_id in 1..=drawing_count {
-        let cspid_cur = if dg_id <= master_count {
-            master_shape_counts
-                .get((dg_id - 1) as usize)
-                .copied()
-                .unwrap_or(0)
-                .saturating_add(1)
-        } else {
-            let slide_idx = (dg_id - master_count - 1) as usize;
-            slide_shape_counts.get(slide_idx).copied().unwrap_or(2) + 1
-        };
-        dgg_data.extend_from_slice(FileIdCluster::new(dg_id, cspid_cur).as_bytes());
-    }
-    for _ in drawing_count..num_clusters {
-        dgg_data.extend_from_slice(FileIdCluster::reserved().as_bytes());
+    clusters.resize(num_clusters, None);
+    for (index, count) in clusters.into_iter().enumerate() {
+        let cluster = count.map_or_else(FileIdCluster::reserved, |n| {
+            FileIdCluster::new(index as u32 + 1, n.saturating_add(1))
+        });
+        dgg_data.extend_from_slice(cluster.as_bytes());
     }
     dgg.add_data(&dgg_data);
     container.add_data(&dgg.build()?);

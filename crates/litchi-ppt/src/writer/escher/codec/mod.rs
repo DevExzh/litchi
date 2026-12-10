@@ -29,9 +29,8 @@ pub(crate) use drawing::create_dg_container_with_tables;
 #[cfg(test)]
 pub(crate) use drawing::create_dgg_container;
 pub(crate) use drawing::{
-    append_dg_container_with_charts_and_groups, create_blank_dg_container,
-    create_dg_container_with_shapes, create_dgg_container_with_master_shape_counts,
-    create_dgg_container_with_master_shape_counts_and_blips,
+    append_dg_container_with_charts_and_groups, build_dgg_container, create_blank_dg_container,
+    create_dg_container_with_shapes,
 };
 pub(crate) use group::create_group_member_container;
 #[cfg(test)]

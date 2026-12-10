@@ -423,20 +423,20 @@ impl Builder {
         } else {
             Some(self.blip_store.builder()?)
         };
-        let dgg = if let Some(store) = &picture_store {
-            let mut bstore = Vec::new();
+        let mut bstore = Vec::new();
+        if let Some(store) = &picture_store {
             store.write_store(&mut bstore, Default::default())?;
-            super::super::escher::create_dgg_container_with_master_shape_counts_and_blips(
-                &master_shape_counts,
-                &slide_shape_counts,
-                &bstore,
-            )?
-        } else {
-            super::super::escher::create_dgg_container_with_master_shape_counts(
-                &master_shape_counts,
-                &slide_shape_counts,
-            )?
-        };
+        }
+        let dgg = super::super::escher::build_dgg_container(
+            &master_shape_counts,
+            &slide_shape_counts,
+            self.master_drawings
+                .iter()
+                .copied()
+                .chain(self.slides.iter().map(|s| s.drawing_id)),
+            Some(&bstore),
+        )?;
+        drop(bstore);
         let pp_dgg = wrap_dgg_into_ppdrawing_group(&dgg)?;
         doc_container.write_child(&pp_dgg);
 
@@ -568,7 +568,7 @@ impl Builder {
 
         // Then write MainMaster records and slides as top-level records.
         for (master_index, persist_id) in master_persist_ids.iter().enumerate() {
-            let drawing_id = wire_index(master_index + 1)?;
+            let drawing_id = self.master_drawings[master_index];
             let content = &self.master_content[master_index];
             let master_ppdrawing = if let Some(shapes) = &self.master_shapes[master_index] {
                 let shapes: Vec<_> = shapes
@@ -634,7 +634,7 @@ impl Builder {
 
         // Slides
         for (i, slide) in self.slides.iter().enumerate() {
-            let drawing_id = wire_index(master_count + i + 1)?;
+            let drawing_id = slide.drawing_id;
             let slide_identifier = wire_index(256 + i)?;
 
             // Build the Slide container in place: its children are appended
@@ -805,7 +805,7 @@ impl Builder {
                 } else {
                     continue;
                 };
-                let notes_drawing_id = wire_index(master_count + self.slides.len() + 1 + i)?;
+                let notes_drawing_id = self.next_drawing + wire_index(i)?;
                 let notes_builder = NotesContainerBuilder::new(notes_page, notes_drawing_id);
                 let notes_bytes = notes_builder.build().map_err(std::io::Error::other)?;
                 ppt_stream.extend_from_slice(&notes_bytes);
