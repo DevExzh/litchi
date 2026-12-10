@@ -20,6 +20,10 @@ use crate::error::UNIFIED_INPUT_SCOPE;
 use crate::error::{Error, Result};
 use crate::{File, OpenOptions};
 
+// Only an unclaimed ZIP calls the client classifier. Share the built-in
+// format dispatch across all caller path, buffer and ZipTail types.
+type ZipClassifier<'a> = dyn Fn(&[u8]) -> Option<FileFormat> + 'a;
+
 mod bytes;
 #[cfg(any(
     feature = "doc",
@@ -168,7 +172,7 @@ pub fn open_with_tail<T: ZipTail>(
     tail: &T,
 ) -> Result<File> {
     check_cancelled(options)?;
-    let file = match path::open(path.as_ref(), options, tail) {
+    let file = match path::open(path.as_ref(), options, &|bytes| tail.classify_bytes(bytes)) {
         Ok(file) => file,
         Err(error) => open_directory(path.as_ref(), options, error)?,
     };
@@ -242,7 +246,12 @@ pub fn open_bytes_with_tail<T: ZipTail>(
     tail: &T,
 ) -> Result<File> {
     check_cancelled(options)?;
-    let file = bytes::open(bytes.into(), options, tail, None)?;
+    let file = bytes::open(
+        bytes.into(),
+        options,
+        &|bytes| tail.classify_bytes(bytes),
+        None,
+    )?;
     check_cancelled(options)?;
     Ok(file)
 }

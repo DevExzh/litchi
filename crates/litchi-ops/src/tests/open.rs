@@ -786,6 +786,7 @@ mod eager {
     feature = "numbers"
 ))]
 mod tail {
+    use std::cell::Cell;
     use std::io::{Read, Seek, Write as _};
 
     use litchi_core::FileFormat;
@@ -795,10 +796,14 @@ mod tail {
     use crate::{Code, OpenOptions};
 
     /// Claims every ZIP it is offered as a Pages document.
-    struct PagesTail;
+    #[derive(Default)]
+    struct PagesTail {
+        calls: Cell<usize>,
+    }
 
     impl ZipTail for PagesTail {
         fn classify_bytes(&self, _bytes: &[u8]) -> Option<FileFormat> {
+            self.calls.set(self.calls.get() + 1);
             Some(FileFormat::Pages)
         }
 
@@ -827,11 +832,13 @@ mod tail {
     #[test]
     fn a_zip_the_tail_names_is_refused_as_iwork() {
         let options = OpenOptions::new();
-        let error = crate::open_bytes_with_tail(plain_zip(), &options, &PagesTail)
+        let tail = PagesTail::default();
+        let error = crate::open_bytes_with_tail(plain_zip(), &options, &tail)
             .expect_err("iWork does not open in litchi-ops");
         assert_eq!(error.code(), Code::UnsupportedFormat);
         assert_eq!(error.detected(), Some(FileFormat::Pages));
         assert!(error.suggestion().is_some());
+        assert_eq!(tail.calls.get(), 1);
 
         let error = crate::open_bytes(plain_zip()).expect_err("no tail names it");
         assert_eq!(error.code(), Code::UnsupportedFormat);
@@ -840,9 +847,10 @@ mod tail {
         #[cfg(any(unix, windows))]
         {
             let temporary = super::super::temporary_with(&plain_zip(), ".pages");
-            let error = crate::open_with_tail(temporary.path(), &options, &PagesTail)
+            let error = crate::open_with_tail(temporary.path(), &options, &tail)
                 .expect_err("iWork does not open in litchi-ops");
             assert_eq!(error.detected(), Some(FileFormat::Pages));
+            assert_eq!(tail.calls.get(), 2);
             let error = crate::open(temporary.path()).expect_err("no tail names it");
             assert_eq!(error.detected(), None);
         }
@@ -853,13 +861,12 @@ mod tail {
     #[cfg(feature = "rtf")]
     #[test]
     fn the_tail_never_sees_inputs_another_candidate_claims() {
-        let file = crate::open_bytes_with_tail(
-            br"{\rtf1 Hello}".to_vec(),
-            &OpenOptions::new(),
-            &PagesTail,
-        )
-        .unwrap();
+        let tail = PagesTail::default();
+        let file =
+            crate::open_bytes_with_tail(br"{\rtf1 Hello}".to_vec(), &OpenOptions::new(), &tail)
+                .unwrap();
         assert_eq!(file.format(), Some(FileFormat::Rtf));
+        assert_eq!(tail.calls.get(), 0);
     }
 }
 

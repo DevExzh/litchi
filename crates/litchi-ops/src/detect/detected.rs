@@ -341,15 +341,15 @@ fn detect_format_smart_without_ooxml<T: ZipTail>(
         return None;
     }
 
+    let mask = check_office_signatures(&bytes);
     #[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]
-    if let Some(format) = litchi_odf_common::detect::flat(&bytes, limits.odf_detect_limits())
-        .ok()
-        .flatten()
+    if !mask.has_match()
+        && let Some(format) = litchi_odf_common::detect::flat(&bytes, limits.odf_detect_limits())
+            .ok()
+            .flatten()
     {
         return Some(DetectedFormat::FlatOdf(format, bytes));
     }
-
-    let mask = check_office_signatures(&bytes);
 
     #[cfg(feature = "rtf")]
     if mask.is_rtf() {
@@ -450,16 +450,16 @@ pub(crate) fn detect_ooxml_smart<T: ZipTail>(
         return None;
     }
 
+    let mask = check_office_signatures(&bytes);
     #[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]
-    if let Some(format) = litchi_odf_common::detect::flat(&bytes, source_limits.odf_detect_limits())
-        .ok()
-        .flatten()
+    if !mask.has_match()
+        && let Some(format) =
+            litchi_odf_common::detect::flat(&bytes, source_limits.odf_detect_limits())
+                .ok()
+                .flatten()
     {
         return Some(DetectedFormat::FlatOdf(format, bytes));
     }
-
-    // Classify the fixed signatures together before invoking format parsers.
-    let mask = check_office_signatures(&bytes);
 
     // Check RTF first (simplest check, no parsing needed)
     #[cfg(feature = "rtf")]

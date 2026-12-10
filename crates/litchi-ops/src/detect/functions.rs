@@ -184,13 +184,15 @@ pub fn detect_file_format_from_bytes_with_tail<T: ZipTail>(
         return None;
     }
 
-    #[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]
-    if let Some(result) = odf::flat(bytes, limits.odf_detect_limits()).ok().flatten() {
-        return Some(result);
-    }
-
     // Classify the fixed signatures together before invoking format parsers.
     let mask = check_office_signatures(bytes);
+
+    #[cfg(any(feature = "odt", feature = "ods", feature = "odp", odf_objects))]
+    if !mask.has_match()
+        && let Some(result) = odf::flat(bytes, limits.odf_detect_limits()).ok().flatten()
+    {
+        return Some(result);
+    }
 
     // Check OLE2 first (if matched)
     if mask.is_ole2()

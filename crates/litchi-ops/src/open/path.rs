@@ -30,7 +30,7 @@ use std::path::Path;
 ))]
 use std::sync::Arc;
 
-use crate::detect::tail::ZipTail;
+use super::ZipClassifier;
 use crate::error::Result;
 use crate::{File, OpenOptions};
 
@@ -119,7 +119,7 @@ fn keeps_origin(file: &File) -> bool {
 
 /// Open `path` through the route the content selects.
 #[cfg(any(unix, windows))]
-pub(super) fn open<T: ZipTail>(path: &Path, options: &OpenOptions, tail: &T) -> Result<File> {
+pub(super) fn open(path: &Path, options: &OpenOptions, tail: &ZipClassifier<'_>) -> Result<File> {
     use std::sync::Arc;
 
     use litchi_core::ReadAt;
@@ -231,7 +231,7 @@ pub(super) fn open<T: ZipTail>(path: &Path, options: &OpenOptions, tail: &T) -> 
 /// Open `path` on a target without positional file sources: read it once
 /// and take the byte route.
 #[cfg(not(any(unix, windows)))]
-pub(super) fn open<T: ZipTail>(path: &Path, options: &OpenOptions, tail: &T) -> Result<File> {
+pub(super) fn open(path: &Path, options: &OpenOptions, tail: &ZipClassifier<'_>) -> Result<File> {
     use std::io::Read;
 
     let mut file = std::fs::File::open(path)?;
@@ -310,6 +310,7 @@ mod zip {
 
     use litchi_core::{FileFormat, ReadAt, SourceVersion};
 
+    use super::ZipClassifier;
     #[cfg(any(
         feature = "docx",
         feature = "pptx",
@@ -322,7 +323,6 @@ mod zip {
         odf_objects
     ))]
     use crate::detect::detected::ensure_path_source_current;
-    use crate::detect::tail::ZipTail;
     use crate::error::Result;
     use crate::{File, OpenOptions};
 
@@ -331,13 +331,13 @@ mod zip {
         clippy::too_many_lines,
         reason = "one precedence chain, kept in one place so its order is reviewable"
     )]
-    pub(super) fn open<T: ZipTail>(
+    pub(super) fn open(
         path: &Path,
         source: Arc<dyn ReadAt>,
         version: SourceVersion,
         length: u64,
         options: &OpenOptions,
-        tail: &T,
+        tail: &ZipClassifier<'_>,
     ) -> Result<File> {
         let detection_limits = options.detection_limits();
         // 1. An ordinary ODF package: an ODF `mimetype` and no OPC catalog.
