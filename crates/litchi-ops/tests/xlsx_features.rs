@@ -1071,3 +1071,58 @@ fn auto_filter_column_criteria() {
         .unwrap_err();
     assert_eq!(error.code(), Code::InvalidValue);
 }
+
+#[test]
+fn excel_defined_names_validate_formulas_and_protect_referencing_cells() {
+    use litchi_ops::{Key, NewNode};
+    let book = litchi_ops::open(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../test-data/microsoft-office/excel/excel-metadata.xlsx"
+    ))
+    .unwrap();
+    let name = |s: &'static str, r: &'static str| {
+        NewNode::wire("namedrange")
+            .prop(Key::wire("name"), s)
+            .prop(Key::wire("ref"), r)
+    };
+    for formula in ["SUM(1,", "==SUM(1,2)", ""] {
+        let error = book.add("/", name("Bad", formula)).unwrap_err();
+        assert_eq!(error.code(), Code::InvalidValue);
+    }
+    let added = book.add("/", name("Rate", "=SUM(1,2)")).unwrap();
+    let path = added.path.to_string();
+    let book = added
+        .file
+        .set("/sheet[1]/S2", props! {Key::wire("formula")=>"Rate*2"})
+        .unwrap();
+    for operation in [
+        book.remove(path.as_str()),
+        book.set(path.as_str(), props! {Key::wire("name")=>"NewRate"}),
+    ] {
+        let error = operation.unwrap_err();
+        assert_eq!(error.code(), Code::InvalidArgument);
+        assert!(error.message().contains("/sheet[1]/S2"), "{error}");
+    }
+    assert_eq!(
+        book.set(path.as_str(), props! {Key::wire("ref")=>"SUM(1,"})
+            .unwrap_err()
+            .code(),
+        Code::InvalidValue
+    );
+    let book = book
+        .set(
+            "/sheet[1]/S2",
+            props! {Key::wire("formula")=>"LEN(\"Rate\")"},
+        )
+        .unwrap();
+    let book = book.remove(path.as_str()).unwrap();
+    let added = book.add("/", name("TÄUX", "=1")).unwrap();
+    let path = added.path.to_string();
+    let book = added
+        .file
+        .set("/sheet[1]/S3", props! {Key::wire("formula")=>"täux*2"})
+        .unwrap();
+    let error = book.remove(path.as_str()).unwrap_err();
+    assert_eq!(error.code(), Code::InvalidArgument);
+    assert!(error.message().contains("/sheet[1]/S3"), "{error}");
+}

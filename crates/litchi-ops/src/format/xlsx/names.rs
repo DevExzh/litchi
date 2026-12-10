@@ -92,9 +92,7 @@ impl Xlsx {
                     },
                     Key::Ref => {
                         let s = text()?.trim();
-                        if s.is_empty() {
-                            return Err(invalid("ref"));
-                        }
+                        litchi_sheet::formula::text::parse(s).map_err(|_| invalid("ref"))?;
                         name.reference = s.strip_prefix('=').unwrap_or(s).to_owned();
                     },
                     Key::Comment => {
@@ -138,10 +136,9 @@ impl Xlsx {
             )
             .with_format(FileFormat::Xlsx));
         }
+        let folded = name.name.to_lowercase();
         if names.iter().enumerate().any(|(i, n)| {
-            i != index
-                && n.local_sheet_id == name.local_sheet_id
-                && n.name.eq_ignore_ascii_case(&name.name)
+            i != index && n.local_sheet_id == name.local_sheet_id && n.name.to_lowercase() == folded
         }) {
             return Err(Error::new(
                 Code::DuplicateName,
@@ -149,16 +146,33 @@ impl Xlsx {
             )
             .with_format(FileFormat::Xlsx));
         }
+        let changing_identity = names.get(index).is_some_and(|old| {
+            old.name.to_lowercase() != folded || old.local_sheet_id != name.local_sheet_id
+        });
         if let Some(old) = names.get_mut(index) {
             *old = name;
         } else {
             names.push(name);
         }
-        self.publish_names(&names, limits)
+        self.publish_names(&names, changing_identity.then_some(index), limits)
     }
 
-    fn publish_names(&self, names: &[DefinedName], limits: &SemanticLimits) -> Result<Commit> {
+    fn publish_names(
+        &self,
+        names: &[DefinedName],
+        check_dependency: Option<usize>,
+        limits: &SemanticLimits,
+    ) -> Result<Commit> {
         let base = self.editor_for_write_with_snapshot_limit(limits.max_snapshot_bytes())?;
+        if let Some(index) = check_dependency
+            && let Some(path) = base.workbook_ref().defined_name_dependency(index)?
+        {
+            return Err(Error::new(
+                Code::InvalidArgument,
+                format!("the defined name is used by the formula at {path}"),
+            )
+            .with_format(FileFormat::Xlsx));
+        }
         let mut edit = base.edit_worksheet_settings(super::feature_write::part_edit_options(
             &base,
             limits.max_snapshot_bytes(),
@@ -237,6 +251,6 @@ impl Xlsx {
         }
         let mut names = super::node::defined_names(self).to_vec();
         names.remove(*index);
-        self.publish_names(&names, limits).map(Some)
+        self.publish_names(&names, Some(*index), limits).map(Some)
     }
 }

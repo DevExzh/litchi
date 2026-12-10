@@ -77,6 +77,8 @@ fn parse_reference(file: &Xlsb, text: &str) -> Result<(usize, Range)> {
         .with_format(FileFormat::Xlsb)
         .with_property_wire("ref")
     };
+    let text = text.trim();
+    litchi_sheet::formula::text::parse(text).map_err(|_| invalid())?;
     let text = text.strip_prefix('=').unwrap_or(text).trim();
     let (sheet, area) = text.rsplit_once('!').ok_or_else(invalid)?;
     let sheet = match sheet

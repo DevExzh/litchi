@@ -14,6 +14,7 @@ pub mod worksheet;
 mod codec;
 mod drawing;
 mod model;
+mod name_use;
 mod package;
 
 #[cfg(test)]
