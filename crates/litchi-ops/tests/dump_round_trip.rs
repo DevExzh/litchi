@@ -430,3 +430,23 @@ fn collect(directory: &Path, files: &mut Vec<PathBuf>) {
         }
     }
 }
+
+#[cfg(feature = "xlsx")]
+#[test]
+fn xlsx_dump_replays_hyperlinks_without_stored_cells() {
+    use litchi_ops::{Key, NewNode};
+    let file = litchi_ops::create(FileFormat::Xlsx).unwrap();
+    let link = NewNode::wire("hyperlink")
+        .prop(Key::wire("ref"), "B2:D3")
+        .prop(Key::wire("url"), "https://example.org/report")
+        .prop(Key::wire("tooltip"), "Report");
+    let file = file.add("/sheet[1]", link).unwrap().file;
+    let dump = file.dump().unwrap();
+    let rebuilt = replay(FileFormat::Xlsx, dump.items()).unwrap();
+    let link = rebuilt.get("/sheet[1]/hyperlink[1]").unwrap();
+    let props: Vec<_> = link.view().format().unwrap().map(|p| (p.key(), p.to_string())).collect();
+    assert!(props.contains(&("ref", "B2:D3".into())));
+    assert!(props.contains(&("url", "https://example.org/report".into())));
+    assert!(props.contains(&("tooltip", "Report".into())));
+    assert_eq!(rebuilt.dump().unwrap().items(), dump.items());
+}
