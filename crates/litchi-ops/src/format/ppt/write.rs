@@ -832,9 +832,22 @@ fn build_plans(
         let mut kinds = Vec::new();
         for node in &nodes {
             let kind = node.property_kind();
-            if !matches!(kind, Kind::Shape | Kind::Placeholder) {
+            if !matches!(
+                kind,
+                Kind::Shape
+                    | Kind::Placeholder
+                    | Kind::Picture
+                    | Kind::Table
+                    | Kind::Group
+                    | Kind::Connector
+                    | Kind::Chart
+                    | Kind::Ole
+                    | Kind::Video
+                    | Kind::Audio
+                    | Kind::Media
+            ) {
                 return Err(unsupported_target(
-                    "PPT writes support only shape and placeholder elements",
+                    "this PPT element has no native shape anchor",
                 ));
             }
             if !kinds.contains(&kind) {
@@ -1089,6 +1102,17 @@ fn admit_shape_props(
     match kind {
         Kind::Placeholder => admit_shape_props_from_table(props, &PLACEHOLDER_WRITE_TABLE, limits),
         Kind::Shape => admit_shape_props_from_table(props, &SHAPE_WRITE_TABLE, limits),
+        Kind::Picture => admit_shape_props_from_table(props, &super::spec::PICTURE_FRAME, limits),
+        Kind::Table => admit_shape_props_from_table(props, &super::spec::TABLE_FRAME, limits),
+        Kind::Group => admit_shape_props_from_table(props, &super::spec::GROUP_FRAME, limits),
+        Kind::Connector => {
+            admit_shape_props_from_table(props, &super::spec::CONNECTOR_FRAME, limits)
+        },
+        Kind::Chart => admit_shape_props_from_table(props, &super::spec::CHART_FRAME, limits),
+        Kind::Ole => admit_shape_props_from_table(props, &super::spec::OLE_FRAME, limits),
+        Kind::Video => admit_shape_props_from_table(props, &super::spec::MEDIA_FRAME, limits),
+        Kind::Audio => admit_shape_props_from_table(props, &super::spec::MEDIA_FRAME, limits),
+        Kind::Media => admit_shape_props_from_table(props, &super::spec::MEDIA_FRAME, limits),
         _ => unreachable!("shape registry admission received an unsupported kind"),
     }
 }

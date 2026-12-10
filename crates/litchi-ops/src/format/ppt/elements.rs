@@ -193,9 +193,10 @@ fn base64_encode(bytes: &[u8]) -> String {
 /// What a chart node reads: its frame and its first chart substream.
 #[derive(Debug)]
 pub(crate) struct ChartSummary {
+    pub(super) frame_index: Option<usize>,
     shape_id: u32,
     name: Option<String>,
-    bounds: Option<(i32, i32, i32, i32)>,
+    pub(super) bounds: Option<(i32, i32, i32, i32)>,
     chart_type: Option<&'static str>,
     title: Option<String>,
 }
@@ -259,7 +260,8 @@ pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartS
         let Some(frame) = chart.info().frame() else {
             continue;
         };
-        let shape = shapes.iter().find(|shape| shape.id() == frame.shape());
+        let frame_index = shapes.iter().position(|shape| shape.id() == frame.shape());
+        let shape = frame_index.map(|i| &shapes[i]);
         let bounds = match shape {
             Some(litchi_ppt::shapes::ShapeEnum::Picture(picture)) => {
                 let properties = picture.properties();
@@ -274,6 +276,7 @@ pub(crate) fn slide_charts(file: &super::Ppt, slide: usize) -> Result<Vec<ChartS
         };
         let semantic = chart.semantic_chart(0).ok().flatten();
         out.push(ChartSummary {
+            frame_index,
             shape_id: frame.shape(),
             name: shape.and_then(super::node::shape_name).map(str::to_owned),
             bounds,

@@ -280,6 +280,10 @@ const CONNECTOR_PROPS: &[PropSpec] = &[
     PropSpec::new("alt", ValueType::Text),
     raw("sourceIndex", ValueType::Int),
     PropSpec::new("shapeType", ValueType::Text),
+    length("x", LengthSpec::POSITION),
+    length("y", LengthSpec::POSITION),
+    length("width", LengthSpec::EXTENT),
+    length("height", LengthSpec::EXTENT),
     PropSpec::new("length", ValueType::Number),
 ];
 
@@ -1060,8 +1064,23 @@ const fn shape_write_entries<const N: usize>(
         }
         index += 1;
     }
-    entries[N - 1] = text;
+    if N > readable.len() {
+        entries[N - 1] = text;
+    }
     entries
+}
+
+/// Frame edits use the same native ClientAnchor transaction as ordinary shapes.
+macro_rules! frame_tables {
+    ($($table:ident: $props:ident),+ $(,)?) => {$(
+        pub(super) const $table: crate::registry::Table<ShapeSetter, { $props.len() }, 0> =
+            crate::registry::Table::new(shape_write_entries($props), []);
+    )+};
+}
+frame_tables! {
+    PICTURE_FRAME: PICTURE_PROPS, TABLE_FRAME: TABLE_PROPS, GROUP_FRAME: GROUP_PROPS,
+    CONNECTOR_FRAME: CONNECTOR_PROPS, CHART_FRAME: CHART_PROPS,
+    OLE_FRAME: OLE_PROPS, MEDIA_FRAME: MEDIA_PROPS,
 }
 
 const fn same_name(left: &str, right: &str) -> bool {

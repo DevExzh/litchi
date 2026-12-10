@@ -718,3 +718,38 @@ fn ole_and_media_frames_read_their_object_kinds() {
             .is_err()
     );
 }
+
+#[test]
+fn native_frames_keep_content_when_their_anchor_changes() {
+    use litchi_ops::props::wire_entries;
+    for (bytes, path) in [
+        (table_deck(), "/slide[1]/table[1]"),
+        (chart_deck(), "/slide[1]/chart[1]"),
+    ] {
+        each_owner(&bytes, |file| {
+            let before = file.to_bytes().unwrap();
+            let edited = file
+                .set(
+                    path,
+                    wire_entries(&["x=2in", "y=1in", "width=3in", "height=2in"][..]),
+                )
+                .unwrap();
+            for owner in [&edited, &reopen(&edited)] {
+                for (key, expected) in [
+                    ("x", "5.08cm"),
+                    ("y", "2.54cm"),
+                    ("width", "7.62cm"),
+                    ("height", "5.08cm"),
+                ] {
+                    assert_eq!(
+                        prop(owner, path, key).as_deref(),
+                        Some(expected),
+                        "{path} {key}"
+                    );
+                }
+            }
+            assert!(file.set(path, wire_entries(&["width=-1in"][..])).is_err());
+            assert_eq!(file.to_bytes().unwrap(), before);
+        });
+    }
+}

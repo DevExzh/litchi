@@ -241,6 +241,12 @@ impl<'f> Node<'f> {
     /// returning `None` until the native transaction grows a group-aware
     /// target identity.
     pub(crate) fn native_shape_target(&self) -> Option<litchi_ppt::text_edit::Target> {
+        if let Some(Element::Chart { slide, chart }) = self.element_item() {
+            return Some(litchi_ppt::text_edit::Target::new(
+                Position::new(*slide),
+                Position::new(chart.frame_index?),
+            ));
+        }
         let shape = self.shape_item()?;
         let [position] = shape.path.as_ref() else {
             return None;
@@ -258,6 +264,9 @@ impl<'f> Node<'f> {
     /// the slide, the enclosing group's child coordinates for a group
     /// member. [`Self::placed_bound`] reports them on the slide.
     pub(crate) fn anchor_bounds(&self) -> Option<(i32, i32, i32, i32)> {
+        if let Some(Element::Chart { chart, .. }) = self.element_item() {
+            return chart.bounds;
+        }
         match self.shape()? {
             ShapeEnum::TextBox(shape) => {
                 let properties = shape.properties();
@@ -301,7 +310,7 @@ impl<'f> Node<'f> {
             ShapeEnum::Group(shape) => {
                 Some((shape.left(), shape.top(), shape.width(), shape.height()))
             },
-            ShapeEnum::Line(_) => None,
+            ShapeEnum::Line(line) => line_bounds(line),
         }
     }
 
@@ -961,12 +970,20 @@ fn group_value<'a>(
     }
 }
 
+fn line_bounds(line: &litchi_ppt::shapes::shape_enum::LineShape) -> Option<(i32, i32, i32, i32)> {
+    let (x1, y1, x2, y2) = line.endpoints();
+    Some((x1, y1, x2.checked_sub(x1)?, y2.checked_sub(y1)?))
+}
+
 fn connector_value<'a>(
     shape: &'a ShapeEnum<'static>,
     space: GroupSpace,
     key: &str,
 ) -> Option<Value<'a>> {
     let line = shape.as_line()?;
+    if let Some(axis) = axis(key) {
+        return Some(placed(space, line_bounds(line)?, axis));
+    }
     match key {
         "id" => Some(Value::Int(i64::from(line.id()))),
         "shapeType" => Some(Value::Text(Cow::Owned(line.shape_type().to_string()))),
