@@ -1291,7 +1291,8 @@ fn data_bar(bytes: &[u8]) -> Option<DataBar> {
         max,
         min_length,
         max_length,
-        show_value: flags & 2 != 0,
+        // Excel writes the second CFDatabar option bit for a bar-only cell.
+        show_value: flags & 2 == 0,
     })
 }
 

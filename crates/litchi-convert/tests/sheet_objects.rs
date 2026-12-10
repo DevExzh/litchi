@@ -231,3 +231,49 @@ fn threaded_conversations_have_a_loss_even_with_a_legacy_note() {
             .any(|f| f.category == Category::Comments && f.reason == Reason::ThreadedConversation)
     );
 }
+
+#[test]
+fn data_bar_value_visibility_matches_excel_twins() {
+    use litchi_xlsx::conditional_formatting::{
+        Direction, Payload, Source, parse_conditional_formattings,
+    };
+    use std::collections::BTreeMap;
+    for (stem, xls_sheet, xlsx_sheet, count) in [
+        ("microsoft-office/excel/excel-conditional-drawings", 1, 1, 1),
+        (
+            "poi/test-data/spreadsheet/ConditionalFormattingSamples",
+            11,
+            13,
+            5,
+        ),
+    ] {
+        let bars = |package: &OpcPackage, sheet: usize| {
+            let mut values = BTreeMap::new();
+            let name = format!("/xl/worksheets/sheet{sheet}.xml");
+            for group in parse_conditional_formattings(part(package, &name), 4096).unwrap() {
+                for rule in group.rules {
+                    if let Some(Payload::DataBar(bar)) = rule.payload {
+                        for range in &group.ranges {
+                            let entry = values
+                                .entry(range.as_str().to_owned())
+                                .or_insert((true, false));
+                            if rule.source == Source::Core {
+                                entry.0 = bar.show_value;
+                            }
+                            if bar.direction == Direction::RightToLeft {
+                                entry.1 = true;
+                            }
+                        }
+                    }
+                }
+            }
+            values
+        };
+        let source = std::fs::read(fixture(&format!("{stem}.xls"))).unwrap();
+        let twin = open(&std::fs::read(fixture(&format!("{stem}.xlsx"))).unwrap());
+        let result = convert(&source, FileFormat::Xlsx, &Options::new()).unwrap();
+        let expected = bars(&twin,xlsx_sheet);
+        assert_eq!(expected.len(), count);
+        assert_eq!(bars(&open(&result.output),xls_sheet), expected);
+    }
+}
