@@ -1126,3 +1126,150 @@ fn excel_defined_names_validate_formulas_and_protect_referencing_cells() {
     assert_eq!(error.code(), Code::InvalidArgument);
     assert!(error.message().contains("/sheet[1]/S3"), "{error}");
 }
+
+#[test]
+fn excel_table_totals_append_a_free_row_and_hiding_headers_removes_its_filter() {
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/excel");
+    let occupied = litchi_ops::open(base.join("excel-values-formulas-chart.xlsx")).unwrap();
+    let path = occupied
+        .query("table")
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .positional_path()
+        .to_string();
+    let result = occupied.set(
+        path.as_str(),
+        props! {litchi_ops::Key::wire("totalRow")=>true},
+    );
+    assert!(
+        result.unwrap_err().message().contains("occupied"),
+        "native row 6 holds data"
+    );
+    assert_eq!(prop(&occupied, &path, "ref").as_deref(), Some("A1:E5"));
+    let file = litchi_ops::open(base.join("excel-visual-analytics.xlsx")).unwrap();
+    let table = file
+        .query("table")
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .positional_path()
+        .to_string();
+    let with_totals = file
+        .set(
+            table.as_str(),
+            props! { litchi_ops::Key::wire("totalRow") => true },
+        )
+        .unwrap();
+    let native = litchi_xlsx::Package::from_bytes(&with_totals.to_bytes().unwrap()).unwrap();
+    let host = native
+        .workbook_ref()
+        .sheets()
+        .find(|sheet| {
+            sheet.kind() == litchi_xlsx::WorksheetKind::Worksheet
+                && !sheet.tables().unwrap().is_empty()
+        })
+        .unwrap();
+    let parts = host.tables().unwrap();
+    assert_eq!(parts[0].table().ref_range, "A1:F10");
+    assert_eq!(parts[0].table().auto_filter_range.as_deref(), Some("A1:F9"));
+    let removed = with_totals
+        .set(
+            table.as_str(),
+            props! {litchi_ops::Key::wire("totalRow") => false},
+        )
+        .unwrap();
+    assert_eq!(prop(&removed, &table, "ref").as_deref(), Some("A1:F9"));
+    let edited = file
+        .set(
+            table.as_str(),
+            props! {
+                litchi_ops::Key::wire("totalRow") => true,
+                litchi_ops::Key::wire("headerRow") => false,
+            },
+        )
+        .unwrap();
+    let bytes = edited.to_bytes().unwrap();
+    let reopened = litchi_ops::open_bytes(bytes.clone()).unwrap();
+    assert_eq!(prop(&reopened, &table, "ref").as_deref(), Some("A1:F10"));
+    let package = litchi_xlsx::Package::from_bytes(&bytes).unwrap();
+    let mut checked = false;
+    for sheet in package
+        .workbook_ref()
+        .sheets()
+        .filter(|s| s.kind() == litchi_xlsx::WorksheetKind::Worksheet)
+    {
+        for part in sheet.tables().unwrap() {
+            assert!(part.table().auto_filter_range.is_none());
+            checked = true;
+        }
+    }
+    assert!(checked);
+}
+
+#[test]
+fn excel_table_totals_check_only_the_worksheet_records_below_the_table() {
+    use litchi_opc::{OpcPackage, PackURI};
+
+    let source =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-visual-analytics.xlsx");
+    let mut package = OpcPackage::from_bytes(source, Default::default()).unwrap();
+    let strings = PackURI::new("/xl/sharedStrings.xml").unwrap();
+    let unrelated = b"<unrelated/>".to_vec();
+    package
+        .replace_part_payloads(vec![(strings.clone(), unrelated.clone())])
+        .unwrap();
+    let sheet = PackURI::new("/xl/worksheets/sheet2.xml").unwrap();
+    let xml = std::str::from_utf8(package.get_part(&sheet).unwrap().blob())
+        .unwrap()
+        .to_owned();
+
+    for (cell, merged, occupied) in [
+        (r#"<c s="1"/>"#, "", false),
+        (r#"<c r="H10" t="s"><v>1</v></c>"#, "", false),
+        (r#"<c t="s"><v>1</v></c>"#, "", true),
+        (r#"<c t="str"/>"#, "", true),
+        ("<c><f>1+1</f></c>", "", true),
+        (
+            "",
+            r#"<mergeCells count="1"><mergeCell ref="A10:B11"/></mergeCells>"#,
+            true,
+        ),
+    ] {
+        let mut variant = package.clone();
+        let changed = xml.replace(
+            "</sheetData>",
+            &format!("<row>{cell}</row></sheetData>{merged}"),
+        );
+        variant
+            .replace_part_payloads(vec![(sheet.clone(), changed.into_bytes())])
+            .unwrap();
+        let mut bytes = Vec::new();
+        variant.write_to(&mut bytes).unwrap();
+        let book = litchi_ops::open_bytes(bytes).unwrap();
+        let result = book.set(
+            "/sheet[2]/table[1]",
+            props! { litchi_ops::Key::wire("totalRow") => true },
+        );
+        if occupied {
+            let error = result.unwrap_err();
+            assert!(error.message().contains("occupied"), "{cell}: {error}");
+        } else {
+            let bytes = result.unwrap().to_bytes().unwrap();
+            let saved = OpcPackage::from_bytes(&bytes, Default::default()).unwrap();
+            assert_eq!(saved.get_part(&strings).unwrap().blob(), unrelated);
+            assert_eq!(
+                prop(
+                    &litchi_ops::open_bytes(bytes).unwrap(),
+                    "/sheet[2]/table[1]",
+                    "ref"
+                )
+                .as_deref(),
+                Some("A1:F10")
+            );
+        }
+    }
+}

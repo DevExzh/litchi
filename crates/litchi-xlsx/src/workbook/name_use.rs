@@ -1,14 +1,9 @@
 //! Dependency checks for changes to a defined name's identity.
 
-use super::{Workbook, Worksheet, WorksheetKind};
-use crate::error::{Result, invalid, malformed};
-use crate::raw::{DefinedName, namespace::is_spreadsheetml_name};
-use litchi_ooxml_common::xml::{decode_xml_reference, unqualified_attribute_value};
-use litchi_sheet::{
-    Cell,
-    formula::{Expr, Function, NameRef, SheetScope, text::parse},
-};
-use quick_xml::{events::Event, name::ResolveResult, reader::NsReader};
+use super::{Workbook, WorksheetKind, cell_search, worksheet};
+use crate::error::{Result, invalid};
+use crate::raw::DefinedName;
+use litchi_sheet::formula::{Expr, Function, NameRef, SheetScope, text::parse};
 
 impl Workbook {
     /// Find a worksheet cell or another defined name whose formula uses this
@@ -23,7 +18,7 @@ impl Workbook {
             if sheet.kind() != WorksheetKind::Worksheet {
                 continue;
             }
-            if let Some(address) = first_cell(&sheet, |formula| {
+            if let Some(address) = cell_search::first_formula(worksheet::xml(&sheet)?, |formula| {
                 uses(self, target, Some(position), formula)
             })? {
                 return Ok(Some(format!("/sheet[{}]/{address}", position + 1)));
@@ -96,101 +91,4 @@ fn same_name(left: &str, right: &str) -> bool {
     left.chars()
         .flat_map(char::to_lowercase)
         .eq(right.chars().flat_map(char::to_lowercase))
-}
-
-// Scan only formula text and row/cell addresses. The shared strings, styles,
-// and formula caches have no bearing on whether a name is referenced.
-fn first_cell(sheet: &Worksheet, mut matches: impl FnMut(&str) -> bool) -> Result<Option<Cell>> {
-    let mut reader = NsReader::from_reader(super::worksheet::xml(sheet)?);
-    let decoder = reader.decoder();
-    let mut row = 0u32;
-    let mut next_row = 0u32;
-    let mut col = 0u32;
-    let mut cell = None;
-    let mut formula = None;
-    let mut data = false;
-    let mut in_row = false;
-    let mut depth = 0usize;
-    loop {
-        let (ns, event) = reader.read_resolved_event().map_err(malformed)?;
-        // Inspect formulae in either compatibility branch. A name change
-        // must also preserve a branch consumed by another Excel version.
-        if matches!(&ns, ResolveResult::Bound(uri)
-            if uri.as_ref() == litchi_ooxml_common::mce::NAMESPACE.as_bytes())
-        {
-            continue;
-        }
-        let empty = matches!(event, Event::Empty(_));
-        match event {
-            Event::Start(e) | Event::Empty(e) => {
-                if depth == 1 && is_spreadsheetml_name(&ns, e.name(), b"sheetData") {
-                    data = !empty;
-                }
-                if data && depth == 2 && is_spreadsheetml_name(&ns, e.name(), b"row") {
-                    in_row = !empty;
-                    row = match unqualified_attribute_value(&e, b"r", decoder)? {
-                        Some(n) => n
-                            .parse::<u32>()
-                            .ok()
-                            .and_then(|n| n.checked_sub(1))
-                            .ok_or_else(|| invalid("invalid formula row address"))?,
-                        None => next_row,
-                    };
-                    next_row = row
-                        .checked_add(1)
-                        .ok_or_else(|| invalid("formula row exceeds the worksheet"))?;
-                    col = 0;
-                } else if in_row && depth == 3 && is_spreadsheetml_name(&ns, e.name(), b"c") {
-                    let at = match unqualified_attribute_value(&e, b"r", decoder)? {
-                        Some(r) => Cell::from_a1(&r)?,
-                        None => Cell::at(row, col)?,
-                    };
-                    col = at.column().get() + 1;
-                    cell = (!empty).then_some(at);
-                } else if cell.is_some()
-                    && depth == 4
-                    && !empty
-                    && is_spreadsheetml_name(&ns, e.name(), b"f")
-                {
-                    formula = Some(String::new());
-                }
-                if !empty {
-                    depth += 1;
-                }
-            },
-            Event::Text(e) if formula.is_some() => {
-                if let Some(text) = &mut formula {
-                    text.push_str(&e.decode().map_err(malformed)?);
-                }
-            },
-            Event::CData(e) if formula.is_some() => {
-                if let Some(text) = &mut formula {
-                    text.push_str(&e.decode().map_err(malformed)?);
-                }
-            },
-            Event::GeneralRef(e) if formula.is_some() => {
-                if let Some(text) = &mut formula {
-                    text.push_str(&decode_xml_reference(&e)?);
-                }
-            },
-            Event::End(_) => {
-                depth = depth
-                    .checked_sub(1)
-                    .ok_or_else(|| invalid("unexpected worksheet end tag"))?;
-                match depth {
-                    4 => {
-                        if formula.take().is_some_and(|text| matches(&text)) {
-                            return Ok(cell);
-                        }
-                    },
-                    3 => cell = None,
-                    2 => in_row = false,
-                    1 => data = false,
-                    _ => {},
-                }
-            },
-            Event::Eof => return Ok(None),
-            _ => {},
-        }
-    }
 }

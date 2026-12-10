@@ -130,13 +130,33 @@ impl Edit {
         let xml = self.staged.blob(&uri)?;
         let before = crate::table::parse_table_xml(xml)?
             .ok_or_else(|| invalid("missing table definition"))?;
-        let range = reference.unwrap_or(Rect::from_a1(&before.ref_range)?);
+        let before_range = Rect::from_a1(&before.ref_range)?;
+        let mut range = reference.unwrap_or(before_range);
         let headers = header
             .map(u32::from)
             .unwrap_or(before.header_row_count.unwrap_or(1));
         let totals = total
             .map(u32::from)
             .unwrap_or(before.totals_row_count.unwrap_or(0));
+        let old_totals = before.totals_row_count.unwrap_or(0);
+        if old_totals == 0 && totals > 0 {
+            let (end_row, end_col) = range.end();
+            let extra = Rect::at(end_row, range.start().column().get(), end_row + 1, end_col)?;
+            let worksheet = self.staged.worksheet(sheet)?;
+            if crate::workbook::cell_search::occupied(self.staged.blob(&worksheet)?, extra)? {
+                return Err(invalid("the row below the table is occupied"));
+            }
+            range = Rect::new(range.start(), end_row + 1, end_col)?;
+        } else if reference.is_none() && old_totals > 0 && totals == 0 {
+            let (end_row, end_col) = range.end();
+            range = Rect::new(
+                range.start(),
+                end_row
+                    .checked_sub(old_totals)
+                    .ok_or_else(|| invalid("invalid table totals row count"))?,
+                end_col,
+            )?;
+        }
         if range.columns() as usize != before.columns.len()
             || range.rows() < headers + totals
             || range.rows() <= totals
@@ -155,7 +175,7 @@ impl Edit {
             }
         };
         let mut changes = Vec::new();
-        if reference.is_some() {
+        if range != before_range {
             changes.push(("ref", Some(range.a1())));
         }
         if let Some(header) = header {
@@ -169,7 +189,11 @@ impl Edit {
         if let Some(filter) = child(&body, "autoFilter")? {
             let end = range.end();
             let area = Rect::new(range.start(), end.0 - totals, end.1)?;
-            let updated = attrs(&body[filter.whole.clone()], &[("ref", Some(area.a1()))])?;
+            let updated = if headers == 0 {
+                Vec::new()
+            } else {
+                attrs(&body[filter.whole.clone()], &[("ref", Some(area.a1()))])?
+            };
             body = splice(&body, filter.whole, &updated);
         }
         let output = splice(xml, start..xml.len(), &body);
