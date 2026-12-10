@@ -716,34 +716,62 @@ pub(crate) fn shape_click(node: &Node<'_>) -> Result<Option<litchi_ppt::hyperlin
     Ok(node.file().reader()?.shape_click(item.slide, shape.id())?)
 }
 
-pub(super) fn run_value<'a>(
+/// Local character settings exposed by both run and paragraph projections.
+#[derive(Clone, Copy, Default)]
+pub(super) struct CharacterStyle {
+    bold: Option<bool>,
+    italic: Option<bool>,
+    underline: Option<bool>,
+    size: Option<i16>,
+    rgb: Option<[u8; 3]>,
+}
+
+impl CharacterStyle {
+    pub(super) fn read(format: &litchi_ppt::text_format_exception::TextCFException) -> Self {
+        use litchi_ppt::text_format_exception::CFStyle;
+        let style = format.font_style();
+        let flag = |mask: u32, value: fn(&CFStyle) -> bool| {
+            (format.masks() & mask != 0).then(|| style.as_ref().is_some_and(value))
+        };
+        Self {
+            bold: flag(0x0001, CFStyle::bold),
+            italic: flag(0x0002, CFStyle::italic),
+            underline: flag(0x0004, CFStyle::underline),
+            size: format.font_size(),
+            rgb: format
+                .color()
+                .filter(|c| c.kind == litchi_ppt::slide_show_settings::ColorIndexKind::Srgb)
+                .map(|c| [c.red, c.green, c.blue]),
+        }
+    }
+
+    pub(super) fn value(&self, key: &str) -> Option<Value<'static>> {
+        match key {
+            "bold" => self.bold.map(Value::Bool),
+            "italic" => self.italic.map(Value::Bool),
+            "underline" => self
+                .underline
+                .map(|on| Value::Token(if on { "single" } else { "none" })),
+            "size" => self
+                .size
+                .map(|n| Value::Length(crate::value::Length::from_points(i32::from(n)))),
+            "color" => self
+                .rgb
+                .map(|[r, g, b]| Value::Color(crate::value::Color::rgb(r, g, b))),
+            _ => None,
+        }
+    }
+}
+
+fn run_value<'a>(
     format: &litchi_ppt::text_format_exception::TextCFException,
     font: Option<&str>,
     key: &str,
 ) -> Option<Value<'a>> {
-    let style = format.font_style();
-    let flag = |mask: u32, value: fn(&litchi_ppt::text_format_exception::CFStyle) -> bool| {
-        (format.masks() & mask != 0).then(|| style.as_ref().is_some_and(value))
-    };
-    match key {
-        "font.latin" => font.map(|font| Value::Text(Cow::Owned(font.to_owned()))),
-        "size" => format
-            .font_size()
-            .map(|size| Value::Length(crate::value::Length::from_points(i32::from(size)))),
-        "bold" => flag(0x0001, litchi_ppt::text_format_exception::CFStyle::bold).map(Value::Bool),
-        "italic" => {
-            flag(0x0002, litchi_ppt::text_format_exception::CFStyle::italic).map(Value::Bool)
-        },
-        "underline" => flag(
-            0x0004,
-            litchi_ppt::text_format_exception::CFStyle::underline,
-        )
-        .map(|on| Value::Token(if on { "single" } else { "none" })),
-        "color" => format.color().and_then(|color| {
-            (color.kind == litchi_ppt::slide_show_settings::ColorIndexKind::Srgb)
-                .then(|| Value::Color(crate::value::Color::rgb(color.red, color.green, color.blue)))
-        }),
-        _ => None,
+    if key == "font.latin" {
+        font.map(|f| Value::Text(Cow::Owned(f.to_owned())))
+    } else {
+        CharacterStyle::read(format).value(key)
     }
 }
 

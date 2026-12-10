@@ -578,7 +578,8 @@ enum PropKind<'a> {
         /// The map from the shape's anchor coordinates to the slide's.
         space: GroupSpace,
         style: visual::ShapeStyle,
-        paragraph: visual::ParagraphStyle,
+        list: Option<String>,
+        character: super::elements::CharacterStyle,
     },
     /// An element's values, in its table's order.
     Element(Values<'a>),
@@ -619,6 +620,11 @@ impl<'a> Props<'a> {
                     .slide_at(item.slide)?
                     .ok_or_else(|| missing_slide(item.slide))?;
                 let kind = node.property_kind();
+                let paragraph = if matches!(kind, Kind::Shape | Kind::Placeholder) {
+                    visual::ParagraphStyle::read(&slide, shape, 0)?
+                } else {
+                    Default::default()
+                };
                 PropKind::Shape {
                     kind,
                     shape,
@@ -628,11 +634,8 @@ impl<'a> Props<'a> {
                     } else {
                         Default::default()
                     },
-                    paragraph: if matches!(kind, Kind::Shape | Kind::Placeholder) {
-                        visual::ParagraphStyle::read(&slide, shape, 0)?
-                    } else {
-                        Default::default()
-                    },
+                    list: paragraph.list,
+                    character: paragraph.character,
                 }
             },
             Item::Notes(_) => PropKind::Text(node.text_member()?.ok_or_else(vanished)?),
@@ -697,11 +700,14 @@ impl<'a> Props<'a> {
                 shape,
                 space,
                 style,
-                paragraph,
+                list,
+                character,
             } => {
                 let key = kind.spec().props.get(index)?.name;
-                if key == "list" || super::spec::is_character_key(key) {
-                    paragraph.value(key)
+                if key == "list" {
+                    list.clone().map(|s| Value::Text(Cow::Owned(s)))
+                } else if super::spec::is_character_key(key) {
+                    character.value(key)
                 } else {
                     style
                         .value(key)

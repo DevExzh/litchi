@@ -150,7 +150,7 @@ pub(super) fn background(slide: &Slide<'_>) -> Result<Option<String>> {
 
 #[derive(Default)]
 pub(super) struct ParagraphStyle {
-    character: Option<litchi_ppt::text_format_exception::TextCFException>,
+    pub(super) character: crate::format::ppt::elements::CharacterStyle,
     pub(super) list: Option<String>,
     align: Option<&'static str>,
     indent: Option<i32>,
@@ -180,7 +180,8 @@ impl ParagraphStyle {
             .runs()
             .iter()
             .find(|r| r.start <= offset && offset < r.start + r.length)
-            .map(|r| r.format.clone());
+            .map(|r| crate::format::ppt::elements::CharacterStyle::read(&r.format))
+            .unwrap_or_default();
         let Some((level, pf)) = body.paragraph_style_at(offset) else {
             return Ok(Self {
                 character,
@@ -263,7 +264,7 @@ impl ParagraphStyle {
             "indent" => self.indent.map(super::length),
             "marginLeft" => self.margin.map(|v| super::length(i32::from(v))),
             "level" => self.level.map(|v| Value::Int(i64::from(v))),
-            _ => crate::format::ppt::elements::run_value(self.character.as_ref()?, None, key),
+            _ => self.character.value(key),
         }
     }
 }

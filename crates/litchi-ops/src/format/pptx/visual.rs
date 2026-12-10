@@ -27,27 +27,29 @@ use litchi_pptx::shape::appearance::{Appearance, Attribute, Paint};
 #[derive(Default)]
 pub(super) struct Visual(Appearance);
 
-fn paint(fill: Option<&Paint>) -> Option<Value<'static>> {
+fn paint(fill: Option<&Paint>) -> Option<Cow<'static, str>> {
     match fill? {
-        Paint::None => Some(Value::Text(Cow::Borrowed("none"))),
+        Paint::None => Some(Cow::Borrowed("none")),
         Paint::Solid(color) => {
-            super::super::text::drawing_color(color).map(|c| Value::Text(Cow::Owned(c.to_string())))
+            super::super::text::drawing_color(color).map(|c| Cow::Owned(c.to_string()))
         },
         _ => None,
     }
+}
+
+pub(super) fn background(scene: &litchi_pptx::shape::owned::Scene) -> Result<Option<String>> {
+    let appearance = Appearance::of_scene(scene)?;
+    Ok(paint(appearance.fill.as_ref()).map(Cow::into_owned))
 }
 
 impl Visual {
     pub(super) fn of_shape(shape: litchi_pptx::shape::Shape<'_>) -> Result<Self> {
         Ok(Self(Appearance::of_shape(shape)?))
     }
-    pub(super) fn of_scene(scene: &litchi_pptx::shape::owned::Scene) -> Result<Self> {
-        Ok(Self(Appearance::of_scene(scene)?))
-    }
     pub(super) fn value(&self, key: &str) -> Option<Value<'static>> {
         match key {
-            "fill" | "background" => paint(self.0.fill.as_ref()),
-            "line" => paint(self.0.line.as_ref()),
+            "fill" | "background" => paint(self.0.fill.as_ref()).map(Value::Text),
+            "line" => paint(self.0.line.as_ref()).map(Value::Text),
             "geometry" => self.0.geometry.clone().map(|s| Value::Text(Cow::Owned(s))),
             "lineWidth" => self
                 .0

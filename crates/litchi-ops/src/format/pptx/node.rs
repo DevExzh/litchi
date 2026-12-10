@@ -1393,7 +1393,7 @@ impl<'f> Node<'f> {
                 SLIDE_PROPS,
                 PropKind::Slide(
                     slide.facts(self.file)?,
-                    visual::Visual::of_scene(slide.scene(self.file)?)?,
+                    visual::background(slide.scene(self.file)?)?,
                 ),
             ),
             Item::Master(master) if master.listed => {
@@ -1702,7 +1702,7 @@ enum PropKind<'a> {
         metadata: Option<&'a Metadata>,
         theme: Option<&'a litchi_drawingml::theme::Theme>,
     },
-    Slide(&'a SlideFacts, visual::Visual),
+    Slide(&'a SlideFacts, Option<String>),
     Master(&'a MasterFacts),
     Layout(&'a LayoutFacts),
     Shape(Box<TreeProps<'a>>),
@@ -2360,8 +2360,10 @@ impl<'a> Props<'a> {
                     },
                 }
             },
-            PropKind::Slide(facts, visual) => match SlideKey::at(index)? {
-                SlideKey::Background => visual.value("background"),
+            PropKind::Slide(facts, background) => match SlideKey::at(index)? {
+                SlideKey::Background => background
+                    .as_ref()
+                    .map(|s| Value::Text(Cow::Owned(s.clone()))),
                 SlideKey::Transition => facts
                     .transition
                     .as_deref()
