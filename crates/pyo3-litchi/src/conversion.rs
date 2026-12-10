@@ -6,8 +6,8 @@ use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
 use crate::enums::{
-    Category, FileFormat, ImageKind, LocationKind, OnLoss, PropertyGroup, ReasonKind, Severity,
-    ShapeContainerKind, Story, TargetLimit,
+    Category, ChartFeature, FileFormat, ImageKind, LocationKind, OnLoss, PropertyGroup, ReasonKind,
+    Severity, ShapeContainerKind, Story, TargetLimit,
 };
 
 /// Registers conversion result records.
@@ -264,6 +264,10 @@ impl ConversionLocation {
 pub struct ConversionReason {
     /// The reason variant.
     kind: ReasonKind,
+    /// Filename extension that can carry the source feature.
+    extension: Option<String>,
+    /// Unmapped BIFF chart content.
+    chart_feature: Option<ChartFeature>,
     /// The target ceiling for an `ExceedsTargetLimit` finding.
     limit: Option<TargetLimit>,
     /// The observed value or producer-supplied value.
@@ -290,6 +294,8 @@ impl ConversionReason {
         let kind = ReasonKind::from_core(reason);
         let mut result = Self {
             kind,
+            extension: None,
+            chart_feature: None,
             limit: None,
             value: None,
             maximum: None,
@@ -301,6 +307,10 @@ impl ConversionReason {
             detail: None,
         };
         match reason {
+            Core::RequiresXlsm { extension } => result.extension = Some((*extension).to_owned()),
+            Core::ChartFeature { feature } => {
+                result.chart_feature = Some(ChartFeature::from_core(*feature))
+            },
             Core::ExceedsTargetLimit {
                 limit,
                 value,

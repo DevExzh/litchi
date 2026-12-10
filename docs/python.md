@@ -347,6 +347,10 @@ with open("presentation.pptx", "rb") as f:
   (`ConversionReport`).
 - **`ConversionReport`**: `lossless`, `has_dropped`, `omitted_findings`,
   `findings` and `converted` (a typed `Category`-to-count mapping).
+  For a `ReasonKind.RequiresXlsm` finding, `finding.reason.extension` is `".xlsm"`.
+  A `ReasonKind.ChartFeature` finding identifies the affected `ChartFeature` in
+  `finding.reason.chart_feature`. Lost scenarios use `Category.Scenarios` and lost
+  comment threads use `ReasonKind.ThreadedConversation`.
 - **`ConversionFinding`**: `category`, `severity`, `location`, `reason` and
   `detail`. `ConversionLocation` exposes `kind`, optional story/index/sheet,
   table/row/column and range coordinates, shape-container metadata, slide and

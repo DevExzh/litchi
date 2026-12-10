@@ -3,8 +3,6 @@
 
 use std::io::Write;
 
-use litchi_opc::Part as _;
-
 /// One relationship of a part or of the package.
 #[derive(Debug, Clone)]
 pub(super) struct Rel {
@@ -20,7 +18,7 @@ pub(super) struct PartSpec {
     /// The absolute part name, such as `/xl/workbook.xml`.
     pub(super) name: String,
     pub(super) content_type: &'static str,
-    pub(super) data: Vec<u8>,
+    pub(super) data: std::sync::Arc<Vec<u8>>,
     pub(super) rels: Vec<Rel>,
 }
 
@@ -64,26 +62,31 @@ pub(super) fn build_to(
     audit_limits: xml_minifier::audit::Limits,
 ) -> std::io::Result<()> {
     let mut package = litchi_opc::OpcPackage::new();
-    for part in &parts {
+    for part in parts {
         let partname = litchi_opc::PackURI::new(&part.name).map_err(std::io::Error::other)?;
-        let mut xml =
-            litchi_opc::XmlPart::new(partname, part.content_type.to_owned(), part.data.clone());
-        for relationship in &part.rels {
+        let mut authored = litchi_opc::part::PartFactory::load_shared(
+            partname,
+            part.content_type.to_owned(),
+            part.data,
+        )
+        .map_err(std::io::Error::other)?;
+        for relationship in part.rels {
             let mode = if relationship.external {
                 litchi_opc::TargetMode::External
             } else {
                 litchi_opc::TargetMode::Internal
             };
-            xml.rels_mut()
+            authored
+                .rels_mut()
                 .try_add_relationship(
                     relationship.kind.to_owned(),
-                    relationship.target.clone(),
-                    relationship.id.clone(),
+                    relationship.target,
+                    relationship.id,
                     mode,
                 )
                 .map_err(std::io::Error::other)?;
         }
-        package.add_part(Box::new(xml));
+        package.add_part(authored);
     }
     for relationship in package_rels {
         let mode = if relationship.external {

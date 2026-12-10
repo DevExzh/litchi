@@ -1599,7 +1599,7 @@ impl Format {
                             0,
                             0,
                             0,
-                            if *show_value { 2 } else { 0 },
+                            u8::from(!*show_value) << 1,
                             *min_length,
                             *max_length,
                         ]);

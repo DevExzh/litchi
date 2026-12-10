@@ -542,3 +542,22 @@ fn foreign_formatting_is_not_authored() {
     let parsed = read(foreign.as_bytes(), &crate::chart::Limits::DEFAULT).unwrap();
     assert!(!parsed.is_authored(foreign.as_bytes(), &crate::chart::Limits::DEFAULT));
 }
+
+#[test]
+fn signed_elevation_survives_the_chart_authoring_view() {
+    let spec = Spec::new(Variant::new(Kind::Column).with_three_d(true))
+        .with_categories(["A"])
+        .with_series(Series::new("S", vec![1.0]))
+        .with_appearance(Appearance {
+            view_3d: Some((330, 90, None)),
+            ..Default::default()
+        });
+    let chart = spec.to_chart().unwrap();
+    assert_eq!(chart.view_3d.as_ref().unwrap().elevation(), Some(-30));
+    let bytes = Spec::of(&chart).unwrap().to_xml(None).unwrap();
+    assert!(
+        std::str::from_utf8(&bytes)
+            .unwrap()
+            .contains("<c:rotX val=\"-30\"/>")
+    );
+}

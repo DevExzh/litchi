@@ -199,14 +199,14 @@ impl PivotParts {
             parts.push(PartSpec {
                 name: format!("/xl/pivotCache/pivotCacheRecords{id}.xml"),
                 content_type: ct::SML_PIVOT_CACHE_RECORDS,
-                data: write_pivot_cache_records(records)?.into_bytes(),
+                data: write_pivot_cache_records(records)?.into_bytes().into(),
                 rels: Vec::new(),
             });
         }
         parts.push(PartSpec {
             name: format!("/xl/pivotCache/pivotCacheDefinition{id}.xml"),
             content_type: ct::SML_PIVOT_CACHE_DEFINITION,
-            data: definition_xml.into_bytes(),
+            data: definition_xml.into_bytes().into(),
             rels,
         });
         self.caches.insert(
@@ -274,7 +274,7 @@ impl PivotParts {
         self.tables.entry(sheet).or_default().push(PartSpec {
             name: format!("/xl/pivotTables/pivotTable{}.xml", self.table_count),
             content_type: ct::SML_PIVOT_TABLE,
-            data,
+            data: data.into(),
             rels: vec![internal(
                 "rId1".into(),
                 rt::PIVOT_CACHE_DEFINITION,

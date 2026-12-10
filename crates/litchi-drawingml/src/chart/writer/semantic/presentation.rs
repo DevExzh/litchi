@@ -1,6 +1,7 @@
 //! Chart presentation and layout record families.
 
 use super::super::validation::invalid_chart_input;
+use super::super::xml::escaped_text;
 use super::super::xml::{write_bool_element, write_fragment};
 use crate::chart::data::{Layout, TitleText};
 use crate::chart::model::{
@@ -8,7 +9,6 @@ use crate::chart::model::{
 };
 use crate::chart::series::Marker;
 use crate::chart::types::MarkerStyle;
-use litchi_core::xml::escape_xml;
 use std::io::Write;
 
 pub(super) fn write_title<W: Write>(
@@ -101,13 +101,13 @@ pub(super) fn write_title_text<W: Write>(writer: &mut W, title: &TitleText) -> s
             write!(
                 writer,
                 r#"<a:r><a:rPr lang="en-US"/><a:t>{}</a:t></a:r>"#,
-                escape_xml(&rich_text.text)
+                escaped_text(&rich_text.text)
             )?;
             write!(writer, "</a:p></c:rich></c:tx>")?;
         },
         TitleText::Reference(source_ref) => {
             write!(writer, "<c:tx><c:strRef>")?;
-            write!(writer, "<c:f>{}</c:f>", escape_xml(&source_ref.formula))?;
+            write!(writer, "<c:f>{}</c:f>", escaped_text(&source_ref.formula))?;
             write!(writer, "</c:strRef></c:tx>")?;
         },
     }
@@ -117,7 +117,7 @@ pub(super) fn write_title_text<W: Write>(writer: &mut W, title: &TitleText) -> s
 pub(super) fn write_view_3d<W: Write>(writer: &mut W, view: &View3D) -> std::io::Result<()> {
     write!(writer, "<c:view3D>")?;
 
-    if let Some(rot_x) = view.rot_x {
+    if let Some(rot_x) = view.elevation() {
         write!(writer, r#"<c:rotX val="{rot_x}"/>"#)?;
     }
     if let Some(rot_y) = view.rot_y {

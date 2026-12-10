@@ -418,8 +418,8 @@ pub struct Appearance {
     pub marker_color: Option<Rgb>,
     /// The width of line, scatter and radar series lines, in points.
     pub line_width: Option<f64>,
-    /// The 3D view: X rotation (0-90), Y rotation (0-360) and perspective
-    /// (0-240).
+    /// The 3D view: X rotation (0–90 or 270–359 for negative elevations),
+    /// Y rotation (0–360) and perspective (0–240).
     pub view_3d: Option<(u32, u32, Option<u32>)>,
     /// The zero-based points of a waterfall chart drawn as totals (the
     /// running sum) rather than as changes; `None` makes the last point the
@@ -965,7 +965,9 @@ impl Spec {
                 .line_width
                 .is_some_and(|width| !(0.0..=1584.0).contains(&width))
             || appearance.view_3d.is_some_and(|(x, y, perspective)| {
-                x > 90 || y > 360 || perspective.is_some_and(|p| p > 240)
+                (x > 90 && !(270..360).contains(&x))
+                    || y > 360
+                    || perspective.is_some_and(|p| p > 240)
             })
         {
             return invalid("a marker, line width or 3D view value is outside its range");

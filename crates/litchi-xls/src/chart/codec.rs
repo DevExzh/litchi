@@ -48,6 +48,16 @@ struct PendingDrop {
 }
 
 pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
+    parse_with_details(input, limits, None, 0, &mut Default::default())
+}
+
+pub(super) fn parse_with_details(
+    input: &[u8],
+    limits: Limits,
+    mut details: Option<&mut super::ChartDetails>,
+    workbook_offset: usize,
+    repairs: &mut crate::ToleranceReport,
+) -> Result<Chart> {
     let records = ranges_with(input, limits.max_records_per_chart)?;
     if records
         .first()
@@ -65,10 +75,13 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
     let mut series_depth = None;
     let mut current_axis = None;
     let mut axis_depth = None;
+    let mut legend_depth = None;
     let mut group_depth = None;
     let mut cache_kind = None;
     let mut pending_line = None;
     let mut pending_drop: Option<PendingDrop> = None;
+    let mut pending_text: Option<(usize, Option<String>, Option<crate::ObjectLinkTarget>)> = None;
+    let mut mapped_opaque_records = 0usize;
     let mut pending_begin = false;
     for value in records.iter().skip(1).take(records.len() - 2) {
         let data = &input[value.body_start..value.body_end];
@@ -138,6 +151,34 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                             area,
                         });
                 }
+                if pending_text.as_ref().is_some_and(|(d, _, _)| *d == depth)
+                    && let Some((_, Some(text), target)) = pending_text.take()
+                {
+                    use crate::ObjectLinkTarget as T;
+                    if matches!(
+                        target,
+                        Some(T::EntireChart | T::CategoryAxis | T::ValueAxis | T::SeriesAxis)
+                    ) {
+                        mapped_opaque_records += 1;
+                    }
+                    match target {
+                        Some(T::EntireChart) => chart.title = Some(text),
+                        Some(T::CategoryAxis | T::ValueAxis | T::SeriesAxis) => {
+                            if let Some(details) = details.as_deref_mut() {
+                                let index = match target {
+                                    Some(T::CategoryAxis) => 0,
+                                    Some(T::ValueAxis) => 1,
+                                    _ => 2,
+                                };
+                                details.axis_titles[index] = Some(text);
+                            }
+                        },
+                        _ => {},
+                    }
+                }
+                if legend_depth == Some(depth) {
+                    legend_depth = None;
+                }
                 if axis_depth == Some(depth) {
                     current_axis = None;
                     axis_depth = None;
@@ -156,8 +197,20 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                 chart.height = rect.height;
             },
             SHT_PROPS => {
-                exact(data, 4, SHT_PROPS)?;
-                chart.sheet_properties = u32_at(data, 0)?;
+                chart.sheet_properties = match data {
+                    [low, high, blank] => {
+                        repairs.record(
+                            crate::WorkbookDefect::ChartPropertiesPadding,
+                            u32::try_from(workbook_offset + value.start).unwrap_or(u32::MAX),
+                            3,
+                        );
+                        u32::from_le_bytes([*low, *high, *blank, 0])
+                    },
+                    _ => {
+                        exact(data, 4, SHT_PROPS)?;
+                        u32_at(data, 0)?
+                    },
+                };
                 validate_sheet_properties(chart.sheet_properties)?;
             },
             SERIES => {
@@ -213,18 +266,15 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                     .chart_group = u16_at(data, 0)?;
             },
             SERIES_TEXT => {
-                let mut text = Some(parse_short_text(data)?);
-                if let Some(index) = current_series {
+                let text = parse_short_text(data)?;
+                if let Some((_, value, _)) = &mut pending_text {
+                    *value = Some(text);
+                } else if let Some(index) = current_series {
                     let series = chart
                         .series
                         .get_mut(index)
                         .ok_or_else(|| invalid_error(SERIES_TEXT, "Series index is invalid"))?;
-                    if series.name.is_none() {
-                        series.name = text.take();
-                    }
-                }
-                if chart.title.is_none() {
-                    chart.title = text;
+                    series.name.get_or_insert(text);
                 }
             },
             CHART_FORMAT => {
@@ -340,6 +390,29 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                 if u16_at(data, 0)? > 1 {
                     return invalid(AXIS_PARENT, "AxisParent index must be primary or secondary");
                 }
+            },
+            CAT_SER_RANGE => {
+                if let (Some(d), Some(index)) = (details.as_deref_mut(), current_axis)
+                    && data.len() == 8
+                {
+                    let flags = u16_at(data, 6)?;
+                    mapped_opaque_records += 1;
+                    d.category_ranges.insert(
+                        index,
+                        super::CategoryRange {
+                            crossing: u16_at(data, 0)?,
+                            label_interval: u16_at(data, 2)?,
+                            tick_interval: u16_at(data, 4)?,
+                            between: flags & 1 != 0,
+                            maximum: flags & 2 != 0,
+                            reversed: flags & 4 != 0,
+                        },
+                    );
+                }
+                chart.unknown_records.push(Raw {
+                    record_type: CAT_SER_RANGE,
+                    data: data.to_vec(),
+                });
             },
             VALUE_RANGE => {
                 exact(data, 42, VALUE_RANGE)?;
@@ -461,7 +534,18 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                     .map_err(|error| graph_error(PIE_FORMAT, error))?;
                 chart.formatting.push(Format::Pie(format));
             },
+            0x089d if legend_depth.is_some() => {
+                if let Some(details) = details.as_deref_mut() {
+                    details.legend_layout = crate::CrtLayout12::parse(data).ok();
+                    mapped_opaque_records += usize::from(details.legend_layout.is_some());
+                }
+                chart.unknown_records.push(Raw {
+                    record_type: value.kind,
+                    data: data.to_vec(),
+                });
+            },
             LEGEND => {
+                legend_depth = Some(depth + 1);
                 exact(data, 20, LEGEND)?;
                 chart.legend = Some(Legend {
                     x: i32_at(data, 0)?,
@@ -478,7 +562,25 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                     .map_err(|error| graph_error(PLOT_AREA, error))?;
                 chart.plot_area_present = true;
             },
-            DATA_LAB_EXT | DATA_LAB_EXT_CONTENTS | TEXT => chart.data_labels.push(Label {
+            TEXT => {
+                pending_text = Some((depth + 1, None, None));
+                chart.data_labels.push(Label {
+                    record_type: TEXT,
+                    data: data.to_vec(),
+                });
+            },
+            OBJECT_LINK => {
+                if let Some((_, _, target)) = &mut pending_text
+                    && let Ok(link) = crate::ObjectLink::parse(data)
+                {
+                    *target = Some(link.target());
+                }
+                chart.unknown_records.push(Raw {
+                    record_type: OBJECT_LINK,
+                    data: data.to_vec(),
+                });
+            },
+            DATA_LAB_EXT | DATA_LAB_EXT_CONTENTS => chart.data_labels.push(Label {
                 record_type: value.kind,
                 data: data.to_vec(),
             }),
@@ -511,11 +613,12 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
                     data: data.to_vec(),
                 });
             },
-            CONTINUE | SERIES_LIST | CAT_SER_RANGE | DEFAULT_TEXT | FONT_X | OBJECT_LINK
-            | PLOT_GROWTH => chart.unknown_records.push(Raw {
-                record_type: value.kind,
-                data: data.to_vec(),
-            }),
+            CONTINUE | SERIES_LIST | DEFAULT_TEXT | FONT_X | PLOT_GROWTH => {
+                chart.unknown_records.push(Raw {
+                    record_type: value.kind,
+                    data: data.to_vec(),
+                })
+            },
             SI_INDEX => {
                 exact(data, 2, SI_INDEX)?;
                 cache_kind = Some(CacheKind::from_wire(u16_at(data, 0)?).ok_or_else(|| {
@@ -556,6 +659,9 @@ pub(super) fn parse_chart(input: &[u8], limits: Limits) -> Result<Chart> {
         );
     }
     chart.validate(limits)?;
+    if let Some(d) = details {
+        d.unmapped_records = chart.unknown_records.len() - mapped_opaque_records;
+    }
     Ok(chart)
 }
 
@@ -1201,7 +1307,11 @@ pub(super) fn serialize_chart(chart: &Chart, limits: Limits) -> Result<Vec<u8>> 
         push_record(&mut out, LEGEND, &data)?;
     }
     if let Some(title) = &chart.title {
+        push_record(&mut out, TEXT, &[0; 32])?;
+        push_record(&mut out, BEGIN, &[])?;
         push_record(&mut out, SERIES_TEXT, &short_text(title)?)?;
+        push_record(&mut out, OBJECT_LINK, &[1, 0, 0, 0, 0, 0])?;
+        push_record(&mut out, END, &[])?;
     }
     for format in &chart.formatting {
         match format {
@@ -1360,5 +1470,64 @@ mod of_pie_tests {
             assert_eq!(records.iter().filter(|r| r.kind == BOP_POP).count(), 1);
             assert!(!records.iter().any(|r| r.kind == LINE));
         }
+    }
+}
+
+#[cfg(test)]
+mod caption_record_tests {
+    use super::*;
+    use crate::chart::{
+        ChartDetails,
+        package::chart_bof,
+        wire::{record, short_text},
+    };
+
+    #[test]
+    fn unattached_text_does_not_name_a_chart() {
+        let mut bytes = record(BOF, &chart_bof()).unwrap();
+        for (kind, body) in [
+            (TEXT, vec![0; 32]),
+            (BEGIN, vec![]),
+            (SERIES_TEXT, short_text("Note").unwrap()),
+            (END, vec![]),
+            (EOF, vec![]),
+        ] {
+            bytes.extend(record(kind, &body).unwrap());
+        }
+        let chart = parse_chart(&bytes, Limits::default()).unwrap();
+        assert!(chart.title.is_none());
+    }
+    #[test]
+    fn mapped_caption_and_legend_records_are_still_retained() {
+        let mut bytes = record(BOF, &chart_bof()).unwrap();
+        let mut layout = [0; 60];
+        layout[..2].copy_from_slice(&0x089du16.to_le_bytes());
+        for (kind, body) in [
+            (TEXT, vec![0; 32]),
+            (BEGIN, vec![]),
+            (SERIES_TEXT, short_text("Revenue").unwrap()),
+            (OBJECT_LINK, vec![1, 0, 0, 0, 0, 0]),
+            (END, vec![]),
+            (LEGEND, vec![0; 20]),
+            (BEGIN, vec![]),
+            (0x089d, layout.to_vec()),
+            (END, vec![]),
+            (EOF, vec![]),
+        ] {
+            bytes.extend(record(kind, &body).unwrap());
+        }
+        let mut details = ChartDetails::default();
+        let chart = parse_with_details(
+            &bytes,
+            Limits::default(),
+            Some(&mut details),
+            0,
+            &mut Default::default(),
+        )
+        .unwrap();
+        assert_eq!(chart.title.as_deref(), Some("Revenue"));
+        assert!(details.legend_layout.is_some());
+        assert_eq!(chart.unknown_records.len(), 2);
+        assert_eq!(details.unmapped_records, 0);
     }
 }

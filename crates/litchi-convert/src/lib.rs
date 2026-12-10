@@ -47,8 +47,8 @@ pub use error::{Error, LeafError, LimitKind, Result, Unsupported};
 pub use litchi_core::FileFormat;
 pub use options::{ImagePolicy, Limits, OnLoss, Options, ReopenLimits};
 pub use report::{
-    Category, Converted, Finding, ImageKind, Location, PropertyGroup, Reason, Report, Severity,
-    ShapeContainer, Story, TargetLimit,
+    Category, ChartFeature, Converted, Finding, ImageKind, Location, PropertyGroup, Reason, Report,
+    Severity, ShapeContainer, Story, TargetLimit,
 };
 
 /// Integration with the unified file handle. Callers must check the source and
@@ -146,7 +146,7 @@ pub mod opened {
                 },
                 #[cfg(feature = "sheet")]
                 (Self::Xls(book), FileFormat::Xlsx) => {
-                    publish!(crate::sheet::xls_to_xlsx(book, options))
+                    crate::sheet::xls_to_xlsx_bytes(book, options)
                 },
                 #[cfg(feature = "slide")]
                 (Self::Ppt(ppt), FileFormat::Pptx) => {

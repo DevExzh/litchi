@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use litchi_biff::{Limits as BiffLimits, Records};
-use litchi_ograph::chart::{Kind as GraphChartKind, Ref as GraphChartRef, Refs as GraphCharts};
+use litchi_ograph::chart::{Kind as GraphChartKind, Ref as GraphChartRef};
 use litchi_ole_common::object::{
     Edit as ObjectEditor, Limits as ObjectLimits, OpenOptions, Package as ObjectPackage, Targets,
 };
@@ -15,9 +15,8 @@ use litchi_ole_common::object::{
 use super::chart_area;
 #[cfg(test)]
 use super::codec::serialize_chart;
-use super::codec::{parse_chart, patch_chart_data};
+use super::codec::{parse_with_details, patch_chart_data};
 use super::model::{CacheKind, Chart, Formula, Limits, Location, Role, Selector, Value};
-#[cfg(test)]
 use super::wire::EOF;
 use super::wire::{
     BOF, BOUNDSHEET, CHART, EXTERN_SHEET, LBL, OBJ, RR_TAB_ID, SUP_BOOK, WINDOW1,
@@ -37,11 +36,26 @@ pub struct Entry {
 
 #[derive(Clone)]
 struct StoredChart {
+    repairs: crate::ToleranceReport,
     entry: Entry,
+    details: super::ChartDetails,
     start: usize,
     end: usize,
     #[cfg(test)]
     object: Option<(usize, usize)>,
+}
+
+fn remember_repairs(package: &crate::Package, charts: &[StoredChart]) {
+    let mut sheets = std::collections::BTreeMap::<usize, crate::ToleranceReport>::new();
+    for chart in charts.iter().filter(|chart| !chart.repairs.is_clean()) {
+        sheets
+            .entry(chart.entry.location.sheet_index())
+            .or_default()
+            .absorb(chart.repairs.clone());
+    }
+    for (sheet, report) in sheets {
+        package.record_chart_repairs(sheet, report);
+    }
 }
 
 const UNSUPPORTED_AUTHORING_REASON: &str = "fresh and replacement XLS chart authoring requires the complete Office-compatible BIFF chart grammar";
@@ -111,7 +125,10 @@ impl Edit {
         if workbook.len() > limits.max_workbook_bytes {
             return invalid(CHART, "Workbook stream exceeds chart editor limit");
         }
-        let charts = parse_workbook_charts(&workbook, limits, None)?;
+        let charts = parse_workbook_charts(&workbook, limits, None, false)?;
+        if let Some(package) = &base {
+            remember_repairs(package, &charts);
+        }
         Ok(Self {
             base,
             package: Some(package),
@@ -770,13 +787,30 @@ impl Edit {
     }
 
     #[cfg(test)]
-    fn commit_fixture(&mut self, original: &[StoredChart], desired: Vec<Entry>) -> Result<()> {
+    fn commit_fixture(&mut self, original: &[StoredChart], mut desired: Vec<Entry>) -> Result<()> {
         if desired.len() > self.limits.max_charts {
             return invalid(CHART, "chart count exceeds limit");
         }
         let workbook = rewrite_workbook_charts(&self.workbook, original, &desired, self.limits)?;
-        let reparsed = parse_workbook_charts(&workbook, self.limits, None)?;
+        let reparsed = parse_workbook_charts(&workbook, self.limits, None, false)?;
         let actual = reparsed.iter().map(|v| v.entry.clone()).collect::<Vec<_>>();
+        // A serialized title also contributes its Text and ObjectLink
+        // records to the parser's retained formatting and opaque records.
+        for entry in &mut desired {
+            if entry.chart.title.is_some() {
+                entry.chart.data_labels.insert(
+                    0,
+                    super::Label {
+                        record_type: super::wire::TEXT,
+                        data: vec![0; 32],
+                    },
+                );
+                entry.chart.unknown_records.push(super::Raw {
+                    record_type: super::wire::OBJECT_LINK,
+                    data: vec![1, 0, 0, 0, 0, 0],
+                });
+            }
+        }
         if actual != desired {
             return invalid(
                 CHART,
@@ -797,7 +831,7 @@ impl Edit {
         if workbook.len() > self.limits.max_workbook_bytes {
             return invalid(CHART, "rewritten Workbook exceeds limit");
         }
-        let charts = parse_workbook_charts(&workbook, self.limits, None)?;
+        let charts = parse_workbook_charts(&workbook, self.limits, None, false)?;
         let workbook: Arc<[u8]> = workbook.into();
         self.package
             .as_mut()
@@ -936,6 +970,34 @@ impl crate::Package {
     /// Returns a typed error for an invalid position, a malformed chart, or a
     /// workbook or chart exceeding the chart reader's bounds.
     pub fn sheet_charts(&self, sheet: usize) -> crate::package::Result<Vec<Entry>> {
+        Ok(self
+            .read_sheet_charts(sheet, false)?
+            .into_iter()
+            .map(|stored| stored.entry)
+            .collect())
+    }
+
+    /// Read charts and their additional layout and caption properties in drawing order.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same sheet, record and limit errors as [`Self::sheet_charts`].
+    pub fn sheet_charts_with_details(
+        &self,
+        sheet: usize,
+    ) -> crate::package::Result<Vec<(Entry, super::ChartDetails)>> {
+        Ok(self
+            .read_sheet_charts(sheet, true)?
+            .into_iter()
+            .map(|stored| (stored.entry, stored.details))
+            .collect())
+    }
+
+    fn read_sheet_charts(
+        &self,
+        sheet: usize,
+        details: bool,
+    ) -> crate::package::Result<Vec<StoredChart>> {
         if self.sheet_catalog()?.get(sheet).is_none() {
             return Err(crate::package::Error::Reader(Error::WorksheetNotFound(
                 sheet.to_string(),
@@ -953,11 +1015,10 @@ impl crate::Package {
                 maximum: limits.max_workbook_bytes as u64,
             }));
         }
-        Ok(parse_workbook_charts(&bytes, limits, Some(sheet))
-            .map_err(crate::package::Error::Reader)?
-            .into_iter()
-            .map(|stored| stored.entry)
-            .collect())
+        let charts = parse_workbook_charts(&bytes, limits, Some(sheet), details)
+            .map_err(crate::package::Error::Reader)?;
+        remember_repairs(self, &charts);
+        Ok(charts)
     }
 
     /// Start a chart edit of this package with the default chart bounds.
@@ -1413,6 +1474,7 @@ fn parse_workbook_charts(
     input: &[u8],
     limits: Limits,
     selected: Option<usize>,
+    include_details: bool,
 ) -> Result<Vec<StoredChart>> {
     let (_, sheets) = bindings(input)?;
     let mut output = Vec::new();
@@ -1427,8 +1489,18 @@ fn parse_workbook_charts(
             if chart_ref.kind() != GraphChartKind::Excel {
                 return invalid(BOF, "chart sheet uses a non-Excel chart grammar");
             }
-            let chart = parse_chart(chart_ref.as_bytes(), limits)?;
+            let mut details = super::ChartDetails::default();
+            let mut repairs = crate::ToleranceReport::default();
+            let chart = parse_with_details(
+                chart_ref.as_bytes(),
+                limits,
+                include_details.then_some(&mut details),
+                sheet.start,
+                &mut repairs,
+            )?;
             output.push(StoredChart {
+                repairs,
+                details,
                 entry: Entry {
                     location: Location::ChartSheet {
                         sheet_index: sheet.index,
@@ -1446,61 +1518,77 @@ fn parse_workbook_charts(
             continue;
         }
         let bytes = &input[sheet.start..sheet.end];
-        let records = ranges(bytes)?;
-        let mut chart_objects = Vec::new();
-        let mut used = HashSet::new();
-        for value in records {
-            if value.kind == OBJ
-                && let Some(id) = parse_chart_object(&bytes[value.body_start..value.body_end])?
-            {
-                let start = sheet
-                    .start
-                    .checked_add(value.start)
-                    .ok_or_else(|| Error::InvalidData("object start offset overflow".into()))?;
-                let end = sheet
-                    .start
-                    .checked_add(value.end)
-                    .ok_or_else(|| Error::InvalidData("object end offset overflow".into()))?;
-                chart_objects.push((id, start, end));
+        // The worksheet's BIFF records have a workbook budget. Apply the
+        // per-chart record ceiling only to its nested chart BOF…EOF.
+        let mut pending_object = None;
+        let mut chart_start = None;
+        let mut depth = 0_usize;
+        for record in workbook_records(bytes)? {
+            let record = record.map_err(|error| Error::InvalidData(error.to_string()))?;
+            let offset = record.offset();
+            let end = sheet.start + offset + record.encoded().len();
+            match record.kind().get() {
+                OBJ if depth == 1 => {
+                    pending_object = parse_chart_object(record.payload())?
+                        .map(|id| (id, sheet.start + offset, end));
+                },
+                BOF => {
+                    if depth == 1 && is_chart_bof(record.payload()) {
+                        chart_start = Some(offset);
+                    }
+                    depth += 1;
+                },
+                EOF => {
+                    depth = depth
+                        .checked_sub(1)
+                        .ok_or_else(|| invalid_error(EOF, "unmatched worksheet EOF"))?;
+                    if depth != 1 {
+                        continue;
+                    }
+                    let Some(start) = chart_start.take() else {
+                        continue;
+                    };
+                    let object = pending_object.take().ok_or_else(|| {
+                        invalid_error(OBJ, "embedded chart BOF has no preceding chart Obj/FtCmo")
+                    })?;
+                    if output.len() >= limits.max_charts {
+                        return invalid(CHART, "chart count exceeds limit");
+                    }
+                    let chart_ref = GraphChartRef::open(
+                        &input[sheet.start + start..end],
+                        chart_scan_limits(limits),
+                    )
+                    .map_err(|error| graph_error(BOF, error))?;
+                    let mut details = super::ChartDetails::default();
+                    let mut repairs = crate::ToleranceReport::default();
+                    let chart = parse_with_details(
+                        chart_ref.as_bytes(),
+                        limits,
+                        include_details.then_some(&mut details),
+                        sheet.start + start,
+                        &mut repairs,
+                    )?;
+                    output.push(StoredChart {
+                        repairs,
+                        details,
+                        entry: Entry {
+                            location: Location::Embedded {
+                                sheet_index: sheet.index,
+                                object_id: object.0,
+                            },
+                            chart,
+                        },
+                        start: sheet.start + start,
+                        end,
+                        #[cfg(test)]
+                        object: Some((object.1, object.2)),
+                    });
+                },
+                _ => {},
             }
         }
-        let charts = GraphCharts::open_workbook(bytes, chart_scan_limits(limits))
-            .map_err(|error| graph_error(BOF, error))?;
-        for chart_ref in charts {
-            let chart_ref = chart_ref.map_err(|error| graph_error(BOF, error))?;
-            if chart_ref.kind() != GraphChartKind::Excel {
-                return invalid(BOF, "embedded chart uses a non-Excel chart grammar");
-            }
-            let start = sheet
-                .start
-                .checked_add(chart_ref.offset())
-                .ok_or_else(|| Error::InvalidData("chart start offset overflow".into()))?;
-            let end = start
-                .checked_add(chart_ref.as_bytes().len())
-                .ok_or_else(|| Error::InvalidData("chart end offset overflow".into()))?;
-            let object = chart_objects
-                .iter()
-                .rev()
-                .find(|(id, _, object_end)| *object_end <= start && !used.contains(id))
-                .copied()
-                .ok_or_else(|| {
-                    invalid_error(OBJ, "embedded chart BOF has no preceding chart Obj/FtCmo")
-                })?;
-            used.insert(object.0);
-            let chart = parse_chart(chart_ref.as_bytes(), limits)?;
-            output.push(StoredChart {
-                entry: Entry {
-                    location: Location::Embedded {
-                        sheet_index: sheet.index,
-                        object_id: object.0,
-                    },
-                    chart,
-                },
-                start,
-                end,
-                #[cfg(test)]
-                object: Some((object.1, object.2)),
-            });
+        if depth != 0 {
+            return invalid(BOF, "worksheet substream has no matching EOF");
         }
     }
     if output.len() > limits.max_charts {
@@ -1707,16 +1795,31 @@ struct Sheet {
     kind: u8,
     name: String,
 }
+fn workbook_records(input: &[u8]) -> Result<Records<'_>> {
+    Records::new(
+        input,
+        BiffLimits {
+            max_input_bytes: input.len().max(1),
+            ..BiffLimits::default()
+        },
+    )
+    .map_err(|e| Error::InvalidData(e.to_string()))
+}
+
 fn bindings(input: &[u8]) -> Result<(Vec<(usize, usize)>, Vec<Sheet>)> {
     let mut refs = Vec::new();
-    for value in ranges(input)? {
-        if value.kind == BOUNDSHEET {
-            let data = &input[value.body_start..value.body_end];
+    for value in workbook_records(input)? {
+        let value = value.map_err(|e| Error::InvalidData(e.to_string()))?;
+        if value.kind().get() == EOF {
+            break;
+        }
+        if value.kind().get() == BOUNDSHEET {
+            let data = value.payload();
             if data.len() < 8 {
                 return invalid(BOUNDSHEET, "BoundSheet is truncated");
             }
             refs.push((
-                value.start + 4,
+                value.offset() + 4,
                 u32_at(data, 0)? as usize,
                 data[5],
                 bound_sheet_name(data)?,

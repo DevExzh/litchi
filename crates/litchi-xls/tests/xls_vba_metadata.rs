@@ -188,3 +188,27 @@ fn writer_rejects_invalid_code_names_and_unscoped_sheet_names() {
             .is_err()
     );
 }
+
+#[test]
+fn incomplete_vba_storage_cannot_be_published_as_a_standalone_project() {
+    use std::io::Cursor;
+    let original = litchi_xls::Package::new().unwrap().to_bytes().unwrap();
+    let mut source = litchi_cfb::OleFile::open(Cursor::new(original), Default::default()).unwrap();
+    let mut writer = litchi_cfb::writer::OleWriter::new();
+    writer
+        .create_stream_owned(&["Workbook"], source.open_stream(&["Workbook"]).unwrap())
+        .unwrap();
+    writer
+        .create_stream(&["_VBA_PROJECT_CUR", "PROJECT"], b"ID=project")
+        .unwrap();
+    let mut output = Cursor::new(Vec::new());
+    writer.write_to(&mut output).unwrap();
+    let book = litchi_xls::Package::from_bytes(output.get_ref()).unwrap();
+    assert!(book.has_vba_project().unwrap());
+    assert!(matches!(
+        book.vba_project_bin(),
+        Err(litchi_xls::package::Error::Cfb(
+            litchi_cfb::OleError::StreamNotFound
+        ))
+    ));
+}
