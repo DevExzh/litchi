@@ -45,6 +45,9 @@ impl Snapshot {
 
     /// Read the physical section ranges of an admitted document-edit snapshot.
     /// Paragraph and run coordinates continue to refer to that exact XML.
+    /// Section ranges address that XML even when markup-compatibility
+    /// processing changes it; a section whose range cannot be proven has none,
+    /// and its layout edit is refused.
     ///
     /// # Errors
     /// Returns a document storage, XML or section-limit error.
@@ -53,7 +56,7 @@ impl Snapshot {
         limits: &Limits,
     ) -> crate::document::Result<Self> {
         let xml = document.shared_xml()?;
-        let inventory = Inventory::parse(&xml, limits)?;
+        let inventory = Inventory::parse(&xml, limits)?.bind_source_spans(&xml, limits);
         Ok(Self {
             xml,
             inventory,

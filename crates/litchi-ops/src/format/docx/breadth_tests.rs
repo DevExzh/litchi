@@ -98,6 +98,41 @@ fn section_geometry_is_scoped_and_survives_publication() {
 }
 
 #[test]
+fn section_edits_address_the_source_when_markup_compatibility_strips_attributes() {
+    // An ignorable namespace that is not understood is removed before the
+    // section inventory is read, which shifts every later offset.
+    let xml = format!(
+        r#"<w:document xmlns:w="{W}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:litchi:ignorable" mc:Ignorable="x"><w:body><w:p x:id="first"><w:pPr><w:sectPr x:id="local"><w:type w:val="continuous"/><w:sectPrChange w:id="1" w:author="Ada"><w:sectPr><w:type w:val="oddPage"/></w:sectPr></w:sectPrChange></w:sectPr></w:pPr><w:r x:id="run"><w:t>One</w:t></w:r></w:p><w:p x:id="second"><w:r><w:t>Two</w:t></w:r></w:p><w:sectPr x:id="final"><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>"#
+    );
+    for eager in [false, true] {
+        let file = crate::open_bytes_with(
+            package(&xml, None),
+            &OpenOptions::new().source_mode(if eager {
+                SourceMode::Eager
+            } else {
+                SourceMode::Auto
+            }),
+        )
+        .unwrap();
+        assert_eq!(values(&file, "/section[1]")["type"], "continuous");
+        let file = put(&file, "/section[1]", "type", "nextPage");
+        let file = put(&file, "/body/section[1]", "orientation", "landscape");
+        let reopened = reopened(&file);
+        assert_eq!(values(&reopened, "/section[1]")["type"], "nextPage");
+        assert_eq!(values(&reopened, "/section[2]")["orientation"], "landscape");
+        let xml = doc_xml(&file);
+        for kept in [
+            r#"x:id="first""#,
+            r#"x:id="local""#,
+            r#"x:id="final""#,
+            "<w:sectPrChange",
+        ] {
+            assert!(xml.contains(kept), "{kept}");
+        }
+    }
+}
+
+#[test]
 fn floating_and_embedded_objects_read_without_payloads() {
     for eager in [false, true] {
         let file = document(eager);

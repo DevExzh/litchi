@@ -405,6 +405,27 @@ impl Inventory {
             .map(|section| section.property(property))
     }
 
+    /// Bind the private source ranges to `raw`, the main-document XML this
+    /// inventory was parsed from.
+    ///
+    /// The descriptors come from the markup-compatibility-processed XML, so
+    /// their ranges are offsets into that processed copy. When processing
+    /// removed ignorable attributes or declarations, those offsets do not
+    /// address `raw`. The raw XML is then scanned on its own: when it yields
+    /// the same descriptors, its ranges are taken; otherwise no section keeps
+    /// a range, and a layout edit is refused rather than splicing at a
+    /// shifted offset.
+    pub(crate) fn bind_source_spans(self, raw: &[u8], limits: &Limits) -> Self {
+        let aligned = scan_visible_document(raw, limits)
+            .ok()
+            .filter(|unprocessed| unprocessed.sections == self.sections);
+        let sources = match aligned {
+            Some(unprocessed) => unprocessed.sources,
+            None => Arc::from(vec![None; self.sections.len()].into_boxed_slice()),
+        };
+        Self { sources, ..self }
+    }
+
     /// Whether two inventories share the immutable descriptor allocation.
     #[must_use]
     pub fn shares_allocation_with(&self, other: &Self) -> bool {
