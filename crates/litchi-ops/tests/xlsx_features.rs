@@ -1273,3 +1273,37 @@ fn excel_table_totals_check_only_the_worksheet_records_below_the_table() {
         }
     }
 }
+
+#[test]
+fn native_excel_controls_survive_a_view_edit_byte_for_byte() {
+    let bytes =
+        include_bytes!("../../../test-data/microsoft-office/excel/excel-form-controls.xlsx");
+    let file = litchi_ops::open_bytes(bytes.to_vec()).unwrap();
+    let changed = file
+        .set(
+            "/sheet[1]",
+            props! {litchi_ops::Key::wire("freeze")=>"C2",litchi_ops::Key::wire("zoom")=>125},
+        )
+        .unwrap();
+    let controls = |source: &[u8]| {
+        let pkg = litchi_opc::OpcPackage::from_bytes(source, Default::default()).unwrap();
+        let xml = pkg
+            .get_part(&litchi_opc::PackURI::new("/xl/worksheets/sheet1.xml").unwrap())
+            .unwrap()
+            .blob();
+        let start = xml
+            .windows(b"<mc:AlternateContent".len())
+            .position(|s| s == b"<mc:AlternateContent")
+            .unwrap();
+        let end = xml[start..]
+            .windows(b"</mc:AlternateContent>".len())
+            .position(|s| s == b"</mc:AlternateContent>")
+            .unwrap();
+        xml[start..start + end + b"</mc:AlternateContent>".len()].to_vec()
+    };
+    assert_eq!(controls(bytes), controls(&changed.to_bytes().unwrap()));
+    assert_eq!(
+        prop(&reopen(&changed, false), "/sheet[1]", "freeze").as_deref(),
+        Some("C2")
+    );
+}

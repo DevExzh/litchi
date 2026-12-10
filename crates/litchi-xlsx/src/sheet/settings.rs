@@ -427,7 +427,7 @@ fn set_child(
 }
 
 fn edit_sheet(xml: &[u8], change: &Change) -> Result<Vec<u8>> {
-    let layout = WorksheetLayout::scan(xml)?;
+    let layout = WorksheetLayout::for_settings(xml)?;
     let mut edits = Vec::new();
     for (name, requested) in [
         ("sheetPr", change.tab_color.is_some()),
