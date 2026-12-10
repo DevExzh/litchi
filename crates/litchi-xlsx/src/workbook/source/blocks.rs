@@ -359,6 +359,87 @@ impl SourceWorksheet {
         self.finish_result(value)
     }
 
+    /// Worksheet properties stored outside the cell grid.
+    pub fn sheet_properties(&self) -> Result<Option<crate::sheet::properties::SheetProperties>> {
+        self.finish_result(
+            self.blocks()
+                .and_then(|blocks| crate::sheet::properties::parse_sheet_properties(blocks.xml())),
+        )
+    }
+
+    /// Sheet protection and protected ranges stored outside the cell grid.
+    pub fn protection(&self) -> Result<crate::sheet_protection::Metadata> {
+        self.finish_result(
+            self.blocks()
+                .and_then(|blocks| crate::sheet_protection::parse_protection(blocks.xml())),
+        )
+    }
+
+    /// Merged rectangles from the worksheet blocks, without decoding cell values.
+    pub fn merge_ranges(&self) -> Result<Vec<litchi_sheet::Rect>> {
+        self.finish_result(self.blocks().and_then(|blocks| {
+            let store = crate::raw::worksheet::parse(blocks.xml(), || Ok(None))?;
+            Ok(store.merges().collect())
+        }))
+    }
+
+    /// PivotTable definitions belonging to this worksheet, in relationship order.
+    pub fn pivot_tables(&self) -> Result<Vec<crate::pivot::PivotTable>> {
+        use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+        self.read_related(
+            &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
+            ct::SML_PIVOT_TABLE,
+            super::super::worksheet::parse_pivot,
+        )
+    }
+
+    /// Slicers belonging to this worksheet, in relationship and document order.
+    pub fn slicer_views(&self) -> Result<Vec<crate::slicer::Slicer>> {
+        use crate::slicer_cache::views::{SLICERS_CONTENT_TYPE, SLICERS_RELATIONSHIP_TYPE};
+        let parts = self.read_related(
+            &[SLICERS_RELATIONSHIP_TYPE],
+            SLICERS_CONTENT_TYPE,
+            crate::slicer::read_views,
+        )?;
+        Ok(parts.into_iter().flat_map(|part| part.slicers).collect())
+    }
+
+    /// Sparkline groups in worksheet order.
+    pub fn sparkline_groups(&self) -> Result<Vec<crate::sheet::sparklines::Group>> {
+        self.finish_result(
+            self.blocks()
+                .and_then(|block| super::super::worksheet::parse_sparklines(block.xml())),
+        )
+    }
+
+    fn read_related<T>(
+        &self,
+        types: &[&str],
+        content_type: &str,
+        parse: fn(&[u8]) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        self.owner.execution_check()?;
+        let result = (|| {
+            let sheet = self.owner.package.part(&self.data.part_uri)?;
+            super::super::worksheet::related_names(sheet.rels(), types)?
+                .into_iter()
+                .map(|uri| {
+                    let part = self.owner.package.part(&uri)?;
+                    if part.content_type() != content_type {
+                        return Err(invalid("unexpected worksheet object content type"));
+                    }
+                    let bytes = part.data()?;
+                    crate::source_limits::validate_xml_limits(
+                        bytes.as_bytes(),
+                        self.owner.package.read_limits(),
+                    )?;
+                    parse(bytes.as_bytes())
+                })
+                .collect()
+        })();
+        self.finish_result(result)
+    }
+
     /// Parse the worksheet's ordinary sheet-view collection.
     ///
     /// Served from the retained blocks outside `sheetData`, as for

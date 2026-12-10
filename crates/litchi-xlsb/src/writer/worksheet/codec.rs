@@ -30,7 +30,7 @@ impl Worksheet {
     ///
     /// [MS-XLSB] 2.4.864 + spec example 3.7.21: 23 bytes total
     /// Structure: flags (3 bytes) + brtcolorTab (8 bytes) + rwSync (4) + colSync (4) + strName (4)
-    pub(super) fn write_ws_properties<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
+    pub(crate) fn write_ws_properties<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
         let mut data = Vec::new();
         let mut temp_writer = Encoder::new(&mut data, crate::raw::Limits::DEFAULT);
 
@@ -789,7 +789,7 @@ impl Worksheet {
     }
 
     /// Write sheet protection if configured.
-    pub(super) fn write_sheet_protection<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
+    pub(crate) fn write_sheet_protection<W: Write>(&self, writer: &mut Encoder<W>) -> Result<()> {
         let Some(ref prot) = self.sheet_protection else {
             return Ok(());
         };

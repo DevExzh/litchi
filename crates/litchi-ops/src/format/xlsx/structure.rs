@@ -65,6 +65,10 @@ impl Xlsx {
         // The element kind first: a kind the
         // workbook cannot add is `unsupported_element` whatever its parent;
         // an addable kind under the wrong parent is `unsupported_type`.
+        if node.kind_name().eq_ignore_ascii_case("namedrange") {
+            let parent = resolve_path(self, &parent)?;
+            return self.add_name(&parent, node, limits);
+        }
         let kind = new_kind(node.kind_name(), node.props())?;
         let parent = resolve_path(self, &parent)?;
         if matches!(kind, NewKind::Chart) {
@@ -92,7 +96,8 @@ impl Xlsx {
             .with_format(FileFormat::Xlsx));
         }
         let placement = node.placement().cloned();
-        let properties = super::sheet_write::admit_sheet_properties(Operation::Add, node.props())?;
+        let (tab, settings) = crate::format::workbook::settings::split_add(node.props());
+        let properties = super::sheet_write::admit_sheet_properties(Operation::Add, &tab)?;
         let name = match properties.name {
             Some(name) => name,
             None => {
@@ -124,7 +129,39 @@ impl Xlsx {
         let native = edit.commit().map_err(native_error)?;
         let commit =
             Commit::from_native_with_limit(self, source, native, limits.max_snapshot_bytes())?;
-        Ok((commit, sheet_path(position)))
+        let path = sheet_path(position);
+        if settings.is_empty() {
+            return Ok((commit, path));
+        }
+        let first_charge = commit.snapshot_bytes();
+        let (middle, source, _, _) = commit.into_parts();
+        let target = crate::IntoTarget::into_target(&path)?;
+        let second = middle
+            .try_set_sheet(&target, &settings, limits)?
+            .ok_or_else(|| {
+                Error::new(
+                    Code::InternalError,
+                    "the created worksheet could not be selected",
+                )
+            })?;
+        let charge = first_charge.max(second.snapshot_bytes());
+        let (after, _, target, _) = second.into_parts();
+        let excess = charge.saturating_sub(
+            source
+                .retained_bytes()
+                .saturating_add(target.retained_bytes()),
+        );
+        let result = Commit::from_metadata(
+            self,
+            after,
+            source,
+            target,
+            true,
+            1,
+            excess,
+            limits.max_snapshot_bytes(),
+        )?;
+        Ok((result, path))
     }
 
     /// Remove one worksheet selected by a structural path.
@@ -146,6 +183,9 @@ impl Xlsx {
     }
 
     fn remove_inner<'p>(&self, target: TargetArg<'p>, limits: &SemanticLimits) -> Result<Commit> {
+        if let Some(commit) = self.edit_name(&target, None, limits)? {
+            return Ok(commit);
+        }
         if let Some(commit) = self.try_remove_run(&target, limits)? {
             return Ok(commit);
         }

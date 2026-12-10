@@ -77,6 +77,33 @@ impl Paragraph {
         parse_inline_images(self.xml_bytes())
     }
 
+    /// Embedded OLE descriptors in addressable runs, in document order.
+    /// Preview and embedded part payloads remain unopened.
+    ///
+    /// # Errors
+    /// Returns an error for malformed object markup or a resource limit.
+    pub fn embedded_objects(&self) -> Result<Vec<crate::object::EmbeddedObject>> {
+        let _parser_admission = self.parser_admission()?;
+        let has_object = |xml: &[u8]| xml.windows(6).any(|name| name == b"object");
+        let mut objects = Vec::new();
+        if has_object(self.xml_bytes()) {
+            for run in self
+                .addressable_runs()?
+                .into_iter()
+                .filter(|run| has_object(run.xml_bytes()))
+            {
+                for content in run.contents()? {
+                    if let crate::RunContent::EmbeddedObject(object) = content
+                        && (object.ole_r_id().is_some() || object.prog_id().is_some())
+                    {
+                        objects.push(*object);
+                    }
+                }
+            }
+        }
+        Ok(objects)
+    }
+
     /// The charts drawn in this paragraph (`w:drawing` elements holding a
     /// `c:chart` or an extended `cx:chart`), in document order.
     ///
@@ -505,6 +532,7 @@ impl Paragraph {
         let mut capture = None::<(usize, usize, bool)>;
         // The depth of an open `w:t`.
         let mut text_at = None::<usize>;
+        let mut tab_stops_at = None;
         let mut pieces: Vec<TextPiece> = Vec::new();
         let push_text = |pieces: &mut Vec<TextPiece>, text: &str| {
             if let Some(TextPiece::Text(last)) = pieces.last_mut() {
@@ -546,13 +574,26 @@ impl Paragraph {
                             capture = Some((start, depth, false));
                         } else if is_omml_name(&namespace, element.name(), b"oMathPara") {
                             capture = Some((start, depth, true));
-                        } else if word && element.local_name().as_ref() == b"t" {
-                            text_at = Some(depth);
+                        } else if word {
+                            match element.local_name().as_ref() {
+                                b"tabs" => tab_stops_at = Some(depth),
+                                b"tab" if tab_stops_at.is_none() => push_text(&mut pieces, "\t"),
+                                b"br" | b"cr" if tab_stops_at.is_none() => {
+                                    push_text(&mut pieces, "\n")
+                                },
+                                b"t" => text_at = Some(depth),
+                                _ => {},
+                            }
                         }
                     }
                 },
                 Event::Empty(element) => {
                     nodes += 1;
+                    if nodes > MAX_NODES || depth >= MAX_DEPTH {
+                        return Err(Error::InvalidFormat(
+                            "Office Math scan limit exceeded".into(),
+                        ));
+                    }
                     if capture.is_some() {
                         continue;
                     }
@@ -564,7 +605,7 @@ impl Paragraph {
                         pieces.push(TextPiece::MathParagraph(omml_equation_xml_range(
                             xml, start, end,
                         )?));
-                    } else if word {
+                    } else if word && tab_stops_at.is_none() {
                         match element.local_name().as_ref() {
                             b"tab" => push_text(&mut pieces, "\t"),
                             b"br" | b"cr" => push_text(&mut pieces, "\n"),
@@ -593,6 +634,9 @@ impl Paragraph {
                             TextPiece::Equation(omml)
                         });
                         capture = None;
+                    }
+                    if tab_stops_at == Some(depth) {
+                        tab_stops_at = None;
                     }
                     if text_at == Some(depth) {
                         text_at = None;

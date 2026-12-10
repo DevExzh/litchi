@@ -10,6 +10,7 @@
 
 mod model;
 mod parse;
+pub(crate) use parse::parse_brt_color;
 
 #[cfg(test)]
 mod tests;

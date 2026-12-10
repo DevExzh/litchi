@@ -442,9 +442,6 @@ fn xls(bytes: &[u8]) -> Book {
             litchi_xls::DefinedNameKind::BuiltIn(builtin) => format!("{builtin:?}"),
             litchi_xls::DefinedNameKind::User => name.name.clone(),
         };
-        if display.starts_with("_xlfn.") {
-            continue;
-        }
         let scope = match name.scope {
             litchi_xls::NameScope::Workbook => None,
             litchi_xls::NameScope::Worksheet(sheet) => Some(sheet),
@@ -473,7 +470,7 @@ fn canonical_name(name: &str) -> String {
         "database" => "Database".to_owned(),
         "consolidatearea" => "ConsolidateArea".to_owned(),
         "sheettitle" => "SheetTitle".to_owned(),
-        _ => bare.to_owned(),
+        _ => name.to_owned(),
     }
 }
 
@@ -582,9 +579,6 @@ fn xlsx(bytes: &[u8]) -> Book {
         book.sheets.push(sheet);
     }
     for name in workbook.defined_names() {
-        if name.name.starts_with("_xlfn.") {
-            continue;
-        }
         book.names.insert((
             canonical_name(&name.name),
             name.local_sheet_id.map(|sheet| sheet as usize),
@@ -660,21 +654,24 @@ fn xlsb(bytes: &[u8]) -> Book {
         }
         book.sheets.push(sheet);
     }
-    if let Ok(entries) = workbook.defined_name_entries() {
-        for entry in entries {
-            if entry.name.starts_with("_xlfn.") {
-                continue;
-            }
-            book.names.insert((
-                canonical_name(&entry.name),
-                entry.scope,
-                entry
-                    .formula
-                    .as_deref()
-                    .map(normalize_formula)
-                    .unwrap_or_default(),
-            ));
+    for entry in workbook
+        .defined_name_entries()
+        .expect("XLSB defined names read")
+    {
+        // Like BIFF8's defined_names() above, compare workbook declarations.
+        // Excel's binary LET parameter slots are inline formula identifiers in XLSX.
+        if entry.formula_binding {
+            continue;
         }
+        book.names.insert((
+            canonical_name(&entry.name),
+            entry.scope,
+            entry
+                .formula
+                .as_deref()
+                .map(normalize_formula)
+                .unwrap_or_default(),
+        ));
     }
     book
 }

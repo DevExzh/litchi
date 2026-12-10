@@ -396,6 +396,12 @@ impl Xlsx {
         if let Some(commit) = self.try_set_chart(&target, &props, limits)? {
             return Ok(commit);
         }
+        if let Some(commit) = self.edit_name(&target, Some(&props), limits)? {
+            return Ok(commit);
+        }
+        if let Some(commit) = self.try_set_table(&target, &props, limits)? {
+            return Ok(commit);
+        }
         if let Some(commit) = self.try_set_feature(&target, &props, limits)? {
             return Ok(commit);
         }

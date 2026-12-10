@@ -13,6 +13,104 @@ use crate::package::error::{Error, Result};
 use crate::sheet::{FeatureSet, Features, Kind};
 
 impl SourceBackedWorksheet {
+    /// Render a sparkline's data reference against the source workbook's name and sheet tables.
+    pub fn sparkline_source(&self, formula: &crate::sparkline::Formula) -> Result<String> {
+        self.fenced(|| {
+            let mut context = self
+                .inner
+                .formula_context
+                .for_sheet(self.metadata().workbook_position);
+            if let Some(link) = formula
+                .ixti()
+                .and_then(|i| context.external_sheets.get(usize::from(i)))
+                .and_then(|xti| usize::try_from(xti.external_link).ok())
+                .and_then(|i| context.supporting_links.get(i))
+                && matches!(
+                    link,
+                    crate::package::formula::SupportingLink::ExternalWorkbook(_)
+                )
+            {
+                context.external_books = self.inner.external_books()?;
+            }
+            super::super::features::sparkline_source(&context, formula, self.inner.raw_limits)
+        })
+    }
+
+    /// The sparkline groups of this worksheet in record order.
+    pub fn worksheet_sparklines(&self) -> Result<Option<crate::sparkline::Groups>> {
+        self.fenced(|| {
+            let part = self.inner.package.part(self.physical_partname()?)?;
+            crate::sparkline::worksheet::groups(
+                part.data()?.as_bytes(),
+                self.inner.semantic_limits.sparklines_value(),
+            )
+            .map_err(Error::Sparkline)
+        })
+    }
+
+    /// Merged ranges of this worksheet without materializing its cells.
+    pub fn merged_cell_ranges(&self) -> Result<Vec<crate::merged_cells::MergedCell>> {
+        self.fenced(|| {
+            let part = self.inner.package.part(self.physical_partname()?)?;
+            Ok(crate::Workbook::inspect_merge_block(
+                part.data()?.as_bytes(),
+                self.inner.raw_limits,
+            )?
+            .ranges)
+        })
+    }
+
+    /// The PivotTable names and cache identifiers on one worksheet.
+    pub fn pivot_bindings(&self) -> Result<Vec<(String, u32)>> {
+        Ok(self
+            .pivot_views()?
+            .into_iter()
+            .map(|v| (v.name().to_owned(), v.cache_id()))
+            .collect())
+    }
+
+    /// PivotTable names, cache IDs and displayed ranges on this worksheet.
+    pub fn pivot_views(&self) -> Result<Vec<crate::package::formula::View>> {
+        use litchi_opc::constants::relationship_type as rt;
+        self.related(
+            &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
+            "application/vnd.ms-excel.pivotTable",
+            |bytes, limits| {
+                crate::Workbook::parse_pivot_view(bytes, self.metadata().workbook_position, limits)
+            },
+        )
+    }
+
+    /// Slicers owned by one worksheet, in relationship and record order.
+    pub fn slicer_views(&self) -> Result<Vec<crate::slicer::View>> {
+        use crate::slicer::package::{VIEWS_CONTENT_TYPE, VIEWS_RELATIONSHIP_TYPE};
+        let parts = self.related(
+            &[VIEWS_RELATIONSHIP_TYPE],
+            VIEWS_CONTENT_TYPE,
+            crate::slicer::parse_views,
+        )?;
+        Ok(parts.into_iter().flat_map(|part| part.items).collect())
+    }
+
+    fn related<T>(
+        &self,
+        types: &[&str],
+        expected: &'static str,
+        parse: impl Fn(&[u8], crate::raw::Limits) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        self.fenced(|| {
+            let sheet = self.inner.package.part(self.physical_partname()?)?;
+            super::super::features::related_names(sheet.rels(), types)?
+                .into_iter()
+                .map(|uri| {
+                    let part = self.inner.package.part(&uri)?;
+                    require_content_type(&part, expected)?;
+                    parse(part.data()?.as_bytes(), self.inner.raw_limits)
+                })
+                .collect()
+        })
+    }
+
     fn fenced<T>(&self, read: impl FnOnce() -> Result<T>) -> Result<T> {
         let _ = preflight_package(&self.inner.package)?;
         if !matches!(self.metadata().kind, Kind::Worksheet) {
@@ -34,23 +132,32 @@ impl SourceBackedWorksheet {
     /// Returns an error for a non-worksheet tab, a changed source, or a
     /// malformed stream.
     pub fn features(&self, select: FeatureSet) -> Result<Features> {
-        self.fenced(|| {
+        let features = self.fenced(|| {
             let partname = self.physical_partname()?.clone();
-            let mut formula_context = self.inner.formula_context.clone();
-            formula_context.external_books = self.inner.external_books()?;
-            formula_context.tables = self.inner.tables()?;
+            let mut context = std::borrow::Cow::Borrowed(&self.inner.formula_context);
+            if select.intersects(FeatureSet::VALIDATIONS | FeatureSet::FORMATS) {
+                let context = context.to_mut();
+                context.external_books = self.inner.external_books()?;
+                context.tables = self.inner.tables()?;
+            }
             let part = self.inner.package.part(&partname)?;
             let data = part.data()?;
             crate::sheet::features::read(
                 data.as_bytes(),
                 part.rels(),
-                &formula_context,
+                &context,
                 self.metadata().workbook_position,
                 self.inner.leniency,
                 select,
                 self.inner.raw_limits,
             )
-        })
+        })?;
+        if !features.tolerance.is_clean() {
+            self.metadata()
+                .pane_tolerance
+                .get_or_init(|| Box::new(features.tolerance.clone()));
+        }
+        Ok(features)
     }
 
     /// The notes of this worksheet, in stream order.

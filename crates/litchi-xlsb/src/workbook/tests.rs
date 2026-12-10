@@ -47,6 +47,8 @@ fn external_link_records(records: &[(RawKind, Vec<u8>)]) -> Vec<u8> {
 fn empty_workbook() -> Workbook {
     Workbook {
         package: OpcPackage::new(),
+        #[cfg(feature = "encryption")]
+        encryption: Default::default(),
         worksheet_cache: super::cache::WorksheetCache::new(),
         worksheets: Vec::new(),
         worksheet_names: Vec::new(),
@@ -59,6 +61,7 @@ fn empty_workbook() -> Workbook {
         external_link_limits: ExternalLinkLimits::default(),
         shared_strings: Vec::new(),
         styles: StylesTable::default(),
+        style_details: Default::default(),
         calc: Props::default(),
         is_1904: false,
         pivot_cache_definitions: Vec::new(),
@@ -389,6 +392,8 @@ fn parse_external_link_with_relationship_type(
     package.add_part(Box::new(part));
     let workbook = Workbook {
         package,
+        #[cfg(feature = "encryption")]
+        encryption: Default::default(),
         worksheet_cache: super::cache::WorksheetCache::new(),
         worksheets: Vec::new(),
         worksheet_names: Vec::new(),
@@ -401,6 +406,7 @@ fn parse_external_link_with_relationship_type(
         external_link_limits: ExternalLinkLimits::default(),
         shared_strings: Vec::new(),
         styles: StylesTable::default(),
+        style_details: Default::default(),
         calc: Props::default(),
         is_1904: false,
         pivot_cache_definitions: Vec::new(),
@@ -1373,6 +1379,8 @@ fn reads_external_book_metadata_from_local_fixture() {
     let package = OpcPackage::open(path, litchi_opc::SourceLimits::default()).unwrap();
     let workbook = Workbook {
         package,
+        #[cfg(feature = "encryption")]
+        encryption: Default::default(),
         worksheet_cache: super::cache::WorksheetCache::new(),
         worksheets: Vec::new(),
         worksheet_names: Vec::new(),
@@ -1385,6 +1393,7 @@ fn reads_external_book_metadata_from_local_fixture() {
         external_link_limits: ExternalLinkLimits::default(),
         shared_strings: Vec::new(),
         styles: StylesTable::default(),
+        style_details: Default::default(),
         calc: Props::default(),
         is_1904: false,
         pivot_cache_definitions: Vec::new(),
@@ -1788,6 +1797,8 @@ fn styles_projection(styles: &StylesTable) -> String {
 fn workbook_projection(workbook: &Workbook) -> String {
     let Workbook {
         package,
+        #[cfg(feature = "encryption")]
+            encryption: _,
         worksheet_cache: _,
         worksheets,
         worksheet_names,
@@ -1800,6 +1811,7 @@ fn workbook_projection(workbook: &Workbook) -> String {
         external_link_limits,
         shared_strings,
         styles,
+        style_details: _,
         calc,
         is_1904,
         pivot_cache_definitions,

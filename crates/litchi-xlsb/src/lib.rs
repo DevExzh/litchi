@@ -81,6 +81,10 @@ pub mod named_ranges;
 pub mod opc;
 mod open_options;
 pub mod package;
+
+/// Office managed-package password encryption.
+#[cfg(feature = "encryption")]
+pub use litchi_crypto::ooxml as encryption;
 pub mod page_breaks;
 pub mod page_setup;
 pub(crate) mod part_edit;

@@ -152,6 +152,7 @@ where
     let mut depth = 0usize;
     let mut nodes = 0usize;
     let mut text_depth = None;
+    let mut tabs_depth = None;
     // The element depth of the open top-level `w:p` (0 when none is open,
     // since every element is at depth 1 or more), and whether a paragraph has
     // started; read only with `PARAGRAPHS`. Elements inside an open
@@ -213,7 +214,7 @@ where
         let resolves = match &event {
             Event::Start(_) => {
                 (!ROOT_ONLY || !saw_root) && fragment_prefix.is_none()
-                    || local == b"t"
+                    || matches!(local, b"t" | b"tabs")
                     || is_word_special_character_name(local)
                     || paragraph_candidate(local)
             },
@@ -278,15 +279,24 @@ where
                     paragraph_seen = true;
                     paragraph_depth = depth;
                 }
+                if local == b"tabs"
+                    && namespace.as_ref().is_some_and(|namespace| {
+                        is_fragment_word_local_name(namespace, local, b"tabs", &fragment_prefix)
+                    })
+                {
+                    tabs_depth = Some(depth);
+                }
                 if text_depth.is_none()
                     && namespace.as_ref().is_some_and(|namespace| {
                         is_fragment_word_local_name(namespace, local, b"t", &fragment_prefix)
                     })
                 {
                     text_depth = Some(depth);
-                } else if let Some(character) = namespace.as_ref().and_then(|namespace| {
-                    word_special_character_local(namespace, local, &fragment_prefix)
-                }) {
+                } else if tabs_depth.is_none()
+                    && let Some(character) = namespace.as_ref().and_then(|namespace| {
+                        word_special_character_local(namespace, local, &fragment_prefix)
+                    })
+                {
                     let mut encoded = [0_u8; 4];
                     append(character.encode_utf8(&mut encoded))?;
                 }
@@ -309,9 +319,11 @@ where
                     }
                     paragraph_seen = true;
                 }
-                if let Some(character) = namespace.as_ref().and_then(|namespace| {
-                    word_special_character_local(namespace, local, &fragment_prefix)
-                }) {
+                if tabs_depth.is_none()
+                    && let Some(character) = namespace.as_ref().and_then(|namespace| {
+                        word_special_character_local(namespace, local, &fragment_prefix)
+                    })
+                {
                     let mut encoded = [0_u8; 4];
                     append(character.encode_utf8(&mut encoded))?;
                 }
@@ -329,6 +341,9 @@ where
                 }
             },
             Event::End(_) => {
+                if tabs_depth == Some(depth) {
+                    tabs_depth = None;
+                }
                 if text_depth == Some(depth)
                     && namespace.as_ref().is_some_and(|namespace| {
                         is_fragment_word_local_name(namespace, local, b"t", &fragment_prefix)
@@ -1009,6 +1024,7 @@ struct SemanticTextParser {
     declaration_seen: bool,
     document_event_seen: bool,
     paragraph_depth: Option<usize>,
+    tabs_depth: Option<usize>,
     text_depth: Option<usize>,
     /// Depth of the outermost open foreign `*:t` element (OMML `m:t`,
     /// DrawingML `a:t`). While set, the subtree is opaque: its events are
@@ -1086,7 +1102,13 @@ impl SemanticTextParser {
     ) -> Result<()> {
         validate_semantic_attributes(element)?;
         let name = element.name();
-        if is_word_control_name(namespace, name) && self.paragraph.is_none() {
+        if is_word_element(namespace, name, b"tabs") {
+            self.tabs_depth = Some(self.budget.depth);
+        }
+        if self.tabs_depth.is_none()
+            && is_word_control_name(namespace, name)
+            && self.paragraph.is_none()
+        {
             return Err(Error::InvalidFormat(
                 "semantic DOCX control appears outside a paragraph".into(),
             ));
@@ -1122,7 +1144,7 @@ impl SemanticTextParser {
             self.foreign_text_depth = Some(self.budget.depth);
             return Ok(());
         }
-        if is_word_control_name(namespace, name) {
+        if self.tabs_depth.is_none() && is_word_control_name(namespace, name) {
             let character = if is_word_element(namespace, name, b"tab") {
                 '\t'
             } else if is_word_element(namespace, name, b"noBreakHyphen") {
@@ -1184,7 +1206,7 @@ impl SemanticTextParser {
                     "semantic DOCX w:t appears outside a paragraph".into(),
                 )));
             }
-        } else if is_word_control_name(namespace, name) {
+        } else if self.tabs_depth.is_none() && is_word_control_name(namespace, name) {
             if self.paragraph.is_none() {
                 return Err(SemanticTextFailure::Document(Error::InvalidFormat(
                     "semantic DOCX control appears outside a paragraph".into(),
@@ -1214,6 +1236,9 @@ impl SemanticTextParser {
     ) -> std::result::Result<(), SemanticTextFailure> {
         validate_semantic_element_namespace(namespace).map_err(SemanticTextFailure::Document)?;
         let name = element.name();
+        if self.tabs_depth == Some(self.budget.depth) {
+            self.tabs_depth = None;
+        }
         // Inside an opaque foreign `*:t` subtree nothing needs a verdict: its
         // start tag was already recorded once as
         // `TextDefect::SkippedForeignMarkup`, and the reader's end-name check
@@ -1595,6 +1620,7 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
     let mut depth = 0usize;
     let mut nodes = 0usize;
     let mut text_depth = None;
+    let mut tabs_depth = None;
 
     loop {
         let event = reader
@@ -1640,12 +1666,16 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
                         "Word XML nesting exceeds the {MAX_TEXT_SCAN_DEPTH} depth limit"
                     )));
                 }
+                if is_fragment_word_name(&namespace, element.name(), b"tabs", &fragment_prefix) {
+                    tabs_depth = Some(depth);
+                }
                 if text_depth.is_none()
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)
                 {
                     text_depth = Some(depth);
-                } else if let Some(character) =
-                    word_special_character(&namespace, element.name(), &fragment_prefix)
+                } else if tabs_depth.is_none()
+                    && let Some(character) =
+                        word_special_character(&namespace, element.name(), &fragment_prefix)
                 {
                     let mut encoded = [0_u8; 4];
                     append(character.encode_utf8(&mut encoded))?;
@@ -1660,8 +1690,9 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
                         "Word XML exceeds {MAX_TEXT_SCAN_NODES} elements"
                     )));
                 }
-                if let Some(character) =
-                    word_special_character(&namespace, element.name(), &fragment_prefix)
+                if tabs_depth.is_none()
+                    && let Some(character) =
+                        word_special_character(&namespace, element.name(), &fragment_prefix)
                 {
                     let mut encoded = [0_u8; 4];
                     append(character.encode_utf8(&mut encoded))?;
@@ -1680,6 +1711,9 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
                 }
             },
             Event::End(element) => {
+                if tabs_depth == Some(depth) {
+                    tabs_depth = None;
+                }
                 if text_depth == Some(depth)
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)
                 {
@@ -1717,6 +1751,7 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
     let mut depth = 0usize;
     let mut nodes = 0usize;
     let mut text_depth = None;
+    let mut tabs_depth = None;
 
     loop {
         let (namespace, event) = reader
@@ -1753,12 +1788,16 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
                         "Word XML nesting exceeds the {MAX_TEXT_SCAN_DEPTH} depth limit"
                     )));
                 }
+                if is_fragment_word_name(&namespace, element.name(), b"tabs", &fragment_prefix) {
+                    tabs_depth = Some(depth);
+                }
                 if text_depth.is_none()
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)
                 {
                     text_depth = Some(depth);
-                } else if let Some(character) =
-                    word_special_character(&namespace, element.name(), &fragment_prefix)
+                } else if tabs_depth.is_none()
+                    && let Some(character) =
+                        word_special_character(&namespace, element.name(), &fragment_prefix)
                 {
                     result.push(character);
                 }
@@ -1772,8 +1811,9 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
                         "Word XML exceeds {MAX_TEXT_SCAN_NODES} elements"
                     )));
                 }
-                if let Some(character) =
-                    word_special_character(&namespace, element.name(), &fragment_prefix)
+                if tabs_depth.is_none()
+                    && let Some(character) =
+                        word_special_character(&namespace, element.name(), &fragment_prefix)
                 {
                     result.push(character);
                 }
@@ -1796,6 +1836,9 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
                 result.push_str(&decode_xml_reference(&reference)?);
             },
             Event::End(element) => {
+                if tabs_depth == Some(depth) {
+                    tabs_depth = None;
+                }
                 if text_depth == Some(depth)
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)
                 {
@@ -2054,6 +2097,25 @@ mod tests {
     /// top-level paragraph after the first: an empty paragraph adds an empty
     /// segment, table-cell paragraphs are paragraphs, and a text box's
     /// paragraph stays inside the paragraph that anchors it.
+    #[test]
+    fn tab_stop_definitions_are_not_text_but_tab_characters_are() {
+        for namespace in [W, W_STRICT] {
+            let xml = format!(
+                r#"<w:document xmlns:w="{namespace}"><w:body><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="360"/><w:tab w:val="right" w:pos="9070"/></w:tabs></w:pPr><w:r><w:t>a</w:t></w:r><w:r><w:tab/><w:t>b</w:t></w:r></w:p><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr></w:p></w:body></w:document>"#
+            );
+            assert_eq!(extract_word_text(xml.as_bytes()).unwrap(), "a\tb");
+            assert_eq!(
+                extract_word_paragraph_text(xml.as_bytes(), "\n").unwrap(),
+                "a\tb\n"
+            );
+            assert_extract_parity(xml.as_bytes());
+            assert_eq!(
+                extract_word_text_base_oracle(xml.as_bytes()).unwrap(),
+                "a\tb"
+            );
+        }
+    }
+
     #[test]
     fn paragraph_text_separates_top_level_paragraphs() {
         let xml = format!(

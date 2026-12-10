@@ -34,9 +34,13 @@ fn fixture() -> Vec<u8> {
 }
 
 fn signed_fixture() -> Vec<u8> {
+    signed_bytes(&fixture())
+}
+
+fn signed_bytes(bytes: &[u8]) -> Vec<u8> {
     use litchi_opc::{BlobPart, OpcPackage, PackURI, PackageWriter, Part as _, TargetMode};
 
-    let source = OpcPackage::from_bytes(&fixture(), litchi_opc::SourceLimits::default())
+    let source = OpcPackage::from_bytes(bytes, litchi_opc::SourceLimits::default())
         .expect("parse XLSB fixture as OPC");
     let mut package = OpcPackage::new();
     for relationship in source.rels().iter() {
@@ -649,10 +653,10 @@ fn unsupported_sheet_properties_are_rejected_before_editor_admission() {
         let original = open_owner(&bytes, eager);
         let before = original.to_bytes().expect("publish original XLSB");
         let error = original
-            .set(FIRST, props! { litchi_ops::Key::wire("zoom") => 125 })
+            .set(FIRST, props! { litchi_ops::Key::wire("outlineLevel") => 1 })
             .expect_err("unsupported XLSB sheet property");
         assert_eq!(error.code(), Code::UnsupportedProperty);
-        assert_eq!(error.property_wire(), Some("zoom"));
+        assert_eq!(error.property_wire(), Some("outlineLevel"));
         assert_eq!(original.to_bytes().unwrap(), before);
     }
 }
@@ -763,19 +767,103 @@ fn retained_source_policy_refuses_xlsb_writes_without_changing_reads() {
 
 #[cfg(feature = "encryption")]
 #[test]
-fn unsupported_reencryption_does_not_publish_plaintext() {
-    let file = open_owner(&fixture(), false);
+fn encrypted_xlsb_refuses_edits_and_publishes_only_reencrypted() {
+    use litchi_ops::NewNode;
+
+    let password = "xlsb-save-password";
+    let encrypted = litchi_xlsb::Package::from_bytes(&fixture())
+        .expect("open clear XLSB through the native package")
+        .to_encrypted(password, litchi_xlsb::encryption::Mode::AgileSha512)
+        .expect("encrypt XLSB fixture");
     let directory = tempfile::tempdir().unwrap();
-    let target = directory.path().join("encrypted.xlsb");
-    std::fs::write(&target, b"existing destination").unwrap();
-    let error = file
-        .save_with(
-            SaveTo::Path(&target),
-            &SaveOptions::new().reencrypt(litchi_ops::Password::new("test password".to_owned())),
-        )
-        .expect_err("XLSB re-encryption remains unsupported");
-    assert_eq!(error.code(), Code::UnsupportedCapability);
-    assert_eq!(std::fs::read(target).unwrap(), b"existing destination");
+    let origin = directory.path().join("encrypted-origin.xlsb");
+    std::fs::write(&origin, &encrypted).unwrap();
+    for mode in [SourceMode::Auto, SourceMode::Eager] {
+        let File::Locked(locked) =
+            litchi_ops::open_with(&origin, &OpenOptions::new().source_mode(mode)).unwrap()
+        else {
+            panic!("expected a locked XLSB");
+        };
+        let unlocked = locked
+            .unlock(litchi_ops::Password::new(password.to_owned()))
+            .expect("unlock XLSB");
+        // Edits cannot keep the encryption profile, so they are refused.
+        let refused = [
+            unlocked
+                .set(
+                    "/Data/A1",
+                    props! { litchi_ops::Key::wire("value") => "edited" },
+                )
+                .map(drop),
+            unlocked
+                .add(
+                    "/",
+                    NewNode::wire("sheet").prop(litchi_ops::Key::wire("name"), "Added"),
+                )
+                .map(drop),
+            unlocked.remove("/sheet[2]").map(drop),
+        ];
+        for result in refused {
+            assert_eq!(
+                result.expect_err("edit refused").code(),
+                Code::DocumentProtected,
+                "{mode:?}"
+            );
+        }
+        // Plaintext publication of an encrypted input is refused.
+        assert_eq!(
+            unlocked.to_bytes().expect_err("plaintext refused").code(),
+            Code::DocumentProtected
+        );
+        let target = directory.path().join(format!("reencrypted-{mode:?}.xlsb"));
+        unlocked
+            .save_with(
+                SaveTo::Path(&target),
+                &SaveOptions::new().reencrypt(litchi_ops::Password::new(password.to_owned())),
+            )
+            .expect("re-encrypt the workbook");
+        let File::Locked(again) = litchi_ops::open(&target).unwrap() else {
+            panic!("the re-encrypted XLSB must stay locked");
+        };
+        let reopened = again
+            .unlock(litchi_ops::Password::new(password.to_owned()))
+            .expect("unlock the re-encrypted XLSB");
+        assert_eq!(
+            reopened
+                .get("/Data/A1")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap()
+                .into_owned(),
+            "source",
+            "{mode:?}"
+        );
+    }
+}
+
+#[cfg(feature = "encryption")]
+#[test]
+fn plain_excel_workbook_rejects_reencryption_without_publishing() {
+    let bytes = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    for eager in [false, true] {
+        let file = open_owner(bytes, eager);
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("encrypted.xlsb");
+        std::fs::write(&target, b"existing destination").unwrap();
+        let error = file
+            .save_with(
+                SaveTo::Path(&target),
+                &SaveOptions::new()
+                    .reencrypt(litchi_ops::Password::new("test password".to_owned())),
+            )
+            .expect_err("re-encrypting plaintext is invalid");
+        assert_eq!(error.code(), Code::InvalidArgument);
+        assert_eq!(std::fs::read(target).unwrap(), b"existing destination");
+    }
 }
 
 #[test]
@@ -811,5 +899,42 @@ fn worksheet_names_cannot_collide_with_chart_tabs() {
         assert_eq!(error.code(), Code::DuplicateName);
         assert_eq!(error.property_wire(), Some("name"));
         assert_eq!(file.to_bytes().unwrap(), before);
+    }
+}
+
+#[cfg(feature = "encryption")]
+#[test]
+fn signed_excel_encrypted_package_refuses_signature_removal_during_reencryption() {
+    let plain = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    let encrypted = litchi_crypto::ooxml::encrypt(
+        signed_bytes(plain),
+        "fixture",
+        litchi_crypto::ooxml::Mode::Standard,
+        &Default::default(),
+    )
+    .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("preserved.xlsb");
+    std::fs::write(&output, b"original destination").unwrap();
+    for eager in [false, true] {
+        let File::Locked(locked) = open_owner(&encrypted, eager) else {
+            panic!("expected encrypted workbook")
+        };
+        let File::Signed(signed) = locked
+            .unlock(litchi_ops::Password::new("fixture".into()))
+            .unwrap()
+        else {
+            panic!("expected signed workbook")
+        };
+        let result = signed.unsign().save_with(
+            SaveTo::Path(&output),
+            &SaveOptions::new()
+                .overwrite(Overwrite::Replace)
+                .reencrypt(litchi_ops::Password::new("changed".into())),
+        );
+        assert_eq!(result.unwrap_err().code(), Code::DocumentProtected);
+        assert_eq!(std::fs::read(&output).unwrap(), b"original destination");
     }
 }

@@ -15,8 +15,8 @@ use std::sync::{Arc, OnceLock};
 
 use litchi_core::Position;
 use litchi_docx::{
-    BlockContentControl, BlockKind, Blocks, Cell, IndexedBlock, Inline, InlineHyperlink, Paragraph,
-    Row, Run, Table,
+    BlockContentControl, BlockKind, Blocks, Cell, IndexedBlock, InlineHyperlink, Paragraph, Row,
+    Run, Table,
 };
 
 use super::Docx;
@@ -524,26 +524,14 @@ impl<'f> Node<'f> {
                 let paragraph = indexed
                     .paragraph()
                     .ok_or_else(|| write_refusal("the run's paragraph has no transaction value"))?;
-                let inlines = paragraph.inlines().map_err(Error::from)?;
-                let direct_runs = inlines
-                    .iter()
-                    .filter(|inline| matches!(inline, Inline::Run(_)))
-                    .count();
-                // Opaque direct children are safe to retain around a run
-                // when the leaf proves that they contain no additional
-                // addressable runs.  A hyperlink, field, content control or
-                // foreign subtree carrying a Word run therefore still fails
-                // the equality check below, while inert extension children
-                // keep their physical slots for exact fragment swaps.
-                let addressable = paragraph.addressable_runs().map_err(Error::from)?;
-                if direct_runs != addressable.len() || run_step.ordinal as usize >= direct_runs {
-                    return Err(write_refusal(
-                        "the run is not proven to be a direct paragraph child",
-                    ));
-                }
+                let Some(litchi_docx::paragraph::RunLocation::Direct(run)) =
+                    paragraph.run_location(Position::new(run_step.ordinal as usize))?
+                else {
+                    return Err(write_refusal("the run is not a direct paragraph child"));
+                };
                 Ok(WriteSelection::Run {
                     paragraph: position,
-                    run: Position::new(run_step.ordinal as usize),
+                    run,
                 })
             },
             _ => Err(write_refusal(

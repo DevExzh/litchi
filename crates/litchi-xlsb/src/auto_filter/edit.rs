@@ -113,43 +113,7 @@ impl Edit {
     /// Returns an error for a range outside the grid, a malformed stream or
     /// a changed edit of a signed workbook.
     pub fn set_auto_filter(&mut self, sheet: usize, value: Option<AutoFilter>) -> Result<bool> {
-        let worksheet = self.staged.worksheet(sheet)?;
-        let bytes = self.staged.blob(&worksheet)?;
-        let limits = self.staged.raw_limits();
-        let layout = SheetLayout::scan_with_limits(bytes, limits)?;
-        let unit = layout.units_of(kind::BEGIN_A_FILTER).next().cloned();
-        let current = read_layout(bytes, &layout, limits)?;
-        if current == value {
-            return Ok(false);
-        }
-        let replacement = match value {
-            None => Vec::new(),
-            Some(range) => {
-                let mut out = record_with_limits(
-                    kind::BEGIN_A_FILTER,
-                    &encode_range(range, limits)?,
-                    limits,
-                )?;
-                if let Some(unit) = &unit {
-                    out.extend(columns_inside(
-                        &bytes[unit.span.clone()],
-                        range.last_column - range.first_column,
-                        limits,
-                    )?);
-                }
-                out.extend(record_with_limits(kind::END_A_FILTER, &[], limits)?);
-                out
-            },
-        };
-        let span = match &unit {
-            Some(unit) => unit.span.clone(),
-            None => {
-                let at = layout.insertion(Rank::AutoFilter);
-                at..at
-            },
-        };
-        let updated = splice(bytes, span, &replacement);
-        self.staged.replace_worksheet(&worksheet, updated)
+        replace(&mut self.staged, sheet, value)
     }
 
     /// Validate the staged package and publish it.
@@ -273,4 +237,45 @@ mod tests {
         let removed = edit.commit().unwrap().into_package();
         assert_eq!(removed.to_bytes().unwrap(), package.to_bytes().unwrap());
     }
+}
+
+pub(crate) fn replace(
+    staged: &mut Staged,
+    sheet: usize,
+    value: Option<AutoFilter>,
+) -> Result<bool> {
+    let worksheet = staged.worksheet(sheet)?;
+    let bytes = staged.blob(&worksheet)?;
+    let limits = staged.raw_limits();
+    let layout = SheetLayout::scan_with_limits(bytes, limits)?;
+    let unit = layout.units_of(kind::BEGIN_A_FILTER).next().cloned();
+    let current = read_layout(bytes, &layout, limits)?;
+    if current == value {
+        return Ok(false);
+    }
+    let replacement = match value {
+        None => Vec::new(),
+        Some(range) => {
+            let mut out =
+                record_with_limits(kind::BEGIN_A_FILTER, &encode_range(range, limits)?, limits)?;
+            if let Some(unit) = &unit {
+                out.extend(columns_inside(
+                    &bytes[unit.span.clone()],
+                    range.last_column - range.first_column,
+                    limits,
+                )?);
+            }
+            out.extend(record_with_limits(kind::END_A_FILTER, &[], limits)?);
+            out
+        },
+    };
+    let span = match &unit {
+        Some(unit) => unit.span.clone(),
+        None => {
+            let at = layout.insertion(Rank::AutoFilter);
+            at..at
+        },
+    };
+    let updated = splice(bytes, span, &replacement);
+    staged.replace_worksheet(&worksheet, updated)
 }

@@ -4,6 +4,8 @@
   "text": "Inside the control",
   "childCount": 1,
   "format": {
+    "type": "richtext",
+    "lock": "unlocked",
     "alias": "Summary",
     "tag": "sum"
   },

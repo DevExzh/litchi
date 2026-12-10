@@ -43,6 +43,10 @@ const SETTINGS_TARGET_MEMORY_HEADROOM: u64 = 4_096;
 /// bounded policy scanner run.  Exact no-op callers deliberately do not invoke
 /// this function.
 pub(super) fn validate_changed_document(package: &Package) -> Result<()> {
+    validate_document_policy(package, false)
+}
+
+pub(super) fn validate_document_policy(package: &Package, review: bool) -> Result<()> {
     // A main-document overlay changes the package artifact just as any other
     // semantic publication does.  Check the retained source inventory before
     // constructing a topology so a detached patch cannot bypass the signed
@@ -51,15 +55,18 @@ pub(super) fn validate_changed_document(package: &Package) -> Result<()> {
         return Err(litchi_opc::OpcError::SignedSourceRequiresExplicitPolicy.into());
     }
     if let Some(topology) = &package.effective {
-        return validate_changed_effective_document(topology);
+        return validate_changed_effective_document(topology, review);
     }
     let version = package.physical_package()?.source_version()?;
-    let result = validate_changed_document_inner(package);
+    let result = validate_changed_document_inner(package, review);
     finish_source_fence(package, version)?;
     result
 }
 
-fn validate_changed_effective_document(topology: &litchi_opc::PreparedTopology) -> Result<()> {
+fn validate_changed_effective_document(
+    topology: &litchi_opc::PreparedTopology,
+    review: bool,
+) -> Result<()> {
     topology.check_source()?;
     let result = (|| {
         let context = topology.execution_context();
@@ -112,8 +119,8 @@ fn validate_changed_effective_document(topology: &litchi_opc::PreparedTopology) 
         }
         let data = settings.data()?;
         let policy = inspect_settings_source(data.as_bytes(), strict, context.as_ref())?;
-        if policy.protected || policy.track_revisions {
-            return Err(protection_refusal());
+        if policy.protected || !review && policy.track_revisions {
+            return Err(protection_refusal(review));
         }
         Ok(())
     })();
@@ -121,7 +128,7 @@ fn validate_changed_effective_document(topology: &litchi_opc::PreparedTopology) 
     result
 }
 
-fn validate_changed_document_inner(package: &Package) -> Result<()> {
+fn validate_changed_document_inner(package: &Package, review: bool) -> Result<()> {
     let context = package.physical_package()?.execution_context();
     package.physical_package()?.check_execution()?;
     let source_version = package.physical_package()?.source_version()?;
@@ -177,8 +184,8 @@ fn validate_changed_document_inner(package: &Package) -> Result<()> {
     // fetched and lets the OPC owner handle signed-source policy.
     let source = settings_part.source_xml()?;
     let settings = inspect_settings_source(source.bytes(), settings_strict, context.as_ref())?;
-    if settings.protected || settings.track_revisions {
-        return Err(protection_refusal());
+    if settings.protected || !review && settings.track_revisions {
+        return Err(protection_refusal(review));
     }
 
     finish_source_fence(package, source_version)
@@ -186,11 +193,15 @@ fn validate_changed_document_inner(package: &Package) -> Result<()> {
 
 /// The refusal of a changed publication under enforced protection or
 /// tracked revisions, identical for both owners.
-fn protection_refusal() -> Error {
+fn protection_refusal(review: bool) -> Error {
     Error::refused(
         litchi_core::edit::RefusalKind::Protected,
         "changed document publication",
-        "document or write protection, or tracked revisions, is enabled",
+        if review {
+            "document or write protection is enforced"
+        } else {
+            "document or write protection, or tracked revisions, is enabled"
+        },
     )
 }
 
@@ -203,6 +214,10 @@ fn protection_refusal() -> Error {
 /// same refusal when document or write protection is enforced or revisions
 /// are tracked. Exact no-ops do not call it.
 pub(crate) fn validate_changed_owned_document(opc: &litchi_opc::OpcPackage) -> Result<()> {
+    validate_owned_policy(opc, false)
+}
+
+pub(crate) fn validate_owned_policy(opc: &litchi_opc::OpcPackage, review: bool) -> Result<()> {
     let main = opc.main_document_part()?;
     let mut package_dialect = None;
     for relationship in opc.rels().iter().filter(|relationship| {
@@ -256,8 +271,8 @@ pub(crate) fn validate_changed_owned_document(opc: &litchi_opc::OpcPackage) -> R
         });
     }
     let settings = inspect_settings_source(settings_part.blob(), settings_strict, None)?;
-    if settings.protected || settings.track_revisions {
-        return Err(protection_refusal());
+    if settings.protected || !review && settings.track_revisions {
+        return Err(protection_refusal(review));
     }
     Ok(())
 }

@@ -1,4 +1,4 @@
-//! XLSB worksheet charts, read-only.
+//! Worksheet charts, their series and axes in binary workbooks.
 //!
 //! An XLSB worksheet's charts are DrawingML chart parts its drawing's
 //! graphic frames name, the same markup as XLSX's. `/Sheet1/chart[N]`,
@@ -55,10 +55,17 @@ const CHART_KEYS: [ChartKey; 10] = [
 ];
 
 /// A worksheet chart (`/Sheet1/chart[N]`), read from its chart part.
+const fn writable(name: &'static str, ty: ValueType) -> PropSpec {
+    let mut p = PropSpec::new(name, ty);
+    p.access.set = true;
+    p.admission.clear = true;
+    p
+}
+
 pub(crate) const CHART_PROPS: &[PropSpec] = &[
     PropSpec::new("chartType", ValueType::Text),
-    PropSpec::new("title", ValueType::Text),
-    PropSpec::new("legend", ValueType::Text),
+    writable("title", ValueType::Text),
+    writable("legend", ValueType::Text),
     PropSpec::new("categories", ValueType::Text),
     PropSpec::new("catTitle", ValueType::Text),
     PropSpec::new("seriesCount", ValueType::Int),
@@ -81,9 +88,9 @@ pub(crate) const SERIES_PROPS: &[PropSpec] = &[
 /// A chart axis (`/Sheet1/chart[N]/axis[@role=ROLE]`).
 pub(crate) const AXIS_PROPS: &[PropSpec] = &[
     PropSpec::new("role", ValueType::Text),
-    PropSpec::new("title", ValueType::Text),
-    PropSpec::new("min", ValueType::Number),
-    PropSpec::new("max", ValueType::Number),
+    writable("title", ValueType::Text),
+    writable("min", ValueType::Number),
+    writable("max", ValueType::Number),
 ];
 
 /// A worksheet chart read from its part: the chart's position on the sheet,

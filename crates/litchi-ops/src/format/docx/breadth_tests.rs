@@ -1,0 +1,892 @@
+use super::{NAMESPACES, package};
+use crate::{File, Key, OpenOptions, SourceMode, props};
+use std::collections::BTreeMap;
+
+const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const DRAWING: &str = r#"<w:r><w:drawing><wp:anchor relativeHeight="5" behindDoc="1"><wp:positionH relativeFrom="page"><wp:posOffset>-63500</wp:posOffset></wp:positionH><wp:positionV relativeFrom="margin"><wp:align>bottom</wp:align></wp:positionV><wp:extent cx="914400" cy="457200"/><wp:wrapSquare wrapText="bothSides"/><wp:docPr id="3" name="Box"/><a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><wps:wsp><wps:spPr><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></wps:spPr><wps:bodyPr/></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#;
+const PICTURE: &str = r#"<w:r><w:drawing><wp:anchor relativeHeight="7" behindDoc="0"><wp:positionH relativeFrom="column"><wp:align>left</wp:align></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>12700</wp:posOffset></wp:positionV><wp:extent cx="914400" cy="457200"/><wp:wrapTopAndBottom/><wp:docPr id="4" name="Image"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:blipFill><a:blip r:embed="image"/><a:srcRect l="12500" t="6000" r="18000" b="9000"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>"#;
+const OLE: &str = r#"<w:r><w:object><o:OLEObject Type="Embed" ProgID="Excel.Sheet.12" DrawAspect="Icon" r:id="embedded"/></w:object></w:r>"#;
+const REV: &str = r#"<w:ins w:id="8" w:author="Ada" w:date="2020-04-12T09:00:00Z"><w:r><w:t>new</w:t></w:r></w:ins><w:del w:id="9" w:author="Bob"><w:r><w:delText>old</w:delText></w:r></w:del>"#;
+
+fn open(body: &str, eager: bool) -> File {
+    let xml = format!(
+        r#"<w:document xmlns:w="{W}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" xmlns:o="urn:schemas-microsoft-com:office:office"><w:body>{body}</w:body></w:document>"#
+    );
+    crate::open_bytes_with(
+        package(&xml, None),
+        &OpenOptions::new().source_mode(if eager {
+            SourceMode::Eager
+        } else {
+            SourceMode::Auto
+        }),
+    )
+    .unwrap()
+}
+pub(super) fn document(eager: bool) -> File {
+    open(
+        &format!("<w:p>{DRAWING}{OLE}{PICTURE}{REV}</w:p><w:sectPr/>"),
+        eager,
+    )
+}
+
+fn values(file: &File, path: &str) -> BTreeMap<String, String> {
+    file.get(path)
+        .unwrap()
+        .view()
+        .format()
+        .unwrap()
+        .map(|e| (e.key().to_owned(), e.value().to_string()))
+        .collect()
+}
+
+fn put(file: &File, path: &str, key: &'static str, value: &str) -> File {
+    file.set(path, props! { Key::wire(key) => value })
+        .unwrap_or_else(|e| panic!("{path} {key}: {e}: {:?}", std::error::Error::source(&e)))
+}
+
+fn doc_xml(file: &File) -> String {
+    use std::io::Read as _;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(file.to_bytes().unwrap())).unwrap();
+    let mut xml = String::new();
+    zip.by_name("word/document.xml")
+        .unwrap()
+        .read_to_string(&mut xml)
+        .unwrap();
+    xml
+}
+
+fn reopened(file: &File) -> File {
+    crate::open_bytes(file.to_bytes().unwrap()).unwrap()
+}
+
+#[test]
+fn section_geometry_is_scoped_and_survives_publication() {
+    let body = r#"<w:p><w:pPr><w:sectPr><w:type w:val="continuous"/><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:pPr></w:p><w:p/><w:sectPr><w:pgSz w:w="11900" w:h="16840"/></w:sectPr>"#;
+    for eager in [false, true] {
+        let original = open(body, eager);
+        assert_eq!(
+            super::query_paths(super::docx(&original), "section"),
+            ["/section[1]", "/body/section[1]"]
+        );
+        let final_geometry = values(&original, "/body/section[1]");
+        let mut file = original.clone();
+        for (key, v) in [
+            ("type", "oddPage"),
+            ("pageWidth", "8in"),
+            ("pageHeight", "10in"),
+            ("orientation", "landscape"),
+            ("marginTop", "-12pt"),
+            ("marginBottom", "20pt"),
+            ("marginLeft", "1in"),
+            ("marginRight", "2in"),
+            ("marginHeader", "0.25in"),
+            ("marginFooter", "0.5in"),
+            ("marginGutter", "0.125in"),
+            ("columns", "2"),
+            ("columnSpace", "12pt"),
+            ("columns.separator", "true"),
+        ] {
+            file = put(&file, "/section[1]", key, v);
+            let after = values(&file, "/section[1]");
+            assert!(after.contains_key(key), "{key}");
+            assert_eq!(values(&reopened(&file), "/section[1]"), after);
+        }
+        assert_eq!(values(&file, "/section[2]"), final_geometry);
+        let file = put(&file, "/body/section[1]", "orientation", "landscape");
+        assert_eq!(values(&file, "/section[2]")["orientation"], "landscape");
+    }
+}
+
+#[test]
+fn section_edits_address_the_source_when_markup_compatibility_strips_attributes() {
+    // An ignorable namespace that is not understood is removed before the
+    // section inventory is read, which shifts every later offset.
+    let xml = format!(
+        r#"<w:document xmlns:w="{W}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:litchi:ignorable" mc:Ignorable="x"><w:body><w:p x:id="first"><w:pPr><w:sectPr x:id="local"><w:type w:val="continuous"/><w:sectPrChange w:id="1" w:author="Ada"><w:sectPr><w:type w:val="oddPage"/></w:sectPr></w:sectPrChange></w:sectPr></w:pPr><w:r x:id="run"><w:t>One</w:t></w:r></w:p><w:p x:id="second"><w:r><w:t>Two</w:t></w:r></w:p><w:sectPr x:id="final"><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:body></w:document>"#
+    );
+    for eager in [false, true] {
+        let file = crate::open_bytes_with(
+            package(&xml, None),
+            &OpenOptions::new().source_mode(if eager {
+                SourceMode::Eager
+            } else {
+                SourceMode::Auto
+            }),
+        )
+        .unwrap();
+        assert_eq!(values(&file, "/section[1]")["type"], "continuous");
+        let file = put(&file, "/section[1]", "type", "nextPage");
+        let file = put(&file, "/body/section[1]", "orientation", "landscape");
+        let reopened = reopened(&file);
+        assert_eq!(values(&reopened, "/section[1]")["type"], "nextPage");
+        assert_eq!(values(&reopened, "/section[2]")["orientation"], "landscape");
+        // The page turns: its width and height swap with the orientation.
+        assert_eq!(values(&reopened, "/section[2]")["pageWidth"], "27.94cm");
+        assert_eq!(values(&reopened, "/section[2]")["pageHeight"], "21.59cm");
+        let xml = doc_xml(&file);
+        for kept in [
+            r#"x:id="first""#,
+            r#"x:id="local""#,
+            r#"x:id="final""#,
+            "<w:sectPrChange",
+        ] {
+            assert!(xml.contains(kept), "{kept}");
+        }
+    }
+}
+
+#[test]
+fn floating_and_embedded_objects_read_without_payloads() {
+    for eager in [false, true] {
+        let file = document(eager);
+        let shape = values(&file, "/body/p[1]/shape[1]");
+        assert_eq!(shape["geometry"], "rect");
+        assert_eq!(shape["wrap"], "square");
+        assert_eq!(shape["vAlign"], "bottom");
+        assert_eq!(shape["hRelative"], "page");
+        assert_eq!(shape["behindText"], "true");
+        assert_eq!(shape["behindDoc"], "true");
+        assert_eq!(shape["floating"], "true");
+        let image = values(&file, "/body/p[1]/picture[1]");
+        assert_eq!(image["crop"], "12.5,6,18,9");
+        assert_eq!(image["floating"], "true");
+        assert_eq!(image["wrap"], "topAndBottom");
+        assert_eq!(image["vRelative"], "paragraph");
+        assert_eq!(image["hAlign"], "left");
+        assert_eq!(image["relativeHeight"], "7");
+        let ole = values(&file, "/body/p[1]/ole[1]");
+        assert_eq!(ole["progId"], "Excel.Sheet.12");
+        assert_eq!(ole["display"], "icon");
+        assert_eq!(ole["relId"], "embedded");
+    }
+}
+
+#[test]
+fn accept_reject_and_restore_previous_run_properties() {
+    let history = r#"<w:r><w:rPr><w:b/><w:rPrChange w:id="7" w:author="Ada"><w:rPr><w:i/></w:rPr></w:rPrChange></w:rPr><w:t>base</w:t></w:r>"#;
+    for eager in [false, true] {
+        let file = open(&format!("<w:p>{history}{REV}</w:p><w:sectPr/>"), eager);
+        assert_eq!(values(&file, "/revision[1]")["type"], "format");
+        assert_eq!(
+            values(&file, "/revision[2]")["date"],
+            "2020-04-12T09:00:00Z"
+        );
+        let accepted = put(&file, "/revision[2]", "action", "accept");
+        assert_eq!(values(&accepted, "/revision[2]")["type"], "del");
+        let restored = reopened(&put(&accepted, "/revision[1]", "action", "reject"));
+        assert_eq!(values(&restored, "/body/p[1]/r[1]")["italic"], "true");
+        assert!(!values(&restored, "/body/p[1]/r[1]").contains_key("bold"));
+        for (action, wanted) in [("accept", "basenew"), ("reject", "baseold")] {
+            let f = file
+                .set("/revision", props! {Key::wire("action")=>action})
+                .unwrap();
+            let f = reopened(&f);
+            assert!(f.find("/revision[1]").unwrap().is_none());
+            assert_eq!(
+                f.get("/body/p[1]").unwrap().view().text().unwrap().unwrap(),
+                wanted
+            );
+        }
+    }
+}
+
+#[test]
+fn paired_moves_follow_either_selected_wrapper() {
+    let movement = r#"<w:p><w:moveFromRangeStart w:id="2" w:author="Ada" w:name="move" w:date="2020-01-01T00:00:00Z"/><w:moveFrom w:id="3" w:author="Ada"><w:r><w:delText>old</w:delText></w:r></w:moveFrom><w:moveFromRangeEnd w:id="2"/><w:moveToRangeStart w:id="0" w:author="Ada" w:name="move" w:date="2020-01-01T00:00:00Z"/><w:moveTo w:id="1" w:author="Ada"><w:r><w:t>new</w:t></w:r></w:moveTo><w:moveToRangeEnd w:id="0"/></w:p><w:sectPr/>"#;
+    let file = open(movement, false);
+    for (path, action, expected) in [
+        ("/revision[1]", "accept", "new"),
+        ("/revision[2]", "reject", "old"),
+    ] {
+        let f = reopened(&put(&file, path, "action", action));
+        assert!(f.find("/revision[1]").unwrap().is_none());
+        assert_eq!(
+            f.get("/body/p[1]").unwrap().view().text().unwrap().unwrap(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn nested_control_locks_and_wrapped_run_edits_use_the_selected_owner() {
+    let body = r#"<w:p><w:smartTag w:uri="u" w:element="a"><w:customXml w:uri="v" w:element="b"><w:r><w:t>same</w:t></w:r></w:customXml></w:smartTag><w:ins w:id="1" w:author="A"><w:r><w:t>same</w:t></w:r></w:ins><w:r><w:t>same</w:t></w:r></w:p><w:sdt><w:sdtPr><w:id w:val="43"/><w:text/></w:sdtPr><w:sdtContent><w:sdt><w:sdtPr/><w:sdtContent><w:p/></w:sdtContent></w:sdt></w:sdtContent></w:sdt><w:sectPr/>"#;
+    for eager in [false, true] {
+        let file = open(body, eager);
+        let file = put(&file, "/body/p[1]/r[1]", "text", "wrapped");
+        let file = put(&file, "/body/p[1]/r[2]", "bold", "true");
+        assert_eq!(values(&file, "/body/p[1]/r[2]")["bold"], "true");
+        let file = put(&file, "/body/p[1]/r[2]", "text", "inserted");
+        let file = put(&file, "/body/p[1]/r[3]", "text", "direct");
+        assert_eq!(
+            file.get("/body/p[1]")
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .unwrap(),
+            "wrappedinserteddirect"
+        );
+        assert_eq!(values(&file, "/body/sdt[1]")["type"], "text");
+        let file = put(&file, "/body/sdt[1]/sdt[1]", "lock", "contentLocked");
+        let file = put(&file, "/body/sdt[1]", "lock", "sdtLocked");
+        let file = reopened(&file);
+        assert_eq!(
+            values(&file, "/body/sdt[1]/sdt[1]")["lock"],
+            "contentLocked"
+        );
+        assert_eq!(values(&file, "/body/sdt[1]")["lock"], "sdtLocked");
+        let xml = doc_xml(&file);
+        let id = xml.find(r#"w:id w:val="43""#).unwrap();
+        assert!(xml[id..].find("w:lock").unwrap() < xml[id..].find("w:text").unwrap());
+    }
+}
+
+#[test]
+fn paragraph_tab_stops_have_no_text_and_empty_paragraphs_take_a_run() {
+    for eager in [false, true] {
+        let file = open(
+            r#"<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr></w:p><w:p/><w:sectPr/>"#,
+            eager,
+        );
+        for path in ["/body/p[1]", "/body/p[2]"] {
+            let edited = reopened(&put(&file, path, "text", "A\tB"));
+            assert_eq!(
+                edited.get(path).unwrap().view().text().unwrap().unwrap(),
+                "A\tB"
+            );
+        }
+    }
+}
+
+#[test]
+fn read_controls_with_inherited_namespaces() {
+    let xml = format!(
+        r#"<w:document {NAMESPACES}><w:body><w:sdt><w:sdtPr><w14:checkbox/><w:lock w:val="contentLocked"/></w:sdtPr><w:sdtContent><w:p/></w:sdtContent></w:sdt><w:sectPr/></w:body></w:document>"#
+    );
+    let file = crate::open_bytes(package(&xml, None)).unwrap();
+    assert_eq!(values(&file, "/body/sdt[1]")["lock"], "contentLocked");
+}
+
+#[test]
+fn formatting_a_wrapped_run_keeps_its_text_nodes_and_siblings() {
+    let file = open(
+        r#"<w:p><w:smartTag w:uri="u" w:element="n"><w:r> <w:t>same</w:t><w:t>second</w:t> </w:r><w:r><w:t>neighbor</w:t></w:r></w:smartTag></w:p><w:sectPr/>"#,
+        false,
+    );
+    let edited = put(&file, "/body/p[1]/r[1]", "bold", "true");
+    assert_eq!(
+        edited
+            .get("/body/p[1]/r[1]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap(),
+        "samesecond"
+    );
+    assert_eq!(
+        edited
+            .get("/body/p[1]/r[2]")
+            .unwrap()
+            .view()
+            .text()
+            .unwrap()
+            .unwrap(),
+        "neighbor"
+    );
+    assert!(edited.find("/body/p[1]/r[3]").unwrap().is_none());
+    assert!(!values(&edited, "/body/p[1]/r[2]").contains_key("bold"));
+}
+
+#[test]
+fn implicit_section_materializes_at_the_end_of_the_body() {
+    for eager in [false, true] {
+        let original = open("<w:p/>", eager);
+        let changed = put(&original, "/section[1]", "orientation", "portrait");
+        assert_eq!(
+            values(&reopened(&changed), "/body/section[1]")["orientation"],
+            "portrait"
+        );
+        assert!(original.find("/body/section[1]").unwrap().is_none());
+    }
+}
+
+#[cfg(all(feature = "equation", feature = "markdown"))]
+#[test]
+fn equation_cell_markdown_keeps_only_inline_tabs() {
+    use crate::markdown::ToMarkdown;
+    let math = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#;
+    let cell = |tabs: &str| {
+        format!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p>{tabs}<w:r><w:t>A</w:t><w:tab></w:tab><w:t>B</w:t></w:r>{math}</w:p></w:tc></w:tr></w:tbl><w:sectPr/>"#
+        )
+    };
+    let stops = r#"<w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/><w:tab w:val="right" w:pos="1440"></w:tab></w:tabs></w:pPr>"#;
+    let with_cell = |tabs: &str| {
+        let package = litchi_docx::Package::new().unwrap();
+        let mut edit = package.edit_opc();
+        let main = edit
+            .package()
+            .main_document_part()
+            .unwrap()
+            .partname()
+            .clone();
+        edit.package_mut().get_part_mut(&main).unwrap().set_blob(
+            format!(
+                r#"<w:document xmlns:w="{W}"><w:body>{}</w:body></w:document>"#,
+                cell(tabs)
+            )
+            .into_bytes(),
+        );
+        crate::open_bytes(edit.commit().unwrap().into_package().to_bytes().unwrap()).unwrap()
+    };
+    let file = with_cell(stops);
+    let para = file.get("/body/tbl[1]/tr[1]/tc[1]/p[1]").unwrap();
+    let pieces = para
+        .as_docx()
+        .unwrap()
+        .as_paragraph()
+        .unwrap()
+        .unwrap()
+        .text_and_equations()
+        .unwrap();
+    assert_eq!(
+        pieces.first(),
+        Some(&litchi_docx::TextPiece::Text("A\tB".into()))
+    );
+    let markdown = file.to_markdown().unwrap();
+    assert!(markdown.contains('x'));
+    assert_eq!(markdown, with_cell("").to_markdown().unwrap());
+}
+
+#[test]
+fn revision_ids_are_readable_and_queryable() {
+    let file = open(&format!("<w:p>{REV}</w:p>"), false);
+    assert_eq!(values(&file, "/revision[1]")["id"], "8");
+    assert_eq!(file.query("revision[id=9]").unwrap().count(), 1);
+    assert!(
+        file.capabilities()
+            .element_named("revision")
+            .unwrap()
+            .property(Key::wire("id"))
+            .unwrap()
+            .get()
+    );
+}
+
+#[test]
+fn header_and_footer_objects_are_addressable_in_their_paragraphs() {
+    let mut builder = litchi_docx::Builder::new().unwrap();
+    let doc = builder.document().unwrap();
+    doc.add_paragraph_with_text("body");
+    let ns = format!(
+        r#"xmlns:w="{W}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:o="urn:schemas-microsoft-com:office:office""#
+    );
+    let kind = litchi_docx::header_footer::Kind::Primary;
+    doc.section_mut()
+        .set_header_part(
+            kind,
+            "head",
+            format!("<w:hdr {ns}><w:p>{DRAWING}</w:p></w:hdr>"),
+        )
+        .unwrap();
+    doc.section_mut()
+        .set_footer_part(
+            kind,
+            "foot",
+            format!("<w:ftr {ns}><w:p>{OLE}</w:p></w:ftr>"),
+        )
+        .unwrap();
+    let f = crate::open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap();
+    assert_eq!(f.query("ole").unwrap().count(), 0);
+    assert_eq!(f.query("shape").unwrap().count(), 0);
+    assert_eq!(values(&f, "/header[1]/p[1]/shape[1]")["name"], "Box");
+    assert_eq!(
+        values(&f, "/footer[1]/p[1]/ole[1]")["progId"],
+        "Excel.Sheet.12"
+    );
+}
+
+#[test]
+fn orientation_completes_implicit_and_partial_geometry_and_preserves_a_repeat() {
+    for eager in [false, true] {
+        for body in ["<w:p/>", "<w:p/><w:sectPr><w:pgSz/></w:sectPr>"] {
+            let changed = reopened(&put(
+                &open(body, eager),
+                "/section[1]",
+                "orientation",
+                "landscape",
+            ));
+            let layout = values(&changed, "/section[1]");
+            assert_eq!(
+                (layout["pageWidth"].as_str(), layout["pageHeight"].as_str()),
+                ("27.94cm", "21.59cm")
+            );
+        }
+        let f = open(
+            r#"<w:p><w:pPr><w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr></w:pPr></w:p><w:p/><w:sectPr/>"#,
+            eager,
+        );
+        let mixed = open("<w:p/>", eager)
+            .set(
+                "/section[1]",
+                props! {
+                    Key::wire("orientation") => "landscape", Key::wire("pageWidth") => "12in"
+                },
+            )
+            .unwrap();
+        let layout = values(&reopened(&mixed), "/section[1]");
+        assert_eq!(
+            (layout["pageWidth"].as_str(), layout["pageHeight"].as_str()),
+            ("30.48cm", "21.59cm")
+        );
+        let a4 = put(&f, "/section[2]", "orientation", "landscape");
+        assert_eq!(
+            values(&a4, "/section[2]")["pageWidth"],
+            values(&f, "/section[1]")["pageHeight"]
+        );
+        let f = open(
+            r#"<w:p/><w:sectPr><w:pgSz w:w="12240" w:h="15840" w:orient="landscape"/></w:sectPr>"#,
+            eager,
+        );
+        assert_eq!(
+            put(&f, "/section[1]", "orientation", "landscape")
+                .to_bytes()
+                .unwrap(),
+            f.to_bytes().unwrap()
+        );
+    }
+}
+
+#[test]
+fn paragraph_mark_dispositions_merge_only_adjacent_paragraphs_of_the_same_story() {
+    for kind in ["ins", "del"] {
+        let body = format!(
+            r#"<w:tbl><w:tr><w:tc><w:p><w:pPr><w:jc w:val="left"/><w:rPr><w:{kind} w:id="2" w:author="Ada"/></w:rPr></w:pPr><w:r><w:t>first</w:t></w:r></w:p><w:p><w:pPr><w:jc w:val="right"/></w:pPr><w:r><w:t>second</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>next cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:sectPr/>"#
+        );
+        for action in ["accept", "reject"] {
+            let f = reopened(&put(&open(&body, false), "/revision[1]", "action", action));
+            let merged = (kind == "ins") == (action == "reject");
+            let p = f.get("/body/tbl[1]/tr[1]/tc[1]/p[1]").unwrap();
+            assert_eq!(
+                p.view().text().unwrap().unwrap(),
+                if merged { "firstsecond" } else { "first" }
+            );
+            assert_eq!(
+                f.find("/body/tbl[1]/tr[1]/tc[1]/p[2]").unwrap().is_none(),
+                merged
+            );
+            assert!(f.find("/revision[1]").unwrap().is_none());
+            assert_eq!(values(&f, "/body/tbl[1]/tr[1]/tc[1]/p[1]")["align"], "left");
+        }
+    }
+}
+
+#[test]
+fn whole_paragraph_dispositions_keep_the_survivors_properties_and_identity() {
+    for (kind, text_tag, action, properties) in [
+        (
+            "del",
+            "delText",
+            "accept",
+            r#"<w:pStyle w:val="Heading1"/><w:jc w:val="center"/>"#,
+        ),
+        (
+            "ins",
+            "t",
+            "reject",
+            r#"<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="1"/><w:numId w:val="4"/></w:numPr>"#,
+        ),
+    ] {
+        let removed = format!(
+            r#"<w:p w:rsidR="11111111"><w:pPr><w:numPr><w:numId w:val="9"/></w:numPr><w:rPr><w:{kind} w:id="1" w:author="A"/></w:rPr></w:pPr><w:{kind} w:id="2" w:author="A"><w:r><w:{text_tag}>Removed</w:{text_tag}></w:r></w:{kind}></w:p>"#
+        );
+        let survivor = format!(
+            r#"<w:p w:rsidR="22222222"><w:pPr>{properties}</w:pPr><w:r><w:t>Surviving paragraph</w:t></w:r></w:p>"#
+        );
+        for eager in [false, true] {
+            let file = open(&format!("{removed}{survivor}<w:sectPr/>"), eager);
+            let result = reopened(&put(&file, "/revision", "action", action));
+            let xml = doc_xml(&result);
+            assert!(xml.contains(&survivor), "{xml}");
+            assert!(!xml.contains("11111111") && !xml.contains(r#"w:numId w:val="9""#));
+            assert!(result.find("/body/p[2]").unwrap().is_none());
+            assert_eq!(result.query("revision").unwrap().count(), 0);
+        }
+    }
+}
+
+#[test]
+fn deleting_a_mark_preserves_an_unreviewed_deletion_before_the_survivor() {
+    let prefix = r#"<w:p><w:pPr><w:numPr><w:numId w:val="9"/></w:numPr><w:rPr><w:del w:id="1" w:author="A"/></w:rPr></w:pPr><w:del w:id="2" w:author="B"><w:r><w:delText xml:space="preserve">Before </w:delText></w:r></w:del></w:p>"#;
+    let survivor = r#"<w:p w:rsidR="22222222"><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>heading</w:t></w:r></w:p>"#;
+    let file = open(&format!("{prefix}{survivor}<w:sectPr/>"), false);
+    let merged = reopened(&put(&file, "/revision[1]", "action", "accept"));
+    let xml = doc_xml(&merged);
+    assert!(
+        xml.contains(
+            r#"<w:p w:rsidR="22222222"><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:del"#
+        ),
+        "{xml}"
+    );
+    assert!(!xml.contains("<w:numPr>"));
+    assert_eq!(merged.query("revision").unwrap().count(), 1);
+    let restored = reopened(&put(&merged, "/revision[1]", "action", "reject"));
+    assert_eq!(restored.text().unwrap(), "Before heading");
+}
+
+#[test]
+fn merged_paragraphs_keep_inline_anchors_and_the_first_occupied_paragraph() {
+    let prefix = r#"<w:p xmlns:ext="urn:range" w:rsidR="11111111"><w:pPr><w:pStyle w:val="Erased"/><w:rPr><w:del w:id="1" w:author="A"/></w:rPr></w:pPr><w:bookmarkStart w:id="10" w:name="here" ext:flag="keep"/><w:r><w:rPr><w:b/></w:rPr><w:t><![CDATA[]]></w:t></w:r></w:p>"#;
+    let tail = r#"<w:p><w:pPr><w:pStyle w:val="Tail"/><w:rPr><w:i/></w:rPr></w:pPr><w:r><w:t>Tail</w:t></w:r><w:bookmarkEnd w:id="10"/></w:p>"#;
+    for content in [
+        r#"<w:r><w:tab/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> </w:t></w:r>"#,
+        DRAWING,
+    ] {
+        let middle = format!(
+            r#"<w:p w:rsidR="22222222"><w:pPr><w:pStyle w:val="Middle"/><w:rPr><w:del w:id="2" w:author="A"/></w:rPr></w:pPr>{content}</w:p>"#
+        );
+        let file = open(&format!("{prefix}{middle}{tail}<w:sectPr/>"), false);
+        let reviewed = reopened(&put(&file, "/revision", "action", "accept"));
+        let xml = doc_xml(&reviewed);
+        assert!(xml.contains(r#"<w:p w:rsidR="22222222">"#), "{xml}");
+        assert!(xml.contains(r#"<w:pStyle w:val="Middle"/><w:rPr><w:i/></w:rPr>"#));
+        assert!(!xml.contains(r#"w:val="Erased""#) && !xml.contains(r#"w:val="Tail""#));
+        assert!(xml.contains(r#"xmlns:ext="urn:range""#) && xml.contains(r#"ext:flag="keep""#));
+        assert!(xml.contains(content) && xml.contains(r#"<w:bookmarkEnd w:id="10"/>"#));
+        assert!(reviewed.find("/body/p[2]").unwrap().is_none());
+    }
+}
+
+#[test]
+fn retained_anchors_keep_their_namespace_in_a_self_closing_survivor() {
+    let body = r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="A"/></w:rPr></w:pPr><w:bookmarkStart w:id="10" w:name="here" a:flag="keep"/><w:bookmarkEnd w:id="10"/></w:p><w:p xmlns:a="urn:other" w:rsidR="22222222"/><w:sectPr/>"#;
+    let reviewed = reopened(&put(&open(body, true), "/revision", "action", "accept"));
+    let xml = doc_xml(&reviewed);
+    let anchor = xml
+        .split_once("<w:bookmarkStart")
+        .unwrap()
+        .1
+        .split_once("/>")
+        .unwrap()
+        .0;
+    assert!(
+        anchor.contains(r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#),
+        "{xml}"
+    );
+    assert!(xml.contains(r#"<w:p xmlns:a="urn:other" w:rsidR="22222222">"#));
+}
+
+#[test]
+fn table_structural_dispositions_preserve_unselected_rows_and_cells() {
+    let para = |v: &str| format!("<w:p><w:r><w:t>{v}</w:t></w:r></w:p>");
+    let cell = |k: &str, id: u8, t: &str| {
+        format!(
+            r#"<w:tc><w:tcPr><w:{k} w:id="{id}" w:author="Ada"/></w:tcPr>{}</w:tc>"#,
+            para(t)
+        )
+    };
+    let row = |k: &str, id: u8, t: &str| {
+        format!(
+            r#"<w:tr><w:trPr><w:{k} w:id="{id}" w:author="Ada"/></w:trPr><w:tc>{}</w:tc></w:tr>"#,
+            para(t)
+        )
+    };
+    let body = format!(
+        "<w:tbl>{}{}<w:tr>{}{}</w:tr></w:tbl><w:sectPr/>",
+        row("ins", 1, "added row"),
+        row("del", 2, "lost row"),
+        cell("cellIns", 3, "added cell"),
+        cell("cellDel", 4, "lost cell")
+    );
+    let f = open(&body, false);
+    for (action, kept, lost) in [("accept", "added", "lost"), ("reject", "lost", "added")] {
+        let out = reopened(&put(&f, "/revision", "action", action));
+        let text = out.text().unwrap();
+        assert!(text.contains(&format!("{kept} cell")) && text.contains(&format!("{kept} row")));
+        assert!(!text.contains(lost));
+        assert!(out.find("/revision[1]").unwrap().is_none());
+    }
+    let f = open(
+        r#"<w:tbl><w:tr><w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/><w:cellMerge w:id="1" w:author="A" w:vMerge="rest" w:vMergeOrig="cont"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl><w:sectPr/>"#,
+        true,
+    );
+    for (action, wanted) in [("accept", "restart"), ("reject", "continue")] {
+        let doc = doc_xml(&put(&f, "/revision[1]", "action", action));
+        assert!(doc.contains(&format!(r#"w:val="{wanted}""#)), "{doc}");
+        assert!(!doc.contains("cellMerge"));
+    }
+}
+
+#[test]
+fn mixed_table_content_format_and_moves_can_be_reviewed_one_at_a_time_or_together() {
+    let p = r#"<w:p><w:pPr><w:keepNext/><w:pPrChange w:id="1" w:author="A"><w:pPr><w:keepLines/></w:pPr></w:pPrChange></w:pPr><w:ins w:id="2" w:author="A"><w:r><w:t>insert</w:t></w:r></w:ins><w:moveFromRangeStart w:id="5" w:name="m" w:author="A" w:date="2020-01-01T00:00:00Z"/><w:moveFrom w:id="5" w:author="A"><w:r><w:delText>from</w:delText></w:r></w:moveFrom><w:moveFromRangeEnd w:id="5"/><w:moveToRangeStart w:id="5" w:name="m" w:author="A" w:date="2020-01-01T00:00:00Z"/><w:moveTo w:id="5" w:author="A"><w:r><w:t>to</w:t></w:r></w:moveTo><w:moveToRangeEnd w:id="5"/></w:p>"#;
+    let f = open(
+        &format!("<w:tbl><w:tr><w:tc>{p}</w:tc></w:tr></w:tbl><w:sectPr/>"),
+        false,
+    );
+    let content = put(&f, "/revision[2]", "action", "accept");
+    assert_eq!(content.query("revision").unwrap().count(), 3);
+    let moved = put(&f, "/revision[3]", "action", "reject");
+    assert_eq!(moved.query("revision").unwrap().count(), 2);
+    assert!(doc_xml(&moved).contains("<w:t>from</w:t>"));
+    for (action, wanted) in [("reject", "from"), ("accept", "insertto")] {
+        let result = reopened(&put(&f, "/revision", "action", action));
+        assert_eq!(result.text().unwrap(), wanted);
+        assert!(result.find("/revision[1]").unwrap().is_none());
+    }
+}
+
+#[test]
+fn numbering_insert_and_cached_listnum_review_use_the_correct_owner() {
+    let body = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/><w:ins w:id="1" w:author="A"/></w:numPr></w:pPr><w:r><w:fldChar w:fldCharType="begin"><w:numberingChange w:id="2" w:author="A" w:original="1."/></w:fldChar></w:r><w:r><w:instrText> LISTNUM </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>2.</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p><w:sectPr/>"#;
+    for (action, num, label) in [("accept", true, "2."), ("reject", false, "1.")] {
+        let f = reopened(&put(&open(body, true), "/revision", "action", action));
+        let xml = doc_xml(&f);
+        assert_eq!(xml.contains("<w:numPr>"), num);
+        assert!(xml.contains(&format!("<w:t>{label}</w:t>")));
+        assert!(!xml.contains("numberingChange"));
+    }
+}
+
+#[test]
+fn tracked_documents_allow_review_and_keep_protection_for_ordinary_writes() {
+    let mut builder = litchi_docx::Package::new().unwrap().edit_opc();
+    let main = builder
+        .package()
+        .main_document_part()
+        .unwrap()
+        .partname()
+        .clone();
+    builder.package_mut().get_part_mut(&main).unwrap().set_blob(
+        format!(
+            r#"<w:document xmlns:w="{W}"><w:body><w:p>{REV}</w:p><w:sectPr/></w:body></w:document>"#
+        )
+        .into_bytes(),
+    );
+    let settings = litchi_opc::PackURI::new("/word/settings.xml").unwrap();
+    for protected in [false, true] {
+        let mut edit = builder.clone();
+        let protection = if protected {
+            r#"<w:documentProtection w:edit="readOnly" w:enforcement="1"/>"#
+        } else {
+            ""
+        };
+        edit.package_mut()
+            .get_part_mut(&settings)
+            .unwrap()
+            .set_blob(
+                format!(
+                    r#"<w:settings xmlns:w="{W}"><w:trackRevisions/>{protection}</w:settings>"#
+                )
+                .into_bytes(),
+            );
+        let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+        for mode in [SourceMode::Auto, SourceMode::Eager] {
+            let file = crate::open_bytes_with(bytes.clone(), &OpenOptions::new().source_mode(mode))
+                .unwrap();
+            assert_eq!(
+                file.set("/body/p[1]", props! {Key::wire("align")=>"center"})
+                    .unwrap_err()
+                    .code(),
+                crate::Code::DocumentProtected
+            );
+            let reviewed = file.set("/revision", props! {Key::wire("action")=>"accept"});
+            if protected {
+                assert_eq!(reviewed.unwrap_err().code(), crate::Code::DocumentProtected);
+            } else {
+                assert!(
+                    reopened(&reviewed.unwrap())
+                        .find("/revision[1]")
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn snapshot_annotations_are_not_live_and_numbering_history_restores_the_old_id() {
+    let body = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="4"/><w:numberingChange w:id="1" w:author="A"/></w:numPr><w:rPr><w:rPrChange w:id="2" w:author="A"><w:rPr><w:ins w:id="3" w:author="A"/><w:i/></w:rPr></w:rPrChange></w:rPr><w:pPrChange w:id="4" w:author="A"><w:pPr><w:numPr><w:ilvl w:val="1"/><w:numId w:val="5"/><w:ins w:id="6" w:author="A"/></w:numPr></w:pPr></w:pPrChange></w:pPr><w:r><w:t>first</w:t></w:r></w:p><w:p><w:r><w:t>second</w:t></w:r></w:p><w:sectPr/>"#;
+    for eager in [false, true] {
+        let file = open(body, eager);
+        assert_eq!(file.query("revision").unwrap().count(), 3);
+        let one = put(&file, "/revision[1]", "action", "reject");
+        assert_eq!(one.query("revision").unwrap().count(), 2);
+        assert!(!doc_xml(&one).contains(r#"<w:numId w:val="4""#));
+        let all = reopened(&put(&file, "/revision", "action", "reject"));
+        assert_eq!(all.query("revision").unwrap().count(), 0);
+        assert!(doc_xml(&all).contains(r#"<w:numId w:val="5""#));
+        assert!(all.find("/body/p[2]").unwrap().is_some());
+    }
+}
+
+#[test]
+fn literal_bullet_numbering_history_keeps_the_matching_current_instance() {
+    let mut package = litchi_docx::Package::new().unwrap().edit_opc();
+    let main = package
+        .package()
+        .main_document_part()
+        .unwrap()
+        .partname()
+        .clone();
+    let document = format!(
+        r#"<w:document xmlns:w="{W}"><w:body><w:p><w:pPr><w:numPr><w:numId w:val="1"/><w:numberingChange w:id="0" w:author="A" w:original="•"/></w:numPr></w:pPr></w:p><w:sectPr/></w:body></w:document>"#
+    );
+    package
+        .package_mut()
+        .get_part_mut(&main)
+        .unwrap()
+        .set_blob(document.into_bytes());
+    let part = litchi_opc::PackURI::new("/word/numbering.xml").unwrap();
+    let numbering = format!(
+        r#"<w:numbering xmlns:w="{W}"><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+    );
+    package
+        .package_mut()
+        .get_part_mut(&part)
+        .unwrap()
+        .set_blob(numbering.into_bytes());
+    let file =
+        crate::open_bytes(package.commit().unwrap().into_package().to_bytes().unwrap()).unwrap();
+    let result = reopened(&put(&file, "/revision", "action", "reject"));
+    assert!(doc_xml(&result).contains(r#"<w:numId w:val="1"/>"#));
+    assert_eq!(result.query("revision").unwrap().count(), 0);
+}
+
+#[test]
+fn combined_dispositions_restore_cell_and_list_properties_once() {
+    let num = r#"<w:p><w:pPr><w:numPr><w:numId w:val="3"/><w:ins w:id="1" w:author="A"/></w:numPr><w:pPrChange w:id="2" w:author="A"><w:pPr><w:numPr><w:numId w:val="2"/></w:numPr></w:pPr></w:pPrChange></w:pPr></w:p>"#;
+    for previous in ["", r#"<w:vMerge w:val="restart"/>"#] {
+        let table = format!(
+            r#"<w:tbl><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:vMerge w:val="restart"/><w:cellMerge w:id="3" w:author="A" w:vMerge="rest" w:vMergeOrig="cont"/><w:tcPrChange w:id="4" w:author="A"><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>{previous}<w:shd w:val="clear"/></w:tcPr></w:tcPrChange></w:tcPr><w:p/></w:tc></w:tr></w:tbl>"#
+        );
+        let file = open(&format!("{num}{table}<w:sectPr/>"), false);
+        for (action, id, merge) in [("accept", 3, "restart"), ("reject", 2, "continue")] {
+            let out = reopened(&put(&file, "/revision", "action", action));
+            let xml = doc_xml(&out);
+            assert_eq!(out.query("revision").unwrap().count(), 0);
+            assert!(xml.contains(&format!(r#"<w:numId w:val="{id}""#)));
+            assert_eq!(xml.matches("<w:vMerge").count(), 1);
+            let at = xml.find("<w:vMerge").unwrap();
+            assert!(xml[at..].split_once("/>").unwrap().0.contains(merge));
+            if action == "reject" {
+                assert!(xml.find("<w:tcW").unwrap() < at && at < xml.find("<w:shd").unwrap());
+            }
+        }
+    }
+}
+
+#[test]
+fn independently_tracked_complex_field_delimiters_require_a_complete_removal() {
+    let mut runs = String::new();
+    for (i, boundary) in ["begin", "separate", "end"].iter().enumerate() {
+        runs.push_str(&format!(r#"<w:ins w:id="{i}" w:author="A"><w:r><w:fldChar w:fldCharType="{boundary}"/></w:r></w:ins>"#));
+    }
+    let file = open(&format!("<w:p>{runs}</w:p><w:sectPr/>"), true);
+    let err = file
+        .set("/revision[1]", props! {Key::wire("action")=>"reject"})
+        .unwrap_err();
+    assert_eq!(err.code(), crate::Code::UnsupportedCapability);
+    assert!(err.message().contains("Insert") && err.message().contains("complex field"));
+    let rejected = reopened(&put(&file, "/revision", "action", "reject"));
+    assert_eq!(rejected.query("revision").unwrap().count(), 0);
+    assert!(!doc_xml(&rejected).contains("fldChar"));
+}
+
+#[test]
+fn transitional_numbering_cache_restores_only_a_matching_list_instance() {
+    let mut package = litchi_docx::Package::new().unwrap().edit_opc();
+    let main = package
+        .package()
+        .main_document_part()
+        .unwrap()
+        .partname()
+        .clone();
+    let body = r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/><w:numberingChange w:id="2" w:author="A" w:original="%1:1:0:."/></w:numPr></w:pPr></w:p><w:sectPr/>"#;
+    package.package_mut().get_part_mut(&main).unwrap().set_blob(
+        format!(r#"<w:document xmlns:w="{W}"><w:body>{body}</w:body></w:document>"#).into_bytes(),
+    );
+    let part = litchi_opc::PackURI::new("/word/numbering.xml").unwrap();
+    let template = |format: &str, id: u8| {
+        format!(
+            r#"<w:abstractNum w:abstractNumId="{id}"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="{format}"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum>"#
+        )
+    };
+    let numbering = format!(
+        r#"<w:numbering xmlns:w="{W}">{}{}<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="2"/></w:num></w:numbering>"#,
+        template("decimal", 1),
+        template("upperRoman", 2)
+    );
+    package
+        .package_mut()
+        .get_part_mut(&part)
+        .unwrap()
+        .set_blob(numbering.into_bytes());
+    let file =
+        crate::open_bytes(package.commit().unwrap().into_package().to_bytes().unwrap()).unwrap();
+    for (action, wanted) in [("reject", "1"), ("accept", "2")] {
+        let result = reopened(&put(&file, "/revision", "action", action));
+        let xml = doc_xml(&result);
+        let id = xml
+            .split("<w:numId")
+            .nth(1)
+            .unwrap()
+            .split('>')
+            .next()
+            .unwrap();
+        assert!(id.contains(&format!(r#"w:val="{wanted}""#)), "{xml}");
+        assert_eq!(result.query("revision").unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn invalid_section_assignments_keep_their_property_and_leave_the_source_intact() {
+    let equal = r#"<w:p/><w:sectPr><w:cols w:num="1"/></w:sectPr>"#;
+    let unequal = r#"<w:p/><w:sectPr><w:cols w:equalWidth="0" w:num="3"><w:col w:w="2000" w:space="200"/><w:col w:w="2200" w:space="200"/><w:col w:w="2400"/></w:cols></w:sectPr>"#;
+    for eager in [false, true] {
+        for (body, key, value) in [
+            (equal, "pageWidth", "0"),
+            (equal, "pageHeight", "24in"),
+            (equal, "columns.equalWidth", "false"),
+            (unequal, "columns", "2"),
+        ] {
+            let f = open(body, eager);
+            let before = f.to_bytes().unwrap();
+            let error = f
+                .set("/section[1]", props! {Key::wire(key) => value})
+                .unwrap_err();
+            assert_eq!(error.code(), crate::Code::InvalidValue, "{key}: {error}");
+            assert_eq!(error.property().unwrap().as_str(), key);
+            assert_eq!(f.to_bytes().unwrap(), before);
+        }
+    }
+}
+
+#[test]
+fn an_unsupported_move_in_a_table_names_the_revision_and_fails_atomically() {
+    let body = r#"<w:tbl><w:tr><w:tc><w:p><w:pPr><w:pPrChange w:id="1" w:author="A"><w:pPr/></w:pPrChange></w:pPr><w:moveTo w:id="2" w:author="A"><w:r><w:t>text</w:t></w:r></w:moveTo></w:p></w:tc></w:tr></w:tbl><w:sectPr/>"#;
+    for eager in [false, true] {
+        let file = open(body, eager);
+        let before = file.to_bytes().unwrap();
+        for path in ["/revision[2]", "/revision"] {
+            for action in ["accept", "reject"] {
+                let err = file
+                    .set(path, props! {Key::wire("action") => action})
+                    .unwrap_err();
+                assert_eq!(err.code(), crate::Code::UnsupportedCapability);
+                assert!(err.to_string().contains("move"), "{err}");
+                assert_eq!(file.to_bytes().unwrap(), before);
+            }
+        }
+        assert_eq!(
+            put(&file, "/revision[1]", "action", "accept")
+                .query("revision")
+                .unwrap()
+                .count(),
+            1
+        );
+    }
+}

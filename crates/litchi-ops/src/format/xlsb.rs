@@ -16,8 +16,7 @@
 //! | `open` (path) on `unix`/`windows`, `open_bytes`, `open_prepared` | source-backed OPC package | `Xlsb::from_source_package` |
 //! | [`SourceMode::Eager`], and paths elsewhere | eager `OpcPackage` | `Xlsb::from_opc_package` |
 //!
-//! XLSB has no decryption support, so `Locked::unlock` does not reach this
-//! handle.
+//! An unlocked encrypted workbook retains its encryption profile in the eager package.
 //!
 //! # Sheet names
 //!
@@ -64,6 +63,7 @@ mod node;
 mod owner;
 #[cfg(test)]
 mod read_tests;
+mod runs;
 pub(crate) mod source;
 mod spec;
 mod views;
@@ -103,11 +103,13 @@ pub struct Xlsb(Arc<Opened<XlsbState>>);
 
 /// Shared state behind an [`Xlsb`] handle.
 struct XlsbState {
+    links: super::workbook::links::Links,
     owner: XlsbOwner,
     /// Semantic catalog and Unicode name index; contains no worksheet payload.
     catalog: OnceLock<Arc<owner::Catalog>>,
     /// Shared semantic workbook names; child reads borrow one owner snapshot.
     defined_names: OnceLock<Arc<[String]>>,
+    name_entries: OnceLock<Box<[xlsb::named_ranges::Entry]>>,
     /// Core properties, read at open as the facade does.
     metadata: Metadata,
     /// Repairs of that core-properties read, folded into
@@ -248,6 +250,14 @@ impl Xlsb {
     /// Check retained source freshness while allowing an exact no-op replay
     /// to preserve the recipient's existing signature disposition.
     pub(crate) fn check_source_for_replay(&self) -> Result<()> {
+        #[cfg(feature = "encryption")]
+        if self.requires_reencryption() {
+            return Err(Error::new(
+                Code::DocumentProtected,
+                "editing requires a plaintext workbook",
+            )
+            .with_format(FileFormat::Xlsb));
+        }
         self.0.owner.ensure_current()
     }
 
@@ -429,6 +439,12 @@ impl Xlsb {
         write::save_to(self, path, options)
     }
 
+    /// Whether ordinary output would discard this workbook's encryption.
+    #[cfg(feature = "encryption")]
+    pub(crate) fn requires_reencryption(&self) -> bool {
+        matches!(&self.0.owner, XlsbOwner::Eager(package) if package.encryption().is_some())
+    }
+
     /// Whether this handle retains an edit source, without reading any payload.
     pub(crate) fn retains_source(&self) -> bool {
         self.0.retain_source
@@ -543,8 +559,10 @@ impl Xlsb {
     ) -> XlsbState {
         XlsbState {
             owner,
+            links: Default::default(),
             catalog: OnceLock::new(),
             defined_names: OnceLock::new(),
+            name_entries: OnceLock::new(),
             metadata,
             metadata_repairs,
             retain_source: options.retain_source,
