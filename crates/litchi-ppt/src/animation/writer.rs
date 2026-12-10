@@ -9,6 +9,7 @@ mod tests;
 mod time_node;
 mod timeline;
 
+pub(crate) use animation::effective_legacy_atom;
 pub use animation::{
     write_animation_info, write_animation_info_atom, write_interactive_info_with_sound,
 };

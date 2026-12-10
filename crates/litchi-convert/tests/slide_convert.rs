@@ -1121,6 +1121,14 @@ fn native_master_drawings_animation_builds_tables_charts_and_backgrounds_reopen(
             .as_table()
             .is_some_and(|t| t.cell(0, 0) == Some("North"))
     }));
+    assert!(
+        slide
+            .animation_extension()
+            .unwrap()
+            .unwrap()
+            .animation_hash
+            .is_some_and(|hash| hash != 0)
+    );
     let tree = slide
         .animation_extension()
         .unwrap()

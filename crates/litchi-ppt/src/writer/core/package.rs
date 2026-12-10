@@ -761,6 +761,16 @@ impl Builder {
                 let comment_bytes = super::super::comments::build_slide_comments(&slide.comments)?;
                 let mut tag_data = BinaryTagData::SLIDE.to_bytes().to_vec();
                 tag_data.extend_from_slice(&comment_bytes);
+                if !slide.animation_tree.is_empty() {
+                    let mut hash = crate::animation::hash::Hash10::default();
+                    for (spid, shape) in ((drawing_id << 10) + 2..).zip(&escher_shapes) {
+                        if let Some(info) = &shape.animation_info {
+                            hash.include(spid, info)
+                                .map_err(|e| WriteError::InvalidData(e.to_string()))?;
+                        }
+                    }
+                    tag_data.extend_from_slice(&hash.to_bytes());
+                }
                 tag_data.extend_from_slice(&slide.animation_tree);
                 tag_data.extend_from_slice(&slide.animation_builds);
                 let mut bin = RecordBuilder::new(0x00, 0, record_type::BINARY_TAG_DATA);

@@ -29,7 +29,46 @@ pub struct Hash10 {
     hash: u32,
 }
 
+/// The lookup table in [MS-PPT] 2.8.3. Each 15-bit result is the seed
+/// for the next step, including the next table entry.
+static RANDOM: std::sync::LazyLock<Vec<[u32; 256]>> = std::sync::LazyLock::new(|| {
+    let mut seed = 1_u32;
+    let mut table = vec![[0; 256]; 256];
+    for row in &mut table {
+        for value in row {
+            let bytes = std::array::from_fn(|_| {
+                seed = (seed.wrapping_mul(0x343fd).wrapping_add(0x269ec3) >> 16) & 0x7fff;
+                seed as u8
+            });
+            *value = u32::from_le_bytes(bytes);
+        }
+    }
+    table
+});
+
 impl Hash10 {
+    /// Include a shape's effective legacy animation. PowerPoint hashes the
+    /// participating build and media shapes, using the atom payload with
+    /// unused bytes cleared and without the record header.
+    pub(crate) fn include(
+        &mut self,
+        shape_id: u32,
+        info: &crate::animation::AnimationInfo,
+    ) -> Result<()> {
+        let atom = crate::animation::writer::effective_legacy_atom(info);
+        if atom.build_type == crate::animation::LegacyAnimationBuild::NoBuild
+            && !(atom.play || atom.has_sound || atom.stop_sound)
+        {
+            return Ok(());
+        }
+        let record = crate::animation::writer::write_animation_info_atom(&atom)?;
+        for (index, &byte) in record[HEADER_LEN..].iter().enumerate() {
+            let row = (shape_id as u8).wrapping_mul((index + 1) as u8);
+            self.hash ^= RANDOM[usize::from(row)][usize::from(byte)];
+        }
+        Ok(())
+    }
+
     /// Construct an inert animation hash value.
     #[must_use]
     pub const fn new(hash: u32) -> Self {
@@ -145,6 +184,40 @@ fn corrupted<T>(message: impl Into<String>) -> Result<T> {
 mod tests {
     use super::*;
     use crate::animation::SlideAnimationExtension;
+
+    #[test]
+    fn recomputes_hashes_saved_by_powerpoint() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-data");
+        let mut nonzero = 0;
+        for name in [
+            "microsoft-office/powerpoint/powerpoint-master-motion.ppt",
+            "microsoft-office/powerpoint/powerpoint-text-table.ppt",
+            "microsoft-office/powerpoint/powerpoint-media-objects.ppt",
+            "poi/test-data/slideshow/45543.ppt",
+            "poi/test-data/slideshow/sound.ppt",
+            "poi/test-data/slideshow/bug61881.ppt",
+        ] {
+            let bytes = std::fs::read(root.join(name)).unwrap();
+            let package = crate::Package::from_bytes(&bytes).unwrap();
+            let presentation = package.presentation().unwrap();
+            for slide in presentation.slides().unwrap() {
+                let Some(stored) = slide
+                    .animation_extension()
+                    .unwrap()
+                    .and_then(|e| e.animation_hash_atom())
+                else {
+                    continue;
+                };
+                let mut expected = Hash10::default();
+                for shape in slide.animations().unwrap() {
+                    expected.include(shape.shape_id, &shape.animation).unwrap();
+                }
+                assert_eq!(expected, stored, "{name} slide {}", slide.slide_number());
+                nonzero += usize::from(stored.hash() != 0);
+            }
+        }
+        assert!(nonzero >= 5);
+    }
 
     #[test]
     fn exact_round_trip_and_extension_accessors_cover_all_hash_bits() {
