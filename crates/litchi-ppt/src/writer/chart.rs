@@ -54,7 +54,7 @@ const MSOSPT_PICTURE_FRAME: u16 = 75;
 /// `RT_ExternalObjectRefAtom` ([MS-PPT] 2.13).
 const EX_OBJ_REF_ATOM: u16 = 3009;
 /// `ProgID` declared for authored chart objects.
-const GRAPH_CHART_PROG_ID: &str = "MSGraph.Chart";
+const GRAPH_CHART_PROG_ID: &str = "MSGraph.Chart.8";
 /// Maximum categories or values per series (BIFF8 `SERIES` count bound).
 const MAX_DATA_POINT_COUNT: usize = 32_767;
 /// Maximum generated value columns after the shared category column.
@@ -337,7 +337,7 @@ impl Chart {
         // CompObjHeader and the ANSI and Unicode clipboard fields ([MS-OLEDS] 2.3.8).
         let mut comp = vec![1, 0, 0xfe, 0xff, 3, 10, 0, 0, 0xff, 0xff, 0xff, 0xff];
         comp.extend_from_slice(&CLSID);
-        for name in ["Microsoft Graph Chart", "GBiff5", "MSGraph.Chart.8"] {
+        for name in ["Microsoft Graph Chart", "GBiff5", GRAPH_CHART_PROG_ID] {
             comp.extend_from_slice(&((name.len() + 1) as u32).to_le_bytes());
             comp.extend_from_slice(name.as_bytes());
             comp.push(0);
@@ -426,9 +426,9 @@ impl ChartPlan {
                 persist_id: self.persist_id,
                 unused: [0; 4],
             },
-            menu_name: None,
+            menu_name: Some("Chart".into()),
             program_id: Some(GRAPH_CHART_PROG_ID.to_string()),
-            clipboard_name: None,
+            clipboard_name: Some("Microsoft Graph Chart".into()),
             metafile: None,
         }
         .to_record_bytes(&authoring_limits)
@@ -713,7 +713,12 @@ mod tests {
         assert_eq!(definition.object.id, 1);
         assert_eq!(definition.object.persist_id, 7);
         assert_eq!(definition.object.subtype, ObjectSubtype::Graph);
-        assert_eq!(definition.program_id.as_deref(), Some(GRAPH_CHART_PROG_ID));
+        assert_eq!(definition.menu_name.as_deref(), Some("Chart"));
+        assert_eq!(definition.program_id.as_deref(), Some("MSGraph.Chart.8"));
+        assert_eq!(
+            definition.clipboard_name.as_deref(),
+            Some("Microsoft Graph Chart")
+        );
     }
 
     #[test]
