@@ -310,3 +310,51 @@ fn implicit_section_materializes_at_the_end_of_the_body() {
         assert!(original.find("/body/section[1]").unwrap().is_none());
     }
 }
+
+#[cfg(all(feature = "equation", feature = "markdown"))]
+#[test]
+fn equation_cell_markdown_keeps_only_inline_tabs() {
+    use crate::markdown::ToMarkdown;
+    let math = r#"<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"><m:r><m:t>x</m:t></m:r></m:oMath>"#;
+    let cell = |tabs: &str| {
+        format!(
+            r#"<w:tbl><w:tblPr><w:tblW w:w="0" w:type="auto"/></w:tblPr><w:tblGrid><w:gridCol w:w="2000"/></w:tblGrid><w:tr><w:tc><w:p>{tabs}<w:r><w:t>A</w:t><w:tab></w:tab><w:t>B</w:t></w:r>{math}</w:p></w:tc></w:tr></w:tbl><w:sectPr/>"#
+        )
+    };
+    let stops = r#"<w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/><w:tab w:val="right" w:pos="1440"></w:tab></w:tabs></w:pPr>"#;
+    let with_cell = |tabs: &str| {
+        let package = litchi_docx::Package::new().unwrap();
+        let mut edit = package.edit_opc();
+        let main = edit
+            .package()
+            .main_document_part()
+            .unwrap()
+            .partname()
+            .clone();
+        edit.package_mut().get_part_mut(&main).unwrap().set_blob(
+            format!(
+                r#"<w:document xmlns:w="{W}"><w:body>{}</w:body></w:document>"#,
+                cell(tabs)
+            )
+            .into_bytes(),
+        );
+        crate::open_bytes(edit.commit().unwrap().into_package().to_bytes().unwrap()).unwrap()
+    };
+    let file = with_cell(stops);
+    let para = file.get("/body/tbl[1]/tr[1]/tc[1]/p[1]").unwrap();
+    let pieces = para
+        .as_docx()
+        .unwrap()
+        .as_paragraph()
+        .unwrap()
+        .unwrap()
+        .text_and_equations()
+        .unwrap();
+    assert_eq!(
+        pieces.first(),
+        Some(&litchi_docx::TextPiece::Text("A\tB".into()))
+    );
+    let markdown = file.to_markdown().unwrap();
+    assert!(markdown.contains('x'));
+    assert_eq!(markdown, with_cell("").to_markdown().unwrap());
+}

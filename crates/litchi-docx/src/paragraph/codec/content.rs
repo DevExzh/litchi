@@ -532,6 +532,7 @@ impl Paragraph {
         let mut capture = None::<(usize, usize, bool)>;
         // The depth of an open `w:t`.
         let mut text_at = None::<usize>;
+        let mut tab_stops_at = None;
         let mut pieces: Vec<TextPiece> = Vec::new();
         let push_text = |pieces: &mut Vec<TextPiece>, text: &str| {
             if let Some(TextPiece::Text(last)) = pieces.last_mut() {
@@ -573,13 +574,26 @@ impl Paragraph {
                             capture = Some((start, depth, false));
                         } else if is_omml_name(&namespace, element.name(), b"oMathPara") {
                             capture = Some((start, depth, true));
-                        } else if word && element.local_name().as_ref() == b"t" {
-                            text_at = Some(depth);
+                        } else if word {
+                            match element.local_name().as_ref() {
+                                b"tabs" => tab_stops_at = Some(depth),
+                                b"tab" if tab_stops_at.is_none() => push_text(&mut pieces, "\t"),
+                                b"br" | b"cr" if tab_stops_at.is_none() => {
+                                    push_text(&mut pieces, "\n")
+                                },
+                                b"t" => text_at = Some(depth),
+                                _ => {},
+                            }
                         }
                     }
                 },
                 Event::Empty(element) => {
                     nodes += 1;
+                    if nodes > MAX_NODES || depth >= MAX_DEPTH {
+                        return Err(Error::InvalidFormat(
+                            "Office Math scan limit exceeded".into(),
+                        ));
+                    }
                     if capture.is_some() {
                         continue;
                     }
@@ -591,7 +605,7 @@ impl Paragraph {
                         pieces.push(TextPiece::MathParagraph(omml_equation_xml_range(
                             xml, start, end,
                         )?));
-                    } else if word {
+                    } else if word && tab_stops_at.is_none() {
                         match element.local_name().as_ref() {
                             b"tab" => push_text(&mut pieces, "\t"),
                             b"br" | b"cr" => push_text(&mut pieces, "\n"),
@@ -620,6 +634,9 @@ impl Paragraph {
                             TextPiece::Equation(omml)
                         });
                         capture = None;
+                    }
+                    if tab_stops_at == Some(depth) {
+                        tab_stops_at = None;
                     }
                     if text_at == Some(depth) {
                         text_at = None;
