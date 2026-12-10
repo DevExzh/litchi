@@ -162,7 +162,15 @@ fn warn_skips_the_other_root_keys_and_writes_the_metadata() {
             .iter()
             .map(|warning| warning.property_wire())
             .collect();
-        assert_eq!(skipped, [Some("theme.color.dk1")], "{format:?}");
+        if format == FileFormat::Pptx {
+            assert!(skipped.is_empty());
+            assert_eq!(
+                root_value(commit.file(), "theme.color.dk1").as_deref(),
+                Some("#1A1A1A")
+            );
+        } else {
+            assert_eq!(skipped, [Some("theme.color.dk1")], "{format:?}");
+        }
         assert_eq!(metadata(commit.file()).title.as_deref(), Some("T"));
         assert_eq!(metadata(commit.file()).author.as_deref(), Some("Jane"));
         assert!(commit.diagnostics().changed(), "{format:?}");
