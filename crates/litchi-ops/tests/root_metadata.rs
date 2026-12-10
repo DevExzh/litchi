@@ -20,7 +20,7 @@ fn root_value(file: &File, key: &str) -> Option<String> {
         .format()
         .expect("root format")
         .find(|property| property.key() == key)
-        .and_then(|property| property.value().as_str().map(str::to_owned))
+        .map(|property| property.value().to_string())
 }
 
 fn core() -> Props<'static> {
