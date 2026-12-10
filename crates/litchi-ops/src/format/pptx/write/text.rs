@@ -142,12 +142,11 @@ impl TextValues {
     }
 
     fn character(&self) -> CharacterFormat<'_> {
-        CharacterFormat {
-            east_asian: self.east_asian.as_ref().map(|v| v.as_deref()),
-            complex_script: self.complex_script.as_ref().map(|v| v.as_deref()),
-            language: self.language.as_ref().map(|v| v.as_deref()),
-            ..self.character
-        }
+        let mut format: CharacterFormat<'_> = self.character;
+        format.east_asian = self.east_asian.as_ref().map(|v| v.as_deref());
+        format.complex_script = self.complex_script.as_ref().map(|v| v.as_deref());
+        format.language = self.language.as_ref().map(|v| v.as_deref());
+        format
     }
 
     fn has_extended_format(&self) -> bool {

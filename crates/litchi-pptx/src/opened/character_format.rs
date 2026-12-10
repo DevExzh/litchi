@@ -7,6 +7,7 @@ use super::{Result, Rgb};
 /// Additional local run properties. An omitted assignment leaves the source
 /// intact. Assigning `None` clears the corresponding local override.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CharacterFormat<'a> {
     /// East Asian typeface.
     pub east_asian: Option<Option<&'a str>>,

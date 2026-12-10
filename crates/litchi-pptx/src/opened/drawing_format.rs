@@ -14,6 +14,7 @@ use crate::Error;
 /// Assignments to a drawing's local transform, crop and outline. Omitted fields
 /// preserve the existing markup, including line attributes and arrowhead sizes.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct DrawingFormat {
     /// Clockwise rotation, in 60,000ths of a degree.
     pub rotation: Option<i32>,

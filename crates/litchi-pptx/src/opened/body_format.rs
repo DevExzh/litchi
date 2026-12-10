@@ -5,6 +5,7 @@ use litchi_drawingml::text::{Anchor, Autofit, Columns, Direction, Wrap};
 
 /// Local text frame edits. An absent field preserves its source value.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct TextFrameFormat {
     /// Vertical anchor. Assigning `None` clears the override.
     pub anchor: Option<Option<Anchor>>,
