@@ -93,6 +93,7 @@ pub(crate) fn owned_table(
     table: &super::super::table::Table<'_>,
 ) -> crate::Result<super::super::table::Table<'static>> {
     let mut output = super::super::table::Table::new();
+    output.body_offset = table.body_offset();
     output.set_direction(table.direction());
     for row in table.rows() {
         let mut owned_row = super::super::table::Row::new();

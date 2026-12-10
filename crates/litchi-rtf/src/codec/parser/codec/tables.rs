@@ -7,7 +7,9 @@ impl<'a> Parser<'a> {
     /// Start a table if not already started.
     pub(super) fn start_table_if_needed(&mut self) {
         if self.current_table.is_none() {
-            self.current_table = Some(super::super::super::table::Table::new());
+            let mut table = super::super::super::table::Table::new();
+            table.body_offset = Some(self.body_text_len);
+            self.current_table = Some(table);
         }
         if self.current_row.is_none() {
             self.current_row = Some(super::super::super::table::Row::new());

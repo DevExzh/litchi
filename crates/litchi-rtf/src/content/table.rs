@@ -910,6 +910,7 @@ impl TableEdgeDistances {
 /// A table in an RTF document.
 #[derive(Debug, Clone)]
 pub struct Table<'a> {
+    pub(crate) body_offset: Option<usize>,
     /// Table rows
     rows: Vec<Row<'a>>,
     /// Explicit table direction from `\taprtl` or `\taprtl0`.
@@ -921,9 +922,17 @@ impl<'a> Table<'a> {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            body_offset: None,
             rows: Vec::new(),
             direction: None,
         }
+    }
+
+    /// UTF-8 offset of a parsed top-level table in the main text story.
+    /// Nested and independently constructed tables have no main-story offset.
+    #[must_use]
+    pub const fn body_offset(&self) -> Option<usize> {
+        self.body_offset
     }
 
     /// Add a row to the table.
@@ -2070,6 +2079,7 @@ impl Table<'_> {
     /// copying.
     pub fn into_owned(self) -> Table<'static> {
         Table {
+            body_offset: self.body_offset,
             rows: self.rows.into_iter().map(Row::into_owned).collect(),
             direction: self.direction,
         }
