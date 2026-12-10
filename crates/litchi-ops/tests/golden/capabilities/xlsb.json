@@ -374,17 +374,47 @@
         }
       ],
       "properties": {
-        "name": {
-          "type": "string",
+        "autoFilter": {
           "add": true,
+          "get": true,
           "set": true,
-          "get": true
+          "type": "string"
+        },
+        "freeze": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
         },
         "hidden": {
           "type": "bool",
           "add": true,
           "set": true,
           "get": true
+        },
+        "name": {
+          "type": "string",
+          "add": true,
+          "set": true,
+          "get": true
+        },
+        "printArea": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "protect": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "tabColor": {
+          "add": true,
+          "get": true,
+          "set": true,
+          "type": "color"
         },
         "visibility": {
           "type": "enum",
@@ -396,6 +426,12 @@
           "add": true,
           "set": true,
           "get": true
+        },
+        "zoom": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "int"
         }
       },
       "predicates": {
@@ -432,38 +468,74 @@
         }
       ],
       "properties": {
-        "type": {
+        "alignment.horizontal": {
           "type": "enum",
           "values": [
-            "Number",
-            "String",
-            "SharedString",
-            "Boolean",
-            "Error",
-            "InlineString",
-            "Date",
-            "Unknown"
+            "general",
+            "left",
+            "center",
+            "right",
+            "fill",
+            "justify",
+            "centerContinuous",
+            "distributed"
           ],
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "formula": {
-          "type": "string",
           "add": false,
           "set": true,
           "get": true
         },
-        "cachedValue": {
-          "type": "string",
+        "alignment.indent": {
+          "type": "int",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
-        "evaluated": {
+        "alignment.justifyLastLine": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "alignment.readingOrder": {
+          "type": "enum",
+          "values": [
+            "context",
+            "ltr",
+            "rtl"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "alignment.shrinkToFit": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
+          "get": true
+        },
+        "alignment.textRotation": {
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "alignment.vertical": {
+          "type": "enum",
+          "values": [
+            "top",
+            "center",
+            "bottom",
+            "justify",
+            "distributed"
+          ],
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "alignment.wrapText": {
+          "type": "bool",
+          "add": false,
+          "set": true,
           "get": true
         },
         "arrayformula": {
@@ -478,63 +550,99 @@
           "set": false,
           "get": true
         },
-        "empty": {
-          "type": "bool",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "font.bold": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": true
-        },
-        "font.italic": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": true
-        },
-        "strike": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": true
-        },
-        "underline": {
+        "border.all": {
           "type": "enum",
           "values": [
-            "single",
+            "thin",
+            "medium",
+            "dashed",
+            "dotted",
+            "thick",
+            "double",
+            "hair",
+            "mediumDashed",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot",
+            "slantDashDot",
             "none"
+          ],
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.all.color": {
+          "type": "color",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "border.bottom": {
+          "type": "enum",
+          "values": [
+            "thin",
+            "medium",
+            "dashed",
+            "dotted",
+            "thick",
+            "double",
+            "hair",
+            "mediumDashed",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot",
+            "slantDashDot"
           ],
           "add": false,
           "set": true,
           "get": true
         },
-        "font.color": {
+        "border.bottom.color": {
           "type": "color",
           "add": false,
           "set": true,
           "get": true
         },
-        "font.size": {
-          "type": "font-size",
+        "border.diagonal": {
           "add": false,
-          "set": true,
-          "get": true
+          "get": true,
+          "set": false,
+          "type": "enum",
+          "values": [
+            "thin",
+            "medium",
+            "dashed",
+            "dotted",
+            "thick",
+            "double",
+            "hair",
+            "mediumDashed",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot",
+            "slantDashDot"
+          ]
         },
-        "font.name": {
-          "type": "string",
+        "border.diagonal.color": {
           "add": false,
-          "set": true,
-          "get": true
+          "get": true,
+          "set": false,
+          "type": "color"
         },
-        "fill": {
-          "type": "color",
+        "border.diagonalDown": {
           "add": false,
-          "set": true,
-          "get": true
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "border.diagonalUp": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
         },
         "border.left": {
           "type": "enum",
@@ -617,102 +725,163 @@
           "set": true,
           "get": true
         },
-        "border.bottom": {
-          "type": "enum",
-          "values": [
-            "thin",
-            "medium",
-            "dashed",
-            "dotted",
-            "thick",
-            "double",
-            "hair",
-            "mediumDashed",
-            "dashDot",
-            "mediumDashDot",
-            "dashDotDot",
-            "mediumDashDotDot",
-            "slantDashDot"
-          ],
+        "cachedValue": {
+          "type": "string",
           "add": false,
-          "set": true,
+          "set": false,
           "get": true
         },
-        "border.bottom.color": {
+        "clear": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "display": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "empty": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "evaluated": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fill": {
           "type": "color",
           "add": false,
           "set": true,
           "get": true
         },
-        "alignment.wrapText": {
+        "fillBg": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "color"
+        },
+        "fillPattern": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "enum",
+          "values": [
+            "none",
+            "solid",
+            "mediumGray",
+            "darkGray",
+            "lightGray",
+            "darkHorizontal",
+            "darkVertical",
+            "darkDown",
+            "darkUp",
+            "darkGrid",
+            "darkTrellis",
+            "lightHorizontal",
+            "lightVertical",
+            "lightDown",
+            "lightUp",
+            "lightGrid",
+            "lightTrellis",
+            "gray125",
+            "gray0625"
+          ]
+        },
+        "font.bold": {
           "type": "bool",
           "add": false,
           "set": true,
           "get": true
         },
-        "alignment.horizontal": {
-          "type": "enum",
-          "values": [
-            "general",
-            "left",
-            "center",
-            "right",
-            "fill",
-            "justify",
-            "centerContinuous",
-            "distributed"
-          ],
+        "font.charset": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "int"
+        },
+        "font.color": {
+          "type": "color",
           "add": false,
           "set": true,
           "get": true
         },
-        "alignment.vertical": {
-          "type": "enum",
-          "values": [
-            "top",
-            "center",
-            "bottom",
-            "justify",
-            "distributed"
-          ],
+        "font.condense": {
           "add": false,
-          "set": true,
-          "get": true
+          "get": true,
+          "set": false,
+          "type": "bool"
         },
-        "alignment.textRotation": {
-          "type": "int",
+        "font.extend": {
           "add": false,
-          "set": true,
-          "get": true
+          "get": true,
+          "set": false,
+          "type": "bool"
         },
-        "alignment.indent": {
-          "type": "int",
+        "font.family": {
           "add": false,
-          "set": true,
-          "get": true
+          "get": true,
+          "set": false,
+          "type": "int"
         },
-        "alignment.shrinkToFit": {
+        "font.italic": {
           "type": "bool",
           "add": false,
           "set": true,
           "get": true
         },
-        "alignment.readingOrder": {
-          "type": "enum",
-          "values": [
-            "context",
-            "ltr",
-            "rtl"
-          ],
-          "add": false,
-          "set": true,
-          "get": true
-        },
-        "numberformat": {
+        "font.name": {
           "type": "string",
           "add": false,
           "set": true,
           "get": true
+        },
+        "font.outline": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "font.scheme": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "enum",
+          "values": [
+            "none",
+            "major",
+            "minor"
+          ]
+        },
+        "font.shadow": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "font.size": {
+          "type": "font-size",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "formula": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "link": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
         },
         "merge": {
           "type": "string",
@@ -726,48 +895,88 @@
           "set": false,
           "get": true
         },
-        "display": {
+        "numberformat": {
           "type": "string",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "protection.hidden": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "protection.locked": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "quotePrefix": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "richtext": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "strike": {
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "subscript": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "superscript": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "tooltip": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "type": {
+          "type": "enum",
+          "values": [
+            "Number",
+            "String",
+            "SharedString",
+            "Boolean",
+            "Error",
+            "InlineString",
+            "Date",
+            "Unknown"
+          ],
           "add": false,
           "set": false,
           "get": true
         },
-        "value": {
-          "type": "scalar",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "clear": {
-          "type": "bool",
-          "add": false,
-          "set": true,
-          "get": false
-        },
-        "border.all": {
+        "underline": {
           "type": "enum",
           "values": [
-            "thin",
-            "medium",
-            "dashed",
-            "dotted",
-            "thick",
-            "double",
-            "hair",
-            "mediumDashed",
-            "dashDot",
-            "mediumDashDot",
-            "dashDotDot",
-            "mediumDashDotDot",
-            "slantDashDot",
+            "single",
             "none"
           ],
           "add": false,
           "set": true,
-          "get": false
+          "get": true
         },
-        "border.all.color": {
-          "type": "color",
+        "value": {
+          "type": "scalar",
           "add": false,
           "set": true,
           "get": false
@@ -1235,7 +1444,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1250,7 +1459,19 @@
         ]
       },
       "properties": {
-        "name": {
+        "bandedCols": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "bandedRows": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
+        },
+        "columns": {
           "type": "string",
           "add": false,
           "set": false,
@@ -1262,59 +1483,47 @@
           "set": false,
           "get": true
         },
-        "ref": {
-          "type": "string",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "style": {
-          "type": "string",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "bandedRows": {
-          "type": "bool",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "bandedCols": {
-          "type": "bool",
-          "add": false,
-          "set": false,
-          "get": true
-        },
         "firstCol": {
-          "type": "bool",
           "add": false,
-          "set": false,
-          "get": true
-        },
-        "lastCol": {
-          "type": "bool",
-          "add": false,
-          "set": false,
-          "get": true
+          "get": true,
+          "set": true,
+          "type": "bool"
         },
         "headerRow": {
-          "type": "bool",
           "add": false,
-          "set": false,
-          "get": true
+          "get": true,
+          "set": true,
+          "type": "bool"
         },
-        "totalRow": {
-          "type": "bool",
+        "lastCol": {
           "add": false,
-          "set": false,
-          "get": true
+          "get": true,
+          "set": true,
+          "type": "bool"
         },
-        "columns": {
+        "name": {
           "type": "string",
           "add": false,
           "set": false,
           "get": true
+        },
+        "ref": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "style": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "totalRow": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "bool"
         }
       },
       "predicates": {
@@ -1349,6 +1558,18 @@
         ]
       },
       "properties": {
+        "comment": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "string"
+        },
+        "hidden": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
         "name": {
           "type": "string",
           "add": true,
@@ -1435,7 +1656,7 @@
       "parent": "sheet",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1456,19 +1677,7 @@
         }
       ],
       "properties": {
-        "chartType": {
-          "type": "string",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "title": {
-          "type": "string",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "legend": {
+        "catTitle": {
           "type": "string",
           "add": false,
           "set": false,
@@ -1480,13 +1689,37 @@
           "set": false,
           "get": true
         },
-        "catTitle": {
+        "chartType": {
           "type": "string",
           "add": false,
           "set": false,
           "get": true
         },
+        "height": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "legend": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
         "seriesCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "title": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "width": {
           "type": "int",
           "add": false,
           "set": false,
@@ -1499,18 +1732,6 @@
           "get": true
         },
         "y": {
-          "type": "int",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "width": {
-          "type": "int",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "height": {
           "type": "int",
           "add": false,
           "set": false,
@@ -1531,7 +1752,7 @@
       "parent": "chart",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1542,18 +1763,6 @@
         ]
       },
       "properties": {
-        "name": {
-          "type": "string",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "values": {
-          "type": "string",
-          "add": false,
-          "set": false,
-          "get": true
-        },
         "categories": {
           "type": "string",
           "add": false,
@@ -1561,6 +1770,18 @@
           "get": true
         },
         "color": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "name": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "string"
+        },
+        "values": {
           "type": "string",
           "add": false,
           "set": false,
@@ -1581,7 +1802,7 @@
       "parent": "chart",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1593,6 +1814,18 @@
         ]
       },
       "properties": {
+        "max": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "number"
+        },
+        "min": {
+          "add": false,
+          "get": true,
+          "set": true,
+          "type": "number"
+        },
         "role": {
           "type": "string",
           "add": false,
@@ -1600,22 +1833,10 @@
           "get": true
         },
         "title": {
-          "type": "string",
           "add": false,
-          "set": false,
-          "get": true
-        },
-        "min": {
-          "type": "number",
-          "add": false,
-          "set": false,
-          "get": true
-        },
-        "max": {
-          "type": "number",
-          "add": false,
-          "set": false,
-          "get": true
+          "get": true,
+          "set": true,
+          "type": "string"
         }
       },
       "predicates": {
@@ -1636,8 +1857,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -1645,11 +1866,26 @@
           "/<sheet>/pivottable[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "XLSB pivot tables are retained by the leaf but not projected into unified nodes yet"
+      "properties": {
+        "cacheId": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "int"
+        },
+        "name": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "string"
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -1659,8 +1895,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -1668,11 +1904,38 @@
           "/<sheet>/slicer[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "XLSB slicers are retained by the leaf but not projected into unified nodes yet"
+      "properties": {
+        "cache": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "string"
+        },
+        "caption": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "string"
+        },
+        "columnCount": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "int"
+        },
+        "name": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "string"
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -1682,8 +1945,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -1691,11 +1954,26 @@
           "/<sheet>/sparkline[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "XLSB sparkline groups are retained by the leaf but not projected into unified nodes yet"
+      "properties": {
+        "location": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "string"
+        },
+        "type": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "string"
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -2191,8 +2469,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -2200,11 +2478,20 @@
           "/<sheet>/mergeCell[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "XLSB merged ranges are retained by the leaf but are not listed as nodes yet"
+      "properties": {
+        "ref": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "string"
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -2733,9 +3020,9 @@
       "parent": "cell",
       "operations": {
         "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
+        "set": true,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -2743,11 +3030,62 @@
           "/<sheet>/<A1>/run[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "the XLSB cell model exposes a cell value, not a unified rich-text run node"
+      "properties": {
+        "bold": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "color": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "color"
+        },
+        "font": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "string"
+        },
+        "italic": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "size": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "font-size"
+        },
+        "strike": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        },
+        "text": {
+          "add": false,
+          "get": false,
+          "set": true,
+          "type": "string"
+        },
+        "underline": {
+          "add": false,
+          "get": true,
+          "set": false,
+          "type": "bool"
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -2780,45 +3118,10 @@
   "gaps": [
     {
       "subject": "element",
-      "element": "pivottable",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB pivot tables are retained by the leaf but not projected into unified nodes yet"
-    },
-    {
-      "subject": "element",
-      "element": "slicer",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB slicers are retained by the leaf but not projected into unified nodes yet"
-    },
-    {
-      "subject": "element",
-      "element": "sparkline",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB sparkline groups are retained by the leaf but not projected into unified nodes yet"
-    },
-    {
-      "subject": "element",
-      "element": "mergeCell",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB merged ranges are retained by the leaf but are not listed as nodes yet"
-    },
-    {
-      "subject": "element",
       "element": "ole",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "XLSB OLE objects are retained by the leaf but are not projected into nodes yet"
-    },
-    {
-      "subject": "element",
-      "element": "run",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB cell model exposes a cell value, not a unified rich-text run node"
     },
     {
       "subject": "element",
@@ -2861,123 +3164,11 @@
     },
     {
       "subject": "property",
-      "element": "sheet",
-      "key": "freeze",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB sheet views are retained by the leaf but freeze panes are not projected yet"
-    },
-    {
-      "subject": "property",
-      "element": "sheet",
-      "key": "zoom",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB sheet views are retained by the leaf but zoom is not projected yet"
-    },
-    {
-      "subject": "property",
-      "element": "sheet",
-      "key": "autoFilter",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB auto-filter metadata is retained by the leaf but not projected into a sheet node yet"
-    },
-    {
-      "subject": "property",
-      "element": "sheet",
-      "key": "tabColor",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB sheet tab color is not projected into the sheet node yet"
-    },
-    {
-      "subject": "property",
-      "element": "sheet",
-      "key": "protect",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB sheet protection metadata is retained by the leaf but not projected yet"
-    },
-    {
-      "subject": "property",
-      "element": "sheet",
-      "key": "printArea",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB print settings are not projected into the sheet node yet"
-    },
-    {
-      "subject": "property",
       "element": "cell",
       "key": "computedValue",
       "code": "unsupported_capability",
       "followUp": "follow-up: project computed values in cell views",
       "reason": "node views do not evaluate; `File::evaluate` and `File::recalculate` compute formula results from the full grid; the source cached-value fallback has no formula text"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "superscript",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project font records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "subscript",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project font records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "font.outline",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project font records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "font.shadow",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project font records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "font.condense",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project font records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "font.extend",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project font records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "font.charset",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project font records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "font.family",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project font records into cell properties"
     },
     {
       "subject": "property",
@@ -2990,130 +3181,10 @@
     {
       "subject": "property",
       "element": "cell",
-      "key": "alignment.justifyLastLine",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project this alignment attribute into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "font.scheme",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project font records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "fillPattern",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project fill records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "fillBg",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project fill records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "border.diagonal",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project border records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "border.diagonal.color",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project border records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "border.diagonalUp",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project border records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "border.diagonalDown",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project border records into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "protection.locked",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project cell protection metadata"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "protection.hidden",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project cell protection metadata"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "quotePrefix",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB node does not project quote-prefix metadata into cell properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "numFmtId",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "native number-format IDs remain in the XLSB style table and are not admitted as unified properties"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "link",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB hyperlink targets are retained by the leaf but not resolved into cell properties yet"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "tooltip",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "XLSB hyperlink tooltips are not resolved into cell properties yet"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
       "key": "phonetic",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "XLSB phonetic runs are retained by the leaf but not projected into cell properties yet"
-    },
-    {
-      "subject": "property",
-      "element": "cell",
-      "key": "richtext",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB cell model exposes a flattened value and no unified rich-text run node"
     },
     {
       "subject": "property",
@@ -3126,26 +3197,10 @@
     {
       "subject": "property",
       "element": "namedrange",
-      "key": "comment",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB defined-name projection reads name, ref and scope; BrtName comments are not projected yet"
-    },
-    {
-      "subject": "property",
-      "element": "namedrange",
       "key": "volatile",
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "the XLSB defined-name projection reads name, ref and scope; macro and volatile flags are not projected yet"
-    },
-    {
-      "subject": "property",
-      "element": "namedrange",
-      "key": "hidden",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the XLSB defined-name projection reads name, ref and scope; the hidden flag is not projected yet"
     },
     {
       "subject": "property",

@@ -286,38 +286,47 @@
           "add": true,
           "set": true,
           "get": true
-        }
-      },
-      "propertyGaps": {
+        },
         "freeze": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "XLSB sheet views are retained by the leaf but freeze panes are not projected yet"
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
         },
         "zoom": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "XLSB sheet views are retained by the leaf but zoom is not projected yet"
-        },
-        "autoFilter": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "XLSB auto-filter metadata is retained by the leaf but not projected into a sheet node yet"
+          "type": "int",
+          "add": false,
+          "set": true,
+          "get": true
         },
         "tabColor": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "XLSB sheet tab color is not projected into the sheet node yet"
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         },
         "protect": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "XLSB sheet protection metadata is retained by the leaf but not projected yet"
+          "type": "bool",
+          "add": false,
+          "set": true,
+          "get": true
         },
         "printArea": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "XLSB print settings are not projected into the sheet node yet"
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "autoFilter": {
+          "type": "string",
+          "clearable": true,
+          "add": true,
+          "set": true,
+          "get": true
         }
       },
       "predicates": {
@@ -755,6 +764,188 @@
           "set": false,
           "get": true
         },
+        "superscript": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "subscript": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fillPattern": {
+          "type": "enum",
+          "values": [
+            "none",
+            "solid",
+            "mediumGray",
+            "darkGray",
+            "lightGray",
+            "darkHorizontal",
+            "darkVertical",
+            "darkDown",
+            "darkUp",
+            "darkGrid",
+            "darkTrellis",
+            "lightHorizontal",
+            "lightVertical",
+            "lightDown",
+            "lightUp",
+            "lightGrid",
+            "lightTrellis",
+            "gray125",
+            "gray0625"
+          ],
+          "valueAliases": {
+            "gray25": "lightGray",
+            "gray50": "mediumGray",
+            "gray75": "darkGray"
+          },
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "fillBg": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "border.diagonal": {
+          "type": "enum",
+          "values": [
+            "thin",
+            "medium",
+            "dashed",
+            "dotted",
+            "thick",
+            "double",
+            "hair",
+            "mediumDashed",
+            "dashDot",
+            "mediumDashDot",
+            "dashDotDot",
+            "mediumDashDotDot",
+            "slantDashDot"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "border.diagonal.color": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "border.diagonalUp": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "border.diagonalDown": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.locked": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "protection.hidden": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "quotePrefix": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "font.outline": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "font.shadow": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "font.condense": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "font.extend": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "font.charset": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "font.family": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "font.scheme": {
+          "type": "enum",
+          "values": [
+            "none",
+            "major",
+            "minor"
+          ],
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "alignment.justifyLastLine": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "link": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "tooltip": {
+          "type": "string",
+          "clearable": true,
+          "add": false,
+          "set": true,
+          "get": true
+        },
+        "richtext": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "value": {
           "type": "scalar",
           "aliases": [
@@ -814,130 +1005,15 @@
           "followUp": "follow-up: project computed values in cell views",
           "reason": "node views do not evaluate; `File::evaluate` and `File::recalculate` compute formula results from the full grid; the source cached-value fallback has no formula text"
         },
-        "superscript": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project font records into cell properties"
-        },
-        "subscript": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project font records into cell properties"
-        },
-        "font.outline": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project font records into cell properties"
-        },
-        "font.shadow": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project font records into cell properties"
-        },
-        "font.condense": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project font records into cell properties"
-        },
-        "font.extend": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project font records into cell properties"
-        },
-        "font.charset": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project font records into cell properties"
-        },
-        "font.family": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project font records into cell properties"
-        },
         "alignment.relativeIndent": {
           "code": "unsupported_capability",
           "followUp": "not supported yet",
           "reason": "the XLSB node does not project this alignment attribute into cell properties"
         },
-        "alignment.justifyLastLine": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project this alignment attribute into cell properties"
-        },
-        "font.scheme": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project font records into cell properties"
-        },
-        "fillPattern": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project fill records into cell properties"
-        },
-        "fillBg": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project fill records into cell properties"
-        },
-        "border.diagonal": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project border records into cell properties"
-        },
-        "border.diagonal.color": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project border records into cell properties"
-        },
-        "border.diagonalUp": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project border records into cell properties"
-        },
-        "border.diagonalDown": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project border records into cell properties"
-        },
-        "protection.locked": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project cell protection metadata"
-        },
-        "protection.hidden": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project cell protection metadata"
-        },
-        "quotePrefix": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB node does not project quote-prefix metadata into cell properties"
-        },
-        "numFmtId": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "native number-format IDs remain in the XLSB style table and are not admitted as unified properties"
-        },
-        "link": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "XLSB hyperlink targets are retained by the leaf but not resolved into cell properties yet"
-        },
-        "tooltip": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "XLSB hyperlink tooltips are not resolved into cell properties yet"
-        },
         "phonetic": {
           "code": "unsupported_capability",
           "followUp": "not supported yet",
           "reason": "XLSB phonetic runs are retained by the leaf but not projected into cell properties yet"
-        },
-        "richtext": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB cell model exposes a flattened value and no unified rich-text run node"
         },
         "alt": {
           "code": "unsupported_capability",
@@ -1529,7 +1605,7 @@
       ],
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1559,49 +1635,50 @@
         "ref": {
           "type": "string",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "style": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "bandedRows": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "bandedCols": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "firstCol": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "lastCol": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "headerRow": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "totalRow": {
           "type": "bool",
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "columns": {
@@ -1660,23 +1737,25 @@
           "add": true,
           "set": false,
           "get": true
+        },
+        "comment": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "hidden": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "propertyGaps": {
-        "comment": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB defined-name projection reads name, ref and scope; BrtName comments are not projected yet"
-        },
         "volatile": {
           "code": "unsupported_capability",
           "followUp": "not supported yet",
           "reason": "the XLSB defined-name projection reads name, ref and scope; macro and volatile flags are not projected yet"
-        },
-        "hidden": {
-          "code": "unsupported_capability",
-          "followUp": "not supported yet",
-          "reason": "the XLSB defined-name projection reads name, ref and scope; the hidden flag is not projected yet"
         }
       },
       "predicates": {
@@ -1746,7 +1825,7 @@
       "parent": "sheet",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1775,14 +1854,16 @@
         },
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "legend": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "categories": {
@@ -1842,7 +1923,7 @@
       "parent": "chart",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1855,8 +1936,9 @@
       "properties": {
         "name": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "values": {
@@ -1892,7 +1974,7 @@
       "parent": "chart",
       "operations": {
         "add": false,
-        "set": false,
+        "set": true,
         "get": true,
         "query": true,
         "remove": false
@@ -1912,20 +1994,23 @@
         },
         "title": {
           "type": "string",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "min": {
           "type": "number",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         },
         "max": {
           "type": "number",
+          "clearable": true,
           "add": false,
-          "set": false,
+          "set": true,
           "get": true
         }
       },
@@ -1947,8 +2032,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -1956,11 +2041,26 @@
           "/<sheet>/pivottable[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "XLSB pivot tables are retained by the leaf but not projected into unified nodes yet"
+      "properties": {
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cacheId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -1970,8 +2070,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -1979,11 +2079,38 @@
           "/<sheet>/slicer[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "XLSB slicers are retained by the leaf but not projected into unified nodes yet"
+      "properties": {
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "cache": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "caption": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "columnCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -1993,8 +2120,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -2002,11 +2129,26 @@
           "/<sheet>/sparkline[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "XLSB sparkline groups are retained by the leaf but not projected into unified nodes yet"
+      "properties": {
+        "location": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -2546,8 +2688,8 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -2555,11 +2697,20 @@
           "/<sheet>/mergeCell[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "XLSB merged ranges are retained by the leaf but are not listed as nodes yet"
+      "properties": {
+        "ref": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -3147,9 +3298,9 @@
       "parent": "cell",
       "operations": {
         "add": false,
-        "set": false,
-        "get": false,
-        "query": false,
+        "set": true,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
@@ -3157,11 +3308,64 @@
           "/<sheet>/<A1>/run[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "the XLSB cell model exposes a cell value, not a unified rich-text run node"
+      "properties": {
+        "text": {
+          "type": "string",
+          "add": false,
+          "set": true,
+          "get": false
+        },
+        "bold": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "italic": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "strike": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "underline": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "font": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "size": {
+          "type": "font-size",
+          "unit": "pt",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "color": {
+          "type": "color",
+          "colorContext": "spreadsheet",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
