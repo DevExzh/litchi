@@ -71,9 +71,9 @@ fn misses_and_refusals_carry_one_code_each() {
         ("/Notes/table[1]", Code::PathNotFound),
         ("/Data/comment[1]", Code::PathNotFound),
         ("/Data/chart[1]", Code::PathNotFound),
-        ("/Data/pivottable[1]", Code::UnsupportedCapability),
+        ("/Data/pivottable[1]", Code::PathNotFound),
         ("/Data/validation[1]", Code::PathNotFound),
-        ("/Data/sparkline[1]", Code::UnsupportedCapability),
+        ("/Data/sparkline[1]", Code::PathNotFound),
         // Runs are read; this cell has none.
         ("/Data/A1/run[1]", Code::PathNotFound),
         ("/slide[1]", Code::UnsupportedPath),

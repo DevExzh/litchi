@@ -36,6 +36,12 @@ pub(crate) struct CellHeader {
     pub show_phonetic: bool,
 }
 
+#[derive(Debug, Clone)]
+enum StringSource {
+    Shared(u32),
+    Inline(Box<SharedString>),
+}
+
 /// XLSB cell implementation
 ///
 /// Dynamically sized values precede compact coordinate and flag metadata.
@@ -60,7 +66,7 @@ pub struct Cell {
     /// Exact formula bytes received from a legacy `CellRecord` without parsing.
     raw_formula: Option<Vec<u8>>,
     /// Inline rich-text value from a `BrtCellRString` record.
-    rich_string: Option<SharedString>,
+    rich_string: Option<StringSource>,
     /// Shared array/shared-formula definition.
     formula_group: Option<Arc<Group>>,
     /// Formula calculation flags from `GrbitFmla`.
@@ -361,7 +367,10 @@ impl Cell {
 
     /// Complete inline rich-text value, when this cell came from `BrtCellRString`.
     pub fn rich_string(&self) -> Option<&SharedString> {
-        self.rich_string.as_ref()
+        match &self.rich_string {
+            Some(StringSource::Inline(string)) => Some(string),
+            _ => None,
+        }
     }
 
     /// Logical bytes owned by this cell outside its inline representation.
@@ -385,8 +394,10 @@ impl Cell {
         if let Some(raw_formula) = &self.raw_formula {
             weight = weight.saturating_add(raw_formula.capacity());
         }
-        if let Some(rich_string) = &self.rich_string {
-            weight = weight.saturating_add(shared_string_heap_weight(rich_string));
+        if let Some(rich_string) = self.rich_string() {
+            weight = weight
+                .saturating_add(size_of::<SharedString>())
+                .saturating_add(shared_string_heap_weight(rich_string));
         }
         if let Some(group) = &self.formula_group {
             weight = weight
@@ -415,6 +426,19 @@ impl Cell {
         }
     }
 
+    /// Shared-string index of a cell stored as a `BrtCellIsst`.
+    pub fn shared_string_index(&self) -> Option<usize> {
+        match &self.rich_string {
+            Some(StringSource::Shared(index)) => Some(*index as usize),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn with_string_index(mut self, index: u32) -> Self {
+        self.rich_string = Some(StringSource::Shared(index));
+        self
+    }
+
     pub(crate) fn new_rich_string(row: u32, header: CellHeader, rich_string: SharedString) -> Self {
         Self {
             value: CellValue::String(rich_string.text.clone()),
@@ -426,7 +450,7 @@ impl Cell {
             cached_value: None,
             formula: None,
             raw_formula: None,
-            rich_string: Some(rich_string),
+            rich_string: Some(StringSource::Inline(Box::new(rich_string))),
             formula_group: None,
             formula_flags: 0,
         }

@@ -26,7 +26,7 @@ class ConversionExportTests(unittest.TestCase):
                 self.assertTrue(L.open_bytes(restored.output).text())
 
     def test_spreadsheet_finding_vocabulary(self) -> None:
-        def findings(path: str, target: L.FileFormat):
+        def findings(path: str, target: L.FileFormat) -> list[L.ConversionFinding]:
             return L.open(fixture(path)).convert_to(target).report.findings
 
         macros = findings("microsoft-office/excel/excel-recorded-macro.xls", L.FileFormat.Xlsx)

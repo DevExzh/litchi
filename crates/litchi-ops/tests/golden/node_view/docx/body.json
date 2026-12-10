@@ -63,6 +63,8 @@
       "text": "Inside the control",
       "childCount": 1,
       "format": {
+        "type": "richtext",
+        "lock": "unlocked",
         "alias": "Summary",
         "tag": "sum"
       },
@@ -104,7 +106,11 @@
       "path": "/body/section[1]",
       "type": "section",
       "childCount": 0,
-      "format": {},
+      "format": {
+        "pageWidth": "21.59cm",
+        "pageHeight": "27.94cm",
+        "orientation": "portrait"
+      },
       "children": []
     }
   ]

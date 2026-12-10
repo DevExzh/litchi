@@ -3610,6 +3610,16 @@ impl Document {
         result
     }
 
+    /// Whether the pinned visible XML has exactly the supplied source bytes.
+    /// Byte offsets in a visible annotation can be reused on a matching source.
+    ///
+    /// # Errors
+    /// Returns an error if execution was cancelled or its deadline passed.
+    pub fn matches_visible_xml(&self, source: &[u8]) -> Result<bool> {
+        self.check_execution()?;
+        Ok(self.xml.as_bytes() == source)
+    }
+
     /// Read recognized tracked revisions throughout the visible main document.
     /// Includes body-final section properties and table-grid/row metadata that
     /// paragraph-only traversal cannot visit. Unknown markup remains in source.
@@ -3938,6 +3948,21 @@ impl Document {
             unreachable!("managed document payload rejected above")
         };
         document_elements(Arc::clone(xml))
+    }
+
+    /// Read local section properties on the already-selected visible document.
+    /// References remain inert and only the main part is inspected.
+    ///
+    /// # Errors
+    /// Returns XML, section-limit, or execution errors from this read.
+    pub fn visible_sections(&self) -> Result<crate::section::Inventory> {
+        self.check_execution()?;
+        let _parser = self.admit_query_parser(self.xml.as_bytes().len())?;
+        let inventory =
+            crate::section::Inventory::parse(self.xml.as_bytes(), self.limits.sections_value())?;
+        self.merge_tolerance(inventory.tolerance_report());
+        self.check_execution()?;
+        Ok(inventory)
     }
 
     /// Capture the immutable section inventory from the pinned main document.

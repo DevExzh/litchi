@@ -41,8 +41,14 @@ use crate::path::navigate::{Lookup, Select};
 use crate::registry::{Access, Alias, Constraint, Entry, Table};
 use crate::value::{Color, ColorContext, Length, LengthSpec, ValueType};
 
+use crate::format::workbook::objects::{self, Object};
+
 /// The feature kinds of a worksheet, in listing order.
-pub(super) const KINDS: [Kind; 9] = [
+pub(super) const KINDS: [Kind; 13] = [
+    Kind::MergeCell,
+    Kind::PivotTable,
+    Kind::Slicer,
+    Kind::Sparkline,
     Kind::Comment,
     Kind::Hyperlink,
     Kind::Picture,
@@ -71,6 +77,8 @@ pub(crate) struct Feature {
 /// The leaf value of a feature.
 #[derive(Clone)]
 pub(crate) enum Data {
+    Object(Object),
+    Run(Box<super::runs::Run>),
     Comment(Note),
     Hyperlink(Box<xlsb::hyperlinks::Hyperlink>),
     Drawing(Box<Element>),
@@ -137,6 +145,8 @@ impl Feature {
     /// The text a query matches and the node view shows.
     pub(super) fn text(&self) -> Option<Cow<'_, str>> {
         Some(match &self.data {
+            Data::Run(run) => Cow::Borrowed(&run.text),
+            Data::Object(object) => Cow::Borrowed(object.label()),
             Data::Comment(note) => Cow::Borrowed(note.text.as_str()),
             Data::Hyperlink(link) => Cow::Borrowed(
                 link.display
@@ -159,6 +169,8 @@ impl Feature {
     /// The node view's one-line preview.
     pub(super) fn preview(&self) -> Option<Preview<'_>> {
         Some(Preview::Text(match &self.data {
+            Data::Run(run) => Cow::Borrowed(&run.text),
+            Data::Object(object) => Cow::Borrowed(object.label()),
             Data::Comment(note) => {
                 Cow::Owned(format!("{}: {}", note.reference.as_str(), note.text))
             },
@@ -184,6 +196,8 @@ impl Feature {
     /// name of the feature's worksheet.
     pub(super) fn value(&self, index: usize, sheet: &str) -> Option<Value<'_>> {
         match &self.data {
+            Data::Run(run) => run.value(index),
+            Data::Object(object) => object.value(index),
             Data::Comment(note) => match *COMMENT_KEYS.get(index)? {
                 CommentKey::AnchoredTo => {
                     Some(owned(format!("/{sheet}/{}", note.reference.as_str())))
@@ -211,6 +225,11 @@ impl Feature {
 /// The path step name of a feature kind.
 pub(super) const fn step_name(kind: Kind) -> &'static str {
     match kind {
+        Kind::Run => "run",
+        Kind::MergeCell => "mergeCell",
+        Kind::Sparkline => "sparkline",
+        Kind::Slicer => "slicer",
+        Kind::PivotTable => "pivottable",
         Kind::Comment => "comment",
         Kind::Hyperlink => "hyperlink",
         Kind::Picture => "picture",
@@ -226,6 +245,11 @@ pub(super) const fn step_name(kind: Kind) -> &'static str {
 /// The property table of a feature kind.
 pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
     match kind {
+        Kind::Run => super::runs::PROPS,
+        Kind::MergeCell => objects::MERGE,
+        Kind::Sparkline => objects::SPARK,
+        Kind::Slicer => objects::SLICER,
+        Kind::PivotTable => objects::PIVOT,
         Kind::Comment => COMMENT_PROPS,
         Kind::Hyperlink => HYPERLINK_PROPS,
         Kind::Picture => PICTURE_PROPS,
@@ -267,7 +291,87 @@ pub(super) fn ranges(formatting: &Formatting) -> String {
 // Listing
 
 impl SheetHandle {
-    fn eager(&self) -> Result<&xlsb::Workbook> {
+    pub(super) fn shared_rich(&self, index: usize) -> Result<bool> {
+        Ok(match self {
+            Self::Eager { .. } => self
+                .eager()?
+                .shared_strings()
+                .get(index)
+                .is_some_and(|s| !s.runs.is_empty()),
+            Self::Source { sheet, .. } => sheet
+                .shared_strings()?
+                .get(index)
+                .is_some_and(|s| !s.runs.is_empty()),
+        })
+    }
+
+    pub(super) fn settings(
+        &self,
+        file: &Xlsb,
+        pos: usize,
+        request: Option<&str>,
+    ) -> Result<crate::format::workbook::settings::Settings> {
+        use crate::format::workbook::settings::{Settings, wants};
+        use xlsb::sheet::FeatureSet;
+        let mut out = Settings::default();
+        if !self.is_grid() {
+            return Ok(out);
+        }
+        let mut select = FeatureSet::empty();
+        for (key, flag) in [
+            ("freeze", FeatureSet::VIEW),
+            ("zoom", FeatureSet::VIEW),
+            ("autoFilter", FeatureSet::AUTO_FILTER),
+            ("protect", FeatureSet::PROTECTION),
+            ("tabColor", FeatureSet::TAB_COLOR),
+        ] {
+            if wants(request, key) {
+                select |= flag;
+            }
+        }
+        if !select.is_empty() {
+            let features = self.features(select)?;
+            if let Some(view) = features.view {
+                out.view(&view);
+            }
+            out.filter = features.auto_filter.map(filter_reference);
+            out.protected = features.protection.is_some_and(|p| p.locked);
+            out.color = features.tab_color.and_then(|c| match c.color_type {
+                xlsb::package::chartsheet::ColorType::Rgb => {
+                    let [r, g, b, a] = c.rgba;
+                    Some(Color::rgba(r, g, b, a))
+                },
+                xlsb::package::chartsheet::ColorType::Theme => {
+                    Color::theme(crate::value::ThemeSlot::from_index(c.index.into())?)
+                        .with_spreadsheet_tint(
+                            f64::from(c.tint) / if c.tint < 0 { 32768.0 } else { 32767.0 },
+                        )
+                },
+                _ => None,
+            });
+        }
+        if wants(request, "printArea")
+            && file.defined_names()?.iter().any(|name| {
+                name.eq_ignore_ascii_case("Print_Area")
+                    || name.eq_ignore_ascii_case("_xlnm.Print_Area")
+            })
+        {
+            out.area = file
+                .defined_name_entries()?
+                .iter()
+                .find(|n| {
+                    n.built_in
+                        && n.scope == Some(pos)
+                        && (n.name.eq_ignore_ascii_case("Print_Area")
+                            || n.name.eq_ignore_ascii_case("_xlnm.Print_Area"))
+                })
+                .and_then(|n| n.formula.as_deref())
+                .map(crate::format::workbook::settings::area);
+        }
+        Ok(out)
+    }
+
+    pub(super) fn eager(&self) -> Result<&xlsb::Workbook> {
         match self {
             Self::Eager { file, .. } => match &file.0.owner {
                 XlsbOwner::Eager(package) => super::projection(package),
@@ -349,6 +453,101 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
         return Ok(Vec::new());
     }
     let data: Vec<Data> = match kind {
+        Kind::MergeCell => {
+            let ranges = match handle {
+                SheetHandle::Source { sheet, .. } => sheet.merged_cell_ranges()?,
+                SheetHandle::Eager { .. } => handle.eager()?.merged_cell_ranges(
+                    handle.worksheet_position().ok_or_else(lost_owner)?.get(),
+                )?,
+            };
+            ranges
+                .into_iter()
+                .map(|r| {
+                    Data::Object(Object::Merge(
+                        crate::format::workbook::Label::range(
+                            (r.col_first, r.row_first),
+                            (r.col_last, r.row_last),
+                        )
+                        .as_str()
+                        .to_owned(),
+                    ))
+                })
+                .collect()
+        },
+        Kind::PivotTable => {
+            let tables = match handle {
+                SheetHandle::Source { sheet, .. } => sheet.pivot_views()?,
+                SheetHandle::Eager { .. } => handle
+                    .eager()?
+                    .pivot_views()
+                    .iter()
+                    .filter(|v| {
+                        Some(v.sheet_index()) == handle.worksheet_position().map(|p| p.get())
+                    })
+                    .cloned()
+                    .collect(),
+            };
+            tables
+                .into_iter()
+                .map(|view| {
+                    Data::Object(Object::Pivot {
+                        name: view.name().to_owned(),
+                        cache: view.cache_id(),
+                        range: view.location().map(|rect| rect.a1()),
+                    })
+                })
+                .collect()
+        },
+        Kind::Slicer => {
+            let views = match handle {
+                SheetHandle::Source { sheet, .. } => sheet.slicer_views()?,
+                SheetHandle::Eager { .. } => {
+                    handle.eager()?.slicer_views(handle.position().get())?
+                },
+            };
+            views
+                .into_iter()
+                .map(|v| {
+                    Data::Object(Object::Slicer {
+                        name: v.name,
+                        cache: v.cache_name,
+                        caption: v.caption,
+                        columns: v.column_count,
+                    })
+                })
+                .collect()
+        },
+        Kind::Sparkline => {
+            let groups = match handle {
+                SheetHandle::Source { sheet, .. } => sheet.worksheet_sparklines()?,
+                SheetHandle::Eager { .. } => handle
+                    .eager()?
+                    .worksheet_sparklines(handle.position().get())?,
+            };
+            let mut items = Vec::new();
+            for group in groups.iter().flat_map(|groups| groups.iter()) {
+                for spark in group.sparklines() {
+                    let at = spark.location();
+                    items.push(Data::Object(Object::Sparkline {
+                        location: a1(at.row(), at.column()),
+                        kind: group.kind(),
+                        data: spark
+                            .formula()
+                            .map(|formula| match handle {
+                                SheetHandle::Source { sheet, .. } => {
+                                    sheet.sparkline_source(formula).map_err(Error::from)
+                                },
+                                SheetHandle::Eager { .. } => handle
+                                    .eager()?
+                                    .sparkline_source(handle.position().get(), formula)
+                                    .map_err(Error::from),
+                            })
+                            .transpose()?,
+                    }));
+                }
+            }
+            items
+        },
         Kind::Comment => notes(handle.comments()?)
             .into_iter()
             .map(Data::Comment)

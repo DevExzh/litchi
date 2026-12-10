@@ -1,6 +1,7 @@
 //! Semantic layers for the paragraph codec.
 
 mod addressable;
+pub use addressable::RunLocation;
 mod content;
 mod editing;
 mod inlines;

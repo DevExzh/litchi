@@ -417,6 +417,7 @@ pub(crate) struct Inner {
     pub(super) surveys: OnceCell<Box<[crate::survey::Part]>>,
     pub(crate) style_lineage: Arc<StyleLineage>,
     pub(super) flavor: Flavor,
+    pub(super) settings: raw::CatalogSettings,
     pub(super) date_system: DateSystem,
     pub(super) active_sheet: Option<usize>,
     pub(super) sheets: Box<[Arc<SheetData>]>,
@@ -598,7 +599,7 @@ impl Workbook {
         // see `crate::leniency`.
         let mut tolerance = ToleranceReport::default();
         tolerance.append_package(package.tolerance_report());
-        let (workbook_uri, flavor, catalog, sheet_parts, shared_strings_uri, styles_uri) = {
+        let (workbook_uri, flavor, catalog, settings, sheet_parts, shared_strings_uri, styles_uri) = {
             let workbook = package.main_document_part()?;
             let flavor = codec::flavor(workbook.content_type()).ok_or_else(|| {
                 invalid(format!(
@@ -607,7 +608,7 @@ impl Workbook {
                     workbook.content_type()
                 ))
             })?;
-            let catalog = raw::parse_catalog_repairing(
+            let (catalog, settings) = raw::parse_catalog_repairing(
                 workbook.blob(),
                 &package.read_limits(),
                 leniency,
@@ -620,6 +621,7 @@ impl Workbook {
                 workbook.partname().clone(),
                 flavor,
                 catalog,
+                settings,
                 sheet_parts,
                 shared_strings_uri,
                 styles_uri,
@@ -730,6 +732,7 @@ impl Workbook {
                 surveys: OnceCell::new(),
                 style_lineage,
                 flavor,
+                settings,
                 date_system: if catalog.uses_1904_date_system {
                     DateSystem::Excel1904
                 } else {
@@ -830,6 +833,29 @@ impl Workbook {
     #[must_use]
     pub fn date_system(&self) -> DateSystem {
         self.inner.date_system
+    }
+
+    /// The zero-based leftmost sheet specified by the primary workbook view.
+    pub fn first_sheet(&self) -> Result<Option<u32>> {
+        self.inner
+            .settings
+            .first_sheet
+            .as_deref()
+            .map(|s| {
+                s.parse::<u32>()
+                    .map_err(|_| invalid("invalid firstSheet in the workbook view"))
+            })
+            .transpose()
+    }
+
+    /// The explicit calculation mode from the workbook's calculation properties.
+    pub fn calculation_mode(&self) -> Result<Option<crate::calculation_properties::Mode>> {
+        self.inner
+            .settings
+            .calc_mode
+            .as_deref()
+            .map(crate::calculation_properties::Mode::parse)
+            .transpose()
     }
 
     /// Number of logical workbook sheets, including chart and dialog sheets.
@@ -1517,6 +1543,55 @@ impl Worksheet {
         worksheet::views(self)
     }
 
+    /// PivotTable definitions belonging to this worksheet, in relationship order.
+    pub fn pivot_tables(&self) -> Result<Vec<crate::pivot::PivotTable>> {
+        use litchi_opc::constants::{content_type as ct, relationship_type as rt};
+        self.read_related(
+            &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
+            ct::SML_PIVOT_TABLE,
+            worksheet::parse_pivot,
+        )
+    }
+
+    /// Slicers belonging to this worksheet, in relationship and document order.
+    pub fn slicer_views(&self) -> Result<Vec<crate::slicer::Slicer>> {
+        use crate::slicer_cache::views::{SLICERS_CONTENT_TYPE, SLICERS_RELATIONSHIP_TYPE};
+        let parts = self.read_related(
+            &[SLICERS_RELATIONSHIP_TYPE],
+            SLICERS_CONTENT_TYPE,
+            crate::slicer::read_views,
+        )?;
+        Ok(parts.into_iter().flat_map(|part| part.slicers).collect())
+    }
+
+    /// Sparkline groups in worksheet order.
+    pub fn sparkline_groups(&self) -> Result<Vec<crate::sheet::sparklines::Group>> {
+        worksheet::parse_sparklines(worksheet::xml(self)?)
+    }
+
+    fn read_related<T>(
+        &self,
+        types: &[&str],
+        content_type: &str,
+        parse: fn(&[u8]) -> Result<T>,
+    ) -> Result<Vec<T>> {
+        let part = self.owner.package.get_part(&self.data.part_uri)?;
+        worksheet::related_names(part.rels(), types)?
+            .into_iter()
+            .map(|uri| {
+                let part = self.owner.package.get_part(&uri)?;
+                if part.content_type() != content_type {
+                    return Err(invalid("unexpected worksheet object content type"));
+                }
+                crate::source_limits::validate_xml_limits(
+                    part.blob(),
+                    self.owner.package.read_limits(),
+                )?;
+                parse(part.blob())
+            })
+            .collect()
+    }
+
     /// Parse every table relationship owned by this worksheet.
     pub fn tables(&self) -> Result<Vec<worksheet::TablePart>> {
         worksheet::tables(self)
@@ -2086,7 +2161,7 @@ impl Inner {
 
 /// The ascending indexes of the `si` items of a shared-string part that
 /// hold `r` runs.
-fn rich_items(xml: &[u8]) -> Result<Box<[usize]>> {
+pub(super) fn rich_items(xml: &[u8]) -> Result<Box<[usize]>> {
     let mut reader = quick_xml::Reader::from_reader(xml);
     let mut depth = 0usize;
     let mut item = None::<usize>;

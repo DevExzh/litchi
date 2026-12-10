@@ -39,7 +39,7 @@ pub mod selected_worksheet {
     };
 }
 
-pub(crate) use catalog::parse_catalog_repairing;
+pub(crate) use catalog::{Settings as CatalogSettings, parse_catalog_repairing};
 pub use catalog::{parse_catalog, parse_catalog_with_mce, parse_sheet};
 
 /// Check the caller's source budget before a raw parser materializes XML.

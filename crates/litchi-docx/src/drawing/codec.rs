@@ -45,6 +45,7 @@ pub(crate) fn parse(xml_bytes: &[u8]) -> Result<SmallVec<[Object; 4]>> {
     let mut drawing_depth = None;
     let mut group_depth = None;
     let mut anchor_depth = None;
+    let mut position = super::placement::PositionReader::default();
     let mut frame_extent = false;
     let mut in_shape = false;
     let mut has_shape = false;
@@ -113,6 +114,9 @@ pub(crate) fn parse(xml_bytes: &[u8]) -> Result<SmallVec<[Object; 4]>> {
                         skipped = Some(element_depth);
                     }
                     continue;
+                }
+                if in_drawing && (local.as_ref() == b"anchor" || anchor_depth.is_some()) {
+                    position.start(element_depth, &element);
                 }
                 match local.as_ref() {
                     b"drawing" if in_drawing => {
@@ -218,6 +222,9 @@ pub(crate) fn parse(xml_bytes: &[u8]) -> Result<SmallVec<[Object; 4]>> {
                     _ => {},
                 }
             },
+            Event::Text(text) if !in_text && anchor_depth.is_some() => {
+                position.text(depth, text.as_ref());
+            },
             Event::Text(text) if in_text => {
                 let decoded = text
                     .xml_content(quick_xml::XmlVersion::Explicit1_0)
@@ -250,26 +257,26 @@ pub(crate) fn parse(xml_bytes: &[u8]) -> Result<SmallVec<[Object; 4]>> {
                     } else {
                         Kind::Other
                     };
-                    objects.push(
-                        Object::from_inventory(
-                            std::mem::take(&mut name),
-                            std::mem::take(&mut description),
-                            width_emu,
-                            height_emu,
-                            x_emu,
-                            y_emu,
-                            preset,
-                            kind,
-                            if is_inline {
-                                Anchor::Inline
-                            } else {
-                                Anchor::Floating
-                            },
-                            anchor_id,
-                            std::mem::take(&mut text_content),
-                        )
-                        .with_unknown_preset(unknown_preset.take()),
-                    );
+                    let mut object = Object::from_inventory(
+                        std::mem::take(&mut name),
+                        std::mem::take(&mut description),
+                        width_emu,
+                        height_emu,
+                        x_emu,
+                        y_emu,
+                        preset,
+                        kind,
+                        if is_inline {
+                            Anchor::Inline
+                        } else {
+                            Anchor::Floating
+                        },
+                        anchor_id,
+                        std::mem::take(&mut text_content),
+                    )
+                    .with_unknown_preset(unknown_preset.take());
+                    object.position = position.take();
+                    objects.push(object);
                 } else {
                     match element.local_name().as_ref() {
                         b"wsp" => in_shape = false,

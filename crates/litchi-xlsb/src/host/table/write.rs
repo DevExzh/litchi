@@ -142,7 +142,7 @@ fn formula_payload(formula: &Formula) -> Vec<u8> {
 }
 
 /// `BrtTableStyleClient` payload (MS-XLSB 2.4.847).
-fn style_client_payload(style: &StyleInfo) -> Vec<u8> {
+pub(crate) fn style_client_payload(style: &StyleInfo) -> Vec<u8> {
     let mut flags = 0u16;
     if style.show_first_column {
         flags |= STYLE_FIRST_COLUMN;

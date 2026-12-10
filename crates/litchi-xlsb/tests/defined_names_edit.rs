@@ -9,7 +9,6 @@ use litchi_xlsb::cell_values::TransferLimits;
 use litchi_xlsb::cell_values::structure::Patch;
 use litchi_xlsb::formula::Range;
 use litchi_xlsb::named_ranges::Entry;
-use litchi_xlsb::package::PackageError;
 
 fn fixture(name: &str) -> Package {
     let bytes = std::fs::read(
@@ -110,8 +109,67 @@ fn existing_names_keep_their_records_and_new_names_append() {
 }
 
 #[test]
+fn deleting_an_unrelated_name_preserves_excel_formula_bindings_and_reserved_names() {
+    use litchi_xlsb::raw::{Limits, Records, kind};
+
+    fn name_records(book: &Package) -> Vec<Vec<u8>> {
+        let part = book.opc_package().main_document_part().unwrap();
+        Records::new(part.blob(), Limits::DEFAULT)
+            .map(Result::unwrap)
+            .filter(|record| record.kind() == kind::NAME)
+            .map(|record| record.payload().to_vec())
+            .collect()
+    }
+
+    let source = Package::from_bytes(include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-formula-owners.xlsb"
+    ))
+    .unwrap();
+    let original = entries(&source);
+    assert_eq!(
+        original.iter().map(|n| n.name.as_str()).collect::<Vec<_>>(),
+        [
+            "_xlfn._xlws.FILTER",
+            "_xlfn.LET",
+            "_xlfn.SEQUENCE",
+            "_xlpm.x"
+        ]
+    );
+    assert!(
+        original
+            .iter()
+            .all(|n| n.formula_binding && n.hidden && n.formula.as_deref() == Some("#NAME?"))
+    );
+
+    let mut edit = source.edit().unwrap();
+    for name in [
+        "Discard",
+        "_xlpm.rate",
+        "_xlfn.CustomRate",
+        "_xlnm.LocalRate",
+    ] {
+        edit.set_defined_name(name, None, 0, area(1, 1, 0, 0))
+            .unwrap()
+            .unwrap();
+    }
+    let named = edit.commit().unwrap().into_package();
+    let mut expected = name_records(&named);
+    assert_eq!(&expected[..original.len()], name_records(&source));
+    expected.remove(original.len());
+    let mut edit = named.edit().unwrap();
+    edit.remove_defined_name("Discard", None).unwrap().unwrap();
+    let bytes = edit.commit().unwrap().into_package().to_bytes().unwrap();
+    let reopened = Package::from_bytes(&bytes).unwrap();
+    assert_eq!(name_records(&reopened), expected);
+    assert_eq!(&entries(&reopened)[..original.len()], original);
+}
+
+#[test]
 fn scoped_names_removal_and_no_ops() {
-    let source = Package::new().unwrap();
+    let source = Package::from_bytes(include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-form-controls.xlsb"
+    ))
+    .unwrap();
     let mut edit = source.edit().unwrap();
     edit.set_defined_name("Local", Some(0.into()), 0, area(1, 2, 1, 2))
         .unwrap()
@@ -132,12 +190,13 @@ fn scoped_names_removal_and_no_ops() {
     let commit = edit.commit().unwrap();
     assert!(!commit.diagnostics().changed());
 
-    // Only the last name can be removed; a missing name is a no-op.
     let mut edit = named.edit().unwrap();
-    assert!(matches!(
-        edit.remove_defined_name("Local", Some(0.into())),
-        Err(PackageError::Refused(_))
-    ));
+    edit.remove_defined_name("Local", Some(0.into()))
+        .unwrap()
+        .unwrap();
+    let earlier = edit.commit().unwrap().into_package();
+    assert_eq!(entries(&earlier)[0].name, "Global");
+    let mut edit = named.edit().unwrap();
     edit.remove_defined_name("Missing", None).unwrap().unwrap();
     edit.remove_defined_name("Global", None).unwrap().unwrap();
     let removed = edit.commit().unwrap().into_package();

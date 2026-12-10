@@ -6,8 +6,8 @@
 //! change, then rerun `tools/officecli_capability_delta.py`, which reads
 //! these snapshots.
 //!
-//! As with the capability goldens, a build with `encryption` writes the DOCX
-//! and XLSX snapshots as `<format>-encryption.json`: that feature adds
+//! As with the capability goldens, a build with `encryption` writes the DOCX,
+//! XLSX and XLSB snapshots as `<format>-encryption.json`: that feature adds
 //! operation gaps to those formats.
 use litchi_core::FileFormat;
 
@@ -43,7 +43,7 @@ fn registry_goldens_follow_enabled_formats() {
         }
         let actual = format!("{}\n", serde_json::to_string_pretty(&schema).unwrap());
         let golden_name = match (name, cfg!(feature = "encryption")) {
-            ("docx" | "xlsx", true) => format!("{name}-encryption"),
+            ("docx" | "xlsx" | "xlsb", true) => format!("{name}-encryption"),
             _ => name.to_owned(),
         };
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

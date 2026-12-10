@@ -43,6 +43,8 @@ pub(super) mod write;
 /// The parts a handle has read, each on first use.
 #[derive(Default)]
 pub(crate) struct Cache {
+    pub(super) revisions: OnceLock<Vec<Arc<litchi_docx::revision::Revision>>>,
+    pub(super) sections: OnceLock<litchi_docx::section::Inventory>,
     styles: OnceLock<Option<StyleCatalog>>,
     numbering: OnceLock<Option<NumberingCatalog>>,
     stories: OnceLock<Vec<Story>>,

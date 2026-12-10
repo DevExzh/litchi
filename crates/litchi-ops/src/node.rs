@@ -278,7 +278,15 @@ impl<'f> Node<'f> {
     ///
     /// The leaf's error when parsing the node's property set fails.
     pub fn get<V: PropType + ?Sized>(&self, key: PropKey<V>) -> Result<Option<V::Value>> {
-        for prop in Project::format(self)? {
+        let format = match self {
+            #[cfg(feature = "xlsx")]
+            Self::Xlsx(node) => node.props_for(Some(key.name()))?,
+            #[cfg(feature = "xlsb")]
+            Self::Xlsb(node) => node.props_for(Some(key.name()))?,
+            #[allow(unreachable_patterns)]
+            _ => Project::format(self)?,
+        };
+        for prop in format {
             if prop.key() == key.name() {
                 return Ok(V::from_view(prop.value()));
             }

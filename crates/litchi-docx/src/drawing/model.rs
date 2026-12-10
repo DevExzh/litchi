@@ -125,6 +125,7 @@ pub struct Object {
     kind: Kind,
     /// Discovered `WordprocessingML` placement.
     anchor: Anchor,
+    pub(super) position: Option<Box<super::FloatingPosition>>,
     /// Checked Word 2010 anchor identifier, when authored.
     anchor_id: Option<AnchorId>,
 }
@@ -178,6 +179,7 @@ impl Object {
             x_emu,
             y_emu,
             preset,
+            position: None,
             unknown_preset: None,
             kind,
             anchor,
@@ -189,6 +191,12 @@ impl Object {
     pub(crate) fn with_unknown_preset(mut self, token: Option<String>) -> Self {
         self.unknown_preset = token;
         self
+    }
+
+    /// The floating frame's wrap and positioning properties.
+    #[must_use]
+    pub fn floating_position(&self) -> Option<&super::FloatingPosition> {
+        self.position.as_deref()
     }
 
     /// Return the shape title.

@@ -157,6 +157,7 @@ pub(crate) fn native_key<K: ElementKind>(spec: &ElementSpec<K>, name: &str) -> b
         .iter()
         .any(|key| key.eq_ignore_ascii_case(name));
     !semantic
+        && !spec.kind.public_identity(name)
         && (spec
             .identities
             .iter()

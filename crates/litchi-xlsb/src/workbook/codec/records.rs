@@ -462,9 +462,35 @@ impl Workbook {
         sheet_index: usize,
         raw_limits: crate::raw::Limits,
     ) -> Result<View> {
-        let mut view = None;
+        let mut view: Option<View> = None;
         for record in Records::new(data, raw_limits) {
             let record = record?;
+            if record.kind() == kind::BEGIN_SX_LOCATION {
+                let parent = view
+                    .as_mut()
+                    .ok_or(crate::package::PackageError::InvalidFormat(
+                        "PivotTable location precedes its view",
+                    ))?;
+                if parent.location.is_some() {
+                    return Err(crate::package::PackageError::InvalidFormat(
+                        "duplicate PivotTable location",
+                    ));
+                }
+                let r = crate::package::pivot_tables::PivotLocation::parse(record.payload())?;
+                let end = |v: u32| {
+                    v.checked_add(1)
+                        .ok_or(crate::package::PackageError::InvalidFormat(
+                            "PivotTable location exceeds the worksheet",
+                        ))
+                };
+                parent.location = Some(litchi_sheet::Rect::at(
+                    r.row_first,
+                    r.col_first,
+                    end(r.row_last)?,
+                    end(r.col_last)?,
+                )?);
+                continue;
+            }
             if record.kind() != kind::BEGIN_SX_VIEW {
                 continue;
             }

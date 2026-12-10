@@ -109,6 +109,17 @@ token_enum! {
     }
 }
 token_enum! {
+    /// The values of `calc.mode`.
+    CalcMode {
+        /// `auto`
+        Auto => "auto",
+        /// `manual`
+        Manual => "manual",
+        /// `autoExceptTables`
+        AutoExceptTables => "autoExceptTables",
+    }
+}
+token_enum! {
     /// The values of `cap`.
     Cap {
         /// `all`
@@ -353,6 +364,19 @@ token_enum! {
         Bullet => "bullet",
         /// `ordered`
         Ordered => "ordered",
+    }
+}
+token_enum! {
+    /// The values of `lock`.
+    Lock {
+        /// `unlocked`
+        Unlocked => "unlocked",
+        /// `sdtLocked`
+        SdtLocked => "sdtLocked",
+        /// `contentLocked`
+        ContentLocked => "contentLocked",
+        /// `sdtContentLocked`
+        SdtContentLocked => "sdtContentLocked",
     }
 }
 token_enum! {
@@ -1081,6 +1105,10 @@ pub mod run {
     pub use super::Underline;
 }
 
+pub mod sdt {
+    pub use super::Lock;
+}
+
 pub mod section {
     pub use super::Direction;
     pub use super::LineNumbers;
@@ -1136,4 +1164,8 @@ pub mod tc {
     pub use super::Strike;
     pub use super::Underline;
     pub use super::VAlign;
+}
+
+pub mod workbook {
+    pub use super::CalcMode;
 }

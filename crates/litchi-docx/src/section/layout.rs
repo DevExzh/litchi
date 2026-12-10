@@ -43,6 +43,30 @@ impl Snapshot {
         Self::from_shared_xml(Arc::new(xml), None, None, None, limits.clone())
     }
 
+    /// Read the physical section ranges of an admitted document-edit snapshot.
+    /// Paragraph and run coordinates continue to refer to that exact XML.
+    /// Section ranges address that XML even when markup-compatibility
+    /// processing changes it; a section whose range cannot be proven has none,
+    /// and its layout edit is refused.
+    ///
+    /// # Errors
+    /// Returns a document storage, XML or section-limit error.
+    pub fn from_document(
+        document: &crate::document::Snapshot,
+        limits: &Limits,
+    ) -> crate::document::Result<Self> {
+        let xml = document.shared_xml()?;
+        let inventory = Inventory::parse(&xml, limits)?.bind_source_spans(&xml, limits);
+        Ok(Self {
+            xml,
+            inventory,
+            source_version: None,
+            lineage: None,
+            artifact_fingerprint: None,
+            limits: limits.clone(),
+        })
+    }
+
     /// Parse a source-backed main-document payload without detaching its
     /// immutable allocation.
     pub(crate) fn from_source_xml(
@@ -868,6 +892,16 @@ pub mod raw {
         /// Serialize the current tree with the original unknown XML retained.
         pub fn to_xml(&self) -> Result<Vec<u8>> {
             Ok(self.inner.target()?.xml.as_ref().clone())
+        }
+
+        /// Read the source range and bounded replacement of the selected section.
+        /// An unchanged section has no replacement.
+        ///
+        /// # Errors
+        /// Returns a section limit, ordering or namespace error from the fragment codec.
+        pub fn section_fragment(&self) -> Result<Option<(std::ops::Range<usize>, Vec<u8>)>> {
+            let (start, end) = self.inner.source_span.range();
+            Ok(self.inner.replacement()?.map(|bytes| (start..end, bytes)))
         }
 
         /// Create an exact, reversible raw patch without publishing an owner.

@@ -284,9 +284,9 @@ where
                     // BrtCellIsst
                     if self.buf.len() >= 12 => {
                         let header = required_cell_header(cell_header)?;
-                        let idx = binary::read_u32_le_at(&self.buf, 8)? as usize;
-                        let value = if idx < self.shared_strings.len() {
-                            CellValue::String(self.shared_strings[idx].text.clone())
+                        let idx = binary::read_u32_le_at(&self.buf, 8)?;
+                        let value = if (idx as usize) < self.shared_strings.len() {
+                            CellValue::String(self.shared_strings[idx as usize].text.clone())
                         } else {
                             CellValue::Error("Invalid SST index".to_string())
                         };
@@ -294,7 +294,7 @@ where
                             self.current_row,
                             header,
                             value,
-                        )));
+                        ).with_string_index(idx)));
                     },
                 kind::CELL_R_STRING => {
                     if self.buf.len() < 9 {

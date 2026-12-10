@@ -200,6 +200,53 @@ pub struct CellFormat {
     pub alignment: Option<Alignment>,
 }
 
+/// Additional character formatting in an XLSB font record.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FontDetails {
+    /// Font effect flags from the Excel font record.
+    pub effects: u16,
+    /// Vertical position, with 1 for superscript and 2 for subscript.
+    pub script: u16,
+    /// Font family classification.
+    pub family: u8,
+    /// Font character set.
+    pub charset: u8,
+    /// Theme font scheme, with 1 for major and 2 for minor.
+    pub scheme: u8,
+}
+
+/// Protection and alignment flags from a cell XF.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FormatFlags {
+    /// Whether to justify the last line.
+    pub justify_last: bool,
+    /// Whether sheet protection locks the cell.
+    pub locked: bool,
+    /// Whether sheet protection hides the formula.
+    pub hidden: bool,
+    /// Whether the value has a leading quote prefix.
+    pub quote_prefix: bool,
+}
+
+/// Font and cell-format details indexed alongside the workbook's style table.
+#[derive(Debug, Default)]
+pub struct StyleDetails {
+    pub(crate) fonts: Vec<FontDetails>,
+    pub(crate) formats: Vec<FormatFlags>,
+}
+
+impl StyleDetails {
+    /// Additional formatting of the indexed font.
+    pub fn font(&self, index: usize) -> Option<FontDetails> {
+        self.fonts.get(index).copied()
+    }
+
+    /// Protection and alignment flags of the indexed cell XF.
+    pub fn format(&self, index: usize) -> Option<FormatFlags> {
+        self.formats.get(index).copied()
+    }
+}
+
 /// A complete styles part model.
 #[derive(Debug, Clone)]
 pub struct Table {

@@ -280,10 +280,38 @@ pub fn read(source: &[u8], limits: Limits) -> Result<Snapshot> {
     Snapshot::read(source, limits)
 }
 
+struct Layout {
+    groups: Option<Groups>,
+    block: Option<Range<usize>>,
+    envelope: Option<Range<usize>>,
+    insertion_anchor: Option<usize>,
+}
+
 fn scan(source: Vec<u8>, limits: Limits) -> Result<Snapshot> {
+    let Layout {
+        groups,
+        block,
+        envelope,
+        insertion_anchor,
+    } = layout(&source, limits)?;
+    Ok(Snapshot {
+        source,
+        limits,
+        groups,
+        block,
+        envelope,
+        insertion_anchor,
+    })
+}
+
+pub(crate) fn groups(source: &[u8], limits: Limits) -> Result<Option<Groups>> {
+    Ok(layout(source, limits)?.groups)
+}
+
+fn layout(source: &[u8], limits: Limits) -> Result<Layout> {
     limits.validate()?;
     enforce_worksheet_bytes(source.len(), limits)?;
-    let mut records = Records::new(&source, crate::raw::Limits::new(limits.record_bytes(), 1));
+    let mut records = Records::new(source, crate::raw::Limits::new(limits.record_bytes(), 1));
     let mut family = Vec::new();
     family.try_reserve_exact(3).map_err(|_| Error::Allocation {
         resource: "worksheet family stack",
@@ -309,7 +337,7 @@ fn scan(source: Vec<u8>, limits: Limits) -> Result<Snapshot> {
             match previous {
                 Some((kind::FRT_BEGIN, begin, finish, 4)) if finish == start => {
                     if crate::part_edit::SheetLayout::is_top_level_boundary(
-                        &source,
+                        source,
                         crate::raw::Limits::new(limits.record_bytes(), 1),
                         begin,
                     )
@@ -497,13 +525,11 @@ fn scan(source: Vec<u8>, limits: Limits) -> Result<Snapshot> {
         None
     };
 
-    Ok(Snapshot {
-        source,
+    Ok(Layout {
         groups,
         block,
         envelope,
         insertion_anchor,
-        limits,
     })
 }
 

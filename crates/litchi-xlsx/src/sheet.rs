@@ -5,6 +5,9 @@ pub mod properties;
 /// Worksheet sparkline extension models and codecs.
 pub mod sparklines;
 
+/// Changes to worksheet display and print settings.
+pub mod settings;
+
 use std::borrow::Cow;
 use std::convert::Infallible;
 use std::fmt;
