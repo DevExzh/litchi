@@ -514,29 +514,7 @@ fn encode(
     }
     let mut bytes = Vec::new();
     dst::writer::write(&mut bytes, &chart, &dst::Limits::DEFAULT).ok()?;
-    let mut bytes = cache::finish(bytes, &series_caches)?;
-    lost |= strip_xml_controls(&mut bytes);
-    Some((bytes, lost))
-}
-
-/// Removes the characters XML 1.0 cannot hold from serialized chart XML.
-///
-/// BIFF chart titles and cached labels may carry C0 controls or the
-/// noncharacters U+FFFE and U+FFFF. Returns whether any were removed.
-fn strip_xml_controls(bytes: &mut Vec<u8>) -> bool {
-    let invalid = |c: char| {
-        (u32::from(c) < 0x20 && !matches!(c, '\t' | '\n' | '\r'))
-            || matches!(c, '\u{FFFE}' | '\u{FFFF}')
-    };
-    let Ok(text) = std::str::from_utf8(bytes) else {
-        return false;
-    };
-    if !text.contains(invalid) {
-        return false;
-    }
-    let cleaned: String = text.chars().filter(|&c| !invalid(c)).collect();
-    *bytes = cleaned.into_bytes();
-    true
+    Some((cache::finish(bytes, &series_caches)?, lost))
 }
 
 pub(super) fn read(
@@ -621,17 +599,4 @@ pub(super) fn read(
         rec.converted(Category::SheetKinds, 1);
     }
     Ok(drawings)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::strip_xml_controls;
-
-    #[test]
-    fn chart_xml_loses_only_characters_xml_cannot_hold() {
-        let mut xml = "<c:v>a\u{1}b\tc\u{FFFF}</c:v>".as_bytes().to_vec();
-        assert!(strip_xml_controls(&mut xml));
-        assert_eq!(xml, "<c:v>ab\tc</c:v>".as_bytes());
-        assert!(!strip_xml_controls(&mut xml));
-    }
 }

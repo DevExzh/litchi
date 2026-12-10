@@ -1,13 +1,13 @@
 //! Axis record families and shared axis serialization.
 
 use super::super::validation::invalid_chart_input;
+use super::super::xml::escaped_text;
 use super::super::xml::write_fragment;
 use super::{
     common::write_chart_lines,
     presentation::{write_layout, write_title, write_title_text},
 };
 use crate::chart::axis::{Axis, AxisCommon, CategoryAxis, DateAxis, SeriesAxis, ValueAxis};
-use litchi_core::xml::escape_xml;
 use std::io::Write;
 
 pub(super) fn write_axis<W: Write>(writer: &mut W, axis: &Axis) -> std::io::Result<()> {
@@ -101,7 +101,7 @@ pub(super) fn write_axis_common<W: Write>(
         write!(
             writer,
             r#"<c:numFmt formatCode="{}" sourceLinked="{}"/>"#,
-            escape_xml(&number_format.format_code),
+            escaped_text(&number_format.format_code),
             if number_format.source_linked {
                 "1"
             } else {

@@ -99,7 +99,7 @@ pub(super) fn finish(bytes: Vec<u8>, series: &[Series]) -> Option<Vec<u8>> {
         let mut edits = Vec::new();
         if let Some(name) = &cache.name {
             let at = body.find("</c:strRef>")?;
-            let value = litchi_core::xml::escape_xml(name);
+            let value = litchi_xlsx::authoring::chart::writer::escaped_text(name);
             edits.push((at,at,format!("<c:strCache><c:ptCount val=\"1\"/><c:pt idx=\"0\"><c:v>{value}</c:v></c:pt></c:strCache>")));
         }
         for field in &cache.fields {
