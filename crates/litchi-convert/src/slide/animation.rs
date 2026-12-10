@@ -295,13 +295,17 @@ pub(super) fn write(
     main.end_conditions
         .push(condition(C::Previous, E::OnPrevious, 0));
     let mut legacy_targets = HashSet::new();
+    // Group starts and ends are relative to the most recent click. None
+    // denotes an indefinite end that an automatic successor cannot pass.
+    let mut group_start = Some(0_i32);
+    let mut click_end = Some(0_i32);
     for animation in &sequence.animations {
         let Some(&index) = targets.get(&animation.shape_id) else {
             recorder.dropped(Category::Animations, location, Reason::NotRepresentable)?;
             continue;
         };
         let id = builder.slide_shape_id(slide, index).map_err(write_error)?;
-        let Some(effect) =
+        let Some(mut effect) =
             effect(animation, id).filter(|_| animation.sequence_context == SequenceContext::Main)
         else {
             recorder.dropped(Category::Animations, location, Reason::NotYetSupported)?;
@@ -314,8 +318,10 @@ pub(super) fn write(
                 .set_shape_animation(slide, index, info)
                 .map_err(write_error)?;
         }
-        if animation.trigger == Trigger::OnClick || main.children.is_empty() {
-            let mut click = node(N::Sequential, R::ClickParallel);
+        let new_click = animation.trigger == Trigger::OnClick || main.children.is_empty();
+        if new_click {
+            click_end = Some(0);
+            let mut click = node(N::Parallel, R::ClickParallel);
             click.begin_conditions.push(condition(
                 C::Begin,
                 E::None,
@@ -328,9 +334,34 @@ pub(super) fn write(
             main.children.push(click);
         }
         let click = main.children.last_mut().expect("click group was added");
-        if animation.trigger != Trigger::WithPrevious || click.children.is_empty() {
-            click.children.push(node(N::Parallel, R::AfterGroup));
-        }
+        let delay = i32::try_from(animation.delay).unwrap_or(i32::MAX);
+        let relative_delay = if animation.trigger != Trigger::WithPrevious || new_click {
+            group_start = click_end.map(|end| end.saturating_add(delay));
+            let mut group = node(N::Parallel, R::AfterGroup);
+            group
+                .begin_conditions
+                .push(condition(C::Begin, E::None, group_start.unwrap_or(-1)));
+            click.children.push(group);
+            effect.begin_conditions[0].atom.delay_ms = 0;
+            0
+        } else {
+            delay
+        };
+        click_end = match (click_end, group_start, animation.duration) {
+            (Some(end), Some(start), Duration::Finite(ms)) => {
+                let duration = i32::try_from(ms)
+                    .unwrap_or(i32::MAX)
+                    .saturating_mul(if animation.auto_reverse { 2 } else { 1 });
+                Some(
+                    end.max(
+                        start
+                            .saturating_add(relative_delay)
+                            .saturating_add(duration),
+                    ),
+                )
+            },
+            _ => None,
+        };
         click
             .children
             .last_mut()
@@ -406,4 +437,83 @@ pub(super) fn write(
         recorder.degraded(Category::Animations, location, Reason::Approximated)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ppt::TimeNodeKind;
+
+    #[test]
+    fn click_groups_are_parallel_and_overlapping_effects_delay_the_next_group() {
+        let mut builder = Builder::new();
+        let slide = builder.add_slide().unwrap();
+        builder.add_textbox(slide, 0, 0, 100, 30, "target").unwrap();
+        let mut seq = Sequence::new();
+        for (trigger, duration, delay) in [
+            (Trigger::OnClick, 400, 50),
+            (Trigger::WithPrevious, 800, 100),
+            (Trigger::AfterPrevious, 120, 75),
+            (Trigger::OnClick, 50, 30),
+        ] {
+            let mut effect = EffectInstance::new(6, litchi_pptx::animations::Effect::Fade);
+            effect.trigger = trigger;
+            effect.duration = Duration::Finite(duration);
+            effect.delay = delay;
+            seq.add(effect);
+        }
+        write(
+            &mut builder,
+            slide,
+            &seq,
+            &HashMap::from([(6, 0)]),
+            &mut Recorder::new(&crate::Options::new()),
+        )
+        .unwrap();
+        let converted = builder.build().unwrap();
+        let producer = litchi_ppt::Package::from_bytes(include_bytes!(
+            "../../../../test-data/microsoft-office/powerpoint/powerpoint-text-table.ppt"
+        ))
+        .unwrap();
+        for (package, index) in [(&producer, 1), (&converted, 0)] {
+            let presentation = package.presentation().unwrap();
+            let slide = presentation.slide_at(index).unwrap().unwrap();
+            let root = slide
+                .animation_extension()
+                .unwrap()
+                .unwrap()
+                .time_node
+                .as_ref()
+                .unwrap();
+            let main = &root.children[0];
+            assert_eq!(main.atom.node_type, Some(TimeNodeKind::Sequential));
+            for click in &main.children {
+                assert_eq!(
+                    click.atom.node_type.unwrap_or(TimeNodeKind::Parallel),
+                    TimeNodeKind::Parallel
+                );
+                assert_eq!(click.begin_conditions[0].atom.delay_ms, -1);
+                for group in &click.children {
+                    assert_eq!(
+                        group.atom.node_type.unwrap_or(TimeNodeKind::Parallel),
+                        TimeNodeKind::Parallel
+                    );
+                    assert!(!group.begin_conditions.is_empty());
+                }
+            }
+            if index == 0 {
+                assert_eq!(main.children.len(), 2);
+                let groups = &main.children[0].children;
+                assert_eq!(groups[0].begin_conditions[0].atom.delay_ms, 50);
+                assert_eq!(groups[0].children[1].begin_conditions[0].atom.delay_ms, 100);
+                assert_eq!(groups[1].begin_conditions[0].atom.delay_ms, 1025);
+                assert_eq!(
+                    main.children[1].children[0].begin_conditions[0]
+                        .atom
+                        .delay_ms,
+                    30
+                );
+            }
+        }
+    }
 }
