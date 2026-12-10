@@ -483,6 +483,102 @@ fn paragraph_mark_dispositions_merge_only_adjacent_paragraphs_of_the_same_story(
 }
 
 #[test]
+fn whole_paragraph_dispositions_keep_the_survivors_properties_and_identity() {
+    for (kind, text_tag, action, properties) in [
+        (
+            "del",
+            "delText",
+            "accept",
+            r#"<w:pStyle w:val="Heading1"/><w:jc w:val="center"/>"#,
+        ),
+        (
+            "ins",
+            "t",
+            "reject",
+            r#"<w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="1"/><w:numId w:val="4"/></w:numPr>"#,
+        ),
+    ] {
+        let removed = format!(
+            r#"<w:p w:rsidR="11111111"><w:pPr><w:numPr><w:numId w:val="9"/></w:numPr><w:rPr><w:{kind} w:id="1" w:author="A"/></w:rPr></w:pPr><w:{kind} w:id="2" w:author="A"><w:r><w:{text_tag}>Removed</w:{text_tag}></w:r></w:{kind}></w:p>"#
+        );
+        let survivor = format!(
+            r#"<w:p w:rsidR="22222222"><w:pPr>{properties}</w:pPr><w:r><w:t>Surviving paragraph</w:t></w:r></w:p>"#
+        );
+        for eager in [false, true] {
+            let file = open(&format!("{removed}{survivor}<w:sectPr/>"), eager);
+            let result = reopened(&put(&file, "/revision", "action", action));
+            let xml = doc_xml(&result);
+            assert!(xml.contains(&survivor), "{xml}");
+            assert!(!xml.contains("11111111") && !xml.contains(r#"w:numId w:val="9""#));
+            assert!(result.find("/body/p[2]").unwrap().is_none());
+            assert_eq!(result.query("revision").unwrap().count(), 0);
+        }
+    }
+}
+
+#[test]
+fn deleting_a_mark_preserves_an_unreviewed_deletion_before_the_survivor() {
+    let prefix = r#"<w:p><w:pPr><w:numPr><w:numId w:val="9"/></w:numPr><w:rPr><w:del w:id="1" w:author="A"/></w:rPr></w:pPr><w:del w:id="2" w:author="B"><w:r><w:delText xml:space="preserve">Before </w:delText></w:r></w:del></w:p>"#;
+    let survivor = r#"<w:p w:rsidR="22222222"><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>heading</w:t></w:r></w:p>"#;
+    let file = open(&format!("{prefix}{survivor}<w:sectPr/>"), false);
+    let merged = reopened(&put(&file, "/revision[1]", "action", "accept"));
+    let xml = doc_xml(&merged);
+    assert!(
+        xml.contains(
+            r#"<w:p w:rsidR="22222222"><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:del"#
+        ),
+        "{xml}"
+    );
+    assert!(!xml.contains("<w:numPr>"));
+    assert_eq!(merged.query("revision").unwrap().count(), 1);
+    let restored = reopened(&put(&merged, "/revision[1]", "action", "reject"));
+    assert_eq!(restored.text().unwrap(), "Before heading");
+}
+
+#[test]
+fn merged_paragraphs_keep_inline_anchors_and_the_first_occupied_paragraph() {
+    let prefix = r#"<w:p xmlns:ext="urn:range" w:rsidR="11111111"><w:pPr><w:pStyle w:val="Erased"/><w:rPr><w:del w:id="1" w:author="A"/></w:rPr></w:pPr><w:bookmarkStart w:id="10" w:name="here" ext:flag="keep"/><w:r><w:rPr><w:b/></w:rPr><w:t><![CDATA[]]></w:t></w:r></w:p>"#;
+    let tail = r#"<w:p><w:pPr><w:pStyle w:val="Tail"/><w:rPr><w:i/></w:rPr></w:pPr><w:r><w:t>Tail</w:t></w:r><w:bookmarkEnd w:id="10"/></w:p>"#;
+    for content in [
+        r#"<w:r><w:tab/></w:r>"#,
+        r#"<w:r><w:t xml:space="preserve"> </w:t></w:r>"#,
+        DRAWING,
+    ] {
+        let middle = format!(
+            r#"<w:p w:rsidR="22222222"><w:pPr><w:pStyle w:val="Middle"/><w:rPr><w:del w:id="2" w:author="A"/></w:rPr></w:pPr>{content}</w:p>"#
+        );
+        let file = open(&format!("{prefix}{middle}{tail}<w:sectPr/>"), false);
+        let reviewed = reopened(&put(&file, "/revision", "action", "accept"));
+        let xml = doc_xml(&reviewed);
+        assert!(xml.contains(r#"<w:p w:rsidR="22222222">"#), "{xml}");
+        assert!(xml.contains(r#"<w:pStyle w:val="Middle"/><w:rPr><w:i/></w:rPr>"#));
+        assert!(!xml.contains(r#"w:val="Erased""#) && !xml.contains(r#"w:val="Tail""#));
+        assert!(xml.contains(r#"xmlns:ext="urn:range""#) && xml.contains(r#"ext:flag="keep""#));
+        assert!(xml.contains(content) && xml.contains(r#"<w:bookmarkEnd w:id="10"/>"#));
+        assert!(reviewed.find("/body/p[2]").unwrap().is_none());
+    }
+}
+
+#[test]
+fn retained_anchors_keep_their_namespace_in_a_self_closing_survivor() {
+    let body = r#"<w:p><w:pPr><w:rPr><w:del w:id="1" w:author="A"/></w:rPr></w:pPr><w:bookmarkStart w:id="10" w:name="here" a:flag="keep"/><w:bookmarkEnd w:id="10"/></w:p><w:p xmlns:a="urn:other" w:rsidR="22222222"/><w:sectPr/>"#;
+    let reviewed = reopened(&put(&open(body, true), "/revision", "action", "accept"));
+    let xml = doc_xml(&reviewed);
+    let anchor = xml
+        .split_once("<w:bookmarkStart")
+        .unwrap()
+        .1
+        .split_once("/>")
+        .unwrap()
+        .0;
+    assert!(
+        anchor.contains(r#"xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main""#),
+        "{xml}"
+    );
+    assert!(xml.contains(r#"<w:p xmlns:a="urn:other" w:rsidR="22222222">"#));
+}
+
+#[test]
 fn table_structural_dispositions_preserve_unselected_rows_and_cells() {
     let para = |v: &str| format!("<w:p><w:r><w:t>{v}</w:t></w:r></w:p>");
     let cell = |k: &str, id: u8, t: &str| {

@@ -4,7 +4,7 @@
 use super::{R, bad_xml, splice, unsupported, unsupported_kind, word};
 use crate::{Error, Result};
 use litchi_core::xml::ReaderOrigin;
-use litchi_ooxml_common::mce::InScopeNamespaces;
+use litchi_ooxml_common::{mce::InScopeNamespaces, private::in_scope_declarations};
 use quick_xml::{events::Event, reader::NsReader};
 use std::{
     collections::{HashMap, HashSet},
@@ -26,6 +26,7 @@ struct Element {
     ordinal: usize,
     name: Range<usize>,
     strict: bool,
+    has_inline_content: bool,
     attributes: Vec<(Vec<u8>, String)>,
 }
 impl Element {
@@ -48,6 +49,59 @@ struct Frame {
     start: usize,
     index: Option<usize>,
     children: usize,
+    content: ParagraphContent,
+}
+
+/// Track surviving text and inline objects after applying the selected revisions.
+/// The index in each active frame identifies the paragraph with a removed mark.
+#[derive(Clone, Copy)]
+enum ParagraphContent {
+    Outside,
+    Inline(usize),
+    Text(usize),
+}
+
+impl ParagraphContent {
+    fn child(self, word: bool, local: &[u8], elements: &mut [Element]) -> Self {
+        let Self::Inline(p) = self else {
+            return Self::Outside;
+        };
+        if elements[p].has_inline_content {
+            return Self::Outside;
+        }
+        match (word, local) {
+            (
+                true,
+                b"r" | b"hyperlink" | b"ins" | b"moveTo" | b"smartTag" | b"customXml" | b"sdt"
+                | b"sdtContent" | b"dir" | b"bdo",
+            ) => self,
+            (true, b"t") => Self::Text(p),
+            (
+                true,
+                b"pPr"
+                | b"rPr"
+                | b"sdtPr"
+                | b"sdtEndPr"
+                | b"customXmlPr"
+                | b"smartTagPr"
+                | b"del"
+                | b"moveFrom"
+                | b"proofErr"
+                | b"bookmarkStart"
+                | b"bookmarkEnd"
+                | b"permStart"
+                | b"permEnd"
+                | b"lastRenderedPageBreak",
+            ) => Self::Outside,
+            (true, name) if name.ends_with(b"RangeStart") || name.ends_with(b"RangeEnd") => {
+                Self::Outside
+            },
+            _ => {
+                elements[p].has_inline_content = true;
+                Self::Outside
+            },
+        }
+    }
 }
 
 struct Index<'a> {
@@ -93,13 +147,14 @@ fn kind(local: &[u8], fields: bool) -> Option<&'static str> {
 }
 
 impl<'a> Index<'a> {
-    fn read(xml: &'a [u8], selected: &HashMap<usize, R>) -> Result<Self> {
+    fn read(xml: &'a [u8], selected: &HashMap<usize, R>, merging: &HashSet<usize>) -> Result<Self> {
         let mut reader = NsReader::from_reader(xml);
         let origin = ReaderOrigin::of(xml);
         let mut frames = Vec::<Frame>::new();
         let mut elements = Vec::<Element>::new();
         let mut positions = HashMap::new();
         let fields = selected.values().any(|r| *r == R::NumberingChange);
+        let paragraphs_only = !merging.is_empty();
         loop {
             let at = origin
                 .offset(reader.buffer_position())
@@ -113,18 +168,31 @@ impl<'a> Index<'a> {
                 Event::Start(e) | Event::Empty(e) => {
                     let (ns, local) = reader.resolver().resolve_element(e.name());
                     let strict = matches!(&ns,quick_xml::name::ResolveResult::Bound(n) if n.as_ref()==b"http://purl.oclc.org/ooxml/wordprocessingml/main");
-                    let parent = frames.last_mut();
-                    let (parent_start, parent_id, ordinal) =
-                        parent.map_or((usize::MAX, None, 0), |p| {
+                    let is_word = word(ns);
+                    let (parent_start, parent_id, ordinal, inherited) = frames.last_mut().map_or(
+                        (usize::MAX, None, 0, ParagraphContent::Outside),
+                        |p| {
                             let n = p.children;
                             p.children += 1;
-                            (p.start, p.index, n)
-                        });
-                    let role = if word(ns) {
+                            (p.start, p.index, n, p.content)
+                        },
+                    );
+                    let role = if !is_word {
+                        None
+                    } else if !paragraphs_only {
                         kind(local.as_ref(), fields)
                             .or_else(|| selected.contains_key(&at).then_some("marker"))
                     } else {
-                        None
+                        // The disposition pass has already resolved structural revisions.
+                        // Only paragraph boundaries and their direct properties are needed here.
+                        match (local.as_ref(), parent_id.map(|i| elements[i].kind)) {
+                            (b"p", _) => Some("p"),
+                            (b"pPr", Some("p")) => Some("pPr"),
+                            (b"rPr", Some("pPr")) => Some("rPr"),
+                            (b"sectPr", Some("pPr")) => Some("sectPr"),
+                            (b"pPrChange", Some("pPr")) => Some("pPrChange"),
+                            _ => None,
+                        }
                     };
                     let index = if let Some(kind) = role {
                         let mut attributes = Vec::new();
@@ -180,6 +248,7 @@ impl<'a> Index<'a> {
                             ordinal,
                             name: at + 1..at + 1 + e.name().as_ref().len(),
                             strict,
+                            has_inline_content: false,
                             attributes,
                         });
                         if selected.contains_key(&at) {
@@ -189,11 +258,18 @@ impl<'a> Index<'a> {
                     } else {
                         None
                     };
+                    let content = match (role, index) {
+                        (Some("p"), Some(i)) if merging.contains(&at) => {
+                            ParagraphContent::Inline(i)
+                        },
+                        _ => inherited.child(is_word, local.as_ref(), &mut elements),
+                    };
                     if !empty {
                         frames.push(Frame {
                             start: at,
                             index,
                             children: 0,
+                            content,
                         });
                     }
                 },
@@ -207,6 +283,16 @@ impl<'a> Index<'a> {
                         n.tail = at;
                         n.end = end;
                         n.after = after;
+                    }
+                },
+                Event::CData(data) if data.is_empty() => {},
+                Event::Text(_) | Event::GeneralRef(_) | Event::CData(_) => {
+                    if let Some(Frame {
+                        content: ParagraphContent::Text(p),
+                        ..
+                    }) = frames.last()
+                    {
+                        elements[*p].has_inline_content = true;
                     }
                 },
                 Event::Eof => break,
@@ -235,6 +321,13 @@ impl<'a> Index<'a> {
     }
     fn child(&self, i: usize, name: &str) -> Option<usize> {
         self.children(i).find(|j| self.elements[*j].kind == name)
+    }
+    fn paragraph_content(&self, p: usize) -> Range<usize> {
+        let node = &self.elements[p];
+        let start = self
+            .child(p, "pPr")
+            .map_or(node.head, |i| self.elements[i].end);
+        start..node.tail
     }
     fn parent(&self, i: usize, name: &str, r: R) -> Result<usize> {
         self.elements[i]
@@ -325,7 +418,7 @@ pub(super) fn apply(
     if selected.is_empty() {
         return Ok(Arc::clone(xml));
     }
-    let index = Index::read(xml, selected)?;
+    let index = Index::read(xml, selected, &HashSet::new())?;
     let mut drops = Vec::new();
     let mut merges = Vec::new();
     let mut historical_merges = HashMap::new();
@@ -806,24 +899,17 @@ fn restore_list_definition(
     Ok(())
 }
 
-/// Joining a marked boundary leaves the first paragraph's formatting in force.
-/// The last paragraph retains its paragraph-mark and section properties.
+/// The first paragraph with surviving inline content supplies the paragraph
+/// formatting. The final paragraph supplies the surviving mark and section.
 fn merge_paragraphs(
     xml: &Arc<Vec<u8>>,
     merge: &HashSet<usize>,
     budget: usize,
 ) -> Result<Arc<Vec<u8>>> {
-    let index = Index::read(xml, &HashMap::new())?;
+    let index = Index::read(xml, &HashMap::new(), merge)?;
     let mut edits = Vec::new();
-    let siblings: HashMap<_, _> = index
-        .elements
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.kind == "p")
-        .map(|(i, n)| ((n.parent_start, n.ordinal), i))
-        .collect();
     let mut consumed = HashSet::new();
-    for (first, head) in index
+    for (first, _) in index
         .elements
         .iter()
         .enumerate()
@@ -836,81 +922,68 @@ fn merge_paragraphs(
         let mut group = vec![first];
         while merge.contains(&index.elements[last].start) {
             let owner = &index.elements[last];
-            let Some(&j) = siblings.get(&(owner.parent_start, owner.ordinal + 1)) else {
+            // Skip the whole paragraph subtree, including nested text boxes.
+            // The physical ordinal also detects unindexed intervening siblings.
+            let next = owner.after;
+            if !index.elements.get(next).is_some_and(|p| {
+                p.kind == "p"
+                    && p.parent_start == owner.parent_start
+                    && p.ordinal == owner.ordinal + 1
+            }) {
                 break;
-            };
-            consumed.insert(j);
-            group.push(j);
-            last = j;
+            }
+            consumed.insert(next);
+            group.push(next);
+            last = next;
         }
         if first == last {
             continue;
         }
+        let preceding = &group[..group.len() - 1];
+        let owner = preceding
+            .iter()
+            .copied()
+            .find(|&p| index.elements[p].has_inline_content)
+            .unwrap_or(last);
+        if owner == last
+            && preceding.iter().all(|&p| {
+                xml[index.paragraph_content(p)]
+                    .iter()
+                    .all(u8::is_ascii_whitespace)
+            })
+        {
+            // Removing only these paragraphs leaves the survivor and the XML
+            // between siblings byte-for-byte intact.
+            edits.extend(
+                preceding
+                    .iter()
+                    .map(|&p| (index.elements[p].range(), Vec::new())),
+            );
+            continue;
+        }
+        let head = &index.elements[owner];
         let mut out = xml[head.start..head.head].to_vec();
         if head.empty() {
             out.truncate(out.len() - 2);
             out.push(b'>');
         }
-        let head_props = index.child(first, "pPr");
-        let last_props = index.child(last, "pPr");
-        let mut end_props = Vec::new();
-        if let Some(p) = last_props {
-            for c in index
-                .children(p)
-                .filter(|c| matches!(index.elements[*c].kind, "rPr" | "sectPr"))
-            {
-                end_props.extend_from_slice(&index.scoped_fragment(c, first)?);
-            }
-        }
-        if let Some(p) = head_props {
-            let pp = &index.elements[p];
-            let mut from = pp.head;
-            let mut opening = xml[pp.start..pp.head].to_vec();
-            if pp.empty() {
-                opening.truncate(opening.len() - 2);
-                opening.push(b'>');
-            }
-            out.extend(opening);
-            for c in index
-                .children(p)
-                .filter(|c| matches!(index.elements[*c].kind, "rPr" | "sectPr" | "pPrChange"))
-            {
-                let n = &index.elements[c];
-                out.extend_from_slice(&xml[from..n.start]);
-                if n.kind == "pPrChange" {
-                    out.append(&mut end_props);
-                    out.extend_from_slice(&xml[n.range()]);
-                }
-                from = n.end;
-            }
-            out.extend_from_slice(&xml[from..pp.tail]);
-            out.append(&mut end_props);
-            out.extend_from_slice(b"</");
-            out.extend_from_slice(&xml[pp.name.clone()]);
-            out.push(b'>');
-        } else if !end_props.is_empty() {
-            out.extend_from_slice(format!(r#"<w:pPr xmlns:w="{}">"#, head.namespace()).as_bytes());
-            out.append(&mut end_props);
-            out.extend_from_slice(b"</w:pPr>");
-        }
+        index.write_merged_properties(owner, last, &mut out)?;
         for (k, &j) in group.iter().enumerate() {
             let p = &index.elements[j];
             if let Some(prev) = k.checked_sub(1) {
                 out.extend_from_slice(&xml[index.elements[group[prev]].end..p.start]);
             }
-            let from = index
-                .child(j, "pPr")
-                .map_or(p.head, |n| index.elements[n].end);
-            if j == first {
-                out.extend_from_slice(&xml[from..p.tail]);
-            } else {
-                out.extend(index.lift_content(j, first, from)?);
+            let content = index.paragraph_content(j);
+            if j == owner {
+                out.extend_from_slice(&xml[content]);
+            } else if !content.is_empty() {
+                out.extend_from_slice(&index.lift_content(j, owner, content)?);
             }
         }
         out.extend_from_slice(b"</");
         out.extend_from_slice(&xml[head.name.clone()]);
         out.push(b'>');
-        edits.push((head.start..index.elements[last].end, out));
+        edits.push((index.elements[first].start..index.elements[last].end, out));
     }
     if edits.is_empty() {
         Ok(xml.clone())
@@ -920,13 +993,99 @@ fn merge_paragraphs(
 }
 
 impl Index<'_> {
+    fn write_merged_properties(&self, owner: usize, last: usize, out: &mut Vec<u8>) -> Result<()> {
+        let head_props = self.child(owner, "pPr");
+        if owner == last {
+            if let Some(p) = head_props {
+                out.extend_from_slice(&self.xml[self.elements[p].range()]);
+            }
+            return Ok(());
+        }
+        let last_props = self.child(last, "pPr");
+        let mut end_props = Vec::new();
+        if let Some(p) = last_props {
+            let same_scope = [Some(owner), Some(last), head_props, Some(p)]
+                .into_iter()
+                .flatten()
+                .all(|i| !self.declares_namespaces(i));
+            for c in self
+                .children(p)
+                .filter(|c| matches!(self.elements[*c].kind, "rPr" | "sectPr"))
+            {
+                if same_scope {
+                    end_props.extend_from_slice(&self.xml[self.elements[c].range()]);
+                } else {
+                    end_props
+                        .extend_from_slice(&self.scoped_fragment(c, head_props.unwrap_or(owner))?);
+                }
+            }
+        }
+        if let Some(p) = head_props {
+            let pp = &self.elements[p];
+            let mut from = pp.head;
+            let mut opening = self.xml[pp.start..pp.head].to_vec();
+            if pp.empty() {
+                opening.truncate(opening.len() - 2);
+                opening.push(b'>');
+            }
+            out.extend(opening);
+            for c in self
+                .children(p)
+                .filter(|c| matches!(self.elements[*c].kind, "rPr" | "sectPr" | "pPrChange"))
+            {
+                let n = &self.elements[c];
+                out.extend_from_slice(&self.xml[from..n.start]);
+                if n.kind == "pPrChange" {
+                    out.append(&mut end_props);
+                    out.extend_from_slice(&self.xml[n.range()]);
+                }
+                from = n.end;
+            }
+            out.extend_from_slice(&self.xml[from..pp.tail]);
+            out.append(&mut end_props);
+            out.extend_from_slice(b"</");
+            out.extend_from_slice(&self.xml[pp.name.clone()]);
+            out.push(b'>');
+        } else if !end_props.is_empty() {
+            out.extend_from_slice(
+                format!(r#"<w:pPr xmlns:w="{}">"#, self.elements[owner].namespace()).as_bytes(),
+            );
+            out.append(&mut end_props);
+            out.extend_from_slice(b"</w:pPr>");
+        }
+        Ok(())
+    }
+
     fn scope(&self, offset: usize) -> Result<InScopeNamespaces> {
         InScopeNamespaces::at_offset(self.xml, offset, &Default::default())
             .map_err(|e| Error::from(litchi_docx::Error::from(e)))
     }
-    fn difference(&self, source: usize, dest: usize) -> Result<InScopeNamespaces> {
-        let old = self.scope(source)?;
-        let new = self.scope(dest)?;
+    fn declares_namespaces(&self, i: usize) -> bool {
+        let node = &self.elements[i];
+        self.xml[node.start..node.head]
+            .windows(5)
+            .any(|s| s == b"xmlns")
+    }
+    fn content_scope(&self, i: usize) -> Result<InScopeNamespaces> {
+        let node = &self.elements[i];
+        if !node.empty() || !self.declares_namespaces(i) {
+            return self.scope(node.head);
+        }
+        // A self-closing tag that will receive children has no original
+        // interior offset. Resolve its own declarations on the inherited scope.
+        let outer = self.scope(node.start)?;
+        let tag = outer
+            .make_self_contained(&self.xml[node.range()], &Default::default())
+            .map_err(litchi_docx::Error::from)?;
+        let mut reader = NsReader::from_reader(tag.as_ref());
+        reader.read_event().map_err(bad_xml)?;
+        Ok(InScopeNamespaces::from_declarations(in_scope_declarations(
+            reader.resolver(),
+        )))
+    }
+    fn difference(&self, inherited_at: usize, dest: usize) -> Result<InScopeNamespaces> {
+        let old = self.scope(inherited_at)?;
+        let new = self.content_scope(dest)?;
         let mut declarations: Vec<_> = old
             .iter()
             .filter(|(k, v)| new.namespace(k) != Some(*v))
@@ -939,25 +1098,24 @@ impl Index<'_> {
     }
     fn scoped_fragment(&self, i: usize, dest: usize) -> Result<std::borrow::Cow<'_, [u8]>> {
         let node = &self.elements[i];
-        self.difference(node.start, self.elements[dest].start)?
+        self.difference(node.start, dest)?
             .make_self_contained(&self.xml[node.range()], &Default::default())
             .map_err(|e| Error::from(litchi_docx::Error::from(e)))
     }
-    fn lift_content(&self, i: usize, dest: usize, from: usize) -> Result<Vec<u8>> {
+    fn lift_content(
+        &self,
+        i: usize,
+        dest: usize,
+        range: Range<usize>,
+    ) -> Result<std::borrow::Cow<'_, [u8]>> {
         let n = &self.elements[i];
-        let d = &self.elements[dest];
-        let content = &self.xml[from..n.tail];
-        let scoped = |node: &Element| {
-            self.xml[node.start..node.head]
-                .windows(3)
-                .any(|b| b == b"xml")
-        };
-        if !scoped(n) && !scoped(d) {
-            return Ok(content.to_vec());
+        let content = &self.xml[range];
+        if !self.declares_namespaces(i) && !self.declares_namespaces(dest) {
+            return Ok(content.into());
         }
-        let context = self.difference(n.start, d.start)?;
+        let context = self.difference(n.head, dest)?;
         if context.is_empty() {
-            return Ok(content.to_vec());
+            return Ok(content.into());
         }
         let mut reader = quick_xml::Reader::from_reader(content);
         let mut depth = 0;
@@ -995,6 +1153,6 @@ impl Index<'_> {
             cursor = end;
         }
         out.extend_from_slice(&content[cursor..]);
-        Ok(out)
+        Ok(out.into())
     }
 }
