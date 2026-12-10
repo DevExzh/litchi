@@ -491,13 +491,13 @@ pub(crate) fn validate_name(kind: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
-/// A supplemental font can explicitly defer to the application's typeface
-/// choice; its required ST_TextTypeface attribute permits the empty string.
-pub(super) fn validate_script_typeface(value: &str) -> Result<()> {
+// An explicitly empty color-scheme label or supplemental typeface is a
+// valid string in DrawingML. Keep the normal size and XML character limits.
+pub(super) fn validate_label(kind: &str, value: &str) -> Result<()> {
     if value.is_empty() {
         Ok(())
     } else {
-        validate_name("script typeface", value)
+        validate_name(kind, value)
     }
 }
 
@@ -519,7 +519,7 @@ fn is_xml_1_0(character: char) -> bool {
 }
 
 pub(crate) fn validate_palette(value: &Palette) -> Result<()> {
-    validate_name("color palette", value.name())?;
+    validate_label("color palette", value.name())?;
     if value.values.len() != Slot::ALL.len()
         || Slot::ALL.iter().any(|slot| value.color(*slot).is_none())
     {
@@ -570,7 +570,7 @@ pub(crate) fn validate_fonts(value: &FontSet) -> Result<()> {
         for script in &face.scripts {
             ScriptCode::new(script.code.as_str())
                 .map_err(|_| invalid(format!("invalid {kind} script code")))?;
-            validate_script_typeface(&script.typeface)?;
+            validate_label("script typeface", &script.typeface)?;
         }
     }
     Ok(())

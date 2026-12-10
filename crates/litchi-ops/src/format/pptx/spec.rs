@@ -378,7 +378,6 @@ static LINE_CAP: Tokens = Tokens::new(
     &["flat", "round", "square"],
     &[("rnd", 1), ("sq", 2)],
 );
-static LINE_JOIN: Tokens = Tokens::new("stroke join", &["round", "bevel", "miter"], &[]);
 static LINE_COMPOUND: Tokens = Tokens::new(
     "compound stroke",
     &["sng", "dbl", "thickThin", "thinThick", "tri"],
@@ -673,7 +672,7 @@ props! {
         LineReduction = "lnSpcReduction": ValueType::Text,
         LineDash = "lineDash": ValueType::Token(&LINE_DASH),
         LineCap = "lineCap": ValueType::Token(&LINE_CAP),
-        LineJoin = "lineJoin": ValueType::Token(&LINE_JOIN),
+        LineJoin = "lineJoin": ValueType::Text,
         MiterLimit = "miterLimit": ValueType::Int,
         Compound = "cmpd": ValueType::Token(&LINE_COMPOUND),
         LineAlign = "lineAlign": ValueType::Token(&LINE_ALIGN),
@@ -2376,9 +2375,13 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
 }
 /// OfficeCLI's shape aliases of writable properties (`shape.json`): the
 /// corpus scripts size shapes with `w`/`h` and set `fontSize`.
-const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 8] = {
+const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 9] = {
     use crate::registry::Alias;
     [
+        Alias {
+            name: "lineColor",
+            entry: ShapeKey::Line as usize,
+        },
         Alias {
             name: "left",
             entry: ShapeKey::X as usize,
@@ -2414,7 +2417,7 @@ const SHAPE_WRITE_ALIASES: [crate::registry::Alias; 8] = {
         },
     ]
 };
-pub(super) const SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 8> =
+pub(super) const SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 9> =
     crate::registry::Table::new(shape_write_entries(), SHAPE_WRITE_ALIASES);
 pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.readable();
 /// The schema export's per-property aliases of shapes, paragraphs and runs.

@@ -132,7 +132,22 @@ impl DrawingKey {
                     _ => "flat",
                 })
             },
-            (Self::LineJoin, Some(Scalar::Token(s))) => format.join = Some(s),
+            (Self::LineJoin, Some(Scalar::Text(s))) => {
+                let (join, lim) = s
+                    .split_once(':')
+                    .map_or((s, None), |(join, lim)| (join, Some(lim)));
+                let join = ["round", "bevel", "miter"]
+                    .into_iter()
+                    .find(|v| join.trim().eq_ignore_ascii_case(v))
+                    .ok_or_else(invalid)?;
+                if let Some(lim) = lim {
+                    if join != "miter" || format.miter_limit.is_some() {
+                        return Err(invalid());
+                    }
+                    format.miter_limit = Some(lim.trim().parse().map_err(|_| invalid())?);
+                }
+                format.join = Some(join);
+            },
             (Self::MiterLimit, Some(Scalar::Int(n))) => {
                 format.miter_limit = Some(n.try_into().map_err(|_| invalid())?)
             },

@@ -15,7 +15,7 @@ use litchi_drawingml::color::{
 use litchi_drawingml::text::body::{
     Body, Paragraph, ParagraphProperties, Run, RunKind, RunProperties, Spacing,
 };
-use litchi_drawingml::text::{Alignment, Caps, Strike, Underline};
+use litchi_drawingml::text::{Alignment, Strike, Underline};
 use litchi_pptx::shape::owned::Handle as ShapeHandle;
 use litchi_pptx::table::{Properties as TableProperties, Table};
 
@@ -410,11 +410,7 @@ pub(crate) fn run_value(properties: &RunProperties, key: RunKey) -> Option<Value
             .as_ref()
             .and_then(drawing_color)
             .map(Value::Color),
-        RunKey::Cap => properties.caps.and_then(|caps| match caps {
-            Caps::All => Some(Value::Token("all")),
-            Caps::Small => Some(Value::Token("small")),
-            Caps::None => Some(Value::Token("none")),
-        }),
+        RunKey::Cap => properties.caps.map(|caps| Value::Token(caps.token())),
         RunKey::Kern => properties
             .kerning
             .map(|kerning| Value::Int(i64::from(kerning.get()))),

@@ -1004,9 +1004,8 @@ fn open(
         }
         palette_name.clear();
         palette_name.push_str(
-            attr(element, b"name", decoder, limits)?
-                .as_deref()
-                .unwrap_or_default(),
+            &attr(element, b"name", decoder, limits)?
+                .ok_or_else(|| invalid("color scheme lacks its name attribute"))?,
         );
     } else if drawingml
         && depth == scheme_depth
@@ -1448,12 +1447,11 @@ fn replacement_semantic_open(
     if stack.is_empty() {
         let name = attr(element, b"name", decoder, limits)?
             .ok_or_else(|| invalid("theme replacement scheme lacks name"))?;
-        let kind = if target == b"clrScheme" {
-            "color palette"
+        if target == b"clrScheme" {
+            super::model::validate_label("color palette", &name)?;
         } else {
-            "font set"
-        };
-        validate_name(kind, &name)?;
+            validate_name("font set", &name)?;
+        }
         return Ok(());
     }
     let parent = stack.last().expect("checked non-empty replacement stack");
@@ -1529,7 +1527,7 @@ fn replacement_semantic_open(
                 ScriptCode::new(code).map_err(|_| invalid("replacement script code is invalid"))?;
                 let typeface = attr(element, b"typeface", decoder, limits)?
                     .ok_or_else(|| invalid("replacement script face lacks typeface"))?;
-                super::model::validate_script_typeface(&typeface)?;
+                super::model::validate_label("script typeface", &typeface)?;
                 semantics.font_script_counts[face_index] += 1;
                 return Ok(());
             },
@@ -3013,6 +3011,29 @@ mod tests {
 
     fn valid_palette_fragment() -> Vec<u8> {
         encode_palette_fragment(&palette()).unwrap()
+    }
+
+    #[test]
+    fn empty_color_scheme_name_retains_its_slots_and_remains_editable() {
+        let fonts = FontSet::new("Office", Face::new("Aptos"), Face::new("Aptos"));
+        let source = encode_part("Office", &palette(), &fonts).unwrap();
+        let empty = String::from_utf8(source).unwrap().replacen(
+            "<a:clrScheme name=\"Office\"",
+            "<a:clrScheme name=\"\"",
+            1,
+        );
+        let theme = read(empty.as_bytes()).unwrap();
+        assert_eq!(theme.colors.name(), "");
+        let fragment = encode_palette_fragment(&theme.colors).unwrap();
+        assert!(replace_scheme(empty.as_bytes(), b"clrScheme", &fragment).is_ok());
+        assert!(
+            read(
+                empty
+                    .replace("<a:clrScheme name=\"\"", "<a:clrScheme")
+                    .as_bytes()
+            )
+            .is_err()
+        );
     }
 
     fn valid_fonts_fragment() -> Vec<u8> {

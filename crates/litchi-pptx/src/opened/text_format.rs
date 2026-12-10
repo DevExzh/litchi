@@ -964,6 +964,14 @@ impl Node {
     }
 }
 
+fn invalid_property_value(message: &'static str) -> Error {
+    Error::refused(
+        litchi_core::edit::RefusalKind::InvalidValue,
+        "set_text_properties",
+        message,
+    )
+}
+
 fn invalid(message: &'static str) -> Error {
     Error::Invalid(message.into())
 }

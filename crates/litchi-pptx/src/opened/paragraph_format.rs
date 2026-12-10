@@ -71,15 +71,18 @@ impl ParagraphFormat {
                 )
             })
         {
-            return Err(invalid(
+            return Err(super::invalid_property_value(
                 "paragraph level, spacing or margin is outside its DrawingML range",
             ));
         }
         if let Some(ListStyle::Character(ch)) = self.list.flatten() {
             if ch.is_control() {
-                return Err(invalid("a bullet must be a printable character"));
+                return Err(super::invalid_property_value(
+                    "a bullet must be a printable character",
+                ));
             }
-            super::check_characters(ch.encode_utf8(&mut [0; 4]))?;
+            super::check_characters(ch.encode_utf8(&mut [0; 4]))
+                .map_err(|_| super::invalid_property_value("invalid XML bullet character"))?;
         }
         Ok(())
     }

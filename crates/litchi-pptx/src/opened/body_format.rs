@@ -1,6 +1,6 @@
 //! Source-preserving changes to the properties of a DrawingML text body.
 
-use super::{ChildChange, Result, child, children, invalid, qualified, rewrite_properties, root};
+use super::{ChildChange, Result, child, children, qualified, rewrite_properties, root};
 use litchi_drawingml::text::{Anchor, Autofit, Columns, Direction, Wrap};
 
 /// Local text frame edits. An absent field preserves its source value.
@@ -37,7 +37,7 @@ impl TextFrameFormat {
             .is_some_and(|n| !(1000..=100_000).contains(&n))
             || self.line_reduction.flatten().is_some_and(|n| n > 100_000)
         {
-            return Err(invalid(
+            return Err(super::invalid_property_value(
                 "font scale must be 1–100 percent and line space reduction 0–100 percent",
             ));
         }
@@ -46,7 +46,7 @@ impl TextFrameFormat {
                 .autofit
                 .is_some_and(|value| value != Some(Autofit::Normal))
         {
-            return Err(invalid(
+            return Err(super::invalid_property_value(
                 "font scale and line space reduction require normal autofit",
             ));
         }
