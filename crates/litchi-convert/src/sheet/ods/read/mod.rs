@@ -680,7 +680,11 @@ fn value(
                 Some(s) => s.to_owned(),
                 None => paragraphs(n)?,
             };
-            if ty.is_none() && text.is_empty() {
+            // Calc can store an empty string result as an empty paragraph on
+            // a formula cell, even when it omits office:value-type.
+            let displayed_formula =
+                n.attribute((TABLENS, "formula")).is_some() && child(n, TEXTNS, "p").is_some();
+            if ty.is_none() && text.is_empty() && !displayed_formula {
                 return Ok((Value::Blank, 0));
             }
             let index = book.strings.len() as u32;
@@ -873,5 +877,23 @@ mod tests {
             assert_eq!(s.rows[&1].height, Some(340));
             assert_eq!(s.view.pane, book.sheets[0].view.pane);
         }
+    }
+    #[test]
+    fn xlsb_round_trip_keeps_an_empty_string_formula_result() {
+        let opts = Options::new();
+        let source = include_bytes!("../../../../../../test-data/odf/ods/grid-padding-package.ods");
+        let xlsb = convert(source, FileFormat::Xlsb, &opts).unwrap().output;
+        let ods = convert(&xlsb, FileFormat::Ods, &opts).unwrap().output;
+        let result = read(&ods, &mut Recorder::new(&opts)).unwrap();
+        let cell = result.sheets[0]
+            .cells
+            .iter()
+            .find(|c| (c.row, c.column) == (7, 6))
+            .unwrap();
+        assert!(cell.formula.is_some());
+        let Value::Text(id) = cell.value else {
+            panic!("expected the empty string cache")
+        };
+        assert!(result.strings[id as usize].text.is_empty());
     }
 }

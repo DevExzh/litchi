@@ -1929,9 +1929,12 @@ impl Reader<'_, '_, '_> {
             }
             index += 1;
         }
-        // A trailing paragraph mark ends the last paragraph rather than
-        // starting an empty one.
-        if text.ends_with('\r') && body.paragraphs.len() > 1 {
+        // StyleTextPropAtom can give the empty paragraph after a stored CR
+        // its own formatting run covering the implied final character.
+        let final_paragraph = paragraph_runs
+            .last()
+            .is_some_and(|r| r.start_index == characters.len() && r.length == 0);
+        if text.ends_with('\r') && body.paragraphs.len() > 1 && !final_paragraph {
             body.paragraphs.pop();
         }
         (body, sites)

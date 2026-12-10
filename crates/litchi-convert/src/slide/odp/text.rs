@@ -170,14 +170,17 @@ pub(super) fn write(
                 },
                 None => None,
             };
-            if let Some(h) = &link {
-                out.push_str("<text:a xlink:type=\"simple\"");
-                attr(out, "xlink:href", h);
-                out.push('>');
-            }
             let props = run_attrs(&run.props);
-            if !props.is_empty() {
-                let name = styles.style("text", format!("<style:text-properties{props}/>"));
+            let style = (!props.is_empty())
+                .then(|| styles.style("text", format!("<style:text-properties{props}/>")));
+            if let Some(href) = &link {
+                out.push_str("<text:a xlink:type=\"simple\"");
+                attr(out, "xlink:href", href);
+                if let Some(name) = &style {
+                    attr(out, "text:style-name", name);
+                }
+                out.push('>');
+            } else if let Some(name) = &style {
                 let _ = write!(out, r#"<text:span text:style-name="{name}">"#);
             }
             let field = match run.field {
@@ -196,11 +199,10 @@ pub(super) fn write(
             if let Some(f) = field {
                 let _ = write!(out, "</{f}>");
             }
-            if !props.is_empty() {
-                out.push_str("</text:span>");
-            }
             if link.is_some() {
                 out.push_str("</text:a>");
+            } else if style.is_some() {
+                out.push_str("</text:span>");
             }
         }
         out.push_str("</text:p>");

@@ -189,3 +189,39 @@ fn a_chart_with_a_local_table_keeps_its_editable_series() {
     assert_eq!(chart.series()[0].values, [9.1, 2.4, 3.1, 4.3]);
     assert_eq!(chart.categories(), ["Row 1", "Row 2", "Row 3", "Row 4"]);
 }
+
+#[test]
+fn impress_hyperlinks_hold_the_display_text_directly() {
+    use litchi_odf_common::namespace::{TEXTNS, XLINKNS};
+    let source =
+        include_bytes!("../../../../../test-data/unified-ops/acceptance-fixtures/parts.odp");
+    let output = roundtrip(&roundtrip(source, FileFormat::Pptx), FileFormat::Odp);
+    let package = litchi_odp::Package::from_bytes(&output).unwrap();
+    let presentation = package.presentation().unwrap();
+    let xml = roxmltree::Document::parse(presentation.content_xml()).unwrap();
+    let link = xml
+        .descendants()
+        .find(|n| {
+            n.has_tag_name((TEXTNS, "a"))
+                && n.attribute((XLINKNS, "href")) == Some("https://example.com/")
+        })
+        .unwrap();
+    assert_eq!(link.text(), Some("example"));
+}
+
+#[test]
+fn ppt_paragraph_styles_keep_an_explicit_final_empty_paragraph() {
+    let source = include_bytes!(
+        "../../../../../test-data/libreoffice-core/sd/qa/unit/data/odp/trailing-paragraphs.odp"
+    );
+    let output = roundtrip(&roundtrip(source, FileFormat::Ppt), FileFormat::Odp);
+    let opts = Options::new();
+    let b = read(&output, &mut Recorder::new(&opts)).unwrap().deck;
+    let text = b.slides[0]
+        .shapes
+        .iter()
+        .filter_map(|s| s.text.as_ref())
+        .find(|t| t.text().contains("textbox"))
+        .unwrap();
+    assert_eq!(text.text(), "textbox\n\n");
+}
