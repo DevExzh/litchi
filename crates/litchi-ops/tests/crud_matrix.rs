@@ -106,6 +106,8 @@ const SPECS: &[Spec] = &[
             "libreoffice-core/sw/qa/extras/ooxmlexport/data/lvlPicBulletId.docx",
             "libreoffice-core/sw/qa/core/objectpositioning/data/do-not-capture-draw-objs-on-page-draw-wrap-none.docx",
             "libreoffice-core/sw/qa/extras/ooxmlexport/data/textWatermark.docx",
+            // An embedded OLE object.
+            "poi/test-data/document/EmbeddedDocument.docx",
         ],
     },
     Spec {

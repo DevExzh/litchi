@@ -246,6 +246,21 @@ fn inventory_reports_zero_one_and_multiple_logical_sections() {
 }
 
 #[test]
+fn inventory_reads_the_current_properties_of_a_tracked_section_change() {
+    let inventory = Inventory::parse(br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:pPr><w:sectPr><w:type w:val="continuous"/><w:sectPrChange w:id="1" w:author="A"><w:sectPr><w:type w:val="oddPage"/></w:sectPr></w:sectPrChange></w:sectPr></w:pPr></w:p><w:p/><w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:sectPrChange w:id="2" w:author="A"><w:sectPr><w:pgSz w:w="12240" w:h="15840"/></w:sectPr></w:sectPrChange></w:sectPr></w:body></w:document>"#, &Default::default())
+    .unwrap();
+    assert_eq!(inventory.sections().len(), 2);
+    assert_eq!(inventory.sections()[0].start(), Some(Start::Continuous));
+    assert_eq!(inventory.sections()[1].ownership(), Ownership::BodyFinal);
+    assert_eq!(
+        inventory.sections()[1]
+            .page_size()
+            .and_then(|size| size.width),
+        Some(Emu::from_twips(11906))
+    );
+}
+
+#[test]
 fn inventory_selects_mce_and_keeps_header_footer_references_inert() {
     let xml = br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:unsupported"><w:body><w:p/><mc:AlternateContent><mc:Choice Requires="x"><w:sectPr><w:headerReference w:type="default" r:id="active-unsafe"/></w:sectPr></mc:Choice><mc:Fallback><w:sectPr><w:headerReference w:type="first" r:id="rHeader"/><w:footerReference w:type="even" r:id="rFooter"/><x:opaque/></w:sectPr></mc:Fallback></mc:AlternateContent></w:body></w:document>"#;
     let inventory = Inventory::parse(xml, &Default::default()).unwrap();

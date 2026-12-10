@@ -140,6 +140,15 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
             "style" | "styleId" | "styleName" => {
                 Props::new().with(litchi_ops::Key::wire(key), "Title")
             },
+            _ if key.starts_with("border.") || key.starts_with("pbdr.") => {
+                Props::new().with(litchi_ops::Key::wire(key), "double;12;226699;3")
+            },
+            "shading" | "fill" | "shading.fill" | "shading.color" | "shading.foreground" => {
+                Props::new().with(litchi_ops::Key::wire(key), Color::rgb(34, 102, 153))
+            },
+            "shading.val" => Props::new().with(litchi_ops::Key::wire(key), "pct20"),
+            "shading.pattern" => Props::new().with(litchi_ops::Key::wire(key), 4),
+            "shd" => Props::new().with(litchi_ops::Key::wire(key), "pct20;226699;990011"),
             "align" => Props::new().with(litchi_ops::Key::wire(key), "right"),
             "spaceBefore" | "spaceAfter" => {
                 Props::new().with(litchi_ops::Key::wire(key), Length::from_points(6))

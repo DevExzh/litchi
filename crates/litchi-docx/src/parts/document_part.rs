@@ -919,6 +919,42 @@ pub(crate) fn body_block_ranges(xml: &[u8]) -> Result<Vec<(usize, u32, u32, Name
     const MAX_DEPTH: usize = 256;
     const MAX_NODES: usize = 1_000_000;
 
+    fn block(
+        element: &quick_xml::events::BytesStart<'_>,
+        reader: &NsReader<&[u8]>,
+        capture: &mut NamespaceCapture,
+        body_bindings: &mut Option<NamespaceBindings>,
+    ) -> Result<(usize, NamespaceBindings)> {
+        let (namespace, local) = reader.resolver().resolve_element(element.name());
+        let kind = if is_wordprocessing_namespace(&namespace) {
+            match local.as_ref() {
+                b"p" => PARAGRAPH,
+                b"tbl" => TABLE,
+                b"altChunk" => ALT,
+                b"sdt" => CONTENT_CONTROL,
+                _ => UNKNOWN,
+            }
+        } else {
+            UNKNOWN
+        };
+        // Sibling blocks inherit the same body scope unless their opening
+        // tag declares a namespace. A false-positive substring only costs a lookup.
+        let bindings = if element
+            .attributes_raw()
+            .windows(5)
+            .any(|bytes| bytes == b"xmlns")
+        {
+            capture.capture(reader.resolver())?
+        } else if let Some(bindings) = body_bindings {
+            Arc::clone(bindings)
+        } else {
+            let bindings = capture.capture(reader.resolver())?;
+            *body_bindings = Some(Arc::clone(&bindings));
+            bindings
+        };
+        Ok((kind, bindings))
+    }
+
     let mut reader = NsReader::from_reader(xml);
     // Ranges are byte offsets into `xml`, whose leading byte-order mark
     // precedes reader position zero.
@@ -926,6 +962,7 @@ pub(crate) fn body_block_ranges(xml: &[u8]) -> Result<Vec<(usize, u32, u32, Name
     let mut ranges = Vec::new();
     let mut namespace_capture = NamespaceCapture::default();
     let mut body_depth = None;
+    let mut body_bindings = None;
     let mut pending = None::<(usize, usize, NamespaceBindings)>;
     let mut depth = 0usize;
     let mut nodes = 0usize;
@@ -938,7 +975,6 @@ pub(crate) fn body_block_ranges(xml: &[u8]) -> Result<Vec<(usize, u32, u32, Name
         let event = reader
             .read_event()
             .map_err(|error| crate::Error::Xml(error.to_string()))?;
-        let (namespace, event) = reader.resolver().resolve_event(event);
         let end = origin.offset(reader.buffer_position()).ok_or_else(|| {
             crate::Error::InvalidFormat("document XML offset does not fit usize".into())
         })?;
@@ -972,23 +1008,22 @@ pub(crate) fn body_block_ranges(xml: &[u8]) -> Result<Vec<(usize, u32, u32, Name
                         "document XML nesting exceeds the {MAX_DEPTH} depth limit"
                     )));
                 }
-                let is_word = is_wordprocessing_namespace(&namespace);
-                let local = element.local_name();
-                if body_depth.is_none() && is_word && local.as_ref() == b"body" {
+                if body_depth.is_none()
+                    && element.local_name().as_ref() == b"body"
+                    && is_wordprocessing_namespace(
+                        &reader.resolver().resolve_element(element.name()).0,
+                    )
+                {
                     body_depth = Some(depth);
+                    body_bindings = None;
                 } else if body_depth.is_some_and(|body| depth == body + 1) {
-                    let kind = if is_word && local.as_ref() == b"p" {
-                        PARAGRAPH
-                    } else if is_word && local.as_ref() == b"tbl" {
-                        TABLE
-                    } else if is_word && local.as_ref() == b"altChunk" {
-                        ALT
-                    } else if is_word && local.as_ref() == b"sdt" {
-                        CONTENT_CONTROL
-                    } else {
-                        UNKNOWN
-                    };
-                    pending = Some((kind, start, namespace_capture.capture(reader.resolver())?));
+                    let (kind, bindings) = block(
+                        &element,
+                        &reader,
+                        &mut namespace_capture,
+                        &mut body_bindings,
+                    )?;
+                    pending = Some((kind, start, bindings));
                 }
             },
             Event::Empty(element) => {
@@ -1009,21 +1044,12 @@ pub(crate) fn body_block_ranges(xml: &[u8]) -> Result<Vec<(usize, u32, u32, Name
                     )));
                 }
                 if body_depth.is_some_and(|body| child_depth == body + 1) {
-                    let local = element.local_name();
-                    let kind = if is_wordprocessing_namespace(&namespace) && local.as_ref() == b"p"
-                    {
-                        PARAGRAPH
-                    } else if is_wordprocessing_namespace(&namespace) && local.as_ref() == b"tbl" {
-                        TABLE
-                    } else if is_wordprocessing_namespace(&namespace)
-                        && local.as_ref() == b"altChunk"
-                    {
-                        ALT
-                    } else if is_wordprocessing_namespace(&namespace) && local.as_ref() == b"sdt" {
-                        CONTENT_CONTROL
-                    } else {
-                        UNKNOWN
-                    };
+                    let (kind, bindings) = block(
+                        &element,
+                        &reader,
+                        &mut namespace_capture,
+                        &mut body_bindings,
+                    )?;
                     let range_start = u32::try_from(start).map_err(|_source_error| {
                         crate::Error::InvalidFormat("document XML offset does not fit u32".into())
                     })?;
@@ -1034,12 +1060,7 @@ pub(crate) fn body_block_ranges(xml: &[u8]) -> Result<Vec<(usize, u32, u32, Name
                         crate::Error::InvalidFormat("document XML range does not fit u32".into())
                     })?;
                     reserve_document_value(&mut ranges, "document body block ranges")?;
-                    ranges.push((
-                        kind,
-                        range_start,
-                        length,
-                        namespace_capture.capture(reader.resolver())?,
-                    ));
+                    ranges.push((kind, range_start, length, bindings));
                 }
             },
             Event::End(element) => {
@@ -1060,8 +1081,10 @@ pub(crate) fn body_block_ranges(xml: &[u8]) -> Result<Vec<(usize, u32, u32, Name
                     ranges.push((kind, start, length, namespaces));
                 }
                 if body_depth == Some(depth)
-                    && is_wordprocessing_namespace(&namespace)
                     && element.local_name().as_ref() == b"body"
+                    && is_wordprocessing_namespace(
+                        &reader.resolver().resolve_element(element.name()).0,
+                    )
                 {
                     body_depth = None;
                 }

@@ -858,6 +858,13 @@ pub struct NumberFormat(pub u8);
 
 impl NumberFormat {
     pub const DECIMAL: Self = Self(0);
+
+    /// The exact WordprocessingML number-format token for this legacy code, when defined.
+    #[must_use]
+    pub fn word_token(self) -> Option<&'static str> {
+        let (token, exact) = super::vocab::number_format(self);
+        exact.then_some(token)
+    }
 }
 
 /// Number alignment.

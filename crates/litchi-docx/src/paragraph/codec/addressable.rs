@@ -21,14 +21,30 @@ const MAX_ELEMENTS: usize = 1_000_000;
 enum Frame {
     /// A candidate run, by its index in the candidate list.
     Run(usize),
+    Wrapper,
+    Hyperlink(usize, usize),
     /// An element whose runs are not addressed as the paragraph's runs.
     Excluding,
     /// Anything else.
     Other,
 }
 
+/// The physical owner of a positional run in a paragraph.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RunLocation {
+    /// A direct run, including earlier direct comment-reference runs in its position.
+    Direct(litchi_core::Position),
+    /// A direct hyperlink and its direct run, each counted among physical siblings.
+    Hyperlink(litchi_core::Position, litchi_core::Position),
+    /// A run inside smart tags, insertions or custom XML. The byte range is relative
+    /// to this paragraph's source and may only be used with those same bytes.
+    Wrapped(std::ops::Range<usize>),
+}
+
 /// A run found in document order, with whether it is addressable.
 struct Candidate {
+    location: Option<RunLocation>,
     start: usize,
     end: usize,
     addressable: bool,
@@ -119,6 +135,38 @@ impl Paragraph {
     /// whose root is not a WordprocessingML `w:p`, or for an execution limit
     /// of a source-backed paragraph.
     pub fn addressable_runs(&self) -> Result<SmallVec<[Run; 8]>> {
+        let source = self.xml_data.xml_ref()?;
+        let candidates = self.run_candidates::<false>()?;
+        let mut runs = SmallVec::new();
+        for candidate in candidates.iter().filter(|candidate| candidate.addressable) {
+            Self::push_run_slice(&mut runs, &source, candidate.start, candidate.end)?;
+            if let Some(run) = runs.last_mut() {
+                run.namespaces.clone_from(&candidate.namespaces);
+            }
+        }
+        Ok(runs)
+    }
+
+    /// Locate an addressable run in this paragraph's own markup. Returns `None`
+    /// for a missing run or a wrapper whose edit ownership is ambiguous.
+    ///
+    /// # Errors
+    /// Returns the same XML and resource errors as [`Self::addressable_runs`].
+    pub fn run_location(&self, position: litchi_core::Position) -> Result<Option<RunLocation>> {
+        Ok(self
+            .run_candidates::<true>()?
+            .into_iter()
+            .filter(|c| c.addressable)
+            .nth(position.get())
+            .and_then(|c| {
+                c.location.map(|location| match location {
+                    RunLocation::Wrapped(_) => RunLocation::Wrapped(c.start..c.end),
+                    other => other,
+                })
+            }))
+    }
+
+    fn run_candidates<const LOCATE: bool>(&self) -> Result<SmallVec<[Candidate; 8]>> {
         let xml = self.xml_bytes();
         let source = self.xml_data.xml_ref()?;
         let _parser_admission = source.parser_admission()?;
@@ -137,6 +185,8 @@ impl Paragraph {
         let mut fragment_prefix: Option<Option<Vec<u8>>> = None;
         let mut stack: SmallVec<[Frame; 32]> = SmallVec::new();
         let mut candidates: SmallVec<[Candidate; 8]> = SmallVec::new();
+        let mut direct = 0;
+        let mut links = 0;
         let mut excluding = 0usize;
         let mut namespaces = crate::namespace::NamespaceCapture::default();
         let mut elements = 0usize;
@@ -159,7 +209,7 @@ impl Paragraph {
                     match stack.pop() {
                         Some(Frame::Run(index)) => candidates[index].end = event_end,
                         Some(Frame::Excluding) => excluding -= 1,
-                        Some(Frame::Other) => {},
+                        Some(Frame::Wrapper | Frame::Hyperlink(..) | Frame::Other) => {},
                         None => {
                             return Err(Error::InvalidFormat(
                                 "invalid Word paragraph nesting".into(),
@@ -234,11 +284,33 @@ impl Paragraph {
 
             let frame = match role(&reader, &element, &fragment_prefix) {
                 Role::Run => {
+                    let location = if !LOCATE {
+                        None
+                    } else if stack.len() == 1 {
+                        let position = litchi_core::Position::new(direct);
+                        direct += 1;
+                        Some(RunLocation::Direct(position))
+                    } else if let Some(Frame::Hyperlink(link, next)) = stack.last_mut() {
+                        let position = litchi_core::Position::new(*next);
+                        *next += 1;
+                        Some(RunLocation::Hyperlink(
+                            litchi_core::Position::new(*link),
+                            position,
+                        ))
+                    } else if stack[1..]
+                        .iter()
+                        .all(|frame| matches!(frame, Frame::Wrapper))
+                    {
+                        Some(RunLocation::Wrapped(0..0))
+                    } else {
+                        None
+                    };
                     candidates.push(Candidate {
+                        location,
                         start: event_start,
                         end: event_end,
                         addressable: excluding == 0,
-                        namespaces: if excluding == 0 {
+                        namespaces: if !LOCATE && excluding == 0 {
                             Some(namespaces.capture(reader.resolver())?)
                         } else {
                             None
@@ -258,6 +330,25 @@ impl Paragraph {
                     }
                     Frame::Other
                 },
+                Role::Other if LOCATE => {
+                    let (namespace, local) = reader.resolver().resolve_element(element.name());
+                    if !is_fragment_word_name(
+                        &namespace,
+                        element.name(),
+                        local.as_ref(),
+                        &fragment_prefix,
+                    ) {
+                        Frame::Other
+                    } else if local.as_ref() == b"hyperlink" && stack.len() == 1 {
+                        let link = links;
+                        links += 1;
+                        Frame::Hyperlink(link, 0)
+                    } else if matches!(local.as_ref(), b"ins" | b"customXml" | b"smartTag") {
+                        Frame::Wrapper
+                    } else {
+                        Frame::Other
+                    }
+                },
                 Role::Other => Frame::Other,
             };
             if !empty {
@@ -270,14 +361,7 @@ impl Paragraph {
                 "paragraph XML has no WordprocessingML root".into(),
             ));
         }
-        let mut runs = SmallVec::new();
-        for candidate in candidates.iter().filter(|candidate| candidate.addressable) {
-            Self::push_run_slice(&mut runs, &source, candidate.start, candidate.end)?;
-            if let Some(run) = runs.last_mut() {
-                run.namespaces.clone_from(&candidate.namespaces);
-            }
-        }
-        Ok(runs)
+        Ok(candidates)
     }
 }
 

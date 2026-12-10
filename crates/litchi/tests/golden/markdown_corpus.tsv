@@ -100,7 +100,7 @@ libreoffice-core/sw/qa/extras/layout/data/A020-min.rtf	2:08547e07b5084555	=	=	=	
 libreoffice-core/sw/qa/extras/odfexport/data/Formcontrol needs high z-index.odt	1574:ec963965b9f07327	=	=	=	1908:70bb9768d1339495	=
 libreoffice-core/sw/qa/extras/odfexport/data/footnote_spacing_hanging_para.rtf	190:f8ddcf18ab6db30b	=	=	=	448:cee27e8edf70cf75	=
 libreoffice-core/sw/qa/extras/odfexport/data/tdf165315.rtf	25:2131ff2e09134743	=	21:1a7852dc0eb51283	=	303:7d3222ff08cd6f1d	=
-libreoffice-core/sw/qa/extras/ooxmlexport/data/NumberedList.docx	99:09907c2274289757	=	=	=	246:83017d3c7aa824a0	=
+libreoffice-core/sw/qa/extras/ooxmlexport/data/NumberedList.docx	97:be957f1175b4015d	=	=	=	244:8b9a0221d467df1e	=
 libreoffice-core/sw/qa/extras/ooxmlexport/data/decimal-numbering-no-leveltext.docx	10:4cbae76319266247	=	=	=	178:a125bdba3514f3b0	=
 libreoffice-core/sw/qa/extras/ooxmlexport/data/listWithLgl.docx	30:5a6d5640019b96ed	=	=	=	=	=
 libreoffice-core/sw/qa/extras/ooxmlexport/data/lvlPicBulletId.docx	349:bcce9c34af6d8081	=	=	=	496:f0df76e574325e43	=
@@ -216,7 +216,7 @@ libreoffice-core/sw/qa/writerfilter/dmapper/data/alt-chunk-header.docx	!Unsuppor
 libreoffice-core/sw/qa/writerfilter/dmapper/data/alt-chunk-html.docx	!Unsupported	=	=	=	=	=
 libreoffice-core/sw/qa/writerfilter/dmapper/data/alt-chunk.docx	!Unsupported	=	=	=	=	=
 libreoffice-core/sw/qa/writerfilter/dmapper/data/floattable-vertical-frame-offset.rtf	108:c12202a3c7d0c9a1	=	=	=	162:192becc47cdff4c1	=
-libreoffice-core/sw/qa/writerfilter/dmapper/data/layout-in-cell-2.docx	26:06e25f0d3c1bea5d	=	=	=	233:997e35e4262ef7ff	=
+libreoffice-core/sw/qa/writerfilter/dmapper/data/layout-in-cell-2.docx	24:00fcf4e512f74033	=	=	=	231:c551aba8b1405701	=
 libreoffice-core/sw/qa/writerfilter/dmapper/data/redline-range-comment.docx	2:08547e07b5084555	=	=	=	180:da64b9523c4be6ea	=
 libreoffice-core/sw/qa/writerfilter/filters-test/data/pass/TCI-TN65GP-DDRHDLL-partial.rtf	2:08547e07b5084555	=	=	=	49:c25b783c97e329fa	=
 libreoffice-core/sw/qa/writerfilter/rtftok/data/endnote-at-section-end.rtf	47:707193b02be0a90d	=	=	=	=	=

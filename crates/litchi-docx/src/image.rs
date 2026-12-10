@@ -65,6 +65,8 @@ use std::borrow::Cow;
 /// - i64 values (8 bytes each) are placed together
 #[derive(Debug, Clone)]
 pub struct InlineImage {
+    floating: Option<Box<crate::drawing::FloatingPosition>>,
+    crop: Option<[i32; 4]>,
     /// Relationship ID referencing the image part (e.g., "rId5")
     r_embed: String,
 
@@ -103,12 +105,26 @@ impl InlineImage {
         name: String,
     ) -> Self {
         Self {
+            floating: None,
+            crop: None,
             r_embed,
             description,
             name,
             width_emu,
             height_emu,
         }
+    }
+
+    /// The layout of a floating picture. An inline picture has no floating frame.
+    #[must_use]
+    pub fn floating_position(&self) -> Option<&crate::drawing::FloatingPosition> {
+        self.floating.as_deref()
+    }
+
+    /// The source rectangle's left, top, right and bottom in thousandths of a percent.
+    #[must_use]
+    pub const fn crop(&self) -> Option<[i32; 4]> {
+        self.crop
     }
 
     /// Get the relationship ID for this image.
@@ -275,6 +291,9 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
     let mut images = SmallVec::new();
 
     // State tracking for parsing
+    let mut depth = 0usize;
+    let mut position = crate::drawing::placement::PositionReader::default();
+    let mut crop = None;
     let mut in_drawing = false;
     let mut in_image = false;
     let mut in_blip_fill = false;
@@ -287,8 +306,16 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
     let mut r_embed = String::new();
 
     loop {
-        match reader.read_event() {
+        let event = reader.read_event();
+        if matches!(event, Ok(Event::Start(_))) {
+            depth += 1;
+        }
+        let element_depth = depth + usize::from(matches!(event, Ok(Event::Empty(_))));
+        match event {
             Ok(Event::Start(e) | Event::Empty(e)) => {
+                if in_image || (in_drawing && e.local_name().as_ref() == b"anchor") {
+                    position.start(element_depth, &e);
+                }
                 let local_name_ref = e.local_name();
                 let local_name = local_name_ref.as_ref();
 
@@ -298,6 +325,7 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                     },
                     b"inline" | b"anchor" if in_drawing => {
                         in_image = true;
+                        crop = None;
                         // Reset state for new image
                         width_emu = 914_400;
                         height_emu = 914_400;
@@ -348,6 +376,34 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                     b"blipFill" if in_image => {
                         in_blip_fill = true;
                     },
+                    b"srcRect" if in_blip_fill => {
+                        let mut sides = [0_i32; 4];
+                        let mut valid = true;
+                        for attr in first_wins(&e).flatten() {
+                            let index = match attr.key.as_ref() {
+                                b"l" => 0,
+                                b"t" => 1,
+                                b"r" => 2,
+                                b"b" => 3,
+                                _ => continue,
+                            };
+                            let number = std::str::from_utf8(&attr.value).ok().and_then(|s| {
+                                if let Some(percent) = s.strip_suffix('%') {
+                                    let scaled = (percent.parse::<f64>().ok()? * 1000.0).round();
+                                    (scaled >= f64::from(i32::MIN) && scaled <= f64::from(i32::MAX))
+                                        .then_some(scaled as i32)
+                                } else {
+                                    s.parse().ok()
+                                }
+                            });
+                            if let Some(value) = number {
+                                sides[index] = value;
+                            } else {
+                                valid = false;
+                            }
+                        }
+                        crop = valid.then_some(sides);
+                    },
                     b"blip" if in_blip_fill => {
                         // Parse r:embed attribute from blip element
                         // <a:blip r:embed="rId5"/>
@@ -364,7 +420,9 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                     _ => {},
                 }
             },
+            Ok(Event::Text(text)) if in_image => position.text(depth, text.as_ref()),
             Ok(Event::End(e)) => {
+                depth = depth.saturating_sub(1);
                 let local_name_ref = e.local_name();
                 let local_name = local_name_ref.as_ref();
 
@@ -377,14 +435,18 @@ pub(crate) fn parse_inline_images(xml_bytes: &[u8]) -> Result<SmallVec<[InlineIm
                         in_image = false;
 
                         // Only add if we found a valid r:embed
+                        let floating = position.take();
                         if !r_embed.is_empty() {
-                            images.push(InlineImage::new(
+                            let mut image = InlineImage::new(
                                 r_embed.clone(),
                                 width_emu,
                                 height_emu,
                                 description.clone(),
                                 name.clone(),
-                            ));
+                            );
+                            image.floating = floating;
+                            image.crop = crop;
+                            images.push(image);
                         }
                     },
                     b"blipFill" => {

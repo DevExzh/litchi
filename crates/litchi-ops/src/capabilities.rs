@@ -3250,7 +3250,13 @@ impl Element {
                         && (DOCX_PART_WRITES.contains(&self.data().canonical)
                             || matches!(
                                 self.data().canonical,
-                                "tab" | "bookmark" | "field" | "toc"
+                                "tab"
+                                    | "bookmark"
+                                    | "field"
+                                    | "toc"
+                                    | "sdt"
+                                    | "section"
+                                    | "revision"
                             ))
                         && readable)
             }

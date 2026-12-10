@@ -233,7 +233,8 @@ fn ordinary_reports_hide_native_selection_fields() {
             "chart" => (true, true, true),
             // Equations are added, set and removed.
             "equation" => (true, true, true),
-            "sdt" => (false, false, true),
+            "sdt" => (true, false, true),
+            "revision" | "section" => (true, false, false),
             // The root sets the core document properties.
             "document" => (true, false, false),
             // Styles, numbering, headers, footers and notes.
@@ -367,7 +368,9 @@ fn ordinary_reports_hide_native_selection_fields() {
                 );
                 assert_eq!(property.set(), name == "done", "comment {name}");
                 assert_eq!(property.add(), name != "anchoredTo", "comment {name}");
-            } else if element.name() == "picture" && property.name() != "relId" {
+            } else if element.name() == "picture"
+                && matches!(property.name(), "src" | "name" | "alt" | "width" | "height")
+            {
                 // The extent, name and alternative text seed a
                 // new picture; `src` is write-only. Each is
                 // also set.
@@ -481,6 +484,18 @@ fn ordinary_reports_hide_native_selection_fields() {
                     "chart {}",
                     property.name()
                 );
+            } else if element.name() == "section" {
+                assert!(
+                    property.set() && property.get() && !property.add(),
+                    "section {}",
+                    property.name()
+                );
+            } else if element.name() == "revision" {
+                assert_eq!(property.set(), property.name() == "action");
+                assert_eq!(property.get(), property.name() != "action");
+                assert!(!property.add());
+            } else if element.name() == "sdt" && property.name() == "lock" {
+                assert!(property.get() && property.set() && !property.add());
             } else if property.name() == "text" {
                 // `text` of a hyperlink or cell is write-only; a cell's is
                 // also added.
