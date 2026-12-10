@@ -176,17 +176,14 @@ fn preserves_order_flags_raw_ids_and_raw_values() {
 }
 
 #[test]
-fn rejects_duplicate_semantic_identifiers_even_when_flags_differ() {
+fn keeps_first_property_even_when_duplicate_flags_differ() {
     let mut data = Vec::new();
     push_property(&mut data, Id::FillColor.raw(), 1);
     push_property(&mut data, IS_BLIP | Id::FillColor.raw(), 2);
 
-    assert!(matches!(
-        Props::parse(&opt_record(&data, 2), crate::Limits::default()),
-        Err(Error::MalformedProperties {
-            reason: "duplicate property identifier"
-        })
-    ));
+    let properties = Props::parse(&opt_record(&data, 2), crate::Limits::default()).unwrap();
+    assert_eq!(properties.get_int(Id::FillColor), Some(1));
+    assert_eq!(properties.duplicate_ids(), &[Id::FillColor.raw()]);
 }
 
 #[test]
@@ -302,7 +299,7 @@ fn color_ref_is_lossless_and_decodes_only_direct_rgb() {
 }
 
 #[test]
-fn compact_and_indexed_tables_preserve_lookup_order_and_duplicate_rejection() {
+fn compact_and_indexed_tables_preserve_lookup_order_and_first_value() {
     for count in [0_u16, 1, 16, 17, 64] {
         let mut data = Vec::new();
         for index in 0..count {
@@ -323,10 +320,10 @@ fn compact_and_indexed_tables_preserve_lookup_order_and_duplicate_rejection() {
         assert!(!props.has(Id::from(0x700)));
         if count > 0 {
             push_property(&mut data, 0x4600, -1);
-            assert!(matches!(
-                Props::parse(&opt_record(&data, count + 1), crate::Limits::default()),
-                Err(Error::MalformedProperties { .. })
-            ));
+            let props =
+                Props::parse(&opt_record(&data, count + 1), crate::Limits::default()).unwrap();
+            assert_eq!(props.duplicate_ids(), &[0x600]);
+            assert_eq!(props.get_int(Id::from(0x600)), Some(0));
         }
     }
 }
@@ -376,12 +373,8 @@ fn skips_a_simple_property_repeated_with_the_same_value() {
     let mut different = Vec::new();
     push_property(&mut different, Id::FillRectBottom.raw(), 1);
     push_property(&mut different, Id::FillRectBottom.raw(), 2);
-    assert!(matches!(
-        Props::parse(&opt_record(&different, 2), crate::Limits::default()),
-        Err(Error::MalformedProperties {
-            reason: "duplicate property identifier"
-        })
-    ));
+    let props = Props::parse(&opt_record(&different, 2), crate::Limits::default()).unwrap();
+    assert_eq!(props.get_int(Id::FillRectBottom), Some(1));
 
     // A table longer than the linear-scan threshold uses the identifier
     // index; the repeat is skipped there too.
@@ -395,4 +388,23 @@ fn skips_a_simple_property_repeated_with_the_same_value() {
     assert_eq!(props.iter().count(), 17);
     assert_eq!(props.get_int(Id::from(0x0110)), Some(0x0110));
     assert_eq!(props.get_int(Id::from(0x0105)), Some(0x0105));
+}
+
+#[test]
+fn discarded_complex_duplicate_consumes_its_own_bytes() {
+    let mut data = Vec::new();
+    for (id, size) in [
+        (Id::GroupName, 3),
+        (Id::GroupName, 2),
+        (Id::GroupDescription, 4),
+    ] {
+        push_property(&mut data, IS_COMPLEX | id.raw(), size);
+    }
+    data.extend_from_slice(b"abcXXtext");
+    let props = Props::parse(&opt_record(&data, 3), crate::Limits::default()).unwrap();
+    assert_eq!(props.get_binary(Id::GroupName), Some(&b"abc"[..]));
+    assert_eq!(props.get_binary(Id::GroupDescription), Some(&b"text"[..]));
+    assert_eq!(props.duplicate_ids(), &[Id::GroupName.raw()]);
+    data.pop();
+    assert!(Props::parse(&opt_record(&data, 3), crate::Limits::default()).is_err());
 }

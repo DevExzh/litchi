@@ -23,6 +23,18 @@ pub(crate) struct NoteDescriptor {
     pub expected_slide_id: Option<u32>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) enum NoteReferenceError {
+    MissingId(u32),
+    Invalid(String),
+}
+
+impl From<String> for NoteReferenceError {
+    fn from(value: String) -> Self {
+        Self::Invalid(value)
+    }
+}
+
 /// The presentation's notes pages by `NotesId`, read once per presentation
 /// from the `NotesListWithTextContainer`.
 ///
@@ -123,15 +135,18 @@ impl NotesIndex {
         slide: &Record,
         slide_id: u32,
         persist_mapping: &PersistMapping,
-    ) -> std::result::Result<Option<NoteDescriptor>, String> {
+    ) -> std::result::Result<Option<NoteDescriptor>, NoteReferenceError> {
         let Some(slide_atom) = slide.find_child(RecordType::SlideAtom) else {
-            return Err("SlideContainer is missing SlideAtom".to_string());
+            return Err(NoteReferenceError::Invalid(
+                "SlideContainer is missing SlideAtom".into(),
+            ));
         };
         if slide_atom.data.len() != SLIDE_ATOM_SIZE {
             return Err(format!(
                 "invalid SlideAtom length {}; expected {SLIDE_ATOM_SIZE}",
                 slide_atom.data.len()
-            ));
+            )
+            .into());
         }
         let notes_id = u32::from_le_bytes([
             slide_atom.data[16],
@@ -143,11 +158,13 @@ impl NotesIndex {
             return Ok(None);
         }
         if let Some(error) = &self.error {
-            return Err(error.clone());
+            return Err(error.clone().into());
         }
-        let persist_id = self.notes.get(&notes_id).copied().ok_or_else(|| {
-            format!("notesIdRef {notes_id:#010x} is not present in the notes list")
-        })?;
+        let persist_id = self
+            .notes
+            .get(&notes_id)
+            .copied()
+            .ok_or(NoteReferenceError::MissingId(notes_id))?;
         let offset = persist_mapping
             .get_offset(persist_id)
             .ok_or_else(|| format!("notes persist ID {persist_id} has no directory entry"))?;
@@ -586,7 +603,14 @@ mod tests {
         let error = index
             .descriptor(&slide, 4, &PersistMapping::new())
             .expect_err("dangling persist reference must fail");
-        assert!(error.contains("no directory entry"));
+        assert!(
+            matches!(error, NoteReferenceError::Invalid(message) if message.contains("no directory entry"))
+        );
+        let missing = build(&document_with_notes(&[])).unwrap();
+        assert!(matches!(
+            missing.descriptor(&slide, 4, &PersistMapping::new()),
+            Err(NoteReferenceError::MissingId(0x345))
+        ));
     }
 
     #[test]

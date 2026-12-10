@@ -58,6 +58,16 @@ impl Slide<'_> {
         &self,
     ) -> Result<(Vec<ShapeEnum<'static>>, crate::leniency::ToleranceReport)> {
         let mut report = crate::leniency::ToleranceReport::default();
+        if let Err(super::NoteReferenceError::MissingId(id)) = self.notes_descriptor {
+            report.record_at(
+                crate::SlideListDefect::MissingNotesId,
+                id,
+                crate::leniency::DefectLocation {
+                    persist_id: Some(self.persist_id),
+                    shape_id: None,
+                },
+            );
+        }
         // Find PPDrawing record
         let Some(ppdrawing) = self.record.find_child(RecordType::PPDrawing) else {
             return Ok((Vec::new(), report));
@@ -166,6 +176,16 @@ impl Slide<'_> {
         }
 
         let checkpoint = report.checkpoint();
+        for &id in escher_shape.props().duplicate_ids() {
+            report.record_at(
+                crate::ShapeDefect::DuplicateProperty,
+                u32::from(id),
+                crate::leniency::DefectLocation {
+                    persist_id: None,
+                    shape_id: Some(escher_shape.id()),
+                },
+            );
+        }
         if depth > 0
             && !escher_shape
                 .flags()
