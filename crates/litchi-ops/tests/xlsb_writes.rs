@@ -34,9 +34,13 @@ fn fixture() -> Vec<u8> {
 }
 
 fn signed_fixture() -> Vec<u8> {
+    signed_bytes(&fixture())
+}
+
+fn signed_bytes(bytes: &[u8]) -> Vec<u8> {
     use litchi_opc::{BlobPart, OpcPackage, PackURI, PackageWriter, Part as _, TargetMode};
 
-    let source = OpcPackage::from_bytes(&fixture(), litchi_opc::SourceLimits::default())
+    let source = OpcPackage::from_bytes(bytes, litchi_opc::SourceLimits::default())
         .expect("parse XLSB fixture as OPC");
     let mut package = OpcPackage::new();
     for relationship in source.rels().iter() {
@@ -895,5 +899,42 @@ fn worksheet_names_cannot_collide_with_chart_tabs() {
         assert_eq!(error.code(), Code::DuplicateName);
         assert_eq!(error.property_wire(), Some("name"));
         assert_eq!(file.to_bytes().unwrap(), before);
+    }
+}
+
+#[cfg(feature = "encryption")]
+#[test]
+fn signed_excel_encrypted_package_refuses_signature_removal_during_reencryption() {
+    let plain = include_bytes!(
+        "../../../test-data/microsoft-office/excel/excel-values-formulas-chart.xlsb"
+    );
+    let encrypted = litchi_crypto::ooxml::encrypt(
+        signed_bytes(plain),
+        "fixture",
+        litchi_crypto::ooxml::Mode::Standard,
+        &Default::default(),
+    )
+    .unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let output = directory.path().join("preserved.xlsb");
+    std::fs::write(&output, b"original destination").unwrap();
+    for eager in [false, true] {
+        let File::Locked(locked) = open_owner(&encrypted, eager) else {
+            panic!("expected encrypted workbook")
+        };
+        let File::Signed(signed) = locked
+            .unlock(litchi_ops::Password::new("fixture".into()))
+            .unwrap()
+        else {
+            panic!("expected signed workbook")
+        };
+        let result = signed.unsign().save_with(
+            SaveTo::Path(&output),
+            &SaveOptions::new()
+                .overwrite(Overwrite::Replace)
+                .reencrypt(litchi_ops::Password::new("changed".into())),
+        );
+        assert_eq!(result.unwrap_err().code(), Code::DocumentProtected);
+        assert_eq!(std::fs::read(&output).unwrap(), b"original destination");
     }
 }

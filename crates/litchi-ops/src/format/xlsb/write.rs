@@ -2449,11 +2449,13 @@ pub(crate) fn save_to(file: &Xlsb, path: &FilePath, options: &SaveOptions) -> Re
     #[cfg(feature = "encryption")]
     let encrypted = match (&file.0.owner, options.reencrypt.as_ref()) {
         (XlsbOwner::Eager(package), Some(password)) if package.encryption().is_some() => {
-            let package = if file.signature() == super::Signature::RemovalAuthorized {
-                file.unsigned_package()?
-            } else {
-                (**package).clone()
-            };
+            if file.signature() == super::Signature::RemovalAuthorized {
+                return Err(Error::new(
+                    Code::DocumentProtected,
+                    "encrypted XLSB signature removal requires an unsupported native edit",
+                )
+                .with_format(FileFormat::Xlsb));
+            }
             Some(package.to_reencrypted(password.as_str())?)
         },
         (_, Some(_)) => {
