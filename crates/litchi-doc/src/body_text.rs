@@ -2721,25 +2721,33 @@ impl Edit {
     ///
     /// Returns a typed refusal for a position past the end, structural text,
     /// a tracked neighbour mark, unmodeled CP-indexed tables, or a limit.
-    pub(crate) fn insert_paragraph(&mut self, position: Position, text: &str) -> Result<()> {
+    pub(crate) fn insert_indexed_paragraph(
+        &mut self,
+        positions: &mut Option<ParagraphPositions>,
+        position: Position,
+        text: &str,
+    ) -> Result<()> {
         if has_structural_content(text) {
             return Err(Error::Refused(
                 Refusal::ReplacementContainsStructuralContent,
             ));
         }
-        let paragraphs = source_paragraphs(&self.editor)?;
-        let template = paragraphs
-            .get(position.get())
-            .or_else(|| {
-                (position.get() == paragraphs.len())
-                    .then(|| paragraphs.last())
-                    .flatten()
-            })
+        let index = match positions {
+            Some(index) => index,
+            None => positions.insert(ParagraphPositions::new(&self.editor)?),
+        };
+        let at_end = position.get() == index.ranges.len();
+        let template = if at_end {
+            position.get().checked_sub(1)
+        } else {
+            Some(position.get())
+        };
+        let (start, mark) = template
+            .and_then(|i| index.range(i))
             .ok_or(Error::Refused(Refusal::ParagraphNotFound))?;
         let mut units = text.encode_utf16().collect::<Vec<_>>();
         self.ensure_replacement_capacity(units.len())?;
         self.ensure_structural_capacity()?;
-        let mark = template.end_cp;
         let mark_end = mark.checked_add(1).ok_or_else(cp_overflow)?;
         if text_revision_intersects(&self.editor, mark, mark_end)? {
             return Err(Error::Refused(Refusal::TrackedText));
@@ -2749,13 +2757,16 @@ impl Edit {
             .editor
             .template_paragraph(mark, units)
             .map_err(Error::Invalid)?;
-        let at = match paragraphs.get(position.get()) {
-            Some(paragraph) => paragraph.start_cp,
-            None => mark_end,
-        };
+        let at = if at_end { mark_end } else { start };
         self.editor
             .insert_paragraph_copy(at, &copy)
             .map_err(Error::Invalid)?;
+        // The inserted mark inherits the checked ordinary neighbour's PAPX.
+        // Appending leaves all indexed CP ranges intact. A middle insertion
+        // changes ordinal addressing, so the next operation rebuilds it.
+        if !at_end || !index.append(at, copy.len()) {
+            *positions = None;
+        }
         self.replacement_units = self.replacement_units.saturating_add(copy.len());
         self.changes.push(Change::Paragraph {
             position,
@@ -6124,6 +6135,28 @@ impl ParagraphPositions {
             u32::try_from(i64::from(end) + self.prefix(index + 1)).ok()?,
         ))
     }
+    fn append(&mut self, at: u32, units: usize) -> bool {
+        let count = self.ranges.len();
+        let prior_shift = self.prefix(count);
+        let Ok(start) = u32::try_from(i64::from(at) - prior_shift) else {
+            return false;
+        };
+        let Some(end) = u32::try_from(units)
+            .ok()
+            .and_then(|units| units.checked_sub(1))
+            .and_then(|length| start.checked_add(length))
+        else {
+            return false;
+        };
+        let slot = count + 1;
+        // The new tree slot also covers the preceding length changes up to
+        // the lowest set bit of its one-based position.
+        let start_of_group = slot & (slot - 1);
+        self.shifts.push(prior_shift - self.prefix(start_of_group));
+        self.ranges.push((start, end));
+        true
+    }
+
     fn shift(&mut self, index: usize, delta: i64) {
         let mut slot = index + 1;
         while slot < self.shifts.len() {

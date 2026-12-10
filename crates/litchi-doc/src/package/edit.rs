@@ -857,9 +857,12 @@ impl<'a, S: DeferredOpenState> Edit<'a, S> {
     /// Insert one ordinary main-story paragraph before `position`, or after
     /// the last one when `position` is the paragraph count.
     pub fn insert_paragraph(&mut self, position: Position, text: &str) -> Result<()> {
-        self.inner_mut()?
-            .insert_paragraph(position, text)
-            .map_err(Error::from)
+        let mut index = self.paragraph_positions.take();
+        let result = self
+            .open_inner()?
+            .insert_indexed_paragraph(&mut index, position, text);
+        self.paragraph_positions = index;
+        result.map_err(Error::from)
     }
 
     /// Remove one ordinary main-story paragraph.
@@ -1237,6 +1240,17 @@ mod tests {
                 TextTarget::body_paragraph(Position::new(4)),
                 "moved ordinal",
             )
+            .unwrap();
+        for (i, text) in [(6, "tail"), (7, "🦀"), (8, "another paragraph")] {
+            indexed.insert_paragraph(Position::new(i), text).unwrap();
+            reference.source_bytes().unwrap();
+            reference.insert_paragraph(Position::new(i), text).unwrap();
+        }
+        indexed
+            .replace_paragraph(Position::new(7), "longer tail")
+            .unwrap();
+        reference
+            .replace_text(TextTarget::body_paragraph(Position::new(7)), "longer tail")
             .unwrap();
         assert_eq!(
             indexed.commit().unwrap().patch().after_bytes(),
