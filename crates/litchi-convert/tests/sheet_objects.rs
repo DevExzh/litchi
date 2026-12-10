@@ -50,6 +50,10 @@ fn xlsm_paths_and_bytes_keep_the_vba_streams() {
             .is_err()
     );
     let target = tempfile::tempdir().unwrap();
+    let xlsx = target.path().join("macros.XLSX");
+    let result = litchi_convert::convert_file(&path, &xlsx, &Options::new().xlsm(true)).unwrap();
+    assert_eq!(std::fs::read(&xlsx).unwrap(), plain.output);
+    assert_eq!(result.report.findings(), plain.report.findings());
     let xlsm = target.path().join("macros.XLSM");
     litchi_convert::convert_file(&path, &xlsm, &Options::new()).unwrap();
     let file_bytes = std::fs::read(xlsm).unwrap();

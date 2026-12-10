@@ -209,8 +209,9 @@ pub fn convert_file(
     let input = std::fs::read(source).map_err(io(source))?;
     let format = format.map_err(|packaged| refuse_variant(&input, packaged, options))?;
     let macro_options;
-    let options = if extension.is_some_and(|ext| ext.eq_ignore_ascii_case("xlsm")) {
-        macro_options = options.clone().xlsm(true);
+    let xlsm = extension.is_some_and(|ext| ext.eq_ignore_ascii_case("xlsm"));
+    let options = if format == FileFormat::Xlsx && options.xlsm != xlsm {
+        macro_options = options.clone().xlsm(xlsm);
         &macro_options
     } else {
         options

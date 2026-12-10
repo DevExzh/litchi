@@ -259,7 +259,8 @@ impl Options {
         self
     }
 
-    /// Selects the macro-enabled SpreadsheetML variant for an XLSX target.
+    /// Selects macro-enabled SpreadsheetML for in-memory XLSX output.
+    /// A path export selects the variant from its destination extension.
     #[must_use]
     pub fn xlsm(mut self, enabled: bool) -> Self {
         self.xlsm = enabled;
