@@ -452,3 +452,33 @@ fn automatic_and_ninched_bar_colors_have_distinct_outcomes() {
         }
     }
 }
+
+#[test]
+fn the_biff_target_reports_each_unwritten_visual_rule_at_its_range() {
+    let input = std::fs::read(fixture(
+        "microsoft-office/excel/excel-conditional-drawings.xlsx",
+    ))
+    .unwrap();
+    let result = convert(&input, FileFormat::Xls, &Options::new()).unwrap();
+    let bars = result
+        .report
+        .findings()
+        .iter()
+        .filter(|f| {
+            f.category == Category::ConditionalFormatting
+                && matches!(
+                    f.location,
+                    litchi_convert::Location::Range {
+                        sheet: 0,
+                        first_row: 2,
+                        last_row: 7,
+                        first_column: 1,
+                        last_column: 1
+                    }
+                )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(bars.len(), 1);
+    assert_eq!(bars[0].severity, litchi_convert::Severity::Dropped);
+    assert_eq!(bars[0].reason, Reason::NotYetSupported);
+}

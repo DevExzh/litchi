@@ -1143,9 +1143,44 @@ fn read_features(
             });
         }
     }
-    for formatting in worksheet.conditional_formattings().unwrap_or_default() {
+    let formattings = match worksheet.conditional_formattings() {
+        Ok(formattings) => formattings,
+        Err(_) => {
+            recorder.dropped(
+                Category::ConditionalFormatting,
+                location,
+                Reason::UnreadableSource,
+            )?;
+            Vec::new()
+        },
+    };
+    for formatting in formattings {
         let ranges = ranges_of(formatting.ranges.iter().map(|range| range.as_str()));
         for rule in &formatting.rules {
+            if matches!(
+                rule.rule_type,
+                Some(Kind::ColorScale | Kind::DataBar | Kind::IconSet)
+            ) {
+                // x14 may supply additional properties of the same lost core rule.
+                if !matches!(
+                    rule.extension_association,
+                    litchi_xlsx::conditional_formatting::Association::EnhancesCore { .. }
+                ) {
+                    let owner = ranges.first().map_or(location, |r| Location::Range {
+                        sheet: index,
+                        first_row: r.first_row,
+                        last_row: r.last_row,
+                        first_column: r.first_column,
+                        last_column: r.last_column,
+                    });
+                    recorder.dropped(
+                        Category::ConditionalFormatting,
+                        owner,
+                        Reason::NotYetSupported,
+                    )?;
+                }
+                continue;
+            }
             let formulas: Vec<_> = rule
                 .formulas
                 .iter()
