@@ -273,8 +273,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "native-visibility-record",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT visibility atom insertion",
-        reason: "slide visibility writes require one native-admitted SSSlideInfoAtom; insertion of missing timing records is not integrated",
+        follow_up: "PPT timing record insertion",
+        reason: "Slide visibility, automatic advance and transition effects require one editable SlideShowSlideInfoAtom.",
     },
     GapSpec {
         subject: Subject::OperationWire {
@@ -283,8 +283,8 @@ pub(crate) const WRITE_GAPS: &[GapSpec] = &[
             context: "native-shape-preservation",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPT nested-shape and rich-text edits",
-        reason: "top-level shape, outline placeholder, paragraph and notes text and shape anchors require native closure admission: formatting and language runs follow the minimal edit of the text, and a changed text length refuses where it would cut a field metacharacter, bookmark or interaction range; nested groups and rich-text formatting remain unsupported",
+        follow_up: "PPT nested shape and dependent text edits",
+        reason: "Text and character formatting require an editable top-level text body. A text replacement that would cut a field, bookmark or interaction range is refused. Frame bounds require an editable client anchor.",
     },
     GapSpec {
         subject: Subject::OperationWire {

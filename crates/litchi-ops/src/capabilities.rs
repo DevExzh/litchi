@@ -3873,8 +3873,8 @@ static PPTX_WRITE_GAPS: [GapSpec; 14] = [
             context: "native-shape-text-preservation",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPTX structural and rich-text editing",
-        reason: "text replacement requires an existing slide shape text body and native edit admission; master/layout shapes, text-body creation and rich-text formatting remain pending",
+        follow_up: "PPTX master and layout text-frame editing",
+        reason: "Slide shape text and rich formatting require an editable text body. Master and layout shapes support the native text replacement path.",
     },
     GapSpec {
         subject: Subject::Operation {
