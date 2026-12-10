@@ -1764,6 +1764,7 @@ class File:
     def to_bytes(self) -> bytes:
         """The File's bytes, in its own format."""
         ...
+    @overload
     def convert_to(
         self,
         target: FileFormat,
@@ -1776,7 +1777,21 @@ class File:
         max_xml_attributes: Optional[int] = None,
         upgrade_biff8: bool = False,
     ) -> Converted:
-        """Convert this snapshot to target bytes with a typed fidelity report."""
+        ...
+    @overload
+    def convert_to(
+        self,
+        target: str,
+        *,
+        on_loss: OnLoss = OnLoss.Degrade,
+        verify_output: bool = True,
+        max_input_bytes: Optional[int] = None,
+        max_output_bytes: Optional[int] = None,
+        max_findings: Optional[int] = None,
+        max_xml_attributes: Optional[int] = None,
+        upgrade_biff8: bool = False,
+    ) -> Converted:
+        """Convert to a format member, name or extension with a typed fidelity report."""
         ...
     def export(
         self,

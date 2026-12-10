@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use pyo3::prelude::*;
-use pyo3::types::PyModule;
+use pyo3::types::{PyModule, PyString};
 
 use crate::enums::{
     Category, ChartFeature, FileFormat, ImageKind, LocationKind, OnLoss, PropertyGroup, ReasonKind,
@@ -537,7 +537,12 @@ pub(crate) fn options(
         .limits(limits)
 }
 
-/// Convert a Python target and options into a Rust options tuple.
-pub(crate) fn target(target: FileFormat) -> litchi::FileFormat {
-    target.to_core()
+/// Accept a format member or parse a textual conversion target with the public enum.
+pub(crate) fn target(object: &Bound<'_, PyAny>) -> PyResult<FileFormat> {
+    if let Ok(name) = object.cast::<PyString>() {
+        return FileFormat::class(object.py())?
+            .call_method1("parse", (name,))?
+            .extract();
+    }
+    object.extract()
 }

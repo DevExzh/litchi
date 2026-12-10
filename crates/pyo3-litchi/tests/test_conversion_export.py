@@ -17,9 +17,17 @@ class ConversionExportTests(unittest.TestCase):
         source = L.open_bytes(br"{\rtf1\ansi from RTF \u937?}")
         odt = source.convert_to(L.FileFormat.Odt)
         self.assertIs(odt.target, L.FileFormat.Odt)
+        document = L.open_bytes(odt.output)
+        rtf = document.convert_to("rtf")
+        self.assertIs(rtf.target, L.FileFormat.Rtf)
+        self.assertEqual(document.convert_to(".RTF").output, rtf.output)
+        self.assertIn("from RTF Ω", L.open_bytes(rtf.output).text())
+        with self.assertRaises(L.PropertyError) as caught:
+            document.convert_to("unknown-format")
+        self.assertIs(caught.exception.code, L.ErrorCode.InvalidArgument)
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "result.rtf")
-            L.open_bytes(odt.output).export(path)
+            document.export(path)
             self.assertIn("from RTF Ω", L.open(path).text())
 
     def test_spreadsheet_finding_vocabulary(self) -> None:

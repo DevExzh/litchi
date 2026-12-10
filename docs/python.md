@@ -77,9 +77,9 @@ with litchi_py.open("data.xlsx") as book:
 
 A path argument is a `Path` or path text, a selector argument a `Selector` or
 selector text (`litchi_py.types.PathArg`, `SelectorArg` and `TargetArg`).
-Arguments from a closed vocabulary take enum members only; turn text into a
-member with the enum's `parse`, for example `ViewMode.parse("o")` or
-`FileFormat.parse(".docx")`.
+Use enum members for closed vocabularies. To turn text into a member, use the
+enum's `parse` method, for example `ViewMode.parse("o")` or
+`FileFormat.parse(".docx")`. The conversion target also accepts format text.
 
 `depth` is the number of child levels a view lists (default 1 for `get` and
 `find`, 0 for `query`; at most 64), and `max_nodes` bounds the nodes one call
@@ -333,7 +333,9 @@ with open("presentation.pptx", "rb") as f:
   conversion methods accept `verify_output=False` to skip the output fidelity
   check. For DOC to DOCX, it also skips the read-back that can reject unreadable
   generated DOCX content.
-- Word sources can target `FileFormat.Doc`, `FileFormat.Docx`, `FileFormat.Odt` or `FileFormat.Rtf`. For example, `open("draft.rtf").convert_to(FileFormat.Odt)` returns the packaged OpenDocument text bytes in `output`.
+- Word sources can target DOC, DOCX, ODT and RTF. For example,
+  `open("draft.odt").convert_to("rtf").output` contains the RTF bytes.
+  The target accepts a `FileFormat` member or text understood by `FileFormat.parse`.
 - Pass `upgrade_biff8=True` to `File.convert_to(FileFormat.Xls, ...)` or
   `File.export("editable.xls", ...)` to upgrade an Excel 4.0 worksheet or Excel
   5.0/95 workbook. The export requires a new path. Inspect `report.findings`
