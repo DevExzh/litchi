@@ -937,6 +937,10 @@ fn sheet_settings_round_trip_on_both_excel_formats() {
                 book.set("/sheet[1]", Props::new().with(Key::wire("zoom"), 401))
                     .is_err()
             );
+            // Sheet settings filter queries.
+            assert_eq!(book.query("sheet[zoom=150]").unwrap().count(), 1);
+            assert_eq!(book.query("sheet[freeze=B2]").unwrap().count(), 1);
+            assert_eq!(book.query("sheet[zoom=100]").unwrap().count(), 0);
         }
     }
 }
@@ -956,6 +960,12 @@ fn cell_link_and_tooltip_survive_edits_and_reopen() {
                 prop(&file, "/sheet[1]/B4", "tooltip").as_deref(),
                 Some("Report")
             );
+            let linked: Vec<_> = file
+                .query("cell[link='https://example.org/report']")
+                .unwrap()
+                .map(|node| node.unwrap().path().to_string())
+                .collect();
+            assert_eq!(linked, ["/sheet[1]/B4"], "{format:?}");
             let updated = file
                 .set(
                     "/sheet[1]/B4",

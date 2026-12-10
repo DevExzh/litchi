@@ -234,10 +234,19 @@ fn compile_time_findings_are_diagnostics_or_errors() {
             .code(),
         Code::InvalidSelector
     );
+    // Hyperlink, rich-text and sheet-setting keys are readable predicates.
+    for selector in [
+        "cell[link=x]",
+        "cell[tooltip=x]",
+        "cell[richtext=true]",
+        "sheet[zoom>100]",
+        "sheet[freeze=B2]",
+        "sheet[tabColor=#FF0000]",
+    ] {
+        assert!(compile(selector).expect(selector).is_empty(), "{selector}");
+    }
     for (selector, code) in [
         ("ole", Code::UnsupportedCapability),
-        ("pivottable[1]", Code::UnsupportedCapability),
-        ("cell[link=x]", Code::UnsupportedCapability),
         ("cell[computedValue=1]", Code::UnsupportedCapability),
         ("paragraph", Code::UnsupportedPath),
         ("row[Sales>1 and hidden=true]", Code::InvalidSelector),

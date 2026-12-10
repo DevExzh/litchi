@@ -1393,14 +1393,8 @@ static XLSX_ELEMENTS: [ElementSpec<Kind>; 27] = [
         &workbook::SPEC.elements[0],
         workbook::SPEC.elements[0].props,
     ),
-    with_props(
-        &workbook::SPEC.elements[1],
-        workbook::SPEC.elements[1].props,
-    ),
-    with_props(
-        &workbook::SPEC.elements[2],
-        workbook::SPEC.elements[2].props,
-    ),
+    with_props(&workbook::SPEC.elements[1], SHEET_PROPS),
+    with_props(&workbook::SPEC.elements[2], CELL_PROPS),
     with_props(&workbook::SPEC.elements[3], RANGE_PROPS),
     with_props(
         &workbook::SPEC.elements[4],
