@@ -193,6 +193,11 @@ pub(super) fn write(
             }
             if run.line_break {
                 out.push_str("<text:line-break/>");
+            } else if field.is_some() {
+                // A field holds character data only; the reader recomputes it.
+                if push_escaped(out, &run.text.replace(['\t', '\n', '\u{b}', '\r'], " ")) {
+                    rec.degraded(Category::Text, loc, Reason::NotRepresentable)?;
+                }
             } else if content_text(out, &run.text) {
                 rec.degraded(Category::Text, loc, Reason::NotRepresentable)?;
             }

@@ -156,16 +156,15 @@ pub(super) fn write(
     }
     out.push_str(r#"<anim:par presentation:node-type="timing-root"><anim:seq presentation:node-type="main-sequence">"#);
     for a in &seq.animations {
-        let (preset, filter) = match a.effect {
-            Effect::Appear => ("appear", ""),
-            Effect::Fade => ("fade-in", "fade"),
-            Effect::Wipe => ("wipe", "barWipe"),
-            Effect::Split => ("split", "barnDoorWipe"),
-            _ => {
-                rec.dropped(Category::Animations, loc, Reason::NotYetSupported)?;
-                continue;
-            },
+        let class = a.effect.preset_class();
+        let Some(&(_, _, preset, filter)) = PRESETS
+            .iter()
+            .find(|(c, id, ..)| *c == class && *id == a.effect.preset_id())
+        else {
+            rec.dropped(Category::Animations, loc, Reason::NotYetSupported)?;
+            continue;
         };
+        let exit = class == "exit";
         let trigger = match a.trigger {
             Trigger::OnClick => "on-click",
             Trigger::WithPrevious => "with-previous",
@@ -176,33 +175,66 @@ pub(super) fn write(
         } else {
             "0s"
         };
-        let dur = match a.duration {
-            Duration::Finite(n) => format!("{}s", f64::from(n) / 1000.),
-            Duration::Indefinite => "indefinite".into(),
+        let (dur, seconds) = match a.duration {
+            Duration::Finite(n) => (
+                format!("{}s", f64::from(n) / 1000.),
+                format!("{}s", f64::from(n) / 1000.),
+            ),
+            Duration::Indefinite => ("indefinite".into(), "0s".into()),
         };
         let _ = write!(
             out,
-            r#"<anim:par smil:begin="{begin}"><anim:par smil:begin="{}s" smil:fill="hold" presentation:node-type="{trigger}" presentation:preset-class="entrance" presentation:preset-id="ooo-entrance-{preset}">"#,
-            f64::from(a.delay) / 1000.
+            r#"<anim:par smil:begin="{begin}"><anim:par smil:begin="{}s" smil:fill="hold" presentation:node-type="{trigger}" presentation:preset-class="{}" presentation:preset-id="{preset}">"#,
+            f64::from(a.delay) / 1000.,
+            if exit { "exit" } else { "entrance" },
         );
-        if filter.is_empty() {
-            let _ = write!(
-                out,
-                r#"<anim:set smil:targetElement="s{slide}i{}" smil:attributeName="visibility" smil:to="visible" smil:dur="{dur}" smil:fill="hold"/>"#,
-                a.shape_id
-            );
+        let target = format!("s{slide}i{}", a.shape_id);
+        // Without a filter the set carries the effect's duration.
+        let step = if filter.is_empty() {
+            dur.as_str()
         } else {
+            "0.001s"
+        };
+        let visibility = |out: &mut String, begin: &str| {
             let _ = write!(
                 out,
-                r#"<anim:transitionFilter smil:targetElement="s{slide}i{}" smil:type="{filter}" smil:dur="{dur}" smil:fill="hold"/>"#,
-                a.shape_id
+                r#"<anim:set smil:begin="{begin}" smil:dur="{step}" smil:fill="hold" smil:targetElement="{target}" smil:attributeName="visibility" smil:to="{}"/>"#,
+                if exit { "hidden" } else { "visible" }
             );
+        };
+        // Impress shows an entering shape before its filter runs and hides
+        // a leaving shape once its filter ends.
+        if !exit {
+            visibility(out, "0s");
+        }
+        if !filter.is_empty() {
+            let _ = write!(
+                out,
+                r#"<anim:transitionFilter smil:targetElement="{target}" smil:type="{filter}" smil:dur="{dur}" smil:fill="hold"{}/>"#,
+                if exit { r#" smil:mode="out""# } else { "" }
+            );
+        }
+        if exit {
+            visibility(out, if filter.is_empty() { "0s" } else { &seconds });
         }
         out.push_str("</anim:par></anim:par>");
     }
     out.push_str("</anim:seq></anim:par>");
     Ok(())
 }
+
+/// The DrawingML preset class and identifier of each effect, with the
+/// Impress preset and transition filter that play it.
+const PRESETS: &[(&str, u32, &str, &str)] = &[
+    ("entr", 1, "ooo-entrance-appear", ""),
+    ("entr", 10, "ooo-entrance-fade-in", "fade"),
+    ("entr", 22, "ooo-entrance-wipe", "barWipe"),
+    ("entr", 16, "ooo-entrance-split", "barnDoorWipe"),
+    ("exit", 1, "ooo-exit-disappear", ""),
+    ("exit", 10, "ooo-exit-fade-out", "fade"),
+    ("exit", 22, "ooo-exit-wipe", "barWipe"),
+    ("exit", 16, "ooo-exit-split", "barnDoorWipe"),
+];
 
 fn millis(s: &str) -> Option<u32> {
     if let Some(n) = s.strip_suffix("ms") {
@@ -221,48 +253,108 @@ pub(super) fn read(
     slide: usize,
     rec: &mut Recorder<'_>,
 ) -> Result<Option<Sequence>> {
-    let mut seq = Sequence::new();
-    for n in page.descendants().filter(|n| {
+    let loc = Location::Slide { slide };
+    let is_effect = |n: &Node<'_, '_>| {
+        matches!(
+            n.attribute((PRESENTATIONNS, "node-type")),
+            Some("on-click" | "with-previous" | "after-previous")
+        )
+    };
+    let is_behavior = |n: &Node<'_, '_>| {
         n.tag_name().namespace() == Some(ANIMNS)
             && !matches!(n.tag_name().name(), "par" | "seq" | "iterate")
-    }) {
-        let loc = Location::Slide { slide };
-        let effect = match (n.tag_name().name(), n.attribute((SMILNS, "type"))) {
-            ("set", _)
-                if n.attribute((SMILNS, "attributeName")) == Some("visibility")
-                    && n.attribute((SMILNS, "to")) == Some("visible") =>
-            {
-                Effect::Appear
-            },
-            ("transitionFilter", Some("fade")) => Effect::Fade,
-            ("transitionFilter", Some("barWipe")) => Effect::Wipe,
-            ("transitionFilter", Some("barnDoorWipe")) => Effect::Split,
+    };
+    let mut seq = Sequence::new();
+    // Behaviors outside an effect node have nothing to start them.
+    for _ in page
+        .descendants()
+        .filter(|n| is_behavior(n) && !n.ancestors().any(|a| is_effect(&a)))
+    {
+        rec.dropped(Category::Animations, loc, Reason::NotYetSupported)?;
+    }
+    for node in page.descendants().filter(is_effect) {
+        // One effect node plays one preset; nested effect nodes are their own.
+        let behaviors: Vec<_> = node
+            .descendants()
+            .filter(|n| is_behavior(n) && n.ancestors().find(is_effect) == Some(node))
+            .collect();
+        let filter = behaviors
+            .iter()
+            .find(|n| n.has_tag_name((ANIMNS, "transitionFilter")));
+        let sets = |to: &str| {
+            behaviors.iter().any(|n| {
+                n.has_tag_name((ANIMNS, "set"))
+                    && n.attribute((SMILNS, "attributeName")) == Some("visibility")
+                    && n.attribute((SMILNS, "to")) == Some(to)
+            })
+        };
+        let exit = match node.attribute((PRESENTATIONNS, "preset-class")) {
+            Some("exit") => true,
+            Some("entrance") => false,
             _ => {
-                rec.dropped(Category::Animations, loc, Reason::NotYetSupported)?;
-                continue;
+                filter.is_some_and(|f| f.attribute((SMILNS, "mode")) == Some("out"))
+                    || sets("hidden")
             },
         };
-        let Some(&id) = n
-            .attribute((SMILNS, "targetElement"))
+        let class = if exit { "exit" } else { "entr" };
+        let id = match filter.map(|f| f.attribute((SMILNS, "type"))) {
+            None => 1,
+            Some(Some("fade")) => 10,
+            Some(Some("barWipe")) => 22,
+            Some(Some("barnDoorWipe")) => 16,
+            Some(_) => 0,
+        };
+        let explained = behaviors.len()
+            == usize::from(filter.is_some())
+                + usize::from(sets(if exit { "hidden" } else { "visible" }));
+        let known = matches!(
+            node.attribute((PRESENTATIONNS, "preset-class")),
+            None | Some("entrance" | "exit")
+        );
+        if id == 0
+            || !known
+            || !explained
+            || (id == 1 && !sets(if exit { "hidden" } else { "visible" }))
+        {
+            rec.dropped(Category::Animations, loc, Reason::NotYetSupported)?;
+            continue;
+        }
+        let Some(&shape) = behaviors
+            .first()
+            .and_then(|n| n.attribute((SMILNS, "targetElement")))
             .and_then(|n| ids.get(n))
         else {
             rec.dropped(Category::Animations, loc, Reason::UnreadableSource)?;
             continue;
         };
-        let mut a = EffectInstance::new(id, effect);
-        let parent = n
-            .ancestors()
-            .find(|p| p.attribute((PRESENTATIONNS, "node-type")).is_some());
-        a.trigger = match parent.and_then(|p| p.attribute((PRESENTATIONNS, "node-type"))) {
+        if behaviors.iter().any(|n| {
+            n.attribute((SMILNS, "targetElement"))
+                .and_then(|t| ids.get(t))
+                != Some(&shape)
+        }) {
+            rec.degraded(Category::Animations, loc, Reason::Approximated)?;
+        }
+        let effect = match (class, id) {
+            ("entr", 1) => Effect::Appear,
+            ("entr", 10) => Effect::Fade,
+            ("entr", 22) => Effect::Wipe,
+            ("entr", 16) => Effect::Split,
+            (class, id) => Effect::Custom(format!("{class}:{id}")),
+        };
+        let mut a = EffectInstance::new(shape, effect);
+        a.trigger = match node.attribute((PRESENTATIONNS, "node-type")) {
             Some("with-previous") => Trigger::WithPrevious,
             Some("after-previous") => Trigger::AfterPrevious,
             _ => Trigger::OnClick,
         };
-        a.delay = parent
-            .and_then(|p| p.attribute((SMILNS, "begin")))
+        a.delay = node
+            .attribute((SMILNS, "begin"))
             .and_then(millis)
             .unwrap_or(0);
-        if let Some(dur) = n.attribute((SMILNS, "dur")) {
+        if let Some(dur) = filter
+            .or_else(|| behaviors.first())
+            .and_then(|n| n.attribute((SMILNS, "dur")))
+        {
             a.duration = millis(dur).map_or(Duration::Indefinite, Duration::Finite);
         }
         seq.add(a);

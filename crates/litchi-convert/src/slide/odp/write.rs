@@ -98,6 +98,7 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
             fills: String::new(),
             gradients: 0,
             bitmap_fills: Default::default(),
+            hidden_layer: false,
         };
         let mut master_styles = AutoStyles::new();
         let mut xml = StylesXml::default();
@@ -121,6 +122,7 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
                 &mut master_styles,
                 m.background.as_ref(),
                 None,
+                false,
                 false,
                 m.header_footer,
                 loc,
@@ -194,6 +196,7 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
                     .or_else(|| layout?.background.as_ref()),
                 s.transition,
                 s.hide_master_shapes || layout.is_some_and(|l| l.hide_master_shapes),
+                s.hidden,
                 master.and_then(|m| m.header_footer),
                 loc,
             )?;
@@ -211,9 +214,6 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
                 );
             }
             body.push_str(&footers[i]);
-            if s.hidden {
-                attr(&mut body, "presentation:visibility", "hidden");
-            }
             body.push('>');
             renderer.shapes(
                 &mut body,
@@ -223,6 +223,21 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
                 &mut styles,
                 None,
             )?;
+            if let Some(seq) = &s.timing {
+                timing::write(&mut body, seq, i, renderer.rec)?;
+            }
+            if let Some(notes) = &s.notes {
+                body.push_str(r#"<presentation:notes><draw:frame presentation:class="notes" svg:x="1cm" svg:y="2cm" svg:width="18cm" svg:height="12cm"><draw:text-box>"#);
+                text::write(
+                    &mut body,
+                    notes,
+                    &mut styles,
+                    Location::NotesPage { slide: i },
+                    renderer.rec,
+                )?;
+                body.push_str("</draw:text-box></draw:frame></presentation:notes>");
+            }
+            // Comments close the page, after its animations and notes.
             for c in &s.comments {
                 let _ = write!(
                     body,
@@ -246,20 +261,6 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
                 )?;
                 body.push_str("</office:annotation>");
             }
-            if let Some(seq) = &s.timing {
-                timing::write(&mut body, seq, i, renderer.rec)?;
-            }
-            if let Some(notes) = &s.notes {
-                body.push_str(r#"<presentation:notes><draw:frame presentation:class="notes" svg:x="1cm" svg:y="2cm" svg:width="18cm" svg:height="12cm"><draw:text-box>"#);
-                text::write(
-                    &mut body,
-                    notes,
-                    &mut styles,
-                    Location::NotesPage { slide: i },
-                    renderer.rec,
-                )?;
-                body.push_str("</draw:text-box></draw:frame></presentation:notes>");
-            }
             body.push_str("</draw:page>");
         }
         if !deck.custom_shows.is_empty() {
@@ -280,6 +281,11 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
             body.push_str("</presentation:settings>");
         }
         xml.styles.push_str(&renderer.fills);
+        if renderer.hidden_layer {
+            xml.master_styles.push_str(&format!(
+                r#"<draw:layer-set><draw:layer draw:name="layout"/><draw:layer draw:name="background"/><draw:layer draw:name="backgroundobjects"/><draw:layer draw:name="controls"/><draw:layer draw:name="measurelines"/><draw:layer draw:name="{HIDDEN_LAYER}" draw:display="none"/></draw:layer-set>"#
+            ));
+        }
         for (path, part) in [
             ("styles.xml", xml.to_xml()),
             (
@@ -375,7 +381,12 @@ struct Renderer<'a, 'b, 'o> {
     fills: String,
     gradients: usize,
     bitmap_fills: std::collections::BTreeSet<usize>,
+    /// Whether a shape is hidden, so the hidden layer must be declared.
+    hidden_layer: bool,
 }
+
+/// The layer hidden shapes are placed on.
+pub(super) const HIDDEN_LAYER: &str = "hidden";
 
 impl Renderer<'_, '_, '_> {
     fn fill(
@@ -450,6 +461,7 @@ impl Renderer<'_, '_, '_> {
         background: Option<&Fill>,
         transition: Option<Transition>,
         hide: bool,
+        hidden: bool,
         hf: Option<HeaderFooter>,
         loc: Location,
     ) -> Result<String> {
@@ -459,6 +471,9 @@ impl Renderer<'_, '_, '_> {
         }
         if hide {
             attr(&mut p, "presentation:background-objects-visible", "false");
+        }
+        if hidden {
+            attr(&mut p, "presentation:visibility", "hidden");
         }
         if let Some(hf) = hf {
             for (k, v) in [
@@ -498,6 +513,7 @@ impl Renderer<'_, '_, '_> {
                 x.y = (group.y as f64 + (x.y as f64 - oy as f64) * sy).round() as i64;
                 x.cx = (x.cx as f64 * sx).round() as i64;
                 x.cy = (x.cy as f64 * sy).round() as i64;
+                place_in_group(&mut x, group);
             }
             let mut common = String::new();
             attr(&mut common, "xml:id", &format!("{prefix}i{}", s.id));
@@ -588,7 +604,9 @@ impl Renderer<'_, '_, '_> {
                 );
             }
             if s.hidden {
-                attr(&mut common, "draw:display", "none");
+                // Shapes have no visibility of their own; a hidden layer holds them.
+                attr(&mut common, "draw:layer", HIDDEN_LAYER);
+                self.hidden_layer = true;
             }
             if s.equation.is_some() {
                 self.rec
@@ -630,7 +648,16 @@ impl Renderer<'_, '_, '_> {
                 );
                 a
             };
-            if x.flip_h || x.flip_v {
+            // Groups pass their flips to their children, custom shapes mirror
+            // their geometry and lines swap their end points.
+            let mirrored = match &s.kind {
+                ShapeKind::Group { .. } | ShapeKind::Connector => true,
+                ShapeKind::Shape { text_box: false } => {
+                    s.placeholder.is_none() && s.geometry.is_some()
+                },
+                _ => false,
+            };
+            if (x.flip_h || x.flip_v) && !mirrored {
                 self.rec
                     .degraded(Category::Shapes, loc, Reason::Approximated)?;
             }
@@ -641,13 +668,25 @@ impl Renderer<'_, '_, '_> {
                     out.push_str("</draw:g>");
                 },
                 ShapeKind::Connector => {
+                    if !matches!(
+                        &s.geometry,
+                        None | Some(Geometry::Preset {
+                            preset: Preset::Line | Preset::StraightConnector1,
+                            ..
+                        })
+                    ) {
+                        // A line runs straight between two points.
+                        self.rec
+                            .degraded(Category::Shapes, loc, Reason::Approximated)?;
+                    }
+                    let [(x1, y1), (x2, y2)] = line_ends(x);
                     let _ = write!(
                         out,
                         r#"<draw:line{common} svg:x1="{}" svg:y1="{}" svg:x2="{}" svg:y2="{}">"#,
-                        emu_to_cm(x.x),
-                        emu_to_cm(x.y),
-                        emu_to_cm(x.x.saturating_add(x.cx)),
-                        emu_to_cm(x.y.saturating_add(x.cy))
+                        emu_to_cm(x1),
+                        emu_to_cm(y1),
+                        emu_to_cm(x2),
+                        emu_to_cm(y2)
                     );
                     if let Some(t) = &s.text {
                         text::write(out, t, styles, loc, self.rec)?;
@@ -669,8 +708,14 @@ impl Renderer<'_, '_, '_> {
                         "draw:custom-shape"
                     };
                     let _ = write!(out, "<{tag}{common}{area}>");
-                    if let Some(desc) = &s.description {
-                        let _ = write!(out, "<svg:desc>{}</svg:desc>", escaped(desc));
+                    // A custom shape opens with its description; a frame ends with it.
+                    let desc = s
+                        .description
+                        .as_ref()
+                        .map(|d| format!("<svg:desc>{}</svg:desc>", escaped(d)))
+                        .unwrap_or_default();
+                    if !frame {
+                        out.push_str(&desc);
                     }
                     match kind {
                         ShapeKind::Picture { image, crop } => {
@@ -718,8 +763,17 @@ impl Renderer<'_, '_, '_> {
                         },
                         ShapeKind::Table(t) => self.table(out, t, styles, loc)?,
                         ShapeKind::Shape { .. } => {
-                            if !frame && let Some(g) = &s.geometry {
-                                let (xml, loss) = geometry::write(g);
+                            if frame {
+                                out.push_str("<draw:text-box>");
+                            }
+                            if let Some(t) = &s.text {
+                                text::write(out, t, styles, loc, self.rec)?;
+                            }
+                            if frame {
+                                out.push_str("</draw:text-box>");
+                            } else if let Some(g) = &s.geometry {
+                                // The geometry follows the text of a custom shape.
+                                let (xml, loss) = geometry::write(g, x.flip_h, x.flip_v);
                                 out.push_str(&xml);
                                 if loss {
                                     self.rec.degraded(
@@ -729,17 +783,11 @@ impl Renderer<'_, '_, '_> {
                                     )?;
                                 }
                             }
-                            if frame {
-                                out.push_str("<draw:text-box>");
-                            }
-                            if let Some(t) = &s.text {
-                                text::write(out, t, styles, loc, self.rec)?;
-                            }
-                            if frame {
-                                out.push_str("</draw:text-box>");
-                            }
                         },
                         _ => {},
+                    }
+                    if frame {
+                        out.push_str(&desc);
                     }
                     let _ = write!(out, "</{tag}>");
                 },
@@ -759,25 +807,34 @@ impl Renderer<'_, '_, '_> {
         loc: Location,
     ) -> Result<()> {
         out.push_str("<table:table>");
+        // Widths and heights must be positive; an empty one is left to the reader.
         for w in &t.columns {
-            let name = styles.style(
-                "table-column",
-                format!(
-                    r#"<style:table-column-properties style:column-width="{}"/>"#,
-                    emu_to_cm(*w)
-                ),
-            );
-            let _ = write!(out, r#"<table:table-column table:style-name="{name}"/>"#);
+            if *w > 0 {
+                let name = styles.style(
+                    "table-column",
+                    format!(
+                        r#"<style:table-column-properties style:column-width="{}"/>"#,
+                        emu_to_cm(*w)
+                    ),
+                );
+                let _ = write!(out, r#"<table:table-column table:style-name="{name}"/>"#);
+            } else {
+                out.push_str("<table:table-column/>");
+            }
         }
         for (height, row) in &t.rows {
-            let name = styles.style(
-                "table-row",
-                format!(
-                    r#"<style:table-row-properties style:row-height="{}"/>"#,
-                    emu_to_cm(*height)
-                ),
-            );
-            let _ = write!(out, r#"<table:table-row table:style-name="{name}">"#);
+            if *height > 0 {
+                let name = styles.style(
+                    "table-row",
+                    format!(
+                        r#"<style:table-row-properties style:row-height="{}"/>"#,
+                        emu_to_cm(*height)
+                    ),
+                );
+                let _ = write!(out, r#"<table:table-row table:style-name="{name}">"#);
+            } else {
+                out.push_str("<table:table-row>");
+            }
             for c in row {
                 if c.grid_span == 0 || c.row_span == 0 {
                     out.push_str("<table:covered-table-cell/>");
@@ -849,4 +906,59 @@ fn picture(out: &mut String, path: &str) {
         out,
         r#"<draw:image xlink:href="{path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>"#
     );
+}
+
+/// Applies the flips and rotation of the enclosing group, whose box is
+/// `group`, to `x`, already scaled into that box. `OpenDocument` groups carry
+/// no transform, so each member takes its place on the page.
+fn place_in_group(x: &mut Xfrm, group: Xfrm) {
+    if !group.flip_h && !group.flip_v && group.rotation == 0 {
+        return;
+    }
+    let (gx, gy) = (
+        group.x as f64 + group.cx as f64 / 2.,
+        group.y as f64 + group.cy as f64 / 2.,
+    );
+    let (mut px, mut py) = (x.x as f64 + x.cx as f64 / 2., x.y as f64 + x.cy as f64 / 2.);
+    let mut rotation = i64::from(x.rotation);
+    if group.flip_h {
+        px = 2. * gx - px;
+        x.flip_h = !x.flip_h;
+        rotation = -rotation;
+    }
+    if group.flip_v {
+        py = 2. * gy - py;
+        x.flip_v = !x.flip_v;
+        rotation = -rotation;
+    }
+    if group.rotation != 0 {
+        // Clockwise on a page whose y axis points down.
+        let theta = (f64::from(group.rotation) / 60_000.).to_radians();
+        let (dx, dy) = (px - gx, py - gy);
+        px = gx + dx * theta.cos() - dy * theta.sin();
+        py = gy + dx * theta.sin() + dy * theta.cos();
+        rotation += i64::from(group.rotation);
+    }
+    x.rotation = rotation.rem_euclid(21_600_000) as i32;
+    x.x = (px - x.cx as f64 / 2.).round() as i64;
+    x.y = (py - x.cy as f64 / 2.).round() as i64;
+}
+
+/// The start and end of a line drawn from the top left to the bottom right
+/// of its box, after the box's flips and rotation.
+fn line_ends(x: Xfrm) -> [(i64, i64); 2] {
+    let (w, h) = (x.cx as f64 / 2., x.cy as f64 / 2.);
+    let (cx, cy) = (x.x as f64 + w, x.y as f64 + h);
+    let theta = (f64::from(x.rotation) / 60_000.).to_radians();
+    let end = |sx: f64, sy: f64| {
+        let (dx, dy) = (
+            if x.flip_h { -sx } else { sx } * w,
+            if x.flip_v { -sy } else { sy } * h,
+        );
+        (
+            (cx + dx * theta.cos() - dy * theta.sin()).round() as i64,
+            (cy + dx * theta.sin() + dy * theta.cos()).round() as i64,
+        )
+    };
+    [end(-1., -1.), end(1., 1.)]
 }

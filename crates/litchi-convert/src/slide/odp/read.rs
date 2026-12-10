@@ -3,7 +3,7 @@
 use super::*;
 use crate::shared::odf::{
     package::Kind,
-    read::{Styles, child, document, package, paragraph},
+    read::{Styles, child, document, limit, package, paragraph},
 };
 use crate::{
     Category, Error, FileFormat, Location, Reason, Result, ShapeContainer, report::Recorder,
@@ -18,10 +18,7 @@ pub(in crate::slide) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Sou
     let pkg = package(input, Kind::Presentation, rec.options())?;
     let content = document(pkg.content_xml(), FORMAT)?;
     let common = pkg.styles_xml().map(|s| document(s, FORMAT)).transpose()?;
-    audit::input(&content, rec)?;
-    if let Some(d) = &common {
-        audit::input(d, rec)?;
-    }
+    audit::input(&common.iter().chain([&content]).collect::<Vec<_>>(), rec)?;
     let styles = Styles::new(common.iter().chain([&content]));
     let mut reader = Reader {
         pkg: &pkg,
@@ -31,6 +28,17 @@ pub(in crate::slide) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Sou
         paths: HashMap::new(),
         ids: HashMap::new(),
         next: 2,
+        depth: 0,
+        hidden_layers: common
+            .iter()
+            .chain([&content])
+            .flat_map(|d| d.descendants())
+            .filter(|n| {
+                n.has_tag_name((DRAWNS, "layer"))
+                    && n.attribute((DRAWNS, "display")) == Some("none")
+            })
+            .filter_map(|n| n.attribute((DRAWNS, "name")))
+            .collect(),
     };
     let mut deck = Deck {
         width: 9_144_000,
@@ -164,7 +172,18 @@ pub(in crate::slide) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Sou
         let mut slide = Slide {
             master,
             layout,
-            hidden: n.attribute((PRESENTATIONNS, "visibility")) == Some("hidden"),
+            // ODF keeps the flag on the drawing-page style; older writers put
+            // it on the page itself.
+            hidden: styles
+                .property(
+                    "drawing-page",
+                    style,
+                    "drawing-page-properties",
+                    PRESENTATIONNS,
+                    "visibility",
+                )
+                .or_else(|| n.attribute((PRESENTATIONNS, "visibility")))
+                == Some("hidden"),
             hide_master_shapes: styles.property(
                 "drawing-page",
                 style,
@@ -305,9 +324,33 @@ struct Reader<'a, 's, 'o> {
     paths: HashMap<String, ImageRef>,
     ids: HashMap<String, u32>,
     next: u32,
+    /// The groups and links enclosing the shapes being read.
+    depth: u64,
+    /// The layers the document does not display.
+    hidden_layers: Vec<&'s str>,
 }
 
+/// The deepest nesting of groups and shape links read from a page.
+const MAX_GROUP_DEPTH: u64 = 128;
+
 impl Reader<'_, '_, '_> {
+    /// Reads the shapes of a group or link, refusing nesting deeper than
+    /// [`MAX_GROUP_DEPTH`] so the recursion stays bounded.
+    fn nested(&mut self, parent: Node<'_, '_>, container: ShapeContainer) -> Result<Vec<Shape>> {
+        if self.depth >= MAX_GROUP_DEPTH {
+            return Err(limit(
+                FORMAT,
+                litchi_odf_common::SemanticLimitKind::Depth,
+                self.depth + 1,
+                MAX_GROUP_DEPTH,
+            ));
+        }
+        self.depth += 1;
+        let shapes = self.shapes(parent, container);
+        self.depth -= 1;
+        shapes
+    }
+
     fn shapes(&mut self, parent: Node<'_, '_>, container: ShapeContainer) -> Result<Vec<Shape>> {
         let mut shapes = Vec::new();
         for n in parent.children().filter(Node::is_element) {
@@ -323,7 +366,7 @@ impl Reader<'_, '_, '_> {
                 continue;
             }
             if n.has_tag_name((DRAWNS, "a")) {
-                let mut linked = self.shapes(n, container)?;
+                let mut linked = self.nested(n, container)?;
                 for s in &mut linked {
                     s.click = n
                         .attribute((XLINKNS, "href"))
@@ -346,7 +389,7 @@ impl Reader<'_, '_, '_> {
             let mut geom = None;
             let kind = match n.tag_name().name() {
                 "g" => {
-                    let children = self.shapes(n, container)?;
+                    let children = self.nested(n, container)?;
                     let mut bounds = None::<(i64, i64, i64, i64)>;
                     for x in children.iter().filter_map(|s| s.xfrm) {
                         let rect = (x.x, x.y, x.x.saturating_add(x.cx), x.y.saturating_add(x.cy));
@@ -377,7 +420,12 @@ impl Reader<'_, '_, '_> {
                 | "polyline" | "path" => {
                     body = Some(text::read(n, self.styles)?);
                     geom = if let Some(g) = child(n, DRAWNS, "enhanced-geometry") {
-                        geometry::read(g)
+                        let read = geometry::read(g);
+                        if read.as_ref().is_some_and(|(_, loss)| *loss) {
+                            self.rec
+                                .degraded(Category::Shapes, loc, Reason::Approximated)?;
+                        }
+                        read.map(|(g, _)| g)
                     } else {
                         match n.tag_name().name() {
                             "rect" => Some(Preset::Rect),
@@ -397,6 +445,21 @@ impl Reader<'_, '_, '_> {
                 },
                 "line" | "connector" => {
                     body = Some(text::read(n, self.styles)?);
+                    let preset = match (n.tag_name().name(), n.attribute((DRAWNS, "type"))) {
+                        ("line", _) => Preset::Line,
+                        (_, Some("line")) => Preset::StraightConnector1,
+                        (_, Some("curve")) => Preset::CurvedConnector3,
+                        (_, Some("lines")) => {
+                            self.rec
+                                .degraded(Category::Shapes, loc, Reason::Approximated)?;
+                            Preset::BentConnector3
+                        },
+                        _ => Preset::BentConnector3,
+                    };
+                    geom = Some(Geometry::Preset {
+                        preset,
+                        adjust: vec![],
+                    });
                     ShapeKind::Connector
                 },
                 "page-thumbnail" => ShapeKind::Shape { text_box: false },
@@ -436,6 +499,12 @@ impl Reader<'_, '_, '_> {
                     ..Default::default()
                 });
             }
+            if let Some(g) = child(n, DRAWNS, "enhanced-geometry")
+                && let Some(x) = &mut s.xfrm
+            {
+                x.flip_h ^= g.attribute((DRAWNS, "mirror-horizontal")) == Some("true");
+                x.flip_v ^= g.attribute((DRAWNS, "mirror-vertical")) == Some("true");
+            }
             if let Some(t) = n.attribute((DRAWNS, "transform")) {
                 if let Some(x) = read_transform(t, s.xfrm.unwrap_or_default()) {
                     s.xfrm = Some(x);
@@ -455,7 +524,9 @@ impl Reader<'_, '_, '_> {
                     kind,
                     index: shapes.len() as u32,
                 });
-            s.hidden = n.attribute((DRAWNS, "display")) == Some("none");
+            s.hidden = n.attribute((DRAWNS, "display")) == Some("none")
+                || n.attribute((DRAWNS, "layer"))
+                    .is_some_and(|l| self.hidden_layers.contains(&l));
             let (family, name) = if let Some(s) = n.attribute((PRESENTATIONNS, "style-name")) {
                 ("presentation", s)
             } else {

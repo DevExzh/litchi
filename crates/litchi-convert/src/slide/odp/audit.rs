@@ -4,9 +4,110 @@ use super::*;
 use crate::{Category, Location, Reason, Result, report::Recorder};
 use litchi_odf_common::namespace::*;
 use roxmltree::Document;
+use std::collections::{HashMap, HashSet};
 
-pub(super) fn input(doc: &Document<'_>, rec: &mut Recorder<'_>) -> Result<()> {
-    for n in doc.descendants().filter(Node::is_element) {
+/// The names of the styles the document's pages, masters and shapes use,
+/// with the styles they inherit from. Styles nothing uses lose nothing.
+fn used_styles<'a>(docs: &[&'a Document<'a>]) -> HashSet<&'a str> {
+    let in_style = |n: &Node<'_, '_>| {
+        n.ancestors().any(|a| {
+            a.has_tag_name((STYLENS, "style"))
+                || a.has_tag_name((STYLENS, "default-style"))
+                || a.has_tag_name((TEXTNS, "list-style"))
+        })
+    };
+    let mut parents = HashMap::new();
+    let mut used = HashSet::new();
+    for doc in docs {
+        for n in doc.descendants().filter(Node::is_element) {
+            if n.has_tag_name((STYLENS, "style"))
+                && let (Some(name), Some(parent)) = (
+                    n.attribute((STYLENS, "name")),
+                    n.attribute((STYLENS, "parent-style-name")),
+                )
+            {
+                parents.insert(name, parent);
+            }
+            if in_style(&n) {
+                continue;
+            }
+            used.extend(
+                n.attributes()
+                    .filter(|a| a.name().ends_with("style-name"))
+                    .map(|a| a.value()),
+            );
+        }
+    }
+    let mut pending: Vec<_> = used.iter().copied().collect();
+    while let Some(name) = pending.pop() {
+        if let Some(&parent) = parents.get(name)
+            && used.insert(parent)
+        {
+            pending.push(parent);
+        }
+    }
+    used
+}
+
+/// Whether a style property the converter does not read leaves the drawing
+/// unchanged: a value meaning "off", a script variant matching its Western
+/// value, or a font matching hint.
+fn lossless(n: Node<'_, '_>, name: &str, value: &str) -> bool {
+    if matches!(
+        value,
+        "none"
+            | "normal"
+            | "false"
+            | "0"
+            | "0cm"
+            | "0in"
+            | "0pt"
+            | "0%"
+            | "100%"
+            | "transparent"
+            | "hidden"
+            | "font-color"
+    ) {
+        return true;
+    }
+    if let Some(western) = name
+        .strip_suffix("-asian")
+        .or_else(|| name.strip_suffix("-complex"))
+    {
+        let same = |w: &str| n.attributes().any(|a| a.name() == w && a.value() == value);
+        if same(western) || western.starts_with("font-family-generic") || western == "font-pitch" {
+            return true;
+        }
+    }
+    matches!(
+        (name, value),
+        (
+            "font-family-generic"
+                | "font-pitch"
+                | "letter-kerning"
+                | "use-window-font-color"
+                | "auto-grow-height"
+                | "min-height",
+            _
+        ) | ("textarea-horizontal-align", "justify")
+            | ("background-visible", "true")
+            | ("background-size", "full")
+    ) || (name.starts_with("shadow-")
+        && n.attributes()
+            .all(|a| a.name() != "shadow" || a.value() == "hidden"))
+        || (name.starts_with("marker-")
+            && !n
+                .attributes()
+                .any(|a| matches!(a.name(), "marker-start" | "marker-end")))
+}
+
+pub(super) fn input(docs: &[&Document<'_>], rec: &mut Recorder<'_>) -> Result<()> {
+    let used = used_styles(docs);
+    for n in docs
+        .iter()
+        .flat_map(|d| d.descendants())
+        .filter(Node::is_element)
+    {
         let ns = n.tag_name().namespace();
         let tag = n.tag_name().name();
         let cat = match (ns, tag) {
@@ -57,6 +158,7 @@ pub(super) fn input(doc: &Document<'_>, rec: &mut Recorder<'_>) -> Result<()> {
                         "repeat",
                         "opacity",
                         "background-objects-visible",
+                        "visibility",
                         "display-page-number",
                         "display-header",
                         "display-footer",
@@ -99,7 +201,13 @@ pub(super) fn input(doc: &Document<'_>, rec: &mut Recorder<'_>) -> Result<()> {
                         "border-bottom",
                     ][..],
                 };
-                if n.attributes().all(|a| known.contains(&a.name())) {
+                let style = n.parent().filter(|p| p.has_tag_name((STYLENS, "style")));
+                if style
+                    .and_then(|p| p.attribute((STYLENS, "name")))
+                    .is_none_or(|name| !used.contains(name))
+                    || n.attributes()
+                        .all(|a| known.contains(&a.name()) || lossless(n, a.name(), a.value()))
+                {
                     continue;
                 }
                 match tag {
@@ -186,7 +294,7 @@ pub(super) fn text(body: &TextBody, loc: Location, rec: &mut Recorder<'_>) -> Re
     Ok(())
 }
 
-type Words = std::collections::HashMap<String, usize>;
+type Words = HashMap<String, usize>;
 
 pub(in crate::slide) struct SlideText {
     drawing: Words,

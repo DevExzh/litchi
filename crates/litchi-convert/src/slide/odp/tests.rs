@@ -225,3 +225,281 @@ fn ppt_paragraph_styles_keep_an_explicit_final_empty_paragraph() {
         .unwrap();
     assert_eq!(text.text(), "textbox\n\n");
 }
+
+fn odp(styles: &str, page: &str) -> Vec<u8> {
+    crate::shared::odf::package::sample(
+        crate::shared::odf::package::Kind::Presentation,
+        styles,
+        &format!(r#"<draw:page draw:name="p1" draw:style-name="dp1">{page}</draw:page>"#),
+    )
+}
+
+fn deck_of(input: &[u8]) -> (Deck, crate::Report) {
+    let options = Options::new();
+    let mut rec = Recorder::new(&options);
+    let deck = read(input, &mut rec).unwrap().deck;
+    (deck, rec.finish(()).report)
+}
+
+fn refusal(input: &[u8]) -> String {
+    let options = Options::new();
+    let error = read(input, &mut Recorder::new(&options)).err().unwrap();
+    assert!(matches!(error, crate::Error::Read { .. }), "{error:?}");
+    format!("{error:?}")
+}
+
+fn content(odp: &[u8]) -> String {
+    litchi_odp::Package::from_bytes(odp)
+        .unwrap()
+        .presentation()
+        .unwrap()
+        .content_xml()
+        .to_owned()
+}
+
+const BOX: &str = r#"<draw:custom-shape svg:x="1cm" svg:y="1cm" svg:width="2cm" svg:height="2cm"><text:p>x</text:p><draw:enhanced-geometry draw:type="rectangle"/></draw:custom-shape>"#;
+
+fn nest(depth: usize) -> String {
+    let mut g = BOX.to_owned();
+    for _ in 0..depth {
+        g = format!("<draw:g>{g}</draw:g>");
+    }
+    g
+}
+
+#[test]
+fn deep_groups_and_space_runs_are_refused_without_exhausting_the_process() {
+    assert!(refusal(&odp("", &nest(20_000))).contains("Depth"));
+    // Within the XML ceiling but beyond the group ceiling.
+    assert!(refusal(&odp("", &nest(300))).contains("Depth"));
+    let (deck, _) = deck_of(&odp("", &nest(20)));
+    assert_eq!(deck.slides[0].shapes.len(), 1);
+    let spaces = format!(
+        r#"<draw:frame svg:x="1cm" svg:y="1cm" svg:width="2cm" svg:height="2cm"><draw:text-box><text:p>{}</text:p></draw:text-box></draw:frame>"#,
+        r#"<text:s text:c="200000000"/>"#.repeat(30)
+    );
+    assert!(refusal(&odp("", &spaces)).contains("ContentBytes"));
+    // Every paragraph draws on the same allowance.
+    let half = crate::shared::odf::read::MAX_EXPANDED_SPACES / 2 + 1;
+    let frame = format!(
+        r#"<draw:frame svg:x="1cm" svg:y="1cm" svg:width="2cm" svg:height="2cm"><draw:text-box><text:p><text:s text:c="{half}"/></text:p></draw:text-box></draw:frame>"#
+    );
+    assert!(refusal(&odp("", &frame.repeat(2))).contains("ContentBytes"));
+}
+
+#[test]
+fn lines_keep_their_direction_and_shapes_their_mirroring() {
+    let page = concat!(
+        r#"<draw:line svg:x1="20cm" svg:y1="2cm" svg:x2="14cm" svg:y2="8cm"/>"#,
+        r#"<draw:custom-shape svg:x="1cm" svg:y="1cm" svg:width="2cm" svg:height="2cm"><draw:enhanced-geometry draw:type="right-triangle" draw:mirror-horizontal="true"/></draw:custom-shape>"#,
+        r#"<draw:custom-shape svg:x="4cm" svg:y="1cm" svg:width="2cm" svg:height="2cm"><draw:enhanced-geometry draw:type="round-rectangle" draw:modifiers="10800"/></draw:custom-shape>"#,
+    );
+    let (deck, report) = deck_of(&odp("", page));
+    assert!(report.findings().is_empty(), "{:?}", report.findings());
+    let shapes = &deck.slides[0].shapes;
+    let line = shapes[0].xfrm.unwrap();
+    assert!(line.flip_h && !line.flip_v);
+    assert!(matches!(
+        shapes[0].geometry,
+        Some(Geometry::Preset {
+            preset: Preset::Line,
+            ..
+        })
+    ));
+    assert!(shapes[1].xfrm.unwrap().flip_h);
+    assert!(matches!(
+        &shapes[2].geometry,
+        Some(Geometry::Preset { preset: Preset::RoundRect, adjust }) if adjust == &[("adj".to_owned(), 50_000)]
+    ));
+    let pptx = roundtrip(&odp("", page), FileFormat::Pptx);
+    let xml = content(&roundtrip(&pptx, FileFormat::Odp));
+    assert!(xml.contains(r#"svg:x1="20cm" svg:y1="2cm" svg:x2="14cm" svg:y2="8cm""#));
+    assert!(xml.contains(r#"draw:type="right-triangle" draw:mirror-horizontal="true""#));
+    assert!(xml.contains(r#"draw:type="round-rectangle" draw:modifiers="10800""#));
+}
+
+#[test]
+fn presets_draw_and_text_precedes_geometry() {
+    let options = Options::new();
+    let shape = |id, preset: &str| {
+        let mut s = Shape::new(id, ShapeKind::Shape { text_box: false });
+        s.xfrm = Some(Xfrm {
+            cx: 720_000,
+            cy: 360_000,
+            ..Default::default()
+        });
+        s.geometry = Some(Geometry::Preset {
+            preset: preset.parse().unwrap(),
+            adjust: vec![],
+        });
+        s.text = Some(TextBody::plain("t"));
+        s.description = Some("alt".into());
+        s
+    };
+    let deck = Deck {
+        slides: vec![Slide {
+            shapes: vec![shape(2, "rightArrow"), shape(3, "line"), shape(4, "wave")],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut rec = Recorder::new(&options);
+    let xml = content(&write(deck.clone().into(), &mut rec).unwrap());
+    assert!(xml.contains(r#"draw:type="right-arrow""#));
+    assert!(xml.contains(r#"draw:enhanced-path="M 0 0 L 21600 21600 F N""#));
+    assert!(xml.contains(r#"draw:type="ooxml-wave" draw:enhanced-path"#));
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    for shape in doc
+        .descendants()
+        .filter(|n| n.tag_name().name() == "custom-shape")
+    {
+        let order: Vec<_> = shape
+            .children()
+            .filter(|n| n.is_element())
+            .map(|n| n.tag_name().name())
+            .collect();
+        assert_eq!(order, ["desc", "p", "enhanced-geometry"]);
+    }
+    let report = rec.finish(()).report;
+    assert_eq!(report.findings().len(), 1, "{:?}", report.findings());
+}
+
+#[test]
+fn rotated_groups_place_their_members_on_the_page() {
+    let options = Options::new();
+    let member = |id, x| {
+        let mut s = Shape::new(id, ShapeKind::Shape { text_box: false });
+        s.xfrm = Some(Xfrm {
+            x,
+            y: 0,
+            cx: 100,
+            cy: 100,
+            ..Default::default()
+        });
+        s.geometry = Some(Geometry::Preset {
+            preset: Preset::Rect,
+            adjust: vec![],
+        });
+        s
+    };
+    let mut group = Shape::new(
+        2,
+        ShapeKind::Group {
+            children: vec![member(3, 0), member(4, 900)],
+            child: (0, 0, 1000, 100),
+        },
+    );
+    group.xfrm = Some(Xfrm {
+        x: 1_000_000,
+        y: 1_000_000,
+        cx: 1000,
+        cy: 100,
+        rotation: 90 * 60_000,
+        ..Default::default()
+    });
+    let deck = Deck {
+        slides: vec![Slide {
+            shapes: vec![group],
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let mut rec = Recorder::new(&options);
+    let odp = write(deck.clone().into(), &mut rec).unwrap();
+    let (back, _) = deck_of(&odp);
+    let ShapeKind::Group { children, .. } = &back.slides[0].shapes[0].kind else {
+        panic!()
+    };
+    // The members stack vertically about the group's centre.
+    let centres: Vec<_> = children
+        .iter()
+        .map(|c| {
+            let x = c.xfrm.unwrap();
+            assert_eq!(x.rotation, 90 * 60_000);
+            (
+                (x.x + x.cx / 2 - 1_000_500).abs() < 2,
+                x.y + x.cy / 2 - 1_000_050,
+            )
+        })
+        .collect();
+    assert!(centres[0].0 && centres[1].0);
+    assert!((centres[0].1 + 450).abs() < 2 && (centres[1].1 - 450).abs() < 2);
+}
+
+#[test]
+fn hidden_slides_use_the_drawing_page_style() {
+    let style = r#"<style:style style:name="dp1" style:family="drawing-page"><style:drawing-page-properties presentation:visibility="hidden"/></style:style>"#;
+    let (deck, _) = deck_of(&odp(style, BOX));
+    assert!(deck.slides[0].hidden);
+    let options = Options::new();
+    let xml = content(&write(deck.clone().into(), &mut Recorder::new(&options)).unwrap());
+    let doc = roxmltree::Document::parse(&xml).unwrap();
+    let page = doc
+        .descendants()
+        .find(|n| n.tag_name().name() == "page")
+        .unwrap();
+    assert!(page.attributes().all(|a| a.name() != "visibility"));
+    assert!(xml.contains(r#"<style:drawing-page-properties presentation:visibility="hidden"/>"#));
+}
+
+#[test]
+fn impress_effect_nodes_are_one_effect_each_and_exits_stay_exits() {
+    use litchi_pptx::animations::Effect;
+    let page = concat!(
+        r#"<draw:custom-shape xml:id="id1" svg:x="1cm" svg:y="1cm" svg:width="2cm" svg:height="2cm"><text:p>a</text:p><draw:enhanced-geometry draw:type="rectangle"/></draw:custom-shape>"#,
+        r#"<draw:custom-shape xml:id="id2" svg:x="4cm" svg:y="1cm" svg:width="2cm" svg:height="2cm"><text:p>b</text:p><draw:enhanced-geometry draw:type="rectangle"/></draw:custom-shape>"#,
+        r#"<anim:par presentation:node-type="timing-root"><anim:seq presentation:node-type="main-sequence">"#,
+        r#"<anim:par smil:begin="next"><anim:par smil:begin="0s"><anim:par smil:begin="0s" smil:fill="hold" presentation:node-type="on-click" presentation:preset-class="entrance" presentation:preset-id="ooo-entrance-fade-in"><anim:set smil:begin="0s" smil:dur="0.001s" smil:fill="hold" smil:targetElement="id1" smil:attributeName="visibility" smil:to="visible"/><anim:transitionFilter smil:dur="0.5s" smil:targetElement="id1" smil:type="fade" smil:subtype="crossfade"/></anim:par></anim:par></anim:par>"#,
+        r#"<anim:par smil:begin="next"><anim:par smil:begin="0s"><anim:par smil:begin="0s" smil:fill="hold" presentation:node-type="on-click" presentation:preset-class="exit" presentation:preset-id="ooo-exit-fade-out"><anim:transitionFilter smil:dur="0.5s" smil:targetElement="id2" smil:type="fade" smil:subtype="crossfade" smil:mode="out"/><anim:set smil:begin="0.5s" smil:dur="0.001s" smil:fill="hold" smil:targetElement="id2" smil:attributeName="visibility" smil:to="hidden"/></anim:par></anim:par></anim:par>"#,
+        r#"</anim:seq></anim:par>"#,
+    );
+    let (deck, report) = deck_of(&odp("", page));
+    assert!(report.findings().is_empty(), "{:?}", report.findings());
+    let effects = &deck.slides[0].timing.as_ref().unwrap().animations;
+    assert_eq!(effects.len(), 2);
+    assert_eq!(
+        (effects[0].shape_id, &effects[0].effect),
+        (2, &Effect::Fade)
+    );
+    assert_eq!(
+        (effects[1].shape_id, &effects[1].effect),
+        (3, &Effect::Custom("exit:10".into()))
+    );
+    let options = Options::new();
+    let xml = content(&write(deck.clone().into(), &mut Recorder::new(&options)).unwrap());
+    assert!(xml.contains(
+        r#"presentation:preset-class="exit" presentation:preset-id="ooo-exit-fade-out""#
+    ));
+    assert!(xml.contains(r#"smil:mode="out""#));
+    let (again, _) = deck_of(&write(deck.clone().into(), &mut Recorder::new(&options)).unwrap());
+    assert_eq!(
+        &again.slides[0].timing.as_ref().unwrap().animations,
+        effects
+    );
+}
+
+#[test]
+fn unused_default_styles_report_nothing() {
+    let styles = r#"<style:style style:name="unused" style:family="graphic"><style:graphic-properties draw:shadow="visible" draw:fill-hatch-name="x"/></style:style><style:style style:name="used" style:family="graphic"><style:graphic-properties draw:shadow="visible"/></style:style>"#;
+    let (_, report) = deck_of(&odp(styles, BOX));
+    assert!(report.findings().is_empty(), "{:?}", report.findings());
+    let used = BOX.replace(
+        "<draw:custom-shape ",
+        r#"<draw:custom-shape draw:style-name="used" "#,
+    );
+    let (_, report) = deck_of(&odp(styles, &used));
+    assert_eq!(report.findings().len(), 1);
+}
+
+#[test]
+fn hidden_shapes_sit_on_a_hidden_layer() {
+    let (mut deck, _) = deck_of(&odp("", BOX));
+    deck.slides[0].shapes[0].hidden = true;
+    let options = Options::new();
+    let bytes = write(deck.clone().into(), &mut Recorder::new(&options)).unwrap();
+    let xml = content(&bytes);
+    assert!(xml.contains(r#"draw:layer="hidden""#));
+    assert!(!xml.contains("draw:display"));
+    let (back, _) = deck_of(&bytes);
+    assert!(back.slides[0].shapes[0].hidden);
+}
