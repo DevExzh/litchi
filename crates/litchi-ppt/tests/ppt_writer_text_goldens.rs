@@ -304,7 +304,7 @@ fn fresh_ppt_writer_text_paths_match_the_pinned_goldens() {
         (
             "mixed_slide_children",
             mixed_slide_children,
-            "7f01d566f33bc15c14dda5c6e330c7bb119beb1b572ccf67740cc336956d2ead",
+            "1054b1c95de6bd9ec7d1da7c9b0185892a0bb75915a41425471488fbba898234",
         ),
         (
             "saved_with_notes",

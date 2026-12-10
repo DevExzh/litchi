@@ -78,7 +78,14 @@ fn cell_fill_and_border_are_emitted_as_native_shape_properties() {
         })
         .collect();
     assert!(properties.contains(&(0x0181, 0x0033_2211)));
-    assert!(properties.contains(&(0x01C0, 0x0066_5544)));
+    assert!(!properties.iter().any(|(id, _)| *id == 0x01c0));
+    let border = &shape.children()[1];
+    assert_eq!(
+        border.props().get_int(litchi_odraw::prop::Id::LineColor),
+        Some(0x0066_5544)
+    );
+    let anchor = border.anchor().unwrap();
+    assert_eq!(anchor.top, anchor.bottom);
 }
 
 #[test]

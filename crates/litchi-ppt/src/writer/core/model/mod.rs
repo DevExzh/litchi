@@ -319,6 +319,11 @@ impl Default for ShapeProperties {
 pub(super) struct WritableSlide {
     /// Index of the main master this slide follows.
     pub(super) master_index: usize,
+    pub(super) layout: crate::writer::spec::SlideLayoutType,
+    pub(super) layout_placeholders: [u8; 8],
+    pub(super) show_master_shapes: bool,
+    /// Explicit fill on the slide background shape ([MS-PPT] 2.5.2).
+    pub(super) background: Option<FillStyle>,
     /// Shapes on this slide
     pub(super) shapes: Vec<WritableShape>,
     /// Native nested OfficeArt groups.
@@ -336,6 +341,8 @@ pub(super) struct WritableSlide {
     pub(super) notes_page: Option<NotesPage>,
     /// Slide comments
     pub(super) comments: Vec<SlideComment>,
+    pub(super) animation_tree: Vec<u8>,
+    pub(super) animation_builds: Vec<u8>,
     /// Per-slide timing (auto-advance, hidden, etc.)
     pub(super) timing: Option<SlideTiming>,
     /// Slide transition effect; owns the `SSSlideInfoAtom` record when set.
@@ -406,6 +413,8 @@ pub struct Builder {
     /// Number of typed main-master drafts. The writer always keeps one
     /// default master for compatibility with existing callers.
     pub(super) master_count: usize,
+    pub(super) master_shapes: Vec<Option<Vec<WritableShape>>>,
+    pub(super) title_parents: Vec<Option<usize>>,
     pub(super) master_header_footers: Vec<Option<HeaderFooter>>,
     pub(super) master_content: Vec<Vec<crate::writer::master_drawing::MasterContent>>,
     /// Presentation properties for the `\x05SummaryInformation` and

@@ -11,7 +11,9 @@ use super::super::{
 };
 use super::shapes::append_user_shape_container;
 use super::wire::EscherBuilder;
+use crate::writer::FillStyle;
 use crate::writer::records::InPlaceRecord;
+use litchi_odraw::write::Property;
 
 /// Creates the file-level `DggContainer` without a BLIP store.
 #[cfg(test)]
@@ -191,7 +193,15 @@ pub(crate) fn append_dg_container_with_charts(
     tables: &[crate::writer::table::PositionedTable],
     charts: &[crate::writer::chart::ChartFrame],
 ) -> Result<(), Error> {
-    append_dg_container_with_charts_and_groups(output, drawing_id, shapes, tables, charts, &[])
+    append_dg_container_with_charts_and_groups(
+        output,
+        drawing_id,
+        shapes,
+        tables,
+        charts,
+        &[],
+        None,
+    )
 }
 
 /// Appends a drawing container with flat shapes, tables, charts and nested
@@ -203,6 +213,7 @@ pub(crate) fn append_dg_container_with_charts_and_groups(
     tables: &[crate::writer::table::PositionedTable],
     charts: &[crate::writer::chart::ChartFrame],
     groups: &[GroupShape],
+    background: Option<&FillStyle>,
 ) -> Result<(), Error> {
     InPlaceRecord::write(
         output,
@@ -218,6 +229,7 @@ pub(crate) fn append_dg_container_with_charts_and_groups(
                 tables,
                 charts,
                 groups,
+                background,
             )
         },
     )
@@ -236,7 +248,9 @@ pub(crate) fn create_blank_dg_container(drawing_id: u32, spid_base: u32) -> Resu
         header_version::CONTAINER,
         0,
         record_type::DG_CONTAINER,
-        |output| append_dg_container_children(output, drawing_id, spid_base, &[], &[], &[], &[]),
+        |output| {
+            append_dg_container_children(output, drawing_id, spid_base, &[], &[], &[], &[], None)
+        },
     )?;
     Ok(output)
 }
@@ -244,6 +258,10 @@ pub(crate) fn create_blank_dg_container(drawing_id: u32, spid_base: u32) -> Resu
 /// Appends the children of the `DgContainer` [`append_dg_container_with_charts`]
 /// writes: the `Dg`, the root `SpgrContainer` in place, then the background
 /// shape.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "typed drawing children share their parent's identifier allocation"
+)]
 fn append_dg_container_children(
     output: &mut Vec<u8>,
     drawing_id: u32,
@@ -252,6 +270,7 @@ fn append_dg_container_children(
     tables: &[crate::writer::table::PositionedTable],
     charts: &[crate::writer::chart::ChartFrame],
     groups: &[GroupShape],
+    background: Option<&FillStyle>,
 ) -> Result<(), Error> {
     let table_shape_count: u32 = tables.iter().map(|table| table.table.shape_count()).sum();
     let shape_count = u32::try_from(shapes.len()).unwrap_or(u32::MAX);
@@ -323,14 +342,32 @@ fn append_dg_container_children(
         EscherBuilder::new(header_version::SP, shape_type::RECTANGLE, record_type::SP);
     background_shape.add_data(Sp::background(bg_spid).as_bytes());
     background_container.add_data(&background_shape.build()?);
+    let custom;
+    let properties = if let Some(fill) = background {
+        // Replace the default fill properties while keeping the shape and line flags.
+        let mut entries: Vec<_> = fill
+            .build_properties()
+            .into_iter()
+            .map(|(id, value)| Property::new(id, value))
+            .collect();
+        entries.extend(
+            BG_SHAPE_PROPERTIES
+                .iter()
+                .copied()
+                .filter(|p| !(384..=447).contains(&p.raw_id())),
+        );
+        entries.sort_unstable_by_key(|p| p.raw_id() & 0x3fff);
+        custom = entries;
+        custom.as_slice()
+    } else {
+        &BG_SHAPE_PROPERTIES
+    };
     let mut opt = EscherBuilder::new(
         header_version::OPT,
-        BG_SHAPE_PROPERTIES.len() as u16,
+        properties.len() as u16,
         record_type::OPT,
     );
-    for property in &BG_SHAPE_PROPERTIES {
-        opt.add_data(property.as_bytes());
-    }
+    opt.add_data(properties.as_bytes());
     background_container.add_data(&opt.build()?);
     output.extend_from_slice(&background_container.build()?);
     Ok(())
