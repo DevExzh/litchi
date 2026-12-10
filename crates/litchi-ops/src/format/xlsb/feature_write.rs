@@ -3425,7 +3425,7 @@ pub(super) fn feature_kind(name: &str, props: &Props<'_>) -> Option<(Kind, Optio
     features::is_feature(kind).then_some((kind, None))
 }
 
-fn cell_link_key(key: &str) -> Option<&'static str> {
+pub(super) fn cell_link_key(key: &str) -> Option<&'static str> {
     if ["link", "url"].iter().any(|v| key.eq_ignore_ascii_case(v)) {
         Some("link")
     } else if ["tooltip", "screentip"]

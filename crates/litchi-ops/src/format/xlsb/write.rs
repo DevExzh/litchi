@@ -2965,22 +2965,20 @@ pub(crate) mod coalesce {
         ) -> Result<Option<Plan>> {
             self.check_source_for_replay()?;
             let result = (|| {
-                let Some(path) = target.path() else {
-                    return Ok(None);
-                };
-                let Some(step) = path.path().steps().last() else {
-                    return Ok(None);
-                };
-                if step.cell_ref().is_none() {
+                if !super::direct_cell_path(target) {
                     return Ok(None);
                 }
-                let assignments = match admit_cell_properties(props, limits) {
-                    Ok(assignments) => assignments,
-                    Err(error) if error.code() == Code::UnsupportedProperty => {
-                        return Err(error);
-                    },
-                    Err(error) => return Err(error),
-                };
+                // A hyperlink or merge uses its own worksheet transaction, including
+                // when a scalar assignment accompanies it. Flush the scalar run first.
+                if props.iter().any(|(key, _)| {
+                    super::super::feature_write::cell_link_key(key.as_str()).is_some()
+                        || super::super::spec::MERGE_WRITE_TABLE
+                            .lookup(key.as_str())
+                            .is_some()
+                }) {
+                    return Ok(None);
+                }
+                let assignments = admit_cell_properties(props, limits)?;
                 if assignments.formula.is_some() || !assignments.format.is_empty() {
                     // Formulas and formats are staged by the ordinary cell
                     // route; the payload run carries scalar values only.
@@ -3025,13 +3023,7 @@ pub(crate) mod coalesce {
         ) -> Result<Option<Plan>> {
             self.check_source_for_replay()?;
             let result = (|| {
-                let Some(path) = target.path() else {
-                    return Ok(None);
-                };
-                let Some(step) = path.path().steps().last() else {
-                    return Ok(None);
-                };
-                if step.cell_ref().is_none() {
+                if !super::direct_cell_path(target) {
                     return Ok(None);
                 }
                 let Some(targets) = resolve_cell_targets(self, target, limits)? else {

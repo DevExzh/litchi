@@ -1323,3 +1323,197 @@ fn excel_freeze_panes_survive_facade_reads_and_xlsx_conversion() {
         assert_eq!(pane.state, litchi_sheet::view::State::Frozen);
     }
 }
+
+#[cfg(feature = "xlsx")]
+#[test]
+fn sheet_and_link_assignments_cross_scalar_transaction_boundaries_on_excel_files() {
+    use litchi_ops::{BatchItem, BatchMode, Key, Props};
+    for ext in ["xlsx", "xlsb"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../test-data/microsoft-office/excel/excel-metadata.{ext}"
+        ));
+        let file = litchi_ops::open(path).unwrap();
+        let link = Props::new()
+            .with(Key::wire("url"), "https://example.org/tx")
+            .with(Key::wire("value"), "Label")
+            .with(Key::wire("tooltip"), "Details");
+        let sheet = Props::new()
+            .with(Key::wire("freeze"), "C2")
+            .with(Key::wire("zoom"), 125)
+            .with(Key::wire("tabColor"), "#445566")
+            .with(Key::wire("autoFilter"), "A1:C5")
+            .with(Key::wire("printArea"), "A1:D5")
+            .with(Key::wire("protect"), true);
+        let assignments = [
+            (
+                "/sheet[1]/S2",
+                Props::new().with(Key::wire("value"), "Before"),
+            ),
+            ("/sheet[1]/S3", link),
+            ("/sheet[1]", sheet),
+        ];
+        let transaction = file
+            .edit(|edit| {
+                for (path, props) in &assignments {
+                    edit.set(*path, props)?;
+                }
+                Ok(())
+            })
+            .unwrap()
+            .into_file();
+        let items: Vec<_> = assignments
+            .iter()
+            .map(|(path, props)| {
+                let mut item = BatchItem::new("set");
+                item.path = Some((*path).into());
+                item.props = Some(props.clone());
+                item
+            })
+            .collect();
+        let batch = file.batch(&items, BatchMode::Atomic).unwrap();
+        for book in [&transaction, batch.file()] {
+            let saved = reopen(book, false);
+            for (key, want) in [
+                ("freeze", "C2"),
+                ("zoom", "125"),
+                ("tabColor", "#445566"),
+                ("autoFilter", "A1:C5"),
+                ("printArea", "A1:D5"),
+                ("protect", "true"),
+            ] {
+                assert_eq!(
+                    prop(&saved, "/sheet[1]", key).as_deref(),
+                    Some(want),
+                    "{ext} {key}"
+                );
+            }
+            assert_eq!(
+                prop(&saved, "/sheet[1]/S3", "link").as_deref(),
+                Some("https://example.org/tx")
+            );
+            assert_eq!(
+                prop(&saved, "/sheet[1]/S3", "tooltip").as_deref(),
+                Some("Details")
+            );
+        }
+    }
+}
+
+#[cfg(feature = "xlsx")]
+#[test]
+fn excel_name_table_chart_axis_and_run_sets_match_batch_and_transaction_reads() {
+    use litchi_ops::{BatchItem, BatchMode, Key, Props};
+    fn first(file: &File, kind: &str) -> String {
+        file.query(kind)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .positional_path()
+            .to_string()
+    }
+    fn check(file: &File, path: &str, props: Props<'_>) {
+        let one = file
+            .set(path, &props)
+            .unwrap_or_else(|e| panic!("{path}: {e}"));
+        let tx = file
+            .edit(|edit| edit.set(path, &props))
+            .unwrap()
+            .into_file();
+        let mut item = BatchItem::new("set");
+        item.path = Some(path.into());
+        item.props = Some(props);
+        let batch = file.batch(&[item], BatchMode::Atomic).unwrap();
+        let view = |f: &File| {
+            let n = f.get(path).unwrap();
+            (
+                n.view().text().unwrap().map(|v| v.into_owned()),
+                n.view()
+                    .format()
+                    .unwrap()
+                    .map(|p| (p.key(), p.to_string()))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        assert_eq!(view(&one), view(&tx), "{path}");
+        assert_eq!(view(&one), view(batch.file()), "{path}");
+    }
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/excel");
+    for ext in ["xlsx", "xlsb"] {
+        let open = |s: &str| litchi_ops::open(base.join(format!("excel-{s}.{ext}"))).unwrap();
+        let renamed = open("formula-owners")
+            .set("/Sheet1", Props::new().with(Key::wire("name"), "C3"))
+            .unwrap();
+        check(&renamed, "/C3", Props::new().with(Key::wire("zoom"), 175));
+        let cells = open("metadata");
+        let added = cells
+            .add(
+                "/",
+                NewNode::wire("namedrange")
+                    .prop(Key::wire("name"), "AuditName")
+                    .prop(Key::wire("ref"), "Sheet1!A1"),
+            )
+            .unwrap();
+        let mut names = Props::new().with(Key::wire("ref"), "Sheet1!B2");
+        if ext == "xlsx" {
+            names = names
+                .with(Key::wire("name"), "ReviewedName")
+                .with(Key::wire("scope"), "Sheet1")
+                .with(Key::wire("comment"), "Quarterly")
+                .with(Key::wire("volatile"), true);
+        }
+        check(&added.file, &added.path.to_string(), names);
+        check(
+            &cells,
+            "/Sheet1/A2/run[2]",
+            Props::new().with(Key::wire("text"), "bold label"),
+        );
+        let tables = open("visual-analytics");
+        check(
+            &tables,
+            &first(&tables, "table"),
+            Props::new()
+                .with(Key::wire("style"), "TableStyleMedium5")
+                .with(Key::wire("ref"), "A1:F10")
+                .with(Key::wire("headerRow"), false)
+                .with(Key::wire("totalRow"), true)
+                .with(Key::wire("firstCol"), true)
+                .with(Key::wire("lastCol"), true)
+                .with(Key::wire("bandedRows"), false)
+                .with(Key::wire("bandedCols"), true),
+        );
+        let charts = litchi_ops::open(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-data/poi/test-data/spreadsheet")
+                .join(if ext == "xlsb" {
+                    "testVarious.xlsb"
+                } else {
+                    "45540_classic_Header.xlsx"
+                }),
+        )
+        .unwrap();
+        check(
+            &charts,
+            &first(&charts, "chart"),
+            Props::new()
+                .with(Key::wire("title"), "Reviewed chart")
+                .with(Key::wire("legend"), "bottom"),
+        );
+        let charts = open("chart-families");
+        let axis = charts
+            .query("axis")
+            .unwrap()
+            .map(|n| n.unwrap().positional_path().to_string())
+            .find(|p| prop(&charts, p, "role").as_deref() == Some("value"))
+            .unwrap();
+        check(
+            &charts,
+            &axis,
+            Props::new()
+                .with(Key::wire("title"), "Reviewed axis")
+                .with(Key::wire("min"), 0)
+                .with(Key::wire("max"), 100),
+        );
+    }
+}
