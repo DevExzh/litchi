@@ -114,6 +114,22 @@ enum Part {
     Other,
 }
 
+type AttributeSlot<T> = (&'static [u8], fn(T) -> Attribute);
+
+const AUTOFIT_SCALES: [AttributeSlot<f64>; 2] = [
+    (b"fontScale", Attribute::FontScale),
+    (b"lnSpcReduction", Attribute::LineReduction),
+];
+const LINE_ATTRIBUTES: [AttributeSlot<String>; 3] = [
+    (b"cap", Attribute::LineCap),
+    (b"cmpd", Attribute::Compound),
+    (b"algn", Attribute::LineAlignment),
+];
+const LUMINANCE: [AttributeSlot<f64>; 2] = [
+    (b"bright", Attribute::Brightness),
+    (b"contrast", Attribute::Contrast),
+];
+
 impl Appearance {
     /// Inspect one shape, using its retained namespace bindings.
     ///
@@ -199,13 +215,7 @@ impl Appearance {
                         b"spAutoFit" => Autofit::Shape,
                         _ => Autofit::Normal,
                     }));
-                    for (key, ctor) in [
-                        (
-                            b"fontScale".as_slice(),
-                            Attribute::FontScale as fn(f64) -> Attribute,
-                        ),
-                        (b"lnSpcReduction", Attribute::LineReduction),
-                    ] {
+                    for (key, ctor) in AUTOFIT_SCALES {
                         if let Some(v) = attr(&tag, key)? {
                             result.attributes.push(ctor(percentage(&v)?));
                         }
@@ -228,14 +238,7 @@ impl Appearance {
                     Part::Other
                 },
                 (Some(Part::ShapeProps), b"ln") if dml => {
-                    for (key, ctor) in [
-                        (
-                            b"cap".as_slice(),
-                            Attribute::LineCap as fn(String) -> Attribute,
-                        ),
-                        (b"cmpd", Attribute::Compound),
-                        (b"algn", Attribute::LineAlignment),
-                    ] {
+                    for (key, ctor) in LINE_ATTRIBUTES {
                         if let Some(v) = attr(&tag, key)? {
                             result.attributes.push(ctor(v));
                         }
@@ -268,19 +271,10 @@ impl Appearance {
                     Part::Other
                 },
                 (Some(Part::Line), n @ (b"headEnd" | b"tailEnd" | b"prstDash")) if dml => {
-                    let (key, ctor) = match n {
-                        b"headEnd" => (
-                            b"type".as_slice(),
-                            Attribute::HeadEnd as fn(String) -> Attribute,
-                        ),
-                        b"tailEnd" => (
-                            b"type".as_slice(),
-                            Attribute::TailEnd as fn(String) -> Attribute,
-                        ),
-                        _ => (
-                            b"val".as_slice(),
-                            Attribute::Dash as fn(String) -> Attribute,
-                        ),
+                    let (key, ctor): AttributeSlot<String> = match n {
+                        b"headEnd" => (b"type".as_slice(), Attribute::HeadEnd),
+                        b"tailEnd" => (b"type".as_slice(), Attribute::TailEnd),
+                        _ => (b"val".as_slice(), Attribute::Dash),
                     };
                     if let Some(v) = attr(&tag, key)? {
                         result.attributes.push(ctor(v));
@@ -307,13 +301,7 @@ impl Appearance {
                             result.attributes.push(Attribute::Opacity(v / 100.0));
                         }
                     } else {
-                        for (key, ctor) in [
-                            (
-                                b"bright".as_slice(),
-                                Attribute::Brightness as fn(f64) -> Attribute,
-                            ),
-                            (b"contrast", Attribute::Contrast),
-                        ] {
+                        for (key, ctor) in LUMINANCE {
                             if let Some(v) = attr(&tag, key)?.and_then(|v| percentage(&v).ok()) {
                                 result.attributes.push(ctor(v));
                             }
