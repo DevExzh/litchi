@@ -9,6 +9,7 @@ pub(super) struct Catalog<'a> {
     pub(super) fonts: HashMap<&'a str, &'a str>,
     entries: HashMap<(&'a str, &'a str, Part), Entry<'a>>,
     named: Vec<Element<'a>>,
+    relative_sizes: Vec<Element<'a>>,
 }
 
 struct Entry<'a> {
@@ -34,6 +35,18 @@ fn scope(n: Element<'_>) -> Part {
     } else {
         Part::Content
     }
+}
+
+const FONT_SIZES: [(&str, &str); 2] = [(FONS, "font-size"), (STYLENS, "font-size-complex")];
+
+fn rounded_u16(value: f64) -> Option<(u16, bool)> {
+    let rounded = value.round();
+    (1.0..=f64::from(u16::MAX)).contains(&rounded).then(|| {
+        (
+            rounded as u16,
+            (rounded - value).abs() > f64::EPSILON * value.abs() * 128.0,
+        )
+    })
 }
 
 fn rgb(value: &str) -> Option<RGBColor> {
@@ -105,6 +118,15 @@ impl<'a> Catalog<'a> {
                 )?,
             }
         }
+        if child(n, STYLENS, "text-properties").is_some_and(|props| {
+            FONT_SIZES.iter().any(|&key| {
+                props
+                    .attribute(key)
+                    .is_some_and(|v| v.trim().ends_with('%'))
+            })
+        }) {
+            self.relative_sizes.push(n);
+        }
         if n.has_tag_name((STYLENS, "default-style")) {
             if family == "paragraph" || family == "text" {
                 overlay_run(&mut doc.defaults.run, &run);
@@ -170,7 +192,7 @@ impl<'a> Catalog<'a> {
         Ok(())
     }
 
-    pub(super) fn link(&self, doc: &mut Document, rec: &mut Recorder<'_>) -> Result<()> {
+    pub(super) fn link(&mut self, doc: &mut Document, rec: &mut Recorder<'_>) -> Result<()> {
         for (index, n) in self.named.iter().copied().enumerate() {
             let family = n.attribute((STYLENS, "family")).unwrap_or("");
             let lookup = |attr| {
@@ -198,7 +220,115 @@ impl<'a> Catalog<'a> {
                 )?;
             }
         }
+        for node in std::mem::take(&mut self.relative_sizes) {
+            self.resolve_sizes(node, doc, rec)?;
+        }
         Ok(())
+    }
+
+    fn resolve_sizes(
+        &mut self,
+        node: Element<'a>,
+        doc: &mut Document,
+        rec: &mut Recorder<'_>,
+    ) -> Result<()> {
+        let Some(props) = child(node, STYLENS, "text-properties") else {
+            return Ok(());
+        };
+        let family = node.attribute((STYLENS, "family")).unwrap_or("");
+        let name = node.attribute((STYLENS, "name")).unwrap_or("");
+        let part = if node
+            .parent()
+            .is_some_and(|p| p.has_tag_name((OFFICENS, "styles")))
+        {
+            Part::Common
+        } else {
+            scope(node)
+        };
+        for key in FONT_SIZES {
+            let Some(percent) = props
+                .attribute(key)
+                .and_then(|v| v.trim().strip_suffix('%'))
+            else {
+                continue;
+            };
+            if percent.parse::<f64>() == Ok(100.0) {
+                continue;
+            }
+            let default = if key.0 == FONS {
+                doc.defaults.run.size
+            } else {
+                doc.defaults.run.size_cs
+            };
+            let resolved = self.relative_size(node, family, key, default);
+            let Some((value, rounded)) = resolved else {
+                rec.degraded(
+                    Category::CharacterFormatting,
+                    Location::Document,
+                    Reason::NotYetSupported,
+                )?;
+                continue;
+            };
+            if rounded {
+                rec.degraded(
+                    Category::CharacterFormatting,
+                    Location::Document,
+                    Reason::Rounded,
+                )?;
+            }
+            if let Some(entry) = self.entries.get_mut(&(family, name, part)) {
+                let assign = |run: &mut RunProps| {
+                    if key.0 == FONS {
+                        run.size = Some(value)
+                    } else {
+                        run.size_cs = Some(value)
+                    }
+                };
+                assign(&mut entry.run);
+                if let Some(i) = entry.index {
+                    assign(&mut doc.styles[i].run);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn relative_size(
+        &self,
+        mut node: Element<'a>,
+        family: &'a str,
+        key: (&str, &str),
+        default: Option<u16>,
+    ) -> Option<(u16, bool)> {
+        // ODF percentages multiply the parent's computed size. Compound the
+        // factors before the one rounding to Word's half-point resolution.
+        let mut scale = 1.0;
+        for _ in 0..128 {
+            if let Some(value) =
+                child(node, STYLENS, "text-properties").and_then(|p| p.attribute(key))
+            {
+                if let Some(percent) = value.trim().strip_suffix('%') {
+                    let factor = percent.parse::<f64>().ok()? / 100.0;
+                    if !factor.is_finite() || factor <= 0.0 {
+                        return None;
+                    }
+                    scale *= factor;
+                } else {
+                    let emu = parse_length(value)?.emu()?;
+                    return rounded_u16(scale * emu.value as f64 / 6350.0);
+                }
+            }
+            let Some(parent) = node.attribute((STYLENS, "parent-style-name")) else {
+                // An unbased character style inherits from the surrounding
+                // paragraph. Its size may vary between uses of that style.
+                if family != "paragraph" || node.has_tag_name((STYLENS, "default-style")) {
+                    return None;
+                }
+                return rounded_u16(scale * f64::from(default?));
+            };
+            node = self.entries.get(&(family, parent, Part::Common))?.node;
+        }
+        None
     }
 
     fn entry(&self, n: Element<'_>, family: &'a str, name: &'a str) -> Option<&Entry<'a>> {
@@ -273,8 +403,23 @@ impl<'a> Catalog<'a> {
                 (STYLENS, "font-weight-complex") => p.bold_cs = Some(v == "bold"),
                 (FONS, "font-style") => p.italic = Some(matches!(v, "italic" | "oblique")),
                 (STYLENS, "font-style-complex") => p.italic_cs = Some(v == "italic"),
-                (FONS, "font-size") => p.size = size(),
-                (STYLENS, "font-size-complex") => p.size_cs = size(),
+                (FONS, "font-size") | (STYLENS, "font-size-complex") => {
+                    if !v.trim().ends_with('%') {
+                        let size = size();
+                        if size.is_none() {
+                            rec.degraded(
+                                Category::CharacterFormatting,
+                                Location::Document,
+                                Reason::NotYetSupported,
+                            )?;
+                        }
+                        if a.name() == "font-size" {
+                            p.size = size;
+                        } else {
+                            p.size_cs = size;
+                        }
+                    }
+                },
                 (STYLENS, "font-name") | (FONS, "font-family") => {
                     p.fonts.ascii = Some(font());
                     p.fonts.high_ansi = Some(font());
@@ -345,7 +490,22 @@ fn paragraph_props(n: Element<'_>, p: &mut ParaProps, rec: &mut Recorder<'_>) ->
     for a in n.attributes() {
         let v = a.value();
         let unsigned = || twips(v)?.try_into().ok();
-        match (a.namespace().unwrap_or(""), a.name()) {
+        let key = (a.namespace().unwrap_or(""), a.name());
+        let unmapped_length = match key {
+            (FONS, "margin-left" | "margin-right" | "text-indent") => twips(v).is_none(),
+            (FONS, "margin-top" | "margin-bottom") | (STYLENS, "line-height-at-least") => {
+                unsigned().is_none()
+            },
+            _ => false,
+        };
+        if unmapped_length {
+            rec.degraded(
+                Category::ParagraphFormatting,
+                Location::Document,
+                Reason::NotYetSupported,
+            )?;
+        }
+        match key {
             (FONS, "text-align") => {
                 p.alignment = Some(match v {
                     "right" | "end" => Alignment::Right,
@@ -360,13 +520,30 @@ fn paragraph_props(n: Element<'_>, p: &mut ParaProps, rec: &mut Recorder<'_>) ->
             (FONS, "margin-top") => p.space_before = unsigned(),
             (FONS, "margin-bottom") => p.space_after = unsigned(),
             (FONS, "line-height") => {
-                p.line_spacing = if let Some(v) = v.strip_suffix('%') {
-                    v.parse::<u32>()
+                p.line_spacing = if v == "normal" {
+                    Some(LineSpacing::Auto(240))
+                } else if let Some(percent) = v.trim().strip_suffix('%') {
+                    let value = percent
+                        .parse::<f64>()
                         .ok()
-                        .and_then(|v| u16::try_from(v.saturating_mul(240) / 100).ok())
-                        .map(LineSpacing::Auto)
+                        .and_then(|n| rounded_u16(n * 2.4));
+                    if value.is_some_and(|(_, rounded)| rounded) {
+                        rec.degraded(
+                            Category::ParagraphFormatting,
+                            Location::Document,
+                            Reason::Rounded,
+                        )?;
+                    }
+                    value.map(|(scaled, _)| LineSpacing::Auto(scaled))
                 } else {
                     unsigned().map(LineSpacing::Exact)
+                };
+                if p.line_spacing.is_none() {
+                    rec.degraded(
+                        Category::ParagraphFormatting,
+                        Location::Document,
+                        Reason::NotYetSupported,
+                    )?;
                 }
             },
             (STYLENS, "line-height-at-least") => {

@@ -545,3 +545,58 @@ fn revised_symbols_and_tables_inside_notes_reopen_as_rtf() {
     assert!(output.report.findings_in(Category::TrackedChanges).count() > 0);
     assert!(output.report.findings_in(Category::Tables).count() > 0);
 }
+
+#[test]
+fn relative_font_sizes_follow_the_chain_and_refuse_an_unknown_base() {
+    let flat = |styles: &str, para: &str| {
+        format!(
+            r#"{PREFIX}<o:styles>{styles}</o:styles><o:body><o:text><t:p t:style-name="{para}">Size</t:p></o:text></o:body></o:document>"#
+        )
+    };
+    let named = r#"<s:style s:name="Largest" s:family="paragraph" s:parent-style-name="Larger"><s:text-properties f:font-size="200%"/></s:style><s:style s:name="Larger" s:family="paragraph" s:parent-style-name="Base"><s:text-properties f:font-size="150%"/></s:style><s:style s:name="Base" s:family="paragraph"><s:text-properties f:font-size="10pt"/></s:style>"#;
+    let strict = Options::new().on_loss(OnLoss::Fail);
+    let out = convert(flat(named, "Largest").as_bytes(), F::Docx, &strict).unwrap();
+    let d = reopen(&out.output);
+    let size = |name: &str| d.styles.iter().find(|v| v.name == name).unwrap().run.size;
+    assert_eq!(size("Larger"), Some(30));
+    assert_eq!(size("Largest"), Some(60));
+    let missing = r#"<s:style s:name="Unbased" s:family="paragraph"><s:text-properties f:font-size="130%"/></s:style>"#;
+    assert!(
+        matches!(convert(flat(missing,"Unbased").as_bytes(),F::Docx,&strict),Err(Error::LossRefused{finding}) if finding.category==Category::CharacterFormatting)
+    );
+}
+
+#[test]
+fn unrepresentable_paragraph_measures_are_reported() {
+    let flat = |attr: &str| {
+        format!(
+            r#"{PREFIX}<o:styles><s:style s:name="Body" s:family="paragraph"><s:paragraph-properties {attr}/></s:style></o:styles><o:body><o:text><t:p t:style-name="Body">Spacing</t:p></o:text></o:body></o:document>"#
+        )
+    };
+    let relative = flat(r#"f:margin-left="5%""#);
+    assert!(
+        matches!(convert(relative.as_bytes(),F::Docx,&Options::new().on_loss(OnLoss::Fail)),Err(Error::LossRefused{finding}) if finding.category==Category::ParagraphFormatting)
+    );
+    let spacing = convert(
+        flat(r#"f:line-height="150.5%""#).as_bytes(),
+        F::Docx,
+        &Options::new(),
+    )
+    .unwrap();
+    assert!(
+        spacing
+            .report
+            .findings_in(Category::ParagraphFormatting)
+            .any(|f| f.reason == litchi_convert::Reason::Rounded)
+    );
+    let d = reopen(&spacing.output);
+    assert_eq!(
+        d.styles
+            .iter()
+            .find(|v| v.name == "Body")
+            .unwrap()
+            .paragraph
+            .line_spacing,
+        Some(compose::LineSpacing::Auto(361))
+    );
+}
