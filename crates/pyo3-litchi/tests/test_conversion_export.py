@@ -13,6 +13,18 @@ from _support import fixture
 
 
 class ConversionExportTests(unittest.TestCase):
+    def test_odp_and_ods_conversion_targets(self) -> None:
+        for path, target, source_format in [
+            ("odf/corpus/impress-basic.odp", L.FileFormat.Pptx, L.FileFormat.Odp),
+            ("odf/corpus/calc-two-sheets.ods", L.FileFormat.Xlsx, L.FileFormat.Ods),
+        ]:
+            with self.subTest(path=path):
+                converted = L.open(fixture(path)).convert_to(target)
+                self.assertEqual(converted.target, target)
+                restored = L.open_bytes(converted.output).convert_to(source_format)
+                self.assertEqual(restored.target, source_format)
+                self.assertTrue(L.open_bytes(restored.output).text())
+
     def test_spreadsheet_finding_vocabulary(self) -> None:
         def findings(path: str, target: L.FileFormat):
             return L.open(fixture(path)).convert_to(target).report.findings

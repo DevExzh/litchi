@@ -18,6 +18,10 @@ pub(in crate::slide) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Sou
     let pkg = package(input, Kind::Presentation, rec.options())?;
     let content = document(pkg.content_xml(), FORMAT)?;
     let common = pkg.styles_xml().map(|s| document(s, FORMAT)).transpose()?;
+    audit::input(&content, rec)?;
+    if let Some(d) = &common {
+        audit::input(d, rec)?;
+    }
     let styles = Styles::new(common.iter().chain([&content]));
     let mut reader = Reader {
         pkg: &pkg,
@@ -98,6 +102,7 @@ pub(in crate::slide) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Sou
             litchi_core::Error::InvalidFormat("missing presentation body".into()),
         ));
     };
+    let declarations = footer::declarations(body);
     for n in body.children().filter(|n| n.has_tag_name((DRAWNS, "page"))) {
         let i = deck.slides.len();
         let loc = Location::Slide { slide: i };
@@ -210,6 +215,15 @@ pub(in crate::slide) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Sou
                 y: length(a.attribute((SVGNS, "y"))).unwrap_or(0),
             });
         }
+        footer::resolve(
+            &mut slide,
+            &deck.masters,
+            n,
+            &declarations,
+            &styles,
+            &mut reader.next,
+            reader.rec,
+        )?;
         deck.slides.push(slide);
     }
     for n in body
@@ -327,6 +341,7 @@ impl Reader<'_, '_, '_> {
                 self.ids.insert(key.to_owned(), id);
             }
             let x = transform(n);
+            let mut image_fill = None;
             let mut body = None;
             let mut geom = None;
             let kind = match n.tag_name().name() {
@@ -352,57 +367,10 @@ impl Reader<'_, '_, '_> {
                         body = Some(text::read(t, self.styles)?);
                         ShapeKind::Shape { text_box: true }
                     } else {
-                        let object = n.children().find(|n| {
-                            n.has_tag_name((DRAWNS, "object"))
-                                || n.has_tag_name((DRAWNS, "object-ole"))
-                        });
-                        let image = n.children().find(|n| n.has_tag_name((DRAWNS, "image")));
-                        let preview = if let Some(pic) = image {
-                            self.image(pic, loc)?
-                        } else {
-                            None
-                        };
-                        if let Some(o) = object {
-                            let path = o
-                                .attribute((XLINKNS, "href"))
-                                .unwrap_or("")
-                                .trim_start_matches("./")
-                                .trim_end_matches('/');
-                            let chart = !path.is_empty()
-                                && self
-                                    .pkg
-                                    .package()
-                                    .package()
-                                    .map_err(|e| Error::read(FORMAT, e))?
-                                    .manifest()
-                                    .get_media_type(&format!("{path}/"))
-                                    == Some("application/vnd.oasis.opendocument.chart");
-                            let category = if chart {
-                                Category::Charts
-                            } else {
-                                Category::EmbeddedObjects
-                            };
-                            if preview.is_some() {
-                                self.rec.degraded(category, loc, Reason::Approximated)?;
-                            } else {
-                                self.rec.dropped(category, loc, Reason::NotYetSupported)?;
-                            }
-                        }
-                        if let Some(image) = preview {
-                            ShapeKind::Picture {
-                                image,
-                                crop: Crop::default(),
-                            }
-                        } else if let Some(t) = image {
-                            body = Some(text::read(t, self.styles)?);
-                            ShapeKind::Shape { text_box: true }
-                        } else {
-                            if object.is_none() {
-                                self.rec
-                                    .dropped(Category::Shapes, loc, Reason::NotYetSupported)?;
-                            }
-                            ShapeKind::Shape { text_box: true }
-                        }
+                        let (kind, caption, fill) = self.object(n, loc)?;
+                        body = caption;
+                        image_fill = fill;
+                        kind
                     }
                 },
                 "rect" | "ellipse" | "circle" | "custom-shape" | "caption" | "polygon"
@@ -493,8 +461,8 @@ impl Reader<'_, '_, '_> {
             } else {
                 ("graphic", n.attribute((DRAWNS, "style-name")).unwrap_or(""))
             };
-            s.fill = self
-                .fill(family, name, "graphic-properties", loc)?
+            s.fill = image_fill
+                .or(self.fill(family, name, "graphic-properties", loc)?)
                 .unwrap_or(Fill::Inherit);
             let prop = |ns, k| {
                 self.styles
@@ -537,11 +505,109 @@ impl Reader<'_, '_, '_> {
                 };
                 t.props.wrap = prop(FONS, "wrap-option").map(|s| s == "wrap");
             }
+            if s.xfrm.is_none()
+                && s.placeholder.is_none()
+                && s.text.as_ref().is_some_and(|t| !t.is_empty())
+            {
+                self.rec
+                    .degraded(Category::Shapes, loc, Reason::Approximated)?;
+                s.xfrm = Some(Xfrm {
+                    cx: 3_600_000,
+                    cy: 720_000,
+                    ..Default::default()
+                });
+            }
             shapes.push(s);
         }
         Ok(shapes)
     }
 
+    fn object(
+        &mut self,
+        n: Node<'_, '_>,
+        loc: Location,
+    ) -> Result<(ShapeKind, Option<TextBody>, Option<Fill>)> {
+        let object = n
+            .children()
+            .find(|c| c.has_tag_name((DRAWNS, "object")) || c.has_tag_name((DRAWNS, "object-ole")));
+        let image = child(n, DRAWNS, "image");
+        let mut category = Category::EmbeddedObjects;
+        if let Some(obj) = object {
+            let href = obj.attribute((XLINKNS, "href")).unwrap_or("");
+            let path = href
+                .strip_prefix("./")
+                .unwrap_or(href)
+                .trim_end_matches('/');
+            if !path.is_empty()
+                && !path.starts_with('/')
+                && !path.contains([':', '#', '\\'])
+                && !path.split('/').any(|s| s == "..")
+            {
+                let dir = format!("{path}/");
+                if self
+                    .pkg
+                    .package()
+                    .package()
+                    .map_err(|e| Error::read(FORMAT, e))?
+                    .manifest()
+                    .get_media_type(&dir)
+                    == Some("application/vnd.oasis.opendocument.chart")
+                {
+                    category = Category::Charts;
+                    let member = format!("{dir}content.xml");
+                    if self
+                        .pkg
+                        .package()
+                        .has_file(&member)
+                        .map_err(|e| Error::read(FORMAT, e))?
+                    {
+                        let bytes = self
+                            .pkg
+                            .package()
+                            .get_file(&member)
+                            .map_err(|e| Error::read(FORMAT, e))?;
+                        if let Ok(xml) = std::str::from_utf8(&bytes)
+                            && let Some(spec) = chart::read(xml)?
+                        {
+                            self.rec
+                                .degraded(Category::Charts, loc, Reason::Approximated)?;
+                            return Ok((ShapeKind::Chart(Box::new(spec)), None, None));
+                        }
+                    }
+                }
+            }
+        }
+        let preview = image.map(|pic| self.image(pic, loc)).transpose()?.flatten();
+        if object.is_some() {
+            if preview.is_some() {
+                self.rec.degraded(category, loc, Reason::Approximated)?;
+            } else {
+                self.rec.dropped(category, loc, Reason::NotYetSupported)?;
+            }
+        } else if image.is_none() {
+            self.rec
+                .dropped(Category::Shapes, loc, Reason::NotYetSupported)?;
+        }
+        let caption = image
+            .map(|pic| text::read(pic, self.styles))
+            .transpose()?
+            .filter(|b| !b.is_empty());
+        Ok(match (preview, caption) {
+            (Some(image), None) => (
+                ShapeKind::Picture {
+                    image,
+                    crop: Crop::default(),
+                },
+                None,
+                None,
+            ),
+            (image, caption) => (
+                ShapeKind::Shape { text_box: true },
+                caption,
+                image.map(Fill::Picture),
+            ),
+        })
+    }
     fn image(&mut self, n: Node<'_, '_>, loc: Location) -> Result<Option<ImageRef>> {
         let path = n
             .attribute((XLINKNS, "href"))
@@ -596,6 +662,49 @@ impl Reader<'_, '_, '_> {
                 color,
                 alpha: percent(p(DRAWNS, "opacity")).unwrap_or(100_000),
             }),
+            Some("bitmap") => {
+                if let Some(n) =
+                    p(DRAWNS, "fill-image-name").and_then(|s| self.styles.get("fill-image", s))
+                {
+                    self.image(n, loc)?.map(Fill::Picture)
+                } else {
+                    self.rec
+                        .dropped(Category::Images, loc, Reason::UnreadableSource)?;
+                    None
+                }
+            },
+            Some("gradient") => {
+                if let Some(g) =
+                    p(DRAWNS, "fill-gradient-name").and_then(|s| self.styles.get("gradient", s))
+                    && let (Some(a), Some(b)) = (
+                        rgb(g.attribute((DRAWNS, "start-color"))),
+                        rgb(g.attribute((DRAWNS, "end-color"))),
+                    )
+                {
+                    if g.attribute((DRAWNS, "style")) != Some("linear")
+                        || g.children().any(|n| n.is_element())
+                    {
+                        self.rec
+                            .degraded(Category::Backgrounds, loc, Reason::Approximated)?;
+                    }
+                    let degrees = g
+                        .attribute((DRAWNS, "angle"))
+                        .and_then(|s| {
+                            s.strip_suffix("deg")
+                                .and_then(|n| n.parse::<f64>().ok())
+                                .or_else(|| s.parse::<f64>().ok().map(|n| n / 10.))
+                        })
+                        .unwrap_or(0.);
+                    Some(Fill::Gradient {
+                        stops: vec![(0, a), (100_000, b)],
+                        angle: ((90. - degrees) * 60_000.).round() as i32,
+                    })
+                } else {
+                    self.rec
+                        .dropped(Category::Backgrounds, loc, Reason::UnreadableSource)?;
+                    None
+                }
+            },
             Some(_) => {
                 self.rec.dropped(
                     if fam == "drawing-page" {

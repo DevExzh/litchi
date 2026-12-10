@@ -42,6 +42,23 @@ pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Wor
         .and_then(|n| n.attribute((TABLENS, "date-value")))
         == Some("1904-01-01");
     formats.set_default(&mut book, rec)?;
+    for d in common.iter().chain([&doc]) {
+        for n in d.descendants().filter(Node::is_element) {
+            let category = match (n.tag_name().namespace(), n.tag_name().name()) {
+                (Some(OFFICENS), "forms") => Category::Controls,
+                (Some(OFFICENS), "scripts") if n.children().any(|v| v.is_element()) => {
+                    Category::Macros
+                },
+                (Some(TABLENS), "table-template") => Category::CellStyles,
+                (Some(STYLENS), "page-layout-properties" | "header" | "footer") => {
+                    Category::PrintSettings
+                },
+                (Some(TABLENS), "consolidation" | "label-ranges") => Category::Calculation,
+                _ => continue,
+            };
+            rec.dropped(category, Location::Document, Reason::NotYetSupported)?;
+        }
+    }
     let mut retained = 0u64;
     for table in body
         .children()
@@ -107,17 +124,24 @@ pub(in crate::sheet) fn read(input: &[u8], rec: &mut Recorder<'_>) -> Result<Wor
             }
             first = end;
         }
-        let rows = || table.descendants().filter(|n| n.has_tag_name((TABLENS, "table-row")) && owns(*n, table));
+        let rows = || {
+            table
+                .descendants()
+                .filter(|n| n.has_tag_name((TABLENS, "table-row")) && owns(*n, table))
+        };
         let mut covered = 0u32;
         let mut heights = std::collections::BTreeMap::<Option<u16>, u32>::new();
         for row in rows() {
             let count = repeat(row, "number-rows-repeated");
             covered = covered.saturating_add(count);
-            let weight = heights.entry(row_height(&formats.styles,row)).or_default();
+            let weight = heights.entry(row_height(&formats.styles, row)).or_default();
             *weight = weight.saturating_add(count);
         }
-        if covered >= litchi_sheet::formula::MAX_ROW + 1 {
-            sheet.default_row_height = heights.into_iter().max_by_key(|&(_,n)| n).and_then(|(h,_)|h);
+        if covered > litchi_sheet::formula::MAX_ROW {
+            sheet.default_row_height = heights
+                .into_iter()
+                .max_by_key(|&(_, n)| n)
+                .and_then(|(h, _)| h);
         }
         let mut grid = Grid {
             book: &mut book,
@@ -263,9 +287,18 @@ fn cell_range(s: &str) -> Option<Range> {
     }
 }
 
-fn row_height(styles:&Styles<'_>,row:Node<'_, '_>)->Option<u16> {
-    styles.property("table-row",row.attribute((TABLENS,"style-name")).unwrap_or(""),"table-row-properties",STYLENS,"row-height")
-        .and_then(parse_length).and_then(|l|l.twips()).and_then(|v|u16::try_from(v.value).ok())
+fn row_height(styles: &Styles<'_>, row: Node<'_, '_>) -> Option<u16> {
+    styles
+        .property(
+            "table-row",
+            row.attribute((TABLENS, "style-name")).unwrap_or(""),
+            "table-row-properties",
+            STYLENS,
+            "row-height",
+        )
+        .and_then(parse_length)
+        .and_then(|l| l.twips())
+        .and_then(|v| u16::try_from(v.value).ok())
 }
 
 struct Grid<'a, 'src, 'opts> {
@@ -286,7 +319,8 @@ impl Grid<'_, '_, '_> {
         let last = row
             .saturating_add(count)
             .min(litchi_sheet::formula::MAX_ROW + 1);
-        let height = row_height(&self.formats.styles, n).filter(|h|Some(*h)!=sheet.default_row_height);
+        let height =
+            row_height(&self.formats.styles, n).filter(|h| Some(*h) != sheet.default_row_height);
         let xf = n
             .attribute((TABLENS, "default-cell-style-name"))
             .map(|s| self.formats.xf(s, 0, self.book, loc, self.rec))
@@ -377,7 +411,7 @@ impl Grid<'_, '_, '_> {
             row: r,
             column: c,
         };
-        let (value, fallback) = value(n, self.book, loc, self.rec)?;
+        let (mut value, fallback) = value(n, self.book, loc, self.rec)?;
         let formula = n
             .attribute((TABLENS, "formula"))
             .map(formula::parse)
@@ -389,6 +423,14 @@ impl Grid<'_, '_, '_> {
                 None
             },
         };
+        if matches!(value, Value::Text(_))
+            && let Some(number) = formula.as_ref().and_then(constant_number)
+        {
+            // Calc refreshes stale string caches on constant arithmetic formulas.
+            self.rec
+                .degraded(Category::Cells, loc, Reason::UnreadableSource)?;
+            value = Value::Number(number);
+        }
         let spans = (
             repeat(n, "number-rows-spanned"),
             repeat(n, "number-columns-spanned"),
@@ -405,6 +447,20 @@ impl Grid<'_, '_, '_> {
         } else {
             None
         };
+        if let Value::Text(index) = value {
+            let base = explicit
+                .or(row_xf)
+                .or_else(|| {
+                    sheet
+                        .columns
+                        .iter()
+                        .find(|b| (b.first..=b.last).contains(&c))
+                        .and_then(|b| b.xf)
+                })
+                .unwrap_or(0);
+            self.formats
+                .rich_text(n, base, self.book, index, loc, self.rec)?;
+        }
         let annotation = child(n, OFFICENS, "annotation")
             .map(|a| -> Result<_> {
                 Ok((
@@ -426,19 +482,36 @@ impl Grid<'_, '_, '_> {
             self.rec
                 .degraded(Category::Hyperlinks, loc, Reason::NotRepresentable)?;
         }
-        if matches!(value,Value::Blank) && formula.is_none() && annotation.is_none() && link.is_none() && spans==(1,1)
-            && style.and_then(|s|self.formats.styles.get("table-cell",s)).is_none_or(|n|!n.children().any(|c|c.has_tag_name((STYLENS,"map"))))
+        if matches!(value, Value::Blank)
+            && formula.is_none()
+            && annotation.is_none()
+            && link.is_none()
+            && spans == (1, 1)
+            && style
+                .and_then(|s| self.formats.styles.get("table-cell", s))
+                .is_none_or(|n| !n.children().any(|c| c.has_tag_name((STYLENS, "map"))))
         {
-            let id=explicit.unwrap_or(0);
-            let inherited=row_xf.map_or_else(||{
-                let mut start=c;
-                for band in sheet.columns.iter().filter(|b|b.last>=c && b.first<=range.last_column) {
-                    if (start<band.first && id!=0) || band.xf.unwrap_or(0)!=id {return false;}
-                    start=band.last.saturating_add(1);
-                }
-                start>range.last_column||id==0
-            },|row|row==id);
-            if inherited{return Ok(())}
+            let id = explicit.unwrap_or(0);
+            let inherited = row_xf.map_or_else(
+                || {
+                    let mut start = c;
+                    for band in sheet
+                        .columns
+                        .iter()
+                        .filter(|b| b.last >= c && b.first <= range.last_column)
+                    {
+                        if (start < band.first && id != 0) || band.xf.unwrap_or(0) != id {
+                            return false;
+                        }
+                        start = band.last.saturating_add(1);
+                    }
+                    start > range.last_column || id == 0
+                },
+                |row| row == id,
+            );
+            if inherited {
+                return Ok(());
+            }
         }
         let cells = u64::from(range.last_row - r + 1) * u64::from(range.last_column - c + 1);
         *self.retained = self.retained.saturating_add(cells);
@@ -485,7 +558,12 @@ impl Grid<'_, '_, '_> {
                 let formula = formula.as_ref().map(|expr| {
                     Box::new(Formula {
                         expr: shift(expr.clone(), row - r, column - c),
-                        kind: if matrix == (1, 1) {
+                        kind: if n
+                            .attribute((TABLENS, "number-matrix-rows-spanned"))
+                            .is_none()
+                            && n.attribute((TABLENS, "number-matrix-columns-spanned"))
+                                .is_none()
+                        {
                             FormulaKind::Normal
                         } else {
                             FormulaKind::Array(area(matrix))
@@ -650,6 +728,29 @@ fn date_serial(text: &str, date1904: bool) -> Option<f64> {
     )
 }
 
+fn constant_number(e: &Expr) -> Option<f64> {
+    use litchi_sheet::formula::{BinaryOp, UnaryOp};
+    let value = match e {
+        Expr::Number(n) => *n,
+        Expr::Paren(v) | Expr::Unary(UnaryOp::Plus, v) => constant_number(v)?,
+        Expr::Unary(UnaryOp::Minus, v) => -constant_number(v)?,
+        Expr::Percent(v) => constant_number(v)? / 100.,
+        Expr::Binary(op, a, b) => {
+            let (a, b) = (constant_number(a)?, constant_number(b)?);
+            match op {
+                BinaryOp::Add => a + b,
+                BinaryOp::Sub => a - b,
+                BinaryOp::Mul => a * b,
+                BinaryOp::Div if b != 0. => a / b,
+                BinaryOp::Power => a.powf(b),
+                _ => return None,
+            }
+        },
+        _ => return None,
+    };
+    value.is_finite().then_some(value)
+}
+
 fn shift(mut expr: Expr, dr: u32, dc: u32) -> Expr {
     fn apply(e: &mut Expr, dr: u32, dc: u32) {
         match e {
@@ -684,4 +785,93 @@ fn shift(mut expr: Expr, dr: u32, dc: u32) -> Expr {
         apply(&mut expr, dr, dc)
     }
     expr
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Options, convert};
+    #[test]
+    fn both_workbook_round_trips_keep_values_formulas_and_styles() {
+        let mut book = Workbook::default();
+        let mut sheet = Sheet::new("Accounts");
+        book.styles.cell_xfs.push(Xf {
+            number_format: 10,
+            ..Default::default()
+        });
+        book.strings.push(RichText::plain("label"));
+        sheet.cells = vec![
+            Cell {
+                row: 0,
+                column: 0,
+                value: Value::Number(0.125),
+                xf: 1,
+                formula: None,
+            },
+            Cell {
+                row: 0,
+                column: 1,
+                value: Value::Text(0),
+                xf: 0,
+                formula: None,
+            },
+            Cell {
+                row: 1,
+                column: 0,
+                value: Value::Number(1.125),
+                xf: 0,
+                formula: Some(Box::new(Formula {
+                    expr: litchi_sheet::formula::text::parse("A1+1").unwrap(),
+                    kind: FormulaKind::Normal,
+                })),
+            },
+        ];
+        sheet.merges.push(Range::new(0, 1, 0, 2));
+        sheet.rows.insert(
+            1,
+            RowInfo {
+                height: Some(340),
+                ..Default::default()
+            },
+        );
+        sheet.view.pane = Some(Pane::Frozen {
+            rows: 1,
+            columns: 1,
+            top_row: 1,
+            left_column: 1,
+        });
+        book.sheets.push(sheet);
+        let options = Options::new();
+        let xlsx = litchi_xlsx::authoring::write(&book, &Default::default()).unwrap();
+        let ods = convert(&xlsx, FileFormat::Ods, &options).unwrap().output;
+        let xlsx = convert(&ods, FileFormat::Xlsx, &options).unwrap().output;
+        let pkg = litchi_xlsx::Package::from_bytes(&xlsx).unwrap();
+        let restored = crate::sheet::xlsx::read::read(&pkg, &mut Recorder::new(&options)).unwrap();
+        let again = convert(&xlsx, FileFormat::Ods, &options).unwrap().output;
+        let again = read(&again, &mut Recorder::new(&options)).unwrap();
+        for target in [&restored, &again] {
+            let s = &target.sheets[0];
+            assert_eq!(s.name, "Accounts");
+            assert_eq!(s.cells[0].value, Value::Number(0.125));
+            let Value::Text(i) = s.cells[1].value else {
+                panic!("expected a string")
+            };
+            assert_eq!(target.strings[i as usize].text, "label");
+            assert_eq!(
+                s.cells
+                    .iter()
+                    .find(|c| (c.row, c.column) == (1, 0))
+                    .unwrap()
+                    .formula,
+                book.sheets[0].cells[2].formula
+            );
+            assert_eq!(
+                target.styles.cell_xfs[s.cells[0].xf as usize].number_format,
+                10
+            );
+            assert_eq!(s.merges, book.sheets[0].merges);
+            assert_eq!(s.rows[&1].height, Some(340));
+            assert_eq!(s.view.pane, book.sheets[0].view.pane);
+        }
+    }
 }

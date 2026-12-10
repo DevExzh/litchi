@@ -52,7 +52,8 @@ impl AutoStyles {
 
 pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Result<Vec<u8>> {
     let deck = source.deck;
-    if source.document_summary.is_some() {
+    audit::deck(&deck, rec)?;
+    if source.document_summary.is_some() || source.thumbnail.is_some() {
         rec.degraded(
             Category::Metadata,
             Location::Document,
@@ -94,6 +95,9 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
             rec,
             paths,
             chart: 0,
+            fills: String::new(),
+            gradients: 0,
+            bitmap_fills: Default::default(),
         };
         let mut master_styles = AutoStyles::new();
         let mut xml = StylesXml::default();
@@ -177,6 +181,7 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
         }
         xml.automatic_styles.push_str(&master_styles.xml());
         let mut body = String::new();
+        let footers = footer::write(&deck, &mut body);
         let mut styles = AutoStyles::new();
         for (i, s) in deck.slides.iter().enumerate() {
             let loc = Location::Slide { slide: i };
@@ -205,6 +210,7 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
                     &format!("Layout{}_{j}", s.master),
                 );
             }
+            body.push_str(&footers[i]);
             if s.hidden {
                 attr(&mut body, "presentation:visibility", "hidden");
             }
@@ -273,17 +279,18 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
             }
             body.push_str("</presentation:settings>");
         }
-        renderer
-            .pkg
-            .add_xml("styles.xml", xml.to_xml().as_bytes())?;
-        renderer.pkg.add_xml(
-            "content.xml",
-            package::content_xml(Kind::Presentation, "", &styles.xml(), &body).as_bytes(),
-        )?;
+        xml.styles.push_str(&renderer.fills);
+        for (path, part) in [
+            ("styles.xml", xml.to_xml()),
+            (
+                "content.xml",
+                package::content_xml(Kind::Presentation, "", &styles.xml(), &body),
+            ),
+        ] {
+            add_xml(renderer.pkg, path, &part, opts)?;
+        }
         if let Some(meta) = &deck.metadata {
-            renderer
-                .pkg
-                .add_xml("meta.xml", meta_xml(meta).as_bytes())?;
+            add_xml(renderer.pkg, "meta.xml", &meta_xml(meta), opts)?;
         }
         Ok(())
     })?;
@@ -305,6 +312,47 @@ pub(in crate::slide) fn write(source: SourceDeck, rec: &mut Recorder<'_>) -> Res
     Ok(bytes)
 }
 
+fn add_xml(
+    pkg: &mut package::Package<'_>,
+    path: &str,
+    xml: &str,
+    opts: &crate::Options,
+) -> Result<()> {
+    let maximum = opts.reopen_limits.max_entry_bytes;
+    if xml.len() as u64 > maximum {
+        return Err(Error::LimitExceeded {
+            limit: crate::LimitKind::EntryBytes,
+            observed: xml.len() as u64,
+            maximum,
+        });
+    }
+    let limits = xml_minifier::audit::Limits::builder()
+        .attributes(opts.limits.max_xml_attributes)
+        .map_err(|e| Error::LimitExceeded {
+            limit: crate::LimitKind::XmlAttributes,
+            observed: e.requested() as u64,
+            maximum: e.ceiling() as u64,
+        })?
+        .build();
+    let _ = xml_minifier::audit::verify(xml.as_bytes(), limits).map_err(|e| match e {
+        xml_minifier::audit::Error::Limit {
+            resource: xml_minifier::audit::Resource::Attributes,
+            limit,
+            actual,
+            ..
+        } => Error::LimitExceeded {
+            limit: crate::LimitKind::XmlAttributes,
+            observed: actual as u64,
+            maximum: limit as u64,
+        },
+        other => Error::write(
+            FileFormat::Odp,
+            litchi_core::Error::InvalidFormat(other.to_string()),
+        ),
+    })?;
+    pkg.add_xml(path, xml.as_bytes())
+}
+
 fn page_layout(xml: &mut String, name: &str, width: i64, height: i64) {
     let _ = write!(
         xml,
@@ -324,6 +372,9 @@ struct Renderer<'a, 'b, 'o> {
     rec: &'a mut Recorder<'o>,
     paths: Vec<Option<String>>,
     chart: usize,
+    fills: String,
+    gradients: usize,
+    bitmap_fills: std::collections::BTreeSet<usize>,
 }
 
 impl Renderer<'_, '_, '_> {
@@ -348,11 +399,24 @@ impl Renderer<'_, '_, '_> {
                     );
                 }
             },
-            Fill::Gradient { stops, .. } => {
-                self.rec.degraded(category, loc, Reason::Approximated)?;
-                if let Some((_, c)) = stops.first() {
-                    attr(out, "draw:fill", "solid");
-                    attr(out, "draw:fill-color", &c.rgb().to_string());
+            Fill::Gradient { stops, angle } => {
+                if let (Some((start, a)), Some((end, b))) = (stops.first(), stops.last()) {
+                    if stops.len() != 2 || *start != 0 || *end != 100_000 {
+                        self.rec.degraded(category, loc, Reason::Approximated)?;
+                    }
+                    let name = format!("Gradient{}", self.gradients);
+                    self.gradients += 1;
+                    let _ = write!(
+                        self.fills,
+                        r#"<draw:gradient draw:name="{name}" draw:style="linear" draw:start-color="{}" draw:end-color="{}" draw:angle="{}deg"/>"#,
+                        a.rgb(),
+                        b.rgb(),
+                        (90. - f64::from(*angle) / 60_000.).rem_euclid(360.)
+                    );
+                    attr(out, "draw:fill", "gradient");
+                    attr(out, "draw:fill-gradient-name", &name);
+                } else {
+                    self.rec.dropped(category, loc, Reason::UnreadableSource)?;
                 }
             },
             Fill::Pattern { background, .. } => {
@@ -360,7 +424,22 @@ impl Renderer<'_, '_, '_> {
                 attr(out, "draw:fill", "solid");
                 attr(out, "draw:fill-color", &background.rgb().to_string());
             },
-            Fill::Picture(_) => self.rec.dropped(category, loc, Reason::NotYetSupported)?,
+            Fill::Picture(ImageRef(i)) => {
+                if let Some(path) = self.paths.get(*i).and_then(Option::as_ref) {
+                    let name = format!("Bitmap{i}");
+                    if self.bitmap_fills.insert(*i) {
+                        let _ = write!(
+                            self.fills,
+                            r#"<draw:fill-image draw:name="{name}" xlink:href="{path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/>"#
+                        );
+                    }
+                    attr(out, "draw:fill", "bitmap");
+                    attr(out, "draw:fill-image-name", &name);
+                    attr(out, "style:repeat", "stretch");
+                } else {
+                    self.rec.dropped(category, loc, Reason::UnreadableSource)?;
+                }
+            },
         }
         Ok(())
     }

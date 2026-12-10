@@ -1,4 +1,7 @@
 //! OpenDocument Presentation adapters for the presentation authoring model.
+mod audit;
+mod chart;
+mod footer;
 mod geometry;
 mod read;
 mod text;
@@ -92,3 +95,6 @@ fn placeholder_kind(s: &str) -> Option<PlaceholderKind> {
         _ => return None,
     })
 }
+
+#[cfg(test)]
+mod tests;

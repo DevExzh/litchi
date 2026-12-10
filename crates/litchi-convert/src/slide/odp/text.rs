@@ -17,6 +17,7 @@ pub(super) fn write(
     loc: Location,
     rec: &mut Recorder<'_>,
 ) -> Result<()> {
+    audit::text(body, loc, rec)?;
     let mut levels = Vec::<String>::new();
     for p in &body.paragraphs {
         let mut props = String::new();
@@ -376,7 +377,20 @@ pub(super) fn read(parent: Node<'_, '_>, styles: &Styles<'_>) -> Result<TextBody
                 }
             };
         }
-        let base = props(RunProps::default(), styles, "paragraph", name);
+        let inherited = parent
+            .ancestors()
+            .find_map(|n| {
+                if n.tag_name().namespace() != Some(DRAWNS) {
+                    return None;
+                }
+                n.attribute((PRESENTATIONNS, "style-name"))
+                    .map(|s| ("presentation", s))
+                    .or_else(|| n.attribute((DRAWNS, "style-name")).map(|s| ("graphic", s)))
+            })
+            .map_or_else(RunProps::default, |(family, name)| {
+                props(RunProps::default(), styles, family, name)
+            });
+        let base = props(inherited, styles, "paragraph", name);
         for n in p.descendants().skip(1) {
             let (text, line_break) = if n.is_text() {
                 (n.text().unwrap_or("").to_owned(), false)

@@ -47,7 +47,10 @@ impl<'a> Styles<'a> {
                     if let Some(family) = n.attribute((STYLENS, "family")) {
                         named.insert((family, n.attribute((STYLENS, "name")).unwrap_or("")), n);
                     }
-                } else if let Some(name) = n.attribute((STYLENS, "name")) {
+                } else if let Some(name) = n
+                    .attribute((STYLENS, "name"))
+                    .or_else(|| n.attribute((litchi_odf_common::namespace::DRAWNS, "name")))
+                {
                     named.insert((n.tag_name().name(), name), n);
                 }
             }
@@ -96,6 +99,16 @@ pub(crate) fn package(
 ) -> Result<litchi_odf_common::core::Package> {
     let format = kind.format();
     let err = |e| Error::read(format, e);
+    let ceiling = options.reopen_limits.max_input_bytes;
+    if input.len() as u64 > ceiling {
+        return Err(err(litchi_odf_common::Error::Limit {
+            kind: litchi_odf_common::LimitKind::Source(
+                litchi_odf_common::SourceLimitKind::InputBytes,
+            ),
+            observed: input.len() as u64,
+            maximum: ceiling,
+        }));
+    }
     let marker = format!("<{}", kind.body_element());
     litchi_odf_common::core::Package::from_bytes_with_options(
         input.to_vec(),

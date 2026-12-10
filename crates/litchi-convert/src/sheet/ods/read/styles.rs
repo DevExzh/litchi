@@ -20,11 +20,19 @@ impl<'a> Formats<'a> {
             resolved: HashMap::new(),
         }
     }
-    pub(super) fn set_default(&mut self,book:&mut Workbook,rec:&mut Recorder<'_>)->Result<()> {
-        let name=if self.styles.get("table-cell","Default").is_some(){"Default"}else{""};
-        let id=self.xf(name,0,book,Location::Document,rec)? as usize;
-        book.styles.cell_xfs[0]=book.styles.cell_xfs[id].clone();
-        self.resolved.insert((name.to_owned(),0),0);
+    pub(super) fn set_default(
+        &mut self,
+        book: &mut Workbook,
+        rec: &mut Recorder<'_>,
+    ) -> Result<()> {
+        let name = if self.styles.get("table-cell", "Default").is_some() {
+            "Default"
+        } else {
+            ""
+        };
+        let id = self.xf(name, 0, book, Location::Document, rec)? as usize;
+        book.styles.cell_xfs[0] = book.styles.cell_xfs[id].clone();
+        self.resolved.insert((name.to_owned(), 0), 0);
         Ok(())
     }
     pub(super) fn xf(
@@ -43,27 +51,8 @@ impl<'a> Formats<'a> {
             rec.dropped(Category::CellStyles, loc, Reason::UnreadableSource)?;
         }
         let prop = |el, ns, key| self.styles.property("table-cell", name, el, ns, key);
-        let text = |ns, k| prop("text-properties", ns, k);
         let cell = |ns, k| prop("table-cell-properties", ns, k);
-        let mut font = book.styles.fonts[0].clone();
-        if let Some(v) = text(FONS, "font-family").or_else(|| text(STYLENS, "font-name")) {
-            font.name = v.trim_matches(['\'', '"']).to_owned();
-        }
-        if let Some(twips) = text(FONS, "font-size")
-            .and_then(parse_length)
-            .and_then(|l| l.twips())
-        {
-            font.height = u16::try_from(twips.value).unwrap_or(font.height);
-        }
-        font.bold = text(FONS, "font-weight") == Some("bold");
-        font.italic = text(FONS, "font-style") == Some("italic");
-        font.strike = text(STYLENS, "text-line-through-style").is_some_and(|s| s != "none");
-        if text(STYLENS, "text-underline-style").is_some_and(|s| s != "none") {
-            font.underline = Underline::Single;
-        }
-        if let Some(c) = text(FONS, "color").and_then(color) {
-            font.color = c;
-        }
+        let font = self.font("table-cell", name, book.styles.fonts[0].clone());
         let mut xf = Xf {
             font: intern(&mut book.styles.fonts, font),
             ..Default::default()
@@ -159,6 +148,117 @@ impl<'a> Formats<'a> {
         Ok(xf)
     }
 
+    fn font(&self, family: &str, name: &str, mut font: Font) -> Font {
+        let a = |ns, key| {
+            self.styles
+                .property(family, name, "text-properties", ns, key)
+        };
+        if let Some(v) = a(FONS, "font-family").or_else(|| a(STYLENS, "font-name")) {
+            font.name = v.trim_matches(['\'', '"']).to_owned();
+        }
+        if let Some(t) = a(FONS, "font-size")
+            .and_then(parse_length)
+            .and_then(|v| v.twips())
+        {
+            font.height = u16::try_from(t.value).unwrap_or(font.height);
+        }
+        if let Some(v) = a(FONS, "font-weight") {
+            font.bold = v == "bold";
+        }
+        if let Some(v) = a(FONS, "font-style") {
+            font.italic = v == "italic";
+        }
+        if let Some(v) = a(STYLENS, "text-line-through-style") {
+            font.strike = v != "none";
+        }
+        if let Some(v) = a(STYLENS, "text-underline-style") {
+            font.underline = if v == "none" {
+                Underline::None
+            } else if a(STYLENS, "text-underline-type") == Some("double") {
+                Underline::Double
+            } else {
+                Underline::Single
+            };
+        }
+        if let Some(c) = a(FONS, "color").and_then(color) {
+            font.color = c;
+        }
+        if let Some(v) = a(STYLENS, "text-position").and_then(|s| s.split_whitespace().next()) {
+            font.script = if v.starts_with('-') || v == "sub" {
+                Script::Subscript
+            } else if v == "0%" {
+                Script::Baseline
+            } else {
+                Script::Superscript
+            };
+        }
+        font
+    }
+
+    pub(super) fn rich_text(
+        &self,
+        cell: Node<'_, '_>,
+        base: u32,
+        book: &mut Workbook,
+        index: u32,
+        loc: Location,
+        rec: &mut Recorder<'_>,
+    ) -> Result<()> {
+        if !cell.descendants().any(|n| n.has_tag_name((TEXTNS, "span"))) {
+            return Ok(());
+        }
+        let base = book.styles.cell_xfs[base as usize].font;
+        let mut runs = Vec::<Run>::new();
+        let mut start = 0u32;
+        for (i, p) in cell
+            .children()
+            .filter(|n| n.has_tag_name((TEXTNS, "p")))
+            .enumerate()
+        {
+            if i > 0 {
+                start = start.saturating_add(1);
+            }
+            for leaf in p.descendants() {
+                let count = if leaf.is_text() {
+                    leaf.text().unwrap_or("").encode_utf16().count() as u32
+                } else if leaf.has_tag_name((TEXTNS, "s")) {
+                    leaf.attribute((TEXTNS, "c"))
+                        .and_then(|s| s.parse().ok())
+                        .unwrap_or(1)
+                } else if leaf.has_tag_name((TEXTNS, "tab"))
+                    || leaf.has_tag_name((TEXTNS, "line-break"))
+                {
+                    1
+                } else {
+                    continue;
+                };
+                if count == 0 {
+                    continue;
+                }
+                let mut font = book.styles.fonts[base as usize].clone();
+                let chain: Vec<_> = leaf
+                    .ancestors()
+                    .take_while(|n| *n != p)
+                    .filter_map(|n| n.attribute((TEXTNS, "style-name")))
+                    .collect();
+                for name in chain.into_iter().rev() {
+                    font = self.font("text", name, font);
+                }
+                let font = intern(&mut book.styles.fonts, font);
+                if runs.last().is_none_or(|r| r.font != font) {
+                    runs.push(Run { start, font });
+                }
+                start = start.saturating_add(count);
+            }
+        }
+        let rich = &mut book.strings[index as usize];
+        if start as usize == rich.text.encode_utf16().count() {
+            rich.runs = runs;
+        } else {
+            rec.degraded(Category::CharacterFormatting, loc, Reason::NotRepresentable)?;
+        }
+        Ok(())
+    }
     pub(super) fn conditional(
         &mut self,
         sheet: &mut Sheet,
@@ -223,7 +323,7 @@ impl<'a> Formats<'a> {
             bold: f.bold.then_some(true),
             italic: f.italic.then_some(true),
             fill: (xf.fill != 0).then(|| book.styles.fills[xf.fill as usize].clone()),
-            border: (xf.border != 0).then(|| book.styles.borders[xf.border as usize].clone()),
+            border: (xf.border != 0).then(|| book.styles.borders[xf.border as usize]),
             ..Default::default()
         };
         if let Some(rule) = cond {
