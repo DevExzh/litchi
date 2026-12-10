@@ -6922,6 +6922,12 @@
           "set": false,
           "get": true
         },
+        "id": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
         "text": {
           "type": "string",
           "add": false,

@@ -40,6 +40,11 @@ pub(crate) trait ElementKind: Copy + Eq + fmt::Debug + 'static {
     /// The canonical name: an element of [`Self::VOCABULARY`].
     fn name(self) -> &'static str;
 
+    /// An identity that this adapter also exposes as ordinary document data.
+    fn public_identity(self, _key: &str) -> bool {
+        false
+    }
+
     /// A dense index below 128, for [`KindSet`].
     fn ordinal(self) -> u8;
 }

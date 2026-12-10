@@ -570,7 +570,7 @@ pub const HYPERLINKS: PropKey<bool> = PropKey::new("hyperlinks");
 /// `iconset` (string): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const ICONSET: PropKey<Text> = PropKey::new("iconset");
 
-/// `id` (int | string): bookmark, comment, endnote, footnote, style in doc, docx, rtf.
+/// `id` (int | string): bookmark, comment, endnote, footnote, revision, style in doc, docx, rtf.
 pub const ID: PropKey<i64> = PropKey::new("id");
 
 /// `imprint` (bool): paragraph, run in docx.
@@ -5897,6 +5897,10 @@ pub mod revision {
     /// `end` (int, read only), scoped to the `revision` element.
     /// Declared by doc.
     pub const END: PropKey<i64> = PropKey::new("end");
+
+    /// `id` (int, read only), scoped to the `revision` element.
+    /// Declared by docx.
+    pub const ID: PropKey<i64> = PropKey::new("id");
 
     /// `start` (int, read only), scoped to the `revision` element.
     /// Declared by doc.

@@ -110,6 +110,80 @@ pub(super) fn value(section: &Descriptor, index: usize) -> Option<Value<'static>
     })
 }
 
+struct Layout {
+    size: Option<litchi_docx::section::PageSize>,
+    margins: Option<litchi_docx::section::Margins>,
+    columns: Option<litchi_docx::section::Columns>,
+    start: Option<litchi_docx::section::Start>,
+    reorient: bool,
+    sized: bool,
+}
+
+impl Layout {
+    fn of(section: &Descriptor) -> Self {
+        Self {
+            size: section.page_size(),
+            margins: section.margins(),
+            columns: section.columns(),
+            start: section.start(),
+            reorient: false,
+            sized: false,
+        }
+    }
+
+    fn apply(&mut self, key: SectionKey, val: Option<crate::value::Scalar<'_>>) -> Result<()> {
+        use crate::value::Scalar;
+        use SectionKey as K;
+        use litchi_docx::section::{Emu, Orientation, Start};
+        let invalid =
+            || crate::Error::new(crate::Code::InvalidValue, "invalid section property value");
+        let length = || match val {
+            Some(Scalar::Length(value)) => {
+                Ok(Some(Emu::from_twips(super::setters::twips(value)?.0)))
+            },
+            _ => Err(invalid()),
+        };
+        match (key, val) {
+            (K::Start, Some(Scalar::Token(v))) => {
+                self.start = Some(Start::from_xml(v).ok_or_else(invalid)?)
+            },
+            (K::Orientation, Some(Scalar::Token(v))) => {
+                self.size.get_or_insert_default().orientation =
+                    Orientation::from_xml(v).ok_or_else(invalid)?;
+                self.reorient = true;
+            },
+            (K::Width, _) => {
+                self.size.get_or_insert_default().width = length()?;
+                self.sized = true;
+            },
+            (K::Height, _) => {
+                self.size.get_or_insert_default().height = length()?;
+                self.sized = true;
+            },
+            (K::Top, _) => self.margins.get_or_insert_default().top = length()?,
+            (K::Bottom, _) => self.margins.get_or_insert_default().bottom = length()?,
+            (K::Left, _) => self.margins.get_or_insert_default().left = length()?,
+            (K::Right, _) => self.margins.get_or_insert_default().right = length()?,
+            (K::Footer, _) => self.margins.get_or_insert_default().footer = length()?,
+            (K::Header, _) => self.margins.get_or_insert_default().header = length()?,
+            (K::Gutter, _) => self.margins.get_or_insert_default().gutter = length()?,
+            (K::Space, _) => self.columns.get_or_insert_default().space = length()?,
+            (K::Count, Some(Scalar::Int(v))) => {
+                self.columns.get_or_insert_default().count =
+                    u16::try_from(v).map_err(|_| invalid())?
+            },
+            (K::Separator, Some(Scalar::Bool(v))) => {
+                self.columns.get_or_insert_default().separator = v
+            },
+            (K::EqualWidth, Some(Scalar::Bool(v))) => {
+                self.columns.get_or_insert_default().equal_width = v
+            },
+            _ => return Err(invalid()),
+        }
+        Ok(())
+    }
+}
+
 impl Docx {
     pub(super) fn set_sections(
         &self,
@@ -119,7 +193,7 @@ impl Docx {
         budget: usize,
     ) -> Result<super::write::Commit> {
         use super::{marks::MarkValue, node::Value as V};
-        use litchi_docx::section::{Selector, layout};
+        use litchi_docx::section::Selector;
 
         let mut selectors = Vec::with_capacity(nodes.len());
         for node in nodes {
@@ -133,125 +207,141 @@ impl Docx {
             };
             selectors.push(selector);
         }
-        self.change_main(editor, budget, selectors.len(), |before, limits, document, _| {
-            let limits = limits.sections_value();
-            let snapshot = layout::Snapshot::from_document(document, limits)?;
-            let mut replacements = Vec::new();
-            let mut expected = Vec::new();
-            let mut seen = std::collections::BTreeSet::new();
-            for selector in selectors {
-                let section = snapshot.section(selector).ok_or_else(||super::element::refusal("section is missing"))?;
-                if !seen.insert(section.position().get()) { continue; }
-                let implicit = section.ownership() == litchi_docx::section::Ownership::Implicit;
-                let mut tree = if implicit {
-                    let namespace=document.word_namespace();
-                    let xml=format!(r#"<w:document xmlns:w="{namespace}"><w:body><w:sectPr xmlns:w="{namespace}"/></w:body></w:document>"#);
-                    layout::raw::Tree::from_xml_at(xml.into_bytes(),0, limits)?
-                } else { snapshot.raw_tree_at(selector, limits)? };
-                let mut size = section.page_size();
-                let mut margins = section.margins();
-                let mut columns = section.columns();
-                let mut start = section.start();
-                let mut reorient = false;
-                let mut sized = false;
-                for (key, input) in props.iter() {
-                    let result = SECTION_REGISTRY
-                        .resolve(key.as_str())
-                        .and_then(|(_, entry)| {
-                            entry.prepare(crate::registry::Operation::Set, input, |key, val| {
-                                use crate::value::Scalar;
-                                use SectionKey as K;
-                                use litchi_docx::section::{Emu, Orientation, Start};
-                                let invalid = || {
-                                    crate::Error::new(
-                                        crate::Code::InvalidValue,
-                                        "invalid section property value",
-                                    )
-                                };
-                                let length = || match val {
-                                    Some(Scalar::Length(value)) => {
-                                        Ok(Some(Emu::from_twips(super::setters::twips(value)?.0)))
-                                    },
-                                    _ => Err(invalid()),
-                                };
-                                match (key, val) {
-                                    (K::Start, Some(Scalar::Token(v))) => {
-                                        start = Some(Start::from_xml(v).ok_or_else(invalid)?)
-                                    },
-                                    (K::Orientation, Some(Scalar::Token(v))) => {
-                                        size.get_or_insert_default().orientation =
-                                            Orientation::from_xml(v).ok_or_else(invalid)?;
-                                        reorient = true;
-                                    },
-                                    (K::Width, _) => {
-                                        size.get_or_insert_default().width = length()?;
-                                        sized = true;
-                                    },
-                                    (K::Height, _) => {
-                                        size.get_or_insert_default().height = length()?;
-                                        sized = true;
-                                    },
-                                    (K::Top, _) => margins.get_or_insert_default().top = length()?,
-                                    (K::Bottom, _) => margins.get_or_insert_default().bottom = length()?,
-                                    (K::Left, _) => margins.get_or_insert_default().left = length()?,
-                                    (K::Right, _) => margins.get_or_insert_default().right = length()?,
-                                    (K::Footer, _) => margins.get_or_insert_default().footer = length()?,
-                                    (K::Header, _) => margins.get_or_insert_default().header = length()?,
-                                    (K::Gutter, _) => margins.get_or_insert_default().gutter = length()?,
-                                    (K::Space, _) => columns.get_or_insert_default().space = length()?,
-                                    (K::Count, Some(Scalar::Int(v))) => {
-                                        columns.get_or_insert_default().count = u16::try_from(v).map_err(|_| invalid())?
-                                    },
-                                    (K::Separator, Some(Scalar::Bool(v))) => columns.get_or_insert_default().separator = v,
-                                    (K::EqualWidth, Some(Scalar::Bool(v))) => {
-                                        columns.get_or_insert_default().equal_width = v
-                                    },
-                                    _ => return Err(invalid()),
-                                }
-                                Ok(())
-                            })
-                        });
-                    result.map_err(|error| {
-                        error
-                            .with_property_wire(key.as_str().to_owned())
-                            .with_format(litchi_core::FileFormat::Docx)
-                    })?;
-                }
-                // Word and LibreOffice lay a page out by its width and height;
-                // the orientation attribute alone does not turn the page.
-                if reorient && !sized && let Some(page) = size.as_mut() {
-                    align_to_orientation(page);
-                }
-                if margins != section.margins() && let Some(local) = margins.as_mut() {
-                    complete_margins(local, &snapshot.inventory().sections()[..section.position().get()]);
-                }
-                if section.page_size() != size { tree.set_page_size(size)?; }
-                if section.margins() != margins { tree.set_margins(margins)?; }
-                if section.columns_ref() != columns.as_ref() { tree.set_columns(columns.clone())?; }
-                if section.start() != start { tree.set_start(start)?; }
-                if let Some(replacement) = tree.section_fragment()? {
-                    if implicit {
-                        let end=document.body_content_end();
-                        if !before.get(end..).is_some_and(|tail| tail.starts_with(b"</")) {
-                            return Err(super::element::refusal("the implicit section has no body end tag"));
-                        }
-                        replacements.push((end..end,replacement.1));
-                    } else { replacements.push(replacement); }
-                    expected.push((selector, size, margins, columns, start));
-                }
-            }
-            if replacements.is_empty() { return Ok(before.clone()); }
-            let xml = super::review::splice(before,replacements,budget)?;
-            let inventory = Inventory::parse(&xml, limits)?;
-            for (selector,size,margins,columns,start) in expected {
-                if !inventory.section(selector).is_some_and(|s| s.page_size()==size && s.margins()==margins
-                    && s.columns_ref()==columns.as_ref() && s.start()==start) {
-                    return Err(super::element::refusal("section properties differ after rewriting the main part"));
-                }
-            }
-            Ok(xml)
-        })
+        self.change_main(
+            editor,
+            budget,
+            selectors.len(),
+            |before, limits, document, _| {
+                rewrite_sections(
+                    before,
+                    limits.sections_value(),
+                    document,
+                    &selectors,
+                    props,
+                    budget,
+                )
+            },
+        )
     }
+}
+
+fn rewrite_sections(
+    before: &std::sync::Arc<Vec<u8>>,
+    limits: &litchi_docx::section::Limits,
+    document: &litchi_docx::document::Snapshot,
+    selectors: &[litchi_docx::section::Selector],
+    props: &crate::props::Props<'_>,
+    budget: usize,
+) -> Result<std::sync::Arc<Vec<u8>>> {
+    use litchi_docx::section::layout;
+    let snapshot = layout::Snapshot::from_document(document, limits)?;
+    let mut replacements = Vec::new();
+    let mut expected = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for &selector in selectors {
+        let section = snapshot
+            .section(selector)
+            .ok_or_else(|| super::element::refusal("section is missing"))?;
+        if !seen.insert(section.position().get()) {
+            continue;
+        }
+        let implicit = section.ownership() == litchi_docx::section::Ownership::Implicit;
+        let mut tree = if implicit {
+            let namespace = document.word_namespace();
+            let xml = format!(
+                r#"<w:document xmlns:w="{namespace}"><w:body><w:sectPr xmlns:w="{namespace}"/></w:body></w:document>"#
+            );
+            layout::raw::Tree::from_xml_at(xml.into_bytes(), 0, limits)?
+        } else {
+            snapshot.raw_tree_at(selector, limits)?
+        };
+        let mut changed = Layout::of(section);
+        for (key, input) in props.iter() {
+            SECTION_REGISTRY
+                .resolve(key.as_str())
+                .and_then(|(_, entry)| {
+                    entry.prepare(crate::registry::Operation::Set, input, |key, val| {
+                        changed.apply(key, val)
+                    })
+                })
+                .map_err(|error| {
+                    error
+                        .with_property_wire(key.as_str().to_owned())
+                        .with_format(litchi_core::FileFormat::Docx)
+                })?;
+        }
+        let Layout {
+            mut size,
+            mut margins,
+            columns,
+            start,
+            reorient,
+            sized,
+        } = changed;
+        // Word and LibreOffice lay a page out by its width and height;
+        // the orientation attribute alone does not turn the page.
+        if reorient
+            && !sized
+            && let Some(page) = size.as_mut()
+        {
+            align_to_orientation(page);
+        }
+        if margins != section.margins()
+            && let Some(local) = margins.as_mut()
+        {
+            complete_margins(
+                local,
+                &snapshot.inventory().sections()[..section.position().get()],
+            );
+        }
+        if section.page_size() != size {
+            tree.set_page_size(size)?;
+        }
+        if section.margins() != margins {
+            tree.set_margins(margins)?;
+        }
+        if section.columns_ref() != columns.as_ref() {
+            tree.set_columns(columns.clone())?;
+        }
+        if section.start() != start {
+            tree.set_start(start)?;
+        }
+        if let Some(replacement) = tree.section_fragment()? {
+            if implicit {
+                let end = document.body_content_end();
+                if !before
+                    .get(end..)
+                    .is_some_and(|tail| tail.starts_with(b"</"))
+                {
+                    return Err(super::element::refusal(
+                        "the implicit section has no body end tag",
+                    ));
+                }
+                replacements.push((end..end, replacement.1));
+            } else {
+                replacements.push(replacement);
+            }
+            expected.push((selector, size, margins, columns, start));
+        }
+    }
+    if replacements.is_empty() {
+        return Ok(before.clone());
+    }
+    let xml = super::review::splice(before, replacements, budget)?;
+    let inventory = Inventory::parse(&xml, limits)?;
+    for (selector, size, margins, columns, start) in expected {
+        if !inventory.section(selector).is_some_and(|s| {
+            s.page_size() == size
+                && s.margins() == margins
+                && s.columns_ref() == columns.as_ref()
+                && s.start() == start
+        }) {
+            return Err(super::element::refusal(
+                "section properties differ after rewriting the main part",
+            ));
+        }
+    }
+    Ok(xml)
 }
 
 /// Swap a known width and height that contradict the page's orientation.

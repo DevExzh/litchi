@@ -358,3 +358,51 @@ fn equation_cell_markdown_keeps_only_inline_tabs() {
     assert!(markdown.contains('x'));
     assert_eq!(markdown, with_cell("").to_markdown().unwrap());
 }
+
+#[test]
+fn revision_ids_are_readable_and_queryable() {
+    let file = open(&format!("<w:p>{REV}</w:p>"), false);
+    assert_eq!(values(&file, "/revision[1]")["id"], "8");
+    assert_eq!(file.query("revision[id=9]").unwrap().count(), 1);
+    assert!(
+        file.capabilities()
+            .element_named("revision")
+            .unwrap()
+            .property(Key::wire("id"))
+            .unwrap()
+            .get()
+    );
+}
+
+#[test]
+fn header_and_footer_objects_are_addressable_in_their_paragraphs() {
+    let mut builder = litchi_docx::Builder::new().unwrap();
+    let doc = builder.document().unwrap();
+    doc.add_paragraph_with_text("body");
+    let ns = format!(
+        r#"xmlns:w="{W}" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:o="urn:schemas-microsoft-com:office:office""#
+    );
+    let kind = litchi_docx::header_footer::Kind::Primary;
+    doc.section_mut()
+        .set_header_part(
+            kind,
+            "head",
+            format!("<w:hdr {ns}><w:p>{DRAWING}</w:p></w:hdr>"),
+        )
+        .unwrap();
+    doc.section_mut()
+        .set_footer_part(
+            kind,
+            "foot",
+            format!("<w:ftr {ns}><w:p>{OLE}</w:p></w:ftr>"),
+        )
+        .unwrap();
+    let f = crate::open_bytes(builder.build().unwrap().to_bytes().unwrap()).unwrap();
+    assert_eq!(f.query("ole").unwrap().count(), 0);
+    assert_eq!(f.query("shape").unwrap().count(), 0);
+    assert_eq!(values(&f, "/header[1]/p[1]/shape[1]")["name"], "Box");
+    assert_eq!(
+        values(&f, "/footer[1]/p[1]/ole[1]")["progId"],
+        "Excel.Sheet.12"
+    );
+}

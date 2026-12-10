@@ -308,14 +308,10 @@ pub(super) fn format<'n>(node: &'n Node<'_>) -> Result<Format<'n>> {
     // its native identifiers (`id`, `ilvl`) are raw-only, as list ids are
     // for RTF.
     if let Props::Mark(_) = &props {
-        let hidden: &'static [&'static str] = if node.kind == Kind::Revision {
-            &["id"]
-        } else {
-            &[]
-        };
-        return Ok(
-            Format::new(super::marks::table(node.kind), Source::Docx(props)).without(hidden),
-        );
+        return Ok(Format::new(
+            super::marks::table(node.kind),
+            Source::Docx(props),
+        ));
     }
     if let Props::Part(_) = &props {
         let hidden: &'static [&'static str] = match node.kind {

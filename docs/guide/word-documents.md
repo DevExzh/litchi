@@ -59,6 +59,11 @@ fn main() -> litchi::Result<()> {
 sections, styles, comments, hyperlinks and the other elements each format
 supports.
 
+DOCX `shape` and `ole` queries enumerate the main body. To inspect a header
+or footer, address its paragraph directly, for example
+`/header[1]/p[1]/shape[1]` or `/footer[1]/p[1]/ole[1]`. A DOCX revision
+exposes its integer `id`, `type`, `author` and `date` when present.
+
 In DOC and DOCX, `/comments/comment[N]` exposes a read-only `anchoredTo`
 path. A ranged comment points to the paragraph containing the range start.
 A point comment points to the paragraph containing its reference. In DOC, a
