@@ -1143,6 +1143,18 @@ impl PresentationPosition for i32 {
 }
 
 impl Presentation {
+    /// Read the sections and their native slide identifiers from this revision's presentation root.
+    pub fn sections(&self) -> Result<crate::presentation_properties::metadata::sections::List> {
+        use crate::presentation_properties::metadata::sections::{Limits, List};
+        self.package.check()?;
+        let sections = List::from_xml(
+            self.package.root.as_bytes(),
+            Limits::from_source_limits(self.package.owner.limits),
+        )?;
+        self.package.check()?;
+        Ok(sections)
+    }
+
     /// Number of slides in authored order.
     pub fn slide_count(&self) -> Result<usize> {
         self.package.check()?;
@@ -1196,6 +1208,17 @@ pub struct Slide {
     key: StableSlideKey,
 }
 impl Slide {
+    /// Read the animation sequence from this revision's selected slide.
+    pub fn animations(&self) -> Result<crate::animations::Sequence> {
+        self.package.check()?;
+        let sequence = crate::animations::Sequence::parse_slide_xml(
+            self.snapshot.xml.as_bytes(),
+            crate::animations::Limits::from_source(self.package.owner.limits),
+        )?;
+        self.package.check()?;
+        Ok(sequence)
+    }
+
     /// Flatten text from this revision using the native slide reader.
     pub fn text(&self) -> Result<String> {
         self.text_with_tolerance(&mut crate::leniency::ToleranceReport::default())
@@ -1642,6 +1665,31 @@ impl Edit {
         text: impl AsRef<str>,
         bounds: (i64, i64, i64, i64),
     ) -> Result<u32> {
+        self.add_text_shape(slide, None, text, bounds)
+    }
+
+    /// Append a preset DrawingML shape and its text to the selected slide.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for invalid text, bounds, or an unavailable slide.
+    pub fn add_auto_shape(
+        &mut self,
+        slide: impl Into<Position>,
+        preset: litchi_drawingml::geom::Preset,
+        text: impl AsRef<str>,
+        bounds: (i64, i64, i64, i64),
+    ) -> Result<u32> {
+        self.add_text_shape(slide, Some(preset), text, bounds)
+    }
+
+    fn add_text_shape(
+        &mut self,
+        slide: impl Into<Position>,
+        preset: Option<litchi_drawingml::geom::Preset>,
+        text: impl AsRef<str>,
+        bounds: (i64, i64, i64, i64),
+    ) -> Result<u32> {
         let logical = slide.into();
         let text = text.as_ref();
         self.working.check()?;
@@ -1681,7 +1729,7 @@ impl Edit {
             self.local_after_budget(&target_key, before_len, self.shape_removals)?
         };
         let mut edit = snapshot.edit_checked_with_max_patch_bytes(output_limit)?;
-        let shape_id = edit.add_text_box(text, bounds)?;
+        let shape_id = edit.add_text_shape(preset, text, bounds)?;
         let after = edit.commit_checked()?.snapshot;
         if after.xml.as_bytes().len() > output_limit {
             return Err(limit(
@@ -1788,11 +1836,6 @@ impl Edit {
                 index: logical,
                 len: self.working.order.len(),
             });
-        }
-        if self.working.order.len() < 2 {
-            return Err(Error::slide_removal_refused(
-                crate::SlideRemovalRefusal::FinalSlide,
-            ));
         }
         let key = self.working.order[logical].clone();
         let topology_budget =
@@ -1968,10 +2011,11 @@ impl Edit {
         Ok(changed)
     }
 
-    /// Remove one top-level slide shape, composing with earlier changes.
+    /// Remove a slide shape, composing with earlier changes.
     ///
-    /// Removing a group removes its entire subtree. Grouped descendants and
-    /// removals leaving connector or animation references are refused. The
+    /// Removing a group removes its entire subtree. Removing a child refits
+    /// surviving groups. To remove the last child, remove the group itself.
+    /// Retained connectors and animations must still have valid targets. The
     /// slide relationships the slide no longer names leave with the shape,
     /// with the Parts only they reach (its image, chart or embedded object);
     /// the slide's relationships image loses just those elements. Two edges
@@ -2001,11 +2045,25 @@ impl Edit {
         let shape = shape.into();
         let slide = slide.into();
         let before = self.working.snapshot_logical(slide.get())?;
+        let mut reference = self
+            .changes
+            .iter()
+            .find(|change| change.before.part_uri == before.part_uri)
+            .map(|change| change.before.xml.clone());
+        if reference.is_none() && self.shape_removals && self.working.topology.is_some() {
+            let key = &self.working.order[slide.get()];
+            if let Some(position) = self.source.order.iter().position(|k| k == key) {
+                reference = Some(self.source.snapshot_logical(position)?.xml);
+            }
+        }
         let saved = (self.working.clone(), self.changes.clone());
         let changed = self.stage_slide_edit_with_marker(
             slide,
             |_package, _snapshot| Ok(None),
-            |edit| edit.remove_shape(shape).map(usize::from),
+            |edit| {
+                edit.remove_shape(shape, reference.as_ref().map(SourcePayload::as_bytes))
+                    .map(usize::from)
+            },
             true,
         )? != 0;
         if changed && let Err(error) = self.release_removed_relationships(slide, &before) {

@@ -102,13 +102,11 @@ class ConversionExportTests(unittest.TestCase):
             for finding in converted.report.findings
             if finding.category is L.Category.Charts
         )
-        self.assertIs(finding.severity, L.Severity.Dropped)
+        # The chart becomes a Graph object with Graph's default styling.
+        self.assertIs(finding.severity, L.Severity.Degraded)
         self.assertIsInstance(finding.location, L.ConversionLocation)
         self.assertIsInstance(finding.location.kind, L.LocationKind)
-        self.assertIn(
-            finding.reason.kind,
-            (L.ReasonKind.NotRepresentable, L.ReasonKind.NotYetSupported),
-        )
+        self.assertIs(finding.reason.kind, L.ReasonKind.Approximated)
         self.assertIsNone(finding.reason.limit)
         self.assertIsNone(finding.reason.source_image)
 

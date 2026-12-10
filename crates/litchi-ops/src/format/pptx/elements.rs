@@ -22,6 +22,14 @@ pub(super) fn walk_children(file: &Pptx, parent: &Item, kinds: KindSet<Kind>) ->
     if Kind::ALL.iter().all(|kind| kinds.contains(*kind)) {
         return Ok(out);
     }
+    if matches!(parent, Item::Presentation) && kinds.contains(Kind::Section) {
+        out.extend(file.section_items()?);
+    }
+    if kinds.contains(Kind::Animation)
+        && let Item::Slide(slide) = parent
+    {
+        out.extend(animation_items(file, slide.position, None)?);
+    }
     if let Item::Presentation = parent
         && kinds.contains(Kind::Theme)
         && let Some(theme) = file.presentation_theme()?
@@ -84,6 +92,28 @@ pub(super) fn walk_children(file: &Pptx, parent: &Item, kinds: KindSet<Kind>) ->
                 .into_iter()
                 .filter(|item| matches!(item, Item::Equation(equation) if !equation.in_shape())),
         );
+    }
+    Ok(out)
+}
+
+pub(super) fn animation_items(
+    file: &Pptx,
+    slide: u32,
+    tree: Option<&super::node::TreeItem>,
+) -> Result<Vec<Item>> {
+    let effects = file.animation_effects(slide as usize)?;
+    let mut out = Vec::new();
+    for (effect, value) in effects.iter().enumerate() {
+        if tree.is_some_and(|t| t.handle.view().id() != Some(value.shape_id)) {
+            continue;
+        }
+        out.push(Item::Animation(Box::new(super::node::AnimationItem {
+            slide,
+            shape: tree.cloned(),
+            index: out.len() as u32,
+            effects: effects.clone(),
+            effect,
+        })));
     }
     Ok(out)
 }

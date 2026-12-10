@@ -5,7 +5,7 @@
 //! text formatting are resolved against the layout and master, so a
 //! consumer without layouts sees what each slide shows.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use litchi_core::RGBColor;
 use litchi_opc::{OpcPackage, PackURI};
@@ -20,6 +20,7 @@ use super::model::{
     TransitionEffect, Xfrm,
 };
 use super::tree::Element;
+mod table_style;
 use crate::{Error, Result};
 
 const REL_LAYOUT: &str = "/slideLayout";
@@ -44,6 +45,21 @@ fn read_error(message: impl Into<String>) -> Error {
 ///
 /// Returns an error when the presentation part cannot be read.
 pub fn read(package: &crate::Package) -> Result<Deck> {
+    read_deck(package, false)
+}
+
+/// Read slides with their masters and the contents of their selected layouts.
+/// Unselected layouts retain their catalog positions as empty custom layouts.
+/// Their XML and dependent drawings are skipped.
+///
+/// # Errors
+///
+/// Returns an error when the presentation part cannot be read.
+pub fn read_slide_content(package: &crate::Package) -> Result<Deck> {
+    read_deck(package, true)
+}
+
+fn read_deck(package: &crate::Package, used_layouts_only: bool) -> Result<Deck> {
     let opc = package.opc()?;
     let mut reader = Reader {
         opc,
@@ -52,8 +68,9 @@ pub fn read(package: &crate::Package) -> Result<Deck> {
         deck_images: Vec::new(),
         theme: Theme::default(),
         slide_parts: Vec::new(),
+        table_styles: None,
     };
-    let mut deck = reader.deck()?;
+    let mut deck = reader.deck(used_layouts_only)?;
     deck.images = std::mem::take(&mut reader.deck_images);
     deck.issues = std::mem::take(&mut reader.issues);
     deck.metadata = package.metadata().ok();
@@ -119,6 +136,7 @@ struct Reader<'p> {
     deck_images: Vec<Image>,
     theme: Theme,
     slide_parts: Vec<String>,
+    table_styles: Option<table_style::Styles>,
 }
 
 impl Reader<'_> {
@@ -184,7 +202,7 @@ impl Reader<'_> {
     }
 
     #[allow(clippy::too_many_lines, reason = "the presentation-level walk")]
-    fn deck(&mut self) -> Result<Deck> {
+    fn deck(&mut self, used_layouts_only: bool) -> Result<Deck> {
         let main = self
             .opc
             .main_document_part()
@@ -229,6 +247,13 @@ impl Reader<'_> {
             .iter()
             .map(|name| name.as_str().to_owned())
             .collect();
+
+        let slide_layouts: Vec<_> = slide_names
+            .iter()
+            .map(|slide| self.related(slide, REL_LAYOUT).into_iter().next())
+            .collect();
+        let used_layouts =
+            used_layouts_only.then(|| slide_layouts.iter().flatten().collect::<HashSet<_>>());
 
         // Masters and layouts.
         let master_names: Vec<PackURI> = root
@@ -320,6 +345,19 @@ impl Reader<'_> {
                 })
                 .unwrap_or_default();
             for (layout_number, layout_name) in layout_names.iter().enumerate() {
+                if used_layouts
+                    .as_ref()
+                    .is_some_and(|used| !used.contains(layout_name))
+                {
+                    converted.layouts.push(Layout {
+                        name: None,
+                        role: LayoutRole::Custom,
+                        hide_master_shapes: false,
+                        shapes: Vec::new(),
+                        background: None,
+                    });
+                    continue;
+                }
                 let Some(layout) = self.load(layout_name) else {
                     continue;
                 };
@@ -377,16 +415,16 @@ impl Reader<'_> {
                 );
                 continue;
             };
-            let layout = self.related(name, REL_LAYOUT).into_iter().next();
-            let (master, layout, layout_inherited) = layout
-                .and_then(|layout| layout_index.get(layout.as_str()).cloned())
-                .unwrap_or((0, 0, Inherited::default()));
+            let (master, layout, mut inherited) = slide_layouts[index]
+                .as_ref()
+                .and_then(|layout| layout_index.get(layout.as_str()))
+                .map(|(master, layout, inherited)| (*master, Some(*layout), inherited.clone()))
+                .unwrap_or_else(|| (0, (!used_layouts_only).then_some(0), Inherited::default()));
             let context = &contexts[master.min(contexts.len() - 1)];
             self.theme = deck.masters[master.min(deck.masters.len() - 1)]
                 .theme
                 .clone();
             // The slide inherits from its layout, then its master.
-            let mut inherited = layout_inherited.clone();
             inherited
                 .placeholders
                 .extend(context.inherited.placeholders.iter().cloned());
@@ -404,6 +442,7 @@ impl Reader<'_> {
                 .opc
                 .get_part(name)
                 .ok()
+                .filter(|part| contains(part.blob(), b"/office/drawing/2010/main"))
                 .and_then(|part| crate::shape::math::equations(part.blob()).ok())
                 .unwrap_or_default();
             Self::attach_equations(&mut shapes, &equations);
@@ -428,7 +467,7 @@ impl Reader<'_> {
             let timing = if slide
                 .root
                 .child("timing")
-                .is_some_and(|timing| timing.descendant("par").is_some())
+                .is_some_and(|timing| !empty_timing(timing))
             {
                 // The animation owner validates the complete timing tree,
                 // including target identifiers and typed build lists. Keep
@@ -475,7 +514,7 @@ impl Reader<'_> {
                 hide_master_shapes: slide.root.attr_bool("showMasterSp") == Some(false),
                 hidden: slide.root.attr_bool("show") == Some(false),
                 master,
-                layout: Some(layout),
+                layout,
                 shapes,
                 background,
                 notes,
@@ -999,14 +1038,24 @@ impl Reader<'_> {
                 }
                 converted.rows.push((row.attr_i64("h").unwrap_or(0), cells));
             }
-            if table
-                .child("tblPr")
-                .is_some_and(|p| p.child("tableStyleId").is_some())
-            {
-                // Table styles are not resolved into explicit cell formatting.
-                self.issue(Subject::Tables, Effect::Approximated, location);
+            if let Some(props) = table.child("tblPr") {
+                self.apply_table_style(props, owner, &mut converted, location);
             }
             let mut shape = Shape::new(id, ShapeKind::Table(converted));
+            shape.xfrm = xfrm;
+            shape.name = name;
+            return Ok(Some(shape));
+        }
+        if let Some(chart) = data.child("chart")
+            && let Some((target, false, kind)) =
+                chart.attr("r:id").and_then(|id| self.target(owner, id))
+            && (kind.ends_with("/chart") || kind.ends_with("/chartEx"))
+            && let Some(part) = PackURI::new(target)
+                .ok()
+                .and_then(|name| self.opc.get_part(&name).ok())
+            && let Ok(spec) = read_chart(part.blob())
+        {
+            let mut shape = Shape::new(id, ShapeKind::Chart(Box::new(spec)));
             shape.xfrm = xfrm;
             shape.name = name;
             return Ok(Some(shape));
@@ -1805,10 +1854,36 @@ fn complete(layout: &mut Inherited, master: &Inherited) {
     }
 }
 
+fn read_chart(xml: &[u8]) -> litchi_drawingml::Result<super::chart::Spec> {
+    let limits = litchi_drawingml::chart::Limits::DEFAULT;
+    if litchi_drawingml::chart::chartex::is_chartex(xml) {
+        return super::chart::read(xml, &limits).map(|parsed| parsed.spec);
+    }
+    let model = litchi_drawingml::chart::reader::read(xml, &limits)?;
+    super::chart::Spec::of(&model)
+}
+
+/// PowerPoint writes a timing root even on slides with no effects or builds.
+fn empty_timing(timing: &Element) -> bool {
+    let [list] = timing.children.as_slice() else {
+        return timing.children.is_empty();
+    };
+    let [parallel] = list.children.as_slice() else {
+        return false;
+    };
+    let [root] = parallel.children.as_slice() else {
+        return false;
+    };
+    list.name == "tnLst"
+        && parallel.name == "par"
+        && root.name == "cTn"
+        && root.attr("nodeType") == Some("tmRoot")
+        && root.attr("presetID").is_none()
+        && root.children.is_empty()
+}
+
 fn contains(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window == needle)
+    memchr::memmem::find(haystack, needle).is_some()
 }
 
 fn coordinate(value: Option<&str>) -> i64 {

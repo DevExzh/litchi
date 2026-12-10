@@ -244,6 +244,14 @@ mod tests {
     }
 
     #[test]
+    fn conflicting_officeart_properties_refuse_doc_shape_projection() {
+        let drawing = include_bytes!("../../../../test-data/ole/officeart/repeated-fill.bin");
+        let err = project(drawing).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+        assert!(err.to_string().contains("duplicate property identifier"));
+    }
+
+    #[test]
     fn shape_creation_preserves_contextual_fields() {
         let shape = create_shape(
             Kind::Rectangle,

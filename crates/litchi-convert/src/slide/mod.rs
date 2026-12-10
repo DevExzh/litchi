@@ -4,6 +4,8 @@
 //! from scratch with the target crate's writer, recording every construct
 //! in a [`Report`](crate::Report) through the crate's recorder.
 
+mod animation;
+mod chart_preview;
 mod geometry;
 mod headers;
 pub(crate) mod ir;
@@ -129,7 +131,7 @@ pub fn pptx_to_ppt(
     options: &Options,
 ) -> Result<Converted<litchi_ppt::Package>> {
     let mut recorder = Recorder::new(options);
-    let deck = pptx::read(source, &mut recorder)?;
+    let deck = pptx::read(source, FileFormat::Ppt, &mut recorder)?;
     let output = ppt_write::write(&deck, &mut recorder)?;
     Ok(recorder.finish(output))
 }

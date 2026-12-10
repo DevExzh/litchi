@@ -1,5 +1,5 @@
 use super::directory::{SlideDirectory, SlideDirectoryEntry};
-use super::notes::NoteDescriptor;
+use super::notes::{NoteDescriptor, NoteReferenceError};
 use crate::consts::RecordType;
 /// `SlideFactory` - Creates slides from persist mapping with zero-copy parsing.
 ///
@@ -215,7 +215,7 @@ pub struct SlideData<'doc> {
     /// The complete document data, and where per-slide re-parses take their
     /// payload bytes from (for lazy speaker-notes parsing)
     doc_data: PayloadStore<'doc>,
-    pub(crate) note_descriptor: std::result::Result<Option<NoteDescriptor>, String>,
+    pub(crate) note_descriptor: std::result::Result<Option<NoteDescriptor>, NoteReferenceError>,
     pub(crate) source_limits: SourceLimits,
 }
 

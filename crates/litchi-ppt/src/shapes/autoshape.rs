@@ -280,7 +280,7 @@ impl<'a> AutoShape<'a> {
         let Some(opt) = Self::find_odraw_record(raw_data, litchi_odraw::RecordKind::Opt)? else {
             return Ok(Vec::new());
         };
-        let properties = litchi_odraw::prop::Props::parse(&opt, opt.limits())?;
+        let properties = litchi_odraw::prop::Props::parse_with_duplicate_ids(&opt, opt.limits())?;
         Ok(Self::extract_adjustments_from_properties(&properties))
     }
 
@@ -290,7 +290,7 @@ impl<'a> AutoShape<'a> {
         let Some(opt) = Self::find_odraw_record(raw_data, litchi_odraw::RecordKind::Opt)? else {
             return Ok(None);
         };
-        let properties = litchi_odraw::prop::Props::parse(&opt, opt.limits())?;
+        let properties = litchi_odraw::prop::Props::parse_with_duplicate_ids(&opt, opt.limits())?;
         Ok(AutoShapeGeometry::from_properties(&properties))
     }
 

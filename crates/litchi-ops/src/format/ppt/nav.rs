@@ -36,9 +36,6 @@ impl<'f> Nav<'f> {
 
     fn finish<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
         self.file.check_source()?;
-        // A PowerPoint 95 presentation has no node tree: every node read
-        // starts here and is refused.
-        self.file.refuse_powerpoint95("navigating the nodes of")?;
         let result = operation();
         self.file.check_source().and(result)
     }
@@ -51,6 +48,31 @@ impl<'f> Nav<'f> {
         let kind = step.kind;
         if let Some(gap) = kind.spec().gap {
             return Ok(Lookup::Gap(gap));
+        }
+
+        if let Some(legacy) = self.file.powerpoint95() {
+            return Ok(match (parent.item(), kind) {
+                (Item::Presentation, Kind::Slide) => return self.slide(step.select),
+                (Item::Slide(slide), Kind::Notes) => {
+                    return self.notes(slide.position, step.select);
+                },
+                (Item::Slide(slide), Kind::Shape) => {
+                    let count = legacy
+                        .slides()
+                        .get(slide.position)
+                        .ok_or_else(|| missing_slide(slide.position))?
+                        .texts()
+                        .len();
+                    match ordinal(step.select, count) {
+                        Some(Some(index)) => {
+                            Lookup::Found(Node::legacy_shape(self.file, slide.position, index))
+                        },
+                        Some(None) => Lookup::Missing,
+                        None => Lookup::NotApplicable,
+                    }
+                },
+                _ => Lookup::NotApplicable,
+            });
         }
 
         match (parent.item(), kind) {
@@ -192,7 +214,7 @@ impl<'f> Nav<'f> {
     }
 
     fn slide(&self, select: Select<'_>) -> Result<Lookup<Node<'f>, GapSpec>> {
-        let count = self.file.reader()?.slide_count();
+        let count = self.file.slide_count()?;
         let position = match select {
             Select::None => (count > 0).then_some(0),
             Select::Ordinal(position) => (position.get() < count).then_some(position.get()),
@@ -441,9 +463,24 @@ impl<'f> Nav<'f> {
     }
 
     fn available_unfenced(&self, parent: &Node<'f>, out: &mut Available) -> Result<()> {
+        if let Some(legacy) = self.file.powerpoint95() {
+            match parent.item() {
+                Item::Presentation => out.kind(Kind::Slide.name(), legacy.slide_count()),
+                Item::Slide(slide) => {
+                    let slide = legacy
+                        .slides()
+                        .get(slide.position)
+                        .ok_or_else(|| missing_slide(slide.position))?;
+                    out.kind(Kind::Shape.name(), slide.texts().len());
+                    out.kind(Kind::Notes.name(), usize::from(!slide.notes().is_empty()));
+                },
+                _ => {},
+            }
+            return Ok(());
+        }
         match parent.item() {
             Item::Presentation => {
-                out.kind(Kind::Slide.name(), self.file.reader()?.slide_count());
+                out.kind(Kind::Slide.name(), self.file.slide_count()?);
             },
             Item::Notes(_) | Item::Paragraph(_) => {},
             Item::Element(element) => {
@@ -565,6 +602,7 @@ impl<'f> Inspect<'f> for Nav<'f> {
 
     fn text<'n>(&'n self, node: &'n Node<'f>) -> Result<Option<Cow<'n, str>>> {
         self.finish(|| match node.item() {
+            Item::Slide(_) if self.file.powerpoint95().is_some() => node.text_member(),
             Item::Slide(slide) => {
                 let text = self
                     .file
@@ -627,6 +665,14 @@ fn shape_id(shape: &ShapeEnum<'static>) -> Option<u32> {
 
 /// A slide's speaker-notes text, or `None` when the slide has no notes page.
 pub(crate) fn slide_notes(file: &Ppt, slide: usize) -> Result<Option<std::sync::Arc<str>>> {
+    if let Some(legacy) = file.powerpoint95() {
+        return Ok(legacy
+            .slides()
+            .get(slide)
+            .ok_or_else(|| missing_slide(slide))?
+            .notes_text()
+            .map(std::sync::Arc::from));
+    }
     let selected = file
         .reader()?
         .slide_at(slide)?

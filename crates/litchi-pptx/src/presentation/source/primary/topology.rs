@@ -456,11 +456,6 @@ pub(super) fn remove(
         .iter()
         .position(|candidate| candidate == key)
         .ok_or(Error::PatchConflict)?;
-    if package.order.len() < 2 {
-        return Err(Error::slide_removal_refused(
-            crate::SlideRemovalRefusal::FinalSlide,
-        ));
-    }
     validate_removal_admission(package, key, false, false)?;
 
     let bindings = package
@@ -2296,8 +2291,7 @@ fn build_revision_with_retention(
     mut retained: Retention,
 ) -> Result<Revision> {
     package.owner.package.check_execution()?;
-    let empty_target = target_state.is_some_and(|state| state.order.is_empty());
-    if (order.is_empty() && !empty_target) || order.len() > crate::parts::MAX_SLIDES {
+    if order.len() > crate::parts::MAX_SLIDES {
         return Err(Error::Invalid(
             "source-backed topology slide order is out of bounds".into(),
         ));

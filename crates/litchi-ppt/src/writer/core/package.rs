@@ -403,10 +403,13 @@ impl Builder {
         // Calculate per-slide shape counts (group + background + user shapes)
         let master_shape_counts: Vec<u32> = (0..master_count)
             .map(|index| {
-                6u32.saturating_add(
-                    u32::try_from(self.master_content.get(index).map_or(0, Vec::len))
-                        .unwrap_or(u32::MAX),
-                )
+                self.master_shapes[index]
+                    .as_ref()
+                    .map_or(6, |shapes| 1 + shapes.len() as u32)
+                    .saturating_add(
+                        u32::try_from(self.master_content.get(index).map_or(0, Vec::len))
+                            .unwrap_or(u32::MAX),
+                    )
             })
             .collect();
         let slide_shape_counts: Vec<u32> = self
@@ -415,19 +418,25 @@ impl Builder {
             .map(WritableSlide::escher_shape_count)
             .collect();
         // Build DggContainer with BStore if pictures are present
-        let dgg = if self.blip_store.is_empty() {
-            super::super::escher::create_dgg_container_with_master_shape_counts(
-                &master_shape_counts,
-                &slide_shape_counts,
-            )?
+        let picture_store = if self.blip_store.is_empty() {
+            None
         } else {
-            let bstore = self.blip_store.store().map_err(WriteError::Io)?;
-            super::super::escher::create_dgg_container_with_master_shape_counts_and_blips(
-                &master_shape_counts,
-                &slide_shape_counts,
-                &bstore,
-            )?
+            Some(self.blip_store.builder()?)
         };
+        let mut bstore = Vec::new();
+        if let Some(store) = &picture_store {
+            store.write_store(&mut bstore, Default::default())?;
+        }
+        let dgg = super::super::escher::build_dgg_container(
+            &master_shape_counts,
+            &slide_shape_counts,
+            self.master_drawings
+                .iter()
+                .copied()
+                .chain(self.slides.iter().map(|s| s.drawing_id)),
+            Some(&bstore),
+        )?;
+        drop(bstore);
         let pp_dgg = wrap_dgg_into_ppdrawing_group(&dgg)?;
         doc_container.write_child(&pp_dgg);
 
@@ -500,8 +509,13 @@ impl Builder {
         // ExObjList for hyperlinks, charts, OLE objects and media.
         let chart_plans = self.plan_charts(&mut persist_builder)?;
         let ole_plans = self.plan_ole_objects(&mut persist_builder, chart_plans.len())?;
-        let media_plans =
-            self.plan_media_objects(chart_plans.len(), &ole_plans, &sound_id_mapping)?;
+        let media_plans = Self::plan_media_objects(
+            &mut self.slides,
+            self.hyperlinks.id_seed(),
+            chart_plans.len(),
+            &ole_plans,
+            &sound_id_mapping,
+        )?;
         let mut ole_records: Vec<Vec<u8>> = ole_plans
             .iter()
             .map(|plan| {
@@ -554,14 +568,44 @@ impl Builder {
 
         // Then write MainMaster records and slides as top-level records.
         for (master_index, persist_id) in master_persist_ids.iter().enumerate() {
-            let master_ppdrawing = build_master_ppdrawing_with_ordered_content(
-                u32::try_from(master_index + 1).unwrap_or(u32::MAX),
-                self.master_content
-                    .get(master_index)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&[]),
-            );
-            let mut master_container = create_main_master_container(&master_ppdrawing)?;
+            let drawing_id = self.master_drawings[master_index];
+            let content = &self.master_content[master_index];
+            let master_ppdrawing = if let Some(shapes) = &self.master_shapes[master_index] {
+                let shapes: Vec<_> = shapes
+                    .iter()
+                    .map(|s| {
+                        convert_shape_to_escher_with_sound_mapping(
+                            s,
+                            &self.hyperlinks,
+                            &sound_id_mapping,
+                        )
+                    })
+                    .collect();
+                super::super::master_drawing::build_authored_master(drawing_id, content, &shapes)?
+            } else {
+                build_master_ppdrawing_with_ordered_content(drawing_id, content)
+            };
+            let mut master_container = if let Some(parent) = self.title_parents[master_index] {
+                let mut title = RecordBuilder::new(0x0f, 0, record_type::SLIDE);
+                let mut atom = [0u8; 24];
+                atom[..4].copy_from_slice(&(SlideLayoutType::MasterTitle as u32).to_le_bytes());
+                // Preferred title-master placeholder list ([MS-PPT] 2.5.10).
+                atom[4..9].copy_from_slice(&[3, 4, 7, 9, 8]);
+                atom[12..16].copy_from_slice(&(0x8000_0000 + wire_index(parent)?).to_le_bytes());
+                atom[20..22].copy_from_slice(
+                    &(slide_flags::DEFAULT & !slide_flags::MASTER_OBJECTS).to_le_bytes(),
+                );
+                let mut slide_atom = RecordBuilder::new(2, 0, record_type::SLIDE_ATOM);
+                slide_atom.write_data(&atom);
+                title.write_child(&slide_atom.build()?);
+                title.write_child(&master_ppdrawing);
+                let mut scheme = RecordBuilder::new(0, 1, record_type::COLOR_SCHEME_ATOM);
+                scheme.write_data(&ColorScheme::POI_DEFAULT.to_bytes());
+                title.write_child(&scheme.build()?);
+                title.build()?
+            } else {
+                create_main_master_container(&master_ppdrawing)?
+            };
             if master_index == 0 {
                 if let Some(value) = &header_footers.main_master {
                     append_child_to_built_container(&mut master_container, value)?;
@@ -590,7 +634,7 @@ impl Builder {
 
         // Slides
         for (i, slide) in self.slides.iter().enumerate() {
-            let drawing_id = wire_index(master_count + i + 1)?;
+            let drawing_id = slide.drawing_id;
             let slide_identifier = wire_index(256 + i)?;
 
             // Build the Slide container in place: its children are appended
@@ -600,8 +644,8 @@ impl Builder {
                 // SlideAtom (MS-PPT 2.4.7)
                 let mut slide_atom = RecordBuilder::new(0x02, 0, record_type::SLIDE_ATOM);
                 let mut atom_data = Vec::with_capacity(24);
-                atom_data.extend_from_slice(&(SlideLayoutType::Blank as u32).to_le_bytes());
-                atom_data.extend_from_slice(&[0u8; 8]); // rgPlaceholderTypes
+                atom_data.extend_from_slice(&(slide.layout as u32).to_le_bytes());
+                atom_data.extend_from_slice(&slide.layout_placeholders);
                 let master_id = 0x8000_0000u32.saturating_add(slide.master_index as u32);
                 atom_data.extend_from_slice(&master_id.to_le_bytes());
                 let notes_id_ref = if notes_persist_ids[i].is_some() {
@@ -610,7 +654,17 @@ impl Builder {
                     0
                 };
                 atom_data.extend_from_slice(&notes_id_ref.to_le_bytes());
-                atom_data.extend_from_slice(&slide_flags::DEFAULT.to_le_bytes());
+                let flags = if slide.background.is_some() {
+                    slide_flags::DEFAULT & !slide_flags::MASTER_BACKGROUND
+                } else {
+                    slide_flags::DEFAULT
+                };
+                let flags = if slide.show_master_shapes {
+                    flags
+                } else {
+                    flags & !slide_flags::MASTER_OBJECTS
+                };
+                atom_data.extend_from_slice(&flags.to_le_bytes());
                 atom_data.extend_from_slice(&0u16.to_le_bytes()); // reserved
                 slide_atom.write_data(&atom_data);
                 ppt_stream.extend_from_slice(&slide_atom.build()?);
@@ -638,13 +692,15 @@ impl Builder {
                     .filter(|plan| plan.slide == i)
                     .map(|plan| {
                         let chart = &slide.charts[plan.chart];
-                        super::super::chart::ChartFrame::new(
+                        let mut frame = super::super::chart::ChartFrame::new(
                             chart.x,
                             chart.y,
                             chart.width,
                             chart.height,
                             plan.ex_obj_id,
-                        )
+                        )?;
+                        frame.preview = chart.preview;
+                        Ok::<_, std::io::Error>(frame)
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let mut ole_frames = Vec::new();
@@ -678,6 +734,7 @@ impl Builder {
                         &slide.tables,
                         &object_frames,
                         &escher_groups,
+                        slide.background.as_ref(),
                     )
                 })?;
 
@@ -705,6 +762,18 @@ impl Builder {
                 let comment_bytes = super::super::comments::build_slide_comments(&slide.comments)?;
                 let mut tag_data = BinaryTagData::SLIDE.to_bytes().to_vec();
                 tag_data.extend_from_slice(&comment_bytes);
+                if !slide.animation_tree.is_empty() {
+                    let mut hash = crate::animation::hash::Hash10::default();
+                    for (spid, shape) in ((drawing_id << 10) + 2..).zip(&escher_shapes) {
+                        if let Some(info) = &shape.animation_info {
+                            hash.include(spid, info)
+                                .map_err(|e| WriteError::InvalidData(e.to_string()))?;
+                        }
+                    }
+                    tag_data.extend_from_slice(&hash.to_bytes());
+                }
+                tag_data.extend_from_slice(&slide.animation_tree);
+                tag_data.extend_from_slice(&slide.animation_builds);
                 let mut bin = RecordBuilder::new(0x00, 0, record_type::BINARY_TAG_DATA);
                 bin.write_data(&tag_data);
                 prog_bin.write_child(&bin.build()?);
@@ -736,7 +805,7 @@ impl Builder {
                 } else {
                     continue;
                 };
-                let notes_drawing_id = wire_index(master_count + self.slides.len() + 1 + i)?;
+                let notes_drawing_id = self.next_drawing + wire_index(i)?;
                 let notes_builder = NotesContainerBuilder::new(notes_page, notes_drawing_id);
                 let notes_bytes = notes_builder.build().map_err(std::io::Error::other)?;
                 ppt_stream.extend_from_slice(&notes_bytes);
@@ -751,6 +820,7 @@ impl Builder {
             persist_builder.set_offset(plan.persist_id, offset);
             let storage = super::super::chart::chart_storage_record(
                 &self.slides[plan.slide].charts[plan.chart].workbook,
+                self.slides[plan.slide].charts[plan.chart].preview.is_some(),
             )?;
             ppt_stream.extend_from_slice(&storage);
         }
@@ -783,10 +853,12 @@ impl Builder {
                 reason = "the pictures stream is only rewritten when the encryption feature is enabled"
             )
         )]
-        let mut pictures_stream = if self.blip_store.is_empty() {
-            None
+        let mut pictures_stream = if let Some(store) = picture_store {
+            let mut bytes = Vec::new();
+            store.write_delay(&mut bytes, Default::default())?;
+            Some(bytes)
         } else {
-            Some(self.blip_store.delay().map_err(WriteError::Io)?)
+            None
         };
         #[cfg(feature = "encryption")]
         let encryption = self.prepare_encryption(encryption_entropy.as_ref())?;

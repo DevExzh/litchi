@@ -3,7 +3,7 @@
 //! Target resolution stays in the facade so paths and scoped queries have the
 //! same diagnostics as the other mutation verbs.  The native opened-package
 //! editor remains the authority for relationship ownership, dependency checks,
-//! final-slide policy, and the immutable publication proof.
+//! and the immutable publication proof.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -33,7 +33,7 @@ enum Target {
 }
 
 impl Pptx {
-    /// Remove slides or top-level shapes selected by a path or scoped query.
+    /// Remove slides or shapes selected by a path or scoped query.
     pub(crate) fn remove<'p>(&self, target: TargetArg<'p>) -> Result<Commit> {
         self.remove_with_limits(target, &SemanticLimits::default())
     }
@@ -150,14 +150,14 @@ impl Pptx {
         Ok(())
     }
 
-    /// Whether this owner can enter native top-level shape removal.
+    /// Whether this owner can enter native shape removal.
     /// Per-shape dependency and topology admission runs during staging.
     pub(crate) fn supports_shape_removal(&self) -> bool {
         self.0.retain_source && self.signature() != super::Signature::Signed
     }
 
     /// Whether this owner can enter the native dependency-free slide-removal
-    /// path. Per-slide relationship and final-slide admission still happens
+    /// path. Per-slide relationship admission still happens
     /// during the operation, so this is only an owner-level capability answer.
     pub(crate) fn supports_slide_removal(&self) -> bool {
         self.0.retain_source && self.signature() != super::Signature::Signed
@@ -220,12 +220,6 @@ fn append_target(
                     "master and layout shape removal is not integrated",
                 ));
             };
-            if tree.handle.parent().is_some() {
-                return Err(error(
-                    Code::UnsupportedCapability,
-                    "shape removal requires a top-level slide shape",
-                ));
-            }
             Target::Shape {
                 slide: slide as usize,
                 position: tree.handle.position().get(),
@@ -234,7 +228,7 @@ fn append_target(
         _ => {
             return Err(error(
                 Code::UnsupportedType,
-                "PPTX removal requires slide or top-level shape targets",
+                "PPTX removal requires slide or shape targets",
             ));
         },
     };

@@ -348,6 +348,9 @@ pub const DECREASE_COLOR: PropKey<Text> = PropKey::new("decreaseColor");
 /// `default` (bool, read only): style in doc, docx.
 pub const DEFAULT: PropKey<bool> = PropKey::new("default");
 
+/// `delay` (int, read only): animation in pptx.
+pub const DELAY: PropKey<i64> = PropKey::new("delay");
+
 /// `description` (string): document, drawing, frame, metadata, presentation, shape, table, workbook in docx, odg, odi, odm, odp, ods, odt, oth, pptx, xls, xlsb, xlsx.
 pub const DESCRIPTION: PropKey<Text> = PropKey::new("description");
 
@@ -378,8 +381,14 @@ pub const DSTRIKE: PropKey<bool> = PropKey::new("dstrike");
 /// `dueDate` (string, read only): modernComment in pptx.
 pub const DUE_DATE: PropKey<Text> = PropKey::new("dueDate");
 
+/// `duration` (int, read only): animation in pptx.
+pub const DURATION: PropKey<i64> = PropKey::new("duration");
+
 /// `dxfId` (int, read only): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const DXF_ID: PropKey<i64> = PropKey::new("dxfId");
+
+/// `effect` (string, read only): animation in pptx.
+pub const EFFECT: PropKey<Text> = PropKey::new("effect");
 
 /// `element` (string, read only): field in odm, odt, oth.
 pub const ELEMENT: PropKey<Text> = PropKey::new("element");
@@ -561,7 +570,7 @@ pub const HYPERLINKS: PropKey<bool> = PropKey::new("hyperlinks");
 /// `iconset` (string): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const ICONSET: PropKey<Text> = PropKey::new("iconset");
 
-/// `id` (int | string): bookmark, comment, endnote, footnote, style in doc, docx, rtf.
+/// `id` (int | string): bookmark, comment, endnote, footnote, section, style in doc, docx, pptx, rtf.
 pub const ID: PropKey<i64> = PropKey::new("id");
 
 /// `imprint` (bool): paragraph, run in docx.
@@ -855,6 +864,9 @@ pub const OPACITY: PropKey<Text> = PropKey::new("opacity");
 /// `operator` (string): conditionalFormatting, dataValidation in ods, xls, xlsb, xlsx.
 pub const OPERATOR: PropKey<Text> = PropKey::new("operator");
 
+/// `order` (int, read only): animation in pptx.
+pub const ORDER: PropKey<i64> = PropKey::new("order");
+
 /// `outlineLevel` (int): column, row in xls, xlsb, xlsx.
 pub const OUTLINE_LEVEL: PropKey<i64> = PropKey::new("outlineLevel");
 
@@ -932,6 +944,9 @@ pub const PRESERVED: PropKey<bool> = PropKey::new("preserved");
 
 /// `preset` (string): shape in keynote.
 pub const PRESET: PropKey<Text> = PropKey::new("preset");
+
+/// `presetId` (int, read only): animation in pptx.
+pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
 
 /// `priority` (int, read only): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const PRIORITY: PropKey<i64> = PropKey::new("priority");
@@ -1125,14 +1140,26 @@ pub const SHADOW: PropKey<bool> = PropKey::new("shadow");
 /// `shapeCount` (int, read only): page in odg.
 pub const SHAPE_COUNT: PropKey<i64> = PropKey::new("shapeCount");
 
+/// `shapeId` (int, read only): animation in pptx.
+pub const SHAPE_ID: PropKey<i64> = PropKey::new("shapeId");
+
 /// `shapeType` (string, read only): connector, placeholder, shape in odg, odp, ppt.
 pub const SHAPE_TYPE: PropKey<Text> = PropKey::new("shapeType");
 
 /// `sheetCount` (int, read only): workbook in numbers.
 pub const SHEET_COUNT: PropKey<i64> = PropKey::new("sheetCount");
 
+/// `showDate` (bool, read only): slideLayout, slideMaster in pptx.
+pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
+
 /// `showError` (bool): dataValidation in ods, xls, xlsb, xlsx.
 pub const SHOW_ERROR: PropKey<bool> = PropKey::new("showError");
+
+/// `showFooter` (bool, read only): slideLayout, slideMaster in pptx.
+pub const SHOW_FOOTER: PropKey<bool> = PropKey::new("showFooter");
+
+/// `showHeader` (bool, read only): slideLayout, slideMaster in pptx.
+pub const SHOW_HEADER: PropKey<bool> = PropKey::new("showHeader");
 
 /// `showInput` (bool): dataValidation in ods, xls, xlsb, xlsx.
 pub const SHOW_INPUT: PropKey<bool> = PropKey::new("showInput");
@@ -1140,13 +1167,16 @@ pub const SHOW_INPUT: PropKey<bool> = PropKey::new("showInput");
 /// `showMarkers` (bool): chart in docx, pptx, xlsx.
 pub const SHOW_MARKERS: PropKey<bool> = PropKey::new("showMarkers");
 
+/// `showSlideNumber` (bool, read only): slideLayout, slideMaster in pptx.
+pub const SHOW_SLIDE_NUMBER: PropKey<bool> = PropKey::new("showSlideNumber");
+
 /// `showValue` (bool): conditionalFormatting in ods, xls, xlsb, xlsx.
 pub const SHOW_VALUE: PropKey<bool> = PropKey::new("showValue");
 
 /// `size` (font-size | string): endnote, equation, footer, footnote, header, heading, hyperlink, level, notes, paragraph, placeholder, run, shape, style, tc, watermark in doc, docx, keynote, odm, odp, ods, odt, oth, ppt, pptx, rtf, xls, xlsb, xlsx.
 pub const SIZE: PropKey<Length> = PropKey::new("size");
 
-/// `slideCount` (int, read only): presentation in keynote, odp, ppt.
+/// `slideCount` (int, read only): presentation, section in keynote, odp, ppt, pptx.
 pub const SLIDE_COUNT: PropKey<i64> = PropKey::new("slideCount");
 
 /// `slideHeight` (length, read only): presentation in pptx.
@@ -1280,6 +1310,9 @@ pub const TOTAL_ROW: PropKey<bool> = PropKey::new("totalRow");
 
 /// `transition` (string): slide in ppt, pptx.
 pub const TRANSITION: PropKey<Text> = PropKey::new("transition");
+
+/// `trigger` (string, read only): animation in pptx.
+pub const TRIGGER: PropKey<Text> = PropKey::new("trigger");
 
 /// `trimEnd` (string, read only): audio, media, video in pptx.
 pub const TRIM_END: PropKey<Text> = PropKey::new("trimEnd");
@@ -1450,6 +1483,43 @@ pub mod anchor {
 
     /// `anchor.y` (length, read only): shape in doc, odm, odt, oth, rtf.
     pub const Y: PropKey<Length> = PropKey::new("anchor.y");
+}
+
+/// The `animation.*` properties.
+pub mod animation {
+    use super::*;
+
+    /// `class` (string, read only), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const CLASS: PropKey<Text> = PropKey::new("class");
+
+    /// `delay` (int, read only), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const DELAY: PropKey<i64> = PropKey::new("delay");
+
+    /// `duration` (int, read only), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const DURATION: PropKey<i64> = PropKey::new("duration");
+
+    /// `effect` (string, read only), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const EFFECT: PropKey<Text> = PropKey::new("effect");
+
+    /// `order` (int, read only), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const ORDER: PropKey<i64> = PropKey::new("order");
+
+    /// `presetId` (int, read only), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const PRESET_ID: PropKey<i64> = PropKey::new("presetId");
+
+    /// `shapeId` (int, read only), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const SHAPE_ID: PropKey<i64> = PropKey::new("shapeId");
+
+    /// `trigger` (string, read only), scoped to the `animation` element.
+    /// Declared by pptx.
+    pub const TRIGGER: PropKey<Text> = PropKey::new("trigger");
 }
 
 /// The `audio.*` properties.
@@ -6120,6 +6190,10 @@ pub mod section {
     /// Declared by odm, odt, oth.
     pub const HIDDEN: PropKey<bool> = PropKey::new("hidden");
 
+    /// `id` (string, read only), scoped to the `section` element.
+    /// Declared by pptx.
+    pub const ID: PropKey<Text> = PropKey::new("id");
+
     /// `lineNumberCountBy` (int, read only), scoped to the `section` element.
     /// Declared by doc.
     pub const LINE_NUMBER_COUNT_BY: PropKey<i64> = PropKey::new("lineNumberCountBy");
@@ -6161,7 +6235,7 @@ pub mod section {
     pub const MARGIN_TOP: PropKey<Length> = PropKey::new("marginTop");
 
     /// `name` (string), scoped to the `section` element.
-    /// Declared by odm, odt, oth, pages.
+    /// Declared by odm, odt, oth, pages, pptx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `orientation` (enum), scoped to the `section` element.
@@ -6195,6 +6269,10 @@ pub mod section {
     /// `rtlGutter` (bool, read only), scoped to the `section` element.
     /// Declared by doc.
     pub const RTL_GUTTER: PropKey<bool> = PropKey::new("rtlGutter");
+
+    /// `slideCount` (int, read only), scoped to the `section` element.
+    /// Declared by pptx.
+    pub const SLIDE_COUNT: PropKey<i64> = PropKey::new("slideCount");
 
     /// `text` (string), scoped to the `section` element.
     /// Declared by pages.
@@ -6916,6 +6994,22 @@ pub mod slide_layout {
     /// Declared by odp, pptx.
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
+    /// `showDate` (bool, read only), scoped to the `slideLayout` element.
+    /// Declared by pptx.
+    pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
+
+    /// `showFooter` (bool, read only), scoped to the `slideLayout` element.
+    /// Declared by pptx.
+    pub const SHOW_FOOTER: PropKey<bool> = PropKey::new("showFooter");
+
+    /// `showHeader` (bool, read only), scoped to the `slideLayout` element.
+    /// Declared by pptx.
+    pub const SHOW_HEADER: PropKey<bool> = PropKey::new("showHeader");
+
+    /// `showSlideNumber` (bool, read only), scoped to the `slideLayout` element.
+    /// Declared by pptx.
+    pub const SHOW_SLIDE_NUMBER: PropKey<bool> = PropKey::new("showSlideNumber");
+
     /// `type` (enum, read only), scoped to the `slideLayout` element.
     /// Declared by pptx.
     pub const TYPE: PropKey<tokens::slide_layout::Type> = PropKey::new("type");
@@ -6940,6 +7034,22 @@ pub mod slide_master {
     /// `preserved` (bool, read only), scoped to the `slideMaster` element.
     /// Declared by pptx.
     pub const PRESERVED: PropKey<bool> = PropKey::new("preserved");
+
+    /// `showDate` (bool, read only), scoped to the `slideMaster` element.
+    /// Declared by pptx.
+    pub const SHOW_DATE: PropKey<bool> = PropKey::new("showDate");
+
+    /// `showFooter` (bool, read only), scoped to the `slideMaster` element.
+    /// Declared by pptx.
+    pub const SHOW_FOOTER: PropKey<bool> = PropKey::new("showFooter");
+
+    /// `showHeader` (bool, read only), scoped to the `slideMaster` element.
+    /// Declared by pptx.
+    pub const SHOW_HEADER: PropKey<bool> = PropKey::new("showHeader");
+
+    /// `showSlideNumber` (bool, read only), scoped to the `slideMaster` element.
+    /// Declared by pptx.
+    pub const SHOW_SLIDE_NUMBER: PropKey<bool> = PropKey::new("showSlideNumber");
 }
 
 /// The `smartart.*` properties.

@@ -10354,15 +10354,15 @@ mod tests {
             "authored text then move (intermediate artifact)",
             &edit.commit().unwrap(),
             (
-                "cca0c6652c0a8c88498450be01ade4119e086ad8645606e3501a37ef9f7636cb",
+                "e363c115d70383000f1a1a50ea0b4cea74dad6a7eabb91c3bdcc07697d713db4",
                 9_216,
             ),
             (
-                "740296cb3b4b2f66005906e5609fa91ff0a12599148b1958338e916d243efe6b",
+                "65f23b44d712de214013186da98e1b0af639ebc9636c0139c9f32a2793970e5a",
                 989,
             ),
             (
-                "5ad17d98127dcc4472bfc42c15a3279cfb65c1f193bc5cb225f92402e884b591",
+                "50a5daebb01c64ce01bbc1423506cd7d6dbc41c92b23856944cf5afbcef440b5",
                 989,
             ),
         );
@@ -10376,15 +10376,15 @@ mod tests {
             "authored anchor then remove (intermediate artifact)",
             &edit.commit().unwrap(),
             (
-                "bbee0649fc4d7afda7408af8d93510eb5aaed8caa82cce4ce338c39a9157e98b",
+                "4e3048a42de924ab6e0189b54c0dd2764fa200ef1b6f29ffa967096d1bd34920",
                 9_216,
             ),
             (
-                "3d964de7f9d8742cb1a41588b47bcba97f0baa6dab6494086af91e12698f60f6",
+                "958b69b20915c848f8aa21c38b722caadac588c0e0555a7308b7ff189ac86938",
                 2_046,
             ),
             (
-                "cd42394ff5ae7d92a3e3cf3f4e70784b8b4b4ef66eeb453474e6f0b30a5207a6",
+                "28800915aabf7bbc3618a8323c3587ac5fcfcaddde17728381b2bedc0cea82ed",
                 2_046,
             ),
         );
@@ -10402,15 +10402,15 @@ mod tests {
             "authored transfer insert",
             &edit.commit().unwrap(),
             (
-                "b9390597d5b30229eb8c9aaf0cd6a1a71595f14b2f20440631af4c4a93e01d94",
+                "c5449109ecc93e7055076c8ab1c52950e2b8ea0b1aa73bef5f0a9e6080dc25b2",
                 9_728,
             ),
             (
-                "b9ff526149a4cf25ef98fe3dab7793c1a4ea529a8db13d22b2e20fed64f805e7",
+                "bd8620c73db981f4d4c02239b5ddf99e034c581df3565b31e055dbaaedd3ba66",
                 1_543,
             ),
             (
-                "8dce11060dec631d7434b9809b54053585ecf58565d72e82780d4c0baf4392d4",
+                "7283f46873020311112caea7e1f2ad6bf515284a5b660337269f2e345580efd1",
                 1_543,
             ),
         );

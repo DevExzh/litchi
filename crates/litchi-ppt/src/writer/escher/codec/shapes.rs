@@ -41,7 +41,7 @@ pub(crate) fn create_user_shape_container(
 
 /// Appends a standalone PPT shape container with a host `ClientAnchor` to
 /// `output` in place; on error `output` must be discarded.
-pub(super) fn append_user_shape_container(
+pub(crate) fn append_user_shape_container(
     output: &mut Vec<u8>,
     shape_id: u32,
     shape: &UserShapeData,

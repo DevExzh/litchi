@@ -82,7 +82,7 @@ fn notes_fixture() -> Vec<u8> {
 }
 
 #[test]
-fn path_removal_reindexes_slides_and_refuses_the_final_slide_atomically() {
+fn path_removal_reindexes_slides_through_an_empty_presentation() {
     let source = fixture();
     let original_bytes = source.to_bytes().unwrap();
 
@@ -93,10 +93,9 @@ fn path_removal_reindexes_slides_and_refuses_the_final_slide_atomically() {
     let one_left = removed.remove("/slide[1]").expect("remove first slide");
     assert_eq!(texts(&one_left), ["C"]);
     let one_left_bytes = one_left.to_bytes().unwrap();
-    let error = one_left
-        .remove("/slide[1]")
-        .expect_err("the final slide must be retained");
-    assert_eq!(error.code(), Code::InvalidValue);
+    let empty = one_left.remove("/slide[1]").unwrap();
+    let reopened = litchi_ops::open_bytes(empty.to_bytes().unwrap()).unwrap();
+    assert!(texts(&reopened).is_empty());
     assert_eq!(one_left.to_bytes().unwrap(), one_left_bytes);
 }
 
@@ -129,8 +128,17 @@ fn scoped_union_removes_descending_positions_and_all_slide_removal_is_atomic() {
 
     let all = source
         .edit(|edit| edit.remove(scoped_slide_query("slide")))
-        .expect_err("removing every slide must fail at the final slide");
-    assert_eq!(all.code(), Code::InvalidValue);
+        .expect("remove all slides");
+    assert!(texts(all.file()).is_empty());
+    assert_eq!(
+        all.patch()
+            .inverse()
+            .apply(all.file())
+            .unwrap()
+            .to_bytes()
+            .unwrap(),
+        original_bytes
+    );
     assert_eq!(source.to_bytes().unwrap(), original_bytes);
 }
 
@@ -176,10 +184,9 @@ fn source_backed_removal_survives_reopen_and_eager_removal_keeps_its_route() {
         .expect("source-backed second removal");
     assert_eq!(texts(&source_one_left), ["C"]);
     let source_one_left_bytes = source_one_left.to_bytes().unwrap();
-    let final_error = source_one_left
-        .remove("/slide[1]")
-        .expect_err("source-backed final slide refusal");
-    assert_eq!(final_error.code(), Code::InvalidValue);
+    let empty = source_one_left.remove("/slide[1]").unwrap();
+    let reopened = litchi_ops::open_bytes(empty.to_bytes().unwrap()).unwrap();
+    assert!(texts(&reopened).is_empty());
     assert_eq!(source_one_left.to_bytes().unwrap(), source_one_left_bytes);
 
     let eager = litchi_ops::open_bytes_with(
@@ -367,16 +374,17 @@ fn removal_batches_are_atomic_or_best_effort_at_item_boundaries() {
 }
 
 #[test]
-fn native_final_slide_refuses_and_notes_slides_leave_with_their_slide() {
+fn native_final_slide_and_its_notes_can_be_removed() {
     let mut builder = litchi_pptx::builder::Builder::new().unwrap();
     builder.presentation().unwrap().add_slide().unwrap();
     let package = builder.build().unwrap();
     let before = package.to_bytes().unwrap();
     let mut edit = package.edit().unwrap();
-    assert!(edit.remove_slide(litchi_core::Position::new(0)).is_err());
+    edit.remove_slide(litchi_core::Position::new(0)).unwrap();
     let (after, patch) = edit.commit().unwrap().into_parts();
-    assert!(patch.is_noop());
-    assert_eq!(after.to_bytes().unwrap(), before);
+    assert!(!patch.is_noop());
+    assert!(texts(&litchi_ops::open_bytes(after.to_bytes().unwrap()).unwrap()).is_empty());
+    assert_eq!(package.to_bytes().unwrap(), before);
 
     // A slide's own notes slide leaves with it, on the eager
     // and the source-backed owner.
@@ -386,19 +394,15 @@ fn native_final_slide_refuses_and_notes_slides_leave_with_their_slide() {
                 .unwrap();
         let removed = dependency.remove("/slide[1]").unwrap();
         assert_eq!(texts(&removed), ["B", "C"]);
-        // Removing every slide is still refused atomically: the final-slide
-        // rule fires after two removals were staged.
         let before = dependency.to_bytes().unwrap();
-        let late = dependency
-            .remove(scoped_slide_query("slide[1], slide[2], slide[3]"))
-            .unwrap_err();
-        assert_eq!(late.code(), Code::InvalidValue);
+        let empty = dependency.remove(scoped_slide_query("slide")).unwrap();
+        assert!(texts(&empty).is_empty());
         assert_eq!(dependency.to_bytes().unwrap(), before);
     }
 }
 
 #[test]
-fn source_removal_keeps_retained_slide_notes_and_late_refusal_is_atomic() {
+fn source_removal_keeps_retained_slide_notes_and_removes_all_selected_slides() {
     let source = litchi_ops::open_bytes(notes_fixture()).unwrap();
     let original = source.to_bytes().unwrap();
     let removed = source.remove("/slide[2]").unwrap();
@@ -427,9 +431,9 @@ fn source_removal_keeps_retained_slide_notes_and_late_refusal_is_atomic() {
             .unwrap(),
         "speaker notes"
     );
-    let failure = source
+    let empty = source
         .remove(scoped_slide_query("slide[1], slide[2], slide[3]"))
-        .unwrap_err();
-    assert_eq!(failure.code(), Code::InvalidValue);
+        .unwrap();
+    assert!(texts(&empty).is_empty());
     assert_eq!(source.to_bytes().unwrap(), original);
 }

@@ -98,11 +98,12 @@ pub(crate) enum Kind {
     NotesMaster,
     /// A content node of a SmartArt graphic.
     SmartArtNode,
+    Section,
 }
 
 impl Kind {
     /// Every kind, in ordinal order.
-    pub(super) const ALL: [Self; 37] = [
+    pub(super) const ALL: [Self; 38] = [
         Self::Presentation,
         Self::Slide,
         Self::Shape,
@@ -140,6 +141,7 @@ impl Kind {
         Self::NoteSlide,
         Self::NotesMaster,
         Self::SmartArtNode,
+        Self::Section,
     ];
 
     /// The kind's spec entry.
@@ -207,6 +209,7 @@ impl ElementKind for Kind {
             "noteSlide" => Self::NoteSlide,
             "notesMaster" => Self::NotesMaster,
             "node" => Self::SmartArtNode,
+            "section" => Self::Section,
             _ => return None,
         })
     }
@@ -250,6 +253,7 @@ impl ElementKind for Kind {
             Self::NoteSlide => "noteSlide",
             Self::NotesMaster => "notesMaster",
             Self::SmartArtNode => "node",
+            Self::Section => "section",
         }
     }
 
@@ -828,6 +832,10 @@ props_values! {
     MASTER_PROPS {
         Name = "name": ValueType::Text,
         Preserved = "preserved": ValueType::Bool,
+        ShowDate = "showDate": ValueType::Bool,
+        ShowHeader = "showHeader": ValueType::Bool,
+        ShowFooter = "showFooter": ValueType::Bool,
+        ShowSlideNumber = "showSlideNumber": ValueType::Bool,
     }
 }
 
@@ -836,6 +844,10 @@ props_values! {
     LAYOUT_PROPS {
         Name = "name": ValueType::Text,
         Type = "type": ValueType::Token(&LAYOUT_TYPE),
+        ShowDate = "showDate": ValueType::Bool,
+        ShowHeader = "showHeader": ValueType::Bool,
+        ShowFooter = "showFooter": ValueType::Bool,
+        ShowSlideNumber = "showSlideNumber": ValueType::Bool,
     }
 }
 
@@ -980,11 +992,21 @@ const NOTES_PARTS: &str =
 
 static ZOOM_GAP: GapSpec = element_gap("zoom", "not supported yet", ALTERNATE);
 static MODEL3D_GAP: GapSpec = element_gap("model3d", "not supported yet", ALTERNATE);
-static ANIMATION_GAP: GapSpec = element_gap(
-    "animation",
-    "not supported yet",
-    "the timing tree is not read per shape yet",
-);
+pub(super) const ANIMATION_PROPS: &[PropSpec] = &[
+    PropSpec::new("effect", ValueType::Text),
+    PropSpec::new("class", ValueType::Text),
+    PropSpec::new("presetId", ValueType::Int),
+    PropSpec::new("trigger", ValueType::Text),
+    PropSpec::new("order", ValueType::Int),
+    PropSpec::new("shapeId", ValueType::Int),
+    PropSpec::new("duration", ValueType::Int),
+    PropSpec::new("delay", ValueType::Int),
+];
+pub(super) const SECTION_PROPS: &[PropSpec] = &[
+    PropSpec::new("name", ValueType::Text),
+    PropSpec::new("id", ValueType::Text),
+    PropSpec::new("slideCount", ValueType::Int),
+];
 static NOTE_SLIDE_GAP: GapSpec = element_gap("noteSlide", "not supported yet", NOTES_PARTS);
 static NOTES_MASTER_GAP: GapSpec = element_gap("notesMaster", "not supported yet", NOTES_PARTS);
 
@@ -1013,8 +1035,8 @@ const BODY_PROPS: &str =
 use Kind::{
     Animation, Audio, Axis, Cell, Chart, Col, Comment, Connector, Equation, Group, Hyperlink,
     LineBreak, Media, Model3d, ModernComment, NoteSlide, Notes, NotesMaster, Ole, Paragraph,
-    Picture, Placeholder, Presentation, Reply, Row, Run, Series, Shape, Slide, SlideLayout,
-    SlideMaster, SmartArt, SmartArtNode, Table, Theme, Video, Zoom,
+    Picture, Placeholder, Presentation, Reply, Row, Run, Section, Series, Shape, Slide,
+    SlideLayout, SlideMaster, SmartArt, SmartArtNode, Table, Theme, Video, Zoom,
 };
 
 /// What a slide or a group may hold.
@@ -1130,7 +1152,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             "presentation",
             &["presentation"],
             &[],
-            &[Slide, SlideMaster, Theme, NotesMaster],
+            &[Slide, SlideMaster, Theme, NotesMaster, Section],
             &[],
             &["/"],
             PRESENTATION_PROPS,
@@ -1156,6 +1178,7 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 Notes,
                 Comment,
                 Equation,
+                Animation,
                 Zoom,
                 Model3d,
                 ModernComment,
@@ -1467,14 +1490,19 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
             ],
             HYPERLINK_PROPS,
         ),
-        gap(
+        element(
             Animation,
             "animation",
             &["animate", "animation"],
-            &[Shape, Chart],
+            &[Slide, Shape, Chart],
             &[],
-            &["/slide[N]/shape[N]/animation[N]"],
-            &ANIMATION_GAP,
+            &[],
+            &[
+                "/slide[N]/animation[N]",
+                "/slide[N]/shape[N]/animation[N]",
+                "/slide[N]/chart[N]/animation[N]",
+            ],
+            ANIMATION_PROPS,
         ),
         element(
             Series,
@@ -1542,6 +1570,16 @@ pub(crate) static SPEC: FormatSpec<Kind> = FormatSpec {
                 "/slide[N]/smartart[N]/node[N]/node[N]",
             ],
             NODE_PROPS,
+        ),
+        element(
+            Section,
+            "section",
+            &["section"],
+            &[Presentation],
+            &[],
+            &[],
+            &["/section[N]"],
+            SECTION_PROPS,
         ),
     ],
     gaps: &[

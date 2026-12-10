@@ -54,7 +54,7 @@ const MSOSPT_PICTURE_FRAME: u16 = 75;
 /// `RT_ExternalObjectRefAtom` ([MS-PPT] 2.13).
 const EX_OBJ_REF_ATOM: u16 = 3009;
 /// `ProgID` declared for authored chart objects.
-const GRAPH_CHART_PROG_ID: &str = "MSGraph.Chart";
+const GRAPH_CHART_PROG_ID: &str = "MSGraph.Chart.8";
 /// Maximum categories or values per series (BIFF8 `SERIES` count bound).
 const MAX_DATA_POINT_COUNT: usize = 32_767;
 /// Maximum generated value columns after the shared category column.
@@ -91,6 +91,7 @@ pub struct ChartSeries {
 #[derive(Debug)]
 pub struct Chart {
     kind: ChartKind,
+    preview: Option<super::PictureId>,
     title: Option<String>,
     categories: Vec<String>,
     series: Vec<ChartSeries>,
@@ -102,6 +103,7 @@ impl Chart {
     pub fn new(kind: ChartKind) -> Self {
         Self {
             kind,
+            preview: None,
             title: None,
             categories: Vec::new(),
             series: Vec::new(),
@@ -112,6 +114,15 @@ impl Chart {
     #[must_use]
     pub fn kind(&self) -> ChartKind {
         self.kind
+    }
+
+    /// Use a registered picture as the visible representation of the OLE frame.
+    pub fn set_preview(&mut self, picture: super::PictureId) {
+        self.preview = Some(picture);
+    }
+
+    pub(super) const fn preview(&self) -> Option<super::PictureId> {
+        self.preview
     }
 
     /// Set the chart title.
@@ -307,11 +318,36 @@ impl Chart {
                 ))?;
             }
         }
-        Ok(
-            GraphPackage::from_chart(graph, litchi_ograph::OpenOptions::new().limits(limits))?
-                .finish()
-                .into_bytes(),
-        )
+        let package =
+            GraphPackage::from_chart(graph, litchi_ograph::OpenOptions::new().limits(limits))?;
+        if self.preview.is_none() {
+            return Ok(package.finish().into_bytes());
+        }
+        // An embedded Graph server needs its OLE identity as well as the standalone Workbook.
+        let workbook = package.workbook()?;
+        let mut storage = litchi_cfb::OleWriter::new();
+        const CLSID: [u8; 16] = [
+            0x03, 0x08, 0x02, 0, 0, 0, 0, 0, 0xc0, 0, 0, 0, 0, 0, 0, 0x46,
+        ];
+        storage.set_root_clsid(CLSID);
+        storage.create_stream(&["Workbook"], workbook.as_bytes())?;
+        let mut ole = [0u8; 20];
+        ole[..4].copy_from_slice(&0x0200_0001_u32.to_le_bytes());
+        storage.create_stream(&["\u{1}Ole"], &ole)?;
+        // CompObjHeader and the ANSI and Unicode clipboard fields ([MS-OLEDS] 2.3.8).
+        let mut comp = vec![1, 0, 0xfe, 0xff, 3, 10, 0, 0, 0xff, 0xff, 0xff, 0xff];
+        comp.extend_from_slice(&CLSID);
+        for name in ["Microsoft Graph Chart", "GBiff5", GRAPH_CHART_PROG_ID] {
+            comp.extend_from_slice(&((name.len() + 1) as u32).to_le_bytes());
+            comp.extend_from_slice(name.as_bytes());
+            comp.push(0);
+        }
+        comp.extend_from_slice(&0x71b2_39f4_u32.to_le_bytes());
+        comp.extend_from_slice(&[0; 12]);
+        storage.create_stream(&["\u{1}CompObj"], &comp)?;
+        let mut output = std::io::Cursor::new(Vec::new());
+        storage.write_to(&mut output)?;
+        Ok(output.into_inner())
     }
 }
 
@@ -328,6 +364,7 @@ pub(crate) struct PositionedChart {
     pub height: i32,
     /// Generated standalone Graph package (the `ExOleObjStg` payload).
     pub workbook: Arc<[u8]>,
+    pub preview: Option<super::PictureId>,
 }
 
 /// An inert arbitrary OLE payload pinned to a slide frame.
@@ -389,9 +426,9 @@ impl ChartPlan {
                 persist_id: self.persist_id,
                 unused: [0; 4],
             },
-            menu_name: None,
+            menu_name: Some("Chart".into()),
             program_id: Some(GRAPH_CHART_PROG_ID.to_string()),
-            clipboard_name: None,
+            clipboard_name: Some("Microsoft Graph Chart".into()),
             metafile: None,
         }
         .to_record_bytes(&authoring_limits)
@@ -451,6 +488,7 @@ pub(crate) struct ChartFrame {
     bottom: i32,
     /// External-object identifier referenced by the frame's `ExObjRefAtom`.
     ex_obj_id: u32,
+    pub(super) preview: Option<super::PictureId>,
 }
 
 impl ChartFrame {
@@ -486,6 +524,7 @@ impl ChartFrame {
             right,
             bottom,
             ex_obj_id,
+            preview: None,
         })
     }
 }
@@ -544,8 +583,24 @@ pub(crate) fn build_ex_obj_list_with_ole(
 }
 
 /// Build the uncompressed `ExOleObjStg` record persisting a chart workbook.
-pub(crate) fn chart_storage_record(workbook: &[u8]) -> Result<Vec<u8>, WriteError> {
-    Storage::uncompressed(StorageKind::OleObject, workbook.to_vec())
+pub(crate) fn chart_storage_record(
+    workbook: &[u8],
+    compressed: bool,
+) -> Result<Vec<u8>, WriteError> {
+    let storage = if compressed {
+        use std::io::Write;
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(workbook)?;
+        Storage::compressed(
+            StorageKind::OleObject,
+            u32::try_from(workbook.len())
+                .map_err(|_| invalid("Graph storage exceeds the PPT record range"))?,
+            encoder.finish()?,
+        )
+    } else {
+        Storage::uncompressed(StorageKind::OleObject, workbook.to_vec())
+    };
+    storage
         .map_err(|error| invalid(format!("chart storage is invalid: {error}")))?
         .to_record_bytes()
         .map_err(|error| invalid(format!("chart storage record is invalid: {error}")))
@@ -564,10 +619,25 @@ pub(crate) fn build_chart_sp_container(
 
     let mut sp = EscherBuilder::new(header_version::SP, MSOSPT_PICTURE_FRAME, record_type::SP);
     sp.add_data(
-        EscherSpData::with_flags(shape_id, ShapeFlags::HAVE_ANCHOR | ShapeFlags::HAVE_SPT)
-            .as_bytes(),
+        EscherSpData::with_flags(
+            shape_id,
+            ShapeFlags::HAVE_ANCHOR
+                | ShapeFlags::HAVE_SPT
+                | if frame.preview.is_some() {
+                    ShapeFlags::OLE_SHAPE
+                } else {
+                    ShapeFlags::empty()
+                },
+        )
+        .as_bytes(),
     );
     container.add_data(&sp.build()?);
+
+    if let Some(blip) = frame.preview {
+        let mut opt = EscherBuilder::new(header_version::OPT, 1, record_type::OPT);
+        opt.add_data(litchi_odraw::write::Property::new(0x4104, u32::from(blip)).as_bytes());
+        container.add_data(&opt.build()?);
+    }
 
     // ClientAnchor with position/size (8-byte short format for PPT shapes).
     let mut anchor = EscherBuilder::new(header_version::SIMPLE, 0, record_type::CLIENT_ANCHOR);
@@ -643,7 +713,12 @@ mod tests {
         assert_eq!(definition.object.id, 1);
         assert_eq!(definition.object.persist_id, 7);
         assert_eq!(definition.object.subtype, ObjectSubtype::Graph);
-        assert_eq!(definition.program_id.as_deref(), Some(GRAPH_CHART_PROG_ID));
+        assert_eq!(definition.menu_name.as_deref(), Some("Chart"));
+        assert_eq!(definition.program_id.as_deref(), Some("MSGraph.Chart.8"));
+        assert_eq!(
+            definition.clipboard_name.as_deref(),
+            Some("Microsoft Graph Chart")
+        );
     }
 
     #[test]

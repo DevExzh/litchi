@@ -1176,8 +1176,7 @@ impl Ppt {
         }
     }
 
-    /// The `PowerPoint` 97 reader the nodes and views read slides from; a
-    /// `PowerPoint` 95 presentation refuses node reads.
+    /// The PowerPoint 97 reader for nodes backed by OfficeArt records.
     pub(crate) fn reader(&self) -> Result<&litchi_ppt::Presentation> {
         match &self.0.presentation {
             PptReader::Native(presentation) => Ok(presentation),

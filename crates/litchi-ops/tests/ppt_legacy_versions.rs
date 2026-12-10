@@ -1,7 +1,7 @@
 //! Presentations older than `PowerPoint` 97 through the unified API. A
 //! `PowerPoint` 95 or `PowerPoint` 4.0 presentation's text, Markdown,
-//! metadata, presentation view and text view are read, every edit and node
-//! read is refused naming the release, and an unedited save writes the
+//! metadata, slide and shape nodes, presentation view and text view are read.
+//! Edits identify the read-only release, and an unedited save writes the
 //! exact source.
 
 #![cfg(feature = "ppt")]
@@ -117,14 +117,24 @@ fn notes_follow_the_slides_in_the_text() {
 }
 
 #[test]
-fn nodes_and_edits_are_refused_and_the_source_is_kept() {
+fn text_shapes_are_navigable_and_edits_remain_read_only() {
     let source = std::fs::read(fixture_path(FIXTURE)).unwrap();
     for file in owners(FIXTURE) {
-        assert_refusal(&file.get("/slide[1]").unwrap_err());
-        let query = file
-            .query("shape")
-            .and_then(|mut matches| matches.next().transpose());
-        assert_refusal(&query.unwrap_err());
+        let shape = file.get("/slide[1]/shape[1]").unwrap();
+        let text = shape.view().text().unwrap().unwrap();
+        assert!(!text.is_empty());
+        assert_eq!(
+            file.query("shape")
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap()
+                .view()
+                .text()
+                .unwrap()
+                .as_deref(),
+            Some(text.as_ref())
+        );
         assert_refusal(
             &file
                 .set(
@@ -179,7 +189,9 @@ fn an_unedited_save_writes_the_exact_source() {
 fn capabilities_report_the_read_only_surface() {
     for file in owners(FIXTURE) {
         let capabilities = file.capabilities();
-        for verb in [Verb::Get, Verb::Query, Verb::Set, Verb::Add, Verb::Remove] {
+        assert!(capabilities.verb(Verb::Get).is_supported());
+        assert!(capabilities.verb(Verb::Query).is_supported());
+        for verb in [Verb::Set, Verb::Add, Verb::Remove] {
             assert_eq!(
                 capabilities.verb(verb).code(),
                 Some(Code::UnsupportedCapability),
@@ -190,7 +202,7 @@ fn capabilities_report_the_read_only_surface() {
         assert!(capabilities.verb(Verb::View).is_supported());
         assert!(capabilities.view(Mode::Text).is_supported());
         assert!(!capabilities.view(Mode::Annotated).is_supported());
-        assert_eq!(capabilities.elements().count(), 0);
+        assert_eq!(capabilities.elements().count(), 4);
         #[cfg(feature = "conversion")]
         assert!(capabilities.verb(Verb::Export).is_supported());
     }
@@ -261,7 +273,14 @@ fn powerpoint_4_edits_are_refused_and_the_source_is_kept() {
         for (index, file) in owners(fixture).into_iter().enumerate() {
             let refuse =
                 |error: litchi_ops::Error| assert_release_refusal(&error, "PowerPoint 4.0");
-            refuse(file.get("/slide[1]").unwrap_err());
+            assert!(
+                file.get("/slide[1]/shape[1]")
+                    .unwrap()
+                    .view()
+                    .text()
+                    .unwrap()
+                    .is_some()
+            );
             refuse(
                 file.set(
                     "/slide[1]/shape[1]",
@@ -289,7 +308,8 @@ fn powerpoint_4_edits_are_refused_and_the_source_is_kept() {
             assert_eq!(std::fs::read(&target).unwrap(), source);
 
             let capabilities = file.capabilities();
-            for verb in [Verb::Get, Verb::Set, Verb::Add, Verb::Remove] {
+            assert!(capabilities.verb(Verb::Get).is_supported());
+            for verb in [Verb::Set, Verb::Add, Verb::Remove] {
                 assert_eq!(
                     capabilities.verb(verb).code(),
                     Some(Code::UnsupportedCapability),

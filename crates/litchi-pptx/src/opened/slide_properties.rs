@@ -19,6 +19,64 @@ use sha2::{Digest, Sha256};
 use super::model::invalid;
 use crate::{Error, Result};
 
+impl crate::authoring::HeaderFooter {
+    /// Read the explicitly authored header/footer flags of a master or layout.
+    /// Omitted attributes on a present `p:hf` have the ECMA-376 default of true.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for malformed XML or invalid boolean attributes.
+    pub fn from_master_xml(xml: &[u8]) -> Result<Option<Self>> {
+        if memchr::memmem::find(xml, b"hf").is_none() {
+            return Ok(None);
+        }
+        let mut reader = NsReader::from_reader(xml);
+        let mut depth = 0usize;
+        loop {
+            let (ns, event) = reader
+                .read_resolved_event()
+                .map_err(|e| Error::Xml(e.to_string()))?;
+            match &event {
+                Event::Start(e) | Event::Empty(e) => {
+                    if depth == 1
+                        && super::xml::is_presentation_namespace(&ns)
+                        && e.local_name().as_ref() == b"hf"
+                    {
+                        let mut flags = Self {
+                            date: true,
+                            header: true,
+                            footer: true,
+                            number: true,
+                        };
+                        for a in e.checked_attributes() {
+                            let a = a.map_err(|e| Error::Xml(e.to_string()))?;
+                            let dest = match a.key.as_ref() {
+                                b"dt" => &mut flags.date,
+                                b"hdr" => &mut flags.header,
+                                b"ftr" => &mut flags.footer,
+                                b"sldNum" => &mut flags.number,
+                                _ => continue,
+                            };
+                            *dest = match a.value.as_ref() {
+                                b"true" | b"1" => true,
+                                b"false" | b"0" => false,
+                                _ => return Err(invalid("invalid header/footer visibility flag")),
+                            };
+                        }
+                        return Ok(Some(flags));
+                    }
+                    if matches!(event, Event::Start(_)) {
+                        depth += 1;
+                    }
+                },
+                Event::End(_) => depth = depth.saturating_sub(1),
+                Event::Eof => return Ok(None),
+                _ => {},
+            }
+        }
+    }
+}
+
 const PROPERTY_RESOURCE: &str = "opened-presentation slide properties XML";
 
 #[derive(Debug, Clone, PartialEq, Eq)]

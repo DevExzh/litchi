@@ -17,19 +17,30 @@ struct Descriptor {
 impl<'data> Props<'data> {
     /// Parses an Opt-family record while borrowing all complex values.
     ///
-    /// A simple property repeated with the same identifier, flags and value
-    /// is read once; an array property without complex bytes is an empty
-    /// array (see [`Array::new`]).
+    /// Identical simple properties may repeat. Conflicting and complex duplicates are errors.
+    /// All descriptors and complex extents are checked, including duplicates.
+    /// Ignored identifiers are available through [`Self::duplicate_ids`].
     ///
     /// # Errors
     ///
-    /// Returns `Error::MalformedProperties` when the record is not an
-    /// Opt-family table, has the wrong `recVer`, declares truncated or
-    /// overlapping headers and complex payloads, repeats a property
-    /// identifier with other flags or another value or repeats a complex
-    /// property, or leaves unclaimed trailing bytes, and
-    /// `Error::ArithmeticOverflow` when a computed offset overflows.
+    /// Returns an error for invalid record framing, malformed complex values,
+    /// unclaimed bytes, or exceeded resource limits.
     pub fn parse(opt: &Record<'data>, limits: Limits) -> Result<Self> {
+        Self::decode(opt, limits, false)
+    }
+
+    /// Read the first value for each identifier and expose every repetition
+    /// through [`Self::duplicate_ids`] for the host's tolerance report.
+    /// All complex extents are validated, including ignored repetitions.
+    ///
+    /// # Errors
+    ///
+    /// Returns the framing, array and resource errors of [`Self::parse`].
+    pub fn parse_with_duplicate_ids(opt: &Record<'data>, limits: Limits) -> Result<Self> {
+        Self::decode(opt, limits, true)
+    }
+
+    fn decode(opt: &Record<'data>, limits: Limits, keep_first: bool) -> Result<Self> {
         if opt.len() > limits.max_record_bytes {
             return Err(Error::LimitExceeded {
                 limit: LimitKind::RecordBytes,
@@ -69,7 +80,9 @@ impl<'data> Props<'data> {
             });
         }
 
-        let mut descriptors: Vec<Descriptor> = Vec::with_capacity(count);
+        let mut properties: Vec<Prop<'data>> = Vec::with_capacity(count);
+        let mut duplicates = Vec::new();
+        let mut complex_offset = header_size;
         let linear = count <= LINEAR_PROPERTIES;
         let mut by_id = HashMap::with_capacity(if linear { 0 } else { count });
         for index in 0..count {
@@ -92,40 +105,6 @@ impl<'data> Props<'data> {
                 complex: raw_opid & IS_COMPLEX != 0,
                 raw_value: i32::from_le_bytes([header[2], header[3], header[4], header[5]]),
             };
-            let earlier = if linear {
-                descriptors.iter().position(|earlier| earlier.id == id)
-            } else {
-                by_id.get(&id).copied()
-            };
-            if let Some(earlier) = earlier {
-                // Producers repeat a simple property with the same value
-                // (seen for `fillRectRight` and `fillRectBottom`); every
-                // reader gets that one value whichever entry it keeps, so
-                // the repeat is skipped. Repeats with another value, or of a
-                // complex property, remain ambiguous.
-                let repeat = descriptors.get(earlier).is_some_and(|earlier| {
-                    !earlier.complex
-                        && !descriptor.complex
-                        && earlier.raw_id == descriptor.raw_id
-                        && earlier.blip == descriptor.blip
-                        && earlier.raw_value == descriptor.raw_value
-                });
-                if !repeat {
-                    return Err(Error::MalformedProperties {
-                        reason: "duplicate property identifier",
-                    });
-                }
-                continue;
-            }
-            if !linear {
-                by_id.insert(id, descriptors.len());
-            }
-            descriptors.push(descriptor);
-        }
-
-        let mut properties = Vec::with_capacity(count);
-        let mut complex_offset = header_size;
-        for descriptor in descriptors {
             let value = if descriptor.complex {
                 let mut complex_len = usize::try_from(descriptor.raw_value).map_err(|_err| {
                     Error::MalformedProperties {
@@ -161,6 +140,32 @@ impl<'data> Props<'data> {
             } else {
                 Value::Simple(descriptor.raw_value)
             };
+            let previous = if linear {
+                properties.iter().position(|earlier| earlier.id == id)
+            } else {
+                match by_id.entry(id) {
+                    std::collections::hash_map::Entry::Occupied(entry) => Some(*entry.get()),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(properties.len());
+                        None
+                    },
+                }
+            };
+            if let Some(index) = previous {
+                let first = &properties[index];
+                if !keep_first
+                    && (first.is_complex()
+                        || descriptor.complex
+                        || first.raw_opid() != raw_opid
+                        || first.raw_value() != descriptor.raw_value)
+                {
+                    return Err(Error::MalformedProperties {
+                        reason: "duplicate property identifier",
+                    });
+                }
+                duplicates.push(raw_id);
+                continue;
+            }
             properties.push(Prop {
                 id: descriptor.id,
                 raw_id: descriptor.raw_id,
@@ -176,7 +181,11 @@ impl<'data> Props<'data> {
                 reason: "unclaimed bytes follow the property table",
             });
         }
-        Ok(Self { properties, by_id })
+        Ok(Self {
+            properties,
+            by_id,
+            duplicates,
+        })
     }
 }
 

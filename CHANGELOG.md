@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 - Excel cell displays and the `TEXT` function share en-US number formatting. ODS cell displays expose the producer’s stored text, and ODS cells keep one paragraph per line through edits.
 - Conversion output fidelity checks are enabled by default. Use Rust's `ConversionOptions::new().verify_output(false)`, CLI `--no-verify-output` or Python `verify_output=False` to skip them.
   For DOC to DOCX, disabling verification also skips the read-back that can reject unreadable output. PPT shapes are checked before equation edits in both modes.
+- PPTX to PPT conversion writes slide masters and layouts as native masters, effects as PowerPoint 2002 timing trees, table styles, merged cells and edge borders, charts as Microsoft Graph objects with a preview picture, and solid, gradient and picture slide backgrounds.
+- PPTX nodes read effects at `/slide[N]/animation[K]`, sections and master and layout header/footer flags, add preset shapes, remove grouped shapes and the final slide. PowerPoint 95 and 4.0 files support read-only slide, shape and notes navigation, and PPT files with repeated OfficeArt properties or dangling notes references open with a recorded defect.
 - PPT and PPTX presentation nodes expose list styles, paragraph indentation, shape fills and outlines, table cell spans, picture crops, slide transitions and direct backgrounds.
 - BIFF8 XLS cell edits replace packed cells, inline strings and independent formulas while retaining shared-string formatting and phonetic data.
 - XLS supports defined-name and sheet-visibility writes, chart, series, axis, table, pivot and merged-range queries, and worksheet freeze and protection properties.
@@ -300,6 +302,9 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Changed
 
+- The `u32` values of the public `litchi_ppt::writer::spec::SlideLayoutType` enum now match [MS-PPT].
+  `Blank` changed from `0x0D` to `0x10`, `VerticalTitleBody` from `0x10` to `0x11`,
+  `VerticalTwoRows` from `0x11` to `0x12`, and `TwoColumnsRow` from `0x0C` to `0x0D`.
 - DOC page and column breaks at a paragraph edge preserve its heading or list marker. Binary PowerPoint paragraph marks become spaces in slide titles and blank lines in body text. RTF bare CR and CRLF each render one line break. Packaged, source-backed and flat ODP presentations expose `slide_texts_with_line_breaks`, and Markdown shares the opened presentation’s tolerance report.
 - **Breaking** Add `line_break_style: LineBreakStyle::Soft` or `..Default::default()` to exhaustive Rust `MarkdownOptions` literals. DOC text and Markdown now preserve manual line, page and column breaks. DOC table-cell node text retains line feeds (LF), and `litchi_doc::Cell::text` maps a stored `0x0C` to LF.
 - DOC comment anchors resolve to the containing or preceding body paragraph. DOC-to-DOCX conversion keeps comment marks in the main story and reports relocated references.
@@ -557,6 +562,8 @@ The format is based on [Keep a Changelog], and this project adheres to
 
 ### Fixed
 
+- Corrected the public PPT slide layout values for two columns above a row, blank slides and vertical layouts. PPTX conversion now orders placeholder hints, omits unused layout masters and preserves PowerPoint animation timing.
+- Removing a PPTX group child refits its ancestors. Remove the group to delete its last child.
 - DOC and DOCX to ODT writes Word's implied 10pt text size when the document sets no default, instead of leaving LibreOffice's 12pt. PPT to PPTX leaves a footer, date or slide number that a slide switches off out of that slide instead of writing a hidden copy, and the PPT random bars transition reads as `randomBar`, the token PPTX accepts.
 - PPTX shape text edits preserve paragraph formatting and soft breaks. Edits to a shape inside alternate content return a typed refusal. Slide reads include compatibility-wrapped transitions, and malformed optional drawing attributes leave other properties readable.
 - PPT shape text edits support empty placeholders, remove text actions whose ranges collapse or lie strictly inside the replaced text, and report removal of the PowerPoint 95 copy from dual-format files. Straight lines and straight connectors refuse text edits.

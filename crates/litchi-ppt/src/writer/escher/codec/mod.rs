@@ -29,9 +29,8 @@ pub(crate) use drawing::create_dg_container_with_tables;
 #[cfg(test)]
 pub(crate) use drawing::create_dgg_container;
 pub(crate) use drawing::{
-    append_dg_container_with_charts_and_groups, create_blank_dg_container,
-    create_dg_container_with_shapes, create_dgg_container_with_master_shape_counts,
-    create_dgg_container_with_master_shape_counts_and_blips,
+    append_dg_container_with_charts_and_groups, build_dgg_container, create_blank_dg_container,
+    create_dg_container_with_shapes,
 };
 pub(crate) use group::create_group_member_container;
 #[cfg(test)]
@@ -40,7 +39,9 @@ pub(crate) use group::{create_dg_container_with_group, create_group_shape_contai
 pub(crate) use properties::build_shape_properties;
 #[cfg(test)]
 pub(crate) use shapes::create_user_shape_container;
-pub(crate) use text::build_client_textbox;
 #[cfg(test)]
-pub(crate) use text::{build_client_textbox_formatted, build_client_textbox_with_interactions};
+pub(crate) use text::build_client_textbox_with_interactions;
+pub(crate) use text::{build_client_textbox, build_client_textbox_formatted};
 pub(crate) use wire::EscherBuilder;
+
+pub(crate) use shapes::append_user_shape_container;

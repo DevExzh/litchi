@@ -1,4 +1,4 @@
-//! Lexical proof for reversible top-level removal and canonical text-box additions.
+//! Lexical proof for reversible shape removal and group refitting, and canonical text-box additions.
 use super::xml::{shape_reference_ids, span_bytes, validate_shape_removal_dependencies};
 use crate::{Error, Result};
 use std::collections::BTreeSet;
@@ -26,8 +26,9 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
     if scene.is_rewritten() || next.is_rewritten() {
         return Ok(None);
     }
+    let mut ids = BTreeSet::new();
     for value in [&scene, &next] {
-        let mut ids = BTreeSet::new();
+        ids.clear();
         for shape in value.iter() {
             let Some(id) = shape.id() else {
                 return Ok(None);
@@ -104,6 +105,35 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
             spans.push(root.common().span()?.range(complete.len())?);
         }
     }
+    // A retained group may also have lost children. Use the outermost
+    // missing spans so a removed group's descendants are stripped only once.
+    let mut nested = Vec::new();
+    let mut root_cursor = 0;
+    let mut removed_end = 0;
+    for shape in scene.iter() {
+        let range = shape.common().span()?.range(complete.len())?;
+        while spans
+            .get(root_cursor)
+            .is_some_and(|span| span.end <= range.start)
+        {
+            root_cursor += 1;
+        }
+        if range.start < removed_end
+            || spans
+                .get(root_cursor)
+                .is_some_and(|span| span.start <= range.start && range.end <= span.end)
+        {
+            continue;
+        }
+        if shape.id().is_some_and(|id| !ids.contains(&id)) {
+            removed_end = range.end;
+            nested.push(range);
+        }
+    }
+    if !nested.is_empty() {
+        spans.extend(nested);
+        spans.sort_unstable_by_key(|span| span.start);
+    }
     if spans.is_empty() {
         return Ok(None);
     }
@@ -130,7 +160,17 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
             retained_max = retained_max.max(id);
         }
     }
-    let normalized_complete = strip_ranges(complete, &spans)?;
+    let normalized_complete = match super::group_bounds::remove(
+        complete,
+        &scene,
+        &spans,
+        &removed_ids,
+        shape_limits.output_bytes(),
+    ) {
+        Ok(xml) => xml,
+        Err(Error::Refused(_)) => return Ok(None),
+        Err(error) => return Err(error),
+    };
     let mut added = Vec::new();
     added
         .try_reserve_exact(candidate_roots.len().saturating_sub(retained_count))
@@ -187,7 +227,7 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
     }))
 }
 
-fn canonical_text_box(
+pub(super) fn canonical_text_box(
     shape: crate::shape::Shape<'_>,
     conformance: crate::media_parts::Conformance,
 ) -> Result<bool> {
@@ -203,11 +243,30 @@ fn canonical_text_box(
     let (Some(bounds), Some(text)) = (shape.bounds(), shape.text()) else {
         return Ok(false);
     };
-    let name = format!("Text Box {id}");
-    if shape.name() != Some(name.as_str()) {
+    let xml = shape.xml()?;
+    let preset = if shape.name() == Some(&format!("Text Box {id}")) {
+        None
+    } else if shape.name() == Some(&format!("Shape {id}")) {
+        let marker = b"<a:prstGeom prst=\"";
+        let Some(start) = memchr::memmem::find(xml, marker) else {
+            return Ok(false);
+        };
+        let token = &xml[start + marker.len()..];
+        let Some(end) = memchr::memchr(b'"', token) else {
+            return Ok(false);
+        };
+        let Some(preset) = std::str::from_utf8(&token[..end])
+            .ok()
+            .and_then(|s| s.parse().ok())
+        else {
+            return Ok(false);
+        };
+        Some(preset)
+    } else {
         return Ok(false);
-    }
-    let fragment = super::text_box_fragment(
+    };
+    let fragment = super::text_shape_fragment(
+        preset,
         text,
         (bounds.x(), bounds.y(), bounds.width(), bounds.height()),
         id,

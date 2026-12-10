@@ -83,6 +83,10 @@ pub(in crate::format::pptx) struct TextValues {
 }
 
 impl TextValues {
+    pub(in crate::format::pptx) fn take_geometry(&mut self) -> Option<Preset> {
+        self.geometry.take()
+    }
+
     pub(in crate::format::pptx) fn is_empty(&self) -> bool {
         self.text.is_none()
             && self.bold.is_none()

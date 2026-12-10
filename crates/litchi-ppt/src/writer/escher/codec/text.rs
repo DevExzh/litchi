@@ -105,7 +105,6 @@ pub(crate) fn append_client_textbox_with_interactions(
     Ok(())
 }
 
-#[cfg(test)]
 pub(crate) fn build_client_textbox_formatted(
     paragraphs: &[crate::writer::text_format::Paragraph],
     text_type: u32,

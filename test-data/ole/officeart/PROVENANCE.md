@@ -1,0 +1,1 @@
+`repeated-fill.bin` is a synthetic OfficeArt drawing whose rectangle repeats its fill color with a different value. Source project: Litchi. Upstream path: `test-data/ole/officeart/repeated-fill.bin`. License: Apache-2.0.

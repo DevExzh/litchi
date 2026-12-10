@@ -477,9 +477,14 @@ impl MasterPPDrawingBuilder {
 
     /// Build the complete master `PPDrawing`
     #[must_use]
-    pub fn build(mut self) -> Vec<u8> {
+    pub fn build(self) -> Vec<u8> {
+        self.build_drawing(None)
+    }
+
+    fn build_drawing(mut self, native: Option<(u32, &[u8])>) -> Vec<u8> {
         let content_count = u32::try_from(self.extra_content.len()).unwrap_or(u32::MAX);
-        let shape_count = drawing_counts::MASTER_SHAPE_COUNT.saturating_add(content_count);
+        let base_count = native.map_or(drawing_counts::MASTER_SHAPE_COUNT, |(count, _)| count + 2);
+        let shape_count = base_count.saturating_add(content_count);
         let spid_cur = self.spid(shape_count);
 
         // PPDrawing record header (will be patched)
@@ -500,53 +505,6 @@ impl MasterPPDrawingBuilder {
         // Group patriarch
         self.build_group_patriarch();
 
-        // Title placeholder properties
-        let title_props = [
-            (escher_prop::LOCK_AGGR, 0x0001_0005),
-            (escher_prop::TEXT_ID, 0x067C_94EC),
-            (escher_prop::ANCHOR_TEXT, 0x0001_0000),
-            (escher_prop::FILL_COLOR, 0x0800_0004),
-            (escher_prop::FILL_BACK_COLOR, 0x0800_0000),
-            (escher_prop::NO_FILL_HIT_TEST, 0x0011_0001),
-            (escher_prop::LINE_COLOR, 0x0800_0001),
-            (escher_prop::LINE_STYLE_BOOL, 0x0009_0001),
-            (escher_prop::SHADOW_COLOR, 0x0800_0002),
-        ];
-
-        // Title placeholder
-        self.build_placeholder_container(
-            self.spid(2),
-            anchor::TITLE,
-            PlaceholderKind::MasterTitle,
-            0,
-            Some(placeholder_text::TITLE),
-            &title_props,
-            false,
-        );
-
-        // Body placeholder properties (similar but different lock value)
-        let body_props = [
-            (escher_prop::LOCK_AGGR, 0x0001_0005),
-            (escher_prop::TEXT_ID, 0x067C_9784),
-            (escher_prop::FILL_COLOR, 0x0800_0004),
-            (escher_prop::FILL_BACK_COLOR, 0x0800_0000),
-            (escher_prop::NO_FILL_HIT_TEST, 0x0011_0001),
-            (escher_prop::LINE_COLOR, 0x0800_0001),
-            (escher_prop::LINE_STYLE_BOOL, 0x0009_0001),
-            (escher_prop::SHADOW_COLOR, 0x0800_0002),
-        ];
-
-        // Body placeholder
-        self.build_placeholder_container(
-            self.spid(3),
-            anchor::BODY,
-            PlaceholderKind::MasterBody,
-            1,
-            Some(placeholder_text::BODY),
-            &body_props,
-            false,
-        );
-
         // Date/Footer/SlideNumber placeholders (simpler, no text)
         let simple_props = [
             (escher_prop::LOCK_AGGR, 0x0001_0005),
@@ -559,16 +517,66 @@ impl MasterPPDrawingBuilder {
             (escher_prop::SHADOW_COLOR, 0x0800_0002),
         ];
 
-        self.build_placeholder_container(
-            self.spid(4),
-            anchor::DATE,
-            PlaceholderKind::MasterDate,
-            2,
-            None,
-            &simple_props,
-            false,
-        );
+        if let Some((_, bytes)) = native {
+            self.data.extend_from_slice(bytes);
+        } else {
+            // Title placeholder properties
+            let title_props = [
+                (escher_prop::LOCK_AGGR, 0x0001_0005),
+                (escher_prop::TEXT_ID, 0x067C_94EC),
+                (escher_prop::ANCHOR_TEXT, 0x0001_0000),
+                (escher_prop::FILL_COLOR, 0x0800_0004),
+                (escher_prop::FILL_BACK_COLOR, 0x0800_0000),
+                (escher_prop::NO_FILL_HIT_TEST, 0x0011_0001),
+                (escher_prop::LINE_COLOR, 0x0800_0001),
+                (escher_prop::LINE_STYLE_BOOL, 0x0009_0001),
+                (escher_prop::SHADOW_COLOR, 0x0800_0002),
+            ];
 
+            // Title placeholder
+            self.build_placeholder_container(
+                self.spid(2),
+                anchor::TITLE,
+                PlaceholderKind::MasterTitle,
+                0,
+                Some(placeholder_text::TITLE),
+                &title_props,
+                false,
+            );
+
+            // Body placeholder properties (similar but different lock value)
+            let body_props = [
+                (escher_prop::LOCK_AGGR, 0x0001_0005),
+                (escher_prop::TEXT_ID, 0x067C_9784),
+                (escher_prop::FILL_COLOR, 0x0800_0004),
+                (escher_prop::FILL_BACK_COLOR, 0x0800_0000),
+                (escher_prop::NO_FILL_HIT_TEST, 0x0011_0001),
+                (escher_prop::LINE_COLOR, 0x0800_0001),
+                (escher_prop::LINE_STYLE_BOOL, 0x0009_0001),
+                (escher_prop::SHADOW_COLOR, 0x0800_0002),
+            ];
+
+            // Body placeholder
+            self.build_placeholder_container(
+                self.spid(3),
+                anchor::BODY,
+                PlaceholderKind::MasterBody,
+                1,
+                Some(placeholder_text::BODY),
+                &body_props,
+                false,
+            );
+
+            self.build_placeholder_container(
+                self.spid(4),
+                anchor::DATE,
+                PlaceholderKind::MasterDate,
+                2,
+                None,
+                &simple_props,
+                false,
+            );
+        }
         let custom_props = [
             (escher_prop::FILL_COLOR, 0x0800_0004),
             (escher_prop::FILL_BACK_COLOR, 0x0800_0000),
@@ -578,7 +586,7 @@ impl MasterPPDrawingBuilder {
         ];
         let extra_content = std::mem::take(&mut self.extra_content);
         for (index, content) in extra_content.iter().enumerate() {
-            let offset = 7u32.saturating_add(u32::try_from(index).unwrap_or(u32::MAX));
+            let offset = base_count.saturating_add(u32::try_from(index).unwrap_or(u32::MAX));
             match content {
                 MasterContent::Text(text) => {
                     self.build_placeholder_container(
@@ -596,24 +604,26 @@ impl MasterPPDrawingBuilder {
                 },
             }
         }
-        self.build_placeholder_container(
-            self.spid(5),
-            anchor::FOOTER,
-            PlaceholderKind::MasterFooter,
-            3,
-            None,
-            &simple_props,
-            false,
-        );
-        self.build_placeholder_container(
-            self.spid(6),
-            anchor::SLIDE_NUMBER,
-            PlaceholderKind::MasterSlideNumber,
-            4,
-            None,
-            &simple_props,
-            false,
-        );
+        if native.is_none() {
+            self.build_placeholder_container(
+                self.spid(5),
+                anchor::FOOTER,
+                PlaceholderKind::MasterFooter,
+                3,
+                None,
+                &simple_props,
+                false,
+            );
+            self.build_placeholder_container(
+                self.spid(6),
+                anchor::SLIDE_NUMBER,
+                PlaceholderKind::MasterSlideNumber,
+                4,
+                None,
+                &simple_props,
+                false,
+            );
+        }
 
         // Patch SpgrContainer length
         let spgr_len = (self.data.len() - spgr_container_start) as u32;
@@ -680,6 +690,23 @@ pub fn build_master_ppdrawing_with_ordered_content(
     let mut builder = MasterPPDrawingBuilder::with_drawing_id(drawing_id);
     builder.extra_content.extend_from_slice(content);
     builder.build()
+}
+
+pub(crate) fn build_authored_master(
+    drawing_id: u32,
+    content: &[MasterContent],
+    shapes: &[super::escher::UserShapeData],
+) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    for (spid, shape) in ((drawing_id << 10) + 2..).zip(shapes) {
+        super::escher::append_user_shape_container(&mut bytes, spid, shape)?;
+    }
+    let mut builder = MasterPPDrawingBuilder::with_drawing_id(drawing_id);
+    builder.extra_content.extend_from_slice(content);
+    Ok(builder.build_drawing(Some((
+        u32::try_from(shapes.len()).map_err(std::io::Error::other)?,
+        &bytes,
+    ))))
 }
 
 #[cfg(test)]
