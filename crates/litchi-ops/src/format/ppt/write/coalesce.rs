@@ -324,6 +324,12 @@ pub(crate) fn shape_plan(
     limits: &SemanticLimits,
     scene: &mut Option<SceneCache>,
 ) -> Result<Option<Plan>> {
+    if props
+        .iter()
+        .any(|(k, _)| super::super::spec::is_character_key(k.as_str()))
+    {
+        return Ok(None);
+    }
     let Some(path) = target.path() else {
         return Ok(None);
     };

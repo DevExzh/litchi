@@ -716,7 +716,7 @@ pub(crate) fn shape_click(node: &Node<'_>) -> Result<Option<litchi_ppt::hyperlin
     Ok(node.file().reader()?.shape_click(item.slide, shape.id())?)
 }
 
-fn run_value<'a>(
+pub(super) fn run_value<'a>(
     format: &litchi_ppt::text_format_exception::TextCFException,
     font: Option<&str>,
     key: &str,

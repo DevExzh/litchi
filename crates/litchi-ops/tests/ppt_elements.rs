@@ -794,3 +794,74 @@ fn slide_advance_and_transition_share_the_native_timing_record() {
         );
     });
 }
+
+#[test]
+fn a_level_connector_can_be_moved_without_changing_its_height() {
+    use litchi_ops::props::wire_entries;
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer.add_connector(slide, 10, 20, 110, 20).unwrap();
+    let mut out = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut out).unwrap();
+    each_owner(&out.into_inner(), |file| {
+        let path = "/slide[1]/connector[1]";
+        let f = reopen(
+            &file
+                .set(path, wire_entries(&["x=1in", "y=2in"][..]))
+                .unwrap(),
+        );
+        for (key, want) in [("x", "2.54cm"), ("y", "5.08cm"), ("height", "0cm")] {
+            assert_eq!(prop(&f, path, key).as_deref(), Some(want));
+        }
+    });
+}
+
+#[test]
+fn binary_body_formatting_covers_the_selected_text_and_keeps_the_owner() {
+    use litchi_ops::props::wire_entries;
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .add_textbox(slide, 10, 10, 240, 40, "First\rSecond")
+        .unwrap();
+    let mut out = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut out).unwrap();
+    each_owner(&out.into_inner(), |file| {
+        let shape = "/slide[1]/shape[1]";
+        let first = "/slide[1]/shape[1]/paragraph[1]";
+        let second = "/slide[1]/shape[1]/paragraph[2]";
+        let f = file
+            .edit(|tx| {
+                tx.set(
+                    shape,
+                    wire_entries(&["bold=true", "size=21pt", "color=336699", "x=1in"][..]),
+                )?;
+                tx.set(
+                    second,
+                    wire_entries(&["italic=true", "underline=single", "color=AA4400"][..]),
+                )?;
+                Ok(())
+            })
+            .unwrap()
+            .into_file();
+        let f = reopen(&f);
+        for (path, key, value) in [
+            (shape, "bold", "true"),
+            (first, "color", "#336699"),
+            (second, "italic", "true"),
+            (second, "underline", "single"),
+            (second, "color", "#AA4400"),
+            (first, "size", "21pt"),
+            (shape, "x", "2.54cm"),
+        ] {
+            assert_eq!(prop(&f, path, key).as_deref(), Some(value), "{path}.{key}");
+        }
+        assert_eq!(prop(&file, shape, "bold"), None);
+        assert_eq!(
+            f.set(second, wire_entries(&["bold=false", "size=13.5pt"][..]))
+                .unwrap_err()
+                .code(),
+            Code::InvalidValue
+        );
+    });
+}

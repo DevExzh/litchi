@@ -554,22 +554,12 @@ pub(super) fn add_hyperlink(
     Ok((commit, path))
 }
 
-/// Set the formatting and/or text of every selected run in one native edit.
-///
-/// Formatting splits the body's character runs at the run's ends. A text
-/// replaces the run's characters within its shape's whole text, so a changed
-/// length follows the shape-text closure rules: the other runs keep their
-/// formatting, and a change that would cut a field, bookmark or hyperlink
-/// range is refused.
-pub(super) fn set_runs(
-    file: &Ppt,
-    nodes: &[Node<'_>],
+fn admit_run(
     props: &Props<'_>,
     limits: &SemanticLimits,
-) -> Result<WriteCommit> {
+) -> Result<(litchi_ppt::text_edit::RunFormat, Option<String>)> {
     use super::super::spec::{RUN_WRITE_TABLE, RunSetter};
     use litchi_ppt::text_edit::RunFormat;
-
     let mut format = RunFormat::default();
     let mut text = None;
     let mut assigned = 0_u32;
@@ -620,7 +610,9 @@ pub(super) fn set_runs(
                         format.size = Some(points as u16);
                     },
                     (RunSetter::Color, Some(Scalar::Color(color))) => match color.base() {
-                        crate::value::Base::Rgb(rgba) if rgba.alpha() == 255 => {
+                        crate::value::Base::Rgb(rgba)
+                            if rgba.alpha() == 255 && color.transforms().is_empty() =>
+                        {
                             format.color = Some([rgba.red(), rgba.green(), rgba.blue()]);
                         },
                         _ => {
@@ -634,6 +626,100 @@ pub(super) fn set_runs(
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
+    Ok((format, text))
+}
+
+pub(super) type FormatSpan = (
+    litchi_ppt::text_edit::Target,
+    usize,
+    usize,
+    litchi_ppt::text_edit::RunFormat,
+);
+
+/// Select each shape's full UTF-16 range or one paragraph, including its mark.
+pub(super) fn body_formats<'a>(
+    nodes: &[Node<'_>],
+    props: &'a Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<Option<(Props<'a>, Vec<FormatSpan>)>> {
+    if !props
+        .iter()
+        .any(|(k, _)| super::super::spec::is_character_key(k.as_str()))
+        || !nodes.iter().all(|n| {
+            matches!(
+                n.property_kind(),
+                Kind::Shape | Kind::Placeholder | Kind::Paragraph
+            )
+        })
+    {
+        return Ok(None);
+    }
+    let mut rest = Props::new();
+    let mut character = Props::new();
+    for (key, value) in props.iter() {
+        if super::super::spec::is_character_key(key.as_str()) {
+            character.push(key.reborrow(), value.reborrow());
+        } else {
+            rest.push(key.reborrow(), value.reborrow());
+        }
+    }
+    let (format, _) = admit_run(&character, limits)?;
+    bound(
+        LimitKind::StagedBytes,
+        nodes.len().saturating_mul(size_of::<FormatSpan>()),
+        limits.max_staged_bytes(),
+    )?;
+    let mut spans = Vec::with_capacity(nodes.len());
+    for n in nodes {
+        let target = n.native_shape_target().ok_or_else(|| {
+            unsupported_target("the selected text body has no editable slide shape")
+        })?;
+        let shape = n
+            .shape()
+            .ok_or_else(|| unsupported_target("the selected shape has no text body"))?;
+        let slide = n
+            .file()
+            .reader()?
+            .slide_at(target.slide().get())?
+            .ok_or_else(|| unsupported_target("the slide is missing"))?;
+        let body = slide
+            .shape_text_runs(shape.id())?
+            .ok_or_else(|| unsupported_target("the selected shape has no local character runs"))?;
+        let (start, len) = if let Some(index) = n.paragraph_index() {
+            let mut paragraphs = body.text().split('\r');
+            let start = paragraphs
+                .by_ref()
+                .take(index)
+                .map(|p| p.encode_utf16().count() + 1)
+                .sum();
+            let current = paragraphs.next().ok_or_else(|| {
+                unsupported_target("the selected paragraph has no character range")
+            })?;
+            (start, current.encode_utf16().count() + 1)
+        } else {
+            (0, body.text().encode_utf16().count() + 1)
+        };
+        spans.push((target, start, len, format));
+    }
+    Ok(Some((rest, spans)))
+}
+
+/// Set the formatting and/or text of every selected run in one native edit.
+///
+/// Formatting splits the body's character runs at the run's ends. A text
+/// replaces the run's characters within its shape's whole text, so a changed
+/// length follows the shape-text closure rules: the other runs keep their
+/// formatting, and a change that would cut a field, bookmark or hyperlink
+/// range is refused.
+pub(super) fn set_runs(
+    file: &Ppt,
+    nodes: &[Node<'_>],
+    props: &Props<'_>,
+    limits: &SemanticLimits,
+) -> Result<WriteCommit> {
+    use litchi_ppt::text_edit::RunFormat;
+
+    let (format, text) = admit_run(props, limits)?;
     let formatted = format != RunFormat::default();
     let mut formats = Vec::new();
     let mut texts = std::collections::BTreeMap::<

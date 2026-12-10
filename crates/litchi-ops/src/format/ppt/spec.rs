@@ -215,6 +215,11 @@ const SHAPE_PROPS: &[PropSpec] = &[
     length("lineWidth", LengthSpec::EXTENT),
     PropSpec::new("geometry", ValueType::Text),
     PropSpec::new("list", ValueType::Text),
+    RUN_PROPS[1],
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[4],
+    RUN_PROPS[5],
 ];
 
 const PLACEHOLDER_PROPS: &[PropSpec] = &[
@@ -231,6 +236,11 @@ const PLACEHOLDER_PROPS: &[PropSpec] = &[
     PropSpec::new("rotation", ValueType::Number),
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("list", ValueType::Text),
+    RUN_PROPS[1],
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[4],
+    RUN_PROPS[5],
 ];
 
 const PICTURE_PROPS: &[PropSpec] = &[
@@ -459,6 +469,11 @@ const PARAGRAPH_PROPS: &[PropSpec] = &[
     length("indent", LengthSpec::POSITION),
     length("marginLeft", LengthSpec::POSITION),
     PropSpec::new("level", ValueType::Int),
+    RUN_PROPS[1],
+    RUN_PROPS[2],
+    RUN_PROPS[3],
+    RUN_PROPS[4],
+    RUN_PROPS[5],
 ];
 
 const fn element(
@@ -1088,6 +1103,28 @@ frame_tables! {
     OLE_FRAME: OLE_PROPS, MEDIA_FRAME: MEDIA_PROPS,
 }
 
+pub(super) fn is_character_key(key: &str) -> bool {
+    RUN_PROPS[1..]
+        .iter()
+        .any(|spec| spec.name.eq_ignore_ascii_case(key))
+}
+
+const fn body_capabilities<const N: usize>(mut properties: [PropSpec; N]) -> [PropSpec; N] {
+    let run = RUN_WRITE_TABLE.readable();
+    let mut i = 0;
+    while i < N {
+        let mut j = 1;
+        while j < RUN_PROPS.len() {
+            if same_name(properties[i].name, run[j].name) {
+                properties[i] = run[j];
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    properties
+}
+
 const fn same_name(left: &str, right: &str) -> bool {
     let left = left.as_bytes();
     let right = right.as_bytes();
@@ -1109,7 +1146,8 @@ const PLACEHOLDER_WRITE_COUNT: usize = PLACEHOLDER_PROPS.len() + 1;
 
 pub(super) const SHAPE_WRITE_TABLE: crate::registry::Table<ShapeSetter, SHAPE_WRITE_COUNT, 0> =
     crate::registry::Table::new(shape_write_entries::<SHAPE_WRITE_COUNT>(SHAPE_PROPS), []);
-pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] = &SHAPE_WRITE_TABLE.readable();
+pub(crate) const SHAPE_CAPABILITY_PROPS: &[PropSpec] =
+    &body_capabilities(SHAPE_WRITE_TABLE.readable());
 
 pub(super) const PLACEHOLDER_WRITE_TABLE: crate::registry::Table<
     ShapeSetter,
@@ -1119,7 +1157,8 @@ pub(super) const PLACEHOLDER_WRITE_TABLE: crate::registry::Table<
     shape_write_entries::<PLACEHOLDER_WRITE_COUNT>(PLACEHOLDER_PROPS),
     [],
 );
-pub(crate) const PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] = &PLACEHOLDER_WRITE_TABLE.readable();
+pub(crate) const PLACEHOLDER_CAPABILITY_PROPS: &[PropSpec] =
+    &body_capabilities(PLACEHOLDER_WRITE_TABLE.readable());
 
 const SLIDE_WRITE_COUNT: usize = SLIDE_PROPS.len();
 const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WRITE_COUNT] {
@@ -1197,7 +1236,8 @@ pub(super) const PARAGRAPH_WRITE_TABLE: crate::registry::Table<
     PARAGRAPH_WRITE_COUNT,
     0,
 > = crate::registry::Table::new(text_body_write_entries(PARAGRAPH_PROPS), []);
-pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] = &PARAGRAPH_WRITE_TABLE.readable();
+pub(crate) const PARAGRAPH_CAPABILITY_PROPS: &[PropSpec] =
+    &body_capabilities(PARAGRAPH_WRITE_TABLE.readable());
 
 const CELL_WRITE_COUNT: usize = CELL_PROPS.len() + 1;
 pub(super) const CELL_WRITE_TABLE: crate::registry::Table<TextSetter, CELL_WRITE_COUNT, 0> =

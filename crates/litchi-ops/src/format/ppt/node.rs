@@ -578,7 +578,7 @@ enum PropKind<'a> {
         /// The map from the shape's anchor coordinates to the slide's.
         space: GroupSpace,
         style: visual::ShapeStyle,
-        list: Option<String>,
+        paragraph: visual::ParagraphStyle,
     },
     /// An element's values, in its table's order.
     Element(Values<'a>),
@@ -628,10 +628,10 @@ impl<'a> Props<'a> {
                     } else {
                         Default::default()
                     },
-                    list: if matches!(kind, Kind::Shape | Kind::Placeholder) {
-                        visual::ParagraphStyle::read(&slide, shape, 0)?.list
+                    paragraph: if matches!(kind, Kind::Shape | Kind::Placeholder) {
+                        visual::ParagraphStyle::read(&slide, shape, 0)?
                     } else {
-                        None
+                        Default::default()
                     },
                 }
             },
@@ -697,11 +697,11 @@ impl<'a> Props<'a> {
                 shape,
                 space,
                 style,
-                list,
+                paragraph,
             } => {
                 let key = kind.spec().props.get(index)?.name;
-                if key == "list" {
-                    list.clone().map(|value| Value::Text(Cow::Owned(value)))
+                if key == "list" || super::spec::is_character_key(key) {
+                    paragraph.value(key)
                 } else {
                     style
                         .value(key)

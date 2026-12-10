@@ -221,8 +221,12 @@ pub(crate) fn set_with_snapshot_budget<'p, 'v>(
     if let Some(commit) = elements::set(file, &nodes, &props, limits) {
         return commit;
     }
-    let plans = build_plans(nodes, &props, limits)?;
-    let native = stage_plans(file, plans, limits, snapshot_budget)?;
+    let formatting = elements::body_formats(&nodes, &props, limits)?;
+    let (ordinary, spans) = formatting
+        .as_ref()
+        .map_or((&props, &[][..]), |(rest, spans)| (rest, spans.as_slice()));
+    let plans = build_plans(nodes, ordinary, limits)?;
+    let native = stage_plans(file, plans, spans, limits, snapshot_budget)?;
     file.check_source_for_write()?;
     finish_commit(file, native, limits)
 }
@@ -1470,6 +1474,7 @@ where
 fn stage_plans(
     file: &Ppt,
     plans: Vec<Plan>,
+    spans: &[elements::FormatSpan],
     _limits: &SemanticLimits,
     snapshot_budget: usize,
 ) -> Result<litchi_ppt::Commit> {
@@ -1486,7 +1491,8 @@ fn stage_plans(
             },
             Plan::Notes(_) => 1,
         })
-        .sum::<usize>();
+        .sum::<usize>()
+        .saturating_add(spans.len());
     let maximum = litchi_ppt::package::edit::MAX_OPERATIONS;
     if operations > maximum {
         return Err(native_edit_error(litchi_ppt::package::edit::Error::Limit {
@@ -1506,6 +1512,10 @@ fn stage_plans(
     }
     let package = file.editable_package_for_write_with_snapshot_limit(snapshot_budget)?;
     let mut edit = package.edit().map_err(native_edit_error)?;
+    for &(target, start, length, format) in spans {
+        edit.set_run_format(target, start, length, &format)
+            .map_err(native_edit_error)?;
+    }
     if plans.len() > 1
         && plans.iter().all(|plan| {
             matches!(
