@@ -8,6 +8,7 @@ mod text;
 mod timing;
 mod write;
 
+pub(super) use audit::SlideText;
 pub(super) use read::read;
 pub(super) use write::write;
 

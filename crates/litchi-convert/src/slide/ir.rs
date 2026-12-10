@@ -99,34 +99,38 @@ fn write(
     mut recorder: Recorder<'_>,
 ) -> Result<Converted<Vec<u8>>> {
     let options = recorder.options();
-    match target {
+    #[cfg(feature = "odp")]
+    let expected = (options.verify_output
+        && (source == FileFormat::Odp || target == FileFormat::Odp))
+        .then(|| super::odp::SlideText::capture(&deck.deck));
+    let output = match target {
         #[cfg(feature = "odp")]
-        FileFormat::Odp => {
-            let bytes = super::odp::write(deck, &mut recorder)?;
-            Ok(recorder.finish(bytes))
-        },
+        FileFormat::Odp => super::odp::write(deck, &mut recorder)?,
         FileFormat::Pptx => {
-            let package = pptx::write(deck, &mut recorder)?;
-            recorder.finish(package).try_map(|output| {
-                write_limited(
-                    options,
-                    |sink| output.write_to(sink),
-                    |error| Error::write(target, error),
-                )
-            })
+            let pkg = pptx::write(deck, &mut recorder)?;
+            write_limited(
+                options,
+                |sink| pkg.write_to(sink),
+                |e| Error::write(target, e),
+            )?
         },
         FileFormat::Ppt => {
-            let package = ppt_write::write(&deck.deck, &mut recorder)?;
-            recorder.finish(package).try_map(|output| {
-                write_limited(
-                    options,
-                    |sink| output.write_to(sink),
-                    |error| Error::write(target, error),
-                )
-            })
+            let pkg = ppt_write::write(&deck.deck, &mut recorder)?;
+            write_limited(
+                options,
+                |sink| pkg.write_to(sink),
+                |e| Error::write(target, e),
+            )?
         },
-        _ => Err(Error::not_implemented(source, target)),
+        _ => return Err(Error::not_implemented(source, target)),
+    };
+    #[cfg(feature = "odp")]
+    if let Some(expected) = expected {
+        let opts = options.clone().on_loss(crate::OnLoss::Degrade);
+        let reopened = read(target, source, &output, &mut Recorder::new(&opts))?;
+        super::odp::SlideText::compare(&expected, &reopened.deck, &mut recorder)?;
     }
+    Ok(recorder.finish(output))
 }
 
 #[cfg(test)]

@@ -812,6 +812,32 @@ impl Reader<'_, '_, '_> {
         if cols > table.columns.len() {
             table.columns.resize(cols, 0);
         }
+        // ODF uses the same covered-cell tag to continue a merge horizontally
+        // or vertically. DrawingML needs the direction on each covered cell.
+        let mut vertical = vec![(0usize, 0usize); cols];
+        for (r, (_, cells)) in table.rows.iter_mut().enumerate() {
+            let mut right = 0usize;
+            for (c, cell) in cells.iter_mut().enumerate() {
+                if cell.grid_span == 0 && cell.row_span == 0 {
+                    let (end, origin) = vertical[c];
+                    if r < end {
+                        cell.grid_span = u32::from(c == origin);
+                    } else if c < right {
+                        cell.row_span = 1;
+                    } else {
+                        self.rec
+                            .degraded(Category::Tables, loc, Reason::UnreadableSource)?;
+                        cell.grid_span = 1;
+                        cell.row_span = 1;
+                    }
+                } else {
+                    right = c.saturating_add(cell.grid_span as usize).min(cols);
+                    if cell.row_span > 1 {
+                        vertical[c..right].fill((r.saturating_add(cell.row_span as usize), c));
+                    }
+                }
+            }
+        }
         if let Some(x) = x {
             let w = i64::try_from(table.columns.len())
                 .ok()

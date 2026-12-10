@@ -185,3 +185,81 @@ pub(super) fn text(body: &TextBody, loc: Location, rec: &mut Recorder<'_>) -> Re
     }
     Ok(())
 }
+
+type Words = std::collections::HashMap<String, usize>;
+
+pub(in crate::slide) struct SlideText {
+    drawing: Words,
+    notes: Words,
+}
+
+impl SlideText {
+    pub(in crate::slide) fn capture(deck: &Deck) -> Vec<Self> {
+        fn add_text(words: &mut Words, body: &TextBody) {
+            for p in &body.paragraphs {
+                for word in p.text().split_whitespace() {
+                    *words.entry(word.to_owned()).or_default() += 1;
+                }
+            }
+        }
+        fn shapes(words: &mut Words, tree: &[Shape]) {
+            for s in tree {
+                if let Some(b) = &s.text {
+                    add_text(words, b);
+                }
+                match &s.kind {
+                    ShapeKind::Group { children, .. } => shapes(words, children),
+                    ShapeKind::Table(t) => {
+                        for (_, r) in &t.rows {
+                            for c in r {
+                                add_text(words, &c.text);
+                            }
+                        }
+                    },
+                    _ => {},
+                }
+            }
+        }
+        deck.slides
+            .iter()
+            .map(|s| {
+                let mut drawing = Words::new();
+                let mut notes = Words::new();
+                shapes(&mut drawing, &s.shapes);
+                if let Some(n) = &s.notes {
+                    add_text(&mut notes, n);
+                }
+                Self { drawing, notes }
+            })
+            .collect()
+    }
+
+    pub(in crate::slide) fn compare(
+        expected: &[Self],
+        output: &Deck,
+        rec: &mut Recorder<'_>,
+    ) -> Result<()> {
+        let actual = Self::capture(output);
+        if expected.len() != actual.len() {
+            rec.degraded(
+                Category::SlideShows,
+                Location::Document,
+                Reason::NotRepresentable,
+            )?;
+        }
+        for (slide, (a, b)) in expected.iter().zip(&actual).enumerate() {
+            for (source, target, cat) in [
+                (&a.drawing, &b.drawing, Category::Text),
+                (&a.notes, &b.notes, Category::SpeakerNotes),
+            ] {
+                if source
+                    .iter()
+                    .any(|(word, n)| target.get(word).unwrap_or(&0) < n)
+                {
+                    rec.degraded(cat, Location::Slide { slide }, Reason::NotRepresentable)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}

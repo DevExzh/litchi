@@ -149,3 +149,43 @@ fn ppt_slide_text_survives_an_odp_export() {
         target.slides.iter().map(slide_content).collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn horizontal_and_vertical_table_continuations_remain_distinct() {
+    let input = include_bytes!("../../../../../test-data/odf/odp/cellspan.odp");
+    let output = roundtrip(input, FileFormat::Pptx);
+    let deck =
+        litchi_pptx::authoring::read(&litchi_pptx::Package::from_bytes(&output).unwrap()).unwrap();
+    let t = deck.slides[0]
+        .shapes
+        .iter()
+        .find_map(|s| match &s.kind {
+            ShapeKind::Table(t) => Some(t),
+            _ => None,
+        })
+        .unwrap();
+    let horizontal = &t.rows[0].1[2];
+    let vertical = &t.rows[2].1[0];
+    assert_eq!((horizontal.grid_span, horizontal.row_span), (0, 1));
+    assert_eq!((vertical.grid_span, vertical.row_span), (1, 0));
+}
+
+#[test]
+fn a_chart_with_a_local_table_keeps_its_editable_series() {
+    let input = include_bytes!(
+        "../../../../../test-data/libreoffice-core/chart2/qa/extras/data/odp/tdf121189.odp"
+    );
+    let options = Options::new();
+    let deck = read(input, &mut Recorder::new(&options)).unwrap().deck;
+    let chart = deck.slides[0]
+        .shapes
+        .iter()
+        .find_map(|s| match &s.kind {
+            ShapeKind::Chart(spec) => Some(spec),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(chart.series().len(), 3);
+    assert_eq!(chart.series()[0].values, [9.1, 2.4, 3.1, 4.3]);
+    assert_eq!(chart.categories(), ["Row 1", "Row 2", "Row 3", "Row 4"]);
+}
