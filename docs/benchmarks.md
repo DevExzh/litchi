@@ -9,7 +9,8 @@ The repository contains benchmarks in two workspace packages.
 - The `large_ooxml` target in `litchi` measures open, a full query, an atomic
   batch of 100 edits, and saving an edited file. It generates DOCX body
   paragraphs, XLSX worksheet cells and PPTX text boxes at 1,000, 10,000 and
-  100,000 elements. Each slide holds up to 1,000 shapes. Input generation
+  100,000 elements. Each worksheet holds up to 10,000 cells and each slide
+  holds up to 1,000 shapes. Input generation
   happens outside the timed operations.
 - `litchi-bench` compares the facade and independent readers on the same
   fixture bytes and the same semantic output. It is a non-publishable

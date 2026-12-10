@@ -24,7 +24,11 @@ fn edits(format: FileFormat, count: usize, append: bool) -> Vec<BatchItem<'stati
             let mut item = BatchItem::new("set");
             let (path, key) = match format {
                 FileFormat::Docx => (format!("/body/p[{index}]"), "text"),
-                FileFormat::Xlsx => (format!("/sheet[1]/A{index}"), "value"),
+                FileFormat::Xlsx => {
+                    let sheet = (index - 1) / input::CELLS_PER_SHEET + 1;
+                    let row = (index - 1) % input::CELLS_PER_SHEET + 1;
+                    (format!("/sheet[{sheet}]/A{row}"), "value")
+                },
                 FileFormat::Pptx => {
                     let slide = (index - 1) / input::SHAPES_PER_SLIDE + 1;
                     let shape = (index - 1) % input::SHAPES_PER_SLIDE + 1;
@@ -43,7 +47,7 @@ fn run(c: &mut Criterion) {
     for (format, name, selector) in [
         (FileFormat::Docx, "docx", "paragraph"),
         (FileFormat::Xlsx, "xlsx", "cell"),
-        (FileFormat::Pptx, "pptx", "shape"),
+        (FileFormat::Pptx, "pptx", "/slide/shape"),
     ] {
         let mut group = c.benchmark_group(format!("large/{name}"));
         group.sample_size(10);

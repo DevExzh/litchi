@@ -7,6 +7,7 @@ use litchi::FileFormat;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+pub(super) const CELLS_PER_SHEET: usize = 10_000;
 pub(super) const SHAPES_PER_SLIDE: usize = 1_000;
 
 pub(super) fn generate(format: FileFormat, count: usize) -> Vec<u8> {
@@ -17,6 +18,13 @@ pub(super) fn generate(format: FileFormat, count: usize) -> Vec<u8> {
             presentation.add_slide().unwrap();
         }
         builder.build().unwrap().to_bytes().unwrap()
+    } else if format == FileFormat::Xlsx {
+        let workbook = litchi::xlsx::Package::new().unwrap();
+        let mut edit = workbook.edit().unwrap();
+        for i in 2..=count.div_ceil(CELLS_PER_SHEET) {
+            edit.add(format!("Sheet{i}")).unwrap();
+        }
+        edit.commit().unwrap().into_package().to_bytes().unwrap()
     } else {
         litchi::create(format).unwrap().to_bytes().unwrap()
     };
@@ -24,15 +32,20 @@ pub(super) fn generate(format: FileFormat, count: usize) -> Vec<u8> {
     let mut out = ZipWriter::new(Cursor::new(Vec::new()));
     for i in 0..source.len() {
         let mut part = source.by_index(i).unwrap();
-        let name = part.name();
+        let name = part.name().unwrap().into_owned();
         let slide = name
             .strip_prefix("ppt/slides/slide")
             .and_then(|name| name.strip_suffix(".xml"))
             .and_then(|index| index.parse::<usize>().ok());
+        let worksheet = name
+            .strip_prefix("xl/worksheets/sheet")
+            .and_then(|name| name.strip_suffix(".xml"))
+            .and_then(|index| index.parse::<usize>().ok());
         let xml = if name == "word/document.xml" {
             Some(document(count))
-        } else if name == "xl/worksheets/sheet1.xml" {
-            Some(sheet(count))
+        } else if let Some(worksheet) = worksheet {
+            let start = (worksheet - 1) * CELLS_PER_SHEET;
+            Some(sheet(count.saturating_sub(start).min(CELLS_PER_SHEET)))
         } else if let Some(slide) = slide {
             let mut xml = String::new();
             part.read_to_string(&mut xml).unwrap();
@@ -45,7 +58,7 @@ pub(super) fn generate(format: FileFormat, count: usize) -> Vec<u8> {
         };
         if let Some(xml) = xml {
             out.start_file(
-                part.name(),
+                name,
                 SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
             )
             .unwrap();
