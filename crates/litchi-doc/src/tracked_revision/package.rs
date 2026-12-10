@@ -1401,7 +1401,7 @@ impl RevisionEditor {
         self.decode_text_range(start, end).map(|text| (start, text))
     }
 
-    fn decode_text_range(&self, range_start: u32, range_end: u32) -> Result<String> {
+    pub(crate) fn decode_text_range(&self, range_start: u32, range_end: u32) -> Result<String> {
         let mut output = String::new();
         let mut covered = 0u32;
         for piece in &self.pieces {

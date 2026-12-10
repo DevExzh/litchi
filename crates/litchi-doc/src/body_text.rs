@@ -2332,6 +2332,7 @@ impl Edit {
     /// Returns a typed [`Refusal`] for every operation outside the proven
     /// bounded dependency closure and [`Error::Invalid`] for a failed package
     /// update.
+    #[cfg(test)]
     pub(crate) fn replace_paragraph(
         &mut self,
         position: Position,
@@ -2356,19 +2357,51 @@ impl Edit {
         self.replace_span(target, span, replacement)
     }
 
-    pub(crate) fn replace_displayed_paragraph(
+    pub(crate) fn replace_indexed_paragraph(
         &mut self,
+        index: &mut Option<ParagraphPositions>,
         position: Position,
         replacement: &str,
+        displayed: bool,
     ) -> Result<()> {
+        let index = match index {
+            Some(index) => index,
+            None => index.insert(ParagraphPositions::new(&self.editor)?),
+        };
         let target = TextTarget::body_paragraph(position);
-        let span = resolve_target(&self.editor, target)?;
-        if span.text.chars().any(segments::anchor) && !replacement.chars().any(segments::anchor) {
+        let (start_cp, end_cp) =
+            index
+                .range(position.get())
+                .ok_or(Error::Refused(if displayed {
+                    Refusal::TargetNotFound
+                } else {
+                    Refusal::ParagraphNotFound
+                }))?;
+        let text = self
+            .editor
+            .decode_text_range(start_cp, end_cp)
+            .map_err(Error::Invalid)?;
+        let span = SourceSpan {
+            target,
+            start_cp,
+            end_cp,
+            text,
+        };
+        let before = self.editor.main_story_cp_len();
+        if displayed
+            && span.text.chars().any(segments::anchor)
+            && !replacement.chars().any(segments::anchor)
+        {
             let raw = segments::with_displayed_text(&span.text, replacement)?;
-            self.replace_span(target, span, &raw)
+            self.replace_span(target, span, &raw)?;
         } else {
-            self.replace_span(target, span, replacement)
+            self.replace_span(target, span, replacement)?;
         }
+        index.shift(
+            position.get(),
+            i64::from(self.editor.main_story_cp_len()) - i64::from(before),
+        );
+        Ok(())
     }
 
     fn replace_span(
@@ -6011,9 +6044,11 @@ fn cp_overflow() -> Error {
     ))
 }
 
-fn source_paragraphs(editor: &RevisionEditor) -> Result<Vec<SourceParagraph>> {
+fn visit_source_paragraphs(
+    editor: &RevisionEditor,
+    mut visit: impl FnMut(u32, u32, &str),
+) -> Result<()> {
     let text = editor.main_story_text().map_err(Error::Invalid)?;
-    let mut output = Vec::new();
     let mut start_cp = 0u32;
     let mut start_byte = 0usize;
     let mut cp = 0u32;
@@ -6026,11 +6061,7 @@ fn source_paragraphs(editor: &RevisionEditor) -> Result<Vec<SourceParagraph>> {
         })?;
         if character == '\r' {
             if !editor.is_in_table_at_cp(cp).map_err(Error::Invalid)? {
-                output.push(SourceParagraph {
-                    start_cp,
-                    end_cp: cp,
-                    text: text[start_byte..byte].to_string(),
-                });
+                visit(start_cp, cp, &text[start_byte..byte]);
             }
             start_cp = next_cp;
             start_byte = byte + character.len_utf8();
@@ -6046,7 +6077,60 @@ fn source_paragraphs(editor: &RevisionEditor) -> Result<Vec<SourceParagraph>> {
             "decoded main story has an inconsistent CP length".to_string(),
         )));
     }
-    Ok(output)
+    Ok(())
+}
+
+fn source_paragraphs(editor: &RevisionEditor) -> Result<Vec<SourceParagraph>> {
+    let mut paragraphs = Vec::new();
+    visit_source_paragraphs(editor, |start_cp, end_cp, text| {
+        paragraphs.push(SourceParagraph {
+            start_cp,
+            end_cp,
+            text: text.to_owned(),
+        });
+    })?;
+    Ok(paragraphs)
+}
+
+/// Original ordinary-paragraph CP ranges and a Fenwick tree of UTF-16
+/// length changes. Text edits preserve paragraph and cell marks. All other
+/// package operations discard the index before accessing the mutable editor.
+pub(crate) struct ParagraphPositions {
+    ranges: Vec<(u32, u32)>,
+    shifts: Vec<i64>,
+}
+
+impl ParagraphPositions {
+    fn new(editor: &RevisionEditor) -> Result<Self> {
+        let mut ranges = Vec::new();
+        visit_source_paragraphs(editor, |start, end, _| ranges.push((start, end)))?;
+        Ok(Self {
+            shifts: vec![0; ranges.len() + 1],
+            ranges,
+        })
+    }
+    fn prefix(&self, mut count: usize) -> i64 {
+        let mut sum = 0;
+        while count > 0 {
+            sum += self.shifts[count];
+            count &= count - 1;
+        }
+        sum
+    }
+    fn range(&self, index: usize) -> Option<(u32, u32)> {
+        let &(start, end) = self.ranges.get(index)?;
+        Some((
+            u32::try_from(i64::from(start) + self.prefix(index)).ok()?,
+            u32::try_from(i64::from(end) + self.prefix(index + 1)).ok()?,
+        ))
+    }
+    fn shift(&mut self, index: usize, delta: i64) {
+        let mut slot = index + 1;
+        while slot < self.shifts.len() {
+            self.shifts[slot] += delta;
+            slot += slot & slot.wrapping_neg();
+        }
+    }
 }
 
 fn projected_paragraphs(editor: &RevisionEditor, projection: Projection) -> Result<Vec<Paragraph>> {
