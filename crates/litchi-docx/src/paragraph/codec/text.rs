@@ -2098,6 +2098,25 @@ mod tests {
     /// segment, table-cell paragraphs are paragraphs, and a text box's
     /// paragraph stays inside the paragraph that anchors it.
     #[test]
+    fn tab_stop_definitions_are_not_text_but_tab_characters_are() {
+        for namespace in [W, W_STRICT] {
+            let xml = format!(
+                r#"<w:document xmlns:w="{namespace}"><w:body><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="360"/><w:tab w:val="right" w:pos="9070"/></w:tabs></w:pPr><w:r><w:t>a</w:t></w:r><w:r><w:tab/><w:t>b</w:t></w:r></w:p><w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="720"/></w:tabs></w:pPr></w:p></w:body></w:document>"#
+            );
+            assert_eq!(extract_word_text(xml.as_bytes()).unwrap(), "a\tb");
+            assert_eq!(
+                extract_word_paragraph_text(xml.as_bytes(), "\n").unwrap(),
+                "a\tb\n"
+            );
+            assert_extract_parity(xml.as_bytes());
+            assert_eq!(
+                extract_word_text_base_oracle(xml.as_bytes()).unwrap(),
+                "a\tb"
+            );
+        }
+    }
+
+    #[test]
     fn paragraph_text_separates_top_level_paragraphs() {
         let xml = format!(
             r#"<w:document xmlns:w="{W}"><w:body><w:p><w:r><w:t>a</w:t></w:r></w:p><w:p/><w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl><w:p><w:r><w:t>X</w:t></w:r><w:r><w:pict><w:txbxContent><w:p><w:r><w:t>inner</w:t></w:r></w:p></w:txbxContent></w:pict></w:r></w:p><w:p><w:r><w:t>z</w:t></w:r></w:p><w:sectPr/></w:body></w:document>"#

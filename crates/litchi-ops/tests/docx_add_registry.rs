@@ -114,10 +114,7 @@ fn sample_props(kind: &str, key: &'static str) -> Props<'static> {
                 Props::new().with(litchi_ops::Key::wire(key), "double;12;226699;3")
             },
             "shading" | "fill" | "shading.fill" | "shading.color" | "shading.foreground" => {
-                Props::new().with(
-                    litchi_ops::Key::wire(key),
-                    Color::rgb(34, 102, 153),
-                )
+                Props::new().with(litchi_ops::Key::wire(key), Color::rgb(34, 102, 153))
             },
             "shading.val" => Props::new().with(litchi_ops::Key::wire(key), "pct20"),
             "shading.pattern" => Props::new().with(litchi_ops::Key::wire(key), 4),
