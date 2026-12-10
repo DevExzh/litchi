@@ -378,7 +378,7 @@ impl File {
                     let BatchOp::Add { parent, node } = command else {
                         unreachable!("add admission returned a different command")
                     };
-                    let staged = edit.coalesce_add(parent, node);
+                    let staged = edit.coalesce_add(parent, node, index);
                     match staged {
                         Ok(Some(path)) => {
                             results.push(ItemResult::Applied(Applied {
@@ -406,9 +406,14 @@ impl File {
                 let joined = match verb {
                     #[cfg(feature = "docx")]
                     Verb::Move if coalesce && matches!(self, File::Docx(_)) => {
-                        let BatchOp::Move { path, to } =
-                            admit(verb, &item).map_err(|error| error.with_item(index))?
-                        else {
+                        let command = match admit(verb, &item) {
+                            Ok(command) => command,
+                            Err(error) => {
+                                edit.flush_pending()?;
+                                return Err(error.with_item(index));
+                            },
+                        };
+                        let BatchOp::Move { path, to } = command else {
                             unreachable!("move admission returned a different command")
                         };
                         edit.reorder_docx(&path, Some(&to), index)

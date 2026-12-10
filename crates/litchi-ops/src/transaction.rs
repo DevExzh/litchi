@@ -1,8 +1,8 @@
 //! Explicit immutable transactions and process-local reversible patches.
 //!
 //! DOCX main-document operations resolve against preceding staged results.
-//! Atomic batches and closure edits group consecutive direct-path formatting
-//! sets in one native transaction. Other commands and staged reads close a run.
+//! Atomic batches and closure edits group compatible paragraph operations and
+//! direct formatting sets. Other commands and staged reads publish the run.
 
 use std::fmt;
 use std::io::{self, Write};
@@ -995,7 +995,7 @@ impl Edit {
     ) -> Result<Path<'static>> {
         #[cfg(feature = "docx")]
         if matches!(self.current, File::Docx(_)) {
-            return self.add_docx(_parent, _node, false);
+            return self.add_docx(_parent, _node, false, self.operations);
         }
         #[cfg(feature = "keynote")]
         if matches!(self.current, File::Keynote(_)) {
@@ -1162,7 +1162,7 @@ impl Edit {
     ) -> Result<Path<'static>> {
         #[cfg(feature = "docx")]
         if matches!(self.current, File::Docx(_)) {
-            return self.add_docx(_parent, _node, true);
+            return self.add_docx(_parent, _node, true, self.operations);
         }
         #[cfg(feature = "keynote")]
         if matches!(self.current, File::Keynote(_)) {
@@ -1333,13 +1333,14 @@ impl Edit {
         &mut self,
         parent: impl IntoPath<'p>,
         node: impl IntoNode<'n>,
+        _item: usize,
     ) -> Result<Option<Path<'static>>> {
         #[cfg(feature = "docx")]
         if matches!(self.current, File::Docx(_)) {
             let parent = parent.into_path()?;
             let node = node.into_node()?;
             return if crate::format::docx::append::Run::accepts(&parent, &node, true) {
-                self.add_docx(parent, node, true).map(Some)
+                self.add_docx(parent, node, true, _item).map(Some)
             } else {
                 Ok(None)
             };
@@ -3445,13 +3446,19 @@ impl Edit {
         parent: impl IntoPath<'p>,
         node: impl IntoNode<'n>,
         command: bool,
+        item: usize,
     ) -> Result<Path<'static>> {
         use crate::format::docx::append::Run;
         self.check()?;
         let index = self.operations;
         let result = (|| {
-            let parent = parent.into_path()?;
-            let node = node.into_node()?;
+            let (parent, node) = match (parent.into_path(), node.into_node()) {
+                (Ok(parent), Ok(node)) => (parent, node),
+                (Err(error), _) | (_, Err(error)) => {
+                    self.flush_pending()?;
+                    return Err(error);
+                },
+            };
             let isolated = |edit: &mut Self, parent, node| {
                 let limits = edit.limits.with_snapshot_budget(
                     edit.limits
@@ -3492,7 +3499,7 @@ impl Edit {
                     .limits
                     .max_snapshot_bytes()
                     .saturating_sub(self.snapshot_bytes);
-                let Some(run) = Run::new(handle, budget, index)? else {
+                let Some(run) = Run::new(handle, budget, item)? else {
                     return isolated(self, parent, node);
                 };
                 self.begin(RunState::DocxAppends(run));
@@ -3500,18 +3507,18 @@ impl Edit {
             let RunState::DocxAppends(run) = &mut self.pending else {
                 return Err(pending());
             };
-            match run.push(&node, index)? {
+            match run.push(&node, item)? {
                 Some(path) => {
                     self.operations += 1;
                     Ok(path)
                 },
                 None => {
                     self.flush_pending()?;
-                    self.add_docx(parent, node, command)
+                    self.add_docx(parent, node, command, item)
                 },
             }
         })();
-        result.map_err(|error| self.poison(error, index))
+        result.map_err(|error| self.poison(error, item))
     }
 
     /// Add to a Keynote presentation: a new slide, text box, shape or
