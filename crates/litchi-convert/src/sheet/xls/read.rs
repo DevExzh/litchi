@@ -210,29 +210,31 @@ pub(crate) fn read(
             .drawings
             .extend(objects.into_iter().map(|(_, d)| d));
     }
-    let read_error = |error| Error::read(FileFormat::Xls, error);
-    if package.has_vba_project().map_err(read_error)? {
-        if target == FileFormat::Xlsx && recorder.options().xlsm {
-            workbook.vba_project = package
-                .vba_project_bin()
-                .map_err(read_error)?
-                .map(Into::into);
-            workbook.code_name = reader
-                .vba_metadata()
-                .workbook_code_name()
-                .map(str::to_owned);
-            for (sheet, tab) in workbook.sheets.iter_mut().zip(tabs) {
-                if let Some(index) = tab.parsed_worksheet_index() {
-                    sheet.code_name = reader
-                        .xls_worksheet(index)
-                        .ok()
-                        .and_then(|ws| ws.vba_code_name())
-                        .map(str::to_owned);
+    if target == FileFormat::Xlsx && recorder.options().xlsm {
+        match package.vba_project_bin() {
+            Ok(Some(project)) => {
+                workbook.vba_project = Some(project.into());
+                workbook.code_name = reader
+                    .vba_metadata()
+                    .workbook_code_name()
+                    .map(str::to_owned);
+                for (sheet, tab) in workbook.sheets.iter_mut().zip(tabs) {
+                    if let Some(index) = tab.parsed_worksheet_index() {
+                        sheet.code_name = reader
+                            .xls_worksheet(index)
+                            .ok()
+                            .and_then(|ws| ws.vba_code_name())
+                            .map(str::to_owned);
+                    }
                 }
-            }
-            recorder.converted(Category::Macros, 1);
-        } else {
-            recorder.dropped(
+                recorder.converted(Category::Macros, 1);
+            },
+            Ok(None) => {},
+            Err(error) => unreadable_vba(error, recorder)?,
+        }
+    } else {
+        match package.has_vba_project() {
+            Ok(true) => recorder.dropped(
                 Category::Macros,
                 Location::Document,
                 if target == FileFormat::Xlsx {
@@ -240,11 +242,35 @@ pub(crate) fn read(
                 } else {
                     Reason::NotYetSupported
                 },
-            )?;
+            )?,
+            Ok(false) => {},
+            Err(error) => unreadable_vba(error, recorder)?,
         }
     }
     workbook.external_books = context.books.clone();
     Ok(workbook)
+}
+
+fn unreadable_vba(error: litchi_xls::package::Error, recorder: &mut Recorder<'_>) -> Result<()> {
+    use litchi_cfb::OleError;
+    use litchi_xls::package::Error as Source;
+    match error {
+        Source::InvalidData(_)
+        | Source::Cfb(
+            OleError::InvalidFormat(_)
+            | OleError::InvalidData(_)
+            | OleError::CorruptedFile(_)
+            | OleError::StreamNotFound
+            | OleError::NotOleFile
+            | OleError::Io(_),
+        ) => recorder.dropped(
+            Category::Macros,
+            Location::Document,
+            Reason::UnreadableSource,
+        ),
+        // Allocation limits and source-version failures still apply to the whole conversion.
+        other => Err(Error::read(FileFormat::Xls, other)),
+    }
 }
 
 /// A supporting workbook formulas refer through.
@@ -1565,6 +1591,21 @@ fn any_overlap(merges: &[Range]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vba_resource_limits_remain_hard_errors() {
+        let options = crate::Options::new();
+        let mut recorder = Recorder::new(&options);
+        let error = litchi_xls::package::Error::Cfb(litchi_cfb::OleError::LimitExceeded {
+            resource: "project stream",
+            observed: 2,
+            maximum: 1,
+        });
+        assert!(matches!(
+            unreadable_vba(error, &mut recorder),
+            Err(Error::Read { .. })
+        ));
+    }
 
     #[test]
     fn a_parsed_macro_grid_still_loses_its_kind_in_ods() {

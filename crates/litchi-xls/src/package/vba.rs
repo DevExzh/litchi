@@ -66,6 +66,23 @@ impl Package {
 }
 
 fn copy_project(mut source: Source<'_>) -> Result<Vec<u8>> {
+    // Check the required MS-OVBA storage entries before copying optional
+    // form streams. The project itself remains inert.
+    for path in [
+        &[ROOT, "PROJECT"][..],
+        &[ROOT, "VBA", "dir"],
+        &[ROOT, "VBA", "_VBA_PROJECT"],
+    ] {
+        let len = match &source {
+            Source::Eager(ole) => ole.stream_len(path)?,
+            Source::Shared(cfb) => cfb.stream_len(path)?,
+        };
+        if len == 0 {
+            return Err(Error::InvalidData(
+                "VBA project contains an empty required stream",
+            ));
+        }
+    }
     let mut writer = OleWriter::new();
     let mut directories = vec![vec![ROOT.to_string()]];
     let mut seen = HashSet::new();

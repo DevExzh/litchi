@@ -281,3 +281,40 @@ fn data_bar_value_visibility_matches_excel_twins() {
         assert_eq!(bars(&open(&result.output),xls_sheet), expected);
     }
 }
+
+#[test]
+fn an_unreadable_project_does_not_hide_the_worksheet() {
+    let source = std::fs::read(fixture("microsoft-office/excel/excel-recorded-macro.xls")).unwrap();
+    let mut original = litchi_cfb::OleFile::open(Cursor::new(source), Default::default()).unwrap();
+    let mut writer = litchi_cfb::writer::OleWriter::new();
+    writer
+        .create_stream_owned(&["Workbook"], original.open_stream(&["Workbook"]).unwrap())
+        .unwrap();
+    writer
+        .create_stream(&["_VBA_PROJECT_CUR"], b"not a storage")
+        .unwrap();
+    let mut input = Cursor::new(Vec::new());
+    writer.write_to(&mut input).unwrap();
+    let result = convert(
+        input.get_ref(),
+        FileFormat::Xlsx,
+        &Options::new().xlsm(true),
+    )
+    .unwrap();
+    assert!(
+        result
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.category == Category::Macros
+                && f.severity == litchi_convert::Severity::Dropped
+                && f.reason == Reason::UnreadableSource)
+    );
+    let output = open(&result.output);
+    assert!(xml(&output, "/xl/worksheets/sheet1.xml").contains("<sheetData>"));
+    assert!(
+        output
+            .get_part(&PackURI::new("/xl/vbaProject.bin").unwrap())
+            .is_err()
+    );
+}
