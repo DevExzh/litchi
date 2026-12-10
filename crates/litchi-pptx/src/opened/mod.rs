@@ -126,7 +126,7 @@ pub(crate) use slide_properties::{
     stage_slide_properties,
 };
 pub(crate) use transaction::{
-    next_shape_id, rewrite_notes_body, stage_text_box, text_box_fragment, text_box_output_bound,
+    next_shape_id, rewrite_notes_body, stage_text_box, text_box_output_bound, text_shape_fragment,
     validate_text_box_input, verify_notes_text,
 };
 pub(crate) use xml::{
@@ -140,3 +140,6 @@ pub(crate) use xml::{
 
 #[cfg(test)]
 mod owner_commit_tests;
+
+#[cfg(test)]
+pub(crate) use transaction::text_box_fragment;

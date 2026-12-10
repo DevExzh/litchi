@@ -511,14 +511,9 @@ fn final_slide_shared_owner_dependency_unknown_macro_and_signed_sources_refuse_a
         let package = builder.build().unwrap();
         package.to_bytes().unwrap()
     };
-    let final_error = open(&one_slide)
+    open(&one_slide)
         .plan_slide_removal(Position::new(0))
-        .err()
         .unwrap();
-    assert!(matches!(
-        final_error,
-        Error::Refused(refusal) if refusal.kind() == SlideRemovalRefusal::FinalSlide.kind()
-    ));
 
     assert_refusal(
         &with_shared_incoming(&fixture()),

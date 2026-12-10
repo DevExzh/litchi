@@ -146,12 +146,8 @@ fn empty_source_insertion_and_reopened_inverse_restore_exact_members() {
         again.insert_slide(Position::new(0), "Blank").unwrap();
         assert_eq!(texts(&again.commit().unwrap().into_package()), [""]);
         assert!(
-            after
-                .edit()
-                .unwrap()
-                .remove_slide(Position::new(0))
-                .is_err(),
-            "direct final-slide policy stays explicit"
+            after.edit().unwrap().remove_slide(Position::new(0)).is_ok(),
+            "the inserted slide is removable"
         );
         let archive =
             ArchiveReader::new(&encoded, soapberry_zip::office::ArchiveLimits::default()).unwrap();

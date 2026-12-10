@@ -526,7 +526,7 @@ const CONVERT_TO_PPTX: &str = "convert the presentation to PPTX and edit the cop
 const POWERPOINT_95: Refusal = Refusal {
     code: Code::UnsupportedCapability,
     follow_up: CONVERT_TO_PPTX,
-    reason: "a PowerPoint 95 presentation is read-only: its text, Markdown, metadata, presentation view and text view are read, and an unedited save writes its exact bytes",
+    reason: "a PowerPoint 95 presentation is read-only: its slides, shape text, notes, Markdown and metadata can be read, and an unedited save writes its exact bytes",
 };
 
 /// The refusal of the node reads, edits and re-serializing exports of a
@@ -535,7 +535,7 @@ const POWERPOINT_95: Refusal = Refusal {
 const POWERPOINT_40: Refusal = Refusal {
     code: Code::UnsupportedCapability,
     follow_up: CONVERT_TO_PPTX,
-    reason: "a PowerPoint 4.0 presentation is read-only: its text, Markdown, metadata, presentation view and text view are read, and an unedited save writes its exact bytes",
+    reason: "a PowerPoint 4.0 presentation is read-only: its slides, shape text, notes, Markdown and metadata can be read, and an unedited save writes its exact bytes",
 };
 
 /// Whether `coverage` is the refusal of a read-only `PowerPoint` 95 or
@@ -850,6 +850,7 @@ impl Capabilities {
             // The text view and the conversion to PPTX are read through
             // the PowerPoint 95 reader.
             match verb {
+                Verb::Get | Verb::Query => return Support::Supported,
                 Verb::View => return self.view(Mode::Text),
                 Verb::Export => return self.export_support(),
                 _ => {},
@@ -1357,8 +1358,21 @@ impl Capabilities {
     /// order (the document root first); none when the format has no adapter
     /// in this build. Listed for a locked file too, whose reads refuse.
     pub fn elements(&self) -> Elements {
+        #[cfg(feature = "ppt")]
+        let legacy = legacy_presentation(self.coverage);
         Elements {
-            adapter: self.adapter(),
+            #[cfg(feature = "ppt")]
+            legacy,
+            adapter: {
+                #[cfg(feature = "ppt")]
+                if legacy {
+                    Some(Adapter::Ppt)
+                } else {
+                    self.adapter()
+                }
+                #[cfg(not(feature = "ppt"))]
+                self.adapter()
+            },
             retains_source: self.retains_source,
             pptx_slide_add: self.pptx_slide_add,
             pptx_shape_add: self.pptx_shape_add,
@@ -1664,7 +1678,7 @@ fn pptx_shape_add(file: &File) -> Option<bool> {
 }
 
 /// Whether a contextual PPTX owner can remove a dependency-free slide. The
-/// operation itself performs relationship and final-slide admission.
+/// operation itself validates relationship ownership.
 fn pptx_slide_remove(file: &File) -> Option<bool> {
     #[cfg(feature = "pptx")]
     {
@@ -1681,7 +1695,7 @@ fn pptx_slide_remove(file: &File) -> Option<bool> {
     }
 }
 
-/// Whether a contextual PPTX owner can remove a top-level slide shape. The
+/// Whether a contextual PPTX owner can remove a slide shape. The
 /// operation itself admits only supported shape topology and dependencies.
 fn pptx_shape_remove(file: &File) -> Option<bool> {
     #[cfg(feature = "pptx")]
@@ -2987,6 +3001,8 @@ fn path_segment(paths: &[&'static str]) -> Option<&'static str> {
 /// The elements of a report, in spec-table order.
 #[derive(Debug, Clone)]
 pub struct Elements {
+    #[cfg(feature = "ppt")]
+    legacy: bool,
     adapter: Option<Adapter>,
     retains_source: Option<bool>,
     pptx_slide_add: Option<bool>,
@@ -3004,7 +3020,23 @@ impl Iterator for Elements {
         if usize::from(self.next) >= element_count(adapter) {
             return None;
         }
+        #[cfg(feature = "ppt")]
+        if self.legacy {
+            while usize::from(self.next) < element_count(adapter)
+                && !matches!(
+                    element_data(adapter, self.next).canonical,
+                    "presentation" | "slide" | "shape" | "notes"
+                )
+            {
+                self.next += 1;
+            }
+            if usize::from(self.next) >= element_count(adapter) {
+                return None;
+            }
+        }
         let element = Element {
+            #[cfg(feature = "ppt")]
+            legacy: self.legacy,
             adapter,
             retains_source: self.retains_source,
             pptx_slide_add: self.pptx_slide_add,
@@ -3023,6 +3055,8 @@ impl Iterator for Elements {
 ///
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Element {
+    #[cfg(feature = "ppt")]
+    legacy: bool,
     adapter: Adapter,
     retains_source: Option<bool>,
     pptx_slide_add: Option<bool>,
@@ -3035,7 +3069,21 @@ pub struct Element {
 impl Element {
     /// The element's row of its format's spec table.
     fn data(&self) -> Data {
-        element_data(self.adapter, self.index)
+        let data = element_data(self.adapter, self.index);
+        #[cfg(feature = "ppt")]
+        if self.legacy {
+            let props = match data.canonical {
+                "slide" => data
+                    .props
+                    .iter()
+                    .position(|p| p.name == "slideNumber")
+                    .map_or(&[][..], |i| &data.props[i..=i]),
+                "shape" => &[],
+                _ => data.props,
+            };
+            return Data { props, ..data };
+        }
+        data
     }
 
     /// The element kind.
@@ -3159,6 +3207,17 @@ impl Element {
     /// `add`, `set` and `remove` here.
     #[must_use]
     pub fn operations(&self) -> Operations {
+        #[cfg(feature = "ppt")]
+        if self.legacy {
+            return Operations {
+                get: true,
+                query: true,
+                set: false,
+                add: false,
+                remove: false,
+            };
+        }
+
         let readable = self.gap().is_none();
         let settable = {
             #[cfg(feature = "docx")]
@@ -3701,7 +3760,7 @@ const fn pptx_create_gap(context: &'static str, reason: &'static str) -> GapSpec
 }
 
 #[cfg(feature = "pptx")]
-static PPTX_WRITE_GAPS: [GapSpec; 15] = [
+static PPTX_WRITE_GAPS: [GapSpec; 14] = [
     GapSpec {
         subject: Subject::Operation {
             verb: Verb::Get,
@@ -3775,16 +3834,6 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
         subject: Subject::Operation {
             verb: Verb::Remove,
             element: ElementKind::Slide,
-            context: "final-slide",
-        },
-        code: Code::InvalidValue,
-        follow_up: "PPTX final-slide removal policy",
-        reason: "native PPTX slide removal currently preserves the final slide and cannot remove the last slide from a presentation",
-    },
-    GapSpec {
-        subject: Subject::Operation {
-            verb: Verb::Remove,
-            element: ElementKind::Slide,
             context: "canonical-target",
         },
         code: Code::UnsupportedCapability,
@@ -3805,11 +3854,11 @@ static PPTX_WRITE_GAPS: [GapSpec; 15] = [
         subject: Subject::Operation {
             verb: Verb::Remove,
             element: ElementKind::Shape,
-            context: "non-top-level",
+            context: "master-or-layout",
         },
         code: Code::UnsupportedCapability,
-        follow_up: "PPTX grouped/master/layout shape removal",
-        reason: "native PPTX shape removal currently requires a top-level slide shape; grouped children and master or layout shapes remain outside the admitted topology",
+        follow_up: "PPTX master and layout shape removal",
+        reason: "shape removal requires a slide-owned shape",
     },
     GapSpec {
         subject: Subject::Operation {
@@ -3967,17 +4016,26 @@ impl Iterator for Related {
 
     fn next(&mut self) -> Option<Element> {
         let element = self.element;
-        let index = related(element.adapter, element.index, self.parents, self.next)?;
-        self.next += 1;
-        Some(Element {
-            adapter: element.adapter,
-            retains_source: element.retains_source,
-            pptx_slide_add: element.pptx_slide_add,
-            pptx_shape_add: element.pptx_shape_add,
-            pptx_slide_remove: element.pptx_slide_remove,
-            pptx_shape_remove: element.pptx_shape_remove,
-            index,
-        })
+        loop {
+            let index = related(element.adapter, element.index, self.parents, self.next)?;
+            self.next += 1;
+            let other = Element { index, ..element };
+            #[cfg(feature = "ppt")]
+            if element.legacy {
+                let pair = if self.parents {
+                    (other.name(), element.name())
+                } else {
+                    (element.name(), other.name())
+                };
+                if !matches!(
+                    pair,
+                    ("presentation", "slide") | ("slide", "shape" | "notes")
+                ) {
+                    continue;
+                }
+            }
+            return Some(other);
+        }
     }
 }
 

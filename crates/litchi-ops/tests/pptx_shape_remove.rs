@@ -249,3 +249,18 @@ fn disjoint_slide_and_shape_removal_keeps_snapshot_ordinals() {
         );
     }
 }
+
+#[test]
+fn grouped_child_removal_keeps_its_sibling_and_replays_in_both_directions() {
+    let bytes = include_bytes!("../../../test-data/ooxml/pptx/legacy-conversion/results.pptx");
+    for eager in [false, true] {
+        let source = open(bytes, eager);
+        assert_eq!(text(&source, "/slide[2]/group[1]/shape[1]"), "East");
+        let commit = source
+            .edit(|edit| edit.remove("/slide[2]/group[1]/shape[1]"))
+            .unwrap();
+        assert_eq!(text(commit.file(), "/slide[2]/group[1]/shape[1]"), "West");
+        let restored = commit.patch().inverse().apply(commit.file()).unwrap();
+        assert_eq!(restored.to_bytes().unwrap(), source.to_bytes().unwrap());
+    }
+}

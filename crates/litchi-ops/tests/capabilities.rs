@@ -1307,11 +1307,6 @@ fn pptx_reports_selection_and_structural_writes() {
             "native PPTX slide removal removes the notes, comments, pictures, media and other Parts the slide owns exclusively and keeps shared ones; a slide another slide jumps to, or whose relationships name a missing Part, is still refused",
         ),
         (
-            "final-slide",
-            "PPTX final-slide removal policy",
-            "native PPTX slide removal currently preserves the final slide and cannot remove the last slide from a presentation",
-        ),
-        (
             "canonical-target",
             "PPTX equivalent relationship-target spellings",
             "source-backed PPTX slide removal requires canonical owner-relative relationship targets so inverse replay can restore the original OPC spelling",
@@ -1328,14 +1323,7 @@ fn pptx_reports_selection_and_structural_writes() {
                     }
             })
             .unwrap_or_else(|| panic!("slide removal gap {context} is missing"));
-        assert_eq!(
-            gap.code(),
-            if context == "final-slide" {
-                Code::InvalidValue
-            } else {
-                Code::UnsupportedCapability
-            }
-        );
+        assert_eq!(gap.code(), Code::UnsupportedCapability);
         assert_eq!(gap.follow_up(), follow_up);
         assert_eq!(gap.reason(), reason);
     }
@@ -1346,9 +1334,9 @@ fn pptx_reports_selection_and_structural_writes() {
             "shape removal refuses retained connector or animation references to removed IDs; source-backed removal preserves unused relationships and parts, while eager removal prunes unreachable relationship closure",
         ),
         (
-            "non-top-level",
-            "PPTX grouped/master/layout shape removal",
-            "native PPTX shape removal currently requires a top-level slide shape; grouped children and master or layout shapes remain outside the admitted topology",
+            "master-or-layout",
+            "PPTX master and layout shape removal",
+            "shape removal requires a slide-owned shape",
         ),
     ] {
         let gap = caps

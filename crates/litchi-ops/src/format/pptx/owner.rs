@@ -24,6 +24,8 @@ use crate::pptx;
 /// a failed read is not kept.
 #[derive(Default)]
 pub(super) struct Related {
+    animations:
+        std::sync::Mutex<Option<(usize, std::sync::Arc<[pptx::animations::EffectInstance]>)>>,
     layout_counts: std::sync::Mutex<Vec<(usize, usize)>>,
     masters: std::sync::Mutex<Vec<(usize, Scene)>>,
     layouts: std::sync::Mutex<Vec<((usize, usize), Scene)>>,
@@ -166,6 +168,94 @@ impl Pptx {
         Ok(Some(presentation.slide(position)?))
     }
 
+    pub(super) fn animation_effects(
+        &self,
+        position: usize,
+    ) -> Result<std::sync::Arc<[pptx::animations::EffectInstance]>> {
+        self.finish(|| {
+            if let Ok(cache) = self.0.related.animations.lock()
+                && let Some((index, effects)) = &*cache
+                && *index == position
+            {
+                return Ok(effects.clone());
+            }
+            let sequence = if let Some(slide) = self.revised_slide(position)? {
+                slide.animations()?
+            } else {
+                let parse = |xml: &[u8]| {
+                    if memchr::memmem::find(xml, b"timing").is_none() {
+                        Ok(pptx::animations::Sequence::new())
+                    } else {
+                        pptx::animations::Sequence::parse_slide_xml(
+                            xml,
+                            pptx::animations::Limits::from_source(self.0.ooxml_limits),
+                        )
+                    }
+                };
+                match &self.0.owner {
+                    PptxOwner::Source(presentation) => {
+                        let slide = presentation.slide(position).ok_or_else(|| {
+                            Error::new(crate::Code::PathNotFound, "animation slide is missing")
+                        })?;
+                        let part = presentation
+                            .source_backed_package()
+                            .part(related::raw::slide_part_uri(&slide))?
+                            .data()?;
+                        parse(part.as_bytes())?
+                    },
+                    PptxOwner::Eager(package) => {
+                        let part =
+                            super::eager_slide_part(self, package, position)?.ok_or_else(|| {
+                                Error::new(crate::Code::PathNotFound, "animation slide is missing")
+                            })?;
+                        parse(part.part.blob())?
+                    },
+                }
+            };
+            let effects: std::sync::Arc<[_]> = sequence.animations.into();
+            if let Ok(mut cache) = self.0.related.animations.lock() {
+                *cache = Some((position, effects.clone()));
+            }
+            Ok(effects)
+        })
+    }
+
+    pub(super) fn section_items(&self) -> Result<Vec<super::node::Item>> {
+        use pptx::presentation_properties::metadata::sections::{Limits, List};
+        self.finish(|| {
+            let list = if let Some(revision) = &self.0.revision {
+                revision.presentation()?.sections()?
+            } else {
+                let limits = Limits::from_source_limits(self.0.ooxml_limits);
+                match &self.0.owner {
+                    PptxOwner::Source(pres) => List::from_xml(
+                        pres.source_backed_package()
+                            .main_document_part()?
+                            .data()?
+                            .as_bytes(),
+                        limits,
+                    )?,
+                    PptxOwner::Eager(package) => {
+                        List::from_xml(package.opc()?.main_document_part()?.blob(), limits)?
+                    },
+                }
+            };
+            Ok(list
+                .sections()
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    super::node::Item::Section(Box::new(super::node::SectionItem {
+                        index: i as u32,
+                        name: s.name.clone(),
+                        id: s.id.clone(),
+                        count: s.slide_ids.len(),
+                    }))
+                })
+                .collect())
+        })
+    }
+
     /// The number of slides in the validated presentation catalog.
     pub(super) fn slides_in_catalog(&self) -> Result<usize> {
         self.slide_count()
@@ -303,6 +393,9 @@ impl Pptx {
                 Ok(Some(super::node::MasterFacts {
                     name: master.name().map(str::to_owned),
                     preserved: master.is_preserved(),
+                    flags: pptx::authoring::HeaderFooter::from_master_xml(related::raw::data(
+                        &master,
+                    ))?,
                 }))
             },
             PptxOwner::Eager(package) => {
@@ -313,6 +406,9 @@ impl Pptx {
                 Ok(Some(super::node::MasterFacts {
                     name: master.part().authored_name()?,
                     preserved: master.is_preserved()?,
+                    flags: pptx::authoring::HeaderFooter::from_master_xml(
+                        master.part().part().blob(),
+                    )?,
                 }))
             },
         })
@@ -386,6 +482,9 @@ impl Pptx {
                 Ok(Some(super::node::LayoutFacts {
                     name: layout.name().map(str::to_owned),
                     kind: layout.kind(),
+                    flags: pptx::authoring::HeaderFooter::from_master_xml(related::raw::data(
+                        &layout,
+                    ))?,
                 }))
             },
             PptxOwner::Eager(package) => {
@@ -412,6 +511,9 @@ impl Pptx {
                     .transpose()?;
                 Ok(Some(super::node::LayoutFacts {
                     name: layout.part().authored_name()?,
+                    flags: pptx::authoring::HeaderFooter::from_master_xml(
+                        layout.part().part().blob(),
+                    )?,
                     kind,
                 }))
             },

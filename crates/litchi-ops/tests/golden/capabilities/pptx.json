@@ -160,6 +160,10 @@
         {
           "element": "notesMaster",
           "pathSegment": "notesMaster"
+        },
+        {
+          "element": "section",
+          "pathSegment": "section"
         }
       ],
       "properties": {
@@ -382,6 +386,10 @@
         {
           "element": "equation",
           "pathSegment": "equation"
+        },
+        {
+          "element": "animation",
+          "pathSegment": "animation"
         },
         {
           "element": "zoom",
@@ -4165,6 +4173,30 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "showDate": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "showHeader": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "showFooter": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "showSlideNumber": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -4292,6 +4324,30 @@
             "objTx",
             "picTx"
           ],
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "showDate": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "showHeader": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "showFooter": {
+          "type": "bool",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "showSlideNumber": {
+          "type": "bool",
           "add": false,
           "set": false,
           "get": true
@@ -4681,6 +4737,7 @@
       "format": "pptx",
       "element": "animation",
       "parent": [
+        "slide",
         "shape",
         "chart"
       ],
@@ -4690,20 +4747,61 @@
       "operations": {
         "add": false,
         "set": false,
-        "get": false,
-        "query": false,
+        "get": true,
+        "query": true,
         "remove": false
       },
       "paths": {
         "positional": [
-          "/slide[N]/shape[N]/animation[N]"
+          "/slide[N]/animation[N]",
+          "/slide[N]/shape[N]/animation[N]",
+          "/slide[N]/chart[N]/animation[N]"
         ]
       },
-      "properties": {},
-      "gap": {
-        "code": "unsupported_capability",
-        "followUp": "not supported yet",
-        "reason": "the timing tree is not read per shape yet"
+      "properties": {
+        "effect": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "trigger": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "order": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "shapeId": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "duration": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "delay": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
       }
     },
     {
@@ -4941,6 +5039,50 @@
           "type"
         ]
       }
+    },
+    {
+      "format": "pptx",
+      "element": "section",
+      "parent": "presentation",
+      "operations": {
+        "add": false,
+        "set": false,
+        "get": true,
+        "query": true,
+        "remove": false
+      },
+      "paths": {
+        "positional": [
+          "/section[N]"
+        ]
+      },
+      "properties": {
+        "name": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "id": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "slideCount": {
+          "type": "int",
+          "add": false,
+          "set": false,
+          "get": true
+        }
+      },
+      "predicates": {
+        "keys": [
+          "style",
+          "text",
+          "type"
+        ]
+      }
     }
   ],
   "gaps": [
@@ -4957,13 +5099,6 @@
       "code": "unsupported_capability",
       "followUp": "not supported yet",
       "reason": "zoom and 3D-model frames sit in markup-compatibility content the scene reads as its fallback"
-    },
-    {
-      "subject": "element",
-      "element": "animation",
-      "code": "unsupported_capability",
-      "followUp": "not supported yet",
-      "reason": "the timing tree is not read per shape yet"
     },
     {
       "subject": "element",
@@ -5151,15 +5286,6 @@
       "subject": "operation",
       "verb": "remove",
       "element": "slide",
-      "context": "final-slide",
-      "code": "invalid_value",
-      "followUp": "PPTX final-slide removal policy",
-      "reason": "native PPTX slide removal currently preserves the final slide and cannot remove the last slide from a presentation"
-    },
-    {
-      "subject": "operation",
-      "verb": "remove",
-      "element": "slide",
       "context": "canonical-target",
       "code": "unsupported_capability",
       "followUp": "PPTX equivalent relationship-target spellings",
@@ -5178,10 +5304,10 @@
       "subject": "operation",
       "verb": "remove",
       "element": "shape",
-      "context": "non-top-level",
+      "context": "master-or-layout",
       "code": "unsupported_capability",
-      "followUp": "PPTX grouped/master/layout shape removal",
-      "reason": "native PPTX shape removal currently requires a top-level slide shape; grouped children and master or layout shapes remain outside the admitted topology"
+      "followUp": "PPTX master and layout shape removal",
+      "reason": "shape removal requires a slide-owned shape"
     },
     {
       "subject": "operation",

@@ -26,8 +26,9 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
     if scene.is_rewritten() || next.is_rewritten() {
         return Ok(None);
     }
+    let mut ids = BTreeSet::new();
     for value in [&scene, &next] {
-        let mut ids = BTreeSet::new();
+        ids.clear();
         for shape in value.iter() {
             let Some(id) = shape.id() else {
                 return Ok(None);
@@ -103,6 +104,35 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
         } else {
             spans.push(root.common().span()?.range(complete.len())?);
         }
+    }
+    // A retained group may also have lost children. Use the outermost
+    // missing spans so a removed group's descendants are stripped only once.
+    let mut nested = Vec::new();
+    let mut root_cursor = 0;
+    let mut removed_end = 0;
+    for shape in scene.iter() {
+        let range = shape.common().span()?.range(complete.len())?;
+        while spans
+            .get(root_cursor)
+            .is_some_and(|span| span.end <= range.start)
+        {
+            root_cursor += 1;
+        }
+        if range.start < removed_end
+            || spans
+                .get(root_cursor)
+                .is_some_and(|span| span.start <= range.start && range.end <= span.end)
+        {
+            continue;
+        }
+        if shape.id().is_some_and(|id| !ids.contains(&id)) {
+            removed_end = range.end;
+            nested.push(range);
+        }
+    }
+    if !nested.is_empty() {
+        spans.extend(nested);
+        spans.sort_unstable_by_key(|span| span.start);
     }
     if spans.is_empty() {
         return Ok(None);
@@ -187,7 +217,7 @@ pub(crate) fn normalize_shape_removal_pair_with_limits(
     }))
 }
 
-fn canonical_text_box(
+pub(super) fn canonical_text_box(
     shape: crate::shape::Shape<'_>,
     conformance: crate::media_parts::Conformance,
 ) -> Result<bool> {
@@ -203,11 +233,30 @@ fn canonical_text_box(
     let (Some(bounds), Some(text)) = (shape.bounds(), shape.text()) else {
         return Ok(false);
     };
-    let name = format!("Text Box {id}");
-    if shape.name() != Some(name.as_str()) {
+    let xml = shape.xml()?;
+    let preset = if shape.name() == Some(&format!("Text Box {id}")) {
+        None
+    } else if shape.name() == Some(&format!("Shape {id}")) {
+        let marker = b"<a:prstGeom prst=\"";
+        let Some(start) = memchr::memmem::find(xml, marker) else {
+            return Ok(false);
+        };
+        let token = &xml[start + marker.len()..];
+        let Some(end) = memchr::memchr(b'"', token) else {
+            return Ok(false);
+        };
+        let Some(preset) = std::str::from_utf8(&token[..end])
+            .ok()
+            .and_then(|s| s.parse().ok())
+        else {
+            return Ok(false);
+        };
+        Some(preset)
+    } else {
         return Ok(false);
-    }
-    let fragment = super::text_box_fragment(
+    };
+    let fragment = super::text_shape_fragment(
+        preset,
         text,
         (bounds.x(), bounds.y(), bounds.width(), bounds.height()),
         id,

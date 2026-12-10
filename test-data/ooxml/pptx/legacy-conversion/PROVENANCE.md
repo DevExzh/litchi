@@ -1,0 +1,1 @@
+`results.pptx` is a synthetic two-master presentation with a gradient background, table, pie chart, grouped shapes and three ordered animation effects. Source project: Litchi. The theme comes from `test-data/office-interop/litchi-changed/shapes-litchi.pptx`. License: Apache-2.0.

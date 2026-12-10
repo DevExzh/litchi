@@ -3393,8 +3393,9 @@ impl SourceBackedSlideEdit {
     /// semantically read back before the edit is published. It does not build
     /// an eager package or rewrite any related Part, so the surrounding source
     /// XML remains eligible for the source-backed durable proof path.
-    pub(crate) fn add_text_box(
+    pub(crate) fn add_text_shape(
         &mut self,
+        preset: Option<litchi_drawingml::geom::Preset>,
         text: impl AsRef<str>,
         bounds: (i64, i64, i64, i64),
     ) -> Result<u32> {
@@ -3418,6 +3419,7 @@ impl SourceBackedSlideEdit {
         self.check_execution()?;
         let (xml, shape_id) = crate::opened::stage_text_box(
             self.working.as_bytes(),
+            preset,
             text,
             bounds,
             self.source.max_output_bytes,
