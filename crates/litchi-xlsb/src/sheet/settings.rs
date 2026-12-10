@@ -234,8 +234,9 @@ fn pane(anchor: Cell) -> Result<Option<Pane>> {
     if r == 0 && c == 0 {
         return Ok(None);
     }
-    let split =
-        |v| Split::new(f64::from(v)).map_err(|_| Error::InvalidFormat("invalid frozen pane split"));
+    let split = |v| {
+        Split::new(f64::from(v)).map_err(|_error| Error::InvalidFormat("invalid frozen pane split"))
+    };
     Ok(Some(Pane {
         top_left: anchor,
         state: State::Frozen,

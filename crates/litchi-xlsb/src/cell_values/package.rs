@@ -674,7 +674,18 @@ impl Edit {
                 self.shared_string(index)?
             },
             Value::RichString(s) => s.clone(),
-            _ => return Err(Error::InvalidFormat("the cell has no rich-text runs")),
+            Value::Blank
+            | Value::RkNumber(_)
+            | Value::Error(_)
+            | Value::Boolean(_)
+            | Value::Number(_)
+            | Value::InlineString(_)
+            | Value::FormulaStringCache(_)
+            | Value::FormulaNumberCache(_)
+            | Value::FormulaBooleanCache(_)
+            | Value::FormulaErrorCache(_) => {
+                return Err(Error::InvalidFormat("the cell has no rich-text runs"));
+            },
         };
         let runs = source.text_runs()?;
         let (before, _) = runs.get(index).ok_or(Error::InvalidFormat(
@@ -717,7 +728,7 @@ impl Edit {
             if let Some(font_id) = font {
                 result.runs.push(SharedStringRun {
                     font_id,
-                    character_index: u16::try_from(offset).map_err(|_| {
+                    character_index: u16::try_from(offset).map_err(|_error| {
                         Error::InvalidFormat("rich-text offset exceeds the XLSB limit")
                     })?,
                 });

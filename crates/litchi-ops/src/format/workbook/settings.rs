@@ -46,7 +46,7 @@ impl Settings {
         match SHEET.get(index)?.name {
             "freeze" => text(&self.freeze),
             "zoom" => self.zoom.map(|n| Value::Int(n.into())),
-            "tabColor" => self.color.clone().map(Value::Color),
+            "tabColor" => self.color.map(Value::Color),
             "protect" => self.protected.then_some(Value::Bool(true)),
             "printArea" => text(&self.area),
             "autoFilter" => text(&self.filter),
