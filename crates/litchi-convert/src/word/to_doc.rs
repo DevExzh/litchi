@@ -1556,6 +1556,11 @@ impl Writer<'_, '_, '_> {
                 },
             }
         }
+        if out.is_empty() {
+            out.push(HeaderFooterBlock::Paragraph(
+                HeaderFooterParagraph::from_items(Vec::new(), ParagraphFormatting::default()),
+            ));
+        }
         Ok(out)
     }
 

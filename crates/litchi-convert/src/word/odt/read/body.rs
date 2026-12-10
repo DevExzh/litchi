@@ -323,41 +323,7 @@ impl<'a> Reader<'a, '_, '_> {
                         self.loss(Category::Comments)?;
                     }
                 },
-                (TEXTNS, "note") => {
-                    let kind = if n.attribute((TEXTNS, "note-class")) == Some("endnote") {
-                        NoteKind::Endnote
-                    } else {
-                        NoteKind::Footnote
-                    };
-                    if let Some(body) = child(n, TEXTNS, "note-body") {
-                        let (story, notes) = match kind {
-                            NoteKind::Footnote => (Story::Footnote, &mut self.doc.footnotes),
-                            NoteKind::Endnote => (Story::Endnote, &mut self.doc.endnotes),
-                        };
-                        let index = notes.len();
-                        notes.push(Note { blocks: Vec::new() });
-                        let mut blocks = self.substory(body, story)?;
-                        if let Some(Block::Paragraph(p)) = blocks.first_mut() {
-                            p.inlines.insert(
-                                0,
-                                Inline::NoteMark {
-                                    kind,
-                                    props: RunProps::default(),
-                                },
-                            );
-                        }
-                        match kind {
-                            NoteKind::Footnote => self.doc.footnotes[index].blocks = blocks,
-                            NoteKind::Endnote => self.doc.endnotes[index].blocks = blocks,
-                        }
-                        line.flush(&props);
-                        line.inlines
-                            .push(Inline::NoteReference { kind, index, props });
-                        line.visible = true;
-                    } else {
-                        self.loss(Category::FootnotesEndnotes)?;
-                    }
-                },
+                (TEXTNS, "note") => self.note(n, &props, line)?,
                 (TEXTNS, "change-start" | "change-end" | "change") => {
                     self.change(n, &props, line)?
                 },
@@ -436,6 +402,70 @@ impl<'a> Reader<'a, '_, '_> {
                     }
                 },
             }
+        }
+        Ok(())
+    }
+
+    fn note(&mut self, n: Element<'a>, props: &RunProps, line: &mut Line) -> Result<()> {
+        let Some(body) = child(n, TEXTNS, "note-body") else {
+            return self.loss(Category::FootnotesEndnotes);
+        };
+        if !matches!(self.story, Story::Main | Story::Footnote | Story::Endnote) {
+            self.rec.degraded(
+                Category::FootnotesEndnotes,
+                self.location(),
+                Reason::FlattenedToText,
+            )?;
+            let blocks = self.substory(body, self.story)?;
+            let text =
+                crate::word::compose_blocks_content(&blocks, false, crate::word::Form::Written);
+            line.flush(props);
+            line.text(&text.trim_end_matches('\r').replace('\r', " "), props);
+            return Ok(());
+        }
+        let (kind, story, notes) = if n.attribute((TEXTNS, "note-class")) == Some("endnote") {
+            (NoteKind::Endnote, Story::Endnote, &mut self.doc.endnotes)
+        } else {
+            (NoteKind::Footnote, Story::Footnote, &mut self.doc.footnotes)
+        };
+        let index = notes.len();
+        notes.push(Note { blocks: Vec::new() });
+        let previous = std::mem::take(&mut self.nested_note_refs);
+        let mut blocks = self.substory(body, story)?;
+        let nested = std::mem::replace(&mut self.nested_note_refs, previous);
+        if let Some(Block::Paragraph(p)) = blocks.first_mut() {
+            p.inlines.insert(
+                0,
+                Inline::NoteMark {
+                    kind,
+                    props: RunProps::default(),
+                },
+            );
+        }
+        match kind {
+            NoteKind::Footnote => self.doc.footnotes[index].blocks = blocks,
+            NoteKind::Endnote => self.doc.endnotes[index].blocks = blocks,
+        }
+        let anchor = Inline::NoteReference {
+            kind,
+            index,
+            props: props.clone(),
+        };
+        if self.story == Story::Main {
+            line.flush(props);
+            line.inlines.push(anchor);
+            line.inlines.extend(nested);
+            line.visible = true;
+        } else {
+            // Word cannot anchor a note inside another note. Keep both ranges
+            // in the main story, in source order, beside the outer reference.
+            self.rec.degraded(
+                Category::FootnotesEndnotes,
+                self.location(),
+                Reason::NotRepresentable,
+            )?;
+            self.nested_note_refs.push(anchor);
+            self.nested_note_refs.extend(nested);
         }
         Ok(())
     }

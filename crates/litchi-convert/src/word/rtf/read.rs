@@ -27,10 +27,16 @@ fn text_items(out: &mut Vec<Inline>, s: &str, p: &RunProps) {
     for part in s.split_inclusive(['\t', '\n', '\r']) {
         let word = part.trim_end_matches(['\t', '\n', '\r']);
         if !word.is_empty() {
-            out.push(Inline::Text {
-                text: word.to_owned(),
-                props: p.clone(),
-            });
+            if let Some(Inline::Text { text, props }) = out.last_mut()
+                && props == p
+            {
+                text.push_str(word);
+            } else {
+                out.push(Inline::Text {
+                    text: word.to_owned(),
+                    props: p.clone(),
+                });
+            }
         }
         match part.as_bytes().last() {
             Some(b'\t') => out.push(Inline::Tab(p.clone())),
@@ -63,6 +69,24 @@ fn field(
     rec: &mut Recorder<'_>,
     depth: usize,
 ) -> Result<Vec<Inline>> {
+    let xml_character = |c: char| matches!(c,'\t'|'\r'|'\n'|' '..='\u{d7ff}'|'\u{e000}'..='\u{fffd}'|'\u{10000}'..='\u{10ffff}');
+    if f.shape_field().is_some() {
+        rec.degraded(Category::Shapes, Location::Document, Reason::CachedValueOnly)?;
+    }
+    if !f.instruction.chars().all(xml_character) {
+        // Removing characters from an address could select another
+        // destination. Keep only this field's cached display.
+        let category = if f.hyperlink().is_some() {
+            Category::Hyperlinks
+        } else {
+            Category::Fields
+        };
+        rec.degraded(category, Location::Document, Reason::CachedValueOnly)?;
+        let mut items = Vec::new();
+        let cache: String = f.result.chars().filter(|c| xml_character(*c)).collect();
+        text_items(&mut items, &cache, p);
+        return Ok(items);
+    }
     let mut items = vec![
         Inline::FieldBegin(p.clone()),
         Inline::FieldCode {
@@ -416,12 +440,45 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
                 }),
             )),
             E::SectionBreak(b) => events.push((b.position, Event::Section(b.next_section))),
-            E::Object(_) => unsupported(rec, Category::EmbeddedObjects)?,
-            E::MathZone(_) => unsupported(rec, Category::Equations)?,
+            E::Object(_) => rec.dropped(
+                Category::EmbeddedObjects,
+                Location::Document,
+                Reason::NotYetSupported,
+            )?,
+            E::MathZone(_) => rec.dropped(
+                Category::Equations,
+                Location::Document,
+                Reason::NotYetSupported,
+            )?,
             E::Drawing(r::StoryDrawing::ShapeGroup(_)) | E::LegacyDrawing(_) => {
                 unsupported(rec, Category::Shapes)?
             },
-            E::FormFieldStart(_) | E::NavigationEntry(_) => unsupported(rec, Category::Fields)?,
+            E::FormFieldStart(i) => {
+                unsupported(rec, Category::Controls)?;
+                if let Some(f) = raw.form_fields().get(*i) {
+                    let code = match f.field_type {
+                        r::FormFieldType::Text => "FORMTEXT",
+                        r::FormFieldType::CheckBox => "FORMCHECKBOX",
+                        r::FormFieldType::DropDown => "FORMDROPDOWN",
+                    };
+                    for inline in [
+                        Inline::FieldBegin(p.clone()),
+                        Inline::FieldCode {
+                            code: code.to_owned(),
+                            props: p.clone(),
+                        },
+                        Inline::FieldSeparator(p.clone()),
+                    ] {
+                        events.push((f.position, Event::Inline(inline)));
+                    }
+                }
+            },
+            E::FormFieldEnd(i) => {
+                if let Some(f) = raw.form_fields().get(*i) {
+                    events.push((f.range_end, Event::Inline(Inline::FieldEnd(p.clone()))));
+                }
+            },
+            E::NavigationEntry(_) => unsupported(rec, Category::Fields)?,
             E::MoveBookmarkStart(_) => unsupported(rec, Category::TrackedChanges)?,
             E::CustomXmlOpen(_) | E::SmartTagOpen(_) => unsupported(rec, Category::CustomXml)?,
             E::ProtectionRangeStart(_) | E::EditableRegionStart(_) => {
@@ -431,7 +488,7 @@ pub(super) fn lower(source: &litchi_rtf::Package, rec: &mut Recorder<'_>) -> Res
         }
     }
     for _ in source.opaque() {
-        unsupported(rec, Category::Other)?;
+        rec.dropped(Category::Other, Location::Document, Reason::NotYetSupported)?;
     }
     for _ in 0..source.validation_report().counts().unknown_syntax_markers() {
         unsupported(rec, Category::Other)?;
@@ -959,17 +1016,61 @@ fn section_props(
             H::FooterLeft => &mut out.footers.even,
         };
         let mut blocks = Vec::new();
+        let mut cursor = 0usize;
+        let mut additions = Vec::new();
+        for e in &hf.story_events {
+            match *e {
+                r::StoryEvent::Field(f) => {
+                    if let Some(v) = raw.fields().get(f.field_index) {
+                        additions.push((
+                            f.position,
+                            field(v, raw.fields(), &RunProps::default(), rec, 0)?,
+                        ));
+                    }
+                },
+                r::StoryEvent::PageBreak(b) => additions.push((
+                    b.position,
+                    vec![Inline::Break {
+                        kind: BreakKind::Page,
+                        props: RunProps::default(),
+                    }],
+                )),
+                r::StoryEvent::Drawing(_) => unsupported(rec, Category::Shapes)?,
+            }
+        }
+        let mut additions = additions.into_iter().peekable();
         for p in &hf.paragraphs {
+            let props = styles.run(&p.formatting, raw);
             let mut inlines = Vec::new();
-            text_items(&mut inlines, &p.text, &styles.run(&p.formatting, raw));
+            let end = cursor + p.text.len();
+            let mut from = 0usize;
+            while additions.peek().is_some_and(|(at, _)| *at <= end) {
+                let Some((at, items)) = additions.next() else {
+                    break;
+                };
+                let to = at.saturating_sub(cursor);
+                if let Some(text) = p.text.get(from..to) {
+                    text_items(&mut inlines, text, &props);
+                    from = to;
+                } else {
+                    unsupported(rec, Category::HeadersFooters)?;
+                }
+                inlines.extend(items);
+            }
+            text_items(&mut inlines, &p.text[from..], &props);
             blocks.push(Block::Paragraph(Paragraph {
                 props: styles.paragraph(&p.paragraph),
                 inlines,
                 ..Default::default()
             }));
+            cursor = end + 1;
         }
-        if !hf.story_events.is_empty() {
-            unsupported(rec, Category::HeadersFooters)?;
+        let tail: Vec<_> = additions.flat_map(|(_, items)| items).collect();
+        if !tail.is_empty() {
+            blocks.push(Block::Paragraph(Paragraph {
+                inlines: tail,
+                ..Default::default()
+            }));
         }
         *slot = Some(blocks);
     }

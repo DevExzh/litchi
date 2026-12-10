@@ -462,11 +462,22 @@ impl<'a, 'r, 'o> Writer<'a, 'r, 'o> {
                 l.template.unwrap_or(l.id) as i32
             );
             match l.kind {
-                ListKind::Single => self.raw("\\listsimple1")?,
+                ListKind::Single if l.levels.len() <= 1 => self.raw("\\listsimple1")?,
+                ListKind::Single => self.loss(Category::Numbering)?,
+
                 ListKind::HybridMulti => self.raw("\\listhybrid")?,
                 ListKind::Multi => {},
             }
-            for lvl in &l.levels {
+            if l.levels.is_empty() {
+                self.loss(Category::Numbering)?;
+                self.raw(
+                    "{\\listlevel\\levelnfc255\\levelstartat1{\\leveltext\\'00;}{\\levelnumbers;}}",
+                )?;
+            }
+            if l.levels.len() > 9 {
+                self.loss(Category::Numbering)?;
+            }
+            for lvl in l.levels.iter().take(9) {
                 let align = match lvl.alignment {
                     LevelAlignment::Left => 0,
                     LevelAlignment::Center => 1,
@@ -582,7 +593,14 @@ impl Writer<'_, '_, '_> {
             put!(self, "\\f{font}");
         }
         if let Some(size) = p.size {
-            put!(self, "\\fs{size}");
+            if size == 0 {
+                self.rec.degraded(
+                    Category::CharacterFormatting,
+                    Location::Document,
+                    Reason::Approximated,
+                )?;
+            }
+            put!(self, "\\fs{}", size.max(1));
         }
         if let Some(v) = p.color {
             put!(self, "\\cf{}", v.map_or(0, |c| self.res.color_id(c)));
@@ -1039,9 +1057,17 @@ impl Writer<'_, '_, '_> {
             })?,
             Inline::NoBreakHyphen(_) => self.raw("\\_")?,
             Inline::SoftHyphen(_) => self.raw("\\-")?,
-            Inline::Symbol { character, .. } => {
-                put!(self, "\\u{}?", *character as i16);
-                self.loss(Category::Fonts)?;
+            Inline::Symbol {
+                character, font, ..
+            } => {
+                let code = if *character & 0xff00 == 0xf000 {
+                    *character & 255
+                } else {
+                    *character
+                };
+                put!(self, "{{\\field{{\\*\\fldinst SYMBOL {code} ");
+                self.text(&format!("\\f \"{}\"", font.replace('"', "\\\"")))?;
+                self.raw("}{\\fldrslt }}")?;
             },
             Inline::Picture(pic) => self.picture(pic)?,
             Inline::Equation { latex, .. } => {
@@ -1099,7 +1125,40 @@ impl Writer<'_, '_, '_> {
                     if let Some(d) = c.date {
                         put!(self, "{{\\*\\atndate {}}}", packed_date(d));
                     }
-                    self.substory(Story::Comment, &c.blocks)?;
+                    if c.blocks.iter().any(|b| match b {
+                        Block::Table(_) => true,
+                        Block::Paragraph(p) => {
+                            p.props != ParaProps::default()
+                                || p.inlines.iter().any(|v| match v {
+                                    Inline::Text { props, .. }
+                                    | Inline::Tab(props)
+                                    | Inline::Break { props, .. } => *props != RunProps::default(),
+                                    _ => true,
+                                })
+                        },
+                    }) {
+                        self.rec.degraded(
+                            Category::Comments,
+                            Location::Document,
+                            Reason::FlattenedToText,
+                        )?;
+                    }
+                    let text = crate::word::compose_blocks_content(
+                        &c.blocks,
+                        false,
+                        crate::word::Form::Written,
+                    );
+                    for (i, p) in text
+                        .strip_suffix('\r')
+                        .unwrap_or(&text)
+                        .split('\r')
+                        .enumerate()
+                    {
+                        if i > 0 {
+                            self.raw("\\par ")?;
+                        }
+                        self.text(p)?;
+                    }
                     self.raw("}")?;
                 } else {
                     self.loss(Category::Comments)?;
@@ -1147,6 +1206,14 @@ impl Writer<'_, '_, '_> {
         if p.floating.is_some() || p.description.is_some() {
             self.loss(Category::Images)?;
         }
+        // In a secondary story the pictures are carried in an ignorable
+        // compatibility destination. The RTF leaf keeps that destination opaque.
+        let compatibility = self.story != Story::Main;
+        if compatibility {
+            self.rec
+                .degraded(Category::Images, loc, Reason::NotYetSupported)?;
+            self.raw("{\\*\\shppict ")?;
+        }
         put!(
             self,
             "{{\\pict\\{ty}\\picwgoal{}\\pichgoal{} ",
@@ -1155,11 +1222,16 @@ impl Writer<'_, '_, '_> {
         );
         put!(self, "\\bin{} ", data.len());
         self.out.write_all(data).map_err(io_error)?;
+        if compatibility {
+            self.raw("}")?;
+        }
         self.raw("}")
     }
 
     fn table(&mut self, t: &Table) -> Result<()> {
+        let mut vertical = BTreeSet::new();
         for row in &t.rows {
+            let mut next_vertical = BTreeSet::new();
             self.raw("\\trowd")?;
             if let Some(i) = t.props.style {
                 put!(self, "\\ts{}", i + 1);
@@ -1222,13 +1294,6 @@ impl Writer<'_, '_, '_> {
                     if span > 1 {
                         self.raw(if i == 0 { "\\clmgf" } else { "\\clmrg" })?;
                     }
-                    if let Some(m) = c.props.vertical_merge {
-                        self.raw(if m == VerticalMerge::Restart {
-                            "\\clvmgf"
-                        } else {
-                            "\\clvmrg"
-                        })?;
-                    }
                     if let Some(v) = c.props.vertical_align {
                         self.raw(match v {
                             CellVerticalAlign::Top => "\\clvertalt",
@@ -1254,11 +1319,11 @@ impl Writer<'_, '_, '_> {
                                     "brdrs"
                                 },
                             };
-                            put!(
-                                self,
-                                "\\clbrdr{key}\\{style}\\brdrw{}",
-                                i32::from(b.width) * 20 / 8
-                            );
+                            let width = i32::from(b.width) * 20 / 8;
+                            if width > 75 {
+                                self.loss(Category::Tables)?;
+                            }
+                            put!(self, "\\clbrdr{key}\\{style}\\brdrw{}", width.min(75));
                             if let Some(color) = b.color {
                                 put!(self, "\\brdrcf{}", self.res.color_id(color));
                             }
@@ -1273,7 +1338,25 @@ impl Writer<'_, '_, '_> {
                         .copied()
                         .filter(|v| *v > 0)
                         .unwrap_or(c.props.width.unwrap_or(1440) / span as i32);
+                    let left = if col == 0 { 0 } else { right };
                     right = right.saturating_add(width.max(1));
+                    if let Some(m) = c.props.vertical_merge {
+                        let span = (left, right);
+                        if m == VerticalMerge::Restart || vertical.contains(&span) {
+                            self.raw(if m == VerticalMerge::Restart {
+                                "\\clvmgf"
+                            } else {
+                                "\\clvmrg"
+                            })?;
+                            next_vertical.insert(span);
+                        } else {
+                            self.rec.degraded(
+                                Category::Merges,
+                                Location::Document,
+                                Reason::NotRepresentable,
+                            )?;
+                        }
+                    }
                     col += 1;
                     put!(self, "\\cellx{right}");
                 }
@@ -1287,8 +1370,10 @@ impl Writer<'_, '_, '_> {
                 }
             }
             self.raw("\\row ")?;
+            vertical = next_vertical;
         }
-        Ok(())
+        // Leave the last cell before a section break or an ordinary paragraph.
+        self.raw("\\pard ")
     }
 }
 

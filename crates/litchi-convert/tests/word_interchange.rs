@@ -385,3 +385,97 @@ fn doc_equation_after_a_table_is_inserted_in_its_own_paragraph() {
         "{paragraphs:?}"
     );
 }
+
+#[test]
+fn rtf_resets_table_state_before_sections_and_retains_header_picture_bytes() {
+    let mut d = reopen(&convert_as(&source(), F::Docx));
+    let picture = d
+        .body
+        .iter()
+        .find_map(|block| {
+            let Block::Paragraph(p) = block else {
+                return None;
+            };
+            p.inlines
+                .iter()
+                .find(|i| matches!(i, Inline::Picture(_)))
+                .cloned()
+        })
+        .unwrap();
+    let last = d.sections[0].clone();
+    d.sections[0].end = 3;
+    d.sections[0].headers.default = Some(vec![Block::Paragraph(compose::Paragraph {
+        inlines: vec![picture],
+        ..Default::default()
+    })]);
+    d.sections.push(last);
+    let input = compose::write(&d).unwrap().package.to_bytes().unwrap();
+    let result = convert(&input, F::Rtf, &Options::new()).unwrap();
+    assert!(
+        result
+            .output
+            .windows(4)
+            .filter(|w| *w == b"\x89PNG")
+            .count()
+            >= 2
+    );
+    assert!(result.report.findings_in(Category::Images).count() > 0);
+    let package = litchi_rtf::Package::from_bytes(&result.output).unwrap();
+    assert_eq!(package.sections().len(), 2);
+    assert!(package.text().contains("Last"));
+}
+
+#[test]
+fn unrepresentable_field_targets_keep_only_the_cached_display() {
+    let rtf = br#"{\rtf1\ansi {\field{\*\fldinst HYPERLINK "page\u0?name"}{\fldrslt Visible}}}"#;
+    let result = convert(rtf, F::Docx, &Options::new()).unwrap();
+    let d = reopen(&result.output);
+    assert_eq!(texts(&d.body), ["Visible"]);
+    let Block::Paragraph(p) = &d.body[0] else {
+        panic!("field paragraph");
+    };
+    assert!(
+        !p.inlines
+            .iter()
+            .any(|i| matches!(i, Inline::FieldCode { .. }))
+    );
+    assert!(
+        result
+            .report
+            .findings()
+            .iter()
+            .any(|f| f.reason == litchi_convert::Reason::CachedValueOnly)
+    );
+}
+
+#[test]
+fn nested_notes_keep_both_texts_and_use_main_story_references() {
+    let input = include_bytes!("../../../test-data/odf/odt/note-nested.fodt");
+    let result = convert(input, F::Docx, &Options::new()).unwrap();
+    assert!(
+        result
+            .report
+            .findings_in(Category::FootnotesEndnotes)
+            .count()
+            > 0
+    );
+    let d = reopen(&result.output);
+    assert_eq!(d.footnotes.len(), 2);
+    let Block::Paragraph(p) = &d.body[0] else {
+        panic!("main story paragraph");
+    };
+    assert_eq!(
+        p.inlines
+            .iter()
+            .filter_map(|i| match i {
+                Inline::NoteReference { index, .. } => Some(*index),
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+        [0, 1]
+    );
+    for (note, text) in d.footnotes.iter().zip(["Vestibulum", "Proin"]) {
+        assert!(texts(&note.blocks).join(" ").starts_with(text));
+        assert!(note.blocks.iter().all(|b|matches!(b,Block::Paragraph(p) if !p.inlines.iter().any(|i|matches!(i,Inline::NoteReference{..})))));
+    }
+}
