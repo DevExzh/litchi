@@ -581,6 +581,14 @@ fn shape_plan(
     if let Some(text) = text {
         return text_plan(file, slide, kind, ordinal, text, props, limits, scene_cache);
     }
+    // Nonvisual properties use the native frame editor, including when mixed with text.
+    if props.iter().any(|(key, _)| {
+        ["name", "alt"]
+            .iter()
+            .any(|s| key.as_str().eq_ignore_ascii_case(s))
+    }) {
+        return Ok(None);
+    }
     let values = admit_shape_props(props, limits)?;
     if values.click {
         return Ok(None);

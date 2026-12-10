@@ -8,6 +8,7 @@
 
 #[path = "visual.rs"]
 mod visual;
+pub(super) use visual::transition;
 
 use crate::vocab::ElementKind;
 use std::borrow::Cow;
@@ -567,7 +568,7 @@ enum PropKind<'a> {
         number: usize,
         slide_id: u32,
         persist_id: u32,
-        hidden: Option<bool>,
+        timing: Option<litchi_ppt::ParsedSlideTiming>,
         background: Option<String>,
         transition: Option<&'static str>,
     },
@@ -602,12 +603,12 @@ impl<'a> Props<'a> {
                     number: selected.slide_number(),
                     slide_id: selected.slide_id(),
                     persist_id: selected.persist_id(),
-                    hidden: selected.timing().map(|timing| timing.hidden),
+                    timing: selected.timing(),
                     background: visual::background(&selected)?,
                     transition: selected
                         .transition()?
                         .filter(|t| t.has_effect())
-                        .map(|t| visual::transition(t.transition_type)),
+                        .map(|t| transition(t.transition_type)),
                 }
             },
             Item::Shape(item) => {
@@ -670,7 +671,7 @@ impl<'a> Props<'a> {
                 number,
                 slide_id,
                 persist_id,
-                hidden,
+                timing,
                 background,
                 transition,
             } => match Kind::Slide.spec().props.get(index)?.name {
@@ -681,7 +682,14 @@ impl<'a> Props<'a> {
                 "slideNumber" => Some(Value::Int(i64::try_from(*number).unwrap_or(i64::MAX))),
                 "slideId" => Some(Value::Int(i64::from(*slide_id))),
                 "persistId" => Some(Value::Int(i64::from(*persist_id))),
-                "hidden" => hidden.as_ref().map(|value| Value::Bool(*value)),
+                "hidden" => timing.as_ref().map(|value| Value::Bool(value.hidden)),
+                "advanceClick" => timing
+                    .as_ref()
+                    .map(|value| Value::Bool(value.advance_on_click)),
+                "advanceTime" => timing
+                    .as_ref()
+                    .filter(|value| value.auto_advance)
+                    .map(|value| Value::Int(i64::from(value.advance_time_ms))),
                 _ => None,
             },
             PropKind::Shape {

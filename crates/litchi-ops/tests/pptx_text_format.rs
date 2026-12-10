@@ -439,3 +439,49 @@ fn table_style_and_root_theme_use_named_properties() {
         }
     }
 }
+
+#[test]
+fn drawing_names_and_text_properties_commit_together() {
+    use litchi_ops::props::wire_entries;
+    for eager in [false, true] {
+        let file = open(&fixture(), eager);
+        let revised = file
+            .edit(|tx| {
+                tx.set(
+                    "/slide[1]/shape[1]",
+                    wire_entries(&["name=Title box", "alt=A heading"][..]),
+                )?;
+                tx.set(
+                    PARAGRAPH,
+                    wire_entries(&["spaceBefore=8pt", "direction=rtl"][..]),
+                )?;
+                tx.set(RUN, wire_entries(&["highlight=33AAFF"][..]))?;
+                Ok(())
+            })
+            .unwrap()
+            .into_file();
+        let reopened = reopen(&revised, eager);
+        assert_eq!(
+            prop(&reopened, "/slide[1]/shape[1]", "name").as_deref(),
+            Some("Title box")
+        );
+        assert_eq!(
+            prop(&reopened, PARAGRAPH, "spaceBefore").as_deref(),
+            Some("8pt")
+        );
+        assert_eq!(
+            prop(&reopened, RUN, "highlight").as_deref(),
+            Some("#33AAFF")
+        );
+        let before = file.to_bytes().unwrap();
+        assert!(
+            file.edit(|tx| {
+                tx.set("/slide[1]/shape[1]", wire_entries(&["name=Title box"][..]))?;
+                tx.set(PARAGRAPH, wire_entries(&["level=30"][..]))?;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert_eq!(before, file.to_bytes().unwrap());
+    }
+}

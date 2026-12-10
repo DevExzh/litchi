@@ -753,3 +753,44 @@ fn native_frames_keep_content_when_their_anchor_changes() {
         });
     }
 }
+
+#[test]
+fn slide_advance_and_transition_share_the_native_timing_record() {
+    use litchi_ops::props::wire_entries;
+    let mut writer = litchi_ppt::writer::Builder::new();
+    let slide = writer.add_slide().unwrap();
+    writer
+        .set_slide_timing(slide, litchi_ppt::writer::SlideTiming::default())
+        .unwrap();
+    let mut output = std::io::Cursor::new(Vec::new());
+    litchi_ppt::raw::encode(&mut writer, &mut output).unwrap();
+    each_owner(&output.into_inner(), |file| {
+        let f = file
+            .set(
+                "/slide[1]",
+                wire_entries(&["advanceTime=3250", "advanceClick=false", "transition=wipe"][..]),
+            )
+            .unwrap();
+        let f = reopen(&f);
+        for (key, want) in [
+            ("advanceTime", "3250"),
+            ("advanceClick", "false"),
+            ("transition", "wipe"),
+        ] {
+            assert_eq!(prop(&f, "/slide[1]", key).as_deref(), Some(want));
+        }
+        assert_eq!(
+            f.set(
+                "/slide[1]",
+                wire_entries(&["advanceClick=true", "advanceTime=86400001"][..])
+            )
+            .unwrap_err()
+            .code(),
+            Code::InvalidValue
+        );
+        assert_eq!(
+            prop(&f, "/slide[1]", "advanceClick").as_deref(),
+            Some("false")
+        );
+    });
+}

@@ -258,7 +258,9 @@ impl ParagraphStyle {
     }
 }
 
-pub(super) fn transition(kind: litchi_ppt::transition::TransitionType) -> &'static str {
+pub(in crate::format::ppt) fn transition(
+    kind: litchi_ppt::transition::TransitionType,
+) -> &'static str {
     use litchi_ppt::transition::TransitionType as T;
     match kind {
         T::None => "none",

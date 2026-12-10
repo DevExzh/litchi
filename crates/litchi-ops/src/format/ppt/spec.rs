@@ -194,6 +194,8 @@ const SLIDE_PROPS: &[PropSpec] = &[
     PropSpec::new("hidden", ValueType::Bool),
     PropSpec::new("background", ValueType::Text),
     PropSpec::new("transition", ValueType::Text),
+    PropSpec::new("advanceTime", ValueType::Int),
+    PropSpec::new("advanceClick", ValueType::Bool),
 ];
 
 const SHAPE_PROPS: &[PropSpec] = &[
@@ -1023,6 +1025,9 @@ pub(super) enum ShapeSetter {
 #[derive(Clone, Copy)]
 pub(super) enum SlideSetter {
     Hidden,
+    AdvanceTime,
+    AdvanceClick,
+    Transition,
 }
 
 const fn shape_write_entries<const N: usize>(
@@ -1126,6 +1131,17 @@ const fn slide_write_entries() -> [crate::registry::Entry<SlideSetter>; SLIDE_WR
         entries[index] = Entry::read(SLIDE_PROPS[index]);
         if same_name(SLIDE_PROPS[index].name, "hidden") {
             entries[index].access = WriteAccess::Set(SlideSetter::Hidden);
+        } else if same_name(SLIDE_PROPS[index].name, "advanceClick") {
+            entries[index].access = WriteAccess::Set(SlideSetter::AdvanceClick);
+        } else if same_name(SLIDE_PROPS[index].name, "advanceTime") {
+            entries[index].access = WriteAccess::Set(SlideSetter::AdvanceTime);
+            entries[index].clear = true;
+            entries[index].constraint = crate::registry::Constraint::Int {
+                min: 0,
+                max: litchi_ppt::slide_order::MAX_SLIDE_ADVANCE_MS as i64,
+            };
+        } else if same_name(SLIDE_PROPS[index].name, "transition") {
+            entries[index].access = WriteAccess::Set(SlideSetter::Transition);
         }
         index += 1;
     }

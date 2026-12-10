@@ -152,16 +152,27 @@ impl Pptx {
         let mut axes = [None; 4];
         let mut drawing = DrawingFormat::default();
         let mut rest = Props::new();
-        let mut found = false;
+        let mut seen = 0_u128;
         for (key, value) in props.iter() {
-            let Some(field) = table
+            let Some((index, field)) = table
                 .iter()
-                .find(|p| p.name.eq_ignore_ascii_case(key.as_str()))
-                .and_then(|p| entry(kind, *p))
+                .enumerate()
+                .find(|(_, p)| p.name.eq_ignore_ascii_case(key.as_str()))
+                .and_then(|(i, p)| entry(kind, *p).map(|field| (i, field)))
             else {
+                rest.push(key.reborrow(), value.reborrow());
                 continue;
             };
-            found = true;
+            let bit = 1_u128
+                .checked_shl(index as u32)
+                .ok_or_else(|| error(Code::InternalError, "too many frame properties"))?;
+            if seen & bit != 0 {
+                return Err(
+                    error(Code::InvalidValue, "a frame property was assigned twice")
+                        .with_property_wire(field.spec.name),
+                );
+            }
+            seen |= bit;
             field.prepare(Operation::Set, value, |field, v| {
                 match (field, v) {
                     (Field::Name | Field::Alt, Some(Scalar::Text(v))) => {
@@ -187,16 +198,8 @@ impl Pptx {
                 Ok(())
             })?;
         }
-        if !found {
+        if seen == 0 {
             return Ok(None);
-        }
-        for (key, value) in props.iter() {
-            if !table
-                .iter()
-                .any(|p| p.name.eq_ignore_ascii_case(key.as_str()) && entry(kind, *p).is_some())
-            {
-                rest.push(key.reborrow(), value.reborrow());
-            }
         }
         bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
         let first = if rest.is_empty() {

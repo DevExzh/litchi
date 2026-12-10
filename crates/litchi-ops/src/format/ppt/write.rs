@@ -17,6 +17,7 @@ use std::mem::size_of;
 
 use litchi_core::{FileFormat, Position};
 use litchi_ppt::Anchor;
+use litchi_ppt::slide_order::{SlideAdvance, SlideTransitionVisual};
 use litchi_ppt::text_edit::Target as NativeTarget;
 
 use super::node::Node;
@@ -99,9 +100,12 @@ impl ShapeValues {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 struct SlideValues {
-    hidden: bool,
+    hidden: Option<bool>,
+    advance_click: Option<bool>,
+    advance_time: Option<Option<u32>>,
+    effect: Option<(litchi_ppt::TransitionType, litchi_ppt::TransitionDirection)>,
 }
 
 #[derive(Debug, Clone)]
@@ -114,7 +118,9 @@ struct ShapePlan {
 #[derive(Debug, Clone, Copy)]
 struct SlidePlan {
     position: Position,
-    hidden: bool,
+    hidden: Option<bool>,
+    advance: Option<SlideAdvance>,
+    visual: Option<SlideTransitionVisual>,
 }
 
 #[derive(Debug, Clone)]
@@ -923,12 +929,54 @@ fn build_plans(
             .try_reserve_exact(nodes.len())
             .map_err(|source| allocation(source, "PPT slide plans"))?;
         for node in nodes {
-            plans.push(Plan::Slide(SlidePlan {
-                position: node
-                    .slide_position()
-                    .map(Position::new)
+            let position = Position::new(
+                node.slide_position()
                     .ok_or_else(|| unsupported_target("slide target has no position"))?,
+            );
+            let mut advance = None;
+            let mut visual = None;
+            if values.advance_click.is_some()
+                || values.advance_time.is_some()
+                || values.effect.is_some()
+            {
+                let slide = node
+                    .file()
+                    .reader()?
+                    .slide_at(position.get())?
+                    .ok_or_else(|| unsupported_target("slide not found"))?;
+                let t = slide
+                    .timing()
+                    .ok_or_else(|| unsupported_target("the slide has no editable timing record"))?;
+                if values.advance_click.is_some() || values.advance_time.is_some() {
+                    let click = values.advance_click.unwrap_or(t.advance_on_click);
+                    let auto = values.advance_time.map_or(t.auto_advance, |v| v.is_some());
+                    let delay = values.advance_time.flatten().unwrap_or(t.advance_time_ms);
+                    advance = Some(
+                        SlideAdvance::new(click, auto, delay)
+                            .map_err(|_| invalid_geometry("invalid slide advance delay"))?,
+                    );
+                }
+                if let Some((kind, default_dir)) = values.effect {
+                    let current = slide.transition()?.ok_or_else(|| {
+                        unsupported_target("the slide has no editable transition record")
+                    })?;
+                    let dir = if current.transition_type == kind {
+                        current.direction
+                    } else {
+                        default_dir
+                    };
+                    visual = Some(
+                        SlideTransitionVisual::new(kind, dir, current.speed).map_err(|_| {
+                            unsupported_target("this transition has no exact binary representation")
+                        })?,
+                    );
+                }
+            }
+            plans.push(Plan::Slide(SlidePlan {
+                position,
                 hidden: values.hidden,
+                advance,
+                visual,
             }));
         }
         plans.sort_by_key(|plan| match plan {
@@ -1198,7 +1246,7 @@ fn admit_shape_props_from_table<const N: usize, const A: usize>(
 }
 
 fn admit_slide_props(props: &Props<'_>, _limits: &SemanticLimits) -> Result<SlideValues> {
-    let mut hidden = None;
+    let mut values = SlideValues::default();
     let mut seen_properties = 0_u128;
     for (key, value) in props.iter() {
         let (index, entry) = SLIDE_WRITE_TABLE.resolve(key.as_str()).map_err(|error| {
@@ -1224,23 +1272,77 @@ fn admit_slide_props(props: &Props<'_>, _limits: &SemanticLimits) -> Result<Slid
         seen_properties |= bit;
         entry
             .prepare(Operation::Set, value, |setter, value| match setter {
+                SlideSetter::AdvanceClick => {
+                    let Some(Scalar::Bool(v)) = value else {
+                        unreachable!("click type")
+                    };
+                    values.advance_click = Some(v);
+                    Ok(())
+                },
+                SlideSetter::AdvanceTime => {
+                    values.advance_time = Some(match value {
+                        Some(Scalar::Int(v)) => Some(
+                            u32::try_from(v)
+                                .map_err(|_| invalid_geometry("invalid advance time"))?,
+                        ),
+                        None => None,
+                        _ => unreachable!("delay type"),
+                    });
+                    Ok(())
+                },
+                SlideSetter::Transition => {
+                    let Some(Scalar::Text(v)) = value else {
+                        unreachable!("transition type")
+                    };
+                    values.effect = Some(transition_effect(v)?);
+                    Ok(())
+                },
                 SlideSetter::Hidden => {
                     let Some(Scalar::Bool(value)) = value else {
                         unreachable!("PPT hidden coercion returned a non-boolean scalar");
                     };
-                    hidden = Some(value);
+                    values.hidden = Some(value);
                     Ok(())
                 },
             })
             .map_err(|error| error.with_format(FileFormat::Ppt))?;
     }
-    hidden.map(|hidden| SlideValues { hidden }).ok_or_else(|| {
-        Error::new(
-            Code::InvalidArgument,
-            "the PPT slide write requires the `hidden` property",
-        )
-        .with_format(FileFormat::Ppt)
-    })
+    Ok(values)
+}
+
+fn transition_effect(
+    name: &str,
+) -> Result<(litchi_ppt::TransitionType, litchi_ppt::TransitionDirection)> {
+    use litchi_ppt::{TransitionDirection as D, TransitionType as T};
+    let supported = [
+        (T::None, D::None),
+        (T::Cut, D::ThroughBlack),
+        (T::Blinds, D::Vertical),
+        (T::Checkerboard, D::Horizontal),
+        (T::Cover, D::FromLeft),
+        (T::Dissolve, D::None),
+        (T::Fade, D::None),
+        (T::Uncover, D::FromLeft),
+        (T::RandomBars, D::Horizontal),
+        (T::Strips, D::LeftUp),
+        (T::Wipe, D::FromLeft),
+        (T::Box, D::Out),
+        (T::Split, D::HorizontalOut),
+        (T::Diamond, D::None),
+        (T::Plus, D::None),
+        (T::Wedge, D::None),
+        (T::Push, D::FromLeft),
+        (T::Comb, D::Horizontal),
+        (T::Newsflash, D::None),
+        (T::AlphaFade, D::None),
+        (T::Wheel, D::Spokes1),
+        (T::Circle, D::None),
+        (T::Random, D::None),
+    ];
+    supported
+        .into_iter()
+        .find(|(kind, _)| super::node::transition(*kind).eq_ignore_ascii_case(name))
+        .ok_or_else(|| invalid_geometry("unsupported binary slide transition effect"))
 }
 
 fn build_anchor(node: &Node<'_>, geometry: &[Option<i64>; 4]) -> Result<Option<Anchor>> {
@@ -1377,7 +1479,12 @@ fn stage_plans(
             Plan::Shape(plan) => {
                 usize::from(plan.text.is_some()) + usize::from(plan.anchor.is_some())
             },
-            Plan::Slide(_) | Plan::Notes(_) => 1,
+            Plan::Slide(plan) => {
+                usize::from(plan.hidden.is_some())
+                    + usize::from(plan.advance.is_some())
+                    + usize::from(plan.visual.is_some())
+            },
+            Plan::Notes(_) => 1,
         })
         .sum::<usize>();
     let maximum = litchi_ppt::package::edit::MAX_OPERATIONS;
@@ -1446,9 +1553,20 @@ fn stage_plans(
                         .map_err(native_edit_error)?;
                 }
             },
-            Plan::Slide(plan) => edit
-                .set_slide_hidden(plan.position, plan.hidden)
-                .map_err(native_edit_error)?,
+            Plan::Slide(plan) => {
+                if let Some(v) = plan.hidden {
+                    edit.set_slide_hidden(plan.position, v)
+                        .map_err(native_edit_error)?;
+                }
+                if let Some(v) = plan.advance {
+                    edit.set_slide_advance(plan.position, v)
+                        .map_err(native_edit_error)?;
+                }
+                if let Some(v) = plan.visual {
+                    edit.set_slide_transition_visual(plan.position, v)
+                        .map_err(native_edit_error)?;
+                }
+            },
             Plan::Notes(plan) => edit
                 .set_notes_text(plan.position, plan.text)
                 .map_err(native_edit_error)?,
