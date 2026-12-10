@@ -1529,7 +1529,7 @@ fn replacement_semantic_open(
                 ScriptCode::new(code).map_err(|_| invalid("replacement script code is invalid"))?;
                 let typeface = attr(element, b"typeface", decoder, limits)?
                     .ok_or_else(|| invalid("replacement script face lacks typeface"))?;
-                validate_name("replacement script typeface", &typeface)?;
+                super::model::validate_script_typeface(&typeface)?;
                 semantics.font_script_counts[face_index] += 1;
                 return Ok(());
             },

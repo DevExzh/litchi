@@ -88,8 +88,13 @@ const fn entry(kind: Kind, spec: PropSpec) -> Option<Entry<Field>> {
         },
         constraint: match field {
             Field::Name => Constraint::NotEmpty,
+            Field::Drawing(key) => super::spec::drawing_constraint(key),
             Field::Axis(2 | 3) => Constraint::Length {
-                min: crate::value::Length::from_emu(1),
+                min: crate::value::Length::from_emu(if matches!(kind, Kind::Connector) {
+                    0
+                } else {
+                    1
+                }),
                 max: crate::value::Length::from_emu(i64::MAX),
             },
             _ => Constraint::None,
@@ -118,16 +123,23 @@ impl Pptx {
         props: &Props<'_>,
         limits: &SemanticLimits,
     ) -> Result<Option<Commit>> {
-        let Some(path) = target.path() else {
-            return Ok(None);
+        let canonical = |name: &str| Kind::VOCABULARY.canonical(name).and_then(Kind::from_name);
+        let kind = if let Some(path) = target.path() {
+            path.path()
+                .steps()
+                .last()
+                .and_then(|step| canonical(step.name()))
+        } else if let Some(query) = target.query().and_then(|q| q.query()) {
+            let mut kinds = query
+                .alternatives()
+                .iter()
+                .map(|alt| alt.subject().element().name().and_then(canonical));
+            let first = kinds.next().flatten();
+            first.filter(|k| kinds.all(|other| other == Some(*k)))
+        } else {
+            None
         };
-        let Some(kind) = path
-            .path()
-            .steps()
-            .last()
-            .and_then(|s| Kind::VOCABULARY.canonical(s.name()))
-            .and_then(Kind::from_name)
-        else {
+        let Some(kind) = kind else {
             return Ok(None);
         };
         if !matches!(
@@ -144,6 +156,14 @@ impl Pptx {
                 | Kind::Audio
                 | Kind::Media
         ) {
+            return Ok(None);
+        }
+        if matches!(kind, Kind::Shape | Kind::Placeholder | Kind::Chart)
+            && !props.iter().any(|(key, _)| {
+                key.as_str().eq_ignore_ascii_case("name")
+                    || key.as_str().eq_ignore_ascii_case("alt")
+            })
+        {
             return Ok(None);
         }
         let table = kind.spec().props;
@@ -201,39 +221,80 @@ impl Pptx {
         if seen == 0 {
             return Ok(None);
         }
-        bound(LimitKind::ExpandedTargets, 1, limits.max_expanded_targets())?;
+        let mut targets = Vec::new();
+        let mut selected = std::collections::HashSet::new();
+        let mut collect = |node: super::Node<'_>| -> Result<()> {
+            let Item::Tree(tree) = node.item() else {
+                return Err(error(
+                    Code::UnsupportedCapability,
+                    "this target has no editable drawing frame",
+                ));
+            };
+            let slide = tree.container.slide().ok_or_else(|| {
+                error(
+                    Code::UnsupportedCapability,
+                    "frame editing requires a slide drawing",
+                )
+            })? as usize;
+            let shape = tree.handle.position();
+            let local = if axes.iter().any(Option::is_some) {
+                let b = tree.handle.view().bounds().ok_or_else(|| {
+                    error(Code::UnsupportedCapability, "the frame has no local bounds")
+                })?;
+                Some(super::node::local_geometry(
+                    &tree.handle,
+                    (b.x(), b.y(), b.width(), b.height()),
+                    &axes,
+                )?)
+            } else {
+                None
+            };
+            if selected.insert((slide, shape.get())) {
+                let count = targets.len() + 1;
+                bound(
+                    LimitKind::ExpandedTargets,
+                    count,
+                    limits.max_expanded_targets(),
+                )?;
+                let charge = size_of::<(usize, Position, Option<(i64, i64, i64, i64)>)>()
+                    + name.as_ref().map_or(0, String::len)
+                    + alt.as_ref().and_then(Option::as_ref).map_or(0, String::len);
+                bound(
+                    LimitKind::StagedBytes,
+                    count.saturating_mul(charge),
+                    limits.max_staged_bytes(),
+                )?;
+                targets.push((slide, shape, local));
+            }
+            Ok(())
+        };
+        let nav = Nav::new(self);
+        if let Some(path) = target.path() {
+            collect(crate::path::resolve::get(&nav, path)?)?;
+        } else if let Some(query) = target.query() {
+            let walk = crate::query::run(nav, query)?;
+            if !walk.plan().diagnostics().is_empty() {
+                return Err(error(
+                    Code::InvalidSelector,
+                    "mutation selector contains an unsupported predicate",
+                ));
+            }
+            for node in walk {
+                collect(node?)?;
+            }
+        }
+        if targets.is_empty() {
+            return Err(error(
+                Code::ZeroMatches,
+                "mutation selector matched no drawing",
+            ));
+        }
         let first = if rest.is_empty() {
             None
         } else {
             Some(self.set_with_limits(target.clone(), rest, limits)?)
         };
         let file = first.as_ref().map_or(self, |c| &c.after);
-        let node = crate::path::resolve::get(&Nav::new(file), path)?;
-        let Item::Tree(tree) = node.item() else {
-            return Err(error(
-                Code::UnsupportedCapability,
-                "this target has no editable drawing frame",
-            ));
-        };
-        let slide = tree.container.slide().ok_or_else(|| {
-            error(
-                Code::UnsupportedCapability,
-                "frame editing requires a slide drawing",
-            )
-        })? as usize;
-        let shape = tree.handle.position();
-        let local = if axes.iter().any(Option::is_some) {
-            let b = tree.handle.view().bounds().ok_or_else(|| {
-                error(Code::UnsupportedCapability, "the frame has no local bounds")
-            })?;
-            Some(super::node::local_geometry(
-                &tree.handle,
-                (b.x(), b.y(), b.width(), b.height()),
-                &axes,
-            )?)
-        } else {
-            None
-        };
         let source = file.editable_owner_for_write()?;
         let base = super::smartart::eager(&source, file.0.ooxml_limits)?;
         let limits = limits.with_snapshot_budget(
@@ -243,28 +304,32 @@ impl Pptx {
         );
         let mut native =
             base.edit_with_options(opened_edit_options(native_snapshot_budget(&limits)))?;
-        if let Some(name) = name {
-            native.set_shape_name(slide, shape.get(), &name)?;
+        let count = targets.len();
+        for (slide, shape, local) in targets {
+            if let Some(name) = &name {
+                native.set_shape_name(slide, shape.get(), name)?;
+            }
+            if let Some(alt) = &alt {
+                native.set_shape_description(slide, shape.get(), alt.as_deref())?;
+            }
+            if let Some(local) = local {
+                native.set_shape_properties(
+                    slide,
+                    &[ShapePropertiesReplacement::new(shape).with_bounds(local)],
+                )?;
+            }
+            if drawing != DrawingFormat::default() {
+                native.set_text_properties(
+                    Position::new(slide),
+                    &[TextAssignment::new(
+                        TextTarget::Shape { shape },
+                        TextProperties::default().with_drawing_format(drawing),
+                    )],
+                )?;
+            }
         }
-        if let Some(alt) = alt {
-            native.set_shape_description(slide, shape.get(), alt.as_deref())?;
-        }
-        if let Some(local) = local {
-            native.set_shape_properties(
-                slide,
-                &[ShapePropertiesReplacement::new(shape).with_bounds(local)],
-            )?;
-        }
-        if drawing != DrawingFormat::default() {
-            native.set_text_properties(
-                Position::new(slide),
-                &[TextAssignment::new(
-                    TextTarget::Shape { shape },
-                    TextProperties::default().with_drawing_format(drawing),
-                )],
-            )?;
-        }
-        let next = file.commit_native(source, native)?;
+        let mut next = file.commit_native(source, native)?;
+        next.operations = count;
         Ok(Some(match first {
             None => next,
             Some(first) => Commit::new(

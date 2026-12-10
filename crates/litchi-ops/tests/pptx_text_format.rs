@@ -369,6 +369,7 @@ fn paragraph_character_and_frame_properties_survive_reopen() {
         for bad in [
             &["autoFit=shape", "fontScale=70%"][..],
             &["fontScale=101%"],
+            &["fontScale=0.9%"],
             &["level=9"],
             &["list=unknown"],
             &["margin=1pt,2pt,3pt"],
@@ -414,7 +415,7 @@ fn table_style_and_root_theme_use_named_properties() {
         let f = f
             .set(
                 "/slide[1]/table[1]",
-                wire_entries(&["style=medium2", "firstRow=true", "width=4in"][..]),
+                wire_entries(&["style=medium2-accent1", "firstRow=true", "width=4in"][..]),
             )
             .unwrap();
         let f = reopen(&f, eager);
@@ -426,7 +427,7 @@ fn table_style_and_root_theme_use_named_properties() {
         assert_eq!(prop(&f, "/", "title").as_deref(), Some("Deck"));
         assert_eq!(
             prop(&f, "/slide[1]/table[1]", "style").as_deref(),
-            Some("medium2")
+            Some("medium2-accent1")
         );
         for (path, bad) in [
             ("/", "theme.color.lt1=accent2"),
@@ -483,5 +484,32 @@ fn drawing_names_and_text_properties_commit_together() {
             .is_err()
         );
         assert_eq!(before, file.to_bytes().unwrap());
+    }
+}
+
+#[test]
+fn root_theme_reads_and_edits_with_empty_supplemental_typefaces() {
+    use std::io::{Cursor, Read};
+    let bytes = include_bytes!("../../../test-data/ooxml/pptx/sample.pptx");
+    for eager in [false, true] {
+        let file = open(bytes, eager);
+        assert!(prop(&file, "/", "theme.color.accent1").is_some());
+        let edited = file
+            .set(
+                "/",
+                props! {litchi_ops::Key::wire("theme.font.major.latin")=>"Georgia"},
+            )
+            .unwrap();
+        assert_eq!(
+            prop(&reopen(&edited, eager), "/", "theme.font.major.latin").as_deref(),
+            Some("Georgia")
+        );
+        let mut zip = zip::ZipArchive::new(Cursor::new(edited.to_bytes().unwrap())).unwrap();
+        let mut theme = String::new();
+        zip.by_name("ppt/theme/theme1.xml")
+            .unwrap()
+            .read_to_string(&mut theme)
+            .unwrap();
+        assert!(theme.contains("script=\"Grek\" typeface=\"\""));
     }
 }

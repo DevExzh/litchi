@@ -1858,23 +1858,75 @@ const fn text_add_entry(spec: PropSpec, setter: TextSetter) -> crate::registry::
 
 /// A write entry for `spec` with a text setter; `get` keeps the spec's
 /// read flag (write-only entries have none).
+pub(super) const fn drawing_constraint(key: DrawingKey) -> crate::registry::Constraint {
+    use crate::registry::Constraint;
+    match key {
+        DrawingKey::Brightness | DrawingKey::Contrast => Constraint::Number {
+            min: -100.0,
+            max: 100.0,
+        },
+        DrawingKey::Opacity | DrawingKey::CropSide(_) => Constraint::Number {
+            min: 0.0,
+            max: 100.0,
+        },
+        DrawingKey::MiterLimit => Constraint::Int {
+            min: 0,
+            max: i32::MAX as i64,
+        },
+        DrawingKey::LineWidth => Constraint::Length {
+            min: crate::value::Length::from_emu(0),
+            max: crate::value::Length::from_emu(20_116_800),
+        },
+        DrawingKey::Rotation => Constraint::Number {
+            min: i32::MIN as f64 / 60_000.0,
+            max: i32::MAX as f64 / 60_000.0,
+        },
+        _ => Constraint::None,
+    }
+}
+
+const fn text_constraint(setter: TextSetter) -> crate::registry::Constraint {
+    use crate::registry::Constraint;
+    use crate::value::Length;
+    match setter {
+        TextSetter::Font
+        | TextSetter::FontLatin
+        | TextSetter::FontEa
+        | TextSetter::FontCs
+        | TextSetter::Lang => Constraint::NotEmpty,
+        TextSetter::Columns => Constraint::Int { min: 1, max: 16 },
+        TextSetter::Level => Constraint::Int { min: 0, max: 8 },
+        TextSetter::Kern => Constraint::Int {
+            min: 0,
+            max: 400_000,
+        },
+        TextSetter::Spacing => Constraint::Number {
+            min: -4000.0,
+            max: 4000.0,
+        },
+        TextSetter::Indent => Constraint::Length {
+            min: Length::from_emu(-51_206_400),
+            max: Length::from_emu(51_206_400),
+        },
+        TextSetter::MarginLeft | TextSetter::MarginRight => Constraint::Length {
+            min: Length::from_emu(0),
+            max: Length::from_emu(51_206_400),
+        },
+        TextSetter::SpaceBefore | TextSetter::SpaceAfter => Constraint::Length {
+            min: Length::from_emu(0),
+            max: Length::from_emu(20_116_800),
+        },
+        TextSetter::Drawing(key) => drawing_constraint(key),
+        _ => Constraint::None,
+    }
+}
+
 const fn text_entry(spec: PropSpec, setter: TextSetter) -> crate::registry::Entry<TextSetter> {
-    use crate::registry::{Access, Constraint, Entry};
+    use crate::registry::{Access, Entry};
     Entry {
         spec,
         access: Access::Set(setter),
-        constraint: if matches!(
-            setter,
-            TextSetter::Font
-                | TextSetter::FontLatin
-                | TextSetter::FontEa
-                | TextSetter::FontCs
-                | TextSetter::Lang
-        ) {
-            Constraint::NotEmpty
-        } else {
-            Constraint::None
-        },
+        constraint: text_constraint(setter),
         clear: !matches!(setter, TextSetter::Text),
     }
 }
@@ -2295,21 +2347,9 @@ const fn shape_write_entries() -> [crate::registry::Entry<ShapeSetter>; SHAPE_WR
             // Text boxes take their formatting at creation too:
             // the native add and the body formatting stage in one edit.
             entries[index].access = Access::SetAndAdd(setter);
-            if matches!(setter, ShapeSetter::Format(_)) {
-                entries[index].clear =
-                    !matches!(setter, ShapeSetter::Format(TextSetter::Drawing(_)));
-                if matches!(
-                    setter,
-                    ShapeSetter::Format(
-                        TextSetter::Font
-                            | TextSetter::FontLatin
-                            | TextSetter::FontEa
-                            | TextSetter::FontCs
-                            | TextSetter::Lang
-                    )
-                ) {
-                    entries[index].constraint = Constraint::NotEmpty;
-                }
+            if let ShapeSetter::Format(text) = setter {
+                entries[index].clear = !matches!(text, TextSetter::Drawing(_));
+                entries[index].constraint = text_constraint(text);
             }
             if index == ShapeKey::Width as usize || index == ShapeKey::Height as usize {
                 entries[index].constraint = Constraint::Length {
@@ -2817,7 +2857,11 @@ const fn picture_write_entries() -> [crate::registry::Entry<PictureSetter>; PICT
                             max: crate::value::Length::from_emu(i64::MAX),
                         }
                     } else {
-                        Constraint::None
+                        if let PictureSetter::Drawing(key) = setter {
+                            drawing_constraint(key)
+                        } else {
+                            Constraint::None
+                        }
                     },
                     clear: matches!(setter, PictureSetter::Alt),
                 },

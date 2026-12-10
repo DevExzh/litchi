@@ -525,7 +525,7 @@ impl TextValues {
                     TextSetter::FontCs => self.complex_script = Some(face),
                     _ => self.language = Some(face),
                 }
-                for script in [&self.east_asian, &self.complex_script]
+                for script in [&self.latin, &self.east_asian, &self.complex_script]
                     .into_iter()
                     .flatten()
                 {
@@ -804,7 +804,8 @@ fn baseline(value: &str) -> Result<i32> {
         "sub" => Ok(-25_000),
         "false" | "none" => Ok(0),
         s => scaled(
-            s.trim_end_matches('%')
+            s.strip_suffix('%')
+                .unwrap_or(s)
                 .parse()
                 .map_err(|_| invalid_format())?,
             1000.0,

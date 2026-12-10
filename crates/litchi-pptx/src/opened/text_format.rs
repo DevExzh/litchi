@@ -1440,16 +1440,39 @@ fn rewrite_rpr(element: &[u8], prefix: &[u8], properties: &TextProperties<'_>) -
             bytes: value.map(|v| rgb_element(prefix, "highlight", v)),
         });
     }
-    for (name, face) in [
-        ("latin", properties.latin),
-        ("ea", extra.east_asian),
-        ("cs", extra.complex_script),
-    ] {
-        if let Some(value) = face.or(properties.font) {
-            changes.push(ChildChange {
-                rank: rpr_rank(name.as_bytes()),
-                bytes: value.map(|face| typeface(prefix, name, face)),
-            });
+    if properties.font.is_some()
+        || properties.latin.is_some()
+        || extra.east_asian.is_some()
+        || extra.complex_script.is_some()
+    {
+        let node = root(element)?;
+        let kids = children(element, &node)?;
+        for (name, face) in [
+            ("latin", properties.latin),
+            ("ea", extra.east_asian),
+            ("cs", extra.complex_script),
+        ] {
+            if let Some(value) = face.or(properties.font) {
+                let bytes = value
+                    .map(|face| {
+                        if let Some(current) = child(element, &kids, name.as_bytes()) {
+                            let escaped = escape_attribute(face);
+                            rewrite_properties(
+                                &element[current.span.clone()],
+                                &[(b"typeface", Some(escaped.as_slice()))],
+                                &[],
+                                |_| 0,
+                            )
+                        } else {
+                            Ok(typeface(prefix, name, face))
+                        }
+                    })
+                    .transpose()?;
+                changes.push(ChildChange {
+                    rank: rpr_rank(name.as_bytes()),
+                    bytes,
+                });
+            }
         }
     }
     rewrite_properties(element, &attributes, &changes, rpr_rank)

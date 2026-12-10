@@ -90,7 +90,34 @@ impl DrawingKey {
             },
             (Self::CropSide(i), Some(Scalar::Number(n))) => format.crop[i] = Some(crop_percent(n)?),
             (Self::Line, Some(Scalar::Text(s))) => {
-                format.line_fill = Some(super::write::text::shape_fill(s)?)
+                let mut parts = s.split(':');
+                let color = parts.next().ok_or_else(invalid)?;
+                let width = parts.next();
+                let dash = parts.next();
+                if parts.next().is_some()
+                    || (width.is_some() && format.line_width.is_some())
+                    || (dash.is_some() && format.dash.is_some())
+                {
+                    return Err(Error::new(
+                        Code::InvalidValue,
+                        "the compound outline conflicts with another stroke property",
+                    ));
+                }
+                format.line_fill = Some(super::write::text::shape_fill(color)?);
+                if let Some(width) = width {
+                    let length = crate::value::Length::parse_in(
+                        width.trim(),
+                        crate::value::LengthContext::LineWidth,
+                    )
+                    .map_err(|_| invalid())?;
+                    format.line_width = Some(length.emu().try_into().map_err(|_| invalid())?);
+                }
+                if let Some(dash) = dash {
+                    format.dash = Some(
+                        litchi_drawingml::line::PresetDash::from_token_ignore_case(dash.trim())
+                            .ok_or_else(invalid)?,
+                    );
+                }
             },
             (Self::LineWidth, Some(Scalar::Length(n))) => {
                 format.line_width = Some(n.emu().try_into().map_err(|_| invalid())?)

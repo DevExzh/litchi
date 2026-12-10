@@ -308,3 +308,32 @@ fn group_and_connector_edits_preserve_the_child_coordinate_system() {
         );
     }
 }
+
+#[test]
+fn a_scoped_frame_edit_reads_back_every_selected_name() {
+    use litchi_core::selector::{Query, Scope};
+    use litchi_ops::props::wire_entries;
+    let file = open(&scaled(), false);
+    let query = Query::parse("shape")
+        .unwrap()
+        .with_scope(Scope::Path(Box::new(
+            litchi_core::selector::Path::parse("/slide[5]/group[1]")
+                .unwrap()
+                .into_owned(),
+        )));
+    let revised = file.set(query, wire_entries(&["name=Member"][..])).unwrap();
+    for i in [1, 2] {
+        let node = revised
+            .get(format!("/slide[5]/group[1]/shape[{i}]").as_str())
+            .unwrap();
+        assert_eq!(
+            node.view()
+                .format()
+                .unwrap()
+                .find(|p| p.key() == "name")
+                .map(|p| p.value().to_string())
+                .as_deref(),
+            Some("Member")
+        );
+    }
+}

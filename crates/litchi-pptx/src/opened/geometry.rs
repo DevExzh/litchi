@@ -124,10 +124,6 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
     if replacements.is_empty() {
         return Ok(None);
     }
-    for &(_, bounds) in replacements {
-        validate_requested_bounds(bounds)?;
-    }
-
     let scene = crate::shape::Scene::read(xml, shape_limits)?;
     refuse_rewritten_scene(&scene)?;
     let scanned = scan_geometry(xml)?;
@@ -177,6 +173,10 @@ pub(super) fn rewrite_shape_bounds_many_with_limits(
                 "this drawing does not support local bounds".into(),
             ));
         }
+        validate_bounds_domain(
+            requested,
+            !matches!(shape, crate::shape::Shape::Connector(_)),
+        )?;
         let span = shape.common().span()?.range(xml.len())?;
         let record = find_record(&scanned, &span)?;
         let current = checked_transform(record, true)?.ok_or_else(|| {
@@ -289,16 +289,6 @@ pub(crate) fn geometry_skeleton_with_limits(
     }
     edits.sort_unstable_by_key(|edit| (edit.span.start, edit.span.end));
     emit_replacements(xml, &edits, usize::MAX)
-}
-
-fn validate_requested_bounds((x, y, width, height): (i64, i64, i64, i64)) -> Result<()> {
-    if width <= 0 || height <= 0 {
-        return Err(Error::Invalid(
-            "opened-presentation geometry extents must be positive".into(),
-        ));
-    }
-    validate_bounds_domain((x, y, width, height), true)?;
-    Ok(())
 }
 
 fn validate_bounds_domain(

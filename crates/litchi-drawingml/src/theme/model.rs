@@ -491,6 +491,16 @@ pub(crate) fn validate_name(kind: &str, value: &str) -> Result<()> {
     Ok(())
 }
 
+/// A supplemental font can explicitly defer to the application's typeface
+/// choice; its required ST_TextTypeface attribute permits the empty string.
+pub(super) fn validate_script_typeface(value: &str) -> Result<()> {
+    if value.is_empty() {
+        Ok(())
+    } else {
+        validate_name("script typeface", value)
+    }
+}
+
 pub(crate) fn validate_xml_text(kind: &str, value: &str) -> Result<()> {
     if let Some(character) = value.chars().find(|character| !is_xml_1_0(*character)) {
         return Err(invalid(format!(
@@ -560,7 +570,7 @@ pub(crate) fn validate_fonts(value: &FontSet) -> Result<()> {
         for script in &face.scripts {
             ScriptCode::new(script.code.as_str())
                 .map_err(|_| invalid(format!("invalid {kind} script code")))?;
-            validate_name("script typeface", &script.typeface)?;
+            validate_script_typeface(&script.typeface)?;
         }
     }
     Ok(())

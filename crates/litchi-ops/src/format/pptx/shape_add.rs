@@ -86,7 +86,11 @@ impl Pptx {
                     ShapeSetter::Format(setter) => {
                         if format.has(setter) {
                             return Err(error(
-                                Code::InvalidArgument,
+                                if matches!(setter, super::spec::TextSetter::Drawing(_)) {
+                                    Code::InvalidValue
+                                } else {
+                                    Code::InvalidArgument
+                                },
                                 "a text property was assigned more than once",
                             )
                             .with_property_wire(key.as_str().to_owned()));

@@ -31,11 +31,14 @@ impl TextFrameFormat {
     ///
     /// Returns an error for an invalid scale or conflicting autofit settings.
     pub fn validate(&self) -> Result<()> {
-        if self.font_scale.flatten().is_some_and(|n| n > 100_000)
+        if self
+            .font_scale
+            .flatten()
+            .is_some_and(|n| !(1000..=100_000).contains(&n))
             || self.line_reduction.flatten().is_some_and(|n| n > 100_000)
         {
             return Err(invalid(
-                "autofit percentages must be between zero and one hundred",
+                "font scale must be 1–100 percent and line space reduction 0–100 percent",
             ));
         }
         if (self.font_scale.flatten().is_some() || self.line_reduction.flatten().is_some())
