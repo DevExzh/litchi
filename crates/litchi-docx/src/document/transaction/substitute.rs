@@ -329,6 +329,58 @@ impl Story {
         self.part.as_deref()
     }
 
+    /// Locate the editable text of a smart-tag, insertion or custom-XML run
+    /// in a scoped paragraph. The run and its text must belong to this same
+    /// source, outside fields and fixed content.
+    ///
+    /// # Errors
+    /// Returns an error for malformed XML or a resource limit.
+    pub fn wrapped_run_text(
+        &self,
+        paragraph: usize,
+        position: litchi_core::Position,
+    ) -> Result<Option<Range<usize>>> {
+        let Some(p) = self.paragraphs.get(paragraph) else {
+            return Ok(None);
+        };
+        let view = crate::Paragraph::from_arc_range_with_context(
+            Arc::clone(&self.xml),
+            u32::try_from(p.element.start)
+                .map_err(|_| xml_error("paragraph offset exceeds u32"))?,
+            u32::try_from(p.element.len())
+                .map_err(|_| xml_error("paragraph length exceeds u32"))?,
+            Arc::clone(&self.bindings[p.bindings]),
+        );
+        let Some(crate::paragraph::RunLocation::Wrapped(span)) = view.run_location(position)?
+        else {
+            return Ok(None);
+        };
+        let absolute = p.element.start + span.start..p.element.start + span.end;
+        let Some(run) = p.runs.iter().position(|run| run.element == absolute) else {
+            return Ok(None);
+        };
+        let mut pieces = p
+            .pieces
+            .iter()
+            .filter(|piece| piece.node.as_ref().is_some_and(|node| node.run == run));
+        let Some(first) = pieces.next() else {
+            return Ok(None);
+        };
+        let end = pieces.last().unwrap_or(first).text.end;
+        let range = first.text.start..end;
+        if !p.entry.is_empty()
+            || p.fields.iter().any(|field| {
+                let field = field.range();
+                range.start < field.end && field.start < range.end
+            })
+            || !p.is_text(range.clone())
+            || range.is_empty()
+        {
+            return Ok(None);
+        }
+        Ok(Some(range))
+    }
+
     /// The paragraphs.
     #[must_use]
     pub fn paragraphs(&self) -> &[Paragraph] {

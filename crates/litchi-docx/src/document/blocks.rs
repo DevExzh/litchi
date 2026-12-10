@@ -823,6 +823,22 @@ impl BlockContentControl {
         Ok(self.identity()?.alias.as_deref())
     }
 
+    /// The kind declared by the control, defaulting to rich text.
+    ///
+    /// # Errors
+    /// Returns an error for malformed content-control properties.
+    pub fn kind(&self) -> Result<crate::content_control::Kind> {
+        Ok(self.identity()?.kind.unwrap_or_default())
+    }
+
+    /// The deletion and content lock declared by the control.
+    ///
+    /// # Errors
+    /// Returns an error for malformed content-control properties.
+    pub fn lock(&self) -> Result<crate::content_control::Lock> {
+        Ok(self.identity()?.lock.unwrap_or_default())
+    }
+
     /// The blocks of the control's `w:sdtContent`, indexed like the body.
     ///
     /// # Errors

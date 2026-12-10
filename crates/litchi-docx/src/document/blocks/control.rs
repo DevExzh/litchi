@@ -11,6 +11,8 @@ use quick_xml::reader::NsReader;
 #[derive(Clone, Default)]
 pub(super) struct Identity {
     pub(super) id: Option<i32>,
+    pub(super) kind: Option<crate::content_control::Kind>,
+    pub(super) lock: Option<crate::content_control::Lock>,
     pub(super) tag: Option<String>,
     pub(super) alias: Option<String>,
 }
@@ -57,12 +59,64 @@ fn read_property(
     identity: &mut Identity,
     element: &BytesStart<'_>,
     reader: &NsReader<&[u8]>,
-    is_word: bool,
+    namespace: &quick_xml::name::ResolveResult<'_>,
 ) -> Result<()> {
+    use crate::content_control::{Kind, Lock};
+    use quick_xml::name::ResolveResult;
+    let name = element.local_name();
+    let is_word = is_wordprocessing_namespace(namespace);
+    let kind = match namespace {
+        ResolveResult::Bound(Namespace(
+            b"http://schemas.microsoft.com/office/word/2010/wordml",
+        )) => match name.as_ref() {
+            b"checkbox" => Some(Kind::Checkbox),
+            b"entityPicker" => Some(Kind::EntityPicker),
+            _ => None,
+        },
+        ResolveResult::Bound(Namespace(
+            b"http://schemas.microsoft.com/office/word/2012/wordml",
+        )) => match name.as_ref() {
+            b"repeatingSection" => Some(Kind::RepeatingSection),
+            b"repeatingSectionItem" => Some(Kind::RepeatingItem),
+            _ => None,
+        },
+        _ if is_word => std::str::from_utf8(name.as_ref())
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .filter(|kind| {
+                !matches!(
+                    kind,
+                    Kind::Checkbox
+                        | Kind::EntityPicker
+                        | Kind::RepeatingSection
+                        | Kind::RepeatingItem
+                )
+            }),
+        _ => None,
+    };
+    if let Some(kind) = kind {
+        identity.kind.get_or_insert(kind);
+    }
     if !is_word {
         return Ok(());
     }
     match element.local_name().as_ref() {
+        b"lock" => {
+            let value = crate::namespace::word_attribute_value(
+                element,
+                b"val",
+                reader.decoder(),
+                reader.resolver(),
+            )?;
+            let lock = match value.as_deref() {
+                Some("sdtLocked") => Lock::SdtLocked,
+                Some("contentLocked") => Lock::ContentLocked,
+                Some("sdtContentLocked") => Lock::SdtContentLocked,
+                _ => Lock::Unlocked,
+            };
+            identity.lock.get_or_insert(lock);
+            Ok(())
+        },
         b"id" => {
             let text = value(element, reader, "content-control ID")?;
             let id = text
@@ -195,7 +249,7 @@ pub(super) fn parse(fragment: &[u8], inherited: &NamespaceBindings) -> Result<Id
                 }
                 content_seen = true;
             },
-            2 if in_properties => read_property(&mut identity, &element, &reader, is_word)?,
+            2 if in_properties => read_property(&mut identity, &element, &reader, &namespace)?,
             _ => {},
         }
         if !empty {

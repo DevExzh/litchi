@@ -8,6 +8,8 @@
 
 mod codec;
 mod model;
+pub(crate) mod placement;
+pub use placement::{AxisPosition, FloatingPosition};
 pub mod source;
 mod validation;
 
