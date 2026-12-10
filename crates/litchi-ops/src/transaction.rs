@@ -3448,77 +3448,78 @@ impl Edit {
         command: bool,
         item: usize,
     ) -> Result<Path<'static>> {
-        use crate::format::docx::append::Run;
         self.check()?;
-        let index = self.operations;
-        let result = (|| {
-            let (parent, node) = match (parent.into_path(), node.into_node()) {
-                (Ok(parent), Ok(node)) => (parent, node),
-                (Err(error), _) | (_, Err(error)) => {
-                    self.flush_pending()?;
-                    return Err(error);
-                },
-            };
-            let isolated = |edit: &mut Self, parent, node| {
-                let limits = edit.limits.with_snapshot_budget(
-                    edit.limits
-                        .max_snapshot_bytes()
-                        .saturating_sub(edit.snapshot_bytes),
-                );
-                edit.execute(|file| {
-                    let File::Docx(handle) = file else {
-                        return Err(pending());
-                    };
-                    let (commit, path) = if command {
-                        handle.add_command_with_limits(parent, node, &limits)?
-                    } else {
-                        handle.add_with_limits(parent, node, &limits)?
-                    };
-                    wrap(handle, commit, path)
-                })
-            };
-            if !Run::accepts(&parent, &node, command) {
-                self.flush_pending()?;
-                return isolated(self, parent, node);
-            }
-            if index >= self.limits.max_operations() {
+        let result = match (parent.into_path(), node.into_node()) {
+            (Ok(parent), Ok(node)) => self.add_docx_parsed(parent, node, command, item),
+            (Err(error), _) | (_, Err(error)) => self.flush_pending().and(Err(error)),
+        };
+        result.map_err(|error| self.poison(error, item))
+    }
+
+    #[cfg(feature = "docx")]
+    fn add_docx_parsed(
+        &mut self,
+        parent: crate::PathArg<'_>,
+        node: crate::NewNode<'_>,
+        command: bool,
+        item: usize,
+    ) -> Result<Path<'static>> {
+        use crate::format::docx::append::Run;
+        if Run::accepts(&parent, &node, command) {
+            if self.operations >= self.limits.max_operations() {
                 self.flush_pending()?;
                 return Err(Error::Limit {
                     kind: LimitKind::Operations,
-                    observed: index.saturating_add(1),
+                    observed: self.operations.saturating_add(1),
                     maximum: self.limits.max_operations(),
                 }
                 .into());
             }
-            if !matches!(self.pending, RunState::DocxAppends(_)) {
-                self.flush_pending()?;
-                let File::Docx(handle) = &self.current else {
+            loop {
+                if !matches!(self.pending, RunState::DocxAppends(_)) {
+                    self.flush_pending()?;
+                    let File::Docx(handle) = &self.current else {
+                        return Err(pending());
+                    };
+                    let budget = self
+                        .limits
+                        .max_snapshot_bytes()
+                        .saturating_sub(self.snapshot_bytes);
+                    let Some(run) = Run::new(handle, budget, item)? else {
+                        break;
+                    };
+                    self.begin(RunState::DocxAppends(run));
+                }
+                let RunState::DocxAppends(run) = &mut self.pending else {
                     return Err(pending());
                 };
-                let budget = self
-                    .limits
-                    .max_snapshot_bytes()
-                    .saturating_sub(self.snapshot_bytes);
-                let Some(run) = Run::new(handle, budget, item)? else {
-                    return isolated(self, parent, node);
-                };
-                self.begin(RunState::DocxAppends(run));
+                if let Some(path) = run.push(&node, item)? {
+                    self.operations += 1;
+                    return Ok(path);
+                }
+                // The native operation or replacement-text budget filled. Start
+                // the next run on its published predecessor at the same item.
+                self.flush_pending()?;
             }
-            let RunState::DocxAppends(run) = &mut self.pending else {
+        }
+
+        self.flush_pending()?;
+        let limits = self.limits.with_snapshot_budget(
+            self.limits
+                .max_snapshot_bytes()
+                .saturating_sub(self.snapshot_bytes),
+        );
+        self.execute(|file| {
+            let File::Docx(handle) = file else {
                 return Err(pending());
             };
-            match run.push(&node, item)? {
-                Some(path) => {
-                    self.operations += 1;
-                    Ok(path)
-                },
-                None => {
-                    self.flush_pending()?;
-                    self.add_docx(parent, node, command, item)
-                },
-            }
-        })();
-        result.map_err(|error| self.poison(error, item))
+            let (commit, path) = if command {
+                handle.add_command_with_limits(parent, node, &limits)?
+            } else {
+                handle.add_with_limits(parent, node, &limits)?
+            };
+            wrap(handle, commit, path)
+        })
     }
 
     /// Add to a Keynote presentation: a new slide, text box, shape or
