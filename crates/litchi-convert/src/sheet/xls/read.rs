@@ -162,7 +162,7 @@ pub(crate) fn read(
                     digit,
                     recorder,
                 )?;
-                ws.visual_rules(palette)
+                ws.visual_rules(reader)
             } else {
                 if !features.drawings.is_empty() {
                     recorder.dropped(

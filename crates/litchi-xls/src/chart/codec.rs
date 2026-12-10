@@ -171,7 +171,6 @@ pub(super) fn parse_with_details(
                                 details.axis_titles[index] = Some(text);
                             }
                         },
-                        None if chart.title.is_none() => chart.title = Some(text),
                         _ => {},
                     }
                 }
@@ -253,22 +252,15 @@ pub(super) fn parse_with_details(
                     .chart_group = u16_at(data, 0)?;
             },
             SERIES_TEXT => {
-                let mut text = Some(parse_short_text(data)?);
+                let text = parse_short_text(data)?;
                 if let Some((_, value, _)) = &mut pending_text {
-                    *value = text;
-                    continue;
-                }
-                if let Some(index) = current_series {
+                    *value = Some(text);
+                } else if let Some(index) = current_series {
                     let series = chart
                         .series
                         .get_mut(index)
                         .ok_or_else(|| invalid_error(SERIES_TEXT, "Series index is invalid"))?;
-                    if series.name.is_none() {
-                        series.name = text.take();
-                    }
-                }
-                if chart.title.is_none() {
-                    chart.title = text;
+                    series.name.get_or_insert(text);
                 }
             },
             CHART_FORMAT => {
@@ -1301,7 +1293,11 @@ pub(super) fn serialize_chart(chart: &Chart, limits: Limits) -> Result<Vec<u8>> 
         push_record(&mut out, LEGEND, &data)?;
     }
     if let Some(title) = &chart.title {
+        push_record(&mut out, TEXT, &[0; 32])?;
+        push_record(&mut out, BEGIN, &[])?;
         push_record(&mut out, SERIES_TEXT, &short_text(title)?)?;
+        push_record(&mut out, OBJECT_LINK, &[1, 0, 0, 0, 0, 0])?;
+        push_record(&mut out, END, &[])?;
     }
     for format in &chart.formatting {
         match format {
@@ -1472,6 +1468,21 @@ mod caption_record_tests {
         wire::{record, short_text},
     };
 
+    #[test]
+    fn unattached_text_does_not_name_a_chart() {
+        let mut bytes = record(BOF, &chart_bof()).unwrap();
+        for (kind, body) in [
+            (TEXT, vec![0; 32]),
+            (BEGIN, vec![]),
+            (SERIES_TEXT, short_text("Note").unwrap()),
+            (END, vec![]),
+            (EOF, vec![]),
+        ] {
+            bytes.extend(record(kind, &body).unwrap());
+        }
+        let chart = parse_chart(&bytes, Limits::default()).unwrap();
+        assert!(chart.title.is_none());
+    }
     #[test]
     fn mapped_caption_and_legend_records_are_still_retained() {
         let mut bytes = record(BOF, &chart_bof()).unwrap();

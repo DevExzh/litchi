@@ -496,3 +496,93 @@ fn multiple_chart_sheets_have_one_document_loss_for_a_non_chart_target() {
     assert_eq!(charts.len(), 1);
     assert_eq!(charts[0].location, litchi_convert::Location::Document);
 }
+
+#[test]
+fn deep_bar_charts_keep_negative_elevation_and_the_series_axis() {
+    let input = std::fs::read(fixture("microsoft-office/excel/excel-chart-families.xls")).unwrap();
+    let bytes = edited_records(&input, |kind, data| {
+        if kind == 0x103a {
+            data[2..4].copy_from_slice(&(-30_i16).to_le_bytes());
+            data[12] &= !2;
+        }
+    });
+    let out = convert(&bytes, FileFormat::Xlsx, &Options::new()).unwrap();
+    let opc = open(&out.output);
+    let bar = opc
+        .iter_parts()
+        .filter(|p| p.content_type().ends_with(".chart+xml"))
+        .map(|p| opc.get_part(p.partname()).unwrap())
+        .find(|p| {
+            std::str::from_utf8(p.blob())
+                .unwrap()
+                .contains("<c:bar3DChart>")
+        })
+        .unwrap();
+    let xml = std::str::from_utf8(bar.blob()).unwrap();
+    let group = xml
+        .split_once("<c:bar3DChart>")
+        .unwrap()
+        .1
+        .split_once("</c:bar3DChart>")
+        .unwrap()
+        .0;
+    assert!(group.contains("<c:grouping val=\"standard\""));
+    assert_eq!(group.matches("<c:axId").count(), 3);
+    assert!(xml.contains("<c:serAx>") && xml.contains("<c:rotX val=\"-30\""));
+    use litchi_xlsx::authoring::chart::{Limits, reader};
+    assert_eq!(
+        reader::read(bar.blob(), &Limits::DEFAULT)
+            .unwrap()
+            .view_3d
+            .unwrap()
+            .elevation(),
+        Some(-30)
+    );
+}
+
+#[test]
+fn cfvo_formulas_resolve_workbook_and_relative_cell_references() {
+    use litchi_xls::sheet_features::{
+        Area,
+        edit::{Format, FormatRule, Threshold},
+    };
+    let input = std::fs::read(fixture(
+        "microsoft-office/excel/excel-values-formulas-chart.xls",
+    ))
+    .unwrap();
+    let source = litchi_xls::Package::from_bytes(&input).unwrap();
+    let mut edit = source.edit_sheet_features().unwrap();
+    let formula = |tokens: Vec<u8>| Threshold {
+        kind: 7,
+        formula: Some(tokens),
+        number: None,
+    };
+    edit.add_format(
+        1,
+        &Format {
+            ranges: vec![Area::new(4, 4, 5, 4)],
+            rule: FormatRule::DataBar {
+                min: formula(vec![0x2c, 0xff, 0xff, 0xff, 0xc0]),
+                max: formula(vec![0x3a, 0, 0, 1, 0, 1, 0]),
+                color: 0x559944,
+                min_length: 0,
+                max_length: 100,
+                show_value: true,
+            },
+            style: Default::default(),
+            stop_if_true: false,
+        },
+    )
+    .unwrap();
+    let book = edit.commit().unwrap().into_package();
+    let out = litchi_convert::sheet::xls_to_xlsx(&book, &Options::new()).unwrap();
+    let opc = out.output.into_plain_opc();
+    let xml = xml(&opc, "/xl/worksheets/sheet2.xml");
+    for value in ["D4", "'Sheet1'!$B$2"] {
+        assert!(
+            xml.contains(&format!("<cfvo type=\"formula\" val=\"{value}\"/>")),
+            "{value}"
+        );
+        assert!(xml.contains(&format!("<xm:f>{value}</xm:f>")));
+    }
+}

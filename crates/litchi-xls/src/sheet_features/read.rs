@@ -899,10 +899,14 @@ fn formats(
                 ranges: formatting.ranges().iter().map(area_of).collect(),
                 future: true,
                 rule_count: formatting.rules().len(),
-                rule: formatting
-                    .rules()
-                    .first()
-                    .map(|rule| rule12(rule, &palette, None)),
+                rule: formatting.rules().first().map(|rule| {
+                    rule12(
+                        rule,
+                        &palette,
+                        None,
+                        FormulaOrigin::new(context, formatting.ranges()),
+                    )
+                }),
             });
         } else {
             let Some(formatting) = legacy.next() else {
@@ -944,10 +948,11 @@ pub struct VisualDetails {
 impl crate::Worksheet {
     /// Project every conditional rule from the parsed worksheet, including CF12
     /// rules attached to a legacy range by CFEx. Rules are in priority order.
-    pub fn visual_rules(
+    pub fn visual_rules<R: std::io::Read + std::io::Seek>(
         &self,
-        palette: &crate::Palette,
+        workbook: &crate::raw::Reader<R>,
     ) -> Vec<(ConditionalFormat, VisualDetails)> {
+        let palette = workbook.palette();
         let extensions = self.conditional_format_extensions();
         let mut formats = Vec::new();
         let mut add = |ranges: &[crate::ConditionalFormatRange],
@@ -963,9 +968,15 @@ impl crate::Worksheet {
                 details,
             ));
         };
-        let future_rule = |r: &crate::ConditionalRule12| {
+        let future_rule = |r: &crate::ConditionalRule12,
+                           ranges: &[crate::ConditionalFormatRange]| {
             let mut details = VisualDetails::default();
-            let rule = rule12(r, palette, Some(&mut details));
+            let rule = rule12(
+                r,
+                palette,
+                Some(&mut details),
+                FormulaOrigin::new(Some(workbook.cf_formula_context()), ranges),
+            );
             (rule, details)
         };
         let mut ordinal = 0_u16;
@@ -991,12 +1002,12 @@ impl crate::Worksheet {
                 .filter(|ext| ext.identifier() == group.identifier())
                 .filter_map(crate::ConditionalExtension::future_rule)
             {
-                add(group.ranges(), true, future_rule(rule));
+                add(group.ranges(), true, future_rule(rule, group.ranges()));
             }
         }
         for group in self.conditional_formattings12() {
             for rule in group.rules() {
-                add(group.ranges(), true, future_rule(rule));
+                add(group.ranges(), true, future_rule(rule, group.ranges()));
             }
         }
         formats.sort_by_key(|(format, _)| format.rule.as_ref().map(|rule| rule.priority));
@@ -1141,6 +1152,7 @@ fn rule12(
     rule: &crate::ConditionalRule12,
     palette: &crate::Palette,
     details: Option<&mut VisualDetails>,
+    origin: FormulaOrigin<'_>,
 ) -> Rule {
     use crate::ConditionalRule12Kind as K;
     let (rule_type, operator) = match rule.kind() {
@@ -1178,9 +1190,9 @@ fn rule12(
     apply_template(&mut out, rule.template_parameters());
     let payload = rule.rule_payload();
     match rule_type {
-        RuleType::ColorScale => out.color_scale = color_scale(payload, details),
-        RuleType::DataBar => out.data_bar = data_bar(payload, details),
-        RuleType::IconSet => out.icon_set = icon_set(payload, details),
+        RuleType::ColorScale => out.color_scale = color_scale(payload, details, origin),
+        RuleType::DataBar => out.data_bar = data_bar(payload, details, origin),
+        RuleType::IconSet => out.icon_set = icon_set(payload, details, origin),
         RuleType::TopN => {
             // CFFilter: cbFilter, reserved, flags, iParam.
             if payload.len() >= 6 {
@@ -1244,15 +1256,36 @@ fn dxfn12(bytes: &[u8], palette: &crate::Palette) -> Style {
     }
 }
 
+#[derive(Clone, Copy)]
+struct FormulaOrigin<'a> {
+    context: Option<&'a FormulaContext>,
+    row: u16,
+    column: u8,
+}
+
+impl<'a> FormulaOrigin<'a> {
+    fn new(context: Option<&'a FormulaContext>, ranges: &[crate::ConditionalFormatRange]) -> Self {
+        let (row, column) = ranges
+            .first()
+            .map_or((0, 0), |range| (range.first_row(), range.first_column()));
+        Self {
+            context,
+            row,
+            column,
+        }
+    }
+}
+
 /// Parse one `CFVO` at `at`; returns it and the offset after it.
-fn cfvo(bytes: &[u8], at: usize) -> Option<(Threshold, usize)> {
+fn cfvo(bytes: &[u8], at: usize, origin: FormulaOrigin<'_>) -> Option<(Threshold, usize)> {
     let kind = *bytes.get(at)?;
     let cce = usize::from(u16_at(bytes, at + 1));
     let mut next = at + 3;
     let tokens = bytes.get(next..next + cce)?;
     next += cce;
     let value = if cce > 0 {
-        crate::formula::render_formula(tokens, None).map(|text| bare(&text).to_owned())
+        crate::formula::render_validation_formula(tokens, origin.context, origin.row, origin.column)
+            .map(|text| bare(&text).to_owned())
     } else if matches!(kind, 2 | 3) {
         None
     } else {
@@ -1301,12 +1334,16 @@ fn cf_color(bytes: &[u8], at: usize) -> Option<u32> {
     }
 }
 
-fn color_scale(bytes: &[u8], mut details: Option<&mut VisualDetails>) -> Option<ColorScale> {
+fn color_scale(
+    bytes: &[u8],
+    mut details: Option<&mut VisualDetails>,
+    origin: FormulaOrigin<'_>,
+) -> Option<ColorScale> {
     let count = usize::from(*bytes.get(3)?);
     let mut at = 6;
     let mut thresholds = Vec::with_capacity(count);
     for _ in 0..count {
-        let (threshold, next) = cfvo(bytes, at)?;
+        let (threshold, next) = cfvo(bytes, at, origin)?;
         thresholds.push(threshold);
         at = next + 8;
     }
@@ -1322,13 +1359,17 @@ fn color_scale(bytes: &[u8], mut details: Option<&mut VisualDetails>) -> Option<
     Some(ColorScale { points })
 }
 
-fn data_bar(bytes: &[u8], details: Option<&mut VisualDetails>) -> Option<DataBar> {
+fn data_bar(
+    bytes: &[u8],
+    details: Option<&mut VisualDetails>,
+    origin: FormulaOrigin<'_>,
+) -> Option<DataBar> {
     let flags = *bytes.get(3)?;
     let min_length = *bytes.get(4)?;
     let max_length = *bytes.get(5)?;
     let color = cf_color(bytes, 6);
-    let (min, next) = cfvo(bytes, 22)?;
-    let (max, _) = cfvo(bytes, next)?;
+    let (min, next) = cfvo(bytes, 22, origin)?;
+    let (max, _) = cfvo(bytes, next, origin)?;
     if let Some(d) = details {
         d.colors.push(format_color(bytes, 6)?);
         d.right_to_left = flags & 1 != 0;
@@ -1344,14 +1385,18 @@ fn data_bar(bytes: &[u8], details: Option<&mut VisualDetails>) -> Option<DataBar
     })
 }
 
-fn icon_set(bytes: &[u8], mut details: Option<&mut VisualDetails>) -> Option<IconSet> {
+fn icon_set(
+    bytes: &[u8],
+    mut details: Option<&mut VisualDetails>,
+    origin: FormulaOrigin<'_>,
+) -> Option<IconSet> {
     let count = usize::from(*bytes.get(3)?);
     let set = *bytes.get(4)?;
     let flags = *bytes.get(5)?;
     let mut at = 6;
     let mut thresholds = Vec::with_capacity(count);
     for _ in 0..count {
-        let (threshold, next) = cfvo(bytes, at)?;
+        let (threshold, next) = cfvo(bytes, at, origin)?;
         thresholds.push(threshold);
         if let Some(d) = details.as_deref_mut() {
             d.inclusive.push(*bytes.get(next)? != 0);

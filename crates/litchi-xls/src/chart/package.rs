@@ -770,13 +770,30 @@ impl Edit {
     }
 
     #[cfg(test)]
-    fn commit_fixture(&mut self, original: &[StoredChart], desired: Vec<Entry>) -> Result<()> {
+    fn commit_fixture(&mut self, original: &[StoredChart], mut desired: Vec<Entry>) -> Result<()> {
         if desired.len() > self.limits.max_charts {
             return invalid(CHART, "chart count exceeds limit");
         }
         let workbook = rewrite_workbook_charts(&self.workbook, original, &desired, self.limits)?;
         let reparsed = parse_workbook_charts(&workbook, self.limits, None, false)?;
         let actual = reparsed.iter().map(|v| v.entry.clone()).collect::<Vec<_>>();
+        // A serialized title also contributes its Text and ObjectLink
+        // records to the parser's retained formatting and opaque records.
+        for entry in &mut desired {
+            if entry.chart.title.is_some() {
+                entry.chart.data_labels.insert(
+                    0,
+                    super::Label {
+                        record_type: super::wire::TEXT,
+                        data: vec![0; 32],
+                    },
+                );
+                entry.chart.unknown_records.push(super::Raw {
+                    record_type: super::wire::OBJECT_LINK,
+                    data: vec![1, 0, 0, 0, 0, 0],
+                });
+            }
+        }
         if actual != desired {
             return invalid(
                 CHART,

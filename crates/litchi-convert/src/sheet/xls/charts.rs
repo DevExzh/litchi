@@ -405,7 +405,7 @@ fn encode(
     if let Some(v) = &view {
         let mut d = dst::View3D::new();
         d.rot_y = u32::try_from(v.rotation()).ok();
-        d.rot_x = u32::try_from(v.elevation()).ok();
+        d.set_elevation(v.elevation()).ok()?;
         d.right_angle_axes = !v.perspective();
         d.depth_percent = u32::try_from(v.depth())
             .ok()
@@ -419,10 +419,15 @@ fn encode(
     let mut scatter_axes = false;
     for source_group in &source.groups {
         let mut g = group(source_group, stock);
-        if view.is_some() {
+        if let Some(view) = &view {
             g = match g {
                 dst::TypeGroup::Bar(v) => {
-                    let mut d = plot::Bar3DTypeGroup::new(v.direction, v.grouping);
+                    let grouping = if !view.cluster() && v.grouping == t::BarGrouping::Clustered {
+                        t::BarGrouping::Standard
+                    } else {
+                        v.grouping
+                    };
+                    let mut d = plot::Bar3DTypeGroup::new(v.direction, grouping);
                     d.gap_width = v.gap_width;
                     dst::TypeGroup::Bar3D(d)
                 },
@@ -433,7 +438,7 @@ fn encode(
                     dst::TypeGroup::Area3D(plot::Area3DTypeGroup::new(v.grouping))
                 },
                 dst::TypeGroup::Pie(_) => dst::TypeGroup::Pie3D(plot::Pie3DTypeGroup::new()),
-                dst::TypeGroup::Surface(v) if view.as_ref().is_some_and(|v| !v.walls_2d()) => {
+                dst::TypeGroup::Surface(v) if !view.walls_2d() => {
                     let mut d = plot::Surface3DTypeGroup::new();
                     d.wireframe = v.wireframe;
                     dst::TypeGroup::Surface3D(d)
@@ -459,21 +464,25 @@ fn encode(
                 | dst::TypeGroup::OfPie(_)
                 | dst::TypeGroup::Doughnut(_)
         ) {
-            series_axis |= matches!(
+            let depth_axis = matches!(
                 g,
                 dst::TypeGroup::Surface(_)
                     | dst::TypeGroup::Surface3D(_)
                     | dst::TypeGroup::Line3D(_)
                     | dst::TypeGroup::Area3D(_)
             );
-            g.common_mut().axis_ids = if series_axis {
+            let depth_axis = depth_axis
+                || matches!(&g,dst::TypeGroup::Bar3D(v) if v.grouping==t::BarGrouping::Standard);
+            series_axis |= depth_axis;
+            g.common_mut().axis_ids = if depth_axis {
                 vec![1, 2, 3]
             } else {
                 vec![1, 2]
             };
             any_axes = true;
             scatter_axes |= scatter;
-            horizontal |= matches!(&g,dst::TypeGroup::Bar(v) if v.direction==t::BarDirection::Bar);
+            horizontal |= matches!(&g,dst::TypeGroup::Bar(v) if v.direction==t::BarDirection::Bar)
+                || matches!(&g,dst::TypeGroup::Bar3D(v) if v.direction==t::BarDirection::Bar);
         }
         for (i, series) in source
             .series

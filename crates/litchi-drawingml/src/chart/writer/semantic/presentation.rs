@@ -117,7 +117,7 @@ pub(super) fn write_title_text<W: Write>(writer: &mut W, title: &TitleText) -> s
 pub(super) fn write_view_3d<W: Write>(writer: &mut W, view: &View3D) -> std::io::Result<()> {
     write!(writer, "<c:view3D>")?;
 
-    if let Some(rot_x) = view.rot_x {
+    if let Some(rot_x) = view.elevation() {
         write!(writer, r#"<c:rotX val="{rot_x}"/>"#)?;
     }
     if let Some(rot_y) = view.rot_y {
