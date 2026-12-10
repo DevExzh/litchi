@@ -30,8 +30,19 @@ fn edits(format: FileFormat, count: usize, append: bool) -> Vec<BatchItem<'stati
                     (format!("/sheet[{sheet}]/A{row}"), "value")
                 },
                 FileFormat::Pptx => {
-                    let slide = (index - 1) / input::SHAPES_PER_SLIDE + 1;
-                    let shape = (index - 1) % input::SHAPES_PER_SLIDE + 1;
+                    let slides = count.div_ceil(input::SHAPES_PER_SLIDE);
+                    let (slide, shape) = if slides <= 10 {
+                        (
+                            (index - 1) / input::SHAPES_PER_SLIDE + 1,
+                            (index - 1) % input::SHAPES_PER_SLIDE + 1,
+                        )
+                    } else {
+                        // Keep one atomic edit within the native changed-slide limit.
+                        (
+                            1 + (i / 10) * (slides - 1) / 9,
+                            1 + (i % 10) * (input::SHAPES_PER_SLIDE - 1) / 9,
+                        )
+                    };
                     (format!("/slide[{slide}]/shape[{shape}]"), "text")
                 },
                 _ => unreachable!(),
@@ -47,7 +58,7 @@ fn run(c: &mut Criterion) {
     for (format, name, selector) in [
         (FileFormat::Docx, "docx", "paragraph"),
         (FileFormat::Xlsx, "xlsx", "cell"),
-        (FileFormat::Pptx, "pptx", "/slide/shape"),
+        (FileFormat::Pptx, "pptx", "slide > shape"),
     ] {
         let mut group = c.benchmark_group(format!("large/{name}"));
         group.sample_size(10);
