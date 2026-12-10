@@ -2285,8 +2285,10 @@ static XLSX_MANAGED_PUBLICATION_GAP: GapSpec = GapSpec {
 };
 
 #[cfg(all(feature = "xlsx", feature = "encryption"))]
-static XLSX_SECURITY_OPTION_GAPS: [GapSpec; 4] = [
+static XLSX_SECURITY_OPTION_GAPS: [GapSpec; 6] = [
     encrypted_xlsx_edit_gap(Verb::Set),
+    encrypted_xlsx_edit_gap(Verb::Add),
+    encrypted_xlsx_edit_gap(Verb::Remove),
     encrypted_xlsx_edit_gap(Verb::Edit),
     encrypted_xlsx_edit_gap(Verb::Batch),
     GapSpec {

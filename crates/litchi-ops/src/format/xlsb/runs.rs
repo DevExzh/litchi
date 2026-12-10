@@ -23,7 +23,7 @@ use std::borrow::Cow;
 pub(super) const PROPS: &[PropSpec] = &[
     {
         let mut p = PropSpec::new("text", ValueType::Text);
-        p.access.get = false;
+        p.access.get = true;
         p.access.set = true;
         p
     },
@@ -44,6 +44,9 @@ pub(crate) struct Run {
 }
 impl Run {
     pub(super) fn value(&self, index: usize) -> Option<Value<'_>> {
+        if index == 0 {
+            return Some(Value::Text(Cow::Borrowed(&self.text)));
+        }
         let index = index.checked_sub(1)?;
         let f = self.font.as_ref()?;
         Some(match index {

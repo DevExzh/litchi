@@ -9,6 +9,19 @@ use crate::package::error::Result;
 use crate::sheet::{FeatureSet, Features};
 
 impl Workbook {
+    /// Render a sparkline's data reference in the selected sheet's workbook context.
+    pub fn sparkline_source(
+        &self,
+        sheet: usize,
+        formula: &crate::sparkline::Formula,
+    ) -> Result<String> {
+        sparkline_source(
+            &self.formula_context.for_sheet(sheet),
+            formula,
+            self.raw_limits,
+        )
+    }
+
     /// The sparkline groups of this worksheet in record order.
     pub fn worksheet_sparklines(&self, sheet: usize) -> Result<Option<crate::sparkline::Groups>> {
         let uri = crate::part_edit::worksheet_uri(self, sheet)?;
@@ -149,7 +162,12 @@ pub(super) fn related_names(
     Ok(targets.into_iter().map(|(_, uri)| uri).collect())
 }
 
-pub(super) fn pivot_binding(data: &[u8], limits: crate::raw::Limits) -> Result<(String, u32)> {
-    let view = Workbook::parse_pivot_view(data, 0, limits)?;
-    Ok((view.name().to_owned(), view.cache_id()))
+pub(super) fn sparkline_source(
+    context: &crate::package::formula::Context,
+    formula: &crate::sparkline::Formula,
+    limits: crate::raw::Limits,
+) -> Result<String> {
+    let tokens = crate::formula::Parser::with_extra(formula.tokens(), formula.ancillary(), limits)
+        .parse()?;
+    Ok(crate::formula::Compiler::try_tokens_to_string_with_resolution(&tokens, context)?)
 }

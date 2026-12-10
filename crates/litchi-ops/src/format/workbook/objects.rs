@@ -8,10 +8,8 @@ pub(crate) const MERGE: &[PropSpec] = &[PropSpec::new("ref", ValueType::Text)];
 pub(crate) const PIVOT: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("cacheId", ValueType::Int),
+    PropSpec::new("ref", ValueType::Text),
 ];
-#[cfg(feature = "xlsx")]
-pub(crate) const PIVOT_XML: &[PropSpec] =
-    &[PIVOT[0], PIVOT[1], PropSpec::new("ref", ValueType::Text)];
 pub(crate) const SLICER: &[PropSpec] = &[
     PropSpec::new("name", ValueType::Text),
     PropSpec::new("cache", ValueType::Text),
@@ -21,11 +19,6 @@ pub(crate) const SLICER: &[PropSpec] = &[
 pub(crate) const SPARK: &[PropSpec] = &[
     PropSpec::new("location", ValueType::Text),
     PropSpec::new("type", ValueType::Text),
-];
-#[cfg(feature = "xlsx")]
-pub(crate) const SPARK_XML: &[PropSpec] = &[
-    SPARK[0],
-    SPARK[1],
     PropSpec::new("dataRange", ValueType::Text),
 ];
 

@@ -13,6 +13,29 @@ use crate::package::error::{Error, Result};
 use crate::sheet::{FeatureSet, Features, Kind};
 
 impl SourceBackedWorksheet {
+    /// Render a sparkline's data reference against the source workbook's name and sheet tables.
+    pub fn sparkline_source(&self, formula: &crate::sparkline::Formula) -> Result<String> {
+        self.fenced(|| {
+            let mut context = self
+                .inner
+                .formula_context
+                .for_sheet(self.metadata().workbook_position);
+            if let Some(link) = formula
+                .ixti()
+                .and_then(|i| context.external_sheets.get(usize::from(i)))
+                .and_then(|xti| usize::try_from(xti.external_link).ok())
+                .and_then(|i| context.supporting_links.get(i))
+                && matches!(
+                    link,
+                    crate::package::formula::SupportingLink::ExternalWorkbook(_)
+                )
+            {
+                context.external_books = self.inner.external_books()?;
+            }
+            super::super::features::sparkline_source(&context, formula, self.inner.raw_limits)
+        })
+    }
+
     /// The sparkline groups of this worksheet in record order.
     pub fn worksheet_sparklines(&self) -> Result<Option<crate::sparkline::Groups>> {
         self.fenced(|| {
@@ -39,11 +62,22 @@ impl SourceBackedWorksheet {
 
     /// The PivotTable names and cache identifiers on one worksheet.
     pub fn pivot_bindings(&self) -> Result<Vec<(String, u32)>> {
+        Ok(self
+            .pivot_views()?
+            .into_iter()
+            .map(|v| (v.name().to_owned(), v.cache_id()))
+            .collect())
+    }
+
+    /// PivotTable names, cache IDs and displayed ranges on this worksheet.
+    pub fn pivot_views(&self) -> Result<Vec<crate::package::formula::View>> {
         use litchi_opc::constants::relationship_type as rt;
         self.related(
             &[rt::PIVOT_TABLE, rt::STRICT_PIVOT_TABLE],
             "application/vnd.ms-excel.pivotTable",
-            super::super::features::pivot_binding,
+            |bytes, limits| {
+                crate::Workbook::parse_pivot_view(bytes, self.metadata().workbook_position, limits)
+            },
         )
     }
 
@@ -62,7 +96,7 @@ impl SourceBackedWorksheet {
         &self,
         types: &[&str],
         expected: &'static str,
-        parse: fn(&[u8], crate::raw::Limits) -> Result<T>,
+        parse: impl Fn(&[u8], crate::raw::Limits) -> Result<T>,
     ) -> Result<Vec<T>> {
         self.fenced(|| {
             let sheet = self.inner.package.part(self.physical_partname()?)?;

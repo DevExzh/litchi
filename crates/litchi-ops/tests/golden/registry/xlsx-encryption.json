@@ -5303,6 +5303,24 @@
     },
     {
       "subject": "operation",
+      "verb": "add",
+      "element": "workbook",
+      "context": "unlocked-encrypted-owner",
+      "code": "document_protected",
+      "followUp": "XLSX encryption-profile-preserving native edits",
+      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
+    },
+    {
+      "subject": "operation",
+      "verb": "remove",
+      "element": "workbook",
+      "context": "unlocked-encrypted-owner",
+      "code": "document_protected",
+      "followUp": "XLSX encryption-profile-preserving native edits",
+      "reason": "the XLSX leaf refuses edits of decrypted packages because its current edit publication cannot preserve the encryption profile"
+    },
+    {
+      "subject": "operation",
       "verb": "edit",
       "element": "workbook",
       "context": "unlocked-encrypted-owner",

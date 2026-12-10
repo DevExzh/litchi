@@ -1401,6 +1401,65 @@ fn sheet_and_link_assignments_cross_scalar_transaction_boundaries_on_excel_files
 
 #[cfg(feature = "xlsx")]
 #[test]
+fn paired_excel_objects_report_their_source_and_destination_ranges() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-data/microsoft-office/excel");
+    for mode in [SourceMode::Eager, SourceMode::Auto] {
+        let options = OpenOptions::new().source_mode(mode);
+        let binary =
+            litchi_ops::open_with(root.join("excel-pivot-controls.xlsb"), &options).unwrap();
+        let xml = litchi_ops::open_with(root.join("excel-pivot-controls.xlsx"), &options).unwrap();
+        for (kind, key) in [("pivottable", "ref"), ("sparkline", "dataRange")] {
+            let data = |file: &File| {
+                file.query(kind)
+                    .unwrap()
+                    .map(|node| {
+                        prop(file, &node.unwrap().positional_path().to_string(), key).unwrap()
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let expected = data(&xml);
+            assert!(!expected.is_empty());
+            assert_eq!(data(&binary), expected);
+        }
+        let book = litchi_ops::open_with(root.join("excel-metadata.xlsb"), &options).unwrap();
+        assert_eq!(
+            prop(&book, "/sheet[1]/A2/run[2]", "text").as_deref(),
+            Some("bold")
+        );
+    }
+}
+
+#[cfg(all(feature = "xlsx", feature = "encryption"))]
+#[test]
+fn excel_encrypted_workbooks_report_the_same_edit_verbs() {
+    use litchi_ops::capabilities::Capabilities;
+    for ext in ["xlsx", "xlsb"] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../test-data/microsoft-office/excel/excel-encrypted.{ext}"
+        ));
+        let File::Locked(locked) = litchi_ops::open(path).unwrap() else {
+            panic!("expected encrypted fixture")
+        };
+        let book = locked
+            .unlock(litchi_ops::Password::new("OfficeFixture42!".into()))
+            .unwrap();
+        let caps = serde_json::to_value(Capabilities::of(book.format().unwrap())).unwrap();
+        let gaps = caps["gaps"].as_array().unwrap();
+        for verb in ["add", "remove", "edit", "set", "batch"] {
+            assert!(gaps.iter().any(|g| g["verb"] == verb
+                && g["context"] == "unlocked-encrypted-owner"
+                && g["code"] == "document_protected"));
+        }
+        assert!(
+            gaps.iter()
+                .any(|g| g["verb"] == "save" && g["context"] == "encrypted-without-reencrypt")
+        );
+    }
+}
+
+#[cfg(feature = "xlsx")]
+#[test]
 fn excel_name_table_chart_axis_and_run_sets_match_batch_and_transaction_reads() {
     use litchi_ops::{BatchItem, BatchMode, Key, Props};
     fn first(file: &File, kind: &str) -> String {

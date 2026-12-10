@@ -476,7 +476,7 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
         },
         Kind::PivotTable => {
             let tables = match handle {
-                SheetHandle::Source { sheet, .. } => sheet.pivot_bindings()?,
+                SheetHandle::Source { sheet, .. } => sheet.pivot_views()?,
                 SheetHandle::Eager { .. } => handle
                     .eager()?
                     .pivot_views()
@@ -484,16 +484,16 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
                     .filter(|v| {
                         Some(v.sheet_index()) == handle.worksheet_position().map(|p| p.get())
                     })
-                    .map(|v| (v.name().to_owned(), v.cache_id()))
+                    .cloned()
                     .collect(),
             };
             tables
                 .into_iter()
-                .map(|(name, cache)| {
+                .map(|view| {
                     Data::Object(Object::Pivot {
-                        name,
-                        cache,
-                        range: None,
+                        name: view.name().to_owned(),
+                        cache: view.cache_id(),
+                        range: view.location().map(|rect| rect.a1()),
                     })
                 })
                 .collect()
@@ -531,7 +531,18 @@ pub(super) fn list_handle(file: &Xlsb, handle: &SheetHandle, kind: Kind) -> Resu
                     items.push(Data::Object(Object::Sparkline {
                         location: a1(at.row(), at.column()),
                         kind: group.kind(),
-                        data: None,
+                        data: spark
+                            .formula()
+                            .map(|formula| match handle {
+                                SheetHandle::Source { sheet, .. } => {
+                                    sheet.sparkline_source(formula).map_err(Error::from)
+                                },
+                                SheetHandle::Eager { .. } => handle
+                                    .eager()?
+                                    .sparkline_source(handle.position().get(), formula)
+                                    .map_err(Error::from),
+                            })
+                            .transpose()?,
                     }));
                 }
             }

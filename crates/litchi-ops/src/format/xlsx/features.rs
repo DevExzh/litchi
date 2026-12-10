@@ -228,9 +228,9 @@ pub(super) const fn step_name(kind: Kind) -> &'static str {
 pub(super) fn props(kind: Kind) -> &'static [PropSpec] {
     match kind {
         Kind::MergeCell => objects::MERGE,
-        Kind::Sparkline => objects::SPARK_XML,
+        Kind::Sparkline => objects::SPARK,
         Kind::Slicer => objects::SLICER,
-        Kind::PivotTable => objects::PIVOT_XML,
+        Kind::PivotTable => objects::PIVOT,
         Kind::Comment => COMMENT_PROPS,
         Kind::Hyperlink => HYPERLINK_PROPS,
         Kind::Picture => PICTURE_PROPS,

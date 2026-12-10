@@ -2052,6 +2052,12 @@
           "add": false,
           "set": false,
           "get": true
+        },
+        "ref": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
         }
       },
       "predicates": {
@@ -2136,6 +2142,12 @@
           "get": true
         },
         "type": {
+          "type": "string",
+          "add": false,
+          "set": false,
+          "get": true
+        },
+        "dataRange": {
           "type": "string",
           "add": false,
           "set": false,
@@ -3312,7 +3324,7 @@
           "type": "string",
           "add": false,
           "set": true,
-          "get": false
+          "get": true
         },
         "bold": {
           "type": "bool",

@@ -339,7 +339,7 @@ pub const DATA: PropKey<Text> = PropKey::new("data");
 /// `dataLabels` (string): chart in docx, pptx, xlsx.
 pub const DATA_LABELS: PropKey<Text> = PropKey::new("dataLabels");
 
-/// `dataRange` (string): chart, sparkline in odc, xlsx.
+/// `dataRange` (string): chart, sparkline in odc, xlsb, xlsx.
 pub const DATA_RANGE: PropKey<Text> = PropKey::new("dataRange");
 
 /// `date` (string): comment, revision in doc, docx, odm, odp, ods, odt, oth, ppt, pptx, rtf.
@@ -5260,7 +5260,7 @@ pub mod pivottable {
     pub const NAME: PropKey<Text> = PropKey::new("name");
 
     /// `ref` (string, read only), scoped to the `pivottable` element.
-    /// Declared by xls, xlsx.
+    /// Declared by xls, xlsb, xlsx.
     pub const REF: PropKey<Text> = PropKey::new("ref");
 }
 
@@ -7062,7 +7062,7 @@ pub mod sparkline {
     use super::*;
 
     /// `dataRange` (string, read only), scoped to the `sparkline` element.
-    /// Declared by xlsx.
+    /// Declared by xlsb, xlsx.
     pub const DATA_RANGE: PropKey<Text> = PropKey::new("dataRange");
 
     /// `location` (string, read only), scoped to the `sparkline` element.
