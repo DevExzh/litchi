@@ -152,6 +152,7 @@ where
     let mut depth = 0usize;
     let mut nodes = 0usize;
     let mut text_depth = None;
+    let mut tabs_depth = None;
     // The element depth of the open top-level `w:p` (0 when none is open,
     // since every element is at depth 1 or more), and whether a paragraph has
     // started; read only with `PARAGRAPHS`. Elements inside an open
@@ -213,7 +214,7 @@ where
         let resolves = match &event {
             Event::Start(_) => {
                 (!ROOT_ONLY || !saw_root) && fragment_prefix.is_none()
-                    || local == b"t"
+                    || matches!(local, b"t" | b"tabs")
                     || is_word_special_character_name(local)
                     || paragraph_candidate(local)
             },
@@ -278,13 +279,17 @@ where
                     paragraph_seen = true;
                     paragraph_depth = depth;
                 }
+                if local == b"tabs" && namespace.as_ref().is_some_and(|namespace|
+                    is_fragment_word_local_name(namespace, local, b"tabs", &fragment_prefix)) {
+                    tabs_depth = Some(depth);
+                }
                 if text_depth.is_none()
                     && namespace.as_ref().is_some_and(|namespace| {
                         is_fragment_word_local_name(namespace, local, b"t", &fragment_prefix)
                     })
                 {
                     text_depth = Some(depth);
-                } else if let Some(character) = namespace.as_ref().and_then(|namespace| {
+                } else if tabs_depth.is_none() && let Some(character) = namespace.as_ref().and_then(|namespace| {
                     word_special_character_local(namespace, local, &fragment_prefix)
                 }) {
                     let mut encoded = [0_u8; 4];
@@ -309,7 +314,7 @@ where
                     }
                     paragraph_seen = true;
                 }
-                if let Some(character) = namespace.as_ref().and_then(|namespace| {
+                if tabs_depth.is_none() && let Some(character) = namespace.as_ref().and_then(|namespace| {
                     word_special_character_local(namespace, local, &fragment_prefix)
                 }) {
                     let mut encoded = [0_u8; 4];
@@ -329,6 +334,7 @@ where
                 }
             },
             Event::End(_) => {
+                if tabs_depth == Some(depth) { tabs_depth = None; }
                 if text_depth == Some(depth)
                     && namespace.as_ref().is_some_and(|namespace| {
                         is_fragment_word_local_name(namespace, local, b"t", &fragment_prefix)
@@ -1595,6 +1601,7 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
     let mut depth = 0usize;
     let mut nodes = 0usize;
     let mut text_depth = None;
+    let mut tabs_depth = None;
 
     loop {
         let event = reader
@@ -1640,11 +1647,14 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
                         "Word XML nesting exceeds the {MAX_TEXT_SCAN_DEPTH} depth limit"
                     )));
                 }
+                if is_fragment_word_name(&namespace, element.name(), b"tabs", &fragment_prefix) {
+                    tabs_depth = Some(depth);
+                }
                 if text_depth.is_none()
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)
                 {
                     text_depth = Some(depth);
-                } else if let Some(character) =
+                } else if tabs_depth.is_none() && let Some(character) =
                     word_special_character(&namespace, element.name(), &fragment_prefix)
                 {
                     let mut encoded = [0_u8; 4];
@@ -1660,7 +1670,7 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
                         "Word XML exceeds {MAX_TEXT_SCAN_NODES} elements"
                     )));
                 }
-                if let Some(character) =
+                if tabs_depth.is_none() && let Some(character) =
                     word_special_character(&namespace, element.name(), &fragment_prefix)
                 {
                     let mut encoded = [0_u8; 4];
@@ -1680,6 +1690,7 @@ fn extract_word_text_base_oracle(xml_bytes: &[u8]) -> Result<String> {
                 }
             },
             Event::End(element) => {
+                if tabs_depth == Some(depth) { tabs_depth = None; }
                 if text_depth == Some(depth)
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)
                 {
@@ -1717,6 +1728,7 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
     let mut depth = 0usize;
     let mut nodes = 0usize;
     let mut text_depth = None;
+    let mut tabs_depth = None;
 
     loop {
         let (namespace, event) = reader
@@ -1753,11 +1765,14 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
                         "Word XML nesting exceeds the {MAX_TEXT_SCAN_DEPTH} depth limit"
                     )));
                 }
+                if is_fragment_word_name(&namespace, element.name(), b"tabs", &fragment_prefix) {
+                    tabs_depth = Some(depth);
+                }
                 if text_depth.is_none()
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)
                 {
                     text_depth = Some(depth);
-                } else if let Some(character) =
+                } else if tabs_depth.is_none() && let Some(character) =
                     word_special_character(&namespace, element.name(), &fragment_prefix)
                 {
                     result.push(character);
@@ -1772,7 +1787,7 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
                         "Word XML exceeds {MAX_TEXT_SCAN_NODES} elements"
                     )));
                 }
-                if let Some(character) =
+                if tabs_depth.is_none() && let Some(character) =
                     word_special_character(&namespace, element.name(), &fragment_prefix)
                 {
                     result.push(character);
@@ -1796,6 +1811,7 @@ fn extract_word_text_nsreader_oracle(xml_bytes: &[u8]) -> Result<String> {
                 result.push_str(&decode_xml_reference(&reference)?);
             },
             Event::End(element) => {
+                if tabs_depth == Some(depth) { tabs_depth = None; }
                 if text_depth == Some(depth)
                     && is_fragment_word_name(&namespace, element.name(), b"t", &fragment_prefix)
                 {
